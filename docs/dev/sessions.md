@@ -257,6 +257,38 @@ Again with core's half and `NODE_SESSIONS_ONLY` on: its first board call (`whoam
 channel attached to the agent (no child member), core kept its conversation as the agent's session, and once
 it was put away a DM woke it (`agent.wake`, resumed) into the same conversation, where it replied as itself.
 
+## Restarting sessions when each is next idle
+
+A resident session keeps the command line the node started it with, so one an earlier build of the node
+started keeps that build's settings until it starts again: before 3a4bc339, no Claude Code hooks, so no Needs
+you records from it (James, thread 7940 [9454], [9457]). `pointman agents restart [name…]` restarts them, and
+`pointman upgrade` does for those an earlier build started, once the node is upgraded (cli.md).
+
+- **Which build started each:** the node keeps it with each session it starts (`wakes.json`, `residents[].build`:
+  its program file's inode, size and modification time when it started, `wakes::build_of`), so an install,
+  which renames a new file over the old, is another build. One kept by an earlier node has none: another build's.
+- **When:** the node's restart loop (restarts.rs) looks at each marked session every poll. It waits while the
+  session works, is blocked, or answers a post (a run of core's going in it); then `Waker::restart`, holding off
+  the agent's prompts and wakes, checks again that it's idle with an empty prompt box, twice a second apart.
+- **How:** `/exit` through herdr's `agent.prompt` (`Sessions::end`), its pane and tab kept, then `session.start`
+  in that pane: its kept command line, `--resume` with the same conversation, with this build's `--settings` (its
+  hooks; its servers' rules as they were; added after `--mcp-config` when it had none), on the account rota picks
+  now. A conversation Claude Code never saved starts afresh under its id, as a wake's does. One that doesn't start
+  again is forgotten, and core resumes it at its next post. Moving to another account (`Waker::follow`) resumes
+  with this build's settings too.
+- **One the node didn't start** (no command line kept) is put away once it's idle (`session.stop`): core starts
+  it at its next post, as this build starts any.
+
+| op | Params | Answer |
+|---|---|---|
+| `agent.restart` | `handles` (none: every one), `outdated`, `dry_run` | `{ok, build, dry_run, sessions: [{handle, pane, state, will, why, current}]}`: `will` is `restart`, `put away` or `none`; marked unless `dry_run` |
+| `agent.restart.status` | | `{ok, build, restarts: [{handle, state, waiting_on, pane, why, asked, at}]}`: `waiting`, `restarting`, `restarted`, `put away`, `closed`, `failed` or `cancelled` |
+| `agent.restart.cancel` | `handles` (none: every one) | `{ok, cancelled: [handle]}`: those still `waiting` |
+
+Only the node's socket takes these. What's waiting is kept in memory: a node that restarts forgets it, and
+`pointman upgrade` asks the new node, when a node was running as it began (once the build answering is the one
+it installed: at most a minute).
+
 ## Next: core wakes resident agents (PRD step 2)
 
 Agreed with shipwright (thread 1809 [1863], [1865]): core keeps the agent registry

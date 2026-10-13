@@ -531,6 +531,8 @@ fn upgrade_does_extensions_then_the_node() {
     std::fs::write(bin.join("pointman"), "#!python").unwrap();
     assert_eq!(m.ok(&["upgrade"]), format!("{none}node ddddddd: up to date\n  `pointman` is the Rust build now\n"));
     assert_eq!(m.ok(&["upgrade"]), format!("{none}node ddddddd: up to date\n"));
+    // no node running here: no sessions of its to restart, so nothing's said of them, asked to or not
+    assert_eq!(m.ok(&["upgrade", "--keep-sessions"]), format!("{none}node ddddddd: up to date\n"));
     assert_eq!(std::fs::read_link(bin.join("pointman")).unwrap(), Path::new("pointman-node"));
 
     // the node's service restarts when core's build changes

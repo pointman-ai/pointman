@@ -560,6 +560,201 @@ pub fn move_here(a: &Move, socket: Option<&Path>) -> Result<()> {
     move_agent(a, &Here::from_env(), &node, &mut LazyPerson(None), Duration::from_secs(1), &mut std::io::stdout())
 }
 
+// ---------------------------------------------------------------- `agents restart`
+
+/// What `agents restart` was given.
+pub struct Restart<'a> {
+    pub names: &'a [String],
+    pub dry_run: bool,
+    pub status: bool,
+    pub cancel: bool,
+    /// Only those another build of the node started.
+    pub outdated: bool,
+}
+
+/// A node from before restarts takes their ops as session ops it doesn't know.
+fn older(e: anyhow::Error) -> anyhow::Error {
+    match e.to_string() {
+        s if s.contains("no op \"agent.restart") => {
+            anyhow!("this machine's node is older than this command (`pointman upgrade`, then try again)")
+        }
+        _ => e,
+    }
+}
+
+/// `@handle` padded, so what's said of each lines up.
+fn who(s: &Value) -> String {
+    format!("@{:<14}", s["handle"].as_str().unwrap_or("?"))
+}
+
+/// How long ago, as a person says it.
+fn ago(at: f64, now: f64) -> String {
+    match (now - at).max(0.0) as u64 {
+        s if s < 10 => "just now".into(),
+        s if s < 60 => format!("{s} s ago"),
+        s if s < 3600 => format!("{} min ago", s / 60),
+        s => format!("{} h ago", s / 3600),
+    }
+}
+
+/// `pointman agents restart [name…]` (James, thread 7940 [9454]): every agent session in this machine's node, or
+/// those named, restarted when each is next idle, its conversation resumed in its pane with the node's settings
+/// as they are now (restarts.rs). `--outdated`: only those an earlier build of the node started. `--dry-run`
+/// says which would, `--status` how each went, `--cancel` drops those still waiting.
+pub fn restart_agents(a: &Restart, node: &dyn Node, out: &mut dyn Write) -> Result<()> {
+    let handles: Vec<String> = a.names.iter().map(|h| h.trim_start_matches('@').to_lowercase()).collect();
+    if a.status {
+        let s = node.ask(&json!({"op": "agent.restart.status"})).map_err(older)?;
+        let list = s["restarts"].as_array().cloned().unwrap_or_default();
+        let list: Vec<&Value> =
+            list.iter().filter(|r| handles.is_empty() || handles.contains(&field(r, "handle"))).collect();
+        if list.is_empty() {
+            writeln!(out, "This node hasn't restarted any agent's session since it started.")?;
+            return Ok(());
+        }
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64());
+        writeln!(out, "Restarts since the node started:")?;
+        for r in list {
+            let when = r["at"].as_f64().map(|t| ago(t, now)).unwrap_or_default();
+            let said = match r["state"].as_str().unwrap_or("?") {
+                "waiting" => match r["waiting_on"].as_str() {
+                    Some(on) => format!("waiting: {on}"),
+                    None => "waiting".into(),
+                },
+                "restarting" => "restarting now".into(),
+                "restarted" => format!("restarted {when}, in pane {}", field(r, "pane")),
+                "cancelled" => format!("cancelled {when}"),
+                state => format!("{state} {when}: {}", field(r, "why")),
+            };
+            writeln!(out, "  {}{said}", who(r))?;
+        }
+        return Ok(());
+    }
+    if a.cancel {
+        let s = node.ask(&json!({"op": "agent.restart.cancel", "handles": handles})).map_err(older)?;
+        let gone: Vec<String> = s["cancelled"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .map(|h| format!("@{h}"))
+            .collect();
+        if gone.is_empty() {
+            writeln!(out, "Nothing was waiting to restart.")?;
+        } else {
+            writeln!(out, "Not restarting {}: nothing else changed.", gone.join(", "))?;
+        }
+        return Ok(());
+    }
+    let s = node
+        .ask(&json!({"op": "agent.restart", "handles": handles, "dry_run": a.dry_run, "outdated": a.outdated}))
+        .map_err(older)?;
+    let all = s["sessions"].as_array().cloned().unwrap_or_default();
+    let (going, left): (Vec<&Value>, Vec<&Value>) = all.iter().partition(|x| x["will"] != "none");
+    for x in left.iter().filter(|x| x["state"] == "missing") {
+        writeln!(out, "@{} has no session in this node.", field(x, "handle"))?;
+    }
+    if going.is_empty() {
+        let said = if !handles.is_empty() {
+            "Nothing to restart."
+        } else if a.outdated {
+            "Every agent session in this node runs its settings as they are now."
+        } else {
+            "No agent sessions in this node to restart."
+        };
+        writeln!(out, "{said}")?;
+        if !handles.is_empty() && left.iter().any(|x| x["state"] == "missing") {
+            bail!("no session in this node to restart");
+        }
+        return Ok(());
+    }
+    if a.dry_run {
+        writeln!(out, "Would restart, each when it's next idle, with the node's settings as they are now:")?;
+    } else {
+        writeln!(
+            out,
+            "Restarting {} when each is next idle: its conversation resumed in its pane, with the node's settings \
+             as they are now.",
+            if going.len() == 1 { "1 session".to_string() } else { format!("{} sessions", going.len()) }
+        )?;
+    }
+    for x in &going {
+        let state = field(x, "state");
+        let said = match (x["will"].as_str(), state.as_str()) {
+            (Some("put away"), _) => format!(
+                "{state}: put away once it's idle (the node didn't start it), then core starts it at its next post"
+            ),
+            (_, "idle") if a.dry_run => "idle".into(),
+            (_, "idle") => "idle: now".into(),
+            (_, _) if a.dry_run => state,
+            _ => format!("{state}: once it's idle"),
+        };
+        writeln!(out, "  {}{said}", who(x))?;
+    }
+    if a.dry_run {
+        writeln!(out, "Dry run: nothing changed.")?;
+    } else {
+        writeln!(out, "`pointman agents restart --status` says how each went.")?;
+    }
+    Ok(())
+}
+
+pub fn restart_here(a: &Restart, socket: Option<&Path>) -> Result<()> {
+    let socket = socket.map(crate::config::expand).unwrap_or_else(crate::config::default_socket);
+    restart_agents(a, &Socket(socket), &mut std::io::stdout())
+}
+
+/// `pointman upgrade`'s last step, once the node is upgraded (James, thread 7940 [9457]): the agent sessions an
+/// earlier build of the node started restart when each is next idle, so they take this build's settings.
+/// `build`: the build just installed, when the node restarts onto it: until the node that answers is that
+/// build (it's back in about 10 s), nothing is asked of it, for at most `wait`. Says what it did, in a line.
+pub fn restart_after_upgrade(
+    node: &dyn Node,
+    build: Option<&str>,
+    wait: Duration,
+    poll: Duration,
+    out: &mut dyn Write,
+) -> Result<()> {
+    let until = std::time::Instant::now() + wait;
+    let look = json!({"op": "agent.restart", "outdated": true, "dry_run": true});
+    loop {
+        let why = match node.ask(&look) {
+            Ok(v) if build.is_none_or(|b| v["build"] == b) => break,
+            Ok(_) => "the node isn't back on its new build yet".to_string(),
+            Err(e) => format!("{:#}", older(e)),
+        };
+        if std::time::Instant::now() >= until || build.is_none() {
+            writeln!(
+                out,
+                "  Agents' sessions weren't restarted ({why}): `pointman agents restart --outdated` restarts those an \
+                 earlier build started, when each is next idle."
+            )?;
+            return Ok(());
+        }
+        std::thread::sleep(poll);
+    }
+    let v = node.ask(&json!({"op": "agent.restart", "outdated": true})).map_err(older)?;
+    let going: Vec<String> = v["sessions"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|x| x["will"] != "none")
+        .map(|x| format!("@{}", field(x, "handle")))
+        .collect();
+    if going.is_empty() {
+        writeln!(out, "  Agents' sessions: every one runs this build's settings.")?;
+    } else {
+        writeln!(
+            out,
+            "  Agents' sessions an earlier build started restart when each is next idle, with this build's settings: \
+             {}. `pointman agents restart --status` says how; `--cancel` stops it, and `pointman upgrade \
+             --keep-sessions` doesn't do it.",
+            going.join(", ")
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -1141,5 +1336,173 @@ mod tests {
             [json!("agent.move.status"), json!("agent.move.cancel")]
         );
         assert_eq!(p.asked, 0);
+    }
+
+    // ------------------------------------------------------------ agents restart
+
+    /// The node's restart ops: its sessions (each `(handle, state, started by this build)`), what it was asked,
+    /// and the build it answers as (another, `looks` times, as an old node does until the new one is back).
+    struct Restarter {
+        sessions: Vec<(&'static str, &'static str, Option<bool>)>,
+        asked: RefCell<Vec<Value>>,
+        old_for: RefCell<usize>,
+        older: bool,
+    }
+
+    impl Node for Restarter {
+        fn ask(&self, line: &Value) -> Result<Value> {
+            self.asked.borrow_mut().push(line.clone());
+            if self.older {
+                bail!("no op \"{}\"", line["op"].as_str().unwrap());
+            }
+            let build = if *self.old_for.borrow() > 0 {
+                *self.old_for.borrow_mut() -= 1;
+                "old"
+            } else {
+                "new"
+            };
+            match line["op"].as_str().unwrap() {
+                "agent.restart" => {
+                    let named: Vec<String> = serde_json::from_value(line["handles"].clone()).unwrap_or_default();
+                    let mut out: Vec<Value> = self
+                        .sessions
+                        .iter()
+                        .filter(|(h, ..)| named.is_empty() || named.contains(&h.to_string()))
+                        .map(|(h, state, current)| {
+                            let will = match current {
+                                _ if *state == "exited" => "none",
+                                Some(true) if line["outdated"] == true => "none",
+                                None => "put away",
+                                _ => "restart",
+                            };
+                            json!({"handle": h, "pane": "w1:p1", "state": state, "will": will,
+                                   "current": current == &Some(true)})
+                        })
+                        .collect();
+                    for h in named.iter().filter(|h| !self.sessions.iter().any(|(s, ..)| s == h)) {
+                        out.push(json!({"handle": h, "state": "missing", "will": "none", "why": "no session in this node"}));
+                    }
+                    Ok(json!({"ok": true, "build": build, "sessions": out}))
+                }
+                "agent.restart.status" => Ok(json!({"ok": true, "build": build, "restarts": [
+                    {"handle": "loupe", "state": "restarted", "pane": "w1H:p1", "at": 1.0},
+                    {"handle": "shipwright", "state": "waiting", "waiting_on": "working"},
+                    {"handle": "scout", "state": "failed", "at": 1.0, "why": "it was ended, and didn't start again (x)"},
+                ]})),
+                "agent.restart.cancel" => Ok(json!({"ok": true, "cancelled": ["shipwright"]})),
+                other => bail!("no op {other}"),
+            }
+        }
+    }
+
+    fn restarter(sessions: Vec<(&'static str, &'static str, Option<bool>)>) -> Restarter {
+        Restarter { sessions, asked: RefCell::default(), old_for: RefCell::new(0), older: false }
+    }
+
+    fn restarting(names: &[String]) -> Restart<'_> {
+        Restart { names, dry_run: false, status: false, cancel: false, outdated: false }
+    }
+
+    fn run_restart(a: &Restart, n: &Restarter) -> (Result<()>, String) {
+        let mut out = Vec::new();
+        let r = restart_agents(a, n, &mut out);
+        (r, String::from_utf8(out).unwrap())
+    }
+
+    #[test]
+    fn every_session_restarts_when_it_is_next_idle_and_a_dry_run_only_says_so() {
+        let n = restarter(vec![("loupe", "blocked", Some(false)), ("shipwright", "working", Some(true)), ("scout", "idle", None)]);
+        let (r, said) = run_restart(&Restart { dry_run: true, ..restarting(&[]) }, &n);
+        assert!(r.is_ok(), "{said}");
+        assert_eq!(
+            said,
+            "Would restart, each when it's next idle, with the node's settings as they are now:\n  @loupe         blocked\n  \
+             @shipwright    working\n  @scout         idle: put away once it's idle (the node didn't start it), then core \
+             starts it at its next post\nDry run: nothing changed.\n"
+        );
+        assert_eq!(n.asked.borrow()[0], json!({"op": "agent.restart", "handles": [], "dry_run": true, "outdated": false}));
+        let (r, said) = run_restart(&restarting(&[]), &n);
+        assert!(r.is_ok());
+        assert!(said.starts_with("Restarting 3 sessions when each is next idle: its conversation resumed in its pane"), "{said}");
+        assert!(said.contains("  @loupe         blocked: once it's idle\n"), "{said}");
+        assert!(said.ends_with("`pointman agents restart --status` says how each went.\n"), "{said}");
+        // only another build's: one this build started is left
+        let (_, said) = run_restart(&Restart { outdated: true, ..restarting(&[]) }, &n);
+        assert!(said.starts_with("Restarting 2 sessions") && !said.contains("@shipwright"), "{said}");
+        let n = restarter(vec![("shipwright", "idle", Some(true))]);
+        let (r, said) = run_restart(&Restart { outdated: true, ..restarting(&[]) }, &n);
+        assert!(r.is_ok());
+        assert_eq!(said, "Every agent session in this node runs its settings as they are now.\n");
+        let (_, said) = run_restart(&restarting(&[]), &restarter(vec![]));
+        assert_eq!(said, "No agent sessions in this node to restart.\n");
+    }
+
+    #[test]
+    fn named_ones_only_and_one_with_no_session_is_said() {
+        let n = restarter(vec![("loupe", "idle", Some(false)), ("shipwright", "working", Some(false))]);
+        let names = ["@Loupe".to_string(), "ghost".to_string()];
+        let (r, said) = run_restart(&restarting(&names), &n);
+        assert!(r.is_ok(), "{said}");
+        assert_eq!(n.asked.borrow()[0]["handles"], json!(["loupe", "ghost"]));
+        assert!(said.starts_with("@ghost has no session in this node.\nRestarting 1 session when"), "{said}");
+        assert!(said.contains("  @loupe         idle: now\n") && !said.contains("shipwright"), "{said}");
+        // nothing to restart among those named: the command fails
+        let names = ["ghost".to_string()];
+        let (r, said) = run_restart(&restarting(&names), &n);
+        assert_eq!(r.unwrap_err().to_string(), "no session in this node to restart");
+        assert_eq!(said, "@ghost has no session in this node.\nNothing to restart.\n");
+    }
+
+    #[test]
+    fn status_cancel_and_an_older_node() {
+        let n = restarter(vec![]);
+        let (r, said) = run_restart(&Restart { status: true, ..restarting(&[]) }, &n);
+        assert!(r.is_ok());
+        assert!(said.starts_with("Restarts since the node started:\n  @loupe         restarted "), "{said}");
+        assert!(said.contains(" ago, in pane w1H:p1\n  @shipwright    waiting: working\n"), "{said}");
+        assert!(said.contains("  @scout         failed ") && said.ends_with(": it was ended, and didn't start again (x)\n"));
+        let (r, said) = run_restart(&Restart { cancel: true, ..restarting(&[]) }, &n);
+        assert!(r.is_ok());
+        assert_eq!(said, "Not restarting @shipwright: nothing else changed.\n");
+        assert_eq!(
+            n.asked.borrow().iter().map(|l| l["op"].clone()).collect::<Vec<_>>(),
+            [json!("agent.restart.status"), json!("agent.restart.cancel")]
+        );
+        let old = Restarter { older: true, ..restarter(vec![]) };
+        let (r, _) = run_restart(&restarting(&[]), &old);
+        assert!(r.unwrap_err().to_string().contains("this machine's node is older than this command"));
+    }
+
+    #[test]
+    fn an_upgrade_restarts_another_builds_sessions_once_the_new_node_answers() {
+        let up = |n: &Restarter, build: Option<&str>| {
+            let mut out = Vec::new();
+            restart_after_upgrade(n, build, Duration::from_millis(200), Duration::from_millis(1), &mut out).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        // the old node answers for a moment as it restarts: nothing is asked of it but a look
+        let n = restarter(vec![("loupe", "blocked", Some(false)), ("shipwright", "working", None), ("scout", "idle", Some(true))]);
+        *n.old_for.borrow_mut() = 3;
+        let said = up(&n, Some("new"));
+        assert_eq!(
+            said,
+            "  Agents' sessions an earlier build started restart when each is next idle, with this build's settings: \
+             @loupe, @shipwright. `pointman agents restart --status` says how; `--cancel` stops it, and `pointman \
+             upgrade --keep-sessions` doesn't do it.\n"
+        );
+        let asked = n.asked.borrow();
+        assert!(asked[..4].iter().all(|l| l["dry_run"] == true && l["outdated"] == true), "{asked:?}");
+        assert_eq!(asked[4], json!({"op": "agent.restart", "outdated": true}));
+        // the node wasn't restarted: whichever build it is, at once
+        let n = restarter(vec![("scout", "idle", Some(true))]);
+        assert_eq!(up(&n, None), "  Agents' sessions: every one runs this build's settings.\n");
+        assert_eq!(n.asked.borrow().len(), 2);
+        // never back on the new build, or a node from before restarts: said, nothing asked
+        let n = restarter(vec![("loupe", "idle", Some(false))]);
+        *n.old_for.borrow_mut() = usize::MAX;
+        assert!(up(&n, Some("new")).starts_with("  Agents' sessions weren't restarted (the node isn't back on its new build yet)"));
+        assert!(n.asked.borrow().iter().all(|l| l["dry_run"] == true));
+        let old = Restarter { older: true, ..restarter(vec![]) };
+        assert!(up(&old, None).contains("this machine's node is older than this command"));
     }
 }

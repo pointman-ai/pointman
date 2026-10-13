@@ -31,6 +31,9 @@
 //! - **Sessions to core:** `POST /v1/node/agent/resident` with every session (`{handle, state, session_id,
 //!   since, state_since}`), whenever one changes (core replaces its last report). A core without that
 //!   endpoint (404) is carried on past.
+//! - **Restarts** (restarts.rs): a resident session keeps the command line it started with, so one an earlier
+//!   build of the node started has that build's settings. [`Waker::restart`] ends an idle one in its pane and
+//!   resumes its conversation there with this build's.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
@@ -1041,6 +1044,9 @@ struct Launched {
     /// When it last moved, so a session doesn't move again at once.
     #[serde(default)]
     moved_at: f64,
+    /// The build of the node that started it ([`build_of`]): "" for one from before builds were kept.
+    #[serde(default)]
+    build: String,
 }
 
 impl Launched {
@@ -1151,6 +1157,35 @@ fn resume_argv(argv: &[String]) -> Vec<String> {
         .collect()
 }
 
+/// A kept command line with `settings` as its `--settings`, given what it had there (its servers' rules)
+/// without the hooks: one from before the node gave its sessions settings gets them after `--mcp-config`,
+/// where [`argv`] puts them.
+fn with_settings(argv: &[String], settings: impl FnOnce(Option<Value>) -> Value) -> Vec<String> {
+    let mut a = argv.to_vec();
+    match a.iter().position(|x| x == "--settings").filter(|i| i + 1 < a.len()) {
+        Some(i) => {
+            let mut had = serde_json::from_str::<Value>(&a[i + 1]).ok().filter(Value::is_object);
+            if let Some(m) = had.as_mut().and_then(Value::as_object_mut) {
+                m.remove("hooks");
+            }
+            a[i + 1] = settings(had).to_string();
+        }
+        None => {
+            let at = a.iter().position(|x| x == "--mcp-config").map_or(a.len(), |i| (i + 2).min(a.len()));
+            a.splice(at..at, ["--settings".to_string(), settings(None).to_string()]);
+        }
+    }
+    a
+}
+
+/// Which build of the node a program file is: its inode, size and modification time, so an install (a new
+/// file renamed over the old) or a build written in place is another. None when it can't be read.
+pub fn build_of(exe: &Path) -> Option<String> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(exe).ok()?;
+    Some(format!("{:x}-{:x}-{:x}.{:x}", m.ino(), m.size(), m.mtime(), m.mtime_nsec()))
+}
+
 /// The account a session should move to: the hooks' pick when it isn't the one it's on. A session the
 /// hooks never placed runs on the machine's own login (rota's `default`).
 fn move_to(on: Option<&str>, pick: Option<&str>) -> Option<String> {
@@ -1165,6 +1200,8 @@ const MOVED_STAYS: f64 = 120.0;
 const RUN_ENDING_WAIT: Duration = Duration::from_secs(20);
 /// A wake this slow says where its time went.
 const SLOW_WAKE: Duration = Duration::from_secs(1);
+/// How long `/exit` has to end a session being restarted.
+const RESTART_EXIT_WAIT: Duration = Duration::from_secs(30);
 
 /// Where a `claude -p` run's stream and errors are kept: the Python node's place on a Mac, so what reads
 /// them (bench/wake_split.py) still finds them; the node's state elsewhere.
@@ -1249,6 +1286,22 @@ pub struct Waker {
     held: Mutex<HashMap<String, Vec<Held>>>,
     /// What sessions' hooks say: told which agent each session it starts is.
     status: std::sync::OnceLock<Arc<crate::status::Status>>,
+    /// This node's build ([`build_of`] its program as it started), kept with each session it starts.
+    build: String,
+}
+
+/// How [`Waker::restart`] went.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Restarted {
+    /// Resumed in its pane with this build's settings.
+    InPlace { pane: String },
+    /// One this node doesn't remember starting (no command line kept): put away, for core to start at its
+    /// next post as this build starts any.
+    PutAway,
+    /// Not now: what it's doing (working, blocked, answering a post, someone typing in it).
+    NotNow(String),
+    /// Its session isn't open (closed, or its program ended): core starts it at its next post.
+    Closed,
 }
 
 /// A wake or prompt for an agent being moved into the node, kept until it's here.
@@ -1294,7 +1347,9 @@ impl Waker {
         let logs = run_logs(&opts.state_dir);
         let print = crate::runs::Runs::new(stream.clone(), logs);
         print.adopt(); // `claude -p` runs a previous node started: their keepers kept them going
+        let build = build_of(&opts.relay.exe).unwrap_or_default();
         let w = Waker {
+            build,
             opts,
             sessions,
             stream,
@@ -1580,6 +1635,7 @@ impl Waker {
             connectors: wake.mcp_servers.iter().filter(|g| crate::connectors::is_connector(g)).cloned().collect(),
             account: None,
             moved_at: 0.0,
+            build: self.build.clone(),
         };
         // the account it runs on (rota), as a run's: the hooks' env goes in the owner-only launch file
         let mut env = base;
@@ -1968,6 +2024,7 @@ impl Waker {
             connectors: c.wake.mcp_servers.iter().filter(|g| crate::connectors::is_connector(g)).cloned().collect(),
             account: None,
             moved_at: 0.0,
+            build: self.build.clone(),
         };
         // the account it runs on (rota), as a wake's
         let mut env = base;
@@ -2064,13 +2121,15 @@ impl Waker {
             .await?;
         let mut env = l.env.clone();
         env.extend(prepared.env);
+        // resumed with this build's settings, as a restart resumes it
+        let argv = self.current_argv(&l.argv);
         let answer = self
             .sessions
             .handle(sessions::Request {
                 op: "session.start".into(),
                 handle: Some(handle.to_string()),
                 folder: Some(l.folder.clone()),
-                argv: Some(l.argv.clone()),
+                argv: Some(argv.clone()),
                 env: Some(env),
                 label: Some(l.label.clone()),
                 text: None,
@@ -2088,6 +2147,7 @@ impl Waker {
         }
         l.account = Some(to.clone());
         l.moved_at = now();
+        (l.argv, l.build) = (argv, self.build.clone());
         self.launched.lock().unwrap().insert(handle.to_string(), l);
         self.keep();
         info!("session @{handle} moved from {from} to {to} (resumed)");
@@ -2132,6 +2192,130 @@ impl Waker {
                 }
             }
         }
+    }
+
+    // ------------------------------------------------------------ restarts (restarts.rs)
+
+    /// This node's build ([`build_of`] its program as it started).
+    pub fn build(&self) -> &str {
+        &self.build
+    }
+
+    /// The build of the node that started the agent's session, as it was kept ("" from before builds were);
+    /// None when this node doesn't remember starting it.
+    pub fn started_by(&self, handle: &str) -> Option<String> {
+        self.launched.lock().unwrap().get(handle).map(|l| l.build.clone())
+    }
+
+    /// Whether the agent is answering a post: a run of core's going in its session, or a `claude -p` run of it.
+    pub fn answering(&self, handle: &str) -> bool {
+        self.live.lock().unwrap().values().any(|r| r.handle == handle) || self.runs.has(handle).is_some()
+    }
+
+    /// A kept command line with this build's `--settings`: its hooks, and its servers' rules as they were.
+    fn current_argv(&self, argv: &[String]) -> Vec<String> {
+        with_settings(argv, |had| self.session_settings(had))
+    }
+
+    /// An idle resident session started again in its own pane with this build's settings, its conversation
+    /// resumed (`--resume`, the same id) on the account the hooks (rota) pick now. Only when it's idle, answers
+    /// no post and has nothing in its prompt box, twice a second apart; then `/exit` ends it there. One the node
+    /// doesn't remember starting (no command line kept) is put away instead, for core to start at its next post
+    /// as this build starts any. The agent's prompts and wakes wait meanwhile.
+    pub async fn restart(&self, handle: &str) -> Result<Restarted, String> {
+        let moving = self.move_lock(handle);
+        let _moving = moving.lock().await;
+        let waking = self.wake_lock(handle);
+        let _waking = waking.lock().await;
+        let mut pane = String::new();
+        for look in 0..2 {
+            if look > 0 {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            if self.answering(handle) {
+                return Ok(Restarted::NotNow("answering a post".into()));
+            }
+            let req =
+                sessions::Request { op: "session.status".into(), handle: Some(handle.into()), ..Default::default() };
+            let status = self.sessions.handle(req).await?;
+            match status["state"].as_str().unwrap_or("missing") {
+                "missing" | "exited" => return Ok(Restarted::Closed),
+                "idle" => {}
+                other => return Ok(Restarted::NotNow(other.to_string())),
+            }
+            pane = status["pane"].as_str().unwrap_or_default().to_string();
+            let screen = self.sessions.screen(&pane, false).await.unwrap_or_default();
+            match crate::moves::prompt_box(&screen).as_deref() {
+                Some("") => {}
+                Some(_) => return Ok(Restarted::NotNow("text in its prompt box".into())),
+                None => return Ok(Restarted::NotNow("no prompt box on its screen".into())),
+            }
+        }
+        let stop =
+            || sessions::Request { op: "session.stop".into(), handle: Some(handle.into()), ..Default::default() };
+        let Some(mut l) = self.launched.lock().unwrap().get(handle).cloned() else {
+            self.sessions.handle(stop()).await?;
+            info!(
+                "session @{handle} put away to restart: the node didn't start it, so core starts it at its next post"
+            );
+            return Ok(Restarted::PutAway);
+        };
+        let id = self.known.lock().unwrap().get(handle).cloned().or_else(|| {
+            l.argv.windows(2).find(|w| w[0] == "--resume").map(|w| w[1].clone()).filter(|id| valid_uuid(id))
+        });
+        // the account it goes on (rota), asked before it's ended
+        let prepared = self.runs.prepare(l.info()).await;
+        pane = self.sessions.end(handle, RESTART_EXIT_WAIT).await?;
+        if let (Some(status), Some(id)) = (self.status.get(), &id) {
+            status.expect(id, handle, true);
+        }
+        let mut env = l.env.clone();
+        env.insert("PATH".into(), session_path());
+        if let Some(p) = &prepared {
+            env.extend(p.env.clone());
+        }
+        let argv = self.current_argv(&l.argv);
+        let start = |argv: Vec<String>| sessions::Request {
+            op: "session.start".into(),
+            handle: Some(handle.to_string()),
+            folder: Some(l.folder.clone()),
+            argv: Some(argv),
+            env: Some(env.clone()),
+            label: Some(l.label.clone()),
+            text: None,
+        };
+        let mut answer = self.sessions.handle(start(argv.clone())).await;
+        let exited = |a: &Result<Value, String>| a.as_ref().is_ok_and(|a| a["state"] == "exited");
+        if exited(&answer) && self.never_saved(&pane).await {
+            // a conversation Claude Code never saved (no turn ever finished): a new one under the same id, as a
+            // wake starts it
+            let fresh = argv.iter().map(|a| if a == "--resume" { "--session-id".into() } else { a.clone() }).collect();
+            answer = self.sessions.handle(start(fresh)).await;
+        }
+        let state = answer.as_ref().ok().and_then(|a| a["state"].as_str()).unwrap_or("missing").to_string();
+        let asked = state == "blocked" && answer.as_ref().is_ok_and(|a| a["hooked"] != true);
+        if answer.is_err() || matches!(state.as_str(), "exited" | "missing") || asked {
+            if asked {
+                // a question at start the node doesn't answer: put away, as a wake's would be
+                let _ = self.sessions.handle(stop()).await;
+            }
+            self.launched.lock().unwrap().remove(handle);
+            self.keep();
+            let why = match answer {
+                Err(e) => e,
+                Ok(a) if asked => format!("it asked {} at start", a["question"].as_str().unwrap_or("a question")),
+                Ok(_) => format!("it {state} as it started"),
+            };
+            return Err(format!("it was ended, and didn't start again ({why}): core resumes it at its next post"));
+        }
+        if let Some(a) = prepared.and_then(|p| p.account) {
+            l.account = Some(a);
+        }
+        (l.argv, l.build, l.moved_at) = (argv, self.build.clone(), now());
+        self.launched.lock().unwrap().insert(handle.to_string(), l);
+        self.keep();
+        info!("session @{handle} restarted in pane {pane} ({state}) with this build's settings");
+        Ok(Restarted::InPlace { pane })
     }
 
     /// Watches the sessions: finishes runs, and tells core what its sessions are doing.
@@ -2507,6 +2691,7 @@ mod tests {
             connectors: vec!["claude.ai Google Drive".into()],
             account: Some("aurelio-team".into()),
             moved_at: 0.0,
+            build: "1a2b-3c-4d.0".into(),
         };
         assert_eq!(
             l.info(),
@@ -2529,6 +2714,57 @@ mod tests {
         .unwrap();
         assert_eq!(before.runs.len(), 1);
         assert!(before.session_ids.is_empty() && before.residents.is_empty());
+        // one an earlier node kept has no build: started by another as far as a restart goes
+        let mut earlier = serde_json::to_value(&l).unwrap();
+        earlier.as_object_mut().unwrap().remove("build");
+        let kept: Kept = serde_json::from_value(json!({"runs": [], "residents": [earlier]})).unwrap();
+        assert_eq!(kept.residents[0].build, "");
+    }
+
+    #[test]
+    fn a_restart_resumes_with_this_builds_settings() {
+        let hooks = |had: Option<Value>| {
+            let mut s = had.unwrap_or_else(|| json!({}));
+            s["hooks"] = json!({"Stop": "pointman hook Stop"});
+            s
+        };
+        let w = parse_wake(&with("session", json!({"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "resume"})))
+            .unwrap();
+        let mcp = Path::new("/s/agents-mcp/scene.json");
+        let settings_of = |a: &[String]| -> Value {
+            let i = a.iter().position(|x| x == "--settings").expect("--settings");
+            serde_json::from_str(&a[i + 1]).unwrap()
+        };
+        // started by a node with no hooks, but its servers' rules: those stay, this build's hooks go in
+        let rules = json!({"allowedMcpServers": [{"serverName": "pointman"}], "hooks": {"Stop": "old"}});
+        let old = resume_argv(&argv(Path::new("/b/claude"), &w, mcp, Some(&rules), true));
+        let new = with_settings(&old, hooks);
+        assert_eq!(new.len(), old.len(), "nothing else added or dropped");
+        assert_eq!(
+            settings_of(&new),
+            json!({"allowedMcpServers": [{"serverName": "pointman"}], "hooks": {"Stop": "pointman hook Stop"}})
+        );
+        let others = |a: &[String]| a.iter().filter(|x| !x.starts_with('{')).cloned().collect::<Vec<_>>();
+        assert_eq!(others(&new), others(&old), "the same conversation, flags and channel");
+        assert!(new.windows(2).any(|p| p[0] == "--resume" && p[1] == w.session_id));
+        // started with no --settings at all: they go in after its MCP config, where a wake's go
+        let bare = resume_argv(&argv(Path::new("/b/claude"), &w, mcp, None, true));
+        let new = with_settings(&bare, hooks);
+        assert_eq!(new.len(), bare.len() + 2);
+        let at = new.iter().position(|x| x == "--mcp-config").unwrap();
+        assert_eq!(new[at + 2], "--settings");
+        assert_eq!(settings_of(&new), json!({"hooks": {"Stop": "pointman hook Stop"}}));
+        // a build is the program file: another file (an install renames a new one over it) is another build
+        let d = scratch("build");
+        let exe = d.join("pointman-node");
+        std::fs::write(&exe, "one").unwrap();
+        let first = build_of(&exe).unwrap();
+        assert_eq!(build_of(&exe).as_deref(), Some(first.as_str()));
+        std::fs::write(d.join("new"), "two").unwrap();
+        std::fs::rename(d.join("new"), &exe).unwrap();
+        assert_ne!(build_of(&exe).unwrap(), first);
+        assert_eq!(build_of(&d.join("missing")), None);
+        std::fs::remove_dir_all(&d).ok();
     }
 
     #[test]

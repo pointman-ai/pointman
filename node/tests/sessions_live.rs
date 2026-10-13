@@ -40,7 +40,7 @@ fn pointman_node_cli_tools() -> String {
         "channel",
         "machine fingerprint",
         "restart",
-        "agents",
+        "agents list",
         "list",
         "status",
     ];
@@ -894,7 +894,8 @@ async fn core_wakes_resident_agents_through_the_node() {
     // 11. the log: who, where and why, never a prompt, a token or argv
     let log = node.log_text();
     assert!(log.contains("core doesn't take resident sessions' states yet (404)"), "{log}");
-    assert_eq!(log.matches("(404)").count(), 1, "said once");
+    // (needs.rs says its own 404 once too)
+    assert_eq!(log.matches("resident sessions' states yet (404)").count(), 1, "said once");
     assert!(log.contains("session @scout: answered \"loading development channels\" at start"), "{log}");
     for secret in [
         "You are @scout",
@@ -907,4 +908,186 @@ async fn core_wakes_resident_agents_through_the_node() {
     ] {
         assert!(!log.contains(secret), "{secret:?} is in the node's log:\n{log}");
     }
+}
+
+/// Restarting agents' sessions when each is next idle (`pointman agents restart`, restarts.rs; James, thread 7940
+/// [9454]): sessions an earlier node started, whose kept command lines have no hooks (no `--settings` at all). An
+/// idle one restarts in its own pane, its conversation resumed with this build's settings; a busy one waits until
+/// it's idle; one the node didn't start is put away. The stand-in plays claude.
+#[tokio::test]
+#[ignore = "starts the pointman-node-test herdr session; run with --ignored"]
+async fn sessions_restart_when_each_is_next_idle() {
+    let Some(bin) = herdr_bin() else {
+        eprintln!("skipped: no herdr (set MB_HERDR_BIN)");
+        return;
+    };
+    stop_test_server();
+    let _stop = StopsTheServer;
+    let dir = Scratch::new("restarts");
+    let standin = standin(&dir);
+    let config = dir.path("herdr.toml");
+    std::fs::write(&config, CONFIG).unwrap();
+    let base = dir.0.canonicalize().unwrap();
+    let folder = |h: &str| {
+        let f = base.join("agents").join(h);
+        std::fs::create_dir_all(&f).unwrap();
+        // the stand-in draws Claude Code's empty prompt box when it's idle, as a restart looks for
+        std::fs::write(f.join(".standin-box"), "").unwrap();
+        f
+    };
+    let (scout, ranger, stray) = (folder("scout"), folder("ranger"), folder("stray"));
+    let id = |n: u8| format!("3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b{n:02x}");
+    // as an earlier node started them, and kept them in wakes.json: no --settings, so no hooks
+    let old_argv = |h: &str, n: u8| -> Vec<String> {
+        let mcp = base.join(format!("agents-mcp/{h}.json")).to_string_lossy().to_string();
+        let exe = standin.to_string_lossy().to_string();
+        let a = [exe, "--permission-mode".into(), "auto".into(), "--name".into(), format!("board @{h}"), "--mcp-config".into()];
+        a.into_iter().chain([mcp, "--resume".into(), id(n)]).collect()
+    };
+    let kept = |h: &str, n: u8, f: &Path| {
+        json!({"handle": h, "argv": old_argv(h, n), "folder": f, "label": format!("@{h}"), "env": {"PATH": "/usr/bin:/bin"},
+               "client": "claude", "model": null, "connectors": [], "account": null})
+    };
+    let wakes = json!({"runs": [], "session_ids": {"scout": id(1), "ranger": id(2)},
+                       "residents": [kept("scout", 1, &scout), kept("ranger", 2, &ranger)]});
+    std::fs::write(dir.path("wakes.json"), wakes.to_string()).unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let (cfg, binp) = (config.to_string_lossy().to_string(), bin.to_string_lossy().to_string());
+    let extra =
+        ["--herdr-session", SESSION, "--herdr-config", cfg.as_str(), "--herdr-bin", binp.as_str(), "--wake-poll-ms", "150"];
+    let node = Node::start_with_env(&dir, &core.url(), TOKEN, &extra, &xdg());
+    core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
+    let sock = node.socket.clone();
+    let start = |h: &str, argv: Vec<String>, f: &Path| {
+        json!({"id": 2, "op": "session.start", "handle": h, "folder": f, "argv": argv, "env": {}, "label": format!("@{h}")})
+    };
+    let mut panes = std::collections::HashMap::new();
+    for (h, argv, f) in [
+        ("scout", old_argv("scout", 1), &scout),
+        ("ranger", old_argv("ranger", 2), &ranger),
+        ("stray", vec![standin.to_string_lossy().to_string()], &stray),
+    ] {
+        let s = op(&sock, start(h, argv, f)).await;
+        assert_eq!(s["state"], "idle", "{s}");
+        panes.insert(h, s["pane"].as_str().unwrap().to_string());
+    }
+    let launched = |f: &Path| -> Vec<String> {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(f.join(".standin-launch.json")).unwrap()).unwrap();
+        serde_json::from_value(v["argv"].clone()).unwrap()
+    };
+    assert!(!launched(&scout).contains(&"--settings".to_string()));
+    // ranger is mid-turn, as its hooks say
+    let hook = |event: &str, pane: &str| {
+        let input = json!({"session_id": "live-ranger", "hook_event_name": event, "cwd": ranger, "prompt": "x"});
+        let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
+            .args(["hook", event, "--socket"])
+            .arg(&sock)
+            .env("HERDR_ENV", "1")
+            .env("HERDR_PANE_ID", pane)
+            .env("HERDR_SOCKET_PATH", test_socket())
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
+        assert!(child.wait().unwrap().success());
+    };
+    hook("SessionStart", &panes["ranger"]);
+    hook("UserPromptSubmit", &panes["ranger"]);
+    assert_eq!(status(&sock, "ranger").await["state"], "working");
+
+    // the CLI's dry run: which would restart, and how, changing nothing
+    let cli = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
+            .args(["agents", "restart"])
+            .args(args)
+            .arg("--socket")
+            .arg(&sock)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{out:?}");
+        String::from_utf8(out.stdout).unwrap()
+    };
+    let said = cli(&["--dry-run"]);
+    println!("{said}");
+    assert_eq!(
+        said,
+        "Would restart, each when it's next idle, with the node's settings as they are now:\n  @ranger        working\n  \
+         @scout         idle\n  @stray         idle: put away once it's idle (the node didn't start it), then core starts it \
+         at its next post\nDry run: nothing changed.\n"
+    );
+    assert_eq!(cli(&["--status"]), "This node hasn't restarted any agent's session since it started.\n");
+
+    // every one: scout restarts at once, in its own pane, with this build's settings (its hooks)
+    let t = Instant::now();
+    let said = cli(&[]);
+    assert!(said.starts_with("Restarting 3 sessions when each is next idle"), "{said}");
+    let restart_of = |h: &'static str| {
+        let sock = sock.clone();
+        async move {
+            let s = op(&sock, json!({"id": 9, "op": "agent.restart.status"})).await;
+            s["restarts"].as_array().unwrap().iter().find(|r| r["handle"] == h).cloned().unwrap_or_default()
+        }
+    };
+    let until = |h: &'static str, want: &'static str, secs: u64| {
+        let restart_of = &restart_of;
+        async move {
+            let t = Instant::now();
+            loop {
+                let r = restart_of(h).await;
+                if r["state"] == want {
+                    return r;
+                }
+                assert!(t.elapsed() < Duration::from_secs(secs), "@{h} never {want}: {r}");
+                tokio::time::sleep(Duration::from_millis(100)).await;
+            }
+        }
+    };
+    let r = until("scout", "restarted", 30).await;
+    println!("scout restarted {:.1} s after it was asked: {r}", t.elapsed().as_secs_f64());
+    assert_eq!(r["pane"].as_str(), Some(panes["scout"].as_str()), "its own pane");
+    let argv = launched(&scout);
+    let at = argv.iter().position(|a| a == "--settings").expect("--settings now");
+    let settings: Value = serde_json::from_str(&argv[at + 1]).unwrap();
+    for event in ["SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop", "SessionEnd"] {
+        assert!(settings["hooks"][event].is_array(), "no {event} hook: {settings}");
+    }
+    assert!(argv.windows(2).any(|w| w[0] == "--resume" && w[1] == id(1)), "the same conversation: {argv:?}");
+    wait_state(&sock, "scout", &["idle"], 10).await;
+    // the one the node didn't start is put away, for core to start at its next post
+    until("stray", "put away", 30).await;
+    assert_eq!(status(&sock, "stray").await["state"], "missing");
+    // ranger waits while it works
+    let r = restart_of("ranger").await;
+    assert_eq!((r["state"].as_str(), r["waiting_on"].as_str()), (Some("waiting"), Some("working")), "{r}");
+    assert!(!launched(&ranger).contains(&"--settings".to_string()));
+
+    // its turn over: it restarts too, in its own pane
+    hook("Stop", &panes["ranger"]);
+    let r = until("ranger", "restarted", 30).await;
+    assert_eq!(r["pane"].as_str(), Some(panes["ranger"].as_str()));
+    assert!(launched(&ranger).contains(&"--settings".to_string()));
+    let said = cli(&["--status"]);
+    println!("{said}");
+    assert!(said.contains("  @ranger        restarted ") && said.contains("  @stray         put away "), "{said}");
+
+    // this build started both now: an upgrade's restart (another build's only) leaves them
+    let v = op(&sock, json!({"id": 10, "op": "agent.restart", "outdated": true, "dry_run": true})).await;
+    let wills: Vec<(&str, &str)> = v["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| (s["handle"].as_str().unwrap(), s["will"].as_str().unwrap()))
+        .collect();
+    assert_eq!(wills, [("ranger", "none"), ("scout", "none")], "{v}");
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(dir.path("wakes.json")).unwrap()).unwrap();
+    assert!(kept["residents"].as_array().unwrap().iter().all(|r| r["build"] == v["build"]), "{kept}");
+    let log = node.log_text();
+    assert!(log.contains("session @scout restarted in pane") && log.contains("session @ranger ended in pane"), "{log}");
+    // nothing left for the next test: herdr would restore their tabs
+    for h in ["scout", "ranger"] {
+        assert_eq!(op(&sock, json!({"id": 11, "op": "session.stop", "handle": h})).await["ok"], true);
+    }
+    assert_eq!(op(&sock, json!({"id": 12, "op": "session.list"})).await["sessions"], json!([]));
 }

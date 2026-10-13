@@ -42,6 +42,7 @@ Agents
   pointman spawn | despawn              as /spawn and /despawn
   pointman agents register [handle…]    register agents nothing wakes, where they run
   pointman agents move <name>           bring a session running elsewhere into this node
+  pointman agents restart [name…]       restart sessions in this node when each is next idle
   pointman agents add|list|remove|grant|revoke
   pointman health · nodes
 
@@ -206,7 +207,9 @@ pointman remove rota
   beside the old one, and the old one stops only once the new one is running. If the new one doesn't
   start within 30 seconds, the old one carries on, and `pointman health` says why. With no names,
   `upgrade` updates the node itself last, when core runs a newer build, and restarts it. Agents' runs
-  carry on.
+  carry on. Then each agent session an earlier build of the node started restarts when it's next idle,
+  so it has this build's settings (`pointman agents restart --outdated`, below); its last line says
+  which. `--keep-sessions` leaves them as they are.
 - **`pointman remove`** stops the extension and takes it off this node. Its files stay, so adding it back
   is quick, and the workspace's catalogue keeps it.
 - **For development,** `pointman add ~/src/pointman-rota` installs a folder you have (a clone). Run it
@@ -302,6 +305,34 @@ It works from any machine: an agent core saw on another one is moved by that mac
 `--node N` moves it to another node: the node it's on ends it and hands its conversation over sealed to N's
 machine key, and N resumes it (in `--folder F`, else its folder with N's home folder). A
 session suspended (^Z) outside herdr is ended and moved; one running outside herdr has to be ended there first.
+
+**`pointman agents restart [name…] [--outdated] [--dry-run]`** restarts the agent sessions in this node, every
+one or those named, each when it's next idle (James, thread 7940 [9454]). A session keeps the settings it was
+started with, so one an earlier build of the node started has that build's: before hooks, no Needs you records
+from it. Each waits until it's idle, answers no post and has nothing in its prompt box, never mid-turn or while
+it asks something; then it's ended in its pane with `/exit` and its conversation resumed there, on the account
+rota picks now, with the node's settings as they are now. `--outdated` takes only those an earlier build started
+(what `pointman upgrade` does). `claude -p` runs are left alone: they end with their turn. A session the node
+doesn't remember starting is put away instead, and core starts it at its next post.
+
+```text
+$ pointman agents restart --dry-run
+Would restart, each when it's next idle, with the node's settings as they are now:
+  @loupe         blocked
+  @shipwright    working
+Dry run: nothing changed.
+$ pointman agents restart
+Restarting 2 sessions when each is next idle: its conversation resumed in its pane, with the node's settings as they are now.
+  @loupe         blocked: once it's idle
+  @shipwright    working: once it's idle
+`pointman agents restart --status` says how each went.
+$ pointman agents restart --status
+Restarts since the node started:
+  @loupe         restarted 2 min ago, in pane w1H:p1
+  @shipwright    waiting: working
+```
+
+`--cancel` stops those still waiting. A node that restarts forgets what was waiting.
 
 The rest are this machine's wake.toml, which the node used to wake agents from:
 

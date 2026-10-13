@@ -35,6 +35,8 @@ pub struct Ctx {
     pub added_kinds: Vec<String>,
     /// Sessions moved into the node (`pointman agents move`, MB-418).
     pub moves: Option<Arc<crate::moves::Moves>>,
+    /// Sessions restarted when each is next idle (`pointman agents restart`).
+    pub restarts: Option<Arc<crate::restarts::Restarts>>,
     /// What sessions' hooks say (`session.report`).
     pub status: Arc<crate::status::Status>,
 }
@@ -168,6 +170,11 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
                 Some(m) => m.answer(op, line).await,
                 None => Err("this node doesn't move sessions in".into()),
             },
+            // sessions restarted when each is next idle: only from this socket, never from core
+            op if crate::restarts::OPS.contains(&op) => match &ctx.restarts {
+                Some(r) => r.answer(op, line).await,
+                None => Err("this node doesn't restart sessions".into()),
+            },
             // a Claude Code session's hook: what it's doing now (status.rs)
             "session.report" => {
                 #[derive(serde::Deserialize)]
@@ -285,6 +292,7 @@ mod tests {
             extensions: None,
             added_kinds: vec!["health.check".into()],
             moves: None,
+            restarts: None,
             status,
         };
         let v: Value = serde_json::from_str(&answer("nope", &ctx).await).unwrap();

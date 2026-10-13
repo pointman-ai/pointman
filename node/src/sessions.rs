@@ -1014,6 +1014,43 @@ impl Sessions {
         Ok(json!({"ok": true, "stopped": true}))
     }
 
+    /// Ends the agent's program and keeps its pane, so it can start again there (a restart, wakes.rs): `/exit`
+    /// through herdr's `agent.prompt` (a paste, so Claude Code's vim mode doesn't matter), then the pane's shell
+    /// back within `wait`. Its pane. Nothing is sent to one that has exited already.
+    pub async fn end(&self, handle: &str, wait: Duration) -> Result<String, String> {
+        let lock = self.lock_for(handle);
+        let _guard = lock.lock().await;
+        let herdr = self.herdr(false).await?;
+        let snap = herdr.session_snapshot().await.map_err(|e| herr(&e))?;
+        let found = self.find(&snap, handle).ok_or_else(|| format!("no session for @{handle}"))?;
+        let pane = found.pane.pane_id.clone();
+        if self.state_of(&herdr, &found.pane).await == State::Exited {
+            return Ok(pane);
+        }
+        let exit = AgentPrompt { target: pane.clone(), text: "/exit".into(), wait: None };
+        if let Err(e) = herdr.agent_prompt(&exit).await {
+            self.lost(&e).await;
+            return Err(format!("herdr wouldn't send @{handle}'s session /exit ({})", herr(&e)));
+        }
+        let until = Instant::now() + wait;
+        loop {
+            match herdr.pane_process_info(&pane).await {
+                Ok(pi) if pi.shell_pid.is_some() && pi.foreground_process_group_id == pi.shell_pid => break,
+                Err(e) if e.code().is_some_and(|c| c.contains("not_found")) => {
+                    self.map.lock().unwrap().remove(handle);
+                    return Err(format!("@{handle}'s pane closed as it ended"));
+                }
+                _ => {}
+            }
+            if Instant::now() >= until {
+                return Err(format!("@{handle}'s session was sent /exit but still runs in pane {pane}"));
+            }
+            tokio::time::sleep(Duration::from_millis(250)).await;
+        }
+        info!("session @{handle} ended in pane {pane}, which stays");
+        Ok(pane)
+    }
+
     /// Ends a session and closes its tab. Ctrl-C ends a turn, then Claude Code itself ("Press Ctrl-C
     /// again to exit"); the conversation is saved as it goes, so it stays resumable. True when the
     /// program exited before its tab closed.

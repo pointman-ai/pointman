@@ -51,6 +51,10 @@ pub struct UpgradeArgs {
     /// Another machine's node [default: this one]
     #[arg(long)]
     pub node: Option<String>,
+    /// Leave agents' sessions as they are. Otherwise, once the node is upgraded, each one an earlier build of
+    /// it started restarts when it's next idle, its conversation resumed with this build's settings
+    #[arg(long)]
+    pub keep_sessions: bool,
 }
 
 #[derive(clap::Args)]
@@ -1273,8 +1277,9 @@ fn sign_in_in_core(owner: &Owner, ext: &Value) -> Result<()> {
 /// its package is fetched, checked and unpacked beside it; the running node starts it and stops the old
 /// version once it's running, or keeps the old one if it doesn't start. A development copy is left as it
 /// is. With no names it's the node too, after the extensions (James, thread 4555 [4564]): when core runs
-/// another build, it's installed over this one and the node restarts. With `--node`, that machine's node
-/// does the same, by jobs.
+/// another build, it's installed over this one and the node restarts. Then each agent session an earlier build
+/// of the node started restarts when it's next idle, so it has this build's settings (James, thread 7940 [9457];
+/// restarts.rs), unless `--keep-sessions`. With `--node`, that machine's node does the same, by jobs.
 pub fn upgrade(a: UpgradeArgs) -> Result<()> {
     for n in &a.names {
         match parse_spec(n) {
@@ -1293,7 +1298,25 @@ pub fn upgrade(a: UpgradeArgs) -> Result<()> {
     let mut trouble = upgrade_extensions(&here, &a.names)?;
     // the node last: installing it replaces the program this command runs from
     if a.names.is_empty() {
-        trouble = upgrade_node(&here) || trouble;
+        // a node running now has sessions an earlier build may have started; with none, nothing's asked of it
+        let node_runs = std::os::unix::net::UnixStream::connect(config::default_socket()).is_ok();
+        let (bad, restarted) = upgrade_node(&here);
+        trouble = bad || trouble;
+        // then agents' sessions an earlier build started, each when it's next idle (James, thread 7940 [9457])
+        if node_runs && !bad && !a.keep_sessions {
+            let installed = restarted.then(|| crate::wakes::build_of(&bin_dir().join("pointman-node"))).flatten();
+            let node = super::agents::Socket(config::default_socket());
+            let wait = Duration::from_secs(60);
+            if let Err(e) = super::agents::restart_after_upgrade(
+                &node,
+                installed.as_deref(),
+                wait,
+                Duration::from_secs(1),
+                &mut std::io::stdout(),
+            ) {
+                println!("  Agents' sessions weren't restarted: {e:#}");
+            }
+        }
     }
     if trouble {
         std::process::exit(1);
@@ -1769,8 +1792,9 @@ fn program_of(plist: &Path) -> Option<PathBuf> {
 
 /// `pointman upgrade`'s last line (James, thread 4555 [4564]): when core has another build of
 /// `pointman-node` for this machine than the one here, it goes over it and the node restarts; woken runs
-/// carry on. Asked by headers, so a node that's level fetches nothing. Returns whether it went wrong.
-fn upgrade_node(here: &Here) -> bool {
+/// carry on. Asked by headers, so a node that's level fetches nothing. Returns whether it went wrong, and
+/// whether the node restarts.
+fn upgrade_node(here: &Here) -> (bool, bool) {
     let bin_dir = bin_dir();
     let binary = bin_dir.join("pointman-node");
     let was_linked = is_rust_link(&bin_dir.join("pointman"));
@@ -1779,12 +1803,12 @@ fn upgrade_node(here: &Here) -> bool {
         Ok(got) => got,
         Err(e) => {
             println!("node: couldn't ask core which build it has: {e:#}");
-            return true;
+            return (true, false);
         }
     };
     let Some((commit, same)) = build else {
         println!("node: core has no build of pointman-node for this machine");
-        return false;
+        return (false, false);
     };
     let commit7 = first7(&commit);
     if same {
@@ -1792,7 +1816,7 @@ fn upgrade_node(here: &Here) -> bool {
     } else {
         if let Err(e) = install_binary(&raw, &bin_dir) {
             println!("node → {commit7}: {e:#}");
-            return true;
+            return (true, false);
         }
         let _ = install_pm(&bin_dir);
         println!("node → {commit7}");
@@ -1826,20 +1850,21 @@ fn upgrade_node(here: &Here) -> bool {
         match super::setup::refresh_service(&p, &mut super::setup::Real, &mut std::io::stdout()) {
             Ok(true) => {
                 println!("  The node is restarting: it's back in about 10 s, and woken runs carry on.");
-                return false;
+                return (false, true);
             }
             Ok(false) => {}
             Err(e) => {
                 println!("  the node's service file couldn't be written again and loaded: {e:#}");
-                return true;
+                return (true, false);
             }
         }
     }
     if let Some(s) = service.filter(|_| restart) {
         restart_node(&s, "pointman upgrade");
         println!("  The node is restarting: it's back in about 10 s, and woken runs carry on.");
+        return (false, true);
     }
-    false
+    (false, false)
 }
 
 pub(crate) fn is_rust_link(path: &Path) -> bool {

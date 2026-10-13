@@ -16,7 +16,9 @@
 //!   node answers it), anything else is "Exit".
 //! - Reports its state to herdr as an integration would (`pane.report_agent`, agent `claude`), and
 //!   takes the first prompt and each one typed in as a turn: working for a moment, a line saying how
-//!   long the prompt was (never its text), then idle. The prompt `exit` ends it.
+//!   long the prompt was (never its text), then idle. The prompt `exit` ends it, as `/exit` ends Claude Code.
+//! - With a `.standin-box` file in its folder: draws Claude Code's prompt box, empty, each time it's idle
+//!   (what a restart looks for: nobody typing in it).
 
 use std::io::{BufRead, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -57,6 +59,15 @@ fn say(s: &str) {
     let mut out = std::io::stdout();
     let _ = writeln!(out, "{s}");
     let _ = out.flush();
+}
+
+/// Waiting for a prompt: idle, with Claude Code's prompt box drawn empty below when `.standin-box` asks.
+fn idle() {
+    if std::path::Path::new(".standin-box").exists() {
+        let rule = "─".repeat(40);
+        say(&format!("{rule}\n❯ \n{rule}"));
+    }
+    report("idle");
 }
 
 fn main() {
@@ -118,14 +129,14 @@ fn main() {
         report("working");
         std::thread::sleep(Duration::from_millis(600));
         say(&format!("standin: prompt {turns}: {} chars, {} lines", text.chars().count(), text.matches('\n').count() + 1));
-        if text.trim() == "exit" {
+        if matches!(text.trim(), "exit" | "/exit") {
             std::process::exit(0);
         }
-        report("idle");
+        idle();
     };
     match first {
         Some(p) => turn(&p),
-        None => report("idle"),
+        None => idle(),
     }
     while let Some(Ok(line)) = lines.next() {
         let mut text = line;

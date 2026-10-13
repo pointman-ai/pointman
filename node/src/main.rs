@@ -37,6 +37,7 @@ mod questions;
 mod register;
 mod relay;
 mod reports;
+mod restarts;
 mod runs;
 mod secrets;
 mod sessions;
@@ -210,7 +211,8 @@ enum Cmd {
     /// workspace's catalogue yet: an owner's add brings it in
     Add(cli::extensions::AddArgs),
     /// Move extensions to the newest version within their range (the old one runs until the new one has
-    /// started), then the node to the build core runs
+    /// started), then the node to the build core runs, and restart agents' sessions an earlier build of it
+    /// started, each when it's next idle
     Upgrade(cli::extensions::UpgradeArgs),
     /// Stop an extension on a node and take it off its allowlist (the catalogue keeps it)
     Remove(cli::extensions::RemoveArgs),
@@ -305,6 +307,28 @@ enum AgentsCmd {
         status: bool,
         /// Stop a move that's still waiting for the session to be idle
         #[arg(long, conflicts_with_all = ["pane", "herdr_session", "session", "dry_run"])]
+        cancel: bool,
+        /// The node's socket [default: this machine's node's]
+        #[arg(long, hide = true)]
+        socket: Option<PathBuf>,
+    },
+    /// Agents' sessions in this node restarted, each when it's next idle (never mid-turn): ended in its pane
+    /// with /exit and its conversation resumed there, with the node's settings as they are now (a session keeps
+    /// those it started with). Every one, or those named
+    Restart {
+        /// Their names on the board [default: every session in the node]
+        names: Vec<String>,
+        /// Only those an earlier build of the node started (what `pointman upgrade` restarts)
+        #[arg(long)]
+        outdated: bool,
+        /// Say which would restart, changing nothing
+        #[arg(long)]
+        dry_run: bool,
+        /// How each went since the node started
+        #[arg(long, conflicts_with_all = ["outdated", "dry_run", "cancel"])]
+        status: bool,
+        /// Stop restarting those still waiting to be idle
+        #[arg(long, conflicts_with_all = ["outdated", "dry_run"])]
         cancel: bool,
         /// The node's socket [default: this machine's node's]
         #[arg(long, hide = true)]
@@ -789,6 +813,12 @@ fn main() -> Result<()> {
             },
             socket.as_deref(),
         ),
+        Cmd::Agents(AgentsArgs { cmd: AgentsCmd::Restart { names, outdated, dry_run, status, cancel, socket } }) => {
+            cli::agents::restart_here(
+                &cli::agents::Restart { names: &names, dry_run, status, cancel, outdated },
+                socket.as_deref(),
+            )
+        }
         Cmd::Agents(AgentsArgs { cmd }) => {
             let (action, handle, server, dir, model) = match &cmd {
                 AgentsCmd::List => ("list", None, None, None, None),
@@ -798,7 +828,9 @@ fn main() -> Result<()> {
                 AgentsCmd::Remove { handle } => ("remove", handle.as_deref(), None, None, None),
                 AgentsCmd::Grant { handle, server } => ("grant", handle.as_deref(), server.as_deref(), None, None),
                 AgentsCmd::Revoke { handle, server } => ("revoke", handle.as_deref(), server.as_deref(), None, None),
-                AgentsCmd::Register { .. } | AgentsCmd::Move { .. } => unreachable!("matched above"),
+                AgentsCmd::Register { .. } | AgentsCmd::Move { .. } | AgentsCmd::Restart { .. } => {
+                    unreachable!("matched above")
+                }
             };
             cli::setup::agents_here(&cli::setup::Agents { action, handle, server, dir, model })
         }
@@ -1250,6 +1282,9 @@ async fn run(a: RunArgs) -> Result<()> {
         let sessions = sessions.clone();
         tokio::spawn(async move { sessions.rebuild().await });
     }
+    // and restarted when each is next idle (`pointman agents restart`, `pointman upgrade`)
+    let restarts =
+        restarts::Restarts::new(waker.clone(), sessions.clone(), Duration::from_millis(a.wake_poll_ms.max(50)));
     let ctx = std::sync::Arc::new(socket::Ctx {
         stream,
         vault,
@@ -1258,6 +1293,7 @@ async fn run(a: RunArgs) -> Result<()> {
         extensions: extensions.clone(),
         added_kinds,
         moves: Some(moves),
+        restarts: Some(restarts),
         status,
     });
     tokio::spawn(socket::serve(listener, socket_path.clone(), ctx));
