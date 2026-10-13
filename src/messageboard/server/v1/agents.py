@@ -16,7 +16,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import agent_registry, audit, board, node_binding, sessions, waking
+from .. import agent_moves, agent_registry, audit, board, node_binding, sessions, vault, waking
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .conversations import actor, thread_row, visible
@@ -30,7 +30,7 @@ RUN_SELECT = """SELECT r.*, m.handle, m.name, m.kind AS member_kind, c.workspace
                 JOIN members m ON m.id = r.member_id JOIN channels c ON c.id = r.channel_id"""
 REF = re.compile(r"\b([A-Z][A-Z0-9]{0,9}-\d{1,6})\b")       # an item's ref in a post: MB-123
 REGISTER_KIND = "agents.register"       # a node registers agents where they run (a Needs you tap)
-MOVE_KIND = "agents.move"               # a node moves an agent's session into its herdr (…/agents/{handle}/move)
+MOVE_KIND = agent_moves.KIND            # a node moves an agent's session into its herdr (…/agents/{handle}/move)
 
 
 def runs_seen(w: Workspace, p) -> tuple[str, tuple]:
@@ -548,26 +548,38 @@ def session_out(c: sqlite3.Connection, row: sqlite3.Row) -> AgentSessionOut:
 @router.post("/workspaces/{ws}/agents/{handle}/move", response_model=JobOut, status_code=201, tags=["agents"])
 def move_agent(handle: str, body: AgentMove, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
                c: sqlite3.Connection = Depends(conn)):
-    """Move an agent's session into its machine's node from any machine (`pointman agents move`, #board-eng
-    [9487]): an `agents.move` job for that machine's node, which waits for the session to be idle, ends it,
-    resumes it in its own herdr session and registers it (PUT /v1/node/agents/{handle}/registration). The machine
-    is `node`, else the one core knows for its session (…/session). Owners and admins, through an app; audited.
-    409 when core knows no machine, or that machine's node isn't on the stream taking `agents.move`. Follow the
-    job with GET …/jobs/{job}."""
+    """Move an agent's session into a node from any machine (`pointman agents move`, #board-eng [9487], [9510]): an
+    `agents.move` job for the node of the machine it runs on (`from`, else the one core knows for its session,
+    …/session), which waits for the session to be idle, ends it, resumes it in its own herdr session and registers
+    it (PUT /v1/node/agents/{handle}/registration). To another machine (`to`), that job sends the conversation on,
+    sealed to `to`'s key, and core then gives `to`'s node a second job that takes it in and registers it there
+    (agent_moves.py); the first job's result names it (`next`). Owners and admins, through an app; audited. 409 when
+    core knows no machine, either machine's node isn't on the stream taking `agents.move`, or `to` has no approved
+    key. Follow the job with GET …/jobs/{job}."""
     if p.token_kind != "app" or w.role not in ("owner", "admin"):
         raise ApiError(403, "forbidden", "only a workspace's owners and admins move an agent")
     row = agent_row(c, w, handle, sessions_too=True)
     known = session_out(c, row)
-    machine = sessions.clean_machine(body.node) or known.machine
+    machine = sessions.clean_machine(body.from_) or known.machine
     if not machine:
-        raise ApiError(409, "conflict", f"core doesn't know which machine runs @{row['handle']}: name it with --node")
-    if not request.app.state.ctx.streams.takes(machine, MOVE_KIND, w.id):
-        raise ApiError(409, "conflict", f"{machine}'s node isn't connected, or doesn't take {MOVE_KIND}: update it "
-                                        "(`pointman upgrade` there)")
+        raise ApiError(409, "conflict", f"core doesn't know which machine runs @{row['handle']}: name it with --from")
+    to = sessions.clean_machine(body.to) or machine
+    if to == machine and body.folder:
+        raise ApiError(400, "invalid_request", "folder is for a move to another machine: on its own machine an agent "
+                                               "stays in its folder")
+    for m in dict.fromkeys((machine, to)):
+        if not request.app.state.ctx.streams.takes(m, MOVE_KIND, w.id):
+            raise ApiError(409, "conflict", f"{m}'s node isn't connected, or doesn't take {MOVE_KIND}: update it "
+                                            "(`pointman upgrade` there)")
     a = agent_out(row)      # its settings in the registry, or the defaults when it isn't registered
     params = {"handle": row["handle"], "session_id": known.session_id, "folder": known.folder,
               "dry_run": body.dry_run, "model": a.model, "mcp": a.mcp, "mcp_servers": a.mcp_servers,
               "permissions": a.permissions, "signed": body.signed}
+    if to != machine:
+        if not (key := vault.machine_keys(c, [to]).get(to)):
+            raise ApiError(409, "conflict", f"{to} has no approved key to seal the conversation to: approve it "
+                                            f"(`pointman machine approve {to}`)")
+        params |= {"to": to, "to_key": key, "to_folder": body.folder}
     t = core_db.now()
     with core_db.transaction(c):
         rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
@@ -575,8 +587,19 @@ def move_agent(handle: str, body: AgentMove, request: Request, w: Workspace = De
                            RETURNING id""",
                         (MOVE_KIND, core_db.dumps(params), p.handle, p.member_id, machine, w.id, t, t)).fetchone()[0]
         audit.by(c, p, "agent.move", encode("member", row["id"]),
-                 {"handle": row["handle"], "machine": machine, "job": rid, "dry_run": body.dry_run}, w.id)
+                 {"handle": row["handle"], "machine": machine, **({"to": to} if to != machine else {}), "job": rid,
+                  "dry_run": body.dry_run}, w.id)
     return job_out(c.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone())
+
+
+def owners_job(c: sqlite3.Connection, job: sqlite3.Row, doing: str) -> Workspace:
+    """The workspace a node's job is for, as its owner or admin who asked: refused for anyone else's."""
+    ws = c.execute("""SELECT w.id, w.slug, w.name, m.role FROM workspaces w JOIN workspace_members m
+                      ON m.workspace_id = w.id AND m.member_id = ? WHERE w.id = ?""",
+                   (job["member_id"], job["workspace_id"])).fetchone()
+    if ws is None or ws["role"] not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", f"only a workspace's owners and admins {doing}")
+    return Workspace(ws["id"], ws["slug"], ws["name"], ws["role"])
 
 
 @router.put("/node/agents/{handle}/registration", response_model=AgentOut, include_in_schema=False)
@@ -606,16 +629,48 @@ def node_register_agent(handle: str, body: NodeAgentRegistration, p=Depends(call
             raise ApiError(403, "forbidden", f"job {body.job} moves @{params.get('handle')}, not @{h}")
         if params.get("dry_run"):
             raise ApiError(403, "forbidden", f"job {body.job} is a dry run: it registers nothing")
+        if agent_moves.first_of_two(params):
+            raise ApiError(403, "forbidden", f"job {body.job} sends @{h} on to {params.get('to')}: its node there "
+                                             "registers it")
     elif h not in (params.get("handles") or []):
         raise ApiError(403, "forbidden", f"job {body.job} doesn't register @{h}")
     elif (want := (params.get("folders") or {}).get(h)) and want != body.folder:
         raise ApiError(403, "forbidden", f"job {body.job} registers @{h} in {want}, not {body.folder}")
-    ws = c.execute("""SELECT w.id, w.slug, w.name, m.role FROM workspaces w JOIN workspace_members m
-                      ON m.workspace_id = w.id AND m.member_id = ? WHERE w.id = ?""",
-                   (job["member_id"], job["workspace_id"])).fetchone()
-    if ws is None or ws["role"] not in ("owner", "admin"):
-        raise ApiError(403, "forbidden", "only a workspace's owners and admins register an agent")
-    w = Workspace(ws["id"], ws["slug"], ws["name"], ws["role"])
+    w = owners_job(c, job, "register an agent")
     row = agent_row(c, w, h, sessions_too=True)
     return register(c, w, row, job["member_id"], body, {"job": job["id"], "machine": machine},
                     lambda *a: audit.record(c, job["member_id"], *a, workspace_id=w.id))
+
+
+@router.get("/node/agents/{handle}/token", include_in_schema=False)
+def node_agent_token(handle: str, job: int = Query(description="job 2 of a move between machines, running here"),
+                     p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
+    """A fresh token for an agent with a token of its own, for the node it's moving into (job 2 of a move between
+    machines, agent_moves.py) while that job runs here: once per job, never a dry run's, and only an owner's or
+    admin's job. Its old tokens are revoked once the job is done; this one, if it isn't."""
+    if not node_binding.is_node(p):
+        raise ApiError(403, "forbidden", "this is a node's, with its node's token")
+    row = c.execute("SELECT * FROM requests WHERE id = ? AND kind = ?", (job, MOVE_KIND)).fetchone()
+    if row is None or row["status"] != "running" or row["claimed_by"] != p.name:
+        raise ApiError(403, "forbidden", f"job {job} isn't an {MOVE_KIND} job this node is doing")
+    try:
+        node_binding.check(c, p, row["machine"])
+    except node_binding.Mismatch as e:
+        raise ApiError(403, "forbidden", str(e)) from None
+    params = core_db.loads(row["params"], {}) or {}
+    h = handle.lstrip("@").lower()
+    if not agent_moves.second_of_two(params) or params.get("handle") != h:
+        raise ApiError(403, "forbidden", f"job {job} doesn't move @{h} here from another machine")
+    if params.get("dry_run"):
+        raise ApiError(403, "forbidden", f"job {job} is a dry run: it takes no token")
+    w = owners_job(c, row, "move an agent")
+    agent = agent_row(c, w, h, sessions_too=True)
+    if c.execute("SELECT session_id FROM members WHERE id = ?", (agent["id"],)).fetchone()["session_id"]:
+        raise ApiError(409, "conflict", f"@{h} is a session's member: it has no token of its own")
+    with core_db.transaction(c):
+        token = agent_moves.mint(c, h, job)
+        if token is None:
+            raise ApiError(409, "conflict", f"job {job} has had @{h}'s token already")
+        audit.record(c, row["member_id"], "agent.token", encode("member", agent["id"]),
+                     {"handle": h, "job": job, "machine": row["machine"]}, workspace_id=w.id)
+    return {"token": token}

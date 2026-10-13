@@ -13,7 +13,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, Header, Query, Request
 
 from .. import db as core_db
-from .. import ext_commands, splits, terminals
+from .. import agent_moves, ext_commands, splits, terminals
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, once
 from .models import JobOut, NewJob, Page
@@ -112,8 +112,10 @@ def cancel_job(job: str, request: Request, w: Workspace = Depends(workspace), p=
     row = job_row(c, w, job)
     if not (row["member_id"] == p.member_id or (p.token_kind == "app" and w.role != "guest")):
         raise ApiError(403, "forbidden", "whoever asked for it, or a person, cancels a job")
-    c.execute("UPDATE requests SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN ('queued', 'running')",
-              (core_db.now(), row["id"]))
+    with core_db.transaction(c):
+        if c.execute("UPDATE requests SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN "
+                     "('queued', 'running')", (core_db.now(), row["id"])).rowcount and row["kind"] == agent_moves.KIND:
+            agent_moves.ended(c, row["id"], request.app.state.ctx.media_url)  # a move's fresh token goes too
     with core_db.transaction(c):
         splits.after_update(c, row["id"], request.app.state.ctx.media_url)     # a split render's parts stop too
     return job_out(job_row(c, w, job))

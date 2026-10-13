@@ -936,11 +936,17 @@ class AgentSessionOut(BaseModel):
 
 
 class AgentMove(BaseModel):
-    """Move an agent's session into its machine's node, from any machine (`pointman agents move`, #board-eng
-    [9487])."""
-    node: str | None = Field(None, min_length=1, max_length=64,
-                             description="the machine it runs on [default: the one core knows for its session]")
-    dry_run: bool = Field(False, description="the node says what it would do, and does nothing")
+    """Move an agent's session into a node, from any machine (`pointman agents move`, #board-eng [9487], [9510]):
+    into its own machine's node, or another's."""
+    model_config = ConfigDict(populate_by_name=True)
+    from_: str | None = Field(None, alias="from", min_length=1, max_length=64,
+                              description="the machine it runs on [default: the one core knows for its session]")
+    to: str | None = Field(None, min_length=1, max_length=64,
+                           description="the machine whose node it moves into [default: the one it runs on]")
+    folder: str | None = Field(None, min_length=1, max_length=500,
+                               description="its folder there, for a move to another machine [default: the same "
+                                           "path with the home folder swapped]")
+    dry_run: bool = Field(False, description="the nodes say what they would do, and do nothing")
     signed: dict | None = Field(None, description="a device's signature for the move, passed to the node unchanged")
 
 
