@@ -11041,6 +11041,169 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// My Records
+    ///
+    /// Records waiting on you, newest first: blocked and error ones, and done ones you haven't seen since they
+    /// changed (docs/dev/needs-you.md). A change is a needs_you.changed.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/needs-you/records`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/get(myRecords)`.
+    internal func myRecords(_ input: Operations.MyRecords.Input) async throws -> Operations.MyRecords.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.MyRecords.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/workspaces/{}/needs-you/records",
+                    parameters: [
+                        input.path.ws
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .get
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.MyRecords.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            [Components.Schemas.NeedRecordOut].self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.MyRecords.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Record Seen
+    ///
+    /// You've seen this version of a record: a done one leaves your Needs you until it changes.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/needs-you/records/{rid}/seen`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/{rid}/seen/post(recordSeen)`.
+    internal func recordSeen(_ input: Operations.RecordSeen.Input) async throws -> Operations.RecordSeen.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RecordSeen.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/workspaces/{}/needs-you/records/{}/seen",
+                    parameters: [
+                        input.path.ws,
+                        input.path.rid
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 204:
+                    return .noContent(.init())
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RecordSeen.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// Done Needs You
     ///
     /// Take an item off Needs you (you dealt with it somewhere else).

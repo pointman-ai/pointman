@@ -64,8 +64,14 @@ final class AppModel {
     @ObservationIgnored private var launching: Task<API.Launch?, Never>?
     @ObservationIgnored private(set) var launchDay: Double?
     var inboxUnread = 0
-    /// open decisions and questions for you
+    /// what's waiting on you, for the badge: open decisions and questions, and records (core counts posts only)
     var needsYou = 0
+    /// Needs you's records (docs/dev/needs-you.md, MB-417): a program blocked in one of your shells, an agent's
+    /// session waiting for permission, a failed or done build. From GET …/needs-you/records when the events start,
+    /// then each needs_you.changed's `needs_records`; never asked on a timer
+    var needsRecords: [NeedRecord] = [] {
+        didSet { if !restoring { disk?.save(needsRecords: needsRecords) } }
+    }
     /// why the last board refresh failed (offline or not), until one works
     var boardError: LoadFailure?
 
@@ -104,6 +110,13 @@ final class AppModel {
         didSet { if !restoring, let needsYouCache { disk?.save(needsYou: needsYouCache) } }
     }
     @ObservationIgnored private var restoring = false
+    /// the version of each record seen here (dismissed), so an answer or event core made before it had the seen
+    /// doesn't bring it back
+    @ObservationIgnored private var recordsSeen: [String: Int] = [:]
+    /// how many needs_you.changed have brought the records: a GET asked before one of them is older than it
+    @ObservationIgnored private var recordEvents = 0
+    /// the records were asked for since the events started following on from their cursor (or since a sign-in)
+    @ObservationIgnored private var recordsAsked = false
     @ObservationIgnored var prefetching: Set<Int> = []
     /// a reload of the badges asked for by events, a moment after the last of a burst
     @ObservationIgnored private var boardReload: Task<Void, Never>?
@@ -334,6 +347,7 @@ final class AppModel {
         defer { restoring = false }
         if inboxCache == nil { disk.inbox { [weak self] in self?.restore(inbox: $0) } }
         if needsYouCache == nil { needsYouCache = disk.needsYou() }
+        if needsRecords.isEmpty, let kept = disk.needsRecords() { needsRecords = kept }
         if config == nil { config = disk.config() }
         if channelCache.isEmpty { disk.channels { [weak self] in self?.restore(channels: $0) } }
         if channels.isEmpty, let kept = disk.board() {
@@ -381,6 +395,7 @@ final class AppModel {
         api = candidate
         meLoaded = false                                 // you, as this board has you
         launching = nil
+        forgetRecords()
         restoreFromDisk()
         await refreshStatus()
     }
@@ -402,6 +417,7 @@ final class AppModel {
         UserDefaults.standard.set(url, forKey: "serverURL")
         self.api = candidate
         launching = nil
+        forgetRecords()
         restoreFromDisk()
         notice = "Moved to \(url.host ?? url.absoluteString)"
         await refreshStatus()
@@ -493,6 +509,7 @@ final class AppModel {
             async let chans = api.channels()
             async let unread = api.unreadInbox()
             async let waiting = try? api.needsYou()
+            async let records = Self.liveEventsOff ? (try? await api.needsRecords()) : nil
             async let who = needMe ? (try? await api.whoami())?.member : nil
             let list = try await chans
             if list != channels {
@@ -502,6 +519,7 @@ final class AppModel {
             let before = inboxUnread
             inboxUnread = try await unread
             if let n = await waiting { keepNeedsYou(n) }
+            if let r = await records { keepNeedsRecords(r) }
             prefetchLists(inboxChanged: inboxUnread != before)
             if let w = await who {
                 meLoaded = true
@@ -620,14 +638,19 @@ final class AppModel {
         if people != members { members = people }
     }
 
+    /// A switch to fall back to reloads alone (`defaults write … MBLiveEvents -bool NO`, or -MBLiveEvents NO): then
+    /// the board's refreshes bring Needs you's records too.
+    static var liveEventsOff: Bool {
+        let defaults = UserDefaults.standard
+        return defaults.object(forKey: "MBLiveEvents") != nil && !defaults.bool(forKey: "MBLiveEvents")
+    }
+
     /// Follows API v1's events while the app runs: someone's new post goes to `arrived` the moment
     /// it's written, for the open thread to show; the channel it's in gets a new revision, so the
     /// screens showing it reload; and the badges reload a moment after a burst. Runs and jobs
     /// refresh the machines. Returns when this core has no events (an older one).
     func followEvents() async {
-        // a switch to fall back to reloads alone (`defaults write … MBLiveEvents -bool NO`, or -MBLiveEvents NO)
-        let defaults = UserDefaults.standard
-        if defaults.object(forKey: "MBLiveEvents") != nil && !defaults.bool(forKey: "MBLiveEvents") { return }
+        if Self.liveEventsOff { return }
         var pause = 2.0
         while !Task.isCancelled {
             await untilBack()
@@ -641,6 +664,11 @@ final class AppModel {
                 eventCursor = launch.cursor
                 liveUpdates = true
             }
+            // Needs you's records, once the events have a cursor: whatever changes after it comes as an event
+            if eventCursor != nil, !recordsAsked {
+                recordsAsked = true
+                Task { await loadNeedsRecords() }
+            }
             let v1 = BoardV1.following(api)
             do {
                 guard let ws = try await workspaceID(BoardV1(api)) else { return }
@@ -653,6 +681,7 @@ final class AppModel {
                 if page.gap {                            // too far behind to catch up from events
                     for id in channels.map(\.id) { channelRevs[id] = eventCursor }
                     gaps += 1
+                    Task { await loadNeedsRecords() }           // a needs_you.changed may be in the gap
                     Task { await refreshConfig(force: true) }   // a config.updated may be in the gap
                     Task { await refreshThemes(force: true) }   // and a themes.updated
                     Task { await refreshStatus() }              // and a node.updated
@@ -836,6 +865,10 @@ final class AppModel {
         case "device.updated":                              // one of yours registered, let in or removed (N3)
             Task { await refreshDevices() }
         case "needs_you.changed":
+            if let records = e.needsRecords {                 // a core before records sends none
+                recordEvents += 1
+                keepNeedsRecords(records.compactMap(V1Models.needRecord))
+            }
             guard let list = e.needsYou else { return true }
             needsYouInEvents = true
             keepNeedsYou(list.compactMap(V1Models.needsYou))
@@ -922,7 +955,67 @@ final class AppModel {
     /// it when the count moves, rather than asking again: three asks at launch were one, thread 2800).
     func keepNeedsYou(_ list: [NeedsYouItem]) {
         if list != needsYouCache { needsYouCache = list; needsYouRev += 1 }
-        if list.count != needsYou { needsYou = list.count }
+        countNeedsYou()
+    }
+
+    /// The badge: the posts waiting on you, and the records.
+    private func countNeedsYou() {
+        let n = (needsYouCache?.count ?? 0) + needsRecords.count
+        if n != needsYou { needsYou = n }
+    }
+
+    /// Needs you's records as core sent them (GET …/needs-you/records, or a needs_you.changed), less the done ones
+    /// seen here at that version, whose seen core may not have had when it sent them.
+    func keepNeedsRecords(_ list: [NeedRecord]) {
+        let shown = list.filter { !($0.isDone && (recordsSeen[$0.id] ?? 0) >= $0.version) }
+        if shown != needsRecords { needsRecords = shown }
+        countNeedsYou()
+    }
+
+    /// The records from core: when the events start following on from their cursor, after a gap in them, after a
+    /// seen core didn't take, and when you ask (pull to refresh, ⌘R). Kept as they are if core can't be reached.
+    func loadNeedsRecords() async {
+        guard let api else { return }
+        let events = recordEvents
+        do {
+            let list = try await api.needsRecords()
+            guard self.api?.token == api.token else { return }     // signed in elsewhere meanwhile
+            guard recordEvents == events else { return }            // an event brought newer ones meanwhile
+            keepNeedsRecords(list)
+        } catch let e as BoardV1.Failure where e.status == 404 {
+            return                                                  // a core before records
+        } catch {
+            if self.api?.token == api.token { recordsAsked = false }   // asked again when the events next go round
+        }
+    }
+
+    /// Dismissing a done record: it goes from Needs you now, and core hears which version you were shown, so a
+    /// newer one (it ran again) shows again. Back on the list if core didn't take it.
+    func markSeen(_ record: NeedRecord) async {
+        recordsSeen[record.id] = max(recordsSeen[record.id] ?? 0, record.version)
+        keepNeedsRecords(needsRecords)
+        do {
+            try await api?.needsRecordSeen(record.id, version: record.version)
+        } catch let e as BoardV1.Failure where e.status == 404 {
+            await loadNeedsRecords()                                       // gone from core already: nothing to put back
+        } catch {
+            if recordsSeen[record.id] == record.version { recordsSeen[record.id] = nil }
+            if !needsRecords.contains(where: { $0.id == record.id }) {      // back where it was, as core orders them
+                keepNeedsRecords((needsRecords + [record]).sorted { ($0.updatedAt, $1.id) > ($1.updatedAt, $0.id) })
+            }
+            notice = "Couldn't dismiss it: \(LoadFailure(error).message)"
+            await loadNeedsRecords()
+        }
+    }
+
+    /// Another board, or none: its records go with what was asked and seen.
+    private func forgetRecords() {
+        recordsSeen = [:]
+        recordsAsked = false
+        restoring = true
+        needsRecords = []
+        restoring = false
+        countNeedsYou()
     }
 
     /// a board refresh is waiting (tests)
@@ -963,6 +1056,8 @@ final class AppModel {
         channelCache = [:]
         inboxCache = nil
         needsYouCache = nil
+        needsRecords = []
+        Task { await loadNeedsRecords() }                // asked again now, not when the events next go round
         commandMenu = nil
         keptBoard = nil
         meLoaded = false
@@ -978,6 +1073,7 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: "serverURL")
         Keychain.delete("token")
         api = nil
+        forgetRecords()
         status = nil
         config = nil
         me = nil

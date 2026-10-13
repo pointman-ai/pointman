@@ -1562,6 +1562,14 @@
       "$ref": "#/components/schemas/MoveOut",
       "description": "item.moved: the move"
      },
+     "needs_records": {
+      "description": "needs_you.changed (yours): the records waiting on you now, as GET \u2026/needs-you/records lists them",
+      "items": {
+       "$ref": "#/components/schemas/NeedRecordOut"
+      },
+      "title": "Needs Records",
+      "type": "array"
+     },
      "needs_you": {
       "description": "needs_you.changed (yours): what's waiting on you now, as GET \u2026/needs-you lists it",
       "items": {
@@ -4112,6 +4120,87 @@
      "at"
     ],
     "title": "MoveOut",
+    "type": "object"
+   },
+   "NeedRecordOut": {
+    "description": "A record waiting on you (docs/dev/needs-you.md): a program, a node or an agent says it's blocked, done or\nfailed, with one button that does something about it.",
+    "properties": {
+     "action": {
+      "additionalProperties": true,
+      "description": "one button: `{label, open}` opens a https:// or pointman:// link; `{label, command, machine, params}` runs a node command as you",
+      "title": "Action",
+      "type": "object"
+     },
+     "app": {
+      "description": "who reported it",
+      "examples": [
+       "claude-code"
+      ],
+      "title": "App",
+      "type": "string"
+     },
+     "id": {
+      "description": "stable and hierarchical: `<machine>/\u2026` from a node, `core/\u2026`, `agents/<handle>/\u2026`",
+      "examples": [
+       "mac-m4/terminals/term_42/build"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "kind": {
+      "description": "with blocked: permission | question | auth | setup | decision",
+      "title": "Kind",
+      "type": "string"
+     },
+     "msg": {
+      "title": "Msg",
+      "type": "string"
+     },
+     "progress": {
+      "description": "0 to 100, when it's known",
+      "title": "Progress",
+      "type": "integer"
+     },
+     "state": {
+      "description": "blocked | error | done (a done one until you've seen it)",
+      "title": "State",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     },
+     "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+     },
+     "version": {
+      "description": "goes up each time it changes: say it when you mark it seen",
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "id",
+     "state",
+     "version",
+     "updated_at"
+    ],
+    "title": "NeedRecordOut",
+    "type": "object"
+   },
+   "NeedSeen": {
+    "properties": {
+     "version": {
+      "description": "the version you were shown: a newer one shows again",
+      "title": "Version",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "version"
+    ],
+    "title": "NeedSeen",
     "type": "object"
    },
    "NeedsYouItem": {
@@ -16218,6 +16307,118 @@
      }
     ],
     "summary": "List Needs You",
+    "tags": [
+     "attention"
+    ]
+   }
+  },
+  "/workspaces/{ws}/needs-you/records": {
+   "get": {
+    "description": "Records waiting on you, newest first: blocked and error ones, and done ones you haven't seen since they\nchanged (docs/dev/needs-you.md). A change is a needs_you.changed.",
+    "operationId": "myRecords",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/NeedRecordOut"
+         },
+         "title": "Response Myrecords",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "My Records",
+    "tags": [
+     "attention"
+    ]
+   }
+  },
+  "/workspaces/{ws}/needs-you/records/{rid}/seen": {
+   "post": {
+    "description": "You've seen this version of a record: a done one leaves your Needs you until it changes.",
+    "operationId": "recordSeen",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "rid",
+      "required": true,
+      "schema": {
+       "title": "Rid",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NeedSeen"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Record Seen",
     "tags": [
      "attention"
     ]

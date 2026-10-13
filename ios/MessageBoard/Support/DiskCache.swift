@@ -32,6 +32,9 @@ struct DiskCache {
     func needsYou() -> [NeedsYouItem]? { read("needs-you.json") }
     func save(needsYou: [NeedsYouItem]) { write(needsYou, "needs-you.json") }
 
+    func needsRecords() -> [NeedRecord]? { read("needs-records.json") }
+    func save(needsRecords: [NeedRecord]) { write(needsRecords, "needs-records.json") }
+
     /// Today's page and the inputs still to go (TodayStore)
     func today() -> KeptToday? { read("today-page.json") }
     func save(today: KeptToday) { write(today, "today-page.json") }

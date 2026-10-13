@@ -20,6 +20,7 @@ struct RootView: View {
         .vignetteWindow((model.config ?? AppConfig()).vignette)   // the background fading to black at the edges
         .onOpenURL { url in
             if SettingsNav.shared.open(url) { return }   // pointman://settings/<page>[#<item>]
+            if let id = AppModel.terminalID(in: url) { model.showTerminal(id); return }   // pointman://terminal/term_42
             if let link = model.handle(url: url) { pairing = link }
         }
         .sheet(item: $pairing) { request in
@@ -48,6 +49,10 @@ struct RootView: View {
             let scheme = url.scheme?.lowercased()
             if scheme == "http" || scheme == "https", (model.config ?? AppConfig()).linksOpen == .browser { return .systemAction }
             if SettingsNav.shared.open(url) { return .handled }     // pointman://settings/<page>[#<item>]
+            if let id = AppModel.terminalID(in: url) {    // pointman://terminal/term_42: a Needs you record's button
+                model.showTerminal(id)
+                return .handled
+            }
             if let page = Docs.page(for: url) {           // our docs, rendered in the app
                 read(page)
                 return .handled

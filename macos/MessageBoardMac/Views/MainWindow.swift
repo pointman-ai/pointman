@@ -22,6 +22,9 @@ struct MainWindow: View {
                 _ = nav.handle(url, links: (model.config ?? AppConfig()).linksOpen)
             }
         }
+        .onAppear {                                       // a terminal's link: that terminal, where this app has it
+            nav.terminalLink = { [weak model, weak nav] id in if let model { nav?.show(terminal: id, in: model) } }
+        }
         .sheet(item: $pairing) { request in ConfirmPairingView(request: request) }
         .sheet(item: Binding(get: { model.letInAsked }, set: { model.letInAsked = $0 })) {
             LetInSheet(id: $0.id).frame(minWidth: 420, minHeight: 260)

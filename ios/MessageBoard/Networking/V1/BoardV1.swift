@@ -62,6 +62,13 @@ struct BoardV1 {
 
     private static let made = Locked<[String: BoardV1]>([:])
 
+    /// Tests: this address and token answered by `transport` (a StubTransport) from now on, so an AppModel on it
+    /// (`AppModel(api:)`) reaches no network.
+    static func answer(_ api: API, with transport: any ClientTransport) {
+        let stub = BoardV1(base: api.baseURL, token: api.token, transport: transport)
+        made.withLock { $0["\(api.baseURL.absoluteString) \(api.token)"] = stub }
+    }
+
     /// For long polls (`events`): requests that may wait as long as core holds them open, until
     /// something happens. Silence 5 s past that is a dead connection: asked again on a new one
     /// (MB-223), not left to wait 70 s as before. They go on the app's one Wire, so the poll that's

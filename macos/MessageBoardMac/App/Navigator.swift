@@ -81,6 +81,9 @@ final class Navigator {
     /// thread at it, since core takes a thread's id for a thread. Unset, a post's number opened as a thread
     /// that isn't there (thread 1018 [8900]).
     @ObservationIgnored var threadOf: ((Int) async -> Int?)?
+    /// A terminal's link followed (`pointman://terminal/term_42`, a Needs you record's button; the app sets it):
+    /// the terminal where this app has it, else why it can't.
+    @ObservationIgnored var terminalLink: ((String) -> Void)?
 
     /// Something from outside (a link, a notification, a search result): go there.
     func open(_ route: Route) {
@@ -159,6 +162,10 @@ final class Navigator {
         let scheme = url.scheme?.lowercased()
         if scheme == "http" || scheme == "https", links == .browser { return false }
         if SettingsNav.shared.open(url) { return true }  // pointman://settings/<page>[#<item>]
+        if let id = AppModel.terminalID(in: url) {       // pointman://terminal/term_42
+            terminalLink?(id)
+            return true
+        }
         if let page = Docs.page(for: url) {              // our docs and Spacesheep's pages, in the app
             openPage(page)
             return true
@@ -185,6 +192,15 @@ final class Navigator {
 }
 
 extension Navigator {
+    /// A terminal of this app's shown: the panel holding it focused, with its keys; one in no panel goes to a
+    /// terminal panel, or the pane on the window's right (AppModel.showTerminal, PanelsView).
+    func show(terminal id: String, in model: AppModel) {
+        guard let session = model.showTerminal(id) else { return }
+        guard let panel = panels.tree.leaves.first(where: { $0.content?.session == session.id.uuidString }) else { return }
+        panels.focus(panel.id)
+        enterPanel()
+    }
+
     /// Whether the keys are in something you type into: a reply box, a terminal.
     @MainActor static var typing: Bool {
         let responder = PanelKeys.window?.firstResponder

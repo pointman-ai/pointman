@@ -1280,6 +1280,56 @@ Task { @MainActor in
     if nav.panels.zoomed != nil { nav.panels.toggleZoom() }
     await settle(0.3)
 
+    // 13. Needs you's records by keys (MB-417; James, 5179 [5994]: nothing needs the mouse): j moves through posts
+    // and records alike (a post opens its thread, a record leaves it), ↩ on a record presses its button (a terminal
+    // this app didn't open says why it can't show it), and e dismisses a done record only, its seen going to core
+    // (unreachable here, so it comes back and says so)
+    let asked = decode(Message.self, ["id": 9001, "channel_id": 3, "thread_id": 101, "author": member(5, "configurate", "Configurate"),
+                                      "body": "@james which one?", "kind": "message", "meta": [:], "created_at": now - 60,
+                                      "deleted": false, "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [],
+                                      "mentions": ["james"]])
+    model.keepNeedsYou([NeedsYouItem(kind: "question", message: asked, thread: ThreadRef(id: 101, title: "Thread 1"),
+                                     channel: ChannelBrief(id: 3, name: "c3", kind: "channel"))])
+    model.keepNeedsRecords([
+        NeedRecord(id: "mac-m4/terminals/term_42/id/apply", state: "blocked", kind: "permission", app: "terraform",
+                   title: "terraform apply", msg: "Apply 3 to add?", progress: 60,
+                   action: NeedAction(label: "Open the terminal", open: "pointman://terminal/term_42"), version: 7, updatedAt: now - 30),
+        NeedRecord(id: "mac-m4/health/build", state: "done", app: "cargo", title: "cargo build --release",
+                   msg: "built in 3 min", version: 4, updatedAt: now - 120)])
+    nav.show(thread: 100)
+    nav.sidebar = .needsYou
+    await settle(1.0)
+    nav.listFocus = true
+    await settle(0.6)
+    model.notice = nil
+    await press("j", window: window)                                    // the terminal's record, newest
+    await settle(0.3)
+    let onRecord = nav.thread
+    await press("e", window: window)                                    // blocked: no Dismiss
+    await settle(0.5)
+    let blockedKept = model.needsRecords.count == 2 && model.notice == nil
+    await press("enter", window: window)
+    await settle(0.4)
+    let terminalSaid = model.notice ?? "-"
+    check("↩ on a record presses its button: a terminal this app didn't open says so; e leaves a blocked one",
+          onRecord == 100 && blockedKept && terminalSaid.contains("only the app that opened it"),
+          "thread \(onRecord ?? -1), blocked kept \(blockedKept), notice \(terminalSaid)")
+    model.notice = nil
+    await press("j", window: window)                                    // the post
+    await settle(0.5)
+    let onPost = nav.thread
+    await press("j", window: window)                                    // the done record
+    await settle(0.4)
+    let pastPost = nav.thread
+    check("j through posts and records: a post opens its thread, a record leaves it", onPost == 101 && pastPost == 101,
+          "post → \(onPost ?? -1), record → \(pastPost ?? -1), keys in \(String(describing: nav.keysIn))")
+    await press("e", window: window)
+    for _ in 0..<20 where model.notice == nil { await settle(0.25) }
+    check("e on a done record dismisses it, and a seen core didn't take puts it back",
+          model.notice?.hasPrefix("Couldn't dismiss it") == true && model.needsRecords.map(\.id).contains("mac-m4/health/build")
+          && model.needsYou == 3, "notice \(model.notice ?? "-"), records \(model.needsRecords.map(\.id)), badge \(model.needsYou)")
+    model.notice = nil
+
     let failed = results.filter { !$0.1 }
     print("\(results.count - failed.count) of \(results.count) passed")
     window.orderOut(nil)

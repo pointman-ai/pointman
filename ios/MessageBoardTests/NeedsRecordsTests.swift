@@ -1,0 +1,306 @@
+import HTTPTypes
+import OpenAPIRuntime
+import XCTest
+@testable import MessageBoard
+
+/// Needs you's records in the apps (MB-417; docs/dev/needs-you.md): core's shape read, merged with the posts, kept
+/// from each needs_you.changed and counted in the badge, and a done one's dismissal sent as a seen with the version
+/// that was shown.
+@MainActor
+final class NeedsRecordsTests: XCTestCase {
+    /// GET …/needs-you/records as core answers it: a program blocked in a terminal, an agent's session waiting on a
+    /// question, a failed build whose button is a command, an agent's done deploy, and a state Needs you doesn't show.
+    static let core = """
+    [
+     {"id": "mac-m4/terminals/term_42/id/build", "state": "blocked", "kind": "permission", "app": "terraform",
+      "title": "terraform apply", "msg": "Apply 3 to add, 1 to change, 0 to destroy?", "progress": 40,
+      "action": {"label": "Open the terminal", "open": "pointman://terminal/term_42"}, "version": 7,
+      "updated_at": "2026-10-13T09:00:00.250000Z"},
+     {"id": "mac-m4/sessions/scene/question", "state": "blocked", "kind": "question", "app": "claude-code",
+      "title": "Bash", "msg": "rm -rf build?", "progress": null, "action": null, "version": 6,
+      "updated_at": "2026-10-13T08:59:00Z"},
+     {"id": "nixos/terminals/term_9/root", "state": "error", "kind": null, "app": "cargo", "title": "cargo test",
+      "msg": "3 tests failed", "action": {"label": "Run it again", "command": "rerun", "machine": "nixos", "params": {"n": 1}},
+      "version": 5, "updated_at": "2026-10-13T08:58:00Z"},
+     {"id": "agents/shipwright/deploy", "state": "done", "title": "Deploy", "msg": "core is on 09d26b1a",
+      "action": {"label": "See it", "open": "https://board.example.com/healthz"}, "version": 4,
+      "updated_at": "2026-10-13T08:57:00Z"},
+     {"id": "mac-m4/terminals/term_1/root", "state": "working", "version": 3, "updated_at": "2026-10-13T08:56:00Z"}
+    ]
+    """
+
+    private func records(_ json: String = core) throws -> [NeedRecord] {
+        try JSONDecoder().decode([BoardV1.NeedRecord].self, from: Data(json.utf8)).compactMap(V1Models.needRecord)
+    }
+
+    private func event(_ json: [String: Any]) throws -> BoardV1.Event {
+        var all: [String: Any] = ["at": "2026-10-13T09:00:00Z", "cursor": "ev_1", "workspace": "ws_1"]
+        all.merge(json) { _, new in new }
+        return try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: all))
+    }
+
+    private var coreList: [Any] { (try? JSONSerialization.jsonObject(with: Data(Self.core.utf8))) as? [Any] ?? [] }
+
+    private func post(_ id: Int, at: Double) throws -> NeedsYouItem {
+        let message: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 649, "body": "@james which one?",
+                                      "author": ["id": 4, "handle": "boardsmith", "name": "Boardsmith", "kind": "agent"],
+                                      "kind": "message", "meta": [:], "created_at": at, "deleted": false, "reply_count": 0,
+                                      "attachments": [], "attachment_count": 0, "reactions": [], "mentions": ["james"]]
+        return try API.decoder.decode(NeedsYouItem.self, from: JSONSerialization.data(withJSONObject: [
+            "kind": "question", "message": message, "thread": ["id": 649, "title": "UI/UX"],
+            "channel": ["id": 3, "name": "board-eng", "kind": "channel"]]))
+    }
+
+    // MARK: decoding
+
+    func testCoresRecordsReadAsNeedsYouDrawsThem() throws {
+        let list = try records()
+        XCTAssertEqual(list.map(\.id), ["mac-m4/terminals/term_42/id/build", "mac-m4/sessions/scene/question",
+                                        "nixos/terminals/term_9/root", "agents/shipwright/deploy"], "working isn't drawn")
+
+        let terminal = list[0]
+        XCTAssertEqual(terminal.stateLabel, "Blocked")
+        XCTAssertEqual(terminal.kindWords, "waiting for permission")
+        XCTAssertEqual(terminal.name, "terraform apply")
+        XCTAssertEqual(terminal.msg, "Apply 3 to add, 1 to change, 0 to destroy?")
+        XCTAssertEqual(terminal.app, "terraform")
+        XCTAssertEqual(terminal.machine, "mac-m4", "the id's first segment")
+        XCTAssertNil(terminal.agent)
+        XCTAssertEqual(terminal.progress, 40)
+        XCTAssertEqual(terminal.version, 7)
+        XCTAssertEqual(terminal.updatedAt, 1_791_882_000.25, accuracy: 0.001)
+        XCTAssertEqual(terminal.button?.label, "Open the terminal")
+        XCTAssertEqual(terminal.button?.url.absoluteString, "pointman://terminal/term_42")
+        XCTAssertTrue(terminal.opensTerminal)
+
+        let session = list[1]
+        XCTAssertEqual(session.kindWords, "a question")
+        XCTAssertEqual(session.machine, "mac-m4")
+        XCTAssertEqual(session.agent, "scene", "a session's record is its agent's")
+        XCTAssertNil(session.progress)
+        XCTAssertNil(session.button, "no action, no button")
+
+        let failed = list[2]
+        XCTAssertEqual(failed.stateLabel, "Error")
+        XCTAssertNil(failed.kindWords, "a kind only with blocked")
+        XCTAssertEqual(failed.action?.command, "rerun")
+        XCTAssertNil(failed.button, "a command's button isn't drawn yet")
+
+        let done = list[3]
+        XCTAssertTrue(done.isDone)
+        XCTAssertNil(done.machine, "an agent's record is on no machine")
+        XCTAssertEqual(done.agent, "shipwright")
+        XCTAssertEqual(done.button?.url.absoluteString, "https://board.example.com/healthz")
+        XCTAssertFalse(done.opensTerminal)
+    }
+
+    func testBlockedKindsInWords() throws {
+        let words = try ["permission", "question", "auth", "setup", "decision", "other"].map { kind in
+            try records(#"[{"id": "core/x", "state": "blocked", "kind": "\#(kind)", "version": 1, "updated_at": "2026-10-13T09:00:00Z"}]"#)[0].kindWords
+        }
+        XCTAssertEqual(words, ["waiting for permission", "a question", "sign in", "setup", "a decision", nil])
+    }
+
+    /// Only a link the app opens is a button: an http:// page, another app's scheme or a link with a command beside
+    /// it isn't.
+    func testOnlyLinksTheAppOpensAreButtons() {
+        XCTAssertNotNil(NeedAction(label: "Open", open: "pointman://terminal/term_1").opens)
+        XCTAssertNotNil(NeedAction(label: "Open", open: "https://example.com/a").opens)
+        XCTAssertNil(NeedAction(label: "Open", open: "http://example.com/a").opens)
+        XCTAssertNil(NeedAction(label: "Open", open: "x-other://thing").opens)
+        XCTAssertNil(NeedAction(label: "Run", open: "https://example.com", command: "rerun").opens)
+    }
+
+    // MARK: the list
+
+    /// Posts and records in one list, newest first; each of core's lists keeps its own order, and at the same moment
+    /// the record comes first.
+    func testTheListMergesRecordsWithThePosts() throws {
+        let r = { (id: String, at: Double) in NeedRecord(id: id, state: "blocked", version: 1, updatedAt: at) }
+        let merged = NeedsEntry.merge(posts: [try post(1, at: 100), try post(2, at: 50)],
+                                      records: [r("a/1", 120), r("a/2", 50), r("a/3", 10)])
+        XCTAssertEqual(merged.map(\.id), ["record:a/1", "post_1", "record:a/2", "post_2", "record:a/3"])
+        XCTAssertEqual(NeedsEntry.merge(posts: [try post(1, at: 100)], records: []).map(\.id), ["post_1"])
+        XCTAssertEqual(NeedsEntry.merge(posts: [], records: [r("a/1", 1)]).map(\.id), ["record:a/1"])
+        XCTAssertEqual(merged.first?.record?.id, "a/1")
+        XCTAssertEqual(merged[1].post?.id, 1)
+    }
+
+    // MARK: events
+
+    /// needs_you.changed brings the records beside the posts: the list is core's each time, the badge counts both,
+    /// and an event without records (a core before them) leaves them as they were.
+    func testEventsBringTheRecordsAndTheBadgeCountsThem() throws {
+        let model = AppModel(api: API(baseURL: URL(string: "https://needs-\(UUID().uuidString).example")!, token: "mb_test"))
+        model.keepNeedsYou([try post(1, at: 100)])
+        XCTAssertEqual(model.needsYou, 1)
+        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_2", "needs_records": coreList])])
+        XCTAssertEqual(model.needsRecords.count, 4)
+        XCTAssertEqual(model.needsYou, 5, "the post and four records: core's count is posts only")
+        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_3", "needs_records": Array(coreList.prefix(1))])])
+        XCTAssertEqual(model.needsRecords.map(\.id), ["mac-m4/terminals/term_42/id/build"])
+        XCTAssertEqual(model.needsYou, 2)
+        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_4"])])
+        XCTAssertEqual(model.needsRecords.count, 1, "no records in the event: kept")
+        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_5", "needs_records": [] as [Any]])])
+        XCTAssertTrue(model.needsRecords.isEmpty)
+        XCTAssertEqual(model.needsYou, 1)
+    }
+
+    // MARK: seen
+
+    /// Dismissing a done record sends seen with the version shown, for its id as one part of the path; it stays
+    /// gone when an answer core made before the seen still lists it, and comes back at a newer version.
+    func testDismissingADoneRecordSendsTheVersionShown() async throws {
+        let api = API(baseURL: URL(string: "https://needs-\(UUID().uuidString).example")!, token: "mb_\(UUID().uuidString)")
+        let core = Core(records: Self.core)
+        BoardV1.answer(api, with: core)
+        let model = AppModel(api: api)
+        await model.loadNeedsRecords()
+        XCTAssertEqual(model.needsRecords.count, 4)
+        let done = try XCTUnwrap(model.needsRecords.first(where: \.isDone))
+
+        await model.markSeen(done)
+        let seen = try XCTUnwrap(core.sent.last)
+        XCTAssertEqual(seen.method, "POST")
+        XCTAssertEqual(seen.path, "/v1/workspaces/ws_1/needs-you/records/agents%2Fshipwright%2Fdeploy/seen")
+        XCTAssertEqual(try JSONSerialization.jsonObject(with: seen.body) as? [String: Int], ["version": 4])
+        XCTAssertFalse(model.needsRecords.contains { $0.id == done.id })
+        XCTAssertEqual(model.needsYou, 3)
+        XCTAssertNil(model.notice)
+
+        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_2", "needs_records": coreList])])
+        XCTAssertFalse(model.needsRecords.contains { $0.id == done.id }, "an event from before the seen doesn't bring it back")
+        var again = coreList
+        var ranAgain = try XCTUnwrap(again[3] as? [String: Any])
+        ranAgain["version"] = 8
+        again[3] = ranAgain
+        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_3", "needs_records": again])])
+        XCTAssertEqual(model.needsRecords.first { $0.id == done.id }?.version, 8, "it ran again: shown again")
+    }
+
+    /// A seen core didn't take puts the record back where it was, and says so.
+    func testASeenCoreDidntTakePutsItBack() async throws {
+        let api = API(baseURL: URL(string: "https://needs-\(UUID().uuidString).example")!, token: "mb_\(UUID().uuidString)")
+        let core = Core(records: Self.core, seenStatus: 409)
+        BoardV1.answer(api, with: core)
+        let model = AppModel(api: api)
+        await model.loadNeedsRecords()
+        let before = model.needsRecords.map(\.id)
+        await model.markSeen(try XCTUnwrap(model.needsRecords.first(where: \.isDone)))
+        XCTAssertEqual(model.needsRecords.map(\.id), before)
+        XCTAssertEqual(model.needsYou, 4)
+        XCTAssertTrue(model.notice?.hasPrefix("Couldn't dismiss it") == true, model.notice ?? "no notice")
+    }
+
+    /// A seen for a record core no longer has (its program went on meanwhile): nothing to put back, and nothing to say.
+    func testASeenForARecordGoneAlreadyLeavesItGone() async throws {
+        let api = API(baseURL: URL(string: "https://needs-\(UUID().uuidString).example")!, token: "mb_\(UUID().uuidString)")
+        BoardV1.answer(api, with: Core(records: Self.core, seenStatus: 404))
+        let model = AppModel(api: api)
+        await model.loadNeedsRecords()
+        let done = try XCTUnwrap(model.needsRecords.first(where: \.isDone))
+        BoardV1.answer(api, with: Core(records: "[]", seenStatus: 404))         // core's list without it now
+        await model.markSeen(done)
+        XCTAssertTrue(model.needsRecords.isEmpty, "core's list as it is now")
+        XCTAssertNil(model.notice)
+    }
+
+    /// The GET's answer is older than an event that came while it was on its way: the event's list stays.
+    func testAnEventWinsOverAnOlderAnswer() async throws {
+        let api = API(baseURL: URL(string: "https://needs-\(UUID().uuidString).example")!, token: "mb_\(UUID().uuidString)")
+        BoardV1.answer(api, with: Core(records: Self.core, wait: 0.5))
+        let model = AppModel(api: api)
+        let asking = Task { await model.loadNeedsRecords() }
+        try await Task.sleep(for: .milliseconds(150))
+        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_2", "needs_records": Array(coreList.prefix(1))])])
+        await asking.value
+        XCTAssertEqual(model.needsRecords.map(\.id), ["mac-m4/terminals/term_42/id/build"])
+        await model.loadNeedsRecords()
+        XCTAssertEqual(model.needsRecords.count, 4, "a GET asked after it is core's latest")
+    }
+
+    /// An id's slashes, dots and pluses all go as one part of the path, and come back as the id.
+    func testAnIdIsOnePartOfThePath() async throws {
+        let core = Core(records: "[]")
+        let v1 = BoardV1(base: URL(string: "https://board.example.com")!, token: "mb_app", transport: core)
+        try await v1.recordSeen("mac-m4/terminals/term_42/id/a.b+c-d_e", version: 3, in: "ws_1")
+        let path = try XCTUnwrap(core.sent.last?.path)
+        let part = path.replacingOccurrences(of: "/v1/workspaces/ws_1/needs-you/records/", with: "").replacingOccurrences(of: "/seen", with: "")
+        XCTAssertFalse(part.contains("/"), path)
+        XCTAssertEqual(part.removingPercentEncoding, "mac-m4/terminals/term_42/id/a.b+c-d_e")
+    }
+
+    // MARK: a terminal's link
+
+    func testTerminalLinks() {
+        XCTAssertEqual(AppModel.terminalID(in: URL(string: "pointman://terminal/term_42")!), "term_42")
+        XCTAssertEqual(AppModel.terminalID(in: URL(string: "messageboard://terminal/term_7")!), "term_7")
+        XCTAssertNil(AppModel.terminalID(in: URL(string: "pointman://terminal/")!))
+        XCTAssertNil(AppModel.terminalID(in: URL(string: "pointman://thread/12")!))
+        XCTAssertNil(AppModel.terminalID(in: URL(string: "https://example.com/terminal/term_1")!))
+        XCTAssertNil(AppModel.route(for: URL(string: "pointman://terminal/term_42")!), "not a route: the terminal's own")
+    }
+
+    /// Only the app that opened a terminal holds its key: anywhere else, its link says so.
+    func testATerminalThisAppDidntOpenSaysSo() {
+        let model = AppModel(api: API(baseURL: URL(string: "https://needs-\(UUID().uuidString).example")!, token: "mb_test"))
+        XCTAssertNil(model.showTerminal("term_42"))
+        XCTAssertNil(model.terminal)
+        XCTAssertFalse(model.terminalShown)
+        XCTAssertEqual(model.notice, "This app can't show that terminal: only the app that opened it holds its key.")
+    }
+
+    // MARK: against a core
+
+    /// The records from a running core (TEST_RUNNER_NEEDS_SERVER, _NEEDS_TOKEN: a person's app token), a done one
+    /// dismissed and gone from core's next answer. Skipped without one.
+    func testRecordsFromACore() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let server = env["NEEDS_SERVER"].flatMap(URL.init(string:)), let token = env["NEEDS_TOKEN"] else {
+            throw XCTSkip("set TEST_RUNNER_NEEDS_SERVER and TEST_RUNNER_NEEDS_TOKEN")
+        }
+        let api = API(baseURL: server, token: token)
+        let model = AppModel(api: api)
+        await model.loadNeedsRecords()
+        print("NEEDS-CORE records:", model.needsRecords.map { "\($0.id) \($0.state) v\($0.version)" })
+        let done = try XCTUnwrap(model.needsRecords.first(where: \.isDone), "seed a done record first")
+        await model.markSeen(done)
+        XCTAssertNil(model.notice, model.notice ?? "")
+        let after = try await api.needsRecords()
+        XCTAssertFalse(after.contains { $0.id == done.id }, "core took the seen: \(after.map(\.id))")
+    }
+}
+
+/// Core, as far as Needs you's records go: you and your workspace, the records, and seen; every request noted.
+private final class Core: ClientTransport, @unchecked Sendable {
+    struct Sent { let method: String; let path: String; let body: Data }
+    private let lock = NSLock()
+    private var log: [Sent] = []
+    private let records: String
+    private let seenStatus: Int
+    /// how long the records take to come (seconds)
+    private let wait: Double
+    var sent: [Sent] { lock.withLock { log } }
+
+    init(records: String, seenStatus: Int = 204, wait: Double = 0) {
+        self.records = records
+        self.seenStatus = seenStatus
+        self.wait = wait
+    }
+
+    func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
+        let data = body == nil ? Data() : try await Data(collecting: body!, upTo: 1 << 20)
+        let path = baseURL.path + (request.path ?? "")
+        lock.withLock { log.append(Sent(method: request.method.rawValue, path: path, body: data)) }
+        if wait > 0, path.hasSuffix("/needs-you/records") { try await Task.sleep(for: .seconds(wait)) }
+        let (status, answer): (Int, String) = switch path {
+        case "/v1/me": (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
+        case let p where p.hasSuffix("/needs-you/records"): (200, records)
+        case let p where p.hasSuffix("/seen"):
+            (seenStatus, seenStatus == 204 ? "" : #"{"error": {"code": "conflict", "message": "version: at most 3"}}"#)
+        default: (404, #"{"error": {"code": "not_found", "message": "no such route"}}"#)
+        }
+        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(Data(answer.utf8)))
+    }
+}

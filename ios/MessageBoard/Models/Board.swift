@@ -517,6 +517,139 @@ struct ChannelBrief: Codable, Hashable {
 
 struct NeedsYouPage: Codable { let items: [NeedsYouItem] }
 
+/// A record waiting on you (GET /v1/workspaces/{ws}/needs-you/records; docs/dev/needs-you.md, MB-417): a program in
+/// one of your shells, an agent's session, a node or an agent says it's blocked, failed or done, with one button.
+/// Core sends blocked and error ones, and done ones until you've seen that version.
+struct NeedRecord: Codable, Hashable, Identifiable {
+    /// `<machine>/…` from a node, `core/…`, `agents/<handle>/…`
+    let id: String
+    /// blocked | error | done
+    let state: String
+    /// with blocked: permission | question | auth | setup | decision
+    var kind: String? = nil
+    /// who's reporting: claude-code, cargo, terraform
+    var app: String? = nil
+    var title: String? = nil
+    var msg: String? = nil
+    /// 0–100, when it's known
+    var progress: Int? = nil
+    var action: NeedAction? = nil
+    /// core's: goes up each time it changes, and seen says which one you were shown
+    let version: Int
+    let updatedAt: Double
+
+    /// the states Needs you shows (core sends no others)
+    static let shown: Set<String> = ["blocked", "error", "done"]
+
+    var isDone: Bool { state == "done" }
+
+    /// the machine it's on: the id's first segment, unless it's core's or an agent's
+    var machine: String? {
+        let first = id.prefix { $0 != "/" }
+        return first.isEmpty || first == "core" || first == "agents" ? nil : String(first)
+    }
+
+    /// the agent it's about: one that raised it (`agents/<handle>/…`), or whose session on a machine is blocked or
+    /// failed (`<machine>/sessions/<handle>/…`)
+    var agent: String? {
+        let parts = id.split(separator: "/", maxSplits: 3, omittingEmptySubsequences: false)
+        if parts.count > 1, parts[0] == "agents" { return String(parts[1]) }
+        if parts.count > 2, parts[1] == "sessions", machine != nil { return String(parts[2]) }
+        return nil
+    }
+
+    /// a terminal's link, when its button opens one
+    var opensTerminal: Bool { button.map { AppModel.terminalID(in: $0.url) != nil } ?? false }
+
+    /// "Blocked", "Error", "Done"
+    var stateLabel: String {
+        switch state {
+        case "blocked": "Blocked"
+        case "error": "Error"
+        case "done": "Done"
+        default: state.capitalized
+        }
+    }
+
+    /// blocked's kind in words: "waiting for permission", "a question", "sign in"
+    var kindWords: String? {
+        guard state == "blocked" else { return nil }
+        switch kind {
+        case "permission": return "waiting for permission"
+        case "question": return "a question"
+        case "auth": return "sign in"
+        case "setup": return "setup"
+        case "decision": return "a decision"
+        default: return nil
+        }
+    }
+
+    /// what it's called: its title, else its app, else its id's last part
+    var name: String { title ?? app ?? String(id.split(separator: "/").last ?? "") }
+
+    /// its button, when it's one the apps draw: a link to open (a command waits for MB-276's way of running one)
+    var button: (label: String, url: URL)? {
+        guard let action, let url = action.opens else { return nil }
+        return (action.label, url)
+    }
+}
+
+/// A record's one button: a link to open (https://, or the board's own, like pointman://terminal/term_42), or a
+/// command for its machine's node.
+struct NeedAction: Codable, Hashable {
+    let label: String
+    var open: String? = nil
+    var command: String? = nil
+    var machine: String? = nil
+
+    /// the link, when it's one the app opens: a web page, or one of the board's own
+    var opens: URL? {
+        guard command == nil, let open, let url = URL(string: open), let scheme = url.scheme?.lowercased() else { return nil }
+        return scheme == "https" || AppModel.schemes.contains(scheme) ? url : nil
+    }
+}
+
+/// One row of Needs you: a post (a decision, question or request) or a record.
+enum NeedsEntry: Hashable, Identifiable {
+    case post(NeedsYouItem)
+    case record(NeedRecord)
+
+    var id: String {
+        switch self {
+        case .post(let p): "post_\(p.id)"
+        case .record(let r): "record:\(r.id)"
+        }
+    }
+
+    var at: Double {
+        switch self {
+        case .post(let p): p.message.createdAt
+        case .record(let r): r.updatedAt
+        }
+    }
+
+    var record: NeedRecord? { if case .record(let r) = self { r } else { nil } }
+    var post: NeedsYouItem? { if case .post(let p) = self { p } else { nil } }
+
+    /// Core's two lists (each newest first) as one, newest first: each keeps its own order, and at the same moment
+    /// a record comes before a post.
+    static func merge(posts: [NeedsYouItem], records: [NeedRecord]) -> [NeedsEntry] {
+        var out: [NeedsEntry] = []
+        out.reserveCapacity(posts.count + records.count)
+        var p = 0, r = 0
+        while p < posts.count || r < records.count {
+            if r < records.count, p == posts.count || records[r].updatedAt >= posts[p].message.createdAt {
+                out.append(.record(records[r]))
+                r += 1
+            } else {
+                out.append(.post(posts[p]))
+                p += 1
+            }
+        }
+        return out
+    }
+}
+
 /// Answering a decision (POST …/posts/{post}/answer): your reply in the thread, and the decision as it is now.
 struct AnswerResult: Codable {
     let reply: Message

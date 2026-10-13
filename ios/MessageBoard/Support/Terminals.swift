@@ -1331,6 +1331,28 @@ extension AppModel {
 }
 
 extension AppModel {
+    /// A terminal's link (`pointman://terminal/term_42`, a Needs you record's button): its id.
+    nonisolated static func terminalID(in url: URL) -> String? {
+        guard schemes.contains(url.scheme?.lowercased() ?? ""), url.host == "terminal" else { return nil }
+        let id = url.lastPathComponent
+        return id.isEmpty || id == "/" ? nil : id
+    }
+
+    /// A terminal's link followed: the terminal, in its panel or tile (Mac, iPad) or the sheet (iPhone), when this
+    /// app opened it. Only the app that opened a terminal holds its key, so anywhere else it can't be shown, and it
+    /// says so: nil then.
+    @discardableResult func showTerminal(_ id: String) -> TerminalSession? {
+        guard let session = terminals.last(where: { $0.terminalID == id }) else {
+            notice = "This app can't show that terminal: only the app that opened it holds its key."
+            return nil
+        }
+        terminal = session
+        terminalShown = true
+        return session
+    }
+}
+
+extension AppModel {
     /// A terminal done with: ended if it's still open, and let go (its panel offers a new one).
     func dismissTerminal(_ session: TerminalSession) {
         if session.isOpen { session.close() }

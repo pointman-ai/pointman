@@ -1263,6 +1263,7 @@ struct NewThreadSheet: View {
 
 struct InboxView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
     @State private var items: [InboxItem] = []
     @State private var needs: [NeedsYouItem] = []
     @State private var failure: LoadFailure?
@@ -1274,16 +1275,31 @@ struct InboxView: View {
             if !model.waitingDevices.isEmpty {        // one of your devices waiting to be let in (N3)
                 Section { DeviceWaitingCards().listRowBackground(Color.clear) }
             }
-            if !needs.isEmpty {                       // what's waiting on you, until you answer or mark it Done
+            // what's waiting on you, until you answer or mark it Done, and the records (a program blocked in a shell,
+            // a session waiting for permission, a failed or done build), newest first
+            let waiting = NeedsEntry.merge(posts: needs, records: model.needsRecords)
+            if !waiting.isEmpty {
                 Section {
-                    ForEach(needs) { item in
-                        Button { open(item) } label: { NeedsYouRow(item: item) }
-                            .buttonStyle(.plain)
-                            .listRowBackground(model.isOpen(.thread(item.thread.id)) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
-                            .swipeActions(edge: .trailing) {
-                                Button { Task { await done(item) } } label: { Label("Done", systemImage: "checkmark") }
-                                    .tint(.green)
-                            }
+                    ForEach(waiting) { entry in
+                        switch entry {
+                        case .post(let item):
+                            Button { open(item) } label: { NeedsYouRow(item: item) }
+                                .buttonStyle(.plain)
+                                .listRowBackground(model.isOpen(.thread(item.thread.id)) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
+                                .swipeActions(edge: .trailing) {
+                                    Button { Task { await done(item) } } label: { Label("Done", systemImage: "checkmark") }
+                                        .tint(.green)
+                                }
+                        case .record(let record):
+                            NeedsRecordRow(record: record) { openURL($0) }
+                                .listRowBackground(Color.clear)
+                                .swipeActions(edge: .trailing) {
+                                    if record.isDone {           // blocked and failed ones go when their program says so
+                                        Button { Task { await model.markSeen(record) } } label: { Label("Dismiss", systemImage: "checkmark") }
+                                            .tint(.green)
+                                    }
+                                }
+                        }
                     }
                 } header: {
                     Text("Needs you").lineLimit(1).minimumScaleFactor(0.5)   // a narrow tile at the largest sizes broke it mid-word
@@ -1298,17 +1314,17 @@ struct InboxView: View {
                         .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
                 }
             } header: {
-                if !needs.isEmpty { Text("Everything else").lineLimit(1).minimumScaleFactor(0.5) }
+                if !waiting.isEmpty { Text("Everything else").lineLimit(1).minimumScaleFactor(0.5) }
             }
         }
         .listStyle(.plain)
         .timesScrolling("inbox")
         .lookSky()
         .overlay {
-            if loaded && items.isEmpty && needs.isEmpty {
+            if loaded && items.isEmpty && needs.isEmpty && model.needsRecords.isEmpty {
                 ContentUnavailableView("Nothing for you yet", systemImage: "tray",
                                        description: Text("Mentions, direct messages and replies in your threads show up here."))
-            } else if items.isEmpty && needs.isEmpty {
+            } else if items.isEmpty && needs.isEmpty && model.needsRecords.isEmpty {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
             }
         }
@@ -1319,7 +1335,11 @@ struct InboxView: View {
         .toolbar {                                  // the iPad's sidebar has it already
             if !model.columns { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
         }
-        .refreshable { await load() }
+        .refreshable {
+            async let records: Void = model.loadNeedsRecords()      // asked for only here: the events bring them
+            await load()
+            await records
+        }
         // only while on screen: loading marks the inbox seen (a covered inbox would eat new badges). Only
         // the events that can change it, not every page of events (a run's step, someone's status), and no
         // timer: a gap in the events says when to load it whole

@@ -147,7 +147,28 @@ carries `needs_records`, the list as `GET …/needs-you/records` has it, beside 
 
 `needs.py` keeps them (Postgres tables `needs_records`, `needs_seen`, `needs_sources` and the sequence
 `needs_versions`), and `decisions.refresh` counts them in each person's Needs you fingerprint. The badge
-count (`counts.needs_you`) is still posts only, until the apps draw records (MB-417).
+count (`counts.needs_you`) is posts only: the apps add the records they have.
+
+## In the apps
+
+MB-417, on the iPhone, iPad and Mac (`NeedRecord` and `NeedsEntry` in `Models/Board.swift`, `NeedsRecordRow` in
+`Support/NeedsYou.swift`):
+- **Where:** Needs you (the top of the Inbox on the iPhone and iPad, its own list on the Mac) is one list of posts
+  and records, newest first, each of core's two lists in its own order.
+- **A row:** the state, with blocked's kind in words ("waiting for permission", "a question", "sign in", "setup",
+  "a decision"); the title, the msg and the progress; the machine (the id's first segment, none for `core/` and
+  `agents/`), the agent (`agents/<handle>/…`, `<machine>/sessions/<handle>/…`, whose face it has) and the app.
+- **The button:** only an `open` action, `https://` or the board's own (`pointman://terminal/term_42` opens that
+  terminal where this app opened it, else says only the app that opened it holds its key). A command isn't drawn
+  yet.
+- **Dismiss:** a done record only (the iPhone's swipe, the Mac's E or menu). It goes at once and sends seen with
+  the version shown, so an older answer or event can't bring it back; one core didn't take comes back, saying so.
+- **When it's asked for:** `GET …/needs-you/records` once the events have their cursor (at launch, after a sign-in),
+  after a gap in the events, after a seen core didn't take, and on pull to refresh or ⌘R. Otherwise each
+  `needs_you.changed` brings the list: no timer. A GET answer older than an event that came meanwhile is dropped.
+- **The badge** (`AppModel.needsYou`, the Mac's Needs you count) is the posts and the records.
+- **Keys on the Mac:** J/K and ↑↓ move through both, Return presses a record's button (a post's: reply), E dismisses
+  a done record (a post's: Done).
 
 ## Who builds what
 
@@ -157,4 +178,4 @@ count (`counts.needs_you`) is still posts only, until the apps draw records (MB-
 | Node: OSC 7501 in its terminals (`osc7501.rs`), Claude Code hooks (`hooks.rs`, `status.rs`) | boardsmith |
 | Node: its registry and set to core (`needs.rs`), wired through `needlink.rs` | shipwright |
 | Node checks as records (MB-414) | patchbay, pm-cli |
-| The apps draw records, with their actions (MB-417) | loupe |
+| The apps draw records, with their actions (MB-417) | needsapps, for loupe |

@@ -194,9 +194,11 @@ enum ListKeys {
         }
     }
 
-    /// `picked`: a row is selected; `done`: the list has a Done (Needs you). Held down, only J/K go on.
+    /// `picked`: a row is selected; `done`: the list has a Done (Needs you); `act`: the selected row isn't a
+    /// thread's (a Needs you record), so Return does this (its button) and → has no posts to go into. Held down,
+    /// only J/K go on.
     static func press(_ press: KeyPress, _ nav: Navigator, picked: Bool, move: (Move) -> Void,
-                      done: (() -> Void)? = nil) -> KeyPress.Result {
+                      done: (() -> Void)? = nil, act: (() -> Void)? = nil) -> KeyPress.Result {
         let outcome = Keys.shared.pressed(in: "list")
         guard case .act(let id) = outcome else { return outcome.unacted }
         if press.phase == .repeat, id != "list.next", id != "list.previous" { return .handled }
@@ -205,8 +207,8 @@ enum ListKeys {
         case "list.previous": move(.previous)
         case "list.first": move(.first)
         case "list.last": move(.last)
-        case "list.reply" where picked: nav.replyFocus = true
-        case "list.select_post" where picked: nav.postsFocus = true       // its newest post (PostKeys.swift)
+        case "list.reply" where picked: if let act { act() } else { nav.replyFocus = true }
+        case "list.select_post" where picked: if act == nil { nav.postsFocus = true }   // its newest post (PostKeys.swift)
         case "list.to_sidebar": NotificationCenter.default.post(name: .keyAction, object: "focus.sidebar")
         case "list.done" where picked && done != nil: done?()
         case "list.search": NotificationCenter.default.post(name: .focusSearch, object: nil)
@@ -482,44 +484,63 @@ struct MachinesListView: View {
 
 // MARK: - needs you
 
-/// Decisions for you and agents' questions you haven't answered: click to open, E (or the menu)
-/// for Done once it's dealt with somewhere else. J/K and ↑↓ move, Return replies.
+/// Decisions for you and agents' questions you haven't answered, and records (a program blocked in one of your
+/// shells, a session waiting for permission, a failed or done build; MB-417), newest first. A post: click to open,
+/// E (or the menu) for Done once it's dealt with somewhere else, Return replies. A record: Return (or its button)
+/// opens what it links to, E dismisses a done one. J/K and ↑↓ move.
 struct NeedsYouListView: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
+    @Environment(\.openURL) private var openURL
     @State private var items: [NeedsYouItem] = []
-    @State private var selection: Int?
+    /// a row's NeedsEntry id: `post_12`, `record:mac-m4/…`
+    @State private var selection: String?
     @State private var failure: LoadFailure?
     @State private var loaded = false
     @FocusState private var listFocused: Bool
 
+    /// the posts and core's records, newest first
+    private var entries: [NeedsEntry] { NeedsEntry.merge(posts: items, records: model.needsRecords) }
+
     var body: some View {
+        let entries = entries
         List(selection: Binding(get: { selection }, set: {
-            if $0 != nil && NSApp.currentEvent?.type == .leftMouseDown { nav.replyFocus = true }
+            if let id = $0, id.hasPrefix("post_"), NSApp.currentEvent?.type == .leftMouseDown { nav.replyFocus = true }
             selection = $0
         })) {
             if !model.waitingDevices.isEmpty {        // one of your devices waiting to be let in (N3)
                 DeviceWaitingCards().listRowSeparator(.hidden).selectionDisabled()
             }
-            ForEach(items) { item in
-                NeedsYouRow(item: item).themedRow(item.id, selection: selection)
-                    .onAppear { if item.id == items.first?.id { Perf.end("needs-you", "\(items.count) items") } }
-                    .contextMenu { Button("Done") { Task { await done(item) } } }
+            ForEach(entries) { entry in
+                Group {
+                    switch entry {
+                    case .post(let item):
+                        NeedsYouRow(item: item).themedRow(entry.id, selection: selection)
+                            .contextMenu { Button("Done") { Task { await done(item) } } }
+                    case .record(let record):
+                        NeedsRecordRow(record: record) { openURL($0) }.themedRow(entry.id, selection: selection)
+                            .contextMenu {
+                                if let button = record.button { Button(button.label) { openURL(button.url) } }
+                                if record.isDone { Button("Dismiss") { Task { await dismiss(record) } } }
+                            }
+                    }
+                }
+                .onAppear { if entry.id == entries.first?.id { Perf.end("needs-you", "\(entries.count) items") } }
             }
         }
         .listStyle(.inset)
         .focused($listFocused)
         .environment(\.listHasKeys, listFocused)
         .navigationTitle("Needs you")
-        .navigationSubtitle(items.isEmpty ? "" : "\(items.count) waiting")
+        .navigationSubtitle(entries.isEmpty ? "" : "\(entries.count) waiting")
         .onChange(of: selection) { _, id in
-            guard let item = items.first(where: { $0.id == id }) else { return }
+            guard let item = entries.first(where: { $0.id == id })?.post else { return }   // a record has no thread
             nav.show(thread: item.thread.id, focus: item.message.id)
         }
         .onKeyPress(phases: [.down, .repeat]) { press in
-            ListKeys.press(press, nav, picked: selection != nil, move: move) {
-                if let item = items.first(where: { $0.id == selection }) { Task { await done(item) } }
-            }
+            let picked = entries.first { $0.id == selection }
+            let act = picked?.record.map { record -> () -> Void in { if let b = record.button { openURL(b.url) } } }
+            return ListKeys.press(press, nav, picked: picked != nil, move: move, done: picked.flatMap(doneAction), act: act)
         }
         .onChange(of: nav.listFocus, initial: true) { _, back in
             guard back else { return }
@@ -531,10 +552,10 @@ struct NeedsYouListView: View {
             if let m = ListKeys.move(note) { move(m) }
         }
         .overlay {
-            if loaded && items.isEmpty {
+            if loaded && entries.isEmpty {
                 ContentUnavailableView("Nothing needs you", systemImage: "checkmark.circle",
-                                       description: Text("Decisions for you and agents' questions you haven't answered show up here."))
-            } else if items.isEmpty {
+                                       description: Text("Decisions for you, agents' questions you haven't answered, and what's blocked or failed on your machines show up here."))
+            } else if entries.isEmpty {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
             }
         }
@@ -542,7 +563,10 @@ struct NeedsYouListView: View {
             if loaded, let failure { StaleBanner(failure: failure) { await load() } }
         }
         .reload(on: model.boardRev) { await load() }                    // at most every 3 s while events come (MB-311)
-        .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
+        .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in
+            Task { await load() }
+            Task { await model.loadNeedsRecords() }                     // asked for only here: the events bring them
+        }
         .onAppear {
             Perf.start("needs-you")
             if items.isEmpty, let cached = model.needsYouCache { items = cached }   // at once
@@ -557,7 +581,17 @@ struct NeedsYouListView: View {
 
     /// The next item down the list or up it, or an end.
     private func move(_ m: ListKeys.Move) {
-        if let i = m.index(from: items.firstIndex { $0.id == selection }, count: items.count) { selection = items[i].id }
+        let ids = entries.map(\.id)
+        if let i = m.index(from: ids.firstIndex { $0 == selection }, count: ids.count) { selection = ids[i] }
+    }
+
+    /// E on the selected row: Done for a post, Dismiss for a done record; nothing for a blocked or failed one, which
+    /// goes when its program says so.
+    private func doneAction(_ entry: NeedsEntry) -> (() -> Void)? {
+        switch entry {
+        case .post(let item): return { Task { await done(item) } }
+        case .record(let record): return record.isDone ? { Task { await dismiss(record) } } : nil
+        }
     }
 
     private func load() async {
@@ -572,12 +606,19 @@ struct NeedsYouListView: View {
         } catch { failure = LoadFailure(error) }
     }
 
+    /// The selection on to the next row, from one that's going.
+    private func selectPast(_ id: String) {
+        guard selection == id else { return }
+        let ids = entries.map(\.id)
+        guard let i = ids.firstIndex(of: id) else { return }
+        let rest = ids.filter { $0 != id }
+        selection = rest.isEmpty ? nil : rest[min(i, rest.count - 1)]
+    }
+
     /// Off the list (dealt with somewhere else); back on it if the board didn't take it.
     private func done(_ item: NeedsYouItem) async {
-        if let i = items.firstIndex(of: item) {
-            items.remove(at: i)
-            if selection == item.id { selection = items.indices.contains(i) ? items[i].id : items.last?.id }
-        }
+        selectPast(NeedsEntry.post(item).id)
+        items.removeAll { $0.id == item.id }
         model.needsYouCache?.removeAll { $0.id == item.id }
         model.needsYou = max(0, model.needsYou - 1)
         do {
@@ -586,6 +627,12 @@ struct NeedsYouListView: View {
             model.notice = "Couldn't mark it done: \(error.localizedDescription)"
             await load()
         }
+    }
+
+    /// A done record off the list: core hears the version you were shown (AppModel.markSeen).
+    private func dismiss(_ record: NeedRecord) async {
+        selectPast(NeedsEntry.record(record).id)
+        await model.markSeen(record)
     }
 }
 

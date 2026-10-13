@@ -237,6 +237,13 @@ enum V1Models {
                             channel: ChannelBrief(id: ch, name: c?.name, kind: c?.kind ?? "channel"))
     }
 
+    /// A record as Needs you draws it; nil for a state it doesn't show, or a time it can't read.
+    static func needRecord(_ r: BoardV1.NeedRecord) -> NeedRecord? {
+        guard NeedRecord.shown.contains(r.state), let at = BoardV1.seconds(r.updatedAt) else { return nil }
+        return NeedRecord(id: r.id, state: r.state, kind: r.kind, app: r.app, title: r.title, msg: r.msg, progress: r.progress,
+                          action: r.action.flatMap { decoded($0, as: NeedAction.self) }, version: r.version, updatedAt: at)
+    }
+
     static func answer(_ a: BoardV1.Answered) -> AnswerResult? {
         message(a.reply).map { AnswerResult(reply: $0, decision: decision(a.decision)) }
     }

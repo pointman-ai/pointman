@@ -2099,6 +2099,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/move`.
             internal var move: Components.Schemas.MoveOut?
+            /// needs_you.changed (yours): the records waiting on you now, as GET …/needs-you/records lists them
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/needs_records`.
+            internal var needsRecords: [Components.Schemas.NeedRecordOut]?
             /// needs_you.changed (yours): what's waiting on you now, as GET …/needs-you lists it
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/needs_you`.
@@ -2177,6 +2181,7 @@ extension Components {
             ///   - layout: layout.updated: this device's layout as it is now
             ///   - member: member.created / member.updated: the member as GET …/members lists them now (null: no longer listed, like an agent taken away)
             ///   - move: item.moved: the move
+            ///   - needsRecords: needs_you.changed (yours): the records waiting on you now, as GET …/needs-you/records lists them
             ///   - needsYou: needs_you.changed (yours): what's waiting on you now, as GET …/needs-you lists it
             ///   - node: node.updated: the node as GET …/nodes lists it now
             ///   - permission: permission.updated: the request as it is now (also in `post`)
@@ -2208,6 +2213,7 @@ extension Components {
                 layout: Components.Schemas.LayoutOut? = nil,
                 member: Components.Schemas.MemberOut? = nil,
                 move: Components.Schemas.MoveOut? = nil,
+                needsRecords: [Components.Schemas.NeedRecordOut]? = nil,
                 needsYou: [Components.Schemas.NeedsYouItem]? = nil,
                 node: Components.Schemas.NodeOut? = nil,
                 permission: Components.Schemas.Permission? = nil,
@@ -2239,6 +2245,7 @@ extension Components {
                 self.layout = layout
                 self.member = member
                 self.move = move
+                self.needsRecords = needsRecords
                 self.needsYou = needsYou
                 self.node = node
                 self.permission = permission
@@ -2271,6 +2278,7 @@ extension Components {
                 case layout
                 case member
                 case move
+                case needsRecords = "needs_records"
                 case needsYou = "needs_you"
                 case node
                 case permission
@@ -5630,6 +5638,131 @@ extension Components {
                 case toState = "to_state"
                 case undoOf = "undo_of"
                 case undoneAt = "undone_at"
+            }
+        }
+        /// A record waiting on you (docs/dev/needs-you.md): a program, a node or an agent says it's blocked, done or
+        /// failed, with one button that does something about it.
+        ///
+        /// - Remark: Generated from `#/components/schemas/NeedRecordOut`.
+        internal struct NeedRecordOut: Codable, Hashable, Sendable {
+            /// one button: `{label, open}` opens a https:// or pointman:// link; `{label, command, machine, params}` runs a node command as you
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/action`.
+            internal struct ActionPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `ActionPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// one button: `{label, open}` opens a https:// or pointman:// link; `{label, command, machine, params}` runs a node command as you
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/action`.
+            internal var action: Components.Schemas.NeedRecordOut.ActionPayload?
+            /// who reported it
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/app`.
+            internal var app: Swift.String?
+            /// stable and hierarchical: `<machine>/…` from a node, `core/…`, `agents/<handle>/…`
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/id`.
+            internal var id: Swift.String
+            /// with blocked: permission | question | auth | setup | decision
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/kind`.
+            internal var kind: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/msg`.
+            internal var msg: Swift.String?
+            /// 0 to 100, when it's known
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/progress`.
+            internal var progress: Swift.Int?
+            /// blocked | error | done (a done one until you've seen it)
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/state`.
+            internal var state: Swift.String
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/title`.
+            internal var title: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/updated_at`.
+            internal var updatedAt: Swift.String
+            /// goes up each time it changes: say it when you mark it seen
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/version`.
+            internal var version: Swift.Int
+            /// Creates a new `NeedRecordOut`.
+            ///
+            /// - Parameters:
+            ///   - action: one button: `{label, open}` opens a https:// or pointman:// link; `{label, command, machine, params}` runs a node command as you
+            ///   - app: who reported it
+            ///   - id: stable and hierarchical: `<machine>/…` from a node, `core/…`, `agents/<handle>/…`
+            ///   - kind: with blocked: permission | question | auth | setup | decision
+            ///   - msg:
+            ///   - progress: 0 to 100, when it's known
+            ///   - state: blocked | error | done (a done one until you've seen it)
+            ///   - title:
+            ///   - updatedAt:
+            ///   - version: goes up each time it changes: say it when you mark it seen
+            internal init(
+                action: Components.Schemas.NeedRecordOut.ActionPayload? = nil,
+                app: Swift.String? = nil,
+                id: Swift.String,
+                kind: Swift.String? = nil,
+                msg: Swift.String? = nil,
+                progress: Swift.Int? = nil,
+                state: Swift.String,
+                title: Swift.String? = nil,
+                updatedAt: Swift.String,
+                version: Swift.Int
+            ) {
+                self.action = action
+                self.app = app
+                self.id = id
+                self.kind = kind
+                self.msg = msg
+                self.progress = progress
+                self.state = state
+                self.title = title
+                self.updatedAt = updatedAt
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case action
+                case app
+                case id
+                case kind
+                case msg
+                case progress
+                case state
+                case title
+                case updatedAt = "updated_at"
+                case version
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/NeedSeen`.
+        internal struct NeedSeen: Codable, Hashable, Sendable {
+            /// the version you were shown: a newer one shows again
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedSeen/version`.
+            internal var version: Swift.Int
+            /// Creates a new `NeedSeen`.
+            ///
+            /// - Parameters:
+            ///   - version: the version you were shown: a newer one shows again
+            internal init(version: Swift.Int) {
+                self.version = version
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case version
             }
         }
         /// - Remark: Generated from `#/components/schemas/NeedsYouItem`.

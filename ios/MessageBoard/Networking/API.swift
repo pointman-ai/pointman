@@ -289,6 +289,16 @@ struct API {
     /// Take something off Needs you (dealt with elsewhere).
     func needsYouDone(_ message: Int) async throws { try await v1.done("post_\(message)", in: try await ws()) }
 
+    /// The records waiting on you (a blocked program, a failed session, a done build), newest first.
+    func needsRecords() async throws -> [NeedRecord] {
+        try await v1.needsRecords(in: try await ws()).compactMap(V1Models.needRecord)
+    }
+
+    /// You've seen this version of a record (a done one goes from Needs you until it changes).
+    func needsRecordSeen(_ id: String, version: Int) async throws {
+        try await v1.recordSeen(id, version: version, in: try await ws())
+    }
+
     func search(_ q: String, limit: Int? = nil) async throws -> SearchResults {
         V1Models.search(try await v1.search(q, in: try await ws(), limit: limit))
     }

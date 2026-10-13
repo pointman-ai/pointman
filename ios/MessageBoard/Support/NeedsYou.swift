@@ -91,3 +91,147 @@ struct NeedsYouRow: View {
 
     private var where_: String { context.map { "· \($0)" } ?? "" }
 }
+
+/// One record waiting on you (MB-417; docs/dev/needs-you.md), beside Needs you's posts and drawn as they are: its
+/// state, with blocked's kind in words ("waiting for permission"), what it is and what it says, how far along, where
+/// (the machine, the app) and its one button. Where a post has its asker's face, a record has its state's mark, or the
+/// agent's face when it's an agent's. Shared with the Mac.
+struct NeedsRecordRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let record: NeedRecord
+    /// its button pressed: the link it opens (nil: the button isn't drawn)
+    var open: ((URL) -> Void)? = nil
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 10) {
+            mark
+            VStack(alignment: .leading, spacing: Space.xs) {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    header
+                    Text(record.name).fontWeight(.semibold)
+                        .lineLimit(typeSize.isAccessibilitySize ? 3 : 1)
+                    if let msg = record.msg, !msg.isEmpty {
+                        Text(msg).font(.subheadline).foregroundStyle(.secondary)
+                            .lineLimit(typeSize.isAccessibilitySize ? 6 : 3)
+                    }
+                    if let progress = record.progress {
+                        HStack(spacing: Space.s) {
+                            ProgressView(value: Double(min(max(progress, 0), 100)), total: 100).tint(Tone.working)
+                            Text("\(progress)%").font(.caption.monospacedDigit()).foregroundStyle(.secondary).fixedSize()
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(progress) percent")
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }     // under the text, as a post's is
+                if !place.isEmpty || button != nil {
+                    // where it is, and its button whole beside it; under it when they don't fit side by side
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .center, spacing: Space.s) {
+                            placeLabel
+                            Spacer(minLength: Space.s)
+                            buttonView
+                        }
+                        VStack(alignment: .leading, spacing: Space.s) {
+                            placeLabel
+                            buttonView
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityElement(children: .contain)
+    }
+
+    @ViewBuilder private var placeLabel: some View {
+        if !place.isEmpty {
+            Label(place, systemImage: record.machine == nil ? "person.crop.circle" : "desktopcomputer")
+                .labelStyle(.titleAndIcon)
+                .font(.caption).foregroundStyle(.secondary).lineLimit(1)
+        }
+    }
+
+    /// the one button: a terminal's link opens that terminal, a page opens as links do
+    @ViewBuilder private var buttonView: some View {
+        if let button {
+            Button { open?(button.url) } label: {
+                Label(button.label, systemImage: record.opensTerminal ? "apple.terminal" : "arrow.up.right.square")
+                    .labelStyle(.titleAndIcon).lineLimit(1)
+            }
+            .buttonStyle(.bordered).controlSize(.small).fixedSize().clickable()
+            .accessibilityIdentifier("needs-record-open")
+        }
+    }
+
+    /// the state's mark in a circle the size of a post's face, or the agent's face
+    @ViewBuilder private var mark: some View {
+        if let handle = record.agent, let member = Directory.shared.member(handle) {
+            Avatar(member: member, size: avatarSize)
+                .overlay(alignment: .bottomTrailing) {
+                    Image(systemName: symbol).font(.system(size: avatarSize * 0.32, weight: .bold)).foregroundStyle(tint)
+                        .background(Circle().fill(.background).padding(-2))
+                        .offset(x: 3, y: 3)
+                }
+                .accessibilityHidden(true)
+        } else {
+            Circle().fill(tint.opacity(Fill.chip))
+                .frame(width: avatarSize, height: avatarSize)
+                .overlay { Image(systemName: symbol).font(.system(size: avatarSize * 0.45, weight: .semibold)).foregroundStyle(tint) }
+                .accessibilityHidden(true)
+        }
+    }
+
+    /// "Blocked · waiting for permission", and when
+    private var header: some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol).font(.caption2).foregroundStyle(tint)
+            (Text(record.stateLabel).fontWeight(.semibold) + Text(record.kindWords.map { " · \($0)" } ?? ""))
+                .font(.caption).foregroundStyle(.secondary).lineLimit(typeSize.isAccessibilitySize ? 2 : 1)
+            Spacer(minLength: 4)
+            Text(Fmt.ago(record.updatedAt)).font(.caption).foregroundStyle(.secondary).lineLimit(1).fixedSize()
+        }
+    }
+
+    /// where it is and who said it: "@scene · mac-m4 · claude-code"
+    private var place: String {
+        [record.agent.map { "@\($0)" }, record.machine, record.app].compactMap { $0 }.joined(separator: " · ")
+    }
+
+    private var button: (label: String, url: URL)? { open == nil ? nil : record.button }
+
+    private var symbol: String { Self.symbol(record) }
+    private var tint: Color { Self.tint(record) }
+
+    static func symbol(_ r: NeedRecord) -> String {
+        switch r.state {
+        case "done": return "checkmark.circle.fill"
+        case "error": return "exclamationmark.triangle.fill"
+        default:
+            switch r.kind {
+            case "permission": return "lock.shield.fill"
+            case "question": return "questionmark.bubble.fill"
+            case "auth": return "key.fill"
+            case "setup": return "wrench.and.screwdriver.fill"
+            case "decision": return "hand.point.up.left.fill"
+            default: return "pause.circle.fill"
+            }
+        }
+    }
+
+    /// done is green; blocked and failed are what needs you (red), a decision the warm hand, as a post's is
+    static func tint(_ r: NeedRecord) -> Color {
+        switch r.state {
+        case "done": return Tone.done
+        case "blocked" where r.kind == "decision": return Tone.warm
+        default: return Tone.needsYou
+        }
+    }
+
+    #if os(macOS)
+    private let avatarSize: CGFloat = 28
+    #else
+    private let avatarSize: CGFloat = 34               // a post's face, so the columns line up
+    #endif
+}

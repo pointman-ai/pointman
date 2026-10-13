@@ -443,7 +443,7 @@ on = ["mac"]
 id = "list.reply"
 name = "Reply to It"
 keys = ["enter", "i"]
-doc = "Put the cursor in the selected thread's reply box (i: start typing, as in Neovim)"
+doc = "Put the cursor in the selected thread's reply box (i: start typing, as in Neovim); on a Needs you record, press its button"
 on = ["mac"]
 
 [[action]]
@@ -464,7 +464,7 @@ on = ["mac"]
 id = "list.done"
 name = "Done"
 keys = ["e"]
-doc = "In Needs you: mark the selected one done"
+doc = "In Needs you: mark the selected one done, or dismiss a done record"
 on = ["mac"]
 
 [[action]]

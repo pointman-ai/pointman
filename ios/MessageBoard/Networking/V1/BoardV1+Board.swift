@@ -12,6 +12,7 @@ extension BoardV1 {
     typealias Answered = Components.Schemas.AnswerResult
     typealias Inbox = Components.Schemas.InboxPage
     typealias NeedsYou = Components.Schemas.NeedsYouItem
+    typealias NeedRecord = Components.Schemas.NeedRecordOut
     typealias Found = Components.Schemas.SearchOut
     typealias Run = Components.Schemas.RunOut
     typealias Job = Components.Schemas.JobOut
@@ -197,6 +198,26 @@ extension BoardV1 {
         switch try await client.doneNeedsYou(path: .init(post: post, ws: ws)) {
         case .noContent: return
         case .unprocessableContent: throw Failure.invalid("That isn't a post's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// The records waiting on you, newest first: blocked and error ones, and done ones you haven't seen at their
+    /// version (docs/dev/needs-you.md).
+    func needsRecords(in ws: String) async throws -> [NeedRecord] {
+        switch try await client.myRecords(path: .init(ws: ws)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("That isn't a workspace's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// You've seen this version of a record: a done one leaves your Needs you until it changes. Its id has slashes,
+    /// which go as %2F, so it stays one part of the path.
+    func recordSeen(_ id: String, version: Int, in ws: String) async throws {
+        switch try await client.recordSeen(path: .init(rid: id, ws: ws), body: .json(.init(version: version))) {
+        case .noContent: return
+        case .unprocessableContent: throw Failure.invalid("Core couldn't take that version.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

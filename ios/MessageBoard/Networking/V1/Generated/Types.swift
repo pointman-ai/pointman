@@ -981,6 +981,21 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/needs-you`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/get(listNeedsYou)`.
     func listNeedsYou(_ input: Operations.ListNeedsYou.Input) async throws -> Operations.ListNeedsYou.Output
+    /// My Records
+    ///
+    /// Records waiting on you, newest first: blocked and error ones, and done ones you haven't seen since they
+    /// changed (docs/dev/needs-you.md). A change is a needs_you.changed.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/needs-you/records`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/get(myRecords)`.
+    func myRecords(_ input: Operations.MyRecords.Input) async throws -> Operations.MyRecords.Output
+    /// Record Seen
+    ///
+    /// You've seen this version of a record: a done one leaves your Needs you until it changes.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/needs-you/records/{rid}/seen`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/{rid}/seen/post(recordSeen)`.
+    func recordSeen(_ input: Operations.RecordSeen.Input) async throws -> Operations.RecordSeen.Output
     /// Done Needs You
     ///
     /// Take an item off Needs you (you dealt with it somewhere else).
@@ -3496,6 +3511,39 @@ extension APIProtocol {
         try await listNeedsYou(Operations.ListNeedsYou.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// My Records
+    ///
+    /// Records waiting on you, newest first: blocked and error ones, and done ones you haven't seen since they
+    /// changed (docs/dev/needs-you.md). A change is a needs_you.changed.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/needs-you/records`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/get(myRecords)`.
+    internal func myRecords(
+        path: Operations.MyRecords.Input.Path,
+        headers: Operations.MyRecords.Input.Headers = .init()
+    ) async throws -> Operations.MyRecords.Output {
+        try await myRecords(Operations.MyRecords.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Record Seen
+    ///
+    /// You've seen this version of a record: a done one leaves your Needs you until it changes.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/needs-you/records/{rid}/seen`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/{rid}/seen/post(recordSeen)`.
+    internal func recordSeen(
+        path: Operations.RecordSeen.Input.Path,
+        headers: Operations.RecordSeen.Input.Headers = .init(),
+        body: Operations.RecordSeen.Input.Body
+    ) async throws -> Operations.RecordSeen.Output {
+        try await recordSeen(Operations.RecordSeen.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// Done Needs You
