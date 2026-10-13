@@ -189,6 +189,22 @@ session `nvim`, where spark-triage ran as `w9:p5`) can't be reached, woken or op
 process here has open (Claude Code's session registry): that wake fails ("open in another Claude Code process
 here"), its posts given back, and the agent is woken in the node once the other process has ended.
 
+**From another machine** (James, #board-eng 7940 [9479]: rtx-render ran by hand on nixos, and moving it meant
+going there). Core's answer in step 1 names the machine it saw the agent on (or `--node` does). When that isn't
+this node's machine, the CLI asks core instead (`POST /v1/workspaces/{ws}/agents/{handle}/move`, as you: an owner
+or admin), and core gives that machine's node an **`agents.move` job** with its conversation, folder and registry
+settings. That node does steps 2–5 itself (`Moves::perform`): it says where it found the agent as the job's
+message, starts the move (holding core's wakes), registers it through the job (`PUT
+/v1/node/agents/{handle}/registration` with the job's id, as the person who asked), and follows it to its end.
+The CLI follows the job and prints its messages: the same short lines, with the machine (`@rtx-render is on
+nixos, suspended outside herdr.`, `@rtx-render lives in the node on nixos now.`). Cancelling the job cancels a
+move still waiting.
+
+**Suspended outside herdr:** a session stopped with ^Z outside herdr (rtx-render, in a Ghostty tab since 4 Oct)
+can't be mid-turn, and its conversation is saved, so the node ends it (SIGTERM, then SIGCONT so it takes it),
+waits for it to go, and moves it as one that isn't running. One that's running outside herdr is still refused:
+the node can't tell it's idle, or end it cleanly.
+
 **What it says** (James, thread 8162 [8279]): only whether the agent lives in the node already and, if not,
 where it is now (`is in herdr session nvim, pane wH:p1`, `isn't running`, `has never run`), then `Dry run:
 nothing changed` or `@x lives in the node now`. The node's check answers `state: in_node` when the agent's
@@ -202,7 +218,7 @@ returns.
 |---|---|---|
 | `agent.move.check` | `handle`, and `herdr_session` and `pane`, or `session_id` (found wherever it is), or `session_id`, `fresh` and `folder` | `{ok, machine, herdr_session, session_id, folder, state, from_herdr_session, from_pane, servers, left_out}`, changing nothing (`state`: herdr's, `closed`, `new`, or `in_node` with only `pane` when the agent's session is open in the node already): `left_out` is the servers of this machine's Claude Code config for its folder it wouldn't have (core hasn't granted it those) |
 | `agent.move` | as above, and `model`, `mcp`, `mcp_servers`, `permissions` (core's answer), `wait_secs` | `{ok, state: "waiting", steps}`, then it goes on alone |
-| `agent.move.status` | `handle` | `{ok, state, steps: [{at, text}], pane, new_pane, why}`: `waiting`, `moving`, `done`, `failed`, `cancelled` or `none` |
+| `agent.move.status` | `handle` | `{ok, state, steps: [{at, text}], pane, new_pane, why, machine}`: `waiting`, `moving`, `done`, `failed`, `cancelled` or `none` |
 | `agent.move.cancel` | `handle` | `{ok, cancelled, state}`: only while `waiting` |
 
 Only the node's socket (this user's, 0600) takes these: core can't end or move a session. Registration stays

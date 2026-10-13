@@ -296,6 +296,11 @@ registered there as resident and asleep (core wakes it there). Run in the sessio
 its turn is over (`moves into the node when this turn ends`). `--status` lists a move's steps, `--cancel` stops
 one still waiting, and `--pane P --herdr-session S` moves the session in that pane instead.
 
+It works from any machine: an agent core saw on another one is moved by that machine's node, through core (an
+`agents.move` job), and the lines say where (`@rtx-render is on nixos, suspended outside herdr.`, then
+`@rtx-render lives in the node on nixos now.`). `--node M` names the machine when core doesn't know it. A
+session suspended (^Z) outside herdr is ended and moved; one running outside herdr has to be ended there first.
+
 The rest are this machine's wake.toml, which the node used to wake agents from:
 
 ```bash
