@@ -167,8 +167,11 @@ MB-417, on the iPhone, iPad and Mac (`NeedRecord` and `NeedsEntry` in `Models/Bo
   that comes after you've signed in to another board changes nothing.
 - **When it's asked for:** `GET …/needs-you/records` once the events have their cursor (at launch, after a sign-in),
   after a gap in the events, after a seen core didn't take, and on pull to refresh or ⌘R. Otherwise each
-  `needs_you.changed` brings the list: no timer. A GET answer is dropped if core sent the list again while it was on
-  its way, or another board was signed in to.
+  `needs_you.changed` brings the list: no timer.
+- **Across boards:** each board signed in to (or moved to, or none) has a generation. What was on its way from the
+  board before is dropped when it comes: a page of events and its cursor, a GET (the live one or the fallback
+  refresh's), a seen's answer. Another board's events start from its own launch; a moved board's go on from where
+  they were. A GET is also dropped if core sent the list again while it was on its way.
 - **The badge** (`AppModel.needsYou`, the Mac's Needs you count) is the posts and the records.
 - **Keys on the Mac:** J/K and ↑↓ move through both, Return presses a record's button (a post's: reply), E dismisses
   a done record (a post's: Done).

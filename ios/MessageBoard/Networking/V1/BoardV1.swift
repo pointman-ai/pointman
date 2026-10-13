@@ -62,12 +62,17 @@ struct BoardV1 {
 
     private static let made = Locked<[String: BoardV1]>([:])
 
-    /// Tests: this address and token answered by `transport` (a StubTransport) from now on, so an AppModel on it
-    /// (`AppModel(api:)`) reaches no network.
+    /// Tests: this address and token answered by `transport` (a StubTransport) from now on, its events too, so an
+    /// AppModel on it (`AppModel(api:)`) reaches no network.
     static func answer(_ api: API, with transport: any ClientTransport) {
         let stub = BoardV1(base: api.baseURL, token: api.token, transport: transport)
-        made.withLock { $0["\(api.baseURL.absoluteString) \(api.token)"] = stub }
+        let key = "\(api.baseURL.absoluteString) \(api.token)"
+        made.withLock { $0[key] = stub }
+        stubbed.withLock { $0[key] = stub }
     }
+
+    /// the boards tests answer (`answer`), for their long polls as well
+    private static let stubbed = Locked<[String: BoardV1]>([:])
 
     /// For long polls (`events`): requests that may wait as long as core holds them open, until
     /// something happens. Silence 5 s past that is a dead connection: asked again on a new one
@@ -76,7 +81,8 @@ struct BoardV1 {
     /// a connection to themselves, which core's HTTP/3 closed after 30 s without a request, and the
     /// next send or click waited ~220 ms for a new one (65 new connections in 90 minutes, 9 Oct).
     static func following(_ api: API) -> BoardV1 {
-        BoardV1(base: api.baseURL, token: api.token, transport: H3Transport(wire: .shared, wait: longPollWait))
+        if let stub = stubbed.withLock({ $0["\(api.baseURL.absoluteString) \(api.token)"] }) { return stub }
+        return BoardV1(base: api.baseURL, token: api.token, transport: H3Transport(wire: .shared, wait: longPollWait))
     }
 
     static let maxWait = 50.0

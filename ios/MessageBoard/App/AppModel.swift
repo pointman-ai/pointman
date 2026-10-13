@@ -119,8 +119,9 @@ final class AppModel {
     /// how many times core has sent the records (a GET's answer, a needs_you.changed): a GET asked before the last
     /// of them is older than it
     @ObservationIgnored private var recordSnapshots = 0
-    /// goes up with each board signed in to (or none): what was asked of the last one is nothing to this one
-    @ObservationIgnored private var recordsBoard = 0
+    /// goes up with each board signed in to, moved to, or none: what's on its way from the one before (a page of
+    /// events, a GET, a seen's answer) is nothing to this one
+    @ObservationIgnored private var boardGeneration = 0
     /// the records were asked for since the events started following on from their cursor (or since a sign-in)
     @ObservationIgnored private var recordsAsked = false
     @ObservationIgnored var prefetching: Set<Int> = []
@@ -404,6 +405,7 @@ final class AppModel {
         api = candidate
         meLoaded = false                                 // you, as this board has you
         launching = nil
+        eventCursor = nil                                // its events from its own launch, not the last board's place
         forgetRecords()
         restoreFromDisk()
         await refreshStatus()
@@ -518,6 +520,7 @@ final class AppModel {
             async let chans = api.channels()
             async let unread = api.unreadInbox()
             async let waiting = try? api.needsYou()
+            let asked = recordsAsk
             async let records = Self.liveEventsOff ? (try? await api.needsRecords()) : nil
             async let who = needMe ? (try? await api.whoami())?.member : nil
             let list = try await chans
@@ -528,7 +531,7 @@ final class AppModel {
             let before = inboxUnread
             inboxUnread = try await unread
             if let n = await waiting { keepNeedsYou(n) }
-            if let r = await records { keepNeedsRecords(r) }
+            if let r = await records, isLatest(asked) { keepNeedsRecords(r) }
             prefetchLists(inboxChanged: inboxUnread != before)
             if let w = await who {
                 meLoaded = true
@@ -667,9 +670,13 @@ final class AppModel {
                 try? await Task.sleep(for: .seconds(5))
                 continue
             }
+            // the board this round asks: one signed in to (or moved to) while it waited makes what comes back the
+            // last board's, so none of it is taken, not even its cursor
+            let board = boardGeneration
             // from where the launch's answer was read, so nothing made while it was built is missed; one that
             // failed (offline) is asked again here, with the events' own pause between tries
             if eventCursor == nil, let launch = await launchAnswer() {
+                guard boardGeneration == board else { continue }
                 eventCursor = launch.cursor
                 liveUpdates = true
             }
@@ -682,6 +689,7 @@ final class AppModel {
             do {
                 guard let ws = try await workspaceID(BoardV1(api)) else { return }
                 let page = try await v1.events(in: ws, after: eventCursor, wait: BoardV1.maxWait)
+                guard boardGeneration == board else { continue }
                 let starting = eventCursor == nil
                 eventCursor = page.next ?? eventCursor
                 pause = 2
@@ -991,16 +999,27 @@ final class AppModel {
     /// board was signed in to.
     func loadNeedsRecords() async {
         guard let api else { return }
-        let board = recordsBoard, snapshot = recordSnapshots
+        let asked = recordsAsk
         do {
             let list = try await api.needsRecords()
-            guard recordsBoard == board, recordSnapshots == snapshot else { return }
+            guard isLatest(asked) else { return }
             keepNeedsRecords(list)
         } catch let e as BoardV1.Failure where e.status == 404 {
             return                                                  // a core before records
         } catch {
-            if recordsBoard == board { recordsAsked = false }      // asked again when the events next go round
+            if boardGeneration == asked.board { recordsAsked = false }   // asked again when the events next go round
         }
+    }
+
+    /// When the records were asked for: the board, and how many times core had sent them by then.
+    struct RecordsAsk { let board: Int; let snapshot: Int }
+
+    private var recordsAsk: RecordsAsk { RecordsAsk(board: boardGeneration, snapshot: recordSnapshots) }
+
+    /// An answer to `asked` is core's latest: the same board, and core hasn't sent the records since (an event, or
+    /// a GET's answer that came first).
+    private func isLatest(_ asked: RecordsAsk) -> Bool {
+        asked.board == boardGeneration && asked.snapshot == recordSnapshots
     }
 
     /// Dismissing a done record: it goes from Needs you now, and core hears which version you were shown, so a
@@ -1008,16 +1027,16 @@ final class AppModel {
     /// still there, not if an event took it meanwhile. Nothing at all once another board is signed in to.
     func markSeen(_ record: NeedRecord) async {
         guard let api else { return }
-        let board = recordsBoard
+        let board = boardGeneration
         recordsSeen[record.id] = max(recordsSeen[record.id] ?? 0, record.version)
         showRecords()
         do {
             try await api.needsRecordSeen(record.id, version: record.version)
         } catch let e as BoardV1.Failure where e.status == 404 {
-            guard recordsBoard == board else { return }
+            guard boardGeneration == board else { return }
             await loadNeedsRecords()                                // gone from core already: nothing to put back
         } catch {
-            guard recordsBoard == board else { return }
+            guard boardGeneration == board else { return }
             if recordsSeen[record.id] == record.version { recordsSeen[record.id] = nil }
             showRecords()
             notice = "Couldn't dismiss it: \(LoadFailure(error).message)"
@@ -1028,7 +1047,7 @@ final class AppModel {
     /// Another board, or none: its records go with what was asked and seen, and what's on its way from it is
     /// dropped when it comes.
     private func forgetRecords() {
-        recordsBoard += 1
+        boardGeneration += 1
         recordsSeen = [:]
         recordsAsked = false
         coreRecords = []
@@ -1094,6 +1113,7 @@ final class AppModel {
         UserDefaults.standard.removeObject(forKey: "serverURL")
         Keychain.delete("token")
         api = nil
+        eventCursor = nil
         forgetRecords()
         status = nil
         config = nil
