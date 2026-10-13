@@ -32,12 +32,15 @@ RRF_K = 60
 WEIGHTS = {"words": 1.0, "meaning": 2.0}
 CANDIDATES = 50          # from each side, before fusing
 BATCH = 64               # posts a drain sends at once
-# ranked(): threads and items (bench/search picked these)
+# ranked(): threads and items (bench/search's grid on 80 questions, checked on 50 held out: README)
 KINDS = ("thread", "item")
 POSTS = 200              # posts from each side, before they're summed into threads
-THREAD_REST = 0.3        # a thread: its best post's score + this × the sum of its others'
-W_NAV = 1.0              # navboost: × (1 + W_NAV × (nav_score - 0.5)), 0.5 being no evidence either way
-W_REC = 0.5              # recent activity: × (1 + W_REC × recency), recency halving every HALF_LIFE[kind]
+THREAD_REST = 0.3        # a thread: its best post's score + this × the sum of its THREAD_TOP next best
+THREAD_TOP = 1           # (all of them made the longest threads win every query: MRR 0.84 -> 0.39)
+W_NAV = 0.5              # navboost: × (1 + W_NAV × (nav_score - 0.5)), 0.5 being no evidence either way
+                         # (untuned: no counts yet; 5 good visits to none bad is ×1.18)
+W_REC = 0.02             # recent activity: + W_REC × recency on relevance scaled to the best's 1, recency
+                         # halving every HALF_LIFE[kind] (added, not multiplied: RRF's ranks are ~2% apart)
 
 
 class Service:
@@ -147,8 +150,8 @@ def fused(rankings: dict[str, list[Key]]) -> dict[Key, float]:
 
 def thread_score(scores: list[float]) -> float:
     """A thread from its posts' scores: the best, and THREAD_REST of the rest (many good posts beat one)."""
-    best = max(scores)
-    return best + THREAD_REST * (sum(scores) - best)
+    best, *rest = sorted(scores, reverse=True)
+    return best + THREAD_REST * sum(rest[:THREAD_TOP])
 
 
 def _threads(conn, posts: dict[int, float], cond: str, args: list) -> dict[Key, float]:
@@ -245,7 +248,7 @@ def ranked(conn, member_id: int, query: str, limit: int = 20, service: Service |
     Each side scores posts (words: full-text relevance; meaning: cosine), a thread is thread_score of
     its posts' scores, an item scores as itself; each side's ranking is fused (RRF, meaning ×2) per kind,
     so threads and items each have their own best at the top, then
-        score = relevance × (1 + W_NAV × (nav − 0.5)) × (1 + W_REC × recency(last activity))
+        score = (relevance / best relevance + W_REC × recency(last activity)) × (1 + W_NAV × (nav − 0.5))
     Filters as for posts (from:, in:, has:, is:, before:, after:): a thread is found by its posts that
     meet them; items take from: (creator) and dates. A number ("217", "thread 217") finds the thread
     with that post first."""
@@ -297,11 +300,12 @@ def ranked(conn, member_id: int, query: str, limit: int = 20, service: Service |
     keys = [k for k in keys if k in rows]
     nav = nav_scores(conn, keys, query_key(query), now) if keys else {}
     last = last_activity(conn, keys) if keys else {}
+    top = max((relevance[k] for k in keys), default=1.0)
     out = []
     for k in keys:
         n = nav.get(k, rank.nav_score(0, 0))
         rec = rank.recency(last.get(k, 0.0), now, rank.HALF_LIFE[k[0]])
-        out.append({"kind": k[0], "id": k[1], "score": relevance[k] * (1 + W_NAV * (n - 0.5)) * (1 + W_REC * rec),
+        out.append({"kind": k[0], "id": k[1], "score": (relevance[k] / top + W_REC * rec) * (1 + W_NAV * (n - 0.5)),
                     "relevance": relevance[k], "nav": n, "recency": rec, "row": rows[k]})
     out.sort(key=lambda h: -h["score"])
     return out[:limit]

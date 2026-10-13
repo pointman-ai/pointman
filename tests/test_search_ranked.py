@@ -53,11 +53,13 @@ def test_rank_is_the_shared_helper():
     assert rank.decay(8, 0, 2 * DAY, DAY) == 2 and rank.recency(10 * DAY, 10 * DAY, DAY) == 1
 
 
-def test_a_thread_is_its_best_post_and_a_little_of_the_rest():
+def test_a_thread_is_its_best_post_and_a_little_of_its_next_best():
     assert search.thread_score([0.5]) == 0.5
-    assert search.thread_score([0.2, 0.5, 0.3]) == pytest.approx(0.5 + 0.3 * 0.5)
-    # three good posts beat one a little better
-    assert search.thread_score([0.4, 0.4, 0.4]) > search.thread_score([0.6])
+    assert search.thread_score([0.2, 0.5, 0.3]) == pytest.approx(0.5 + search.THREAD_REST * 0.3)
+    # two good posts beat one a little better
+    assert search.thread_score([0.5, 0.5]) > search.thread_score([0.6])
+    # but a long thread doesn't win by its length
+    assert search.thread_score([0.5] + [0.4] * 100) == search.thread_score([0.5, 0.4])
 
 
 def test_threads_and_items_found_by_words(b):
