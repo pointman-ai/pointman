@@ -51,20 +51,26 @@ enum PanelKeys {
             }
         }
         NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
-            // the frames are the zoomed content's (AppZoom), in its own points
-            guard let panels = nav()?.panels, !panels.isSingle, isMain(event.window),
-                  let content = AppZoom.content(in: event.window) ?? event.window?.contentView else { return event }
-            var p = content.convert(event.locationInWindow, from: nil)
-            if !content.isFlipped { p.y = content.bounds.height - p.y }
-            if let hit = frames.first(where: { $0.value.contains(p) })?.key { panels.focus(hit) }
+            guard let panels = nav()?.panels, !panels.isSingle, isMain(event.window) else { return event }
+            if let hit = panel(at: event.locationInWindow, in: event.window) { panels.focus(hit) }
             return event
         }
+        HeaderPassThrough.install()
+    }
+
+    /// The panel at a point in the window (its own coordinates): the frames are the zoomed content's (AppZoom), in
+    /// its own points.
+    static func panel(at point: NSPoint, in window: NSWindow?) -> UUID? {
+        guard let content = AppZoom.content(in: window) ?? window?.contentView else { return nil }
+        var p = content.convert(point, from: nil)
+        if !content.isFlipped { p.y = content.bounds.height - p.y }
+        return frames.first(where: { $0.value.contains(p) })?.key
     }
 
     /// The window the panels are in (the key window is another while Settings has the keys).
     static var window: NSWindow? { NSApp.windows.first { $0.identifier?.rawValue.hasPrefix("main") == true } }
 
-    private static func isMain(_ window: NSWindow?) -> Bool {
+    static func isMain(_ window: NSWindow?) -> Bool {
         guard let window, window.attachedSheet == nil else { return false }
         return window.identifier?.rawValue.hasPrefix("main") == true
     }
@@ -102,6 +108,35 @@ enum PanelKeys {
 
     private static func isFunctionKey(_ code: UInt16) -> Bool {
         [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111].contains(code)
+    }
+}
+
+/// Several panels go up into the window's header (PanelsView; James, thread 5827 [6509]), under the toolbar's part
+/// over the right column. That part keeps an empty flexible space, so the list's buttons stay over the list
+/// (DetailToolbarSection), and the space took every click over the panels' tops: their titles, their strips, the
+/// band a panel is picked up by (shipwright, thread 9175 [9328]). Over a panel it lets the click through to the
+/// panel, as the header's empty room does; anywhere else, and every button, as before.
+@MainActor
+enum HeaderPassThrough {
+    private static var installed = false
+
+    static func install() {
+        guard !installed, let viewer = NSClassFromString("NSToolbarItemViewer") else { return }
+        installed = true
+        let sel = #selector(NSView.hitTest(_:))
+        guard let method = class_getInstanceMethod(viewer, sel) else { return }
+        typealias HitTest = @convention(c) (NSView, Selector, NSPoint) -> NSView?
+        let original = unsafeBitCast(class_getMethodImplementation(viewer, sel), to: HitTest.self)
+        let passing: @convention(block) (NSView, NSPoint) -> NSView? = { view, point in
+            guard let hit = original(view, sel, point) else { return nil }
+            guard Thread.isMainThread, let window = view.window, let around = view.superview,
+                  view.subviews.contains(where: { "\(type(of: $0))".contains("FlexibleSpace") }) else { return hit }
+            let at = around.convert(point, to: nil)                    // hitTest's point is in the superview's
+            let overPanel = MainActor.assumeIsolated { PanelKeys.isMain(window) && PanelKeys.panel(at: at, in: window) != nil }
+            return overPanel ? nil : hit
+        }
+        // the viewer's own hitTest (added if it only inherits NSView's), never NSView's for every view
+        class_replaceMethod(viewer, sel, imp_implementationWithBlock(passing), method_getTypeEncoding(method))
     }
 }
 
