@@ -1077,6 +1077,9 @@ pub struct MoveSpec {
     pub permissions: Vec<String>,
     /// A conversation that's never been: started with `--session-id`, not resumed.
     pub fresh: bool,
+    /// Its board token comes later (core gives a moved agent one of its own when it moves): a check that
+    /// changes nothing takes none here as fine.
+    pub token_later: bool,
 }
 
 impl MoveSpec {
@@ -1487,7 +1490,7 @@ impl Waker {
             if wake.client == "codex" {
                 wake.resident = false;
             }
-            let c = self.configure(wake, true)?;
+            let c = self.configure(wake, true, false)?;
             if !c.missing.is_empty() {
                 warn!("agent.wake: @{} asked for behaviours this node lacks: {}", c.wake.handle, c.missing.join(", "));
             }
@@ -1655,7 +1658,7 @@ impl Waker {
     /// permission mode and tools), its behaviours added, its board token found, its MCP config (written
     /// owner-only when `write`; else only its path, for a check that changes nothing) and its command line.
     /// Reads files, so it runs off the runtime's threads.
-    fn configure(&self, wake: Wake, write: bool) -> Result<Configured, String> {
+    fn configure(&self, wake: Wake, write: bool, token_later: bool) -> Result<Configured, String> {
         let mut wake = wake;
         let allow = Allow::load(&self.opts.allow_file)?;
         let folder = allow.check_folder(&wake.folder)?;
@@ -1678,7 +1681,7 @@ impl Waker {
         };
         let given = expand(&wake.folder);
         let (token, local) = self.opts.board.find(&wake.handle, &[given.as_path(), folder.as_path()]);
-        let token = token.ok_or_else(|| {
+        let token = token.or_else(|| (token_later && !write).then(String::new)).ok_or_else(|| {
             format!(
                 "no board token for @{}: its token file ({}), or message-board in {}",
                 wake.handle,
@@ -1892,7 +1895,7 @@ impl Waker {
             ));
         }
         let (c, machine) = crate::runs::off_runtime(|| {
-            let c = self.configure(wake, false)?;
+            let c = self.configure(wake, false, spec.token_later)?;
             let machine = machine_servers(&self.opts.board.claude_json, &c.folder);
             Ok::<_, String>((c, machine))
         })?;
@@ -1939,7 +1942,7 @@ impl Waker {
             (wake.prompt, wake.run_id, wake.thread, wake.behaviors) =
                 (w.prompt.clone(), w.run_id, w.thread, w.behaviors.clone());
         }
-        let c = crate::runs::off_runtime(|| self.configure(wake, true))?;
+        let c = crate::runs::off_runtime(|| self.configure(wake, true, false))?;
         // with no prompt, unless a wake waited for it; a new one starts under its id, and resumes as any other
         // from then on
         let resume = resume_argv(&c.argv);
@@ -2390,6 +2393,7 @@ mod tests {
             mcp_servers: vec!["linear".into()],
             permissions: vec![],
             fresh: false,
+            token_later: false,
         };
         let w = spec.wake().unwrap();
         assert!(w.resident && w.resume && w.client == "claude" && w.mcp == Mcp::Board);

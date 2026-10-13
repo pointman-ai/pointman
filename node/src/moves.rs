@@ -488,6 +488,7 @@ impl Moves {
             mcp_servers: ask.mcp_servers.clone(),
             permissions: ask.permissions.clone(),
             fresh: found.fresh,
+            token_later: false,
         }
     }
 
@@ -863,7 +864,9 @@ impl Moves {
                 fresh: false,
                 suspended: None,
             };
-            return match self.waker.plan_move(&Self::spec(&ask, &found)).await {
+            // a token of its own comes with the move itself, never with a dry run
+            let spec = MoveSpec { token_later: true, ..Self::spec(&ask, &found) };
+            return match self.waker.plan_move(&spec).await {
                 Ok(_) => done("Dry run: nothing changed.".into(), json!({"machine": self.machine})),
                 Err(e) => failed(format!("@{handle} can't move to {}: {e}", self.machine)),
             };
@@ -990,7 +993,24 @@ impl Moves {
             }
         };
         if dry {
-            return done(format!("{said}\nDry run: nothing changed."), json!({"machine": self.machine}));
+            // where it is, for core to tell the node it'd go to: that one's dry run checks it could start there
+            let folder = match &found {
+                Some(f) => Ok(f.folder.clone()),
+                None => {
+                    let (dir, sid) = (self.claude_dir.clone(), id.clone());
+                    crate::runs::off_runtime(move || {
+                        let t = transcript(&dir, None, &sid).ok_or("its conversation's file isn't here")?;
+                        resume_folder(&t, None)
+                    })
+                }
+            };
+            let folder = match folder {
+                Ok(f) => f,
+                Err(e) => return not(e),
+            };
+            let result = json!({"machine": self.machine, "folder": folder, "home": crate::config::home(),
+                                "session_id": id});
+            return done(format!("{said}\nDry run: nothing changed."), result);
         }
         let path = format!("/v1/node/requests/{}", cmd.id);
         crate::jobs::patch(&self.stream, &path, &json!({"status": "running", "message": said}), "a move's progress")
@@ -1117,7 +1137,6 @@ impl Moves {
         let sha = conversation["sha256"].as_str();
         let home = crate::config::home().to_string_lossy().into_owned();
         let folder = ask.folder.clone().unwrap_or_else(|| here_folder(&from_folder, &from_home, &home));
-        // it can start here, in that folder, before anything is written
         let found = Found {
             herdr: None,
             herdr_session: String::new(),
@@ -1128,7 +1147,40 @@ impl Moves {
             fresh: false,
             suspended: None,
         };
-        let plan = self.waker.plan_move(&Self::spec(ask, &found)).await?;
+        // its own token, unless this machine has one for it, or it's a session's member (this machine's own
+        // board entry serves those): first, as checking it could start here needs a token
+        let token_file = self.agents_dir.join(format!("{handle}.token"));
+        let mut wrote_token = false;
+        if !token_file.exists() {
+            let path = format!("/v1/node/agents/{handle}/token");
+            let query = serde_json::Map::from_iter([("job".to_string(), json!(cmd.id.to_string()))]);
+            let reply = self.stream.call("GET", &path, &query, &std::collections::BTreeMap::new(), None).await;
+            match reply {
+                Ok(r) if r.status < 300 => {
+                    let v: Value = r.body.and_then(|b| serde_json::from_str(b.get()).ok()).unwrap_or_default();
+                    if let Some(t) = v["token"].as_str() {
+                        let (dir, h, t) = (self.agents_dir.clone(), handle.to_string(), t.to_string());
+                        crate::runs::off_runtime(move || crate::spawns::write_token(&dir, &h, &t))?;
+                        wrote_token = true;
+                    }
+                }
+                // a session's member has no token of its own
+                Ok(r) if r.status == 404 || r.status == 409 => {}
+                Ok(r) => return Err(format!("the board didn't give it a token here: {}", r.status)),
+                Err(e) => return Err(format!("the board didn't answer for its token: {e:?}")),
+            }
+        }
+        // it can start here, in that folder, before its conversation is written; a token it got for this goes
+        // again if not (core drops it when the move doesn't end here)
+        let plan = match self.waker.plan_move(&Self::spec(ask, &found)).await {
+            Ok(p) => p,
+            Err(e) => {
+                if wrote_token {
+                    let _ = std::fs::remove_file(&token_file);
+                }
+                return Err(e);
+            }
+        };
         let staged = self.state_dir.join("moves").join(format!("{handle}-{id}.in"));
         if let Some(parent) = staged.parent() {
             std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -1149,26 +1201,6 @@ impl Moves {
             }
             write_private(&file, &bytes)
         })?;
-        // its own token, unless this machine has one for it, or it's a session's member (this machine's own
-        // board entry serves those)
-        if !self.agents_dir.join(format!("{handle}.token")).exists() {
-            let path = format!("/v1/node/agents/{handle}/token");
-            let query = serde_json::Map::from_iter([("job".to_string(), json!(cmd.id.to_string()))]);
-            let reply = self.stream.call("GET", &path, &query, &std::collections::BTreeMap::new(), None).await;
-            match reply {
-                Ok(r) if r.status < 300 => {
-                    let v: Value = r.body.and_then(|b| serde_json::from_str(b.get()).ok()).unwrap_or_default();
-                    if let Some(t) = v["token"].as_str() {
-                        let (dir, h, t) = (self.agents_dir.clone(), handle.to_string(), t.to_string());
-                        crate::runs::off_runtime(move || crate::spawns::write_token(&dir, &h, &t))?;
-                    }
-                }
-                // a session's member has no token of its own: this machine's own board entry serves it
-                Ok(r) if r.status == 404 || r.status == 409 => {}
-                Ok(r) => return Err(format!("the board didn't give it a token here: {}", r.status)),
-                Err(e) => return Err(format!("the board didn't answer for its token: {e:?}")),
-            }
-        }
         let checked = json!({"state": "closed", "folder": plan.folder, "session_id": id});
         Ok((found, checked))
     }
