@@ -863,6 +863,10 @@ enum PostTextMenus {
 /// Past its last line (the reply box stops growing at 10) the text scrolls (James, thread 1018
 /// [3679]): its editor sits in a bare clip view, with no scroll view to take the trackpad, so the
 /// trackpad scrolls it here, and the cursor's line is kept in sight as it moves.
+///
+/// A long text's size is kept while it's typed in (Measures): SwiftUI asked AppKit for the reply box's size about
+/// 39 times for one paste, and each time AppKit set the whole text in lines, so a long paste held the app up for
+/// seconds.
 enum WrappingFields {
     static func install() {
         let center = NotificationCenter.default
@@ -881,6 +885,57 @@ enum WrappingFields {
         }
         NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { event in
             MainActor.assumeIsolated { scroll(event) ? nil : event }
+        }
+        Measures.install()
+    }
+
+    /// The size of a long text in a field you type in (thread 1018 [4410]): SwiftUI asks a field its size at its
+    /// width, at no width and at AppKit's 40,000 in each layout pass, and a paste or a key brings a dozen passes or
+    /// more. AppKit sets all of the text in lines for each ask, so 18,000 characters pasted held the main thread
+    /// for seconds, and so did each key after. The size at a width is kept until the text, the font or the field
+    /// change; short texts, and text you only read, are measured as they always were.
+    enum Measures {
+        /// texts this long or longer (UTF-16 units) are kept
+        static let from = 2_000
+        /// how many times a long text was set in lines to measure it, for keys-smoke (main thread only, as below)
+        nonisolated(unsafe) static private(set) var made = 0
+
+        private struct Ask: Hashable {
+            let cell: ObjectIdentifier
+            let text: Int
+            let length: Int
+            let font: String
+            let size: Double
+            let width: Double
+            let height: Double
+        }
+
+        // read and written on the main thread only (the measure checks)
+        nonisolated(unsafe) private static var kept: [Ask: NSSize] = [:]
+        nonisolated(unsafe) private static var installed = false
+
+        static func install() {
+            guard !installed else { return }
+            installed = true
+            let sel = #selector(NSTextFieldCell.cellSize(forBounds:))
+            guard let method = class_getInstanceMethod(NSTextFieldCell.self, sel) else { return }
+            typealias Sizer = @convention(c) (NSTextFieldCell, Selector, NSRect) -> NSSize
+            let original = unsafeBitCast(method_getImplementation(method), to: Sizer.self)
+            let keeping: @convention(block) (NSTextFieldCell, NSRect) -> NSSize = { cell, bounds in
+                let text = cell.stringValue
+                let length = (text as NSString).length
+                guard length >= from, cell.isEditable, Thread.isMainThread else { return original(cell, sel, bounds) }
+                let ask = Ask(cell: ObjectIdentifier(cell), text: text.hashValue, length: length,
+                              font: cell.font?.fontName ?? "", size: Double(cell.font?.pointSize ?? 0),
+                              width: Double(bounds.width), height: Double(bounds.height))
+                if let size = kept[ask] { return size }
+                let size = original(cell, sel, bounds)
+                made += 1
+                if kept.count >= 64 { kept.removeAll(keepingCapacity: true) }
+                kept[ask] = size
+                return size
+            }
+            method_setImplementation(method, imp_implementationWithBlock(keeping))
         }
     }
 

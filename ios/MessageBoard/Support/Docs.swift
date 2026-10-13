@@ -80,6 +80,8 @@ struct PagePane: View {
     let open: OpenPage
     /// in a Tiles panel beside the thread: the panel's strip zooms and closes it
     var inPanel = false
+    /// its name, whatever page it's on: a sign-in's extension ("Rota"; James, Rota thread 8028 [8035])
+    var title: String? = nil
 
     /// In a panel its corners are the panel's (James, 5966 [5967]: the page's square ones showed outside the
     /// panel's rounded edge): its bar's top two, unless the panel's strip is above it, and the page's bottom two.
@@ -93,7 +95,7 @@ struct PagePane: View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 Image(systemName: "doc.richtext").foregroundStyle(.secondary)
-                Text(page.title.isEmpty ? (open.url.host ?? "Page") : page.title)
+                Text(title ?? (page.title.isEmpty ? (open.url.host ?? "Page") : page.title))
                     .font(.callout.weight(.semibold)).lineLimit(1).truncationMode(.middle)
                     .help("Right-click anything on the page › Add to Chat puts it in your reply")
                 if page.loading { MarkLoader().controlSize(.small).padding(.leading, 4) }
@@ -194,7 +196,7 @@ struct DocPageView: View {
     var body: some View {
         DocWebView(page: page, url: url)
             .overlay { if page.held { HeldPage(name: url.host() ?? url.absoluteString) { page.loadNow() } } }
-            .navigationTitle(page.title.isEmpty ? (url.host ?? "Doc") : page.title)
+            .navigationTitle(SignInPages.title(for: url.absoluteString) ?? (page.title.isEmpty ? (url.host ?? "Doc") : page.title))
             .toolbar {
                 ToolbarItemGroup {
                     Button { close() } label: { Image(systemName: "xmark") }

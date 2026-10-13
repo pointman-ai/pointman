@@ -78,11 +78,11 @@ struct PostBody: View {
     let message: Message
     /// open from the start (the post you came to read)
     var expanded = false
-    @State private var open = false
 
     var body: some View {
         let parts = PostSegments.split(message.body)
         let long = PostShape.isLong(message.body)
+        let open = OpenPosts.shared.isOpen(message.id)
         let folded = long && !open && !expanded
         VStack(alignment: .leading, spacing: 4) {
             if parts.count == 1, case .text = parts[0] {
@@ -109,7 +109,9 @@ struct PostBody: View {
                 }
             }
             if long && !expanded {
-                Button(open ? "Show less" : "Show more") { withAnimation(.snappy(duration: 0.2)) { open.toggle() } }
+                Button(open ? "Show less" : "Show more") {
+                    withAnimation(.snappy(duration: 0.2)) { OpenPosts.shared.toggle(message.id) }
+                }
                     .font(.footnote.weight(.semibold)).foregroundStyle(.tint)
                     .buttonStyle(.plain).clickable()
                     #if os(iOS)
@@ -119,6 +121,21 @@ struct PostBody: View {
             }
         }
         .modifier(ResultCard(on: PostShape.isResult(message.body)))
+    }
+}
+
+/// The long posts opened with Show more, by post id, while the app runs (James, thread 1018 [6780]), rather than
+/// in the post's view, whose own state went whenever SwiftUI made the view again (the thread left and come back
+/// to, a panel moved). Any view of the post, in any panel, shows it open.
+@MainActor @Observable
+final class OpenPosts {
+    static let shared = OpenPosts()
+    private var ids: Set<Int> = []
+
+    func isOpen(_ id: Int) -> Bool { ids.contains(id) }
+
+    func toggle(_ id: Int) {
+        if ids.remove(id) == nil { ids.insert(id) }
     }
 }
 

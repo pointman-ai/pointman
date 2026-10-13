@@ -9,6 +9,7 @@ import SwiftUI
 struct PanelsView: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
+    @Environment(\.panelsReachTop) private var reachTop
     @State private var dropTarget: PanelDropTarget?
     /// a divider being dragged: its split's path and the split's share, shown in a pill
     @State private var dragging: (path: [Bool], ratio: Double)?
@@ -47,13 +48,16 @@ struct PanelsView: View {
                     // outside each panel's rounded corner, the column's sky over what the panel draws square there (a
                     // thread's title bar and reply box; James, 5966 [5967] and 6216 [6442]). Drawn over the panels,
                     // not in them: rounding a thread's own title bar and reply box froze the app at launch (ec408838)
+                    // Up in the window's header, a thread's posts reach the window's top, the gap over its panel too
+                    // (its scroll view runs into the header's room): the sky covers that strip as well
                     if multi {
-                        PanelCorners(frames: Array(frames.values), radius: Radius.card)
+                        let outside = PanelCorners(frames: Array(frames.values), radius: Radius.card, above: reachTop ? Self.gap : 0)
+                        outside
                             .fill(.clear)
                             .overlay {                          // what's behind the panels: the column's sky, or the backdrop
                                 if seeThrough { PaneBackdrop() } else { SkyBackground() }
                             }
-                            .mask { PanelCorners(frames: Array(frames.values), radius: Radius.card) }
+                            .mask { outside }
                             .allowsHitTesting(false)
                             .accessibilityHidden(true)
                     }
@@ -79,6 +83,8 @@ struct PanelsView: View {
                 }
                 .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { PanelKeys.origin = $0 }
             }
+            // several panels go up into the window's header, empty over them (James, 5827 [6509])
+            .ignoresSafeArea(.container, edges: multi && reachTop ? .top : [])
             if multi { PanelStatusLine() }
         }
         .modifier(PanelsWindowTitle(title: multi ? windowTitle : nil))
@@ -166,7 +172,7 @@ enum PanelTitles {
         case .terminal:
             return content.session.flatMap { id in model.terminals.first { $0.id.uuidString == id } }
                 .map { "Terminal · \($0.target.machine)" } ?? content.kind.title
-        case .page: return content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title
+        case .page: return content.title ?? content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title
         case .pane: return paneTitle(content, model: model)
         case .project: return content.project.map { model.connectedProjects.project($0)?.name ?? $0 } ?? content.kind.title
         default: return content.kind.title
@@ -422,7 +428,7 @@ private struct PanelBody: View {
             // Add to Chat puts what's picked in the thread the page was opened from; a page with none (a
             // layout's, or a GitHub pane saved before github 0.6.0: James, Github thread 8446) in the open one
             if let open = nav.panels.webPage(panel) {
-                PagePane(thread: panel.content?.thread ?? nav.thread ?? 0, open: open, inPanel: true)
+                PagePane(thread: panel.content?.thread ?? nav.thread ?? 0, open: open, inPanel: true, title: panel.content?.title)
                     .id(ObjectIdentifier(open))             // its own web view and delegate, per page
             }
         case .pane?:
@@ -964,10 +970,12 @@ private struct PanelKeysCard: View {
     }
 }
 
-/// What's outside each panel's rounded corners and inside its square: the four corner pieces of every frame.
+/// What's outside each panel's rounded corners and inside its square: the four corner pieces of every frame,
+/// and, with `above`, the strip between the top and each panel in the top row.
 struct PanelCorners: Shape {
     let frames: [CGRect]
     let radius: CGFloat
+    var above: CGFloat = 0
 
     func path(in rect: CGRect) -> Path {
         var path = Path()
@@ -975,6 +983,9 @@ struct PanelCorners: Shape {
             let square = Path(f)
             let rounded = Path(roundedRect: f, cornerRadius: radius, style: .continuous)
             path.addPath(square.subtracting(rounded))
+            if above > 0 && f.minY - rect.minY <= above + 0.5 {
+                path.addRect(CGRect(x: f.minX, y: rect.minY, width: f.width, height: f.minY - rect.minY))
+            }
         }
         return path
     }

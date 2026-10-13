@@ -31,6 +31,53 @@ func stop(_ why: String) -> Never {
     exit(1)
 }
 
+/// The main thread's pulse (a timer beating on it), for the paste checks: the longest it went without a beat, and
+/// while armed, a main thread held up past `limit` is sampled to a file and the run ends there as a failure.
+final class Pulse: @unchecked Sendable {
+    private let lock = NSLock()
+    private var last = DispatchTime.now().uptimeNanoseconds
+    private var longest: UInt64 = 0
+    private var armed = false
+    /// `KEYS_SMOKE_STALL=2` samples a shorter stall, to see what it's in
+    static let limit = Double(ProcessInfo.processInfo.environment["KEYS_SMOKE_STALL"] ?? "") ?? 30
+
+    @MainActor func start() {
+        let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in self?.beat() }
+        RunLoop.main.add(timer, forMode: .common)
+        Thread.detachNewThread { [weak self] in
+            while let self {
+                Thread.sleep(forTimeInterval: 0.25)
+                self.watch()
+            }
+        }
+    }
+
+    func arm(_ on: Bool) { lock.withLock { armed = on; last = DispatchTime.now().uptimeNanoseconds; longest = 0 } }
+    var longestMs: Double { lock.withLock { Double(longest) / 1e6 } }
+
+    private func beat() {
+        lock.withLock {
+            let now = DispatchTime.now().uptimeNanoseconds
+            longest = max(longest, now - last)
+            last = now
+        }
+    }
+
+    private func watch() {
+        let held = lock.withLock { armed ? Double(DispatchTime.now().uptimeNanoseconds - last) / 1e9 : 0 }
+        guard held > Self.limit else { return }
+        let out = NSTemporaryDirectory() + "keys-smoke-stall-\(getpid()).txt"
+        let sample = Process()
+        sample.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+        sample.arguments = [String(getpid()), "3", "-file", out]
+        try? sample.run()
+        sample.waitUntilExit()
+        print("FAIL the main thread held up over \(Int(Self.limit)) s; its sample: \(out)")
+        exit(1)
+    }
+}
+let pulse = Pulse()
+
 var results: [(String, Bool, String)] = []
 func check(_ what: String, _ ok: Bool, _ detail: String = "") {
     results.append((what, ok, detail))
@@ -299,6 +346,170 @@ Task { @MainActor in
           "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
     nav.replyFocus = true
     await settle(0.6)
+
+    // 1c. "Show more" (James, thread 1018 [6780]: a click on it did nothing while the thread changed around it, and
+    // worked once he'd left the thread and come back): a long post opened (as Show more opens it, OpenPosts) stays
+    // open with its decision answered (the post edited in place), the agent's status and next post arriving, and the
+    // thread opened again; Show less then folds it. Open, its last step shows (selectable text) and the thread's
+    // content is that much taller; folded again, the content is as short as before (the step's text view can linger). Opened as the button does it: accessibility sees nothing of SwiftUI's here to find
+    // the button by, and clicks felt for down the post land in its selectable text first
+    @MainActor func scrollViews(_ view: NSView) -> [NSScrollView] {
+        ((view as? NSScrollView).map { [$0] } ?? []) + view.subviews.flatMap(scrollViews)
+    }
+    @MainActor func threadHeight() -> CGFloat {                          // SwiftUI's own scroll view: the thread's
+        scrollViews(window.contentView!).filter { "\(type(of: $0))".contains("Hosting") }.compactMap { $0.documentView?.frame.height }
+            .max() ?? -1
+    }
+    @MainActor func texts(_ view: NSView) -> [String] {
+        ((view as? NSTextField).map { [$0.stringValue] } ?? []) + view.subviews.flatMap(texts)
+    }
+    /// the post's last step shows, selectable: only past the fold
+    @MainActor func open() -> Bool { texts(window.contentView!).contains { $0.contains("Step 8:") } }
+    let agent = member(5, "configurate", "Configurate")
+    func post(_ id: Int, _ body: String, by who: [String: Any], at: Double) -> Message {
+        decode(Message.self, ["id": id, "channel_id": 4, "thread_id": 200, "author": who, "body": body, "kind": "message", "meta": [:],
+                              "created_at": at, "deleted": false, "reply_count": 0, "attachments": [], "attachment_count": 0,
+                              "reactions": [], "mentions": []])
+    }
+    let table = "| Provider | Models | Access | Time |\n|---|---|---|---|\n"
+        + (1...6).map { "| P\($0) | model-\($0)a, model-\($0)b | key exists | ~10–60 s |" }.joined(separator: "\n")
+    let planBody = "**Plan: Text to Image node**\n\nNote: two providers.\n\n" + table + "\n\n"
+        + (1...8).map { "Step \($0): a line about the plan, long enough to take a line of its own in the thread." }.joined(separator: "\n\n")
+    var plan = post(2001, planBody, by: agent, at: now - 300)
+    plan.decision = Decision(options: ["Qwen-Image", "Z-Image Turbo", "Skip RunPod for now"], pick: 1, for: [9], asker: "configurate", status: "open")
+    let planThread = decode(ForumThread.self, ["id": 200, "channel_id": 4, "title": "Text to Image", "author": james,
+                                               "created_at": now - 3_600, "kind": "thread", "last_post_at": now - 300, "reply_count": 1,
+                                               "unread": 0, "mentions": 0, "preview": "", "attachments": [], "attachment_count": 0])
+    model.threadCache[200] = ThreadDetail(thread: planThread, posts: [post(2000, "Can you plan the image node?", by: james, at: now - 900), plan])
+    window.makeFirstResponder(nil)
+    nav.show(thread: 200)
+    await settle(1.2)
+    let folded = threadHeight(), foldedShows = open()
+    withAnimation { OpenPosts.shared.toggle(plan.id) }
+    await settle(0.8)
+    let opened = threadHeight(), openShows = open()
+    var answered = plan
+    answered.decision = Decision(options: plan.decision!.options, pick: 1, for: [9], asker: "configurate", status: "answered",
+                                 answer: DecisionAnswer(memberId: 9, handle: "james", choice: 1, text: nil, at: now, messageId: nil))
+    answered.reactions = [Reaction(emoji: "👀", count: 1, handles: ["configurate"], mine: false)]
+    model.edited[200] = [answered]
+    await settle(0.8)
+    let afterEdit = threadHeight(), editShows = open()
+    model.threadStatus[200] = [StatusLine(handle: "configurate", name: "Configurate", state: "working", doing: "Reading", since: now)]
+    model.arrived[200] = [post(2002, "On it: Qwen-Image.", by: agent, at: now)]
+    await settle(0.8)
+    let afterPost = threadHeight(), postShows = open()
+    nav.show(thread: 100)
+    await settle(0.6)
+    nav.show(thread: 200)
+    await settle(1.2)
+    let afterReopen = threadHeight(), reopenShows = open()
+    withAnimation { OpenPosts.shared.toggle(plan.id) }
+    await settle(0.8)
+    let closed = threadHeight(), closedShows = open()
+    let steps = opened - folded                              // what opening it added
+    check("Show more opens a long post; it stays open as the post is edited, the agent posts and the thread opens again; Show less folds it",
+          [foldedShows, openShows, editShows, postShows, reopenShows] == [false, true, true, true, true]
+          && steps > 150 && afterEdit >= opened - 1 && afterPost >= afterEdit - 1 && abs(afterReopen - closed - steps) < 40,
+          "past the fold shows \([foldedShows, openShows, editShows, postShows, reopenShows, closedShows]); thread \(Int(folded)) pt → open "
+          + "\(Int(opened)) → edited \(Int(afterEdit)) → posted \(Int(afterPost)) → opened again \(Int(afterReopen)) → Show less \(Int(closed))")
+    model.threadStatus[200] = nil
+    nav.show(thread: 100)
+    await settle(0.6)
+    nav.replyFocus = true
+    await settle(0.6)
+
+    // 1d. pasting into the reply box (James, thread 1018 [4410]: the app froze on a paste there, most likely of the
+    // install line below): long lines, a word wider than the box, many lines, at the end and mid-text, plain and as
+    // a post's copied text (rich). Each goes in whole, and a long text is set in lines once for each width it's
+    // measured at, not for each of SwiftUI's asks (WrappingFields.Measures: 18,000 characters held the app up for
+    // seconds); and so for resizing the window around it, typing after it and ⇧↩ in it. Held up 3 s: a failure,
+    // with a stall of 30 s sampled (Pulse). A pasteboard of its own: never the clipboard you use
+    let shellLine = #"PATH="$HOME/.cargo/bin:$PATH" sh /private/tmp/claude-501/-Users-jamesbriggs-Documents-message-board/7a3f4116-69be-412b-b4d3-2cdb380e6321/scratchpad/wt-install/node/packaging/install-macos.sh --with-wakes --with-terminals"#
+    let pastes: [(String, String)] = [
+        ("the install line", shellLine),
+        ("it 12 times on one line", Array(repeating: shellLine, count: 12).joined(separator: " ")),
+        ("a 4,000-letter word", String(repeating: "aB3/-x9Q", count: 500)),
+        ("80 lines", (1...80).map { "line \($0): \(shellLine)" }.joined(separator: "\n")),
+        ("Windows line ends and tabs", (1...20).map { "\t\($0)\tcol\tcol" }.joined(separator: "\r\n")),
+    ]
+    let board = NSPasteboard.withUniqueName()
+    @MainActor func paste(_ text: String, rich: Bool) -> Bool {
+        guard let box = replyBox() else { return false }
+        board.clearContents()
+        if rich {                                        // as selected text in a post copies: styled, with a link
+            let styled = NSAttributedString(string: text, attributes: [.font: NSFont.systemFont(ofSize: 15),
+                                                                        .link: URL(string: "https://example.com")!])
+            if let rtf = try? styled.data(from: NSRange(location: 0, length: styled.length),
+                                          documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]) {
+                board.setData(rtf, forType: .rtf)
+            }
+        }
+        board.setString(text, forType: .string)
+        return box.readSelection(from: board)            // what ⌘V does with the clipboard
+    }
+    func plain(_ s: String) -> String { s.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n") }
+    var made: Int { WrappingFields.Measures.made }
+    pulse.start()
+    for (name, text) in pastes {
+        for rich in [false, true] {
+            refill("hi ")
+            await settle(0.2)
+            let before = made
+            pulse.arm(true)
+            let took = paste(text, rich: rich)
+            await settle(0.8)
+            let held = pulse.longestMs
+            pulse.arm(false)
+            let got = replyBox()?.string ?? "", set = made - before
+            check("pasting \(name)\(rich ? ", copied from a post" : ""): all of it goes in, set in lines a few times at most",
+                  took && plain(got) == plain("hi " + text) && set <= 6 && held < 3000,
+                  "pasted \(took), \(got.count) of \(3 + text.count) characters, set in lines \(set) times, held up \(Int(held)) ms at most")
+        }
+    }
+    // the install line at every window width over 400 pt (a layout loop needs the text to wrap differently at two
+    // widths a hair apart): no width holds the main thread up
+    refill("hi " + shellLine)
+    await settle(0.4)
+    pulse.arm(true)
+    var slowest = (width: 0.0, ms: 0.0)
+    for step in 0..<200 {
+        let width = size.width - Double(step) * 2
+        pulse.arm(true)
+        window.setContentSize(NSSize(width: width, height: size.height))
+        await settle(0.03)
+        if pulse.longestMs > slowest.ms { slowest = (width, pulse.longestMs) }
+    }
+    pulse.arm(false)
+    window.setContentSize(size)
+    await settle(0.4)
+    check("the install line in the box, the window 1400 to 1002 pt wide in 2 pt steps: never held up 3 s",
+          slowest.ms < 3000, "slowest at \(Int(slowest.width)) pt, \(Int(slowest.ms)) ms")
+    refill("start end")
+    replyBox()?.setSelectedRange(NSRange(location: 6, length: 0))
+    let madeBefore = made
+    pulse.arm(true)
+    let midTook = paste(pastes[3].1, rich: false)
+    await settle(0.8)
+    for width in [size.width - 500, size.width] {        // the box narrower and back, with 80 long lines in it
+        window.setContentSize(NSSize(width: width, height: size.height))
+        await settle(0.6)
+    }
+    await press("z", window: window)
+    let typedAfter = replyBox()?.string ?? ""
+    replyBox()?.setSelectedRange(NSRange(location: 2, length: 0))
+    await press("shift+enter", window: window)
+    let brokenAfter = replyBox()?.string ?? ""
+    let heldMid = pulse.longestMs
+    pulse.arm(false)
+    let setMid = made - madeBefore
+    check("pasting 80 lines mid-text, resizing the window, typing and ⇧↩ after: in place, set in lines once a width or a change",
+          midTook && plain(typedAfter) == plain("start " + pastes[3].1 + "zend") && brokenAfter.hasPrefix("st\nart ") && setMid <= 80
+          && heldMid < 3000,
+          "pasted \(midTook), \(typedAfter.count) characters, starts \(String(brokenAfter.prefix(8)).debugDescription), set in lines \(setMid) times, held up \(Int(heldMid)) ms at most")
+    window.setContentSize(size)
+    await settle(0.4)
+    board.releaseGlobally()
     refill(before)
 
     // 2. the thread list
@@ -476,6 +687,99 @@ Task { @MainActor in
     check("⌥H from a terminal: typing goes on in the left thread's reply box", movedFromTerminal == west && textView(window) != nil,
           "first responder \(window.firstResponder.map { "\(type(of: $0))" } ?? "nil")")
 
+    // 8b. several panels go up into the window's header (James, thread 5827 [6509]: 52 pt of empty sky over them), the
+    // window's buttons clear of them, and what's up there is each panel's: a click in a thread's title selects it, and
+    // a drag from the panel's top (where the strip, turned off, picks it up) isn't the window's to move
+    // a panel under the right one, its top mid-window: what a click and a drag do there, out of the header
+    nav.panels.focus(east)
+    nav.panels.split(.v, content: .thread(104))
+    let south = nav.panels.focused
+    let kept = model.config
+    var hiddenBar = kept?.values ?? [:]
+    hiddenBar[AppConfig.barKey] = .string("hidden")
+    model.adoptConfig(AppConfig(version: (kept?.version ?? 0) + 1, values: hiddenBar))
+    window.makeFirstResponder(nil)
+    await settle(0.8)
+    let header = window.frame.height - window.contentLayoutRect.height
+    let tops = [west, east].map { PanelKeys.frames[$0]?.minY ?? -1 }
+    let themeFrame = window.contentView!.superview!
+    @MainActor func inTitleBar(_ view: NSView?) -> Bool {
+        var at = view
+        while let v = at {
+            if String(describing: type(of: v)).hasPrefix("NSTitlebar") { return true }
+            at = v.superview
+        }
+        return false
+    }
+    // a point in the content's top-left points, in the window's
+    func inWindow(_ p: CGPoint) -> NSPoint { NSPoint(x: p.x, y: window.contentView!.bounds.height - p.y) }
+    var titleBarHits: [String] = []
+    for id in [west, east] {
+        guard let f = PanelKeys.frames[id] else { continue }
+        for dy in [8.0, 24, 44] {
+            let p = themeFrame.convert(inWindow(CGPoint(x: f.minX + 60, y: f.minY + dy)), from: nil)
+            if inTitleBar(themeFrame.hitTest(p)) { titleBarHits.append("\(Int(dy)) pt into \(id == west ? "left" : "right")") }
+        }
+    }
+    var buttonsOver: [String] = []
+    for item in window.toolbar?.items ?? [] {
+        guard let view = item.view, view.window != nil, !item.isHidden else { continue }
+        let r = view.convert(view.bounds, to: nil)
+        let top = CGRect(x: r.minX, y: window.contentView!.bounds.height - r.maxY, width: r.width, height: r.height)
+        if [west, east].contains(where: { PanelKeys.frames[$0]?.intersects(top) == true }) { buttonsOver.append(item.itemIdentifier.rawValue) }
+    }
+    check("two panels go up into the header, the window's buttons clear of them, and nothing of the title bar's over them",
+          header > 30 && tops.allSatisfy { abs($0 - PanelsView.gap) < 1 } && buttonsOver.isEmpty && titleBarHits.isEmpty,
+          "header \(Int(header)) pt, panels' tops \(tops.map { Int($0) }), buttons over them \(buttonsOver), title bar's \(titleBarHits)")
+    var pressNumber = 1000
+    @MainActor func mouse(_ type: NSEvent.EventType, _ p: CGPoint) {
+        if type == .leftMouseDown { pressNumber += 1 }                       // a press and what follows it share a number
+        if let e = NSEvent.mouseEvent(with: type, location: inWindow(p), modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                      windowNumber: window.windowNumber, context: nil, eventNumber: pressNumber, clickCount: 1,
+                                      pressure: type == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
+    }
+    var reached: [String] = []
+    @MainActor func typingIn() -> String {
+        let field = (window.firstResponder as? NSTextView).flatMap { $0.isFieldEditor ? $0.delegate as? NSTextField : nil }
+        return field.map { $0.isEditable ? "the reply box" : "its title" } ?? "nothing"
+    }
+    for id in [west, east, south] {
+        guard let f = PanelKeys.frames[id] else { continue }
+        let side = id == west ? "left" : id == east ? "right" : "lower"
+        window.makeFirstResponder(nil)
+        await settle(0.2)
+        mouse(.leftMouseDown, CGPoint(x: f.minX + 30, y: f.minY + 24))      // in the thread's title, in the header
+        mouse(.leftMouseUp, CGPoint(x: f.minX + 30, y: f.minY + 24))
+        await settle(0.05)
+        let first = typingIn()
+        await settle(0.4)
+        reached.append("\(side) click: \(first), then \(typingIn())")
+        let from = CGPoint(x: f.minX + f.width / 2, y: f.minY + 10)        // the panel's top, in the header
+        let origin = window.frame.origin
+        mouse(.leftMouseDown, from)
+        await settle(0.05)
+        for step in 1...6 {
+            mouse(.leftMouseDragged, CGPoint(x: from.x, y: from.y + CGFloat(step) * 8))
+            await settle(0.03)
+        }
+        await settle(0.4)
+        reached.append("\(side) drag: \(nav.panels.moving.panel == id ? "picked up" : "nothing")\(window.frame.origin == origin ? "" : ", moved the window")")
+        await press("escape", window: window)                                // put back where it was
+        mouse(.leftMouseUp, CGPoint(x: from.x, y: from.y + 48))
+        await settle(0.4)
+    }
+    let tops2 = [west, east, south].map { Int(PanelKeys.frames[$0]?.minY ?? -1) }
+    nav.panels.close(south)
+    await settle(0.4)
+    // posted drags reach no panel's SwiftUI drag in this background app, in the header or below it (the lower panel):
+    // what's checked of a drag is that AppKit doesn't take one from the header to move the window
+    check("in the header, a click in each panel's thread title selects it, as in a panel below; a drag there doesn't move the window",
+          reached.filter { $0.contains("click: its title, then its title") }.count == 3 && !reached.contains { $0.contains("moved the window") }
+          && nav.panels.tree.leaves.map(\.id).suffix(2) == [west, east], "\(reached), tops \(tops2)")
+    if let kept { model.adoptConfig(AppConfig(version: kept.version + 2, values: kept.values)) }
+    window.makeFirstResponder(nil)
+    await settle(0.4)
+
     // 9. app.links.open (5404 [7152]): a web link opens in a page panel beside the thread, or is the browser's
     let pages = { nav.panels.tree.leaves.filter { $0.content?.kind == .page }.count }
     let pagesBefore = pages()
@@ -487,6 +791,20 @@ Task { @MainActor in
           && nav.panels.focusedPanel?.content?.url == example.absoluteString,
           "browser handled \(inBrowser), pane handled \(inPane), pages \(pagesBefore) → \(pages())")
     check("a mailto: link stays the system's", !nav.handle(URL(string: "mailto:a@b.c")!, links: .pane))
+    // a sign-in's page is named for its extension, not the sign-in site (James, Rota thread 8028 [8035]); the page
+    // panel then shows the example again, as the checks after this one had it
+    let signIn = URL(string: "https://claude.ai/oauth/authorize?code=true&state=smoke")!
+    SignInPages.opened(signIn, by: "rota")
+    _ = nav.handle(signIn, links: .pane)
+    await settle(0.3)
+    let signInPage = nav.panels.focusedPanel?.content
+    _ = nav.handle(example, links: .pane)
+    await settle(0.3)
+    let pageAgain = nav.panels.focusedPanel?.content
+    check("a sign-in's page panel is titled Rota; another page by its host",
+          signInPage?.url == signIn.absoluteString && PanelTitles.title(signInPage, model: model) == "Rota"
+          && pageAgain?.url == example.absoluteString && PanelTitles.title(pageAgain, model: model) == "example.com",
+          "\(PanelTitles.title(signInPage, model: model)) for \(signInPage?.url ?? "-"), then \(PanelTitles.title(pageAgain, model: model))")
 
     // 10. Today by keys (docs/dev/today.md; James, 5179 [5994]): ⌃⌘N goes to Today and types a todo, ⇧⌘Y opens the
     // todos' history and Esc closes it

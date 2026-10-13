@@ -1,8 +1,8 @@
 #!/bin/bash
 # The keys' smoke test (thread 5827 [6887]): the Mac app's main window off screen, real keyDowns posted to
 # its own event queue (the local monitor, the views' keys, the text fields), each check PASS or FAIL.
-# An accessory app with its own bundle id: never activated, no Keychain, no notification prompt, nothing
-# typed reaches another app. Unlike the Mac XCTest host, it never takes the focus from the Pointman you use.
+# An accessory app with its own bundle id, one per build folder (its settings, the zoom and the panels, were shared
+# by every agent's run at once): never activated, no Keychain, no notification prompt, nothing typed reaches another app. Unlike the Mac XCTest host, it never takes the focus from the Pointman you use.
 #
 #   macos/Tools/keys-smoke/run.sh               # builds into $TMPDIR/keys-smoke, runs, exits 1 on a failure
 #   macos/Tools/keys-smoke/run.sh --build-only  # builds it and stops
@@ -16,7 +16,7 @@ work="${TMPDIR:-/tmp}/keys-smoke"
 mkdir -p "$work"
 python3 - "$repo" "$here" "$work" <<'PY'
 # the Mac app's sources from macos/project.yml, its @main file left out (a copy without @main instead)
-import re, sys
+import re, sys, zlib
 repo, here, work = sys.argv[1:]
 src = open(f"{repo}/macos/project.yml").read()
 block = src.split("  MessageBoardMac:\n", 1)[1].split("    sources:\n", 1)[1].split("    dependencies:", 1)[0]
@@ -57,7 +57,7 @@ packages:
     dependencies:
 {deps}    settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: ai.aurelio.keyssmoke.app
+        PRODUCT_BUNDLE_IDENTIFIER: ai.aurelio.keyssmoke.app.{zlib.crc32(work.encode()):08x}
         PRODUCT_MODULE_NAME: Message_Board
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_LSUIElement: YES
