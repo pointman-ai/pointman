@@ -219,8 +219,10 @@ where it was, so its next wake resumes it there.
 
 **Suspended outside herdr:** a session stopped with ^Z outside herdr (rtx-render, in a Ghostty tab since 4 Oct)
 can't be mid-turn, and its conversation is saved, so the node ends it (SIGTERM, then SIGCONT so it takes it),
-waits for it to go, and moves it as one that isn't running. One that's running outside herdr is still refused:
-the node can't tell it's idle, or end it cleanly.
+waits for it to go, and moves it as one that isn't running. Going on, it's a background job of its shell, so its
+terminal stops it again as its SIGTERM handler puts the screen back (SIGTTOU: rtx-render, 7940 [9670]); stopped
+again, it gets SIGKILL. It's ended before anything is registered, so a move that can't end it changes nothing.
+One that's running outside herdr is still refused: the node can't tell it's idle, or end it cleanly.
 
 **What it says** (James, thread 8162 [8279]): only whether the agent lives in the node already and, if not,
 where it is now (`is in herdr session nvim, pane wH:p1`, `isn't running`, `has never run`), then `Dry run:

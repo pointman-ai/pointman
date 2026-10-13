@@ -66,6 +66,9 @@ pub fn is_move_kind(kind: &str) -> bool {
 const IDLE_WAIT: Duration = Duration::from_secs(4 * 3600);
 /// How long `/exit` has to end it.
 const EXIT_WAIT: Duration = Duration::from_secs(30);
+/// How long a session suspended outside herdr has, once told to end and go on, before being stopped again
+/// means its terminal stopped it.
+const STOPPED_AGAIN: Duration = Duration::from_secs(2);
 /// Polls while waiting.
 const POLL: Duration = Duration::from_secs(1);
 
@@ -168,6 +171,34 @@ fn suspended(pid: i64) -> bool {
         .output()
         .ok()
         .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim_start().starts_with('T'))
+}
+
+/// Ends a stopped process: SIGTERM, then SIGCONT so it takes it; true once it's gone or `open` says it no
+/// longer has its conversation, within EXIT_WAIT. Suspended with ^Z, it's a background job of its shell once
+/// it goes on, so the terminal stops it again (SIGTTOU) as its SIGTERM handler puts the screen back: stopped
+/// again, it gets SIGKILL. Stopped, it was doing nothing, and its transcript is written as it goes.
+async fn end_stopped(pid: i64, open: impl Fn() -> bool, said: impl Fn(String)) -> bool {
+    let Ok(p) = libc::pid_t::try_from(pid) else { return false };
+    // SAFETY: plain signals to one process of this user's, which it handles as any other
+    unsafe {
+        libc::kill(p, libc::SIGTERM);
+        libc::kill(p, libc::SIGCONT);
+    }
+    let (sent, until) = (Instant::now(), Instant::now() + EXIT_WAIT);
+    let mut killed = false;
+    while Instant::now() < until {
+        tokio::time::sleep(Duration::from_millis(250)).await;
+        if !alive(pid) || !crate::runs::off_runtime(&open) {
+            return true;
+        }
+        if !killed && sent.elapsed() >= STOPPED_AGAIN && crate::runs::off_runtime(move || suspended(pid)) {
+            said(format!("stopped again as it ended (pid {pid}): killing it"));
+            // SAFETY: as above; a stopped process takes no other
+            unsafe { libc::kill(p, libc::SIGKILL) };
+            killed = true;
+        }
+    }
+    false
 }
 
 /// Whether a process is there (one of another user's still is).
@@ -581,18 +612,23 @@ impl Moves {
             ),
         );
         let me = self.clone();
-        let first = self.status(&handle);
         // core's wakes and prompts for it wait until it's moved (its session elsewhere is open until then)
         self.waker.hold(&handle);
+        if let Some(pid) = found.suspended.filter(|_| found.herdr.is_none()) {
+            // ended before anyone registers it here, so a move that can't end it changes nothing
+            if let Err(why) = self.end_suspended(&handle, pid, &spec.session_id).await {
+                self.waker.release(&handle, false).await;
+                self.step(&handle, why.clone());
+                self.end(&handle, "failed", Some(why.clone()));
+                return Err(why);
+            }
+        }
+        let first = self.status(&handle);
         tokio::spawn(async move {
             let wait = ask.wait_secs.map(Duration::from_secs).unwrap_or(IDLE_WAIT);
-            let out = match (found.herdr.is_some(), found.suspended) {
-                (true, _) => me.clone().run(&ask, found, spec, cancel, wait, true).await,
-                (false, Some(pid)) => match me.end_suspended(&ask.handle, pid, &spec.session_id).await {
-                    Ok(()) => me.clone().run_closed(&ask, spec).await,
-                    Err(why) => Err(("failed", why)),
-                },
-                (false, None) => me.clone().run_closed(&ask, spec).await,
+            let out = match found.herdr.is_some() {
+                true => me.clone().run(&ask, found, spec, cancel, wait, true).await,
+                false => me.clone().run_closed(&ask, spec).await,
             };
             me.waker.release(&ask.handle, out.is_ok()).await;
             match out {
@@ -607,7 +643,7 @@ impl Moves {
         Ok(first)
     }
 
-    /// Ends a session suspended outside herdr: SIGTERM, then SIGCONT so it takes it, and waits for it to go.
+    /// Ends a session suspended outside herdr (`end_stopped`), and waits for it to go.
     async fn end_suspended(&self, handle: &str, pid: i64, session_id: &str) -> Result<(), String> {
         if !crate::runs::off_runtime(|| suspended(pid)) {
             return Err(format!("it runs outside herdr again (pid {pid}): end it there, then move it again"));
@@ -616,21 +652,11 @@ impl Moves {
             m.state = "moving"; // no cancelling from here
         }
         self.step(handle, format!("ending it outside herdr, where it's suspended (pid {pid})"));
-        let Ok(p) = libc::pid_t::try_from(pid) else { return Err(format!("pid {pid} isn't one")) };
-        // SAFETY: plain signals to one process of this user's, which it handles as any other
-        unsafe {
-            libc::kill(p, libc::SIGTERM);
-            libc::kill(p, libc::SIGCONT);
-        }
-        let until = Instant::now() + EXIT_WAIT;
         let (dir, id) = (self.claude_dir.clone(), session_id.to_string());
-        while Instant::now() < until {
-            tokio::time::sleep(Duration::from_millis(250)).await;
-            let (dir, id) = (dir.clone(), id.clone());
-            if !alive(pid) || crate::runs::off_runtime(move || running(&dir, &id)).is_none() {
-                self.step(handle, format!("ended (pid {pid})"));
-                return Ok(());
-            }
+        let open = move || running(&dir, &id).is_some();
+        if end_stopped(pid, open, |said| self.step(handle, said)).await {
+            self.step(handle, format!("ended (pid {pid})"));
+            return Ok(());
         }
         Err(format!(
             "it was told to end but still runs (pid {pid}): nothing was moved (end it there, then move it again)"
@@ -1425,6 +1451,48 @@ mod tests {
         assert!(!suspended(pid));
         child.kill().ok();
         child.wait().ok();
+    }
+
+    /// A shell that loops, suspended as ^Z leaves it once it's started; `on_term` is its SIGTERM trap, if any.
+    fn stopped_shell(on_term: Option<&str>) -> std::sync::Mutex<std::process::Child> {
+        use std::io::BufRead;
+        let trap = on_term.map(|t| format!("trap '{t}' TERM; ")).unwrap_or_default();
+        let mut child = std::process::Command::new("sh")
+            .arg("-c")
+            .arg(format!("{trap}echo started; while :; do sleep 0.1; done"))
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut line = String::new();
+        std::io::BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+        assert_eq!(line, "started\n");
+        // SAFETY: a signal to this test's own child
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGSTOP) };
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(suspended(i64::from(child.id())));
+        std::sync::Mutex::new(child)
+    }
+
+    #[tokio::test]
+    async fn a_suspended_session_ends_when_told() {
+        let child = stopped_shell(None);
+        let pid = i64::from(child.lock().unwrap().id());
+        let said = std::sync::Mutex::new(vec![]);
+        let open = || child.lock().unwrap().try_wait().unwrap().is_none();
+        assert!(end_stopped(pid, open, |s| said.lock().unwrap().push(s)).await);
+        assert!(said.lock().unwrap().is_empty(), "no kill: {:?}", said.lock().unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_suspended_session_stopped_again_as_it_ends_is_killed() {
+        // as rtx-render on nixos (thread 7940 [9670]): its handler drew on the tab from the background,
+        // and the terminal stopped it again
+        let child = stopped_shell(Some("kill -STOP $$"));
+        let pid = i64::from(child.lock().unwrap().id());
+        let said = std::sync::Mutex::new(vec![]);
+        let open = || child.lock().unwrap().try_wait().unwrap().is_none();
+        assert!(end_stopped(pid, open, |s| said.lock().unwrap().push(s)).await);
+        assert_eq!(*said.lock().unwrap(), [format!("stopped again as it ended (pid {pid}): killing it")]);
     }
 
     #[test]
