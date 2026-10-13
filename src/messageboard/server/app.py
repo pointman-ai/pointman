@@ -19,7 +19,7 @@ import sqlite3
 import threading
 import time
 import uuid
-from contextlib import asynccontextmanager, contextmanager
+from contextlib import asynccontextmanager, contextmanager, nullcontext
 from dataclasses import dataclass
 from types import SimpleNamespace
 from pathlib import Path
@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
-from . import admin, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, needs, node_binding, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, usage, v1, vault, waking
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, needs, node_binding, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, usage, v1, vault, waking
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -1864,12 +1864,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             raise HTTPException(400, f"progress: {numbers.shown(body.progress)} isn't a percentage (0 to 100)")
         if r["status"] == "cancelled" and body.status not in (None, "cancelled"):
             return request_out(r, p)  # the phone cancelled it; the agent should stop
-        conn.execute("""UPDATE requests SET status = ?, progress = ?, message = ?, result = ?, updated_at = ?
-                        WHERE id = ?""",
-                     (body.status or r["status"],
-                      body.progress if body.progress is not None else r["progress"],
-                      body.message if body.message is not None else r["message"],
-                      db.dumps(body.result) if body.result is not None else r["result"], db.now(), rid))
+        # a move's end: its next job (or its tokens) in the transaction that takes its result, so the CLI never
+        # sees a move's first job done without `next` (agent_moves.py)
+        move_ended = r["kind"] == agent_moves.KIND and body.status in agent_moves.ENDED and r["status"] in agent_moves.OPEN
+        with db.transaction(conn) if move_ended else nullcontext():
+            conn.execute("""UPDATE requests SET status = ?, progress = ?, message = ?, result = ?, updated_at = ?
+                            WHERE id = ?""",
+                         (body.status or r["status"],
+                          body.progress if body.progress is not None else r["progress"],
+                          body.message if body.message is not None else r["message"],
+                          db.dumps(body.result) if body.result is not None else r["result"], db.now(), rid))
+            if move_ended:
+                agent_moves.ended(conn, rid, media_url)
         if r["kind"].startswith("agent.") and body.status in ("done", "failed", "cancelled"):
             # a finished wake keeps no prompt (it can quote posts and DMs): only what it was for
             kept = {k: v for k, v in (db.loads(r["params"], {}) or {}).items() if k in ("run_id", "handle", "thread")}

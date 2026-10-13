@@ -536,3 +536,36 @@ def test_an_idle_report_doesnt_undo_a_stop(tmp_path, monkeypatch):
         assert [r[0] for r in conn.execute("SELECT kind FROM requests")] == ["agent.stop"]
     finally:
         conn.close()
+
+
+def test_an_agent_being_moved_is_woken_nowhere(core):
+    """While a move of the agent is queued or running, on any machine (agent_moves.py, #board-eng [9519]), core
+    neither wakes it nor puts its session away: its posts wait, and wake it once the move is over."""
+    from messageboard.server import board, db, waking
+
+    c, mac, james = core["c"], core["mac"], core["james"]
+    ch = general(c, james)
+    conn = db.connect(core["data"] / "board.db")
+    t = time.time()
+    move = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+                           created_at, updated_at) VALUES ('agents.move', ?, 'james', 1, 'nixos', 1, ?, ?)
+                           RETURNING id""", (db.dumps({"handle": "scene", "to": "studio"}), t, t)).fetchone()[0]
+    with node(c, mac) as ws:
+        post = thread(c, james, ch, "Loft", "@scene relight the loft")
+        agents = {"scene": dict(AGENT)}
+        assert [i["id"] for i in board.pending_wakes(conn, only={"scene"})["scene"]] == [post["id"]]
+        assert waking.tick(conn, agents, board.pending_wakes(conn, only={"scene"}), set()) == []
+        # nor is its idle session put away
+        c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
+            {"handle": "scene", "state": "idle"}]})
+        assert waking.put_away(conn, {"scene": {**AGENT, "idle_minutes": 0}}) == []
+        time.sleep(0.5)                                     # core's own looks skip it too
+        assert conn.execute("SELECT COUNT(*) FROM requests WHERE kind != 'agents.move'").fetchone()[0] == 0, \
+            queue(core, None)
+        conn.execute("UPDATE requests SET status = 'running' WHERE id = ?", (move,))
+        assert waking.tick(conn, agents, board.pending_wakes(conn, only={"scene"}), set()) == []
+        # the move's over: the post waiting reaches its session, open (idle) now
+        conn.execute("UPDATE requests SET status = 'done' WHERE id = ?", (move,))
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.prompt" and f"[{post['id']}] mention from @james" in cmd["params"]["text"], \
+            queue(core, cmd)

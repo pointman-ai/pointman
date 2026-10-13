@@ -374,16 +374,42 @@ one session from then on, when the agent's registered on that machine (`waking.r
 new id). The node's side, step by step, is in [sessions.md](sessions.md).
 
 From another machine (#board-eng [9487]), `move` asks core instead: `POST
-/v1/workspaces/{ws}/agents/{handle}/move` (`{node, dry_run, signed}`, owners and admins through an app;
-audited as `agent.move`) makes an `agents.move` job for the machine `node` names, else the one `…/session`
-gives. Its params are `{handle, session_id, folder, dry_run, model, mcp, mcp_servers, permissions, signed}`:
-the session and folder as `…/session` has them (null when core doesn't know), the four settings from the
-registry (the defaults when it isn't registered), and `signed` unchanged, for a node that asks for a device's
-signature. It's 409 when core knows no machine ("name it with --node"), or when no node on the stream for that
+/v1/workspaces/{ws}/agents/{handle}/move` (`{from, to, folder, dry_run, signed}`, owners and admins through an
+app; audited as `agent.move`) makes an `agents.move` job for the machine it runs on: `from`, else the one
+`…/session` gives. Its params are `{handle, session_id, folder, dry_run, model, mcp, mcp_servers, permissions,
+signed}`: the session and folder as `…/session` has them (null when core doesn't know), the four settings from
+the registry (the defaults when it isn't registered), and `signed` unchanged, for a node that asks for a device's
+signature. It's 409 when core knows no machine ("name it with --from"), or when no node on the stream for that
 machine takes `agents.move` ("update it"). That node does the steps above and registers the agent with `PUT
 /v1/node/agents/{handle}/registration` and the job: only the job's handle, never a dry run's, as the owner or
 admin who asked, in the folder it found (its allowlist checks it). The CLI follows the job with `GET
 /v1/workspaces/{ws}/jobs/{job}`. Only this route makes an `agents.*` job: no extension can be called `agents`.
+
+**Into another machine's node** (`to`, #board-eng [9510]; `agent_moves.py`) it's two jobs. Both nodes must take
+`agents.move`, and `to` must have an approved machine key (409 "approve it" otherwise); `folder` is only for this
+(400 on its own machine, where a conversation stays in its folder).
+
+1. **Job 1, the source's:** the params above plus `to`, `to_key` (`to`'s approved X25519 key, the one secrets are
+   sealed to) and `to_folder` (`folder`, or null). Its node ends the session and uploads the conversation sealed
+   to `to_key` (`POST /v1/node/uploads` or `PUT /v1/node/blobs/{sha256}`): core only holds ciphertext. It reports
+   done with `{sealed: <sha256>, size, folder, home, session_id}`: where it ran there. It never registers.
+2. **Job 2, the destination's,** is made in the transaction that takes job 1's done, as the same person, and
+   job 1's result gets `next: <job 2's id>` so the CLI follows both. Params: the settings again, `session_id`
+   (job 1's), `folder` (job 1's `to_folder`), `from`, `from_folder`, `from_home` and `conversation: {url,
+   sha256}`, a signed link (`/media/…`, 24 hours, no token) to the sealed file. Its node opens it into its Claude
+   folder, resumes the conversation in its herdr and registers the agent with job 2. A dry run chains too, with
+   `conversation: null`: the destination's node says what it would do.
+
+Job 1 failed, or done without a sealed conversation it uploaded (core fails it then, saying why), makes no job 2:
+the agent stays where it was. Job 2 failing leaves it registered at the source, whose copy of the conversation is
+still there. While any `agents.move` job for an agent is queued or running, on any machine, core neither wakes it
+(`waking.tick`) nor puts its session away: its posts wait, and wake it once the move's over. A move that never ends
+holds them until it's cancelled (`POST …/jobs/{job}/cancel`).
+
+An agent with a token of its own gets a fresh one for the destination: `GET
+/v1/node/agents/{handle}/token?job=<job 2>`, for the node doing job 2 while it runs, once per job, never a dry
+run's (409 for a session's member, which has no token of its own). Its old tokens are revoked once job 2 is
+done; if job 2 fails or is cancelled, the fresh one is revoked instead.
 
 ---
 

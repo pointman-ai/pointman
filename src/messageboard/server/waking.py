@@ -21,7 +21,7 @@ import logging
 import time
 import uuid
 
-from . import board, db, otel, settings
+from . import agent_moves, board, db, otel, settings
 
 log = logging.getLogger("messageboard.waking")
 
@@ -233,12 +233,15 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
 
     done: list[tuple[str, str, int]] = []
     now = time.time()
+    moving = agent_moves.moving(conn)
     for handle, a in agents.items():
         m = board.member_by_handle(conn, handle)
         if m is None:
             continue
         if (m["channel_until"] or 0) > now:
             continue      # its session's channel is attached (sessions.attach): it takes its posts itself
+        if handle in moving:
+            continue      # it's being moved (agent_moves.py): its posts wait, so no copy starts at either end
         row = conn.execute("SELECT last_id, starts, given_back FROM core_wakes WHERE handle = ?", (handle,)).fetchone()
         waiting = pending.get(handle, [])
         if row is None:
@@ -339,10 +342,11 @@ def put_away(conn, agents: dict[str, dict]) -> list[tuple[str, int]]:
     """Resident sessions idle past their agent's limit, with no run going, are stopped; the next post
     resumes them."""
     out = []
+    moving = agent_moves.moving(conn)
     for s in conn.execute("SELECT * FROM resident_sessions WHERE state = 'idle'").fetchall():
         a = agents.get(s["handle"])
-        if a is None or a.get("machine") != s["machine"]:
-            continue
+        if a is None or a.get("machine") != s["machine"] or s["handle"] in moving:
+            continue      # (one being moved is its nodes' to end and start)
         idle = float(a.get("idle_minutes") if a.get("idle_minutes") is not None else 30) * 60
         if db.now() - (s["state_since"] or s["updated_at"]) < idle:
             continue

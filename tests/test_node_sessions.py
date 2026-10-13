@@ -4,6 +4,7 @@ session elsewhere is moved in with `pointman agents move`: registered with its s
 its own herdr session and reported as resident, it's its agent over the stream and on its channel. Off, core is
 as it was."""
 
+import hashlib
 import threading
 import time
 from contextlib import contextmanager
@@ -560,7 +561,7 @@ def test_a_move_from_another_machine_is_a_job_for_its_node(core):
     assert move("james").status_code == 404                          # a person, not an agent
     # core knows no machine for scene: name one
     r = move("scene")
-    assert r.status_code == 409 and said(r) == "core doesn't know which machine runs @scene: name it with --node"
+    assert r.status_code == 409 and said(r) == "core doesn't know which machine runs @scene: name it with --from"
     # spark-triage's session is on studio, whose node isn't connected, or is older and doesn't take agents.move
     named_session(conn, cid)
     gone = "studio's node isn't connected, or doesn't take agents.move: update it (`pointman upgrade` there)"
@@ -569,7 +570,7 @@ def test_a_move_from_another_machine_is_a_job_for_its_node(core):
     with node(c, mac):
         assert said(move("spark-triage")) == gone
     with node(c, mac, MOVER) as ws:
-        assert said(move("spark-triage", node="nixos")).startswith("nixos's node isn't connected")
+        assert said(move("spark-triage", **{"from": "nixos"})).startswith("nixos's node isn't connected")
         r = move("spark-triage")
         assert r.status_code == 201, r.text
         job = r.json()
@@ -603,7 +604,7 @@ def test_a_move_from_another_machine_is_a_job_for_its_node(core):
                    json={"mcp_servers": ["linear"], "permissions": ["Bash(ls:*)"]}).status_code == 200
     signed = {"device": "1A2B-3C4D-5E6F-7A8B", "payload": '{"op":"agents.move"}', "signature": "c2ln"}
     with node(c, mac, MOVER):
-        r = move("scene", node="studio", dry_run=True, signed=signed)
+        r = move("scene", **{"from": "studio"}, dry_run=True, signed=signed)
     assert r.status_code == 201, r.text
     params = r.json()["params"]
     assert r.json()["machine"] == "studio" and params["dry_run"] is True and params["signed"] == signed
@@ -647,3 +648,207 @@ def test_a_node_registers_only_the_agent_its_move_job_names(core):
     r = put("spark-triage", mine)
     assert r.status_code == 200, r.text
     assert (r.json()["folder"], r.json()["updated_by"]) == ("~/agents/spark", "james")
+
+
+NIXOS = {**HELLO, "node": "nixos-rs", "machine": "nixos", "kinds": ["agents.move"]}
+NIXOS_KEY = "bml4b3Mtc2VhbGluZy1rZXktMzItYnl0ZXMtbG9uZyE="    # 32 bytes, base64: what secrets are sealed to
+
+
+def approved_key(conn, machine="nixos", key=NIXOS_KEY):
+    conn.execute("""INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key)
+                    VALUES (?, ?, ?, 0, ?)""", (machine, key, machine, key))
+
+
+def jobs(conn) -> list[dict]:
+    return [{**dict(r), "params": db.loads(r["params"], {}), "result": db.loads(r["result"])}
+            for r in conn.execute("SELECT * FROM requests WHERE kind = 'agents.move' ORDER BY id")]
+
+
+def finish(c, headers, job_id: int, status: str = "done", **result):
+    r = c.patch(f"/api/requests/{job_id}", headers=headers, json={"status": status, **({"result": result}
+                                                                                        if result else {})})
+    assert r.status_code == 200, r.text
+
+
+def test_a_move_to_another_machine_is_two_jobs_one_after_the_other(core):
+    """`pointman agents move spark-triage --node nixos` (#board-eng [9510], [9519]): job 1 for studio's node, with
+    nixos's key, ends the session and uploads the conversation sealed to it; once it's done, in the same
+    transaction, job 2 for nixos's node, with a signed link to it, takes it in and registers the agent there. Job 1's
+    result names job 2 (`next`); job 1 never registers; core wakes the agent nowhere until both are over."""
+    from messageboard.server import agent_moves
+    c, conn, james, mac, cid = core["c"], core["conn"], core["james"], core["mac"], core["claude_id"]
+    nixos = make_token(core["data"], "nixos", "agent")
+    named_session(conn, cid)
+    url = "/v1/workspaces/ws_1/agents/spark-triage/move"
+    said = lambda r: (r.status_code, r.json()["error"]["message"])     # noqa: E731
+
+    with node(c, mac, MOVER) as studio:
+        # nixos's node isn't there; then it is, but nixos has no approved key to seal to
+        assert said(c.post(url, headers=james, json={"to": "nixos"})) == (409, (
+            "nixos's node isn't connected, or doesn't take agents.move: update it (`pointman upgrade` there)"))
+        with node(c, nixos, NIXOS):
+            assert said(c.post(url, headers=james, json={"to": "nixos"})) == (409, (
+                "nixos has no approved key to seal the conversation to: approve it (`pointman machine approve "
+                "nixos`)"))
+        # a folder is for another machine's: on its own, an agent stays in its folder
+        assert c.post(url, headers=james, json={"folder": "~/spark"}).status_code == 400
+        approved_key(conn)
+        with node(c, nixos, NIXOS) as there:
+            r = c.post(url, headers=james, json={"to": "nixos", "folder": "~/spark"})
+            assert r.status_code == 201, r.text
+            one = r.json()
+            j1 = int(one["id"].split("_")[1])
+            assert (one["machine"], one["requested_by"]) == ("studio", "james")
+            assert one["params"] == {"handle": "spark-triage", "session_id": "S-spark", "folder": "/Users/j/spark",
+                                     "dry_run": False, "model": None, "mcp": "board", "mcp_servers": [],
+                                     "permissions": [], "signed": None, "to": "nixos", "to_key": NIXOS_KEY,
+                                     "to_folder": "~/spark"}
+            assert command(studio)["id"] == j1
+            assert agent_moves.moving(conn) == {"spark-triage"}         # no wakes from here on
+            # job 1 never registers: nixos's node does, with job 2
+            r = c.put("/v1/node/agents/spark-triage/registration", headers=mac,
+                      json={"job": j1, "machine": "studio", "folder": "/Users/j/spark"})
+            assert r.status_code == 403 and "sends @spark-triage on to nixos" in r.json()["error"]["message"]
+
+            # studio's node ends it and uploads the conversation, sealed; job 1 done makes job 2 at once
+            sealed = b"age-encryption.org/v1 ... the conversation, sealed to nixos"
+            sha = hashlib.sha256(sealed).hexdigest()
+            assert c.put(f"/api/blobs/{sha}", content=sealed, headers=mac).status_code == 200
+            finish(c, mac, j1, sealed=sha, size=len(sealed), folder="/Users/j/spark", home="/Users/j",
+                   session_id="S-spark")
+            first, second = jobs(conn)
+            assert first["status"] == "done" and first["result"]["next"] == f"job_{second['id']}"
+            assert first["result"]["sealed"] == sha                    # what the node said is kept
+            assert (second["machine"], second["created_by"], second["member_id"], second["status"]) == \
+                ("nixos", "james", first["member_id"], "queued")
+            p = second["params"]
+            assert p["conversation"]["sha256"] == sha and p["conversation"]["url"].startswith(f"/media/{sha}/")
+            assert {k: v for k, v in p.items() if k != "conversation"} == {
+                "handle": "spark-triage", "session_id": "S-spark", "folder": "~/spark", "dry_run": False,
+                "model": None, "mcp": "board", "mcp_servers": [], "permissions": [], "signed": None,
+                "from": "studio", "from_folder": "/Users/j/spark", "from_home": "/Users/j"}
+            # the CLI follows both; nixos's node downloads the ciphertext from the signed link, no token needed
+            got = c.get(f"/v1/workspaces/ws_1/jobs/{one['id']}", headers=james).json()
+            assert got["result"]["next"] == f"job_{second['id']}"
+            assert c.get(f"/v1/workspaces/ws_1/jobs/job_{second['id']}", headers=james).json()["machine"] == "nixos"
+            assert c.get(p["conversation"]["url"]).content == sealed
+            assert command(there)["id"] == second["id"]
+            assert agent_moves.moving(conn) == {"spark-triage"}         # still none while job 2 runs
+
+            r = c.put("/v1/node/agents/spark-triage/registration", headers=nixos,
+                      json={"job": second["id"], "machine": "nixos", "folder": "/home/j/spark", "resident": True,
+                            "session_id": "S-spark"})
+            assert r.status_code == 200, r.text
+            assert (r.json()["machine"], r.json()["folder"], r.json()["updated_by"]) == ("nixos", "/home/j/spark",
+                                                                                       "james")
+            finish(c, nixos, second["id"])
+            assert agent_moves.moving(conn) == set()
+    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
+    move = next(a for a in audit if a["action"] == "agent.move")
+    assert move["detail"] == {"handle": "spark-triage", "machine": "studio", "to": "nixos", "job": j1,
+                              "dry_run": False}
+
+
+def test_no_second_job_unless_the_first_sent_the_conversation(core):
+    """Job 1 failed, or done without a sealed conversation it uploaded: no job 2, and the agent stays where it was
+    (the second is failed, saying why). A dry run chains with no conversation: nixos's node says what it would do."""
+    from messageboard.server import agent_moves
+    c, conn, james, mac, cid = core["c"], core["conn"], core["james"], core["mac"], core["claude_id"]
+    nixos = make_token(core["data"], "nixos", "agent")
+    named_session(conn, cid)
+    approved_key(conn)
+    url = "/v1/workspaces/ws_1/agents/spark-triage/move"
+
+    def move(**body) -> int:
+        with node(c, mac, MOVER), node(c, nixos, NIXOS):
+            r = c.post(url, headers=james, json={"to": "nixos", **body})
+        assert r.status_code == 201, r.text
+        return int(r.json()["id"].split("_")[1])
+
+    failed = move()
+    c.patch(f"/api/requests/{failed}", headers=mac, json={"status": "running"})
+    finish(c, mac, failed, "failed")
+    nothing = move()
+    finish(c, mac, nothing, folder="/Users/j/spark")                    # done, but sent nothing
+    missing = move()
+    finish(c, mac, missing, sealed="ab" * 32, folder="/Users/j/spark")  # not uploaded
+    assert [(j["id"], j["status"], j["result"] and j["result"].get("next")) for j in jobs(conn)] == \
+        [(failed, "failed", None), (nothing, "failed", None), (missing, "failed", None)]
+    said = {j["id"]: j["message"] for j in jobs(conn)}
+    assert said[nothing] == ("@spark-triage not moved to nixos: its result has no sealed conversation (sealed: its "
+                             "sha256)")
+    assert said[missing] == f"@spark-triage not moved to nixos: the sealed conversation {'ab' * 6}… isn't uploaded"
+    assert agent_moves.moving(conn) == set()
+
+    dry = move(dry_run=True)
+    finish(c, mac, dry, folder="/Users/j/spark", home="/Users/j")
+    second = jobs(conn)[-1]
+    assert (second["machine"], second["params"]["dry_run"], second["params"]["conversation"],
+            second["params"]["from_home"]) == ("nixos", True, None, "/Users/j")
+    assert jobs(conn)[-2]["result"]["next"] == f"job_{second['id']}"
+
+
+def test_an_agent_with_its_own_token_gets_a_fresh_one_there(core):
+    """scene has a token of its own: nixos's node takes a fresh one while job 2 runs (once), and scene's old
+    tokens are revoked only once job 2 is done with scene registered there. If job 2 fails, is cancelled or ends
+    without registering it, the fresh one goes and the old ones stay."""
+    c, conn, james, mac = core["c"], core["conn"], core["james"], core["mac"]
+    nixos = make_token(core["data"], "nixos", "agent")
+    approved_key(conn)
+    scene_id = member_id(conn, "scene")
+    tokens = lambda: [r[0] for r in conn.execute(                                      # noqa: E731
+        "SELECT name FROM tokens WHERE member_id = ? ORDER BY id", (scene_id,))]
+    old = tokens()
+    assert old
+
+    def second_job(dry_run: bool = False) -> int:
+        """scene moved from studio to nixos: job 1 done, and job 2 taken by nixos's node."""
+        with node(c, mac, MOVER), node(c, nixos, NIXOS) as there:
+            r = c.post("/v1/workspaces/ws_1/agents/scene/move", headers=james,
+                       json={"from": "studio", "to": "nixos", "dry_run": dry_run})
+            assert r.status_code == 201, r.text
+            sealed = f"scene's conversation {dry_run}".encode()
+            sha = hashlib.sha256(sealed).hexdigest()
+            c.put(f"/api/blobs/{sha}", content=sealed, headers=mac)
+            finish(c, mac, int(r.json()["id"].split("_")[1]), sealed=sha, folder="/Users/j/scene", home="/Users/j")
+            return command(there)["id"]
+
+    def token(job_id, handle="scene", who=nixos):
+        return c.get(f"/v1/node/agents/{handle}/token", params={"job": job_id}, headers=who)
+
+    j2 = second_job()
+    assert token(j2, who=mac).status_code == 403                       # not the node doing it
+    assert token(j2, handle="spark-triage").status_code == 403          # not the agent it moves
+    assert token(j2, who=james).status_code == 403                      # an app's token
+    j1 = jobs(conn)[0]["id"]
+    assert token(j1, who=mac).status_code == 403                        # job 1 takes none
+    r = token(j2)
+    assert r.status_code == 200, r.text
+    fresh = r.json()["token"]
+    assert c.get("/v1/me", headers={"Authorization": f"Bearer {fresh}"}).json()["handle"] == "scene"
+    assert token(j2).status_code == 409                                 # once
+    assert tokens() == [*old, f"move-scene-{j2}"]                       # the old ones still work meanwhile
+    assert c.put("/v1/node/agents/scene/registration", headers=nixos,
+                 json={"job": j2, "machine": "nixos", "folder": "/home/j/scene"}).status_code == 200
+    finish(c, nixos, j2)
+    assert tokens() == [f"move-scene-{j2}"]                             # done: only the fresh one is left
+
+    # a move whose job 2 fails: the fresh token goes, and the one scene has stays
+    j2 = second_job()
+    assert token(j2).status_code == 200
+    finish(c, nixos, j2, "failed")
+    assert tokens() == [f"move-scene-{jobs(conn)[1]['id']}"]
+    # done without registering it there (back on studio first): the same
+    c.put("/v1/workspaces/ws_1/agents/scene/registration", headers=james,
+          json={"machine": "studio", "folder": "~/scene"})
+    j2 = second_job()
+    assert token(j2).status_code == 200
+    finish(c, nixos, j2)
+    assert tokens() == [f"move-scene-{jobs(conn)[1]['id']}"]
+    # cancelled from the apps: the same
+    j2 = second_job()
+    assert token(j2).status_code == 200
+    assert c.post(f"/v1/workspaces/ws_1/jobs/job_{j2}/cancel", headers=james).status_code == 200
+    assert tokens() == [f"move-scene-{jobs(conn)[1]['id']}"]
+    # a dry run takes none
+    assert token(second_job(dry_run=True)).status_code == 403
