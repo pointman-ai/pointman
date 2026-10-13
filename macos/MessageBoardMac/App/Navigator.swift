@@ -195,10 +195,12 @@ extension Navigator {
     /// A terminal of this app's shown: the panel holding it focused, with its keys; one in no panel goes to a
     /// terminal panel, or the pane on the window's right (AppModel.showTerminal, PanelsView).
     func show(terminal id: String, in model: AppModel) {
-        guard let session = model.showTerminal(id) else { return }
-        guard let panel = panels.tree.leaves.first(where: { $0.content?.session == session.id.uuidString }) else { return }
-        panels.focus(panel.id)
-        enterPanel()
+        model.showTerminal(id) { session in
+            guard let panel = panels.tree.leaves.first(where: { $0.content?.session == session.id.uuidString }) else { return false }
+            panels.focus(panel.id)
+            enterPanel()
+            return true
+        }
     }
 
     /// Whether the keys are in something you type into: a reply box, a terminal.

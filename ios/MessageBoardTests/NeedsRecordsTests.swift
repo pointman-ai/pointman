@@ -41,6 +41,16 @@ final class NeedsRecordsTests: XCTestCase {
 
     private var coreList: [Any] { (try? JSONSerialization.jsonObject(with: Data(Self.core.utf8))) as? [Any] ?? [] }
 
+    /// core's records without the one with this id, as JSON
+    private func coreJSON(without id: String) -> String {
+        let rest = coreList.filter { ($0 as? [String: Any])?["id"] as? String != id }
+        return String(data: try! JSONSerialization.data(withJSONObject: rest), encoding: .utf8)!
+    }
+
+    private func board() -> API {
+        API(baseURL: URL(string: "https://needs-\(UUID().uuidString).example")!, token: "mb_\(UUID().uuidString)")
+    }
+
     private func post(_ id: Int, at: Double) throws -> NeedsYouItem {
         let message: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 649, "body": "@james which one?",
                                       "author": ["id": 4, "handle": "boardsmith", "name": "Boardsmith", "kind": "agent"],
@@ -179,18 +189,75 @@ final class NeedsRecordsTests: XCTestCase {
         XCTAssertEqual(model.needsRecords.first { $0.id == done.id }?.version, 8, "it ran again: shown again")
     }
 
-    /// A seen core didn't take puts the record back where it was, and says so.
+    /// A seen core didn't take puts the record back where core last had it, and says so, even when core can't be
+    /// asked again.
     func testASeenCoreDidntTakePutsItBack() async throws {
-        let api = API(baseURL: URL(string: "https://needs-\(UUID().uuidString).example")!, token: "mb_\(UUID().uuidString)")
+        let api = board()
         let core = Core(records: Self.core, seenStatus: 409)
         BoardV1.answer(api, with: core)
         let model = AppModel(api: api)
         await model.loadNeedsRecords()
         let before = model.needsRecords.map(\.id)
+        core.getStatus = 500                                               // and the GET after it fails
         await model.markSeen(try XCTUnwrap(model.needsRecords.first(where: \.isDone)))
         XCTAssertEqual(model.needsRecords.map(\.id), before)
         XCTAssertEqual(model.needsYou, 4)
         XCTAssertTrue(model.notice?.hasPrefix("Couldn't dismiss it") == true, model.notice ?? "no notice")
+    }
+
+    /// A seen that fails after an event took the record (its program cleared it) doesn't bring it back: the record
+    /// shows as core last sent it, not from the app's own copy.
+    func testASeenThatFailsAfterAnEventTookTheRecordLeavesItGone() async throws {
+        let api = board()
+        let core = Core(records: Self.core, seenStatus: 500, seenWait: 0.4)
+        BoardV1.answer(api, with: core)
+        let model = AppModel(api: api)
+        await model.loadNeedsRecords()
+        let done = try XCTUnwrap(model.needsRecords.first(where: \.isDone))
+        let seeing = Task { await model.markSeen(done) }
+        try await Task.sleep(for: .milliseconds(100))
+        let gone = coreList.filter { ($0 as? [String: Any])?["id"] as? String != done.id }
+        model.apply([try event(["type": "needs_you.changed", "cursor": "ev_2", "needs_records": gone])])
+        core.getStatus = 500                                               // nothing more from core after the seen fails
+        await seeing.value
+        XCTAssertFalse(model.needsRecords.contains { $0.id == done.id }, "the event took it")
+        XCTAssertEqual(model.needsRecords.count, 3)
+        XCTAssertEqual(model.needsYou, 3)
+        XCTAssertTrue(model.notice?.hasPrefix("Couldn't dismiss it") == true, model.notice ?? "no notice")
+    }
+
+    /// A seen that fails after you've signed in to another board: nothing of the first board's comes back, into the
+    /// list, the badge or the second board's cache on this device, and nothing is said.
+    func testASeenThatFailsAfterSigningInElsewhereChangesNothing() async throws {
+        defer {
+            UserDefaults.standard.removeObject(forKey: "serverURL")
+            UserDefaults.standard.removeObject(forKey: "deviceName")
+            Keychain.delete("token")
+        }
+        let first = board(), second = board()
+        BoardV1.answer(first, with: Core(records: Self.core, seenStatus: 500, seenWait: 0.4))
+        let other = #"[{"id": "nixos/health/disk", "state": "error", "title": "Disk nearly full", "version": 2, "updated_at": "2026-10-13T09:10:00Z"}]"#
+        BoardV1.answer(second, with: Core(records: other))
+        let model = AppModel(api: first)
+        await model.loadNeedsRecords()
+        let done = try XCTUnwrap(model.needsRecords.first(where: \.isDone))
+        let seeing = Task { await model.markSeen(done) }
+        try await Task.sleep(for: .milliseconds(100))
+        try await model.pair(url: second.baseURL, token: second.token, name: "needs test")
+        XCTAssertTrue(model.needsRecords.isEmpty, "the first board's records went with it")
+        await model.loadNeedsRecords()
+        await seeing.value
+        XCTAssertEqual(model.needsRecords.map(\.id), ["nixos/health/disk"])
+        XCTAssertEqual(model.needsYou, 1)
+        XCTAssertNil(model.notice, "the first board's failure is nothing to this one")
+        let kept = try await keptRecords(second)
+        XCTAssertEqual(kept?.map(\.id), ["nixos/health/disk"], "this board's cache has only its own")
+    }
+
+    /// What a board's cache on this device has of its records, once the writes asked for are done.
+    private func keptRecords(_ api: API) async throws -> [NeedRecord]? {
+        try await Task.sleep(for: .milliseconds(300))                     // DiskCache writes on a queue of its own
+        return DiskCache(api: api)?.needsRecords()
     }
 
     /// A seen for a record core no longer has (its program went on meanwhile): nothing to put back, and nothing to say.
@@ -242,6 +309,50 @@ final class NeedsRecordsTests: XCTestCase {
         XCTAssertNil(AppModel.route(for: URL(string: "pointman://terminal/term_42")!), "not a route: the terminal's own")
     }
 
+    /// A terminal this app opened: its link shows it, in the sheet, or where `place` puts it (a tile, a panel) with
+    /// no sheet over it.
+    func testATerminalThisAppOpenedShows() async throws {
+        let model = AppModel(api: board())
+        let session = TerminalSession(.shell(on: "mac-m4", in: "~/Documents/infra"), cipher: TermCipher(key: TerminalTests.key))
+        let wire = FakeStream()
+        await session.start(socket: { wire }, open: { _ in "term_42" }, sealedKey: try session.sealedKey(to: TerminalTests.pub))
+        XCTAssertEqual(session.terminalID, "term_42")
+        model.terminals = [session]
+        XCTAssertTrue(model.showTerminal("term_42") === session)
+        XCTAssertTrue(model.terminal === session)
+        XCTAssertTrue(model.terminalShown, "in the sheet, or the Mac's pane on the right")
+        XCTAssertNil(model.notice)
+
+        model.terminal = nil
+        model.terminalShown = false
+        var placed: TerminalSession?
+        XCTAssertTrue(model.showTerminal("term_42") { placed = $0; return true } === session)
+        XCTAssertTrue(placed === session)
+        XCTAssertTrue(model.terminal === session)
+        XCTAssertFalse(model.terminalShown, "the tile or panel holding it shows it: no sheet over it")
+        session.close()
+    }
+
+    /// The iPad's tiles and the iPhone's panes: the one holding the terminal comes to the front; none holds it, and
+    /// the sheet shows it.
+    func testATileHoldingTheTerminalShowsIt() {
+        let suite = "NeedsRecordsTests.tiles"
+        UserDefaults().removePersistentDomain(forName: suite)
+        defer { UserDefaults().removePersistentDomain(forName: suite) }
+        let tiles = TouchTiles(defaults: UserDefaults(suiteName: suite)!, key: "tiles")
+        tiles.set(tiles.focused, content: PanelContent(kind: .terminal, session: "S-1"))
+        let terminal = tiles.focused
+        tiles.split(.h, content: .thread(649))
+        XCTAssertNotEqual(tiles.focused, terminal)
+        XCTAssertTrue(tiles.show(terminal: "S-1"))
+        XCTAssertEqual(tiles.focused, terminal)
+        XCTAssertFalse(tiles.show(terminal: "S-2"), "no tile holds it: the sheet shows it")
+        tiles.stacked = true
+        tiles.split(.h, content: .thread(650))
+        XCTAssertTrue(tiles.show(terminal: "S-1"))
+        XCTAssertTrue(tiles.stackShown, "the iPhone's stack comes up on it")
+    }
+
     /// Only the app that opened a terminal holds its key: anywhere else, its link says so.
     func testATerminalThisAppDidntOpenSaysSo() {
         let model = AppModel(api: API(baseURL: URL(string: "https://needs-\(UUID().uuidString).example")!, token: "mb_test"))
@@ -277,16 +388,28 @@ private final class Core: ClientTransport, @unchecked Sendable {
     struct Sent { let method: String; let path: String; let body: Data }
     private let lock = NSLock()
     private var log: [Sent] = []
-    private let records: String
+    private var _records: String
     private let seenStatus: Int
-    /// how long the records take to come (seconds)
+    /// how long the records take to come, and a seen's answer (seconds)
     private let wait: Double
+    private let seenWait: Double
+    /// what a GET of the records answers (500: core can't be reached)
+    private var _getStatus = 200
     var sent: [Sent] { lock.withLock { log } }
+    var records: String {
+        get { lock.withLock { _records } }
+        set { lock.withLock { _records = newValue } }
+    }
+    var getStatus: Int {
+        get { lock.withLock { _getStatus } }
+        set { lock.withLock { _getStatus = newValue } }
+    }
 
-    init(records: String, seenStatus: Int = 204, wait: Double = 0) {
-        self.records = records
+    init(records: String, seenStatus: Int = 204, wait: Double = 0, seenWait: Double = 0) {
+        _records = records
         self.seenStatus = seenStatus
         self.wait = wait
+        self.seenWait = seenWait
     }
 
     func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
@@ -294,9 +417,11 @@ private final class Core: ClientTransport, @unchecked Sendable {
         let path = baseURL.path + (request.path ?? "")
         lock.withLock { log.append(Sent(method: request.method.rawValue, path: path, body: data)) }
         if wait > 0, path.hasSuffix("/needs-you/records") { try await Task.sleep(for: .seconds(wait)) }
+        if seenWait > 0, path.hasSuffix("/seen") { try await Task.sleep(for: .seconds(seenWait)) }
         let (status, answer): (Int, String) = switch path {
         case "/v1/me": (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
-        case let p where p.hasSuffix("/needs-you/records"): (200, records)
+        case let p where p.hasSuffix("/needs-you/records"):
+            getStatus == 200 ? (200, records) : (getStatus, #"{"error": {"code": "unavailable", "message": "core is down"}}"#)
         case let p where p.hasSuffix("/seen"):
             (seenStatus, seenStatus == 204 ? "" : #"{"error": {"code": "conflict", "message": "version: at most 3"}}"#)
         default: (404, #"{"error": {"code": "not_found", "message": "no such route"}}"#)

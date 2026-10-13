@@ -20,7 +20,7 @@ struct RootView: View {
         .vignetteWindow((model.config ?? AppConfig()).vignette)   // the background fading to black at the edges
         .onOpenURL { url in
             if SettingsNav.shared.open(url) { return }   // pointman://settings/<page>[#<item>]
-            if let id = AppModel.terminalID(in: url) { model.showTerminal(id); return }   // pointman://terminal/term_42
+            if let id = AppModel.terminalID(in: url) { showTerminal(id); return }   // pointman://terminal/term_42
             if let link = model.handle(url: url) { pairing = link }
         }
         .sheet(item: $pairing) { request in
@@ -50,7 +50,7 @@ struct RootView: View {
             if scheme == "http" || scheme == "https", (model.config ?? AppConfig()).linksOpen == .browser { return .systemAction }
             if SettingsNav.shared.open(url) { return .handled }     // pointman://settings/<page>[#<item>]
             if let id = AppModel.terminalID(in: url) {    // pointman://terminal/term_42: a Needs you record's button
-                model.showTerminal(id)
+                showTerminal(id)
                 return .handled
             }
             if let page = Docs.page(for: url) {           // our docs, rendered in the app
@@ -83,6 +83,12 @@ struct RootView: View {
     /// A web page in the app: in a page tile beside the thread on the iPad, over everything on the iPhone.
     private func read(_ url: URL) {
         if model.columns { withAnimation(.snappy(duration: 0.2)) { tiles.openPage(url) } } else { reading = ReadingLink(url: url) }
+    }
+
+    /// A terminal's link: the terminal where this app opened it, in the tile or pane that holds it (not the sheet over
+    /// it), else in the sheet; anywhere else, why it can't.
+    private func showTerminal(_ id: String) {
+        model.showTerminal(id) { tiles.show(terminal: $0.id.uuidString) }
     }
 }
 

@@ -36,7 +36,8 @@ final class NeedsRecordsUITests: XCTestCase {
         shot(app, "needs-records-posts")
         app.swipeDown()
 
-        // a done record's swipe: Dismiss, and it's gone (core has the seen: the next launch's GET agrees)
+        // a done record's swipe: Dismiss, and it's gone, here and in core's list (core took the seen)
+        XCTAssertTrue(records(server, token).contains("mac-m4/health/build"), "core lists the done build")
         let done = app.cells.containing(NSPredicate(format: "label CONTAINS 'cargo build --release'")).firstMatch
         XCTAssertTrue(done.waitForExistence(timeout: 5))
         done.swipeLeft()
@@ -45,6 +46,9 @@ final class NeedsRecordsUITests: XCTestCase {
         shot(app, "needs-records-swipe")
         dismiss.tap()
         XCTAssertTrue(has("cargo build --release").waitForNonExistence(timeout: 5), "dismissed")
+        let end = Date().addingTimeInterval(5)
+        while records(server, token).contains("mac-m4/health/build"), Date() < end { Thread.sleep(forTimeInterval: 0.25) }
+        XCTAssertFalse(records(server, token).contains("mac-m4/health/build"), "core took the seen")
         XCTAssertTrue(has("terraform apply").exists, "a blocked one has no Dismiss and stays")
 
         // the build again, newer: it comes with the events, no reload asked for
@@ -53,6 +57,21 @@ final class NeedsRecordsUITests: XCTestCase {
             XCTAssertTrue(has(changed).waitForExistence(timeout: 120), "the record core changed arrived")
             shot(app, "needs-records-changed")
         }
+    }
+
+    /// The ids of the records core lists for you now (GET …/needs-you/records, as the app asks).
+    private func records(_ server: String, _ token: String) -> [String] {
+        var req = URLRequest(url: URL(string: server + "/v1/workspaces/ws_1/needs-you/records")!)
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        var ids: [String] = []
+        let got = expectation(description: "records")
+        URLSession.shared.dataTask(with: req) { data, _, _ in
+            let list = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } as? [[String: Any]]
+            ids = (list ?? []).compactMap { $0["id"] as? String }
+            got.fulfill()
+        }.resume()
+        wait(for: [got], timeout: 10)
+        return ids
     }
 
     private func shot(_ app: XCUIApplication, _ name: String) {

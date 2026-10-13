@@ -1338,16 +1338,16 @@ extension AppModel {
         return id.isEmpty || id == "/" ? nil : id
     }
 
-    /// A terminal's link followed: the terminal, in its panel or tile (Mac, iPad) or the sheet (iPhone), when this
-    /// app opened it. Only the app that opened a terminal holds its key, so anywhere else it can't be shown, and it
-    /// says so: nil then.
-    @discardableResult func showTerminal(_ id: String) -> TerminalSession? {
+    /// A terminal's link followed: the terminal, when this app opened it, where `place` puts it (the panel, tile or
+    /// pane that holds it: true), else in the sheet or the Mac's pane on the right. Only the app that opened a
+    /// terminal holds its key, so anywhere else it can't be shown, and it says so: nil then.
+    @discardableResult func showTerminal(_ id: String, place: (TerminalSession) -> Bool = { _ in false }) -> TerminalSession? {
         guard let session = terminals.last(where: { $0.terminalID == id }) else {
             notice = "This app can't show that terminal: only the app that opened it holds its key."
             return nil
         }
         terminal = session
-        terminalShown = true
+        if !place(session) { terminalShown = true }
         return session
     }
 }

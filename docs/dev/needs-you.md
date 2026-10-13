@@ -158,14 +158,17 @@ MB-417, on the iPhone, iPad and Mac (`NeedRecord` and `NeedsEntry` in `Models/Bo
 - **A row:** the state, with blocked's kind in words ("waiting for permission", "a question", "sign in", "setup",
   "a decision"); the title, the msg and the progress; the machine (the id's first segment, none for `core/` and
   `agents/`), the agent (`agents/<handle>/…`, `<machine>/sessions/<handle>/…`, whose face it has) and the app.
-- **The button:** only an `open` action, `https://` or the board's own (`pointman://terminal/term_42` opens that
-  terminal where this app opened it, else says only the app that opened it holds its key). A command isn't drawn
-  yet.
+- **The button:** only an `open` action, `https://` or the board's own. `pointman://terminal/term_42` shows that
+  terminal where this app opened it: in the panel, tile or pane that holds it, else the sheet (the Mac's pane on the
+  right). Anywhere else it says only the app that opened it holds its key. A command isn't drawn yet.
 - **Dismiss:** a done record only (the iPhone's swipe, the Mac's E or menu). It goes at once and sends seen with
-  the version shown, so an older answer or event can't bring it back; one core didn't take comes back, saying so.
+  the version shown, so an older answer or event can't bring it back. If core doesn't take it, the list is core's
+  last one again (the record's back if core still had it, not if an event took it meanwhile), saying so. An answer
+  that comes after you've signed in to another board changes nothing.
 - **When it's asked for:** `GET …/needs-you/records` once the events have their cursor (at launch, after a sign-in),
   after a gap in the events, after a seen core didn't take, and on pull to refresh or ⌘R. Otherwise each
-  `needs_you.changed` brings the list: no timer. A GET answer older than an event that came meanwhile is dropped.
+  `needs_you.changed` brings the list: no timer. A GET answer is dropped if core sent the list again while it was on
+  its way, or another board was signed in to.
 - **The badge** (`AppModel.needsYou`, the Mac's Needs you count) is the posts and the records.
 - **Keys on the Mac:** J/K and ↑↓ move through both, Return presses a record's button (a post's: reply), E dismisses
   a done record (a post's: Done).

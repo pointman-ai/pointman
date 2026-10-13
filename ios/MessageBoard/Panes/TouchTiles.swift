@@ -107,6 +107,15 @@ final class TouchTiles: TileTree {
         persist()
     }
 
+    /// A terminal of this app's shown (a Needs you record's button): the tile or pane that holds it, focused, and on
+    /// the iPhone the stack comes up on it. False when none holds it (it shows in the sheet).
+    func show(terminal session: String) -> Bool {
+        guard let there = tree.leaves.first(where: { $0.content?.kind == .terminal && $0.content?.session == session }) else { return false }
+        focus(there.id)
+        if stacked { stackShown = true }
+        return true
+    }
+
     /// A new pane from the "+" menu (James, thread 7235 [7239]): in the focused pane while it's empty, else
     /// beside it, and in front (on the iPhone the stack comes up on it).
     func newPane(_ content: PanelContent) {

@@ -113,8 +113,14 @@ final class AppModel {
     /// the version of each record seen here (dismissed), so an answer or event core made before it had the seen
     /// doesn't bring it back
     @ObservationIgnored private var recordsSeen: [String: Int] = [:]
-    /// how many needs_you.changed have brought the records: a GET asked before one of them is older than it
-    @ObservationIgnored private var recordEvents = 0
+    /// the records as core last sent them, before those seen here are left out: what a seen core didn't take goes
+    /// back to (needsRecords is these, less the seen)
+    @ObservationIgnored private var coreRecords: [NeedRecord] = []
+    /// how many times core has sent the records (a GET's answer, a needs_you.changed): a GET asked before the last
+    /// of them is older than it
+    @ObservationIgnored private var recordSnapshots = 0
+    /// goes up with each board signed in to (or none): what was asked of the last one is nothing to this one
+    @ObservationIgnored private var recordsBoard = 0
     /// the records were asked for since the events started following on from their cursor (or since a sign-in)
     @ObservationIgnored private var recordsAsked = false
     @ObservationIgnored var prefetching: Set<Int> = []
@@ -347,7 +353,10 @@ final class AppModel {
         defer { restoring = false }
         if inboxCache == nil { disk.inbox { [weak self] in self?.restore(inbox: $0) } }
         if needsYouCache == nil { needsYouCache = disk.needsYou() }
-        if needsRecords.isEmpty, let kept = disk.needsRecords() { needsRecords = kept }
+        if needsRecords.isEmpty, let kept = disk.needsRecords() {
+            coreRecords = kept
+            needsRecords = kept
+        }
         if config == nil { config = disk.config() }
         if channelCache.isEmpty { disk.channels { [weak self] in self?.restore(channels: $0) } }
         if channels.isEmpty, let kept = disk.board() {
@@ -865,10 +874,7 @@ final class AppModel {
         case "device.updated":                              // one of yours registered, let in or removed (N3)
             Task { await refreshDevices() }
         case "needs_you.changed":
-            if let records = e.needsRecords {                 // a core before records sends none
-                recordEvents += 1
-                keepNeedsRecords(records.compactMap(V1Models.needRecord))
-            }
+            if let records = e.needsRecords { keepNeedsRecords(records.compactMap(V1Models.needRecord)) }   // a core before records sends none
             guard let list = e.needsYou else { return true }
             needsYouInEvents = true
             keepNeedsYou(list.compactMap(V1Models.needsYou))
@@ -964,54 +970,68 @@ final class AppModel {
         if n != needsYou { needsYou = n }
     }
 
-    /// Needs you's records as core sent them (GET …/needs-you/records, or a needs_you.changed), less the done ones
-    /// seen here at that version, whose seen core may not have had when it sent them.
+    /// Needs you's records as core sent them (GET …/needs-you/records, or a needs_you.changed).
     func keepNeedsRecords(_ list: [NeedRecord]) {
-        let shown = list.filter { !($0.isDone && (recordsSeen[$0.id] ?? 0) >= $0.version) }
+        recordSnapshots += 1
+        coreRecords = list
+        showRecords()
+    }
+
+    /// What Needs you shows: core's records less the done ones seen here at that version, whose seen core may not
+    /// have had when it sent them.
+    private func showRecords() {
+        let shown = coreRecords.filter { !($0.isDone && (recordsSeen[$0.id] ?? 0) >= $0.version) }
         if shown != needsRecords { needsRecords = shown }
         countNeedsYou()
     }
 
     /// The records from core: when the events start following on from their cursor, after a gap in them, after a
     /// seen core didn't take, and when you ask (pull to refresh, ⌘R). Kept as they are if core can't be reached.
+    /// An answer is dropped when core sent the records again while it was on its way (newer than it), or another
+    /// board was signed in to.
     func loadNeedsRecords() async {
         guard let api else { return }
-        let events = recordEvents
+        let board = recordsBoard, snapshot = recordSnapshots
         do {
             let list = try await api.needsRecords()
-            guard self.api?.token == api.token else { return }     // signed in elsewhere meanwhile
-            guard recordEvents == events else { return }            // an event brought newer ones meanwhile
+            guard recordsBoard == board, recordSnapshots == snapshot else { return }
             keepNeedsRecords(list)
         } catch let e as BoardV1.Failure where e.status == 404 {
             return                                                  // a core before records
         } catch {
-            if self.api?.token == api.token { recordsAsked = false }   // asked again when the events next go round
+            if recordsBoard == board { recordsAsked = false }      // asked again when the events next go round
         }
     }
 
     /// Dismissing a done record: it goes from Needs you now, and core hears which version you were shown, so a
-    /// newer one (it ran again) shows again. Back on the list if core didn't take it.
+    /// newer one (it ran again) shows again. If core didn't take it, it shows as core last sent it: back if it's
+    /// still there, not if an event took it meanwhile. Nothing at all once another board is signed in to.
     func markSeen(_ record: NeedRecord) async {
+        guard let api else { return }
+        let board = recordsBoard
         recordsSeen[record.id] = max(recordsSeen[record.id] ?? 0, record.version)
-        keepNeedsRecords(needsRecords)
+        showRecords()
         do {
-            try await api?.needsRecordSeen(record.id, version: record.version)
+            try await api.needsRecordSeen(record.id, version: record.version)
         } catch let e as BoardV1.Failure where e.status == 404 {
-            await loadNeedsRecords()                                       // gone from core already: nothing to put back
+            guard recordsBoard == board else { return }
+            await loadNeedsRecords()                                // gone from core already: nothing to put back
         } catch {
+            guard recordsBoard == board else { return }
             if recordsSeen[record.id] == record.version { recordsSeen[record.id] = nil }
-            if !needsRecords.contains(where: { $0.id == record.id }) {      // back where it was, as core orders them
-                keepNeedsRecords((needsRecords + [record]).sorted { ($0.updatedAt, $1.id) > ($1.updatedAt, $0.id) })
-            }
+            showRecords()
             notice = "Couldn't dismiss it: \(LoadFailure(error).message)"
             await loadNeedsRecords()
         }
     }
 
-    /// Another board, or none: its records go with what was asked and seen.
+    /// Another board, or none: its records go with what was asked and seen, and what's on its way from it is
+    /// dropped when it comes.
     private func forgetRecords() {
+        recordsBoard += 1
         recordsSeen = [:]
         recordsAsked = false
+        coreRecords = []
         restoring = true
         needsRecords = []
         restoring = false
@@ -1056,6 +1076,7 @@ final class AppModel {
         channelCache = [:]
         inboxCache = nil
         needsYouCache = nil
+        coreRecords = []
         needsRecords = []
         Task { await loadNeedsRecords() }                // asked again now, not when the events next go round
         commandMenu = nil
