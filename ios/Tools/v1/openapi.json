@@ -1471,6 +1471,76 @@
     "title": "EditPost",
     "type": "object"
    },
+   "EngagementClose": {
+    "properties": {
+     "dwell": {
+      "description": "seconds it was on screen, not counting time in the background",
+      "maximum": 9007199254740992.0,
+      "minimum": 0.0,
+      "title": "Dwell",
+      "type": "number"
+     },
+     "read_to_end": {
+      "default": false,
+      "description": "they saw its last post (a thread) or the end of it (a task)",
+      "title": "Read To End",
+      "type": "boolean"
+     }
+    },
+    "required": [
+     "dwell"
+    ],
+    "title": "EngagementClose",
+    "type": "object"
+   },
+   "EngagementOpen": {
+    "properties": {
+     "query": {
+      "description": "the search, when source is search",
+      "maxLength": 500,
+      "title": "Query",
+      "type": "string"
+     },
+     "source": {
+      "description": "how they got there: a mention (Needs you, the inbox), a search result, a list (a channel, the board, a project), a push notification, a link in a post, or anything else",
+      "enum": [
+       "mention",
+       "search",
+       "list",
+       "push",
+       "link",
+       "other"
+      ],
+      "title": "Source",
+      "type": "string"
+     },
+     "subject": {
+      "description": "what's opened: a thread's id (thr_\u2026) or a task's (item_\u2026, or its ref, MB-14)",
+      "title": "Subject",
+      "type": "string"
+     }
+    },
+    "required": [
+     "subject",
+     "source"
+    ],
+    "title": "EngagementOpen",
+    "type": "object"
+   },
+   "EngagementOpened": {
+    "properties": {
+     "id": {
+      "description": "this visit's id (eng_\u2026), for close",
+      "title": "Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id"
+    ],
+    "title": "EngagementOpened",
+    "type": "object"
+   },
    "EventCounts": {
     "description": "A reader's badges after an event, as GET \u2026/channels and the inbox count them.",
     "properties": {
@@ -12040,6 +12110,124 @@
     "summary": "Publish Docs",
     "tags": [
      "docs"
+    ]
+   }
+  },
+  "/workspaces/{ws}/engagements": {
+   "post": {
+    "description": "You've opened a thread or a task: a visit starts now. Close it with its id when you leave.",
+    "operationId": "openEngagement",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EngagementOpen"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/EngagementOpened"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Open Engagement",
+    "tags": [
+     "attention"
+    ]
+   }
+  },
+  "/workspaces/{ws}/engagements/{eng}/close": {
+   "post": {
+    "description": "You've left it: how long it was on screen, and whether you read to the end. Closing twice is fine.",
+    "operationId": "closeEngagement",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "eng",
+      "required": true,
+      "schema": {
+       "title": "Eng",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/EngagementClose"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Close Engagement",
+    "tags": [
+     "attention"
     ]
    }
   },

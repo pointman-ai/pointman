@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, needs, node_binding, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, engage, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, needs, node_binding, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -341,6 +341,18 @@ class ReadIn(BaseModel):
 class AnswerIn(BaseModel):
     choice: int | None = None        # an option, from 1; or none, with text: your own words
     text: str | None = None
+
+
+class EngagementOpenIn(BaseModel):
+    subject_kind: Literal["thread", "item"]
+    subject_id: int
+    source: Literal["mention", "search", "list", "push", "link", "other"]
+    query: str | None = Field(None, max_length=500)    # the search, when source is search
+
+
+class EngagementCloseIn(BaseModel):
+    dwell: float = Field(ge=0, le=2**53)    # seconds on screen
+    read_to_end: bool = False
 
 
 class NameIn(BaseModel):
@@ -679,6 +691,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     await asyncio.to_thread(prune_events)
                 except Exception:
                     log.exception("event log pruning failed")
+                try:
+                    await asyncio.to_thread(sweep_engagement)
+                except Exception:
+                    log.exception("engagement sweep failed")
                 await asyncio.sleep(3600)
 
         async def shadow_routing():
@@ -1576,6 +1592,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         conn = db.connect(db_path)
         try:
             return db.prune_events(conn)
+        finally:
+            conn.close()
+
+    def sweep_engagement() -> int:
+        """Visits never closed (engage.sweep): good if they posted, else closed with no verdict."""
+        conn = db.connect(db_path)
+        try:
+            return engage.sweep(conn)
         finally:
             conn.close()
 
@@ -2972,7 +2996,36 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     def needs_you_done(mid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
         """Take an item off Needs you: dealt with somewhere else."""
         visible_message(conn, mid, p)
-        decisions.mark_done(conn, p.member_id, mid)
+        decisions.mark_done(conn, p.member_id, mid, by_person=True)
+        return {"ok": True}
+
+    # ------------------------------------------------------------ the engagement log (engage.py)
+
+    @app.post("/api/engagements")
+    def open_engagement(body: EngagementOpenIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """You've opened a thread or a task: a visit starts now; its id, to close it with when you leave."""
+        if body.subject_kind == "thread":
+            m = visible_message(conn, body.subject_id, p)
+            if m["thread_id"] is not None:
+                raise HTTPException(404, "no such thread")
+            ws = board.channel(conn, m["channel_id"])["workspace_id"]
+        else:
+            row = conn.execute("""SELECT workspace_id FROM items WHERE id = ? AND workspace_id IN
+                                  (SELECT workspace_id FROM workspace_members WHERE member_id = ?)""",
+                               (body.subject_id, p.member_id)).fetchone()
+            if row is None:
+                raise HTTPException(404, "no such item")
+            ws = row[0]
+        if (eid := engage.open_(conn, ws, p.member_id, body.subject_kind, body.subject_id, body.source,
+                                body.query)) is None:
+            raise HTTPException(403, "only people's visits are logged")
+        return {"id": eid}
+
+    @app.post("/api/engagements/{eid}/close")
+    def close_engagement(eid: int, body: EngagementCloseIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """You've left it: how long it was on screen, and whether you read to the end."""
+        if not engage.close(conn, p.member_id, eid, body.dwell, body.read_to_end):
+            raise HTTPException(404, "no such engagement")
         return {"ok": True}
 
     @app.get("/api/messages/{mid}/thread")

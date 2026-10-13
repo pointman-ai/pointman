@@ -228,6 +228,8 @@ final class AppModel {
     @ObservationIgnored private var eventCursor: String?
     /// the app is in the background (or the Mac asleep): events aren't followed until it's back
     @ObservationIgnored private(set) var away = false
+    /// each visit to a thread or a task, for search's ranking (Support/Engagements.swift; thread 9495)
+    @ObservationIgnored let engagements = Engagements()
     @ObservationIgnored private var backAgain: [CheckedContinuation<Void, Never>] = []
 
     /// your role in it: owner | admin | member | guest
@@ -303,6 +305,7 @@ final class AppModel {
     }
 
     init() {
+        engagements.api = { [weak self] in self?.api }
         NotificationCenter.default.addObserver(forName: .boardMoved, object: nil, queue: .main) { [weak self] note in
             guard let url = note.userInfo?["url"] as? URL else { return }
             Task { @MainActor in await self?.follow(to: url) }
@@ -735,6 +738,7 @@ final class AppModel {
     /// (Wire). Nothing is lost: the events are followed on from the same cursor.
     func wentAway() {
         away = true
+        engagements.wentAway()                  // what's on screen closes its visit now: the app may not come back
         Wire.shared.wentAway()
     }
 
@@ -742,6 +746,7 @@ final class AppModel {
     func cameBack() {
         Wire.shared.cameBack()
         away = false
+        engagements.cameBack()
         let waiting = backAgain
         backAgain = []
         for w in waiting { w.resume() }
@@ -1247,11 +1252,21 @@ final class AppModel {
     /// Opens a link's route. A link to a post (messageboard://message/1893) opens its thread at it:
     /// core takes a thread's id for a thread, so the post's thread is asked for first.
     func openLink(_ route: Route, in tab: Tab? = nil) {
-        guard case .thread(let id, let focus) = route, focus == id else { return open(route, in: tab) }
+        guard case .thread(let id, let focus) = route, focus == id else {
+            engagements.note(route, .link)
+            return open(route, in: tab)
+        }
         Task {
             guard let thread = await threadOfPost(id) else { return }
+            engagements.note(.thread(thread), .link)
             open(.thread(thread, focus: id), in: tab)
         }
+    }
+
+    /// A push notification tapped: its thread, in the Board, opened from a push (the engagement log).
+    func openFromPush(_ route: Route) {
+        engagements.note(route, .push)
+        open(route, in: .board)
     }
 
     /// The thread a post is in, for a link to the post ("[1893]", messageboard://message/1893), on every

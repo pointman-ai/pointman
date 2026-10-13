@@ -147,7 +147,7 @@ struct MyWorkView: View {
         if !items.isEmpty {
             Section {
                 ForEach(items, id: \.id) { item in
-                    RouteLink(route: .item(item.id)) { MyWorkItemRow(item: item) }
+                    RouteLink(route: .item(item.id), from: .list) { MyWorkItemRow(item: item) }
                         .listRowBackground(Color.clear)
                 }
             } header: {

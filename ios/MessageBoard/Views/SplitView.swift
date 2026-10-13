@@ -159,18 +159,34 @@ struct BoardSidebar: View {
 struct RouteLink<Label: View>: View {
     @Environment(AppModel.self) private var model
     let route: Route
+    /// how a thread or a task opened here was opened (a list, a search and its words), for the engagement log
+    var from: Engagements.Source? = nil
+    var query: String? = nil
     @ViewBuilder var label: Label
 
     var body: some View {
         if model.columns {
-            Button { model.show(route, replace: true) } label: {
+            Button { noteFrom(); model.show(route, replace: true) } label: {
                 label.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .listRowBackground(model.isOpen(route) ? Tone.highlight.opacity(Fill.chip) : nil)
         } else {
+            // a NavigationLink's tap says nothing to the app (a gesture beside it stopped the push on iOS 26): what it
+            // opens is offered while the row's on screen instead
             NavigationLink(value: route) { label }
+                .onAppear { offer() }
+                .onChange(of: query) { _, _ in offer() }
+                .onDisappear { if from != nil { model.engagements.withdraw(route) } }
         }
+    }
+
+    private func offer() {
+        if let from { model.engagements.offer(route, from, query: query) }
+    }
+
+    private func noteFrom() {
+        if let from { model.engagements.note(route, from, query: query) }
     }
 }
 

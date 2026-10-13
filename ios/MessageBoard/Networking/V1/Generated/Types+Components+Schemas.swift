@@ -2002,6 +2002,96 @@ extension Components {
                 case text
             }
         }
+        /// - Remark: Generated from `#/components/schemas/EngagementClose`.
+        internal struct EngagementClose: Codable, Hashable, Sendable {
+            /// seconds it was on screen, not counting time in the background
+            ///
+            /// - Remark: Generated from `#/components/schemas/EngagementClose/dwell`.
+            internal var dwell: Swift.Double
+            /// they saw its last post (a thread) or the end of it (a task)
+            ///
+            /// - Remark: Generated from `#/components/schemas/EngagementClose/read_to_end`.
+            internal var readToEnd: Swift.Bool?
+            /// Creates a new `EngagementClose`.
+            ///
+            /// - Parameters:
+            ///   - dwell: seconds it was on screen, not counting time in the background
+            ///   - readToEnd: they saw its last post (a thread) or the end of it (a task)
+            internal init(
+                dwell: Swift.Double,
+                readToEnd: Swift.Bool? = nil
+            ) {
+                self.dwell = dwell
+                self.readToEnd = readToEnd
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case dwell
+                case readToEnd = "read_to_end"
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/EngagementOpen`.
+        internal struct EngagementOpen: Codable, Hashable, Sendable {
+            /// the search, when source is search
+            ///
+            /// - Remark: Generated from `#/components/schemas/EngagementOpen/query`.
+            internal var query: Swift.String?
+            /// how they got there: a mention (Needs you, the inbox), a search result, a list (a channel, the board, a project), a push notification, a link in a post, or anything else
+            ///
+            /// - Remark: Generated from `#/components/schemas/EngagementOpen/source`.
+            internal enum SourcePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case mention = "mention"
+                case search = "search"
+                case list = "list"
+                case push = "push"
+                case link = "link"
+                case other = "other"
+            }
+            /// how they got there: a mention (Needs you, the inbox), a search result, a list (a channel, the board, a project), a push notification, a link in a post, or anything else
+            ///
+            /// - Remark: Generated from `#/components/schemas/EngagementOpen/source`.
+            internal var source: Components.Schemas.EngagementOpen.SourcePayload
+            /// what's opened: a thread's id (thr_…) or a task's (item_…, or its ref, MB-14)
+            ///
+            /// - Remark: Generated from `#/components/schemas/EngagementOpen/subject`.
+            internal var subject: Swift.String
+            /// Creates a new `EngagementOpen`.
+            ///
+            /// - Parameters:
+            ///   - query: the search, when source is search
+            ///   - source: how they got there: a mention (Needs you, the inbox), a search result, a list (a channel, the board, a project), a push notification, a link in a post, or anything else
+            ///   - subject: what's opened: a thread's id (thr_…) or a task's (item_…, or its ref, MB-14)
+            internal init(
+                query: Swift.String? = nil,
+                source: Components.Schemas.EngagementOpen.SourcePayload,
+                subject: Swift.String
+            ) {
+                self.query = query
+                self.source = source
+                self.subject = subject
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case query
+                case source
+                case subject
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/EngagementOpened`.
+        internal struct EngagementOpened: Codable, Hashable, Sendable {
+            /// this visit's id (eng_…), for close
+            ///
+            /// - Remark: Generated from `#/components/schemas/EngagementOpened/id`.
+            internal var id: Swift.String
+            /// Creates a new `EngagementOpened`.
+            ///
+            /// - Parameters:
+            ///   - id: this visit's id (eng_…), for close
+            internal init(id: Swift.String) {
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case id
+            }
+        }
         /// A reader's badges after an event, as GET …/channels and the inbox count them.
         ///
         /// - Remark: Generated from `#/components/schemas/EventCounts`.

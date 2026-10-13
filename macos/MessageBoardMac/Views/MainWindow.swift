@@ -123,6 +123,14 @@ struct BoardSplitView: View {
             model.terminals.forEach { $0.cameBack() }   // each asked at once if its link outlasted the sleep
             Task { await model.paneHubFor?.hub.cameBack() }
         }
+        // a visit's time on screen stops while another app is in front, the screen locked too (Support/Engagements.swift)
+        .onAppear { model.engagements.pause(!NSApp.isActive) }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didResignActiveNotification)) { _ in
+            model.engagements.pause(true)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+            model.engagements.pause(false)
+        }
         // what you're looking at goes to every pane, and with each open
         .onChange(of: nav.thread, initial: true) { _, thread in
             model.paneHubFor?.hub.context(PaneContext(thread: thread.map { "thr_\($0)" }, item: nav.item))

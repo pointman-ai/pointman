@@ -2063,3 +2063,20 @@ class DeviceOut(BaseModel):
                                         "too (DELETE /v1/apps/{app}); two devices can share one. None for a machine, "
                                         "and once that sign-in is gone")
 
+
+
+class EngagementOpen(BaseModel):
+    subject: str = Field(description="what's opened: a thread's id (thr_…) or a task's (item_…, or its ref, MB-14)")
+    source: Literal["mention", "search", "list", "push", "link", "other"] = Field(
+        description="how they got there: a mention (Needs you, the inbox), a search result, a list (a channel, the "
+                    "board, a project), a push notification, a link in a post, or anything else")
+    query: str | None = Field(None, max_length=500, description="the search, when source is search")
+
+
+class EngagementOpened(BaseModel):
+    id: str = Field(description="this visit's id (eng_…), for close")
+
+
+class EngagementClose(BaseModel):
+    dwell: float = Field(ge=0, le=2**53, description="seconds it was on screen, not counting time in the background")
+    read_to_end: bool = Field(False, description="they saw its last post (a thread) or the end of it (a task)")

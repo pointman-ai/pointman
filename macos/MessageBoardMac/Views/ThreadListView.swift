@@ -22,7 +22,7 @@ struct ThreadListView: View {
         List(selection: Binding(get: { nav.thread }, set: {
             guard let id = $0 else { return }
             if NSApp.currentEvent?.type == .leftMouseDown { nav.replyFocus = true }   // a click: reply; ↑↓ stay here
-            nav.show(thread: id)
+            listed(id)
         })) {
             if let channel, channel.topic != nil || channel.isDM {
                 ChannelHeader(channel: channel)
@@ -156,7 +156,13 @@ struct ThreadListView: View {
 
     /// J / K, gg / G (and ⌃⌥↓ / ⌃⌥↑ from anywhere): the next thread down the list or up it, or an end.
     private func move(_ m: ListKeys.Move) {
-        if let i = m.index(from: threads.firstIndex { $0.id == nav.thread }, count: threads.count) { nav.show(thread: threads[i].id) }
+        if let i = m.index(from: threads.firstIndex { $0.id == nav.thread }, count: threads.count) { listed(threads[i].id) }
+    }
+
+    /// A thread opens from the list (the engagement log).
+    private func listed(_ id: Int) {
+        model.engagements.note(.thread(id), .list)
+        nav.show(thread: id)
     }
 
     /// ⌥↓ / ⌥↑: the next thread down (or up) the list with something new; past the last one, the
@@ -165,7 +171,7 @@ struct ThreadListView: View {
         let here = threads.firstIndex { $0.id == nav.thread }
         let order = step > 0 ? Array(threads[((here ?? -1) + 1)...]) : Array(threads[..<(here ?? 0)].reversed())
         if let t = order.first(where: { $0.unread > 0 }) {
-            nav.show(thread: t.id)
+            listed(t.id)
         } else if let c = model.channels.first(where: { $0.unread > 0 && $0.id != channelId }) {
             nav.sidebar = .channel(c.id)
         }
@@ -355,7 +361,9 @@ struct InboxListView: View {
         .windowTitle("Inbox", subtitle: model.inboxUnread > 0 ? "\(model.inboxUnread) new" : "")   // not from a panel
         .onChange(of: selection) { _, id in
             guard let item = items.first(where: { $0.id == id }) else { return }
-            nav.show(thread: item.threadId ?? item.message.threadId ?? item.message.id, focus: item.message.id)
+            let thread = item.threadId ?? item.message.threadId ?? item.message.id
+            model.engagements.note(.thread(thread), .mention)
+            nav.show(thread: thread, focus: item.message.id)
         }
         .overlay {
             if loaded && items.isEmpty {
@@ -535,6 +543,7 @@ struct NeedsYouListView: View {
         .navigationSubtitle(entries.isEmpty ? "" : "\(entries.count) waiting")
         .onChange(of: selection) { _, id in
             guard let item = entries.first(where: { $0.id == id })?.post else { return }   // a record has no thread
+            model.engagements.note(.thread(item.thread.id), .mention)
             nav.show(thread: item.thread.id, focus: item.message.id)
         }
         .onKeyPress(phases: [.down, .repeat]) { press in
@@ -788,6 +797,7 @@ struct SearchResultsView: View {
     }
 
     private func open(_ hit: SearchHit) {
+        model.engagements.note(.thread(hit.thread), .search, query: shownFor)
         nav.show(thread: hit.thread, focus: hit.focus)
     }
 

@@ -397,7 +397,7 @@ def today_input(body: TodayInput, tz: str = Query(description="your time zone (w
             row = post_row(c, w, p, i.item or "")
         except ApiError:
             raise no("That post is gone.") from None
-        decisions.mark_done(c, p.member_id, row["id"])
+        decisions.mark_done(c, p.member_id, row["id"], by_person=True)
         decisions.refresh(c, [p.member_id])          # needs_you.changed and today.updated for their other apps
     else:
         raise no(f"{body.section} takes no input here.")

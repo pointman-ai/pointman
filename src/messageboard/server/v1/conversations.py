@@ -714,7 +714,7 @@ def done_needs_you(post: str, w: Workspace = Depends(workspace), p=Depends(actor
                    c: sqlite3.Connection = Depends(conn)):
     """Take an item off Needs you (you dealt with it somewhere else)."""
     row = post_row(c, w, p, post)
-    decisions.mark_done(c, p.member_id, row["id"])
+    decisions.mark_done(c, p.member_id, row["id"], by_person=True)
     decisions.refresh(c, [p.member_id])          # needs_you.changed for their other apps, at once
     return Response(status_code=204)
 

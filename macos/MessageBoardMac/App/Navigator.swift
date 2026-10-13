@@ -84,6 +84,8 @@ final class Navigator {
     /// A terminal's link followed (`pointman://terminal/term_42`, a Needs you record's button; the app sets it):
     /// the terminal where this app has it, else why it can't.
     @ObservationIgnored var terminalLink: ((String) -> Void)?
+    /// The engagement log (the app sets it): a thread or a task a link opens was opened from a link.
+    @ObservationIgnored weak var engagements: Engagements?
 
     /// Something from outside (a link, a notification, a search result): go there.
     func open(_ route: Route) {
@@ -183,9 +185,14 @@ final class Navigator {
             route = .asset(id, seek: seek, version: version, thread: thread)
         }
         if case .thread(let id, let focus) = route, focus == id {      // a post: its thread first, never its number
-            Task { if let thread = await threadOf?(id) { open(.thread(thread, focus: id)) } }
+            Task {
+                guard let thread = await threadOf?(id) else { return }
+                engagements?.note(.thread(thread), .link)
+                open(.thread(thread, focus: id))
+            }
             return true
         }
+        engagements?.note(route, .link)
         open(route)
         return true
     }

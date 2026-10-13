@@ -158,6 +158,8 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Search.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/Engagements.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Nodes.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/SignedInApps.swift
@@ -304,6 +306,8 @@ targets:
       - path: ../ios/MessageBoardTests/SecretHandlesTests.swift
       # Today's cards done by a swipe (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/TodayDoneTests.swift
+      # the engagement log's visits: their seconds, one close each, where they came from (shared with the iOS tests)
+      - path: ../ios/MessageBoardTests/EngagementsTests.swift
       # the server's own output for each chart type (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/chart-specs.json
         buildPhase: resources

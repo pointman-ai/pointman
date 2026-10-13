@@ -15,6 +15,7 @@ every post (a new model, an empty index).
 from __future__ import annotations
 
 import logging
+import re
 
 import httpx
 
@@ -51,6 +52,12 @@ class Service:
 
     def delete(self, ids: list[int]) -> None:
         self._post("/delete", {"ids": ids})
+
+
+def query_key(q: str | None) -> str:
+    """A query as navboost keys it (engage.py's nav_counters): its filters (from:, in:, ...) taken out, lower case,
+    its words joined by single spaces. '' for none: the any-query row."""
+    return " ".join(re.findall(r"\w+", board.search_filters(q or "")[0].lower()))
 
 
 def fuse(rankings: dict[str, list[int]]) -> list[int]:

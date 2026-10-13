@@ -370,9 +370,13 @@ def refresh(conn, member_ids: list[int] | None = None) -> int:
     return changed
 
 
-def mark_done(conn, member_id: int, message_id: int) -> None:
-    conn.execute("INSERT INTO needs_you_done (member_id, message_id, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
-                 (member_id, message_id, db.now()))
+def mark_done(conn, member_id: int, message_id: int, *, by_person: bool = False) -> None:
+    """`by_person`: they swiped it Done themselves (not an answer elsewhere taking it off), which navboost reads
+    (engage.on_done)."""
+    if conn.execute("INSERT INTO needs_you_done (member_id, message_id, at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
+                    (member_id, message_id, db.now())).rowcount and by_person:
+        from . import engage
+        engage.on_done(conn, member_id, message_id)
 
 
 def count(conn, member_id: int) -> int:
