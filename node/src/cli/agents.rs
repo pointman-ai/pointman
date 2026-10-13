@@ -478,7 +478,7 @@ fn move_there(
             return Ok(());
         }
     }
-    let body = json!({"from": from, "to": to, "folder": a.folder, "dry_run": a.dry_run});
+    let body = json!({"from": from, "to": to, "folder": a.folder.filter(|_| to.is_some()), "dry_run": a.dry_run});
     let job = core.move_there(h, &body).map_err(|e| anyhow!("@{h} not moved: {e:#}"))?;
     let mut id = field(&job, "id");
     let mut said: Vec<String> = Vec::new();
@@ -496,9 +496,9 @@ fn move_there(
         }
         if j["status"] == "done" {
             match j["result"]["next"].as_str() {
-                // the node it goes to takes over
-                Some(next) if !a.dry_run => id = next.to_string(),
-                _ => return Ok(()),
+                // the node it goes to takes over (a dry run there says whether it could)
+                Some(next) => id = next.to_string(),
+                None => return Ok(()),
             }
             continue;
         }

@@ -843,6 +843,31 @@ impl Moves {
             permissions: strings("permissions"),
             ..Default::default()
         };
+        // the second job of a move between nodes, as a dry run: core sends no conversation; whether it could
+        // start here, in its folder here
+        if let (Some(from), None) = (text("from").filter(|f| *f != self.machine), incoming) {
+            if !dry {
+                return failed(format!("@{handle} not moved: core sent no conversation from {from}"));
+            }
+            let home = crate::config::home().to_string_lossy().into_owned();
+            let folder = ask.folder.clone().unwrap_or_else(|| {
+                here_folder(&text("from_folder").unwrap_or_default(), &text("from_home").unwrap_or_default(), &home)
+            });
+            let found = Found {
+                herdr: None,
+                herdr_session: String::new(),
+                pane: String::new(),
+                session_id: ask.session_id.clone().unwrap_or_default(),
+                folder,
+                status: None,
+                fresh: false,
+                suspended: None,
+            };
+            return match self.waker.plan_move(&Self::spec(&ask, &found)).await {
+                Ok(_) => done("Dry run: nothing changed.".into(), json!({"machine": self.machine})),
+                Err(e) => failed(format!("@{handle} can't move to {}: {e}", self.machine)),
+            };
+        }
         if let Some(conversation) = incoming {
             let from = (text("from_folder").unwrap_or_default(), text("from_home").unwrap_or_default());
             return match self.move_in(cmd, &ask, conversation, from).await {
@@ -1138,7 +1163,8 @@ impl Moves {
                         crate::runs::off_runtime(move || crate::spawns::write_token(&dir, &h, &t))?;
                     }
                 }
-                Ok(r) if r.status == 404 => {}
+                // a session's member has no token of its own: this machine's own board entry serves it
+                Ok(r) if r.status == 404 || r.status == 409 => {}
                 Ok(r) => return Err(format!("the board didn't give it a token here: {}", r.status)),
                 Err(e) => return Err(format!("the board didn't answer for its token: {e:?}")),
             }
