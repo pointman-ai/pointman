@@ -36,7 +36,7 @@ fn part(id: &str, kind: &str, name: &str, version: Option<String>, state: &str, 
            "name": name, "version": version, "latest": null, "state": state, "needs": [], "why": why, "for": null})
 }
 
-async fn herdr_version(bin: &Path) -> Result<Option<String>, String> {
+pub(crate) async fn herdr_version(bin: &Path) -> Result<Option<String>, String> {
     let run = tokio::process::Command::new(bin).arg("--version").kill_on_drop(true).output();
     match tokio::time::timeout(Duration::from_secs(10), run).await {
         Ok(Ok(out)) => Ok(version_in(&String::from_utf8_lossy(&out.stdout))),
@@ -58,6 +58,12 @@ pub async fn parts(sessions: &Sessions) -> Value {
             "failing",
             Some(format!("can't run {} ({e}): resident agents can't start", sessions.herdr_bin().display())),
         ),
+        Ok(Some(v)) if !pointman_herdr::new_enough(&v) => {
+            let (a, b, c) = pointman_herdr::MIN_VERSION;
+            let why =
+                format!("{} is {v}: resident agents need herdr {a}.{b}.{c} or newer", sessions.herdr_bin().display());
+            part(HERDR_PART, "client", "herdr", Some(v), "failing", Some(why))
+        }
         Ok(version) if !sessions.running().await => part(
             HERDR_PART,
             "client",

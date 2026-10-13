@@ -27,7 +27,7 @@ pub mod server;
 pub mod socket;
 pub mod types;
 
-pub use client::{Client, ClientOptions, MIN_VERSION, PROTOCOL};
+pub use client::{new_enough, Client, ClientOptions, MIN_VERSION, PROTOCOL};
 pub use error::{Error, ErrorBody, Result};
 pub use events::{Disconnect, Event, EventStream, Notice, Subscription, Watch};
 pub use frame::{EventFrame, Frame};

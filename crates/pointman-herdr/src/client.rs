@@ -511,6 +511,12 @@ pub(crate) fn parse_version(version: &str) -> Option<(u64, u64, u64)> {
     Some((major, minor, patch))
 }
 
+/// Whether a herdr of this version (`herdr --version`'s number) is one this client speaks to: MIN_VERSION or
+/// newer. One that can't be read isn't.
+pub fn new_enough(version: &str) -> bool {
+    parse_version(version).is_some_and(|v| v >= MIN_VERSION)
+}
+
 // Result shapes (`type` is checked and removed before these are decoded).
 
 #[derive(Deserialize)]
@@ -585,6 +591,8 @@ mod tests {
         assert_eq!(parse_version("1.2"), Some((1, 2, 0)));
         assert_eq!(parse_version("nope"), None);
         assert!(parse_version("0.10.0").unwrap() > MIN_VERSION);
+        assert!(new_enough("0.9.0") && new_enough("0.9.3") && new_enough("0.10.0"));
+        assert!(!new_enough("0.8.2") && !new_enough("nope"));
     }
 
     #[test]

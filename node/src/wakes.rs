@@ -1952,6 +1952,17 @@ impl Waker {
                 status["pane"].as_str().unwrap_or("?")
             ));
         }
+        // the node's herdr session couldn't start with an older herdr (nixos's 0.8.2, 7940 [9683])
+        let bin = self.sessions.herdr_bin();
+        if let Ok(Some(v)) = crate::health::herdr_version(bin).await {
+            if !pointman_herdr::new_enough(&v) {
+                let (a, b, c) = pointman_herdr::MIN_VERSION;
+                return Err(format!(
+                    "this node's herdr ({}) is {v}: its own herdr session needs herdr {a}.{b}.{c} or newer",
+                    bin.display()
+                ));
+            }
+        }
         let (c, machine) = crate::runs::off_runtime(|| {
             let c = self.configure(wake, false, spec.token_later)?;
             let machine = machine_servers(&self.opts.board.claude_json, &c.folder);
