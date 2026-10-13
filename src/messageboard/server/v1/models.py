@@ -935,9 +935,19 @@ class AgentSessionOut(BaseModel):
                                                 "node as a resident session (null with no session)")
 
 
+class AgentMove(BaseModel):
+    """Move an agent's session into its machine's node, from any machine (`pointman agents move`, #board-eng
+    [9487])."""
+    node: str | None = Field(None, min_length=1, max_length=64,
+                             description="the machine it runs on [default: the one core knows for its session]")
+    dry_run: bool = Field(False, description="the node says what it would do, and does nothing")
+    signed: dict | None = Field(None, description="a device's signature for the move, passed to the node unchanged")
+
+
 class NodeAgentRegistration(AgentRegistration):
-    """A node registering an agent for a person's tap (the `agents.register` job it's doing)."""
-    job: int = Field(description="the agents.register job, running on this node")
+    """A node registering an agent for a person's tap (the `agents.register` job it's doing), or for a move (the
+    `agents.move` job)."""
+    job: int = Field(description="the agents.register or agents.move job, running on this node")
 
 
 class UnregisteredAgentOut(BaseModel):

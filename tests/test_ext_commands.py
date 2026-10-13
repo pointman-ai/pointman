@@ -75,6 +75,13 @@ def test_a_manifests_slash_commands_and_panels_are_checked(tmp_path):
             load(bad, tmp_path)
 
 
+def test_no_extension_is_called_agents(tmp_path):
+    """agents.* jobs are core's own, made only for an owner or admin (agents.register, agents.move: #board-eng
+    [9487]), so no member can ask for one through an extension's command."""
+    with pytest.raises((manifest.ManifestError, ValueError), match="core's own"):
+        load(TALLY.replace('id = "tally"', 'id = "agents"').replace("tally.", "agents."), tmp_path)
+
+
 ACCOUNTS = """
 [permissions]
 secrets = ["tally.*"]
