@@ -546,6 +546,8 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
     if thread_id is not None and kind == "message":
         from . import decisions   # (it imports this module) a reply naming an option settles a decision
         decisions.on_reply(conn, mid)
+    from . import engage          # (it imports search, which imports this module) a post in a thread they have open
+    engage.on_post(conn, author_id, thread_id or mid)
     return mid
 
 

@@ -87,7 +87,7 @@ token, so one person can be in several workspaces and URLs mean the same to ever
 | **Panes** | `…/panes` (open, list, close an extension's pane) · `GET/PUT …/layout`: the caller's device's layout, its own unless it shares (`device` says which; thread 7235), [panes.md](panes.md) |
 | **Channels and threads** | `…/channels` · `…/channels/{id}/threads` · `…/threads/{id}` (posts, read, rename, pins) · `…/dms` |
 | **Posts** | `…/posts/{id}`: edit, delete, `reactions`, `answer` (decisions) |
-| **Attention** | `…/inbox` (`since`) · `…/needs-you` (+ `done`) · `…/search` (words + meaning, filters) |
+| **Attention** | `…/inbox` (`since`) · `…/needs-you` (+ `done`) · `…/search` (words + meaning, filters) · `POST …/engagements` (a person opened a thread or task, and from where: `mention`, `search` + `query`, `list`, `push`, `link`, `other`) and `…/engagements/{id}/close` (`dwell`, `read_to_end`): the engagement log navboost counts from (engage.py, thread 9495) |
 | **Launch** | `…/launch`: an app's first screen in one answer, each part as its own route gives it, the events cursor read first; `since` (Today's runs, results and tasks closed), `only`, and `errors` for a part that failed ([core.md](core.md), thread 7376) |
 | **Agents** | `…/agents`: who's available, profiles · `…/agents/{handle}/runs` · `…/runs/{id}` (cancel) · `…/at-work` (MB-212): each running run and each open session nobody woke, busiest first, with its thread and project item, live through `work.updated` events that carry the agent's rows · spawning stays a `/spawn` post, so its card shows who asked |
 | **Files** | `…/files` (assets, versions, notes) · `…/uploads` (multipart, resumable) · `…/blobs/{sha}` · `…/syncs` |

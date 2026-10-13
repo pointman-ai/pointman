@@ -6,7 +6,7 @@ import sqlite3
 
 import pytest
 
-from messageboard.server import board, db, pg, pgcopy
+from messageboard.server import board, db, engage, pg, pgcopy
 
 
 def sqlite_board(path, monkeypatch=None, fill=None):
@@ -45,6 +45,7 @@ def fill(conn):
     board.post(conn, dm, ids["editor"], "a private word")
     board.edit(conn, reply, ids["scene"], "Deployed the router to the new server")
     conn.execute("INSERT INTO file_index (agent, updated_at, root, data) VALUES ('mac', 1.5, '/x', ?)", (b"\x00\x01",))
+    engage.close(conn, ids["james"], engage.open_(conn, 1, ids["james"], "thread", root, "search", "postgres"), 30, True)
 
 
 def test_a_sqlite_board_copies_into_postgres_whole(tmp_path, monkeypatch):
