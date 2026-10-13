@@ -48,6 +48,15 @@ fn now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
+/// A session over: gone, and its end kept, `seq` the hook's (SessionEnd) or the moment the node saw it go, so a
+/// hook that started before then and comes late is dropped.
+fn end(g: &mut Inner, id: &str, seq: u64) {
+    let seq = g.sessions.remove(id).map_or(seq, |e| e.seq.max(seq));
+    let t = now();
+    g.ended.retain(|_, e| t - e.at < FORGET_AFTER);
+    g.ended.insert(id.to_string(), Ended { seq, at: t });
+}
+
 fn now_nanos() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(0)
 }
@@ -425,12 +434,14 @@ impl Status {
 
     fn apply(&self, g: &mut Inner, r: &Report, fx: &mut Effects) -> bool {
         let id = r.session_id.clone();
-        if g.ended.get(&id).is_some_and(|e| r.seq <= e.seq) {
-            // from before its session ended: it ended, whatever this says (ss-oai, #board-eng [9213])
-            debug!("status: a {} from before its session ended, dropped", r.event);
-            return false;
-        }
-        if g.ended.remove(&id).is_some() {
+        if let Some(end) = g.ended.get(&id) {
+            if r.seq <= end.seq || r.event != "SessionStart" {
+                // from before its session ended, or a straggler after (an async hook): it ended, whatever this
+                // says, until the conversation starts again (ss-oai, #board-eng [9213], [9345])
+                debug!("status: a {} for a session that ended, dropped", r.event);
+                return false;
+            }
+            g.ended.remove(&id);
             fx.keep = true; // the same conversation, resumed
         }
         let place = r.socket_pane();
@@ -609,10 +620,7 @@ impl Status {
             }
         }
         if ended {
-            g.sessions.remove(&id);
-            let t = now();
-            g.ended.retain(|_, e| t - e.at < FORGET_AFTER);
-            g.ended.insert(id.clone(), Ended { seq: r.seq, at: t });
+            end(g, &id, r.seq);
             fx.keep = true;
         }
         if changed {
@@ -680,8 +688,9 @@ impl Status {
                 return;
             }
             let mut handles = Vec::new();
+            let at = now_nanos();
             for id in &gone {
-                g.sessions.remove(id);
+                end(&mut g, id, at);
                 if let Some(a) = g.agents.get(id) {
                     handles.push(a.handle.clone());
                 }
@@ -749,8 +758,9 @@ impl Status {
             if gone.is_empty() {
                 return;
             }
+            let at = now_nanos();
             for (id, _) in &gone {
-                g.sessions.remove(id);
+                end(&mut g, id, at);
             }
             let kept = self.kept(&g);
             drop(g);
@@ -1021,12 +1031,40 @@ mod tests {
         again.report(late(asked)).unwrap();
         assert_eq!(again.state_of_pane("w1:p1"), None);
         assert!(t.needs.keys().is_empty() && t.herdr.take().is_empty());
+        // a straggler that started after the end (an async hook) doesn't bring it back either; only a new start
+        t.status.report(late(t.seq + 5)).unwrap();
+        assert!(t.needs.keys().is_empty() && t.status.state_of_pane("w1:p1").is_none());
+        t.seq += 10;
         // the same conversation resumed later is a new start, and asks again
         t.agent("s1", "SessionStart", json!({"source": "resume"}));
         assert_eq!(t.status.state_of_pane("w1:p1").unwrap().0, State::Idle);
         t.agent("s1", "PermissionRequest", json!({"tool": "Bash"}));
         assert_eq!(t.needs.keys(), vec!["sessions/loupe/permission"]);
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A session the node let go of without its SessionEnd (its pane forgotten, or it's no longer open) ends
+    /// the same way: a hook from before then that comes late is dropped (ss-oai, #board-eng [9345]).
+    #[test]
+    fn a_session_let_go_of_without_its_end_stays_ended() {
+        for how in ["forget", "closed"] {
+            let mut t = T::new(None);
+            t.status.expect("s1", "loupe", true);
+            t.agent("s1", "UserPromptSubmit", json!({}));
+            let asked = t.seq + 1; // started now, comes after
+            match how {
+                "forget" => t.status.forget_pane("w1:p1"),
+                _ => t.status.seen(&[("loupe".to_string(), State::Exited)]),
+            }
+            let late: Report = serde_json::from_value(json!({"event": "PermissionRequest", "session_id": "s1",
+                "seq": asked, "pane": "w1:p1", "herdr_socket": BOARD, "tool": "Bash"}))
+            .unwrap();
+            t.status.report(late).unwrap();
+            assert!(t.needs.keys().is_empty(), "{how}: {:?}", t.needs.keys());
+            assert_eq!(t.status.state_of_pane("w1:p1"), None, "{how}");
+            t.agent("s1", "SessionStart", json!({"source": "resume"}));
+            assert_eq!(t.status.state_of_pane("w1:p1").unwrap().0, State::Idle, "{how}: a new start");
+        }
     }
 
     #[test]
