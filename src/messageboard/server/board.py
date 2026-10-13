@@ -143,8 +143,14 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
         if m["id"] in working:
             status = "working"
         elif m["session_id"]:                    # one agent session (sessions.py)
-            if m["session_status"] in sessions.OPEN:
-                status = "working" if m["session_status"] == "busy" else "live"
+            # open, as its status last said, and something hears it: a node runs it, its channel's attached, or
+            # it's using the board now. A session started by hand keeps "open" long after it's gone (thread 7940
+            # [9473]: rtx-render, ^Z'd 4 Oct, was "online")
+            hears = m["handle"] in wakes or (m["channel_until"] or 0) > now or (m["last_seen"] or 0) > now - LIVE_SECONDS
+            if m["session_status"] == "busy":
+                status = "working"
+            elif m["session_status"] in sessions.OPEN and hears:
+                status = "live"
             elif m["handle"] in wakes:
                 status = "wakes"                 # closed, and registered: core wakes it when mentioned
             else:

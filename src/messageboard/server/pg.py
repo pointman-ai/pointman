@@ -1349,6 +1349,15 @@ CREATE TABLE IF NOT EXISTS core_wakes (
 ALTER TABLE core_wakes ADD COLUMN IF NOT EXISTS given_back bigint;
 -- when the loop guard last said in a thread that it's holding the agent's wake (waking.hold), so it says so once
 ALTER TABLE core_wakes ADD COLUMN IF NOT EXISTS held_at double precision;
+-- can't-answer notices (unheard.py, MB-416): where the mentions were last looked at, and what each thread was told
+CREATE TABLE IF NOT EXISTS unheard_seen (k text PRIMARY KEY, last_id bigint NOT NULL);
+CREATE TABLE IF NOT EXISTS unheard (
+    thread_id bigint NOT NULL,
+    handle text NOT NULL,
+    reason text NOT NULL,
+    at double precision NOT NULL,
+    PRIMARY KEY (thread_id, handle, reason)
+);
 
 -- the agent registry (agent_registry.py): each agent's settings, and an agent.updated event (a
 -- workspace's, in no channel) when they change

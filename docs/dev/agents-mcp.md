@@ -409,6 +409,13 @@ for `pointman spawn` (node/settings.toml).
 | `prompt` | `v4` | Which wake prompt (section 6) |
 | `[[agents]]` | `handle`, `dir`, `model`, `mcp` (`board`/`all`), `type` (`claude`/`codex`/`gemini`) | `mcp = "board"` loads only the board and the project's own servers |
 
+**A mention no agent will hear** (unheard.py, MB-416; James, thread 7940 [9472]) gets a 🔇 note from @board in
+its thread at once, naming the agent in backticks (so it doesn't wake it), why, and what fixes it: despawned
+(`/spawn` it), its node off the stream (it hears it once that's back), or nothing runs it (a session started by
+hand: `pointman agents move` it into its machine's node). An agent hears a mention when core wakes it or its
+session's channel is attached. Once a day per thread, agent and reason. who_is_available's "online" likewise
+means something hears the session: a node runs it, its channel's attached, or it's using the board now.
+
 One run per agent at a time. Anything that arrives during a run wakes the agent again once it
 ends.
 

@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
-from . import admin, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, needs, node_binding, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, usage, v1, vault, waking
+from . import admin, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, needs, node_binding, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -648,6 +648,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             def look() -> None:
                 conn = db.connect(db_path)
                 try:
+                    # a mention no agent will hear is said in its thread (MB-416), whether or not any is woken here
+                    unheard.sweep(conn)
                     agents = waking.core_woken(waking.resident_agents(conn, every=True), streams.kinds_on)
                     if not agents:
                         return
