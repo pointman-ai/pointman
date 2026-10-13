@@ -444,9 +444,10 @@ enum PostLinks {
 
 /// A post's text with its GitHub links drawn as pills: a rounded capsule tinted by what the link
 /// points at (PR, issue, commit, file…), the icon inside and the label in the same colour.
-/// TextRenderer draws the capsules behind each link's runs, line by line, so a pill wraps with the
-/// sentence and stays tappable. Selectable text ignores custom renderers (the system draws it), so
-/// a post with pills isn't selectable in place: its menu has Copy Text.
+/// The capsules go behind each link's runs, line by line, so a pill wraps with the sentence and stays
+/// tappable. Selectable text ignores custom renderers (the system draws it), so on the Mac they're
+/// drawn behind the text from where its runs landed (Backdrop), and the text selects as any post's
+/// does (James, thread 1018 [9167]); elsewhere, and in a folded post, the Renderer draws them.
 /// A link's runs in a post's text, marked so the Mac can find them in the laid-out text and show
 /// the pointing hand over them (SwiftUI's Text keeps the I-beam there).
 struct LinkRun: TextAttribute {}
@@ -666,24 +667,52 @@ enum PillText {
         return out + Text("\u{00A0}").customAttribute(pill)
     }
 
+    /// Each pill's box on a line, from its runs, and what it points at.
+    static func boxes(_ line: Text.Layout.Line) -> [(box: CGRect, kind: String)] {
+        var boxes: [Int: (box: CGRect, kind: String)] = [:]
+        for run in line {
+            guard let pill = run[Pill.self] else { continue }
+            let r = run.typographicBounds.rect
+            boxes[pill.id] = (boxes[pill.id].map { $0.box.union(r) } ?? r, pill.kind)
+        }
+        return Array(boxes.values)
+    }
+
+    static func capsule(_ box: CGRect, _ kind: String, dark: Bool, in ctx: inout GraphicsContext) {
+        let shape = Capsule().path(in: box.insetBy(dx: 0, dy: -1))
+        ctx.fill(shape, with: .color(color(kind, dark: dark).opacity(0.16)))
+        ctx.stroke(shape, with: .color(color(kind, dark: dark).opacity(0.35)), lineWidth: 0.75)
+    }
+
     struct Renderer: TextRenderer {
         var dark = true
 
         func draw(layout: Text.Layout, in ctx: inout GraphicsContext) {
             for line in layout {
-                var boxes: [Int: (CGRect, String)] = [:]
-                for run in line {
-                    guard let pill = run[Pill.self] else { continue }
-                    let r = run.typographicBounds.rect
-                    boxes[pill.id] = (boxes[pill.id].map { $0.0.union(r) } ?? r, pill.kind)
-                }
-                for (box, kind) in boxes.values {
-                    let shape = Capsule().path(in: box.insetBy(dx: 0, dy: -1))
-                    ctx.fill(shape, with: .color(PillText.color(kind, dark: dark).opacity(0.16)))
-                    ctx.stroke(shape, with: .color(PillText.color(kind, dark: dark).opacity(0.35)), lineWidth: 0.75)
-                }
+                for pill in PillText.boxes(line) { PillText.capsule(pill.box, pill.kind, dark: dark, in: &ctx) }
                 for run in line { ctx.draw(run) }
             }
+        }
+    }
+
+    /// The capsules behind a selectable text, where its pills' runs landed (`.backgroundPreferenceValue`
+    /// of Text.LayoutKey); the text draws itself on top.
+    struct Backdrop: View {
+        let layouts: [Text.LayoutKey.AnchoredLayout]
+        var dark = true
+
+        var body: some View {
+            GeometryReader { geo in
+                let pills = layouts.flatMap { anchored in
+                    let origin = geo[anchored.origin]
+                    return anchored.layout.flatMap(PillText.boxes).map { ($0.box.offsetBy(dx: origin.x, dy: origin.y), $0.kind) }
+                }
+                Canvas { ctx, _ in
+                    for (box, kind) in pills { PillText.capsule(box, kind, dark: dark, in: &ctx) }
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
         }
     }
 }

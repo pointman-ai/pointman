@@ -239,27 +239,36 @@ final class GitHubLinkStates {
 }
 
 /// A post's text with its GitHub links as pills, each showing what it is now once core says, and
-/// asked again every minute while it's on screen.
+/// asked again every minute while it's on screen. `selectable` on the Mac, as a post's text is (the phone
+/// copies a text whole, a pill's icon and no-break spaces with it: its post's menu has Copy Text).
 struct LivePillText: View {
     @Environment(\.colorScheme) private var scheme
     @Environment(AppModel.self) private var model: AppModel?
     let attributed: AttributedString
+    var selectable = false
 
     var body: some View {
         let dark = scheme == .dark
         let states = model?.gitHubLinks
-        PillText.text(attributed, dark: dark, live: { states?.state($0) })
-            .textRenderer(PillText.Renderer(dark: dark))
-            .task(id: attributed) {
-                guard let model else { return }
-                let urls = attributed.runs[\.link].compactMap { url, _ in url }
-                guard urls.contains(where: { GitHub.linkKey($0.absoluteString) != nil }) else { return }
-                while !Task.isCancelled {
-                    await model.untilBack()
-                    await model.gitHubLinks.refresh(urls, model: model)
-                    try? await Task.sleep(for: .seconds(60))
-                }
+        let text = PillText.text(attributed, dark: dark, live: { states?.state($0) })
+        Group {
+            if selectable {
+                text.textSelection(.enabled)
+                    .backgroundPreferenceValue(Text.LayoutKey.self) { PillText.Backdrop(layouts: $0, dark: dark) }
+            } else {
+                text.textRenderer(PillText.Renderer(dark: dark))
             }
+        }
+        .task(id: attributed) {
+            guard let model else { return }
+            let urls = attributed.runs[\.link].compactMap { url, _ in url }
+            guard urls.contains(where: { GitHub.linkKey($0.absoluteString) != nil }) else { return }
+            while !Task.isCancelled {
+                await model.untilBack()
+                await model.gitHubLinks.refresh(urls, model: model)
+                try? await Task.sleep(for: .seconds(60))
+            }
+        }
     }
 }
 

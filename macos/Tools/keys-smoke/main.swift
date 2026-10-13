@@ -185,6 +185,19 @@ var zoomMeasures = 0
     method_setImplementation(method, imp_implementationWithBlock(counting))
 }
 
+/// What's copied goes to a pasteboard of the smoke's own, never the clipboard of whoever's at the Mac.
+let copied = NSPasteboard(name: NSPasteboard.Name("ai.aurelio.keyssmoke.copied"))
+@MainActor func copyToOwnPasteboard() {
+    guard let method = class_getClassMethod(NSPasteboard.self, #selector(getter: NSPasteboard.general)) else { stop("no general pasteboard") }
+    let own: @convention(block) (AnyObject) -> NSPasteboard = { _ in copied }
+    method_setImplementation(method, imp_implementationWithBlock(own))
+}
+
+/// The selectable text in a view: SwiftUI's `.textSelection` text is a read-only NSTextField.
+@MainActor func selectableTexts(_ view: NSView) -> [NSTextField] {
+    ((view as? NSTextField).map { $0.isSelectable && !$0.isEditable ? [$0] : [] } ?? []) + view.subviews.flatMap(selectableTexts)
+}
+
 @MainActor func splitItems(_ view: NSView) -> [NSSplitView] {
     (view as? NSSplitView).map { [$0] } ?? [] + view.subviews.flatMap(splitItems)
 }
@@ -1166,6 +1179,101 @@ Task { @MainActor in
     ends.append(("a new post", await endBelow()))
     check("a long thread of mixed posts opens at its newest post, twice, stays there as the window resizes, and a new post comes into view",
           ends.allSatisfy { abs($0.1) <= 4 }, "points above the end: " + ends.map { "\($0.0) \(Int($0.1))" }.joined(separator: ", "))
+    // 12. any text you can see in a post selects with the mouse and copies (James, thread 1018 [9167]: "I can't copy and
+    // paste text sometimes in the threads, for example if there is text in a table"): a table's cell, a code block, and a
+    // post with a GitHub link drawn as a pill, which copies as it reads. The mouse goes to the text's own field (this
+    // window can't be key: the smoke is never activated, and SwiftUI hands a click in an inactive window to no text),
+    // and Copy goes to what's selected as the Edit menu's ⌘C sends it.
+    copyToOwnPasteboard()
+    let rich = decode(ForumThread.self, ["id": 106, "channel_id": 3, "title": "Tables and code", "author": james,
+                                         "created_at": now - 86_400, "kind": "thread", "last_post_at": now, "reply_count": 2,
+                                         "unread": 0, "mentions": 0, "preview": "", "attachments": [], "attachment_count": 0])
+    let richBodies = ["Colours\n\n| Name | Colour |\n|---|---|\n| Cobalt | Blue |\n| Ochre | Yellow |\n\nCode next\n\n```swift\nlet answer = 42\n```\n",
+                      "See https://github.com/pointman-ai/message-board/pull/42, merged today"]
+    model.threadCache[106] = ThreadDetail(thread: rich, posts: richBodies.enumerated().map { i, body in
+        decode(Message.self, ["id": 1060 + i, "channel_id": 3, "thread_id": 106, "author": james, "body": body, "kind": "message",
+                              "meta": [:], "created_at": now - 300 + Double(i), "deleted": false, "reply_count": 0,
+                              "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []])
+    })
+    if let thread = nav.panels.tree.leaves.first(where: { $0.content?.kind == .thread }) { nav.panels.focus(thread.id) }
+    nav.panels.show(thread: 106)
+    nav.show(thread: 106)
+    if nav.panels.zoomed == nil { nav.panels.toggleZoom() }             // the thread as wide as the window: the table fits
+    window.makeFirstResponder(nil)
+    await settle(1.5)
+    @MainActor func text(_ written: String) -> NSTextField? {
+        selectableTexts(window.contentView!).first { $0.stringValue == written || $0.stringValue.hasPrefix(written) }
+    }
+    @MainActor func mouse(_ type: NSEvent.EventType, _ at: NSPoint, _ clicks: Int) -> NSEvent {
+        guard let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                         windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: clicks,
+                                         pressure: type == .leftMouseUp ? 0 : 1) else { stop("no mouse event") }
+        return e
+    }
+    /// A press on the field and a drag to `to` (or a double-click, with none), as AppKit gives them: its mouseDown,
+    /// whose tracking loop takes the drags and the mouseUp from the queue. What's selected then.
+    @MainActor func select(_ field: NSTextField, to: NSPoint? = nil) async -> String {
+        let r = field.convert(field.bounds, to: nil)
+        let at = NSPoint(x: r.minX + 4, y: r.midY)
+        for clicks in to == nil ? [1, 2] : [1] {
+            let target = clicks == 2 ? (window.firstResponder as? NSTextView) ?? field : field
+            if let to {
+                for i in 1...8 {
+                    let p = NSPoint(x: at.x + (to.x - at.x) * CGFloat(i) / 8, y: at.y + (to.y - at.y) * CGFloat(i) / 8)
+                    NSApp.postEvent(mouse(.leftMouseDragged, p, 1), atStart: false)
+                }
+            }
+            NSApp.postEvent(mouse(.leftMouseUp, to ?? at, clicks), atStart: false)
+            target.mouseDown(with: mouse(.leftMouseDown, at, clicks))
+        }
+        await settle(0.2)
+        guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor else { return "nothing (no text editor)" }
+        return (editor.string as NSString).substring(with: editor.selectedRange())
+    }
+    @MainActor func copySelection() async -> String? {
+        copied.clearContents()
+        NSApp.sendAction(#selector(NSText.copy(_:)), to: window.firstResponder, from: nil)
+        await settle(0.2)
+        return copied.string(forType: .string)
+    }
+    let cell = text("Cobalt")
+    let cellPicked = cell != nil ? await select(cell!) : "no selectable text"
+    let cellCopied = await copySelection()
+    check("a table cell: a double-click selects its text and ⌘C copies it", cellPicked == "Cobalt" && cellCopied == "Cobalt",
+          "selected \(cellPicked.debugDescription), copied \(String(describing: cellCopied))")
+    window.makeFirstResponder(nil)
+    let code = text("let answer = 42")
+    let codeEnd = code.map { let r = $0.convert($0.bounds, to: nil); return NSPoint(x: r.maxX + 20, y: r.midY) }
+    let codePicked = code != nil ? await select(code!, to: codeEnd) : "no selectable text"
+    let codeCopied = await copySelection()
+    check("a code block: dragged across, its line selects and ⌘C copies it", codePicked == "let answer = 42" && codeCopied == "let answer = 42",
+          "selected \(codePicked.debugDescription), copied \(String(describing: codeCopied))")
+    window.makeFirstResponder(nil)
+    let pill = text("See")
+    let pillEnd = pill.map { let r = $0.convert($0.bounds, to: nil); return NSPoint(x: r.maxX + 20, y: r.midY) }
+    let pillPicked = pill != nil ? await select(pill!, to: pillEnd) : "no selectable text"
+    let pillCopied = await copySelection()
+    check("a post with a GitHub pill: it selects, and copies as it reads (no icon, plain spaces and hyphens, no space before the comma)",
+          pillPicked.hasPrefix("See") && pillCopied == "See PR #42 · message-board, merged today",
+          "selected \(pillPicked.debugDescription), copied \(String(describing: pillCopied))")
+    // its words are still the link, in the text that selects: a click on them opens it, as on any post's link
+    let pillText = pill?.attributedStringValue ?? NSAttributedString()
+    let words = (pillText.string as NSString).range(of: "PR")
+    let pillLink = words.location == NSNotFound ? nil : pillText.attribute(.link, at: words.location, effectiveRange: nil)
+    check("the pill's words are still its link",
+          ((pillLink as? URL)?.absoluteString ?? pillLink as? String) == "https://github.com/pointman-ai/message-board/pull/42",
+          "link \(String(describing: pillLink))")
+    window.makeFirstResponder(nil)
+    nav.postsFocus = true                                               // the posts' keys: y copies the selected one whole
+    await settle(0.5)
+    copied.clearContents()
+    await press("y", window: window)
+    await settle(0.3)
+    check("y on the selected post still copies all of it, as written", copied.string(forType: .string) == richBodies[1],
+          "copied \(String(describing: copied.string(forType: .string))), first responder \(window.firstResponder.map { "\(type(of: $0))" } ?? "nil")")
+    nav.listFocus = true
+    if nav.panels.zoomed != nil { nav.panels.toggleZoom() }
+    await settle(0.3)
 
     let failed = results.filter { !$0.1 }
     print("\(results.count - failed.count) of \(results.count) passed")
