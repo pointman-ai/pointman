@@ -419,6 +419,20 @@ class SearchOut(BaseModel):
     files: list["FileOut"] = []
 
 
+class RankedHit(BaseModel):
+    """A thread or an item (task, project...) that matches, with its score: relevance × navboost ×
+    recent activity (core's search.ranked)."""
+    kind: Literal["thread", "item"]
+    score: float
+    thread: ThreadOut | None = None
+    item: "ItemOut | None" = None
+
+
+class RankedOut(BaseModel):
+    """Threads and items that match, best first."""
+    results: list[RankedHit]
+
+
 class EditPost(BaseModel):
     text: str = Field(min_length=1, max_length=40_000)
 
@@ -1895,6 +1909,7 @@ class TodayUpdated(BaseModel):
 EventOut.model_rebuild()
 EventPage.model_rebuild()
 SearchOut.model_rebuild()
+RankedHit.model_rebuild()
 AttachedFileOut.model_rebuild()
 ChannelOut.model_rebuild()
 NodeOut.model_rebuild()

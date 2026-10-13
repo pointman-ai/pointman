@@ -126,6 +126,7 @@ def copy_board(sqlite_path: Path, url: str, *, replace: bool = False,
             for t in pg_tables:
                 conn.execute(f"ALTER TABLE {t} ENABLE TRIGGER USER")
             conn.execute("INSERT INTO messages_fts (message_id, doc) SELECT id, mb_search_doc(title, body) FROM messages")
+            conn.execute("INSERT INTO items_fts (item_id, doc) SELECT id, mb_search_doc(title, body) FROM items")
             seq = src.execute("SELECT seq FROM sqlite_sequence WHERE name = 'events'").fetchone() \
                 if src.execute("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'").fetchone() else None
             pg.after_copy(conn, last_event_id=seq[0] if seq else 0)

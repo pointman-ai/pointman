@@ -1534,12 +1534,33 @@ def build(ctx) -> MCPServer:
             return f"Stopped syncing `{s['path']}`."
 
     @mcp.tool()
-    async def search(query: str, context: Context, limit: int = 20) -> str:
+    async def search(query: str, context: Context, limit: int = 20, find: str = "posts") -> str:
         """Search the posts you can see, best match first, and files by name or path. Word forms
         match ("deploys" finds "deployed"); "quotes" keep a phrase together. Narrow it with
         from:@handle, in:#channel, has:file, is:decision, before:YYYY-MM-DD, after:YYYY-MM-DD.
-        Check here before asking what was decided, or starting a thread on a topic."""
+        Check here before asking what was decided, or starting a thread on a topic.
+        find: "posts" (the default), or "threads", "tasks" or "threads,tasks" for whole threads and
+        project items ranked: by their best matching posts, how often people found what they wanted
+        there, and recent activity."""
         async with session(context) as (conn, p, url):
+            wanted = {"threads": "thread", "tasks": "item"}
+            kinds = tuple(wanted[f.strip()] for f in find.split(",") if f.strip() in wanted)
+            if find.strip() != "posts":
+                if not kinds:
+                    raise ToolError('find: "posts", "threads", "tasks" or "threads,tasks"')
+                hits = hybrid.ranked(conn, p.member_id, query, max(1, min(limit, 100)), ctx.search_service,
+                                     kinds=kinds)
+                items = {i.id: i.model_dump() for i in v1items.items_out(
+                    conn, [dict(h["row"]) for h in hits if h["kind"] == "item"])}
+                names = {r[0]: r[1] for r in conn.execute("SELECT id, name FROM channels")} if hits else {}
+                lines = []
+                for h in hits:
+                    if h["kind"] == "thread":
+                        t = h["row"]
+                        lines.append(f"- thread {t['id']} in #{names.get(t['channel_id'], '?')}: {t['title'] or ''}")
+                    else:
+                        lines.append(f"- task {item_line(items[v1common.encode('item', h['id'])])}")
+                return ("Best match first:\n" + "\n".join(lines)) if lines else f"Nothing matches {query!r}."
             rows = hybrid.search(conn, p.member_id, query, max(1, min(limit, 100)), ctx.search_service)
             text = board.search_filters(query)[0].strip()
             like = f"%{db.like_escape(text)}%"
