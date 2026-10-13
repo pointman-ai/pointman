@@ -288,9 +288,15 @@ enum AgentsCmd {
         /// (Tests) this conversation, by its id, rather than the one core knows of the agent
         #[arg(long, hide = true, conflicts_with_all = ["pane", "herdr_session"])]
         session: Option<String>,
-        /// The machine whose node has it, when core doesn't know [default: where core saw it]
+        /// The node it moves to, on any machine [default: the node of the machine it's on]
         #[arg(long, conflicts_with_all = ["pane", "herdr_session", "session"])]
         node: Option<String>,
+        /// The machine it's on, when core doesn't know
+        #[arg(long, conflicts_with_all = ["pane", "herdr_session", "session"])]
+        from: Option<String>,
+        /// Its folder on the node it moves to [default: its folder there, with that machine's home]
+        #[arg(long, requires = "node")]
+        folder: Option<String>,
         /// Check it and say what would happen, changing nothing
         #[arg(long)]
         dry_run: bool,
@@ -766,7 +772,8 @@ fn main() -> Result<()> {
             })
         }
         Cmd::Agents(AgentsArgs {
-            cmd: AgentsCmd::Move { name, pane, herdr_session, session, node, dry_run, status, cancel, socket },
+            cmd:
+                AgentsCmd::Move { name, pane, herdr_session, session, node, from, folder, dry_run, status, cancel, socket },
         }) => cli::agents::move_here(
             &cli::agents::Move {
                 name: &name,
@@ -774,6 +781,8 @@ fn main() -> Result<()> {
                 herdr_session: herdr_session.as_deref(),
                 session: session.as_deref(),
                 node: node.as_deref(),
+                from: from.as_deref(),
+                folder: folder.as_deref(),
                 dry_run,
                 status,
                 cancel,
@@ -1014,8 +1023,9 @@ async fn run(a: RunArgs) -> Result<()> {
         }
         b
     };
-    // spawned agents' token files go where wakes read them
+    // spawned agents' token files go where wakes read them, and an agent moved here from another machine's
     let agents_dir = board.agents_dir.clone();
+    let agents_dir_for_moves = board.agents_dir.clone();
     let waker = wakes::Waker::new(
         wakes::Options {
             allow_file: allow_file.clone(),
@@ -1206,8 +1216,17 @@ async fn run(a: RunArgs) -> Result<()> {
     });
     // sessions moved in from elsewhere (`pointman agents move`, MB-418), through the waker: from this machine's
     // socket, or as an `agents.move` job a person asked for from another
-    let moves =
-        moves::Moves::new(waker.clone(), sessions.clone(), stream.clone(), machine_name.clone(), moves::claude_dir());
+    let moves = moves::Moves::new(moves::MovesOptions {
+        waker: waker.clone(),
+        sessions: sessions.clone(),
+        stream: stream.clone(),
+        files: files::Files::new(stream.clone(), Some(token.clone()), server.clone()),
+        vault: vault.clone(),
+        agents_dir: agents_dir_for_moves,
+        state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
+        machine: machine_name.clone(),
+        claude_dir: moves::claude_dir(),
+    });
     let ctx = jobs::Ctx {
         name: cfg.name.into(),
         stream: stream.clone(),

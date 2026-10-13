@@ -221,8 +221,12 @@ pub struct Move<'a> {
     pub herdr_session: Option<&'a str>,
     /// A conversation that isn't running anywhere, by its id.
     pub session: Option<&'a str>,
-    /// The machine whose node has it, when core doesn't know.
+    /// The node it moves to [default: the node of the machine it's on].
     pub node: Option<&'a str>,
+    /// The machine it's on, when core doesn't know.
+    pub from: Option<&'a str>,
+    /// Its folder on the node it moves to [default: its folder, with that machine's home].
+    pub folder: Option<&'a str>,
     pub dry_run: bool,
     pub status: bool,
     pub cancel: bool,
@@ -347,16 +351,18 @@ pub fn move_agent(
         None
     };
     if by_name {
-        let there = a
-            .node
-            .map(str::to_string)
-            .or_else(|| known.as_ref().and_then(|k| k["machine"].as_str().map(str::to_string)));
-        if let Some(m) = there {
+        let k = known.as_ref().expect("asked above");
+        let from = a.from.map(str::to_string).or_else(|| k["machine"].as_str().map(str::to_string));
+        // to another node: through core, from the node it's on to that one
+        if let Some(to) = a.node.filter(|to| from.as_deref() != Some(*to)) {
+            return move_there(a, &h, from.as_deref(), Some(to), k, core, poll, out);
+        }
+        if let Some(m) = from {
             // this node's machine (none without a node here)
             let here_machine =
                 node.ask(&op("agent.move.status")).ok().and_then(|s| s["machine"].as_str().map(str::to_string));
             if here_machine.as_deref() != Some(m.as_str()) {
-                return move_there(a, &h, &m, known.as_ref().expect("asked above"), core, poll, out);
+                return move_there(a, &h, Some(&m), None, k, core, poll, out);
             }
         }
     }
@@ -444,51 +450,57 @@ pub fn move_agent(
     }
 }
 
-/// The move of an agent whose session runs on another machine: core asks that machine's node (an `agents.move`
-/// job), which does the same steps and registers it; this follows the job, saying what its messages say.
+/// The move of an agent on another machine, or to another machine's node: core asks the node it's on (an
+/// `agents.move` job), which does the same steps; to another node, that one ends it and hands its conversation
+/// over sealed, and core asks the other (the first job's `result.next`) to resume it and register it. This
+/// follows the jobs, saying what their messages say.
+#[allow(clippy::too_many_arguments)]
 fn move_there(
     a: &Move,
     h: &str,
-    machine: &str,
+    from: Option<&str>,
+    to: Option<&str>,
     known: &Value,
     core: &mut dyn Person,
     poll: Duration,
     out: &mut dyn Write,
 ) -> Result<()> {
-    // asleep in the node there: registered there as resident, its session open nowhere (core wakes it there)
-    let registered = core.agent(h)?;
-    if known["open"] != true
-        && registered.as_ref().is_some_and(|ag| ag["machine"].as_str() == Some(machine) && ag["resident"] == true)
-    {
-        writeln!(out, "@{h} already lives in the node on {machine}.")?;
-        if a.dry_run {
-            writeln!(out, "Dry run: nothing changed.")?;
+    if to.is_none() {
+        // asleep in the node there: registered there as resident, its session open nowhere (core wakes it there)
+        let registered = core.agent(h)?;
+        if known["open"] != true
+            && registered.as_ref().is_some_and(|ag| ag["machine"].as_str() == from && ag["resident"] == true)
+        {
+            writeln!(out, "@{h} already lives in the node on {}.", from.unwrap_or_default())?;
+            if a.dry_run {
+                writeln!(out, "Dry run: nothing changed.")?;
+            }
+            return Ok(());
         }
-        return Ok(());
     }
-    let job = core
-        .move_there(h, &json!({"node": machine, "dry_run": a.dry_run}))
-        .map_err(|e| anyhow!("@{h} not moved: {e:#}"))?;
-    let id = field(&job, "id");
+    let body = json!({"from": from, "to": to, "folder": a.folder, "dry_run": a.dry_run});
+    let job = core.move_there(h, &body).map_err(|e| anyhow!("@{h} not moved: {e:#}"))?;
+    let mut id = field(&job, "id");
     let mut said: Vec<String> = Vec::new();
     loop {
         let j = core.job(&id)?;
         let message = field(&j, "message");
-        match j["status"].as_str() {
-            Some("failed" | "cancelled") => {
-                bail!("{}", if message.is_empty() { format!("@{h} not moved") } else { message })
+        if matches!(j["status"].as_str(), Some("failed" | "cancelled")) {
+            bail!("{}", if message.is_empty() { format!("@{h} not moved") } else { message });
+        }
+        for line in message.lines().filter(|l| !l.trim().is_empty()) {
+            if !said.iter().any(|s| s == line) {
+                writeln!(out, "{line}")?;
+                said.push(line.to_string());
             }
-            _ => {
-                for line in message.lines().filter(|l| !l.trim().is_empty()) {
-                    if !said.iter().any(|s| s == line) {
-                        writeln!(out, "{line}")?;
-                        said.push(line.to_string());
-                    }
-                }
-                if j["status"] == "done" {
-                    return Ok(());
-                }
+        }
+        if j["status"] == "done" {
+            match j["result"]["next"].as_str() {
+                // the node it goes to takes over
+                Some(next) if !a.dry_run => id = next.to_string(),
+                _ => return Ok(()),
             }
+            continue;
         }
         std::thread::sleep(poll);
     }
@@ -830,6 +842,8 @@ mod tests {
             herdr_session: None,
             session: None,
             node: None,
+            from: None,
+            folder: None,
             dry_run: false,
             status: false,
             cancel: false,
@@ -1035,20 +1049,23 @@ mod tests {
             said,
             "@rtx-render is on nixos, suspended outside herdr.\n@rtx-render lives in the node on nixos now.\n"
         );
-        assert_eq!(p.moved, [("rtx-render".to_string(), json!({"node": "nixos", "dry_run": false}))]);
+        assert_eq!(
+            p.moved,
+            [("rtx-render".to_string(), json!({"from": "nixos", "to": null, "folder": null, "dry_run": false}))]
+        );
         // only asked where this node is: nothing checked or moved here, nothing registered by this command
         assert_eq!(n.asked.borrow().iter().map(|l| l["op"].clone()).collect::<Vec<_>>(), [json!("agent.move.status")]);
         assert!(p.put.is_empty());
-        // a dry run there; --node names the machine when core doesn't know it
+        // a dry run there; --from names the machine when core doesn't know it
         let n = node(None, None, "done");
         let mut p = person(json!({"session_id": SID, "machine": null}));
         p.jobs = RefCell::new(VecDeque::from([json!({"status": "done",
             "message": "@rtx-render is on nixos, in herdr session work, pane w2:p1.\nDry run: nothing changed."})]));
-        let a = Move { node: Some("nixos"), dry_run: true, ..moving("rtx-render") };
+        let a = Move { from: Some("nixos"), dry_run: true, ..moving("rtx-render") };
         let (r, said) = run_move(&a, &Here::default(), &n, &mut p);
         assert!(r.is_ok());
         assert_eq!(said, "@rtx-render is on nixos, in herdr session work, pane w2:p1.\nDry run: nothing changed.\n");
-        assert_eq!(p.moved[0].1, json!({"node": "nixos", "dry_run": true}));
+        assert_eq!(p.moved[0].1, json!({"from": "nixos", "to": null, "folder": null, "dry_run": true}));
         // the node there refuses: the job's message is the error
         let mut p = person(json!({"session_id": SID, "machine": "nixos"}));
         p.jobs = RefCell::new(VecDeque::from([json!({"status": "failed",
@@ -1074,6 +1091,39 @@ mod tests {
         let (r, said) = run_move(&moving("spark-triage"), &Here::default(), &n, &mut p);
         assert!(r.is_ok() && p.moved.is_empty(), "{said}");
         assert!(said.ends_with("@spark-triage lives in the node now.\n"));
+    }
+
+    #[test]
+    fn an_agent_moved_to_another_node_is_followed_through_both_jobs() {
+        // on nixos; --node mac-m4: the first job ends it there, the second resumes it on mac-m4
+        let n = node(None, None, "done");
+        let mut p = person(json!({"session_id": SID, "machine": "nixos", "open": true}));
+        p.jobs = RefCell::new(VecDeque::from([
+            json!({"status": "running", "message": "@rtx-render is on nixos, in herdr session work, pane w2:p1."}),
+            json!({"status": "done", "message": "@rtx-render is on nixos, in herdr session work, pane w2:p1.",
+                   "result": {"next": "job_9"}}),
+            json!({"status": "running", "message": null}),
+            json!({"status": "done", "message": "@rtx-render lives in the node on mac-m4 now."}),
+        ]));
+        let a = Move { node: Some("mac-m4"), folder: Some("/Users/j/mb"), ..moving("rtx-render") };
+        let (r, said) = run_move(&a, &Here::default(), &n, &mut p);
+        assert!(r.is_ok(), "{said}");
+        assert_eq!(said, "@rtx-render is on nixos, in herdr session work, pane w2:p1.\n@rtx-render lives in the node on mac-m4 now.\n");
+        assert_eq!(p.moved[0].1, json!({"from": "nixos", "to": "mac-m4", "folder": "/Users/j/mb", "dry_run": false}));
+        assert!(n.asked.borrow().is_empty(), "this node isn't asked: core is");
+        // --node of the machine it's on: moved into that node, as without it
+        let mut p = person(json!({"session_id": SID, "machine": "nixos"}));
+        p.jobs = RefCell::new(VecDeque::from([
+            json!({"status": "done", "message": "@rtx-render lives in the node on nixos now."}),
+        ]));
+        let (r, _) = run_move(
+            &Move { node: Some("nixos"), ..moving("rtx-render") },
+            &Here::default(),
+            &node(None, None, "done"),
+            &mut p,
+        );
+        assert!(r.is_ok());
+        assert_eq!(p.moved[0].1["to"], Value::Null);
     }
 
     #[test]

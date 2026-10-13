@@ -271,7 +271,7 @@ fn detail(body: &Value) -> String {
 }
 
 /// `<agents_dir>/<handle>.token`, owner-only, written whole: to a file beside it, then renamed over it.
-fn write_token(agents_dir: &Path, handle: &str, token: &str) -> Result<(), String> {
+pub(crate) fn write_token(agents_dir: &Path, handle: &str, token: &str) -> Result<(), String> {
     std::fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)

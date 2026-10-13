@@ -270,6 +270,33 @@ pub fn unseal(sealed: &str, key: &MachineKey, secret_id: i64) -> Result<Vec<u8>>
     open_v1(&raw, key, INFO, secret_id.to_string().as_bytes()).ok_or_else(cant)
 }
 
+/// What a sealed conversation starts with, before its bytes: its domain, agent and conversation, so nothing
+/// sealed as something else (a secret, another agent's conversation) opens as this one.
+fn conversation_bound(handle: &str, session_id: &str) -> Vec<u8> {
+    format!("pointman conversation v1\n{handle}\n{session_id}\n").into_bytes()
+}
+
+/// A Claude Code conversation's file (an agent moved to another machine, MB-418), sealed with age to that
+/// machine's key (`recipient`, its public key in base64): the raw age file, bound to the agent and its
+/// conversation. The machine opens it with [`unseal_conversation`]; whoever carries it in between can't.
+pub fn seal_conversation(payload: &[u8], recipient: &str, handle: &str, session_id: &str) -> Result<Vec<u8>> {
+    let r = age::x25519::Recipient::from_str(&age_recipient(recipient)?)
+        .map_err(|_| SecretError("not an X25519 public key".into()))?;
+    age::encrypt(&r, &[conversation_bound(handle, session_id), payload.to_vec()].concat())
+        .map_err(|_| SecretError("couldn't seal it".into()))
+}
+
+/// A conversation's file, if this machine's key opens it and it's this agent's conversation.
+pub fn unseal_conversation(sealed: &[u8], key: &MachineKey, handle: &str, session_id: &str) -> Result<Vec<u8>> {
+    let opened = age::decrypt(&key.age_identity()?, sealed)
+        .map_err(|_| SecretError("this machine's key can't open it: it was sealed for another".into()))?;
+    let b = conversation_bound(handle, session_id);
+    if !opened.starts_with(&b) {
+        return err("that sealed copy is another agent's, or another conversation");
+    }
+    Ok(opened[b.len()..].to_vec())
+}
+
 // ------------------------------------------------------------------ files
 
 fn env_line() -> Regex {
@@ -657,6 +684,23 @@ mod tests {
 
     /// shipwright's review, B1: a terminal's key and a secret can't pass for each other, so no vault
     /// job (reseal, save) opens a terminal's key, and a key sealed for one machine or kind opens for no other.
+    #[test]
+    fn a_conversation_opens_only_on_its_machine_for_its_agent() {
+        let key = MachineKey::from_bytes([7u8; 32]);
+        let text = b"{\"type\":\"user\",\"cwd\":\"/home/j\"}\n".repeat(1000);
+        let sealed = seal_conversation(&text, &key.public_key(), "rtx-render", "fe64a1ca").unwrap();
+        assert!(sealed.starts_with(AGE_HEADER), "an age file, uploaded as it is");
+        assert_eq!(unseal_conversation(&sealed, &key, "rtx-render", "fe64a1ca").unwrap(), text);
+        // another machine, agent or conversation: not opened
+        assert!(unseal_conversation(&sealed, &MachineKey::from_bytes([8u8; 32]), "rtx-render", "fe64a1ca").is_err());
+        assert!(unseal_conversation(&sealed, &key, "scene", "fe64a1ca").is_err());
+        assert!(unseal_conversation(&sealed, &key, "rtx-render", "00000000").is_err());
+        // and no secret opens as one, nor one as a secret
+        let secret = B64.decode(seal(b"x", &key.public_key(), 1, true).unwrap()).unwrap();
+        assert!(unseal_conversation(&secret, &key, "rtx-render", "fe64a1ca").is_err());
+        assert!(unseal(&B64.encode(&sealed), &key, 1).is_err());
+    }
+
     #[test]
     fn a_terminals_key_is_its_own_domain() {
         let key = MachineKey::from_bytes([5u8; 32]);
