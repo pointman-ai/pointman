@@ -154,6 +154,14 @@ def fts_search(cond: str) -> str:
     return pg.fts_search(cond)
 
 
+def fts_search_items(cond: str) -> str:
+    """SQL: items matching an fts_query (the first parameter) and `cond` (over items i, its parameters
+    next), best first, each with its id and `relevance`, at most the last parameter's number of them."""
+    from . import pg
+
+    return pg.fts_search_items(cond)
+
+
 def _errors(name: str) -> tuple:
     import psycopg
 

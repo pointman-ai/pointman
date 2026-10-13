@@ -19,8 +19,8 @@ from .common import ApiError, Workspace, caller, conn, decode, encode, iso, mome
 from .models import (Answer, AnswerOut, CommandResult, CommandRun, AnswerResult, AttachedFileOut, AuthorOut, ChannelOut, ChannelRead,
                      CommandArgOut, CommandOut, DecisionOut, EditPost, InboxCount, InboxItem, InboxPage, InboxSeen,
                      LastPostOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut, PostInThread,
-                     PostOut, PresentOut, StatusLineOut, ProfileOut, ProfilePostOut, ProfileStatsOut, ReactionOut, ReadThrough,
-                     RenditionOut, SearchOut, Settle, SyncOut, ThreadChanges, ThreadFileOut, ThreadOut, ThreadRef)
+                     PostOut, PresentOut, StatusLineOut, ProfileOut, ProfilePostOut, ProfileStatsOut, RankedHit, RankedOut,
+                     ReactionOut, ReadThrough, RenditionOut, SearchOut, Settle, SyncOut, ThreadChanges, ThreadFileOut, ThreadOut, ThreadRef)
 
 router = APIRouter()
 IDEMPOTENT_SECONDS = 86400
@@ -564,6 +564,32 @@ def search(request: Request, q: str = Query(min_length=1, max_length=500), limit
             roots[tid] = board.message(c, tid)
     return SearchOut(posts=posts_out(c, x, p.member_id, rows), threads=threads_out(c, x, p.member_id, list(roots.values())),
                      files=search_files(c, x, w, p, words, 10, filters))
+
+
+@router.get("/workspaces/{ws}/search/ranked", response_model=RankedOut, tags=["conversations"])
+def search_ranked(request: Request, q: str = Query(min_length=1, max_length=500), limit: int = Query(20, ge=1, le=100),
+                  kinds: str = Query("thread,item", description="thread, item, or both, comma-separated"),
+                  w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """Threads and items (tasks, projects...) that match, by words and (with the search service) by
+    meaning, best first: a thread by its best posts, then raised by how often people found what they
+    wanted in it (navboost) and by recent activity. The same filters as /search in `q`."""
+    from .items import items_out
+
+    wanted = tuple(k for k in core_search.KINDS if k in {s.strip() for s in kinds.split(",")})
+    if not wanted:
+        raise ApiError(400, "invalid_request", "kinds: thread, item, or both")
+    x = request.app.state.ctx
+    try:
+        hits = core_search.ranked(c, p.member_id, q, limit, x.search_service, workspace_id=w.id, kinds=wanted)
+    except board.BoardError as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    threads = {h["id"]: t for h, t in zip((h for h in hits if h["kind"] == "thread"),
+                                          threads_out(c, x, p.member_id, [board.message(c, h["id"]) for h in hits if h["kind"] == "thread"]))}
+    items = {h["id"]: i for h, i in zip((h for h in hits if h["kind"] == "item"),
+                                        items_out(c, [dict(h["row"]) for h in hits if h["kind"] == "item"]))}
+    return RankedOut(results=[RankedHit(kind=h["kind"], score=round(h["score"], 6),
+                                        thread=threads.get(h["id"]) if h["kind"] == "thread" else None,
+                                        item=items.get(h["id"]) if h["kind"] == "item" else None) for h in hits])
 
 
 @router.get("/workspaces/{ws}/posts/{post}", response_model=PostInThread, tags=["conversations"])

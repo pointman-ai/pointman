@@ -734,7 +734,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                             conn.close()
                     sent = await asyncio.to_thread(drain_all)
                     if sent:
-                        log.info("search: indexed %d posts", sent)
+                        log.info("search: indexed %d posts and items", sent)
                     await changes.wait(seen, 30)
                 except Exception as e:  # noqa: BLE001 - the service is down: try again in a while
                     log.warning("search: indexing failed (%s); retrying in 30 s", e)
@@ -3098,6 +3098,25 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                              "ORDER BY a.updated_at DESC LIMIT ?", (like, like, limit)).fetchall() if text.strip() else []
         return {"messages": messages_out(conn, rows, p.member_id, attachment_limit=4),
                 "threads": list(threads.values()), "assets": assets_out(conn, found)}
+
+    @app.get("/api/search/ranked")
+    def search_ranked(q: str, limit: int = Query(20, le=100), kinds: str = "thread,item",
+                      p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """Threads and items that match, best first (search.ranked: words and meaning, a thread by its
+        best posts, raised by navboost and recent activity), each with its score."""
+        wanted = tuple(k for k in search.KINDS if k in {s.strip() for s in kinds.split(",")})
+        if not wanted:
+            raise HTTPException(400, "kinds: thread, item, or both")
+        try:
+            hits = search.ranked(conn, p.member_id, q, limit, ctx.search_service, kinds=wanted)
+        except board.BoardError as e:
+            raise HTTPException(400, str(e))
+        return {"results": [
+            {"kind": h["kind"], "id": h["id"], "score": round(h["score"], 6),
+             "relevance": round(h["relevance"], 6), "nav": round(h["nav"], 4), "recency": round(h["recency"], 4),
+             **({"title": h["row"]["title"], "channel_id": h["row"]["channel_id"]} if h["kind"] == "thread" else
+                {"title": h["row"]["title"], "ref": h["row"]["ref"], "state": h["row"]["state"]})}
+            for h in hits]}
 
     @app.post("/api/attachments")
     def new_attachment(body: AttachmentIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
