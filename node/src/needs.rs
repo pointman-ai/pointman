@@ -26,12 +26,17 @@ const KINDS: [&str; 5] = ["permission", "question", "auth", "setup", "decision"]
 const SETTLE: Duration = Duration::from_secs(1);
 /// After a report that didn't reach core.
 const RETRY: Duration = Duration::from_secs(30);
+/// After one core didn't take all of (it refused a record, or the set): sent again, unchanged, in case what it
+/// depended on has changed since (a person joined, the machine's token was bound).
+const AGAIN: Duration = Duration::from_secs(300);
 
 pub struct Needs {
     machine: String,
     stream: Arc<Stream>,
     held: Mutex<BTreeMap<String, NeedRecord>>,
     changed: Notify,
+    /// What core last refused, to say so once rather than at each resend.
+    refused: Mutex<String>,
     /// When this process started (unix ms), and its sets so far.
     incarnation: u64,
     rev: AtomicU64,
@@ -100,6 +105,7 @@ impl Needs {
             stream,
             held: Mutex::default(),
             changed: Notify::new(),
+            refused: Mutex::default(),
             incarnation,
             rev: AtomicU64::new(0),
         })
@@ -118,13 +124,18 @@ impl Needs {
     }
 
     async fn run(self: Arc<Self>) {
-        // what core has, as far as the node knows
+        // what core has, as far as the node knows, and whether it took all of it
         let mut sent: Option<Vec<Value>> = None;
+        let mut whole = true;
+        let mut again = false;
         loop {
             let set = self.records();
-            if sent.as_ref() != Some(&set) {
+            if again || sent.as_ref() != Some(&set) {
                 match self.send(&set).await {
-                    Ok(()) => sent = Some(set),
+                    Ok(took) => {
+                        sent = Some(set);
+                        whole = took;
+                    }
                     Err(e) => {
                         warn!("needs: reporting {} records to core: {e}; again in {} s", set.len(), RETRY.as_secs());
                         tokio::select! {
@@ -135,14 +146,22 @@ impl Needs {
                     }
                 }
             }
-            self.changed.notified().await;
+            again = false;
+            if whole {
+                self.changed.notified().await;
+            } else {
+                tokio::select! {
+                    _ = self.changed.notified() => {}
+                    _ = tokio::time::sleep(AGAIN) => again = true,
+                }
+            }
             tokio::time::sleep(SETTLE).await;
         }
     }
 
-    /// Ok when core has it (but for the records it left out, which are logged), or never will (it refused the
-    /// set, or doesn't take records yet): sending it again wouldn't change that.
-    async fn send(&self, set: &[Value]) -> Result<(), String> {
+    /// Whether core took all of it (Ok(false): it refused some records, or the set, or doesn't take records
+    /// yet, and it's sent again later); Err when it didn't get there.
+    async fn send(&self, set: &[Value]) -> Result<bool, String> {
         let rev = self.rev.fetch_add(1, Ordering::SeqCst) + 1;
         let body = json!({"incarnation": self.incarnation, "rev": rev, "records": set});
         let raw = serde_json::value::to_raw_value(&body).map_err(|e| e.to_string())?;
@@ -151,30 +170,35 @@ impl Needs {
             .call("PUT", "/v1/node/needs", &Map::new(), &BTreeMap::new(), Some(&raw))
             .await
             .map_err(|e| format!("{e:?}"))?;
-        match r.status {
+        let said = r.body.as_ref().map(|b| b.get().chars().take(600).collect::<String>()).unwrap_or_default();
+        let refused = match r.status {
             200..=299 => {
-                let answer: Value =
-                    r.body.as_ref().and_then(|b| serde_json::from_str(b.get()).ok()).unwrap_or_default();
-                for x in answer["refused"].as_array().into_iter().flatten().take(10) {
-                    warn!(
-                        "needs: core left out {}: {}",
-                        x["id"].as_str().unwrap_or("a record"),
-                        x["why"].as_str().unwrap_or("?")
-                    );
-                }
-                Ok(())
+                let answer: Value = serde_json::from_str(&said).unwrap_or_default();
+                answer["refused"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .take(10)
+                    .map(|x| {
+                        format!("{}: {}", x["id"].as_str().unwrap_or("a record"), x["why"].as_str().unwrap_or("?"))
+                    })
+                    .collect::<Vec<_>>()
+                    .join("; ")
             }
-            404 | 405 => {
-                info!("needs: core doesn't take records yet ({})", r.status);
-                Ok(())
+            404 | 405 => format!("core doesn't take records yet ({})", r.status),
+            400..=499 => format!("core refused the set ({}): {said}", r.status),
+            s => return Err(format!("core answered {s}")),
+        };
+        let mut last = self.refused.lock().unwrap();
+        if refused != *last {
+            if refused.is_empty() {
+                info!("needs: core takes every record again");
+            } else {
+                warn!("needs: {refused}; sent again every {} min", AGAIN.as_secs() / 60);
             }
-            400 | 403 | 409 | 422 => {
-                let why = r.body.as_ref().map(|b| b.get().chars().take(300).collect::<String>()).unwrap_or_default();
-                warn!("needs: core refused the set ({}): {why}", r.status);
-                Ok(())
-            }
-            s => Err(format!("core answered {s}")),
+            *last = refused.clone();
         }
+        Ok(refused.is_empty())
     }
 }
 

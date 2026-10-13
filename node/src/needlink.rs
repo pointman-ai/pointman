@@ -54,9 +54,19 @@ pub fn valid_key(key: &str) -> bool {
         })
 }
 
-/// Text as the registry takes it: one line, no control characters, at most `max` characters.
+/// Text as the registry takes it: one line, no control characters, at most `max` bytes of UTF-8 (core counts
+/// bytes, as OSC 7501 does: a title of 192 characters in another script is far more), cut at a character with
+/// "…" when it's longer.
 pub fn clean(s: &str, max: usize) -> String {
-    crate::hooks::one_line(s, max)
+    let line = crate::hooks::one_line(s, usize::MAX);
+    if line.len() <= max {
+        return line;
+    }
+    let mut end = max.saturating_sub('…'.len_utf8());
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &line[..end])
 }
 
 /// What one reporter raised, by key.
@@ -130,6 +140,19 @@ pub mod tests {
 
     fn need(key: &str, title: &str) -> NeedRecord {
         NeedRecord { key: key.into(), state: "blocked", kind: None, app: None, title: title.into(), msg: None }
+    }
+
+    #[test]
+    fn text_is_cut_to_bytes_at_a_character() {
+        for (s, max) in
+            [("é".repeat(150), 192), ("日本語".repeat(100), 192), ("🦀".repeat(600), 2048), ("a".repeat(500), 192)]
+        {
+            let c = clean(&s, max);
+            assert!(c.len() <= max && c.ends_with('…'), "{} bytes", c.len());
+            assert!(c.len() > max - 8, "it keeps what fits: {} of {max}", c.len());
+        }
+        assert_eq!(clean("two\nlines\tand\u{85}more", 192), "two lines and more");
+        assert_eq!(clean("short", 192), "short");
     }
 
     #[test]
