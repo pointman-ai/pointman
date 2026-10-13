@@ -14,20 +14,23 @@ from __future__ import annotations
 import re
 import sqlite3
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 
 from .. import agent_registry, audit, board, node_binding, sessions, waking
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .conversations import actor, thread_row, visible
-from .models import (AgentChanges, AgentLimits, AgentOut, AgentRegistration, AgentSessionOut, AtWorkOut, AuthorOut,
-                     AvailableOut, LastSeenOut, NodeAgentRegistration, Page, RecentOut, RunActivityOut, RunItemEpicOut,
-                     RunItemOut, RunOut, UnregisteredAgentOut)
+from .jobs import job_out
+from .models import (AgentChanges, AgentLimits, AgentMove, AgentOut, AgentRegistration, AgentSessionOut, AtWorkOut,
+                     AuthorOut, AvailableOut, JobOut, LastSeenOut, NodeAgentRegistration, Page, RecentOut,
+                     RunActivityOut, RunItemEpicOut, RunItemOut, RunOut, UnregisteredAgentOut)
 
 router = APIRouter()
 RUN_SELECT = """SELECT r.*, m.handle, m.name, m.kind AS member_kind, c.workspace_id AS run_workspace FROM agent_runs r
                 JOIN members m ON m.id = r.member_id JOIN channels c ON c.id = r.channel_id"""
 REF = re.compile(r"\b([A-Z][A-Z0-9]{0,9}-\d{1,6})\b")       # an item's ref in a post: MB-123
+REGISTER_KIND = "agents.register"       # a node registers agents where they run (a Needs you tap)
+MOVE_KIND = "agents.move"               # a node moves an agent's session into its herdr (…/agents/{handle}/move)
 
 
 def runs_seen(w: Workspace, p) -> tuple[str, tuple]:
@@ -521,7 +524,11 @@ def agent_session(handle: str, w: Workspace = Depends(workspace), p=Depends(acto
     asks as you)."""
     if p.token_kind != "app" or w.role not in ("owner", "admin"):
         raise ApiError(403, "forbidden", "only a workspace's owners and admins look up an agent's session")
-    row = agent_row(c, w, handle, sessions_too=True)
+    return session_out(c, agent_row(c, w, handle, sessions_too=True))
+
+
+def session_out(c: sqlite3.Connection, row: sqlite3.Row) -> AgentSessionOut:
+    """The agent's conversation, where, and whether it's open now, as core knows it (…/session and …/move)."""
     m = c.execute("SELECT session_id, cwd, machine FROM members WHERE id = ?", (row["id"],)).fetchone()
     run = c.execute("""SELECT session_id FROM agent_runs WHERE member_id = ? AND session_id IS NOT NULL
                        ORDER BY id DESC LIMIT 1""", (row["id"],)).fetchone()
@@ -538,12 +545,48 @@ def agent_session(handle: str, w: Workspace = Depends(workspace), p=Depends(acto
         open=None if sid is None else bool(resident or (seen and seen["status"] in sessions.OPEN)))
 
 
+@router.post("/workspaces/{ws}/agents/{handle}/move", response_model=JobOut, status_code=201, tags=["agents"])
+def move_agent(handle: str, body: AgentMove, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
+               c: sqlite3.Connection = Depends(conn)):
+    """Move an agent's session into its machine's node from any machine (`pointman agents move`, #board-eng
+    [9487]): an `agents.move` job for that machine's node, which waits for the session to be idle, ends it,
+    resumes it in its own herdr session and registers it (PUT /v1/node/agents/{handle}/registration). The machine
+    is `node`, else the one core knows for its session (…/session). Owners and admins, through an app; audited.
+    409 when core knows no machine, or that machine's node isn't on the stream taking `agents.move`. Follow the
+    job with GET …/jobs/{job}."""
+    if p.token_kind != "app" or w.role not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", "only a workspace's owners and admins move an agent")
+    row = agent_row(c, w, handle, sessions_too=True)
+    known = session_out(c, row)
+    machine = sessions.clean_machine(body.node) or known.machine
+    if not machine:
+        raise ApiError(409, "conflict", f"core doesn't know which machine runs @{row['handle']}: name it with --node")
+    if not request.app.state.ctx.streams.takes(machine, MOVE_KIND, w.id):
+        raise ApiError(409, "conflict", f"{machine}'s node isn't connected, or doesn't take {MOVE_KIND}: update it "
+                                        "(`pointman upgrade` there)")
+    a = agent_out(row)      # its settings in the registry, or the defaults when it isn't registered
+    params = {"handle": row["handle"], "session_id": known.session_id, "folder": known.folder,
+              "dry_run": body.dry_run, "model": a.model, "mcp": a.mcp, "mcp_servers": a.mcp_servers,
+              "permissions": a.permissions, "signed": body.signed}
+    t = core_db.now()
+    with core_db.transaction(c):
+        rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+                                                 created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                           RETURNING id""",
+                        (MOVE_KIND, core_db.dumps(params), p.handle, p.member_id, machine, w.id, t, t)).fetchone()[0]
+        audit.by(c, p, "agent.move", encode("member", row["id"]),
+                 {"handle": row["handle"], "machine": machine, "job": rid, "dry_run": body.dry_run}, w.id)
+    return job_out(c.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone())
+
+
 @router.put("/node/agents/{handle}/registration", response_model=AgentOut, include_in_schema=False)
 def node_register_agent(handle: str, body: NodeAgentRegistration, p=Depends(caller),
                         c: sqlite3.Connection = Depends(conn)):
     """A node doing an `agents.register` job (a person's tap on Needs you): the agent registered on the node's
     own machine, as the person who tapped, once the node has checked the folder against its allowlist. Only a
-    handle the job names, in the folder it names, and only for an owner's or admin's job."""
+    handle the job names, in the folder it names, and only for an owner's or admin's job. Or an `agents.move` job
+    (…/agents/{handle}/move): only its handle, in the folder the node found (it checks its own allowlist), and
+    never a dry run's."""
     if not node_binding.is_node(p):
         raise ApiError(403, "forbidden", "this is a node's, with its node's token")
     machine = sessions.clean_machine(body.machine)
@@ -551,14 +594,21 @@ def node_register_agent(handle: str, body: NodeAgentRegistration, p=Depends(call
         node_binding.check(c, p, machine)
     except node_binding.Mismatch as e:
         raise ApiError(403, "forbidden", str(e)) from None
-    job = c.execute("SELECT * FROM requests WHERE id = ? AND kind = 'agents.register'", (body.job,)).fetchone()
+    job = c.execute("SELECT * FROM requests WHERE id = ? AND kind IN (?, ?)",
+                    (body.job, REGISTER_KIND, MOVE_KIND)).fetchone()
     if job is None or job["status"] != "running" or job["claimed_by"] != p.name or job["machine"] != machine:
-        raise ApiError(403, "forbidden", f"job {body.job} isn't an agents.register job this node is doing on {machine}")
+        raise ApiError(403, "forbidden", f"job {body.job} isn't an {REGISTER_KIND} or {MOVE_KIND} job this node is "
+                                         f"doing on {machine}")
     params = core_db.loads(job["params"], {}) or {}
     h = handle.lstrip("@").lower()
-    if h not in (params.get("handles") or []):
+    if job["kind"] == MOVE_KIND:
+        if params.get("handle") != h:
+            raise ApiError(403, "forbidden", f"job {body.job} moves @{params.get('handle')}, not @{h}")
+        if params.get("dry_run"):
+            raise ApiError(403, "forbidden", f"job {body.job} is a dry run: it registers nothing")
+    elif h not in (params.get("handles") or []):
         raise ApiError(403, "forbidden", f"job {body.job} doesn't register @{h}")
-    if (want := (params.get("folders") or {}).get(h)) and want != body.folder:
+    elif (want := (params.get("folders") or {}).get(h)) and want != body.folder:
         raise ApiError(403, "forbidden", f"job {body.job} registers @{h} in {want}, not {body.folder}")
     ws = c.execute("""SELECT w.id, w.slug, w.name, m.role FROM workspaces w JOIN workspace_members m
                       ON m.workspace_id = w.id AND m.member_id = ? WHERE w.id = ?""",

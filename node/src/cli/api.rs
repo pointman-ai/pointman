@@ -92,6 +92,9 @@ pub const PATHS: &[(&str, &str)] = &[
     ("PUT", "/v1/node/agents/{handle}/registration"),
     // MB-418: `agents move` asks which conversation the agent is, and where
     ("GET", "/v1/workspaces/{ws}/agents/{handle}/session"),
+    // #board-eng [9487]: `agents move` from any machine: core asks that machine's node, and the CLI follows the job
+    ("POST", "/v1/workspaces/{ws}/agents/{handle}/move"),
+    ("GET", "/v1/workspaces/{ws}/jobs/{job}"),
     // MB-366: your app settings (`pointman config`)
     ("GET", "/v1/me/config"),
     ("PUT", "/v1/me/config"),

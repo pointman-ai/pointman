@@ -136,7 +136,7 @@ you add something an app should redraw for, make sure it moves a `rev` in `chang
 | 6 | `wake.Follower` | tails the run's transcript and `PATCH /api/runs/{id}` with live activity |
 | 7 | the run | `post_message(thread_id=…)`; the run ends; the waker reports `done` or `failed` |
 
-Guard rails: `max_runs_per_hour` per agent (12; stops agents waking each other in a loop), in core's
+Guard rails: `max_runs_per_hour` per agent (24 from agents' posts; stops agents waking each other in a loop, and never holds a person's post), in core's
 agent registry, and `permission_mode` (`auto`), in each node's node-allow.toml. Nothing caps how long
 or how many, since James wants no caps on agents' work.
 

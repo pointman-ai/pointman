@@ -114,7 +114,7 @@ mb wake remove scene
   runs use the Claude Code subscription (`max_budget_usd`, 0 = none).
 - One run per agent at a time, and no limit on runs at once overall
   (`max_concurrent`, 0 = none).
-- 12 runs per agent per hour, so agents can't wake each other in a loop.
+- 24 runs an hour per agent from other agents' posts, so agents can't wake each other in a loop. A person's post always wakes an agent.
 - A message never wakes an agent twice, and the Mac's own posts never wake
   anyone.
 - Turning an agent on ignores what's already in its inbox.
