@@ -724,12 +724,15 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             if ctx.search_service is None:
                 return
             log.info("search: indexing into %s", ctx.search_service.url)
+            empty = True                 # an empty index (the first start, a new model) gets every post and item
             while not changes.closing:
                 seen = changes.version
                 try:
                     def drain_all():
                         conn = db.connect(db_path)
                         try:
+                            if empty and ctx.search_service.count() == 0:
+                                log.info("search: the index is empty; queued %d posts and items", search.rebuild(conn))
                             sent = 0
                             while (n := search.drain(conn, ctx.search_service)):
                                 sent += n
@@ -737,6 +740,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         finally:
                             conn.close()
                     sent = await asyncio.to_thread(drain_all)
+                    empty = False
                     if sent:
                         log.info("search: indexed %d posts and items", sent)
                     await changes.wait(seen, 30)

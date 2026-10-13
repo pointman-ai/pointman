@@ -69,6 +69,12 @@ class Service:
             "q": q, "limit": limit, "kinds": kinds, "channel_ids": channel_ids, "workspace_ids": workspace_ids,
             "author_id": author_id, "after": after, "before": before})["hits"]]
 
+    def count(self) -> int:
+        """How many points the index holds (0: new, or a new model)."""
+        r = self.http.get(self.url + "/health")
+        r.raise_for_status()
+        return r.json()["count"]
+
     def delete_items(self, ids: list[int]) -> None:
         self._post("/delete", {"ids": ids, "kind": "item"})
 

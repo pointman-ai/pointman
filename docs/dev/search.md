@@ -41,6 +41,10 @@ decays it to now and doesn't write anything.
   every post let the longest threads win every query (MRR 0.84 → 0.39).
 - **Fusing:** reciprocal rank fusion, `Σ w / (60 + rank)`, with meaning counted ×2. Threads and tasks are fused
   separately, so each has its own best at the top.
+- **Running:** on the board's server since 13 October, in `deploy/docker-compose.yml`: `search` (the API), `tei`
+  (`bge-small-en-v1.5` on the CPU, 1 GB at most; about 0.5 GB used) and `qdrant` (512 MB at most). They took the
+  unused router's place. Core fills an empty index itself (a new box, a new model), and if the service is down,
+  search falls back to words alone.
 - **Where:** `search.ranked()`, at `GET /v1/workspaces/{ws}/search/ranked?kinds=thread,item`,
   `/api/search/ranked`, and in the MCP `search` tool with `find="threads"`, `"tasks"` or `"threads,tasks"`.
   The post search is unchanged.
