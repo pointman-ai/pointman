@@ -8,7 +8,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, Response
 
 from .. import engage
-from .common import Workspace, conn, decode, encode, not_found, person, workspace
+from .common import ApiError, Workspace, conn, decode, encode, not_found, person, workspace
 from .conversations import thread_row
 from .items import item_row
 from .models import EngagementClose, EngagementOpen, EngagementOpened
@@ -24,8 +24,9 @@ def open_engagement(body: EngagementOpen, w: Workspace = Depends(workspace), p=D
         kind, sid = "thread", thread_row(c, w, p, body.subject)["id"]
     else:
         kind, sid = "item", item_row(c, w, body.subject)["id"]
-    return EngagementOpened(id=encode("engagement", engage.open_(c, w.id, p.member_id, kind, sid, body.source,
-                                                                 body.query)))
+    if (eid := engage.open_(c, w.id, p.member_id, kind, sid, body.source, body.query)) is None:
+        raise ApiError(403, "forbidden", "only people's visits are logged")
+    return EngagementOpened(id=encode("engagement", eid))
 
 
 @router.post("/workspaces/{ws}/engagements/{eng}/close", status_code=204, tags=["attention"])

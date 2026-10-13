@@ -691,6 +691,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     await asyncio.to_thread(prune_events)
                 except Exception:
                     log.exception("event log pruning failed")
+                try:
+                    await asyncio.to_thread(sweep_engagement)
+                except Exception:
+                    log.exception("engagement sweep failed")
                 await asyncio.sleep(3600)
 
         async def shadow_routing():
@@ -1588,6 +1592,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         conn = db.connect(db_path)
         try:
             return db.prune_events(conn)
+        finally:
+            conn.close()
+
+    def sweep_engagement() -> int:
+        """Visits never closed (engage.sweep): good if they posted, else closed with no verdict."""
+        conn = db.connect(db_path)
+        try:
+            return engage.sweep(conn)
         finally:
             conn.close()
 
@@ -3004,7 +3016,10 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
             if row is None:
                 raise HTTPException(404, "no such item")
             ws = row[0]
-        return {"id": engage.open_(conn, ws, p.member_id, body.subject_kind, body.subject_id, body.source, body.query)}
+        if (eid := engage.open_(conn, ws, p.member_id, body.subject_kind, body.subject_id, body.source,
+                                body.query)) is None:
+            raise HTTPException(403, "only people's visits are logged")
+        return {"id": eid}
 
     @app.post("/api/engagements/{eid}/close")
     def close_engagement(eid: int, body: EngagementCloseIn, p: Principal = Depends(viewer), conn=Depends(get_db)):

@@ -1375,8 +1375,10 @@ CREATE TABLE IF NOT EXISTS engagement (
     closed_at double precision,
     dwell double precision,
     read_to_end integer NOT NULL DEFAULT 0,
-    posted integer NOT NULL DEFAULT 0
+    posted integer NOT NULL DEFAULT 0,
+    had_unread integer NOT NULL DEFAULT 0
 );
+CREATE INDEX IF NOT EXISTS engagement_open ON engagement(opened_at) WHERE closed_at IS NULL;
 CREATE INDEX IF NOT EXISTS engagement_member ON engagement(member_id, subject_kind, subject_id, opened_at);
 CREATE TABLE IF NOT EXISTS nav_counters (
     subject_kind text NOT NULL,
@@ -1386,6 +1388,16 @@ CREATE TABLE IF NOT EXISTS nav_counters (
     bad double precision NOT NULL DEFAULT 0,
     updated_at double precision NOT NULL,
     PRIMARY KEY (subject_kind, subject_id, query_key)
+);
+-- each person's last good and last bad to a nav_counters row: one of each a day (engage.VOTE_EVERY)
+CREATE TABLE IF NOT EXISTS nav_votes (
+    member_id bigint NOT NULL,
+    subject_kind text NOT NULL,
+    subject_id bigint NOT NULL,
+    query_key text NOT NULL,
+    which text NOT NULL,
+    at double precision NOT NULL,
+    PRIMARY KEY (member_id, subject_kind, subject_id, query_key, which)
 );
 
 -- who mentions and answers whom in a workspace (agentrank.py), for @ suggestions: src → dst grows by one when
