@@ -27,6 +27,24 @@ OFFLINE = 120                                 # a node not seen for this long is
 CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 
 
+# the machines whose nodes are on the stream now, bound to them (app.py sets it to Streams'), for who's online
+streaming = lambda: set()  # noqa: E731
+
+
+def text_ok(v) -> bool:
+    """Text Postgres and JSON can carry: UTF-8 (no lone surrogate, which a JSON escape can make)."""
+    try:
+        v.encode("utf-8")
+        return True
+    except UnicodeEncodeError:
+        return False
+
+
+def safe(v: str) -> str:
+    """Text to say back, whatever came in: a lone surrogate becomes "?"."""
+    return v.encode("utf-8", "replace").decode("utf-8")
+
+
 class Refused(Exception):
     def __init__(self, message: str, status: int = 400):
         super().__init__(message)
@@ -66,7 +84,7 @@ def clean(raw: dict, prefix: str, people: dict[str, int]) -> dict:
     texts = {}
     for key, most in (("title", MAX_TITLE), ("msg", MAX_MSG)):
         v = raw.get(key)
-        if v is not None and (not isinstance(v, str) or len(v.encode()) > most or CONTROL.search(v)):
+        if v is not None and (not isinstance(v, str) or not text_ok(v) or len(v.encode()) > most or CONTROL.search(v)):
             raise Refused(f"{rid}: {key} is one line of at most {most} bytes, with no control characters")
         texts[key] = v
     progress = raw.get("progress")
@@ -74,7 +92,7 @@ def clean(raw: dict, prefix: str, people: dict[str, int]) -> dict:
                                  or state not in ("working", "blocked")):
         raise Refused(f"{rid}: progress is 0 to 100, with working or blocked")
     who = raw.get("for")
-    if not isinstance(who, list) or not who or not all(isinstance(h, str) for h in who):
+    if not isinstance(who, list) or not who or len(who) > 64 or not all(isinstance(h, str) and text_ok(h) for h in who):
         raise Refused(f"{rid}: for names the people it's for, by handle")
     members = []
     for h in who:
@@ -91,15 +109,25 @@ def clean(raw: dict, prefix: str, people: dict[str, int]) -> dict:
 
 def clean_action(rid: str, a) -> dict:
     """One button: open a link, or run a node command as the person who taps it (MB-276's mechanism)."""
-    if not isinstance(a, dict) or not isinstance(a.get("label"), str) or not 0 < len(a["label"]) <= 40:
-        raise Refused(f"{rid}: action has a label of at most 40 characters")
-    if set(a) == {"label", "open"} and isinstance(a["open"], str) and re.fullmatch(r"(https|pointman)://\S{1,500}", a["open"]):
+    if not isinstance(a, dict) or not isinstance(a.get("label"), str) or not 0 < len(a["label"]) <= 40 \
+            or not text_ok(a["label"]) or CONTROL.search(a["label"]):
+        raise Refused(f"{rid}: action has a label of at most 40 characters, on one line")
+    if set(a) == {"label", "open"} and isinstance(a["open"], str) and text_ok(a["open"]) \
+            and re.fullmatch(r"(https|pointman)://[^\s\x00-\x1f\x7f-\x9f]{1,500}", a["open"]):
         return {"label": a["label"], "open": a["open"]}
     if set(a) <= {"label", "command", "machine", "params"} and isinstance(a.get("command"), str) \
             and re.fullmatch(r"[a-z][a-z0-9_.-]{0,63}", a["command"]) and isinstance(a.get("machine"), str) \
-            and SEGMENT.fullmatch(a["machine"]) and isinstance(a.get("params", {}), dict):
+            and SEGMENT.fullmatch(a["machine"]) and isinstance(a.get("params", {}), dict) and params_ok(a.get("params", {})):
         return {"label": a["label"], "command": a["command"], "machine": a["machine"], "params": a.get("params", {})}
     raise Refused(f"{rid}: action opens an https:// or pointman:// link, or runs a command on a machine")
+
+
+def params_ok(params: dict) -> bool:
+    """A command's params: JSON of at most 4,096 bytes, in UTF-8."""
+    try:
+        return len(json.dumps(params, ensure_ascii=False).encode("utf-8")) <= 4096
+    except (UnicodeEncodeError, TypeError, ValueError):
+        return False
 
 
 def people_of(conn, workspace_id: int) -> dict[str, int]:
@@ -170,7 +198,7 @@ def replace_set(conn, workspace_id: int, prefix: str, raws: list, source: str) -
             r = clean(raw, prefix, people)
         except Refused as e:
             rid = raw.get("id") if isinstance(raw, dict) and isinstance(raw.get("id"), str) else None
-            refused.append({"id": rid[:MAX_ID] if rid else None, "why": e.message})
+            refused.append({"id": safe(rid[:MAX_ID]) if rid else None, "why": safe(e.message)})
             continue
         if any(r["id"] == k["id"] for k in records):
             refused.append({"id": r["id"], "why": "each id once: the first is kept"})
@@ -258,17 +286,29 @@ def clear(conn, workspace_id: int, rid: str, prefix: str) -> set[int]:
     return members
 
 
-def offline_machines(conn) -> set[str]:
-    """Machines whose node hasn't been seen for OFFLINE seconds (thread_status's rule)."""
-    return {r[0] for r in conn.execute("SELECT name FROM agents WHERE last_seen < ?", (db.now() - OFFLINE,))}
+def online_machines(conn) -> set[str]:
+    """Machines whose node is there: on the stream, or heard over HTTP (a heartbeat, or a report of its records)
+    in the last OFFLINE seconds. By the machine its node's token is bound to (node_binding), never the token's
+    own name; a machine with none of these isn't online."""
+    since = db.now() - OFFLINE
+    out = set(streaming())
+    out.update(r[0] for r in conn.execute("""SELECT n.machine FROM node_machines n JOIN tokens t ON t.id = n.token_id
+                                            JOIN agents a ON a.name = t.name WHERE a.last_seen > ?""", (since,)))
+    out.update(r[0] for r in conn.execute("SELECT prefix FROM needs_sources WHERE updated_at > ?", (since,)))
+    return out
+
+
+TERMINAL_RECORD = re.compile(r"([^/]+)/terminals/term_(\d{1,18})(/.*)?")
 
 
 def for_member(conn, member_id: int, workspace_id: int) -> list[dict]:
     """What waits on this person, newest first: blocked and error records, and done ones they haven't seen at
-    this version. An offline node's are hidden until it's back (its next set says what's still so)."""
+    this version. Hidden while they're stale, until the node's next set says what's still so: an offline node's,
+    and a terminal's that core has closed (its Open would lead nowhere)."""
     seen = {r["id"]: r["version"] for r in conn.execute(
         "SELECT id, version FROM needs_seen WHERE member_id = ? AND workspace_id = ?", (member_id, workspace_id))}
-    gone = None
+    online = None
+    open_terminals = None
     out = []
     for r in conn.execute(f"""SELECT * FROM needs_records WHERE workspace_id = ? AND state IN ({','.join('?' * len(SHOWN))})
                               ORDER BY updated_at DESC, id""", (workspace_id, *SHOWN)):
@@ -277,9 +317,16 @@ def for_member(conn, member_id: int, workspace_id: int) -> list[dict]:
         if r["state"] == "done" and seen.get(r["id"], 0) >= r["version"]:
             continue
         if r["source"].startswith("node:"):
-            gone = offline_machines(conn) if gone is None else gone
-            if r["source"][5:] in gone:
+            online = online_machines(conn) if online is None else online
+            if r["source"][5:] not in online:
                 continue
+            m = TERMINAL_RECORD.fullmatch(r["id"])
+            if m:
+                if open_terminals is None:
+                    open_terminals = {(t["machine"], t["id"]) for t in conn.execute(
+                        "SELECT machine, id FROM terminals WHERE workspace_id = ? AND closed_at IS NULL", (workspace_id,))}
+                if (m.group(1), int(m.group(2))) not in open_terminals:
+                    continue
         out.append(dict(r))
     return out
 

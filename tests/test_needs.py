@@ -2,6 +2,7 @@
 agent raises and clears its own, a person reads what waits on them and sees a done one off."""
 
 import itertools
+import json
 
 from messageboard.server import db
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
@@ -124,6 +125,41 @@ def test_an_agents_session_records_are_for_its_person(env):  # noqa: F811
     assert [r["id"] for r in mine(env)] == [other["id"]]
 
 
+def test_a_terminal_core_closed_hides_its_records_at_once(env):  # noqa: F811
+    bind(env)
+    sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine, kind, opened_at)
+                SELECT 7, 1, id, 'studio', 'shell', 0 FROM members WHERE handle = 'james'""")
+    rec = {**BUILD, "id": "studio/terminals/term_7/root"}
+    assert report(env, rec).json()["refused"] == [] and [r["id"] for r in mine(env)] == [rec["id"]]
+    # core closes it; the node hasn't said anything since (it's away, or slow)
+    sql(env, "UPDATE terminals SET closed_at = ? WHERE id = 7", (db.now(),))
+    assert mine(env) == []
+
+
+def test_hostile_text_is_refused_record_by_record(env):  # noqa: F811
+    bind(env)
+    lone = "\ud800"
+    bad = [{**BUILD, "id": "studio/checks/a", "title": lone},
+           {**BUILD, "id": "studio/checks/b", "msg": "ok" + lone},
+           {**BUILD, "id": "studio/checks/c", "for": ["james" + lone]},
+           {**BUILD, "id": "studio/checks/d", "action": {"label": "Go" + lone, "open": "https://x.example"}},
+           {**BUILD, "id": "studio/checks/e", "action": {"label": "Go", "open": "https://x.example/" + lone}},
+           {**BUILD, "id": "studio/checks/f", "action": {"label": "Go", "command": "a.b", "machine": "studio",
+                                                         "params": {"k": lone}}},
+           {**BUILD, "id": "studio/checks/g", "action": {"label": "Go", "command": "a.b", "machine": "studio",
+                                                         "params": {"k": "x" * 5000}}},
+           {**BUILD, "id": "studio/checks/" + lone}]
+    # json.dumps writes the lone surrogate as the escape \ud800, which a JSON body can carry and Python reads back
+    body = json.dumps({"incarnation": 1, "rev": next(REVS), "records": [BUILD, *bad]})
+    assert "\\ud800" in body
+    r = env["client"].put("/v1/node/needs", headers={**env["mac"], "Content-Type": "application/json"}, content=body)
+    assert r.status_code == 200, r.text
+    refused = r.json()["refused"]
+    assert len(refused) == len(bad), refused
+    assert all(x["why"].encode("utf-8") and (x["id"] is None or x["id"].encode("utf-8")) for x in refused)
+    assert [x["id"] for x in mine(env)] == [BUILD["id"]]
+
+
 def test_only_a_bound_node_reports_and_never_as_core_or_agents(env):  # noqa: F811
     assert report(env, BUILD).status_code == 403                             # bound to no machine yet
     assert report(env, BUILD, who="james").status_code == 403               # a person's app
@@ -179,12 +215,17 @@ def test_a_late_set_is_ignored_and_an_offline_nodes_records_hidden(env):  # noqa
     assert report(env, incarnation=2, rev=1).json()["stale"] is False and mine(env) == []
     assert report(env, BUILD, incarnation=1, rev=103).json()["stale"] is True and mine(env) == []
     assert report(env, BUILD, incarnation=2, rev=2).json()["stale"] is False and len(mine(env)) == 1
-    # the node goes quiet: hidden, not gone; back, shown again
-    sql(env, "INSERT INTO agents (name, last_seen) VALUES ('studio', ?) ON CONFLICT (name) DO UPDATE SET last_seen = excluded.last_seen",
-        (db.now() - 600,))
+    # the node goes quiet: hidden, not gone. Its presence is its token's ("mac", bound to studio), not a row
+    # named after the machine; its last report counts too
+    sql(env, "UPDATE needs_sources SET updated_at = ?", (db.now() - 600,))
+    sql(env, "INSERT INTO agents (name, last_seen) VALUES ('studio', ?)", (db.now(),))     # not its token: no matter
+    sql(env, "INSERT INTO agents (name, last_seen) VALUES ('mac', ?)", (db.now() - 600,))
     assert mine(env) == []
-    sql(env, "UPDATE agents SET last_seen = ? WHERE name = 'studio'", (db.now(),))
-    assert len(mine(env)) == 1
+    sql(env, "UPDATE agents SET last_seen = ? WHERE name = 'mac'", (db.now(),))
+    assert len(mine(env)) == 1                                                          # a heartbeat: back
+    sql(env, "UPDATE agents SET last_seen = ? WHERE name = 'mac'", (db.now() - 600,))
+    assert mine(env) == []
+    assert report(env, BUILD, incarnation=2, rev=3).json()["stale"] is False and len(mine(env)) == 1   # a report: back
 
 
 def test_a_full_size_program_id_fits_under_a_terminal(env):  # noqa: F811
