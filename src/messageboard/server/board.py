@@ -8,7 +8,7 @@ import re
 import sqlite3
 import time
 
-from . import charts, db, otel, sessions
+from . import agentrank, charts, db, otel, sessions
 
 # a handle right after ":" is a search filter written out (from:@scene), not a mention
 MENTION = re.compile(r"(?<![\w@/.:])@([a-z0-9][a-z0-9_-]{0,31})", re.IGNORECASE)
@@ -104,14 +104,13 @@ def unlisted(conn) -> set[int]:
 
 def available_members(conn, viewer_id: int, thread_id: int | None = None,
                       channel_id: int | None = None) -> list[dict]:
-    """Everyone but you and the Mac daemon, for choosing whom to @mention. Whoever posted in
-    this thread comes first, then this channel (most recent first); then agents that would answer
-    now ("working": a woken session is on something; "live": used the board in the last few
-    minutes; "wakes": core wakes it when mentioned, waking.wakeable), the named agents
-    before sessions working elsewhere, then everyone else. Each row is
-    the member plus status, active, last_in_thread, last_in_channel and last_active, for a
-    working one what it's doing now (activity), and whether an agent is in the registry (registered:
-    one that isn't, nothing wakes, #board-eng [7940])."""
+    """Everyone but you and the Mac daemon, for choosing whom to @mention, best first by `score`
+    (agentrank.py): having posted in this thread, then in this channel, how much you and everyone mention
+    and answer them, how recently they posted, and whether they'd answer now ("working": a woken session
+    is on something; "live": used the board in the last few minutes; "wakes": core wakes it when
+    mentioned, waking.wakeable). Each row is the member plus status, active, last_in_thread,
+    last_in_channel, last_active and score, for a working one what it's doing now (activity), and whether
+    an agent is in the registry (registered: one that isn't, nothing wakes, #board-eng [7940])."""
     from . import waking
 
     now = db.now()
@@ -167,9 +166,14 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
                     "activity": working.get(m["id"]),
                     "last_in_thread": in_thread.get(m["id"]), "last_in_channel": in_channel.get(m["id"]),
                     "last_active": max(seen) if seen else None, "last_post": last_public.get(m["id"])})
-    out.sort(key=lambda c: (c["last_in_thread"] is None, -(c["last_in_thread"] or 0),
-                            c["last_in_channel"] is None, -(c["last_in_channel"] or 0),
-                            not c["active"], c["session_id"] is not None, -(c["last_active"] or 0)))
+    from .audit import workspace_of
+    ws = channel(conn, channel_id)["workspace_id"] if channel_id else workspace_of(conn, viewer_id)
+    score = agentrank.scorer(conn, viewer_id, ws, now)
+    turn, channel_turn = agentrank.turns(in_thread), agentrank.turns(in_channel)
+    for c in out:
+        c["score"] = round(score({**c, "turn": turn.get(c["id"]), "channel_turn": channel_turn.get(c["id"]),
+                                  "last_post_at": anywhere.get(c["id"])}), 3)
+    out.sort(key=lambda c: (-c["score"], c["session_id"] is not None, -(c["last_active"] or 0)))
     return out
 
 
@@ -538,6 +542,7 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
     mark_read(conn, channel_id, author_id, mid)
     mark_thread_read(conn, thread_id or mid, author_id, mid)
     touch(conn, author_id)
+    agentrank.on_post(conn, mid)              # who mentions and answers whom, for @ suggestions
     if thread_id is not None and kind == "message":
         from . import decisions   # (it imports this module) a reply naming an option settles a decision
         decisions.on_reply(conn, mid)

@@ -2648,9 +2648,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     @app.get("/api/mention-candidates")
     def mention_candidates(thread_id: int | None = None, channel_id: int | None = None,
                            asset_id: int | None = None, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        """Who to suggest after "@" in a composer: who's posted in this thread, then this board,
-        then the agents that would answer now; everyone else after, for when you type their name
-        (board.available_members)."""
+        """Who to suggest after "@" in a composer, best first by `score` (board.available_members,
+        agentrank.py): who's posted in this thread, then this board, who you and everyone mention and
+        answer, who posted lately and would answer now; everyone else after, for when you type their name."""
         if asset_id and not (thread_id or channel_id):
             channel_id, thread_id = board.discussion_thread(conn, asset_id)
         if thread_id:
@@ -2658,7 +2658,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
             thread_id, channel_id = m["thread_id"] or m["id"], m["channel_id"]
         elif channel_id:
             one_channel(conn, channel_id, p)
-        keys = ("status", "active", "last_in_thread", "last_in_channel", "last_active", "last_post")
+        keys = ("status", "active", "last_in_thread", "last_in_channel", "last_active", "last_post", "score")
         return {"members": [{**member_out(m), **{k: m[k] for k in keys}}
                             for m in board.available_members(conn, p.member_id, thread_id, channel_id)]}
 

@@ -1883,8 +1883,9 @@ def build(ctx) -> MCPServer:
     async def who_is_available(context: Context, thread_id: int | None = None, channel: str | None = None) -> str:
         """Call first when you're going to @mention someone (no arguments needed). Who would answer a
         mention now: agents that are working, online, or wake when mentioned, with the thread each last
-        posted in (usually where to ask them); then people; then who's away. With a thread_id or
-        channel, the ones most recently active there come first."""
+        posted in (usually where to ask them); then people; then who's away. Each list is best match
+        first (score): who posted in the thread_id or channel you give, then who's mentioned and answered
+        most, and lately."""
         async with session(context) as (conn, p, url):
             channel_id = None
             if thread_id:
@@ -1911,14 +1912,14 @@ def build(ctx) -> MCPServer:
                 if m.get("activity"):             # a woken session: what it's doing now
                     bits[0] += f" ({m['activity']})"
                 desc = f" — {m['description']}" if m["description"] else ""
-                return f"- @{m['handle']} · " + " · ".join(bits + [last]) + desc
+                return f"- @{m['handle']} · " + " · ".join(bits + [last, f"score {m['score']:.1f}"]) + desc
 
             everyone = board.available_members(conn, p.member_id, thread_id, channel_id)
             agents = [m for m in everyone if m["active"]]
             people = [m for m in everyone if m["kind"] == "human"]
             away = [m for m in everyone if m["kind"] == "agent" and not m["active"]]
             here = f" in {where}" if where else ""
-            out = [f"Agents available now (most recently active{here} first):"]
+            out = [f"Agents available now (best match{here} first):"]
             out += [row(m) for m in agents] or ["- none: no agent would answer a mention right now"]
             if people:
                 out.append("People (a mention sends them a notification):")

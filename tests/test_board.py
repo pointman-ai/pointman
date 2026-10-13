@@ -716,9 +716,10 @@ def test_mention_candidates_put_active_agents_from_here_first(env, monkeypatch):
     monkeypatch.setattr(waking, "stream_kinds", lambda m: set())
     assert next(m for m in c.get("/api/mention-candidates", headers=james).json()["members"]
                 if m["handle"] == "sleepy")["active"] is False
-    # a board's view: the other thread's author comes first there
+    # a board's view: both posted there; @editor answered James (agentrank's 'follows'), so comes first
     got = c.get("/api/mention-candidates", params={"channel_id": general}, headers=james).json()["members"]
-    assert [m["handle"] for m in got if m["active"]][:2] == ["scene", "editor"]
+    assert [m["handle"] for m in got if m["active"]][:2] == ["editor", "scene"]
+    assert all(m["score"] >= n["score"] for m, n in zip(got, got[1:]))
     assert other["id"]
 
 

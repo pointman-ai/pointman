@@ -856,6 +856,8 @@ class AvailableOut(BaseModel):
     in_thread_at: str | None = Field(None, description="last posted in the thread you asked about")
     in_channel_at: str | None = Field(None, description="last posted in the channel you asked about")
     last_post: LastSeenOut | None = Field(None, description="where they last posted in a channel")
+    score: float = Field(0.0, description="how good a suggestion they are here (the list is best first): "
+                                          "posted in the thread or channel, mentioned and answered, recent, available")
 
 
 class AgentLimits(BaseModel):
