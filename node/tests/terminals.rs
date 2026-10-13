@@ -2139,11 +2139,10 @@ async fn a_shell_carries_on_when_the_stream_comes_back() {
 /// (the node's folder gives zsh theirs back at once).
 #[tokio::test]
 async fn zsh_marks_its_prompts_and_still_reads_your_files() {
-    let zsh = Path::new("/bin/zsh");
-    if !zsh.exists() {
-        eprintln!("no /bin/zsh here: skipped");
+    let Some(zsh) = on_path("zsh") else {
+        eprintln!("no zsh here: skipped");
         return;
-    }
+    };
     let dir = Scratch::new("tzsh");
     let home = dir.path("home");
     std::fs::create_dir_all(&home).unwrap();
@@ -2152,7 +2151,7 @@ async fn zsh_marks_its_prompts_and_still_reads_your_files() {
     let mut core = Mock::start(Opts::default()).await;
     let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(&dir, r#"["shell"]"#));
     let args = ["--kinds", "node_ping,terminal.open", "--machine", MACHINE, "--key-file", &key, "--allow-file", &allow,
-        "--shell", "/bin/zsh"];
+        "--shell", &zsh];
     let _node = Node::start_with_env(&dir, &core.url(), TOKEN, &args, &[("HOME", home.as_path())]);
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
     let mut app = App::new(&dir.path("secret.key"), 9, "shell");
@@ -2172,6 +2171,13 @@ async fn zsh_marks_its_prompts_and_still_reads_your_files() {
     records(&mut core, &[env]).await;
 }
 
+/// A shell's path, from PATH (a NixOS machine has no /bin/bash).
+fn on_path(name: &str) -> Option<String> {
+    let out = std::process::Command::new("sh").arg("-c").arg(format!("command -v {name}")).output().ok()?;
+    let path = String::from_utf8(out.stdout).ok()?.trim().to_string();
+    (out.status.success() && path.starts_with('/')).then_some(path)
+}
+
 /// bash marks its prompts too, after your own files: a profile that sets its own PROMPT_COMMAND (ss-oai, thread
 /// 7940 [9361]), as a string or an array ([9368]: bash before 5.1 runs only an array's first element), still
 /// runs, keeps it, and ^C on a blocked program still takes its record; history stays ~/.bash_history.
@@ -2186,11 +2192,10 @@ async fn bash_marks_its_prompts_after_an_array_prompt_command() {
 }
 
 async fn bash_case(prompt_command: &str, id: &str, byte: u8) {
-    let bash = Path::new("/bin/bash");
-    if !bash.exists() {
-        eprintln!("no /bin/bash here: skipped");
+    let Some(bash) = on_path("bash") else {
+        eprintln!("no bash here: skipped");
         return;
-    }
+    };
     let dir = Scratch::new(&format!("tbash-{id}"));
     let home = dir.path("home");
     std::fs::create_dir_all(&home).unwrap();
@@ -2198,7 +2203,7 @@ async fn bash_case(prompt_command: &str, id: &str, byte: u8) {
     let mut core = Mock::start(Opts::default()).await;
     let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(&dir, r#"["shell"]"#));
     let args = ["--kinds", "node_ping,terminal.open", "--machine", MACHINE, "--key-file", &key, "--allow-file", &allow,
-        "--shell", "/bin/bash"];
+        "--shell", &bash];
     let _node = Node::start_with_env(&dir, &core.url(), TOKEN, &args, &[("HOME", home.as_path())]);
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
     let mut app = App::new(&dir.path("secret.key"), byte, "shell");
