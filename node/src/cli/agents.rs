@@ -221,6 +221,8 @@ pub struct Move<'a> {
     pub herdr_session: Option<&'a str>,
     /// A conversation that isn't running anywhere, by its id.
     pub session: Option<&'a str>,
+    /// The machine whose node has it, when core doesn't know.
+    pub node: Option<&'a str>,
     pub dry_run: bool,
     pub status: bool,
     pub cancel: bool,
@@ -258,6 +260,10 @@ pub trait Person {
     fn register(&mut self, handle: &str, body: &Value) -> Result<Value>;
     /// `GET …/agents/{handle}`: its settings in core's registry (AgentOut), None when it isn't registered.
     fn agent(&mut self, handle: &str) -> Result<Option<Value>>;
+    /// `POST …/agents/{handle}/move`: core asks the node on another machine to move it (`agents.move`); the job.
+    fn move_there(&mut self, handle: &str, body: &Value) -> Result<Value>;
+    /// `GET …/jobs/{job}`.
+    fn job(&mut self, id: &str) -> Result<Value>;
 }
 
 /// An answer's text field, "" when it has none.
@@ -268,7 +274,7 @@ fn field(v: &Value, k: &str) -> String {
 /// The move as the node is asked for it, from what the command was given: a pane it names, else (or with
 /// `--session`) the agent's conversation core knows, which the node finds wherever it is, else a new one in
 /// the agent's folder.
-fn target(a: &Move, h: &str, here: &Here, core: &mut dyn Person) -> Result<Value> {
+fn target(a: &Move, h: &str, here: &Here, known: Option<&Value>) -> Result<Value> {
     let base = |more: Value| {
         let mut v = json!({"op": "agent.move.check", "handle": h});
         v.as_object_mut().expect("an object").extend(more.as_object().cloned().unwrap_or_default());
@@ -287,7 +293,7 @@ fn target(a: &Move, h: &str, here: &Here, core: &mut dyn Person) -> Result<Value
     if let Some(id) = a.session {
         return Ok(base(json!({"session_id": id})));
     }
-    let known = core.session(h).map_err(|e| anyhow!("@{h} not moved: asking core which conversation it is: {e:#}"))?;
+    let known = known.cloned().unwrap_or_default();
     match known["session_id"].as_str().filter(|s| !s.is_empty()) {
         Some(id) => Ok(base(json!({"session_id": id}))),
         None => {
@@ -333,7 +339,28 @@ pub fn move_agent(
     if a.session.is_some() && (a.pane.is_some() || a.herdr_session.is_some()) {
         bail!("--session names a conversation for the node to find: no --pane or --herdr-session");
     }
-    let mut ask = target(a, &h, here, core)?;
+    // by name: core says which conversation it is, and on which machine; on another, its node moves it there
+    let by_name = a.pane.is_none() && a.herdr_session.is_none() && a.session.is_none();
+    let known = if by_name {
+        Some(core.session(&h).map_err(|e| anyhow!("@{h} not moved: asking core which conversation it is: {e:#}"))?)
+    } else {
+        None
+    };
+    if by_name {
+        let there = a
+            .node
+            .map(str::to_string)
+            .or_else(|| known.as_ref().and_then(|k| k["machine"].as_str().map(str::to_string)));
+        if let Some(m) = there {
+            // this node's machine (none without a node here)
+            let here_machine =
+                node.ask(&op("agent.move.status")).ok().and_then(|s| s["machine"].as_str().map(str::to_string));
+            if here_machine.as_deref() != Some(m.as_str()) {
+                return move_there(a, &h, &m, known.as_ref().expect("asked above"), core, poll, out);
+            }
+        }
+    }
+    let mut ask = target(a, &h, here, known.as_ref())?;
     let found = node.ask(&ask).map_err(|e| match e.to_string() {
         // a node from before `agents move` takes the line as a session op it doesn't know
         s if s.contains("no op \"agent.move") => {
@@ -417,6 +444,56 @@ pub fn move_agent(
     }
 }
 
+/// The move of an agent whose session runs on another machine: core asks that machine's node (an `agents.move`
+/// job), which does the same steps and registers it; this follows the job, saying what its messages say.
+fn move_there(
+    a: &Move,
+    h: &str,
+    machine: &str,
+    known: &Value,
+    core: &mut dyn Person,
+    poll: Duration,
+    out: &mut dyn Write,
+) -> Result<()> {
+    // asleep in the node there: registered there as resident, its session open nowhere (core wakes it there)
+    let registered = core.agent(h)?;
+    if known["open"] != true
+        && registered.as_ref().is_some_and(|ag| ag["machine"].as_str() == Some(machine) && ag["resident"] == true)
+    {
+        writeln!(out, "@{h} already lives in the node on {machine}.")?;
+        if a.dry_run {
+            writeln!(out, "Dry run: nothing changed.")?;
+        }
+        return Ok(());
+    }
+    let job = core
+        .move_there(h, &json!({"node": machine, "dry_run": a.dry_run}))
+        .map_err(|e| anyhow!("@{h} not moved: {e:#}"))?;
+    let id = field(&job, "id");
+    let mut said: Vec<String> = Vec::new();
+    loop {
+        let j = core.job(&id)?;
+        let message = field(&j, "message");
+        match j["status"].as_str() {
+            Some("failed" | "cancelled") => {
+                bail!("{}", if message.is_empty() { format!("@{h} not moved") } else { message })
+            }
+            _ => {
+                for line in message.lines().filter(|l| !l.trim().is_empty()) {
+                    if !said.iter().any(|s| s == line) {
+                        writeln!(out, "{line}")?;
+                        said.push(line.to_string());
+                    }
+                }
+                if j["status"] == "done" {
+                    return Ok(());
+                }
+            }
+        }
+        std::thread::sleep(poll);
+    }
+}
+
 /// Core as you, made at its first use: it may ask you (the Keychain) to allow it.
 struct LazyPerson(Option<AsPerson>);
 
@@ -444,6 +521,16 @@ impl Person for LazyPerson {
         Registry::register(self.core()?, handle, body)
     }
 
+    fn move_there(&mut self, handle: &str, body: &Value) -> Result<Value> {
+        let c = self.core()?;
+        c.core.post(&format!("/v1/workspaces/{}/agents/{}/move", c.ws, super::health::encode(handle)), body)
+    }
+
+    fn job(&mut self, id: &str) -> Result<Value> {
+        let c = self.core()?;
+        c.core.get(&format!("/v1/workspaces/{}/jobs/{}", c.ws, super::health::encode(id)))
+    }
+
     fn agent(&mut self, handle: &str) -> Result<Option<Value>> {
         let c = self.core()?;
         let path = format!("/v1/workspaces/{}/agents/{}", c.ws, super::health::encode(handle));
@@ -464,6 +551,7 @@ pub fn move_here(a: &Move, socket: Option<&Path>) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
+    use std::collections::VecDeque;
     use std::path::PathBuf;
 
     use super::*;
@@ -661,12 +749,18 @@ mod tests {
                         }
                         self.ends
                     };
-                    Ok(json!({"ok": true, "state": state, "steps": steps, "why": "it didn't start in the node (x)"}))
+                    Ok(json!({"ok": true, "state": state, "steps": steps, "why": "it didn't start in the node (x)",
+                              "machine": "studio"}))
                 }
                 "agent.move.cancel" => Ok(json!({"ok": true, "cancelled": true, "state": "waiting"})),
                 other => bail!("no op {other}"),
             }
         }
+    }
+
+    /// What the node was asked but where it is (its machine, from `agent.move.status`).
+    fn moves_asked(n: &FakeNode) -> Vec<Value> {
+        n.asked.borrow().iter().filter(|l| l["op"] != "agent.move.status").cloned().collect()
     }
 
     fn node(
@@ -684,6 +778,9 @@ mod tests {
         put: Vec<(String, Value)>,
         refuse: bool,
         registered: Option<Value>,
+        /// Moves asked of core, and the job's answers in turn.
+        moved: Vec<(String, Value)>,
+        jobs: RefCell<VecDeque<Value>>,
     }
 
     impl Person for FakePerson {
@@ -703,14 +800,40 @@ mod tests {
         fn agent(&mut self, _: &str) -> Result<Option<Value>> {
             Ok(self.registered.clone())
         }
+        fn move_there(&mut self, h: &str, body: &Value) -> Result<Value> {
+            self.moved.push((h.to_string(), body.clone()));
+            Ok(json!({"id": "job_9", "status": "queued"}))
+        }
+        fn job(&mut self, id: &str) -> Result<Value> {
+            assert_eq!(id, "job_9");
+            let mut jobs = self.jobs.borrow_mut();
+            Ok(if jobs.len() > 1 { jobs.pop_front().unwrap() } else { jobs.front().cloned().unwrap() })
+        }
     }
 
     fn person(known: Value) -> FakePerson {
-        FakePerson { known, asked: 0, put: vec![], refuse: false, registered: None }
+        FakePerson {
+            known,
+            asked: 0,
+            put: vec![],
+            refuse: false,
+            registered: None,
+            moved: vec![],
+            jobs: RefCell::new(VecDeque::new()),
+        }
     }
 
     fn moving(name: &str) -> Move<'_> {
-        Move { name, pane: None, herdr_session: None, session: None, dry_run: false, status: false, cancel: false }
+        Move {
+            name,
+            pane: None,
+            herdr_session: None,
+            session: None,
+            node: None,
+            dry_run: false,
+            status: false,
+            cancel: false,
+        }
     }
 
     fn run_move(a: &Move, here: &Here, n: &FakeNode, p: &mut FakePerson) -> (Result<()>, String) {
@@ -733,7 +856,7 @@ mod tests {
         };
         let (r, said) = run_move(&moving("@Spark-Triage"), &inside(), &n, &mut p);
         assert!(r.is_ok(), "{said}");
-        let asked = n.asked.borrow();
+        let asked = moves_asked(&n);
         // core says which conversation it is; the node finds it (here, this pane)
         assert_eq!(p.asked, 1);
         assert_eq!(asked[0], json!({"op": "agent.move.check", "handle": "spark-triage", "session_id": SID}));
@@ -810,7 +933,7 @@ mod tests {
         let mut p = person(json!({"session_id": null, "folder": "/w/new", "machine": "studio"}));
         let (r, said) = run_move(&moving("nightly"), &Here::default(), &n, &mut p);
         assert!(r.is_ok(), "{said}");
-        let check = n.asked.borrow()[0].clone();
+        let check = moves_asked(&n)[0].clone();
         let id = check["session_id"].as_str().unwrap().to_string();
         assert!(crate::wakes::valid_uuid(&id) && check["fresh"] == true && check["folder"] == "/w/new", "{check}");
         assert_eq!(said, "@nightly has never run.\n@nightly lives in the node now.\n");
@@ -893,6 +1016,64 @@ mod tests {
         let n = node(Some("no op \"agent.move.check\""), None, "done");
         let (r, _) = run_move(&moving("spark-triage"), &inside(), &n, &mut person(json!({"session_id": SID})));
         assert!(r.unwrap_err().to_string().contains("this machine's node is older than this command"));
+    }
+
+    #[test]
+    fn an_agent_on_another_machine_is_moved_by_its_node_through_core() {
+        // core saw it on nixos; this node is studio's: core asks nixos's node, and the job says how it went
+        let n = node(None, None, "done");
+        let mut p = person(json!({"session_id": SID, "folder": "/home/j/youtube", "machine": "nixos", "open": true}));
+        p.jobs = RefCell::new(VecDeque::from([
+            json!({"status": "queued", "message": null}),
+            json!({"status": "running", "message": "@rtx-render is on nixos, suspended outside herdr."}),
+            json!({"status": "running", "message": "@rtx-render is on nixos, suspended outside herdr."}),
+            json!({"status": "done", "message": "@rtx-render lives in the node on nixos now."}),
+        ]));
+        let (r, said) = run_move(&moving("rtx-render"), &Here::default(), &n, &mut p);
+        assert!(r.is_ok(), "{said}");
+        assert_eq!(
+            said,
+            "@rtx-render is on nixos, suspended outside herdr.\n@rtx-render lives in the node on nixos now.\n"
+        );
+        assert_eq!(p.moved, [("rtx-render".to_string(), json!({"node": "nixos", "dry_run": false}))]);
+        // only asked where this node is: nothing checked or moved here, nothing registered by this command
+        assert_eq!(n.asked.borrow().iter().map(|l| l["op"].clone()).collect::<Vec<_>>(), [json!("agent.move.status")]);
+        assert!(p.put.is_empty());
+        // a dry run there; --node names the machine when core doesn't know it
+        let n = node(None, None, "done");
+        let mut p = person(json!({"session_id": SID, "machine": null}));
+        p.jobs = RefCell::new(VecDeque::from([json!({"status": "done",
+            "message": "@rtx-render is on nixos, in herdr session work, pane w2:p1.\nDry run: nothing changed."})]));
+        let a = Move { node: Some("nixos"), dry_run: true, ..moving("rtx-render") };
+        let (r, said) = run_move(&a, &Here::default(), &n, &mut p);
+        assert!(r.is_ok());
+        assert_eq!(said, "@rtx-render is on nixos, in herdr session work, pane w2:p1.\nDry run: nothing changed.\n");
+        assert_eq!(p.moved[0].1, json!({"node": "nixos", "dry_run": true}));
+        // the node there refuses: the job's message is the error
+        let mut p = person(json!({"session_id": SID, "machine": "nixos"}));
+        p.jobs = RefCell::new(VecDeque::from([json!({"status": "failed",
+            "message": "@rtx-render not moved: it runs outside herdr (pid 7): end it there, then move it again"})]));
+        let (r, said) = run_move(&moving("rtx-render"), &Here::default(), &node(None, None, "done"), &mut p);
+        assert_eq!(
+            r.unwrap_err().to_string(),
+            "@rtx-render not moved: it runs outside herdr (pid 7): end it there, then move it again"
+        );
+        assert_eq!(said, "");
+        // registered there as resident and asleep: in the node already, nothing asked of core
+        let mut p = FakePerson {
+            registered: Some(json!({"machine": "nixos", "resident": true})),
+            ..person(json!({"session_id": SID, "machine": "nixos", "open": false}))
+        };
+        let (r, said) = run_move(&moving("rtx-render"), &Here::default(), &node(None, None, "done"), &mut p);
+        assert!(r.is_ok());
+        assert_eq!(said, "@rtx-render already lives in the node on nixos.\n");
+        assert!(p.moved.is_empty());
+        // on this machine (studio): moved here, as before
+        let n = node(None, Some(("nvim", "w9:p5")), "done");
+        let mut p = person(json!({"session_id": SID, "machine": "studio"}));
+        let (r, said) = run_move(&moving("spark-triage"), &Here::default(), &n, &mut p);
+        assert!(r.is_ok() && p.moved.is_empty(), "{said}");
+        assert!(said.ends_with("@spark-triage lives in the node now.\n"));
     }
 
     #[test]

@@ -92,6 +92,8 @@ pub struct Ctx {
     pub health: Option<Arc<crate::health::report::Health>>,
     /// Agents registered where they run, for a person's tap (`agents.register`).
     pub register: Option<Arc<crate::register::Register>>,
+    /// Moves of agents into this node that a person asked for from another machine (`agents.move`).
+    pub moves: Option<Arc<crate::moves::Moves>>,
 }
 
 /// What a job ended as: PATCHed to core as is.
@@ -150,6 +152,12 @@ pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
     if crate::health::report::is_health_kind(&cmd.kind) {
         return match &ctx.health {
             Some(h) => h.perform(cmd).await,
+            None => missing(),
+        };
+    }
+    if crate::moves::is_move_kind(&cmd.kind) {
+        return match &ctx.moves {
+            Some(m) => m.perform(cmd).await,
             None => missing(),
         };
     }
@@ -349,6 +357,7 @@ mod tests {
             spawns: None,
             health: None,
             register: None,
+            moves: None,
         }
     }
 
@@ -389,7 +398,13 @@ mod tests {
 
     #[tokio::test]
     async fn ping_waits_when_asked() {
-        let ping = Command { id: 1, kind: "node_ping".into(), params: json!({"delay_ms": 120}), machine: None, created_by: None };
+        let ping = Command {
+            id: 1,
+            kind: "node_ping".into(),
+            params: json!({"delay_ms": 120}),
+            machine: None,
+            created_by: None,
+        };
         let t = Instant::now();
         assert_eq!(perform(&ctx(), &ping).await.status, "done");
         assert!(t.elapsed() >= Duration::from_millis(120));

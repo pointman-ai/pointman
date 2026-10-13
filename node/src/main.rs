@@ -288,6 +288,9 @@ enum AgentsCmd {
         /// (Tests) this conversation, by its id, rather than the one core knows of the agent
         #[arg(long, hide = true, conflicts_with_all = ["pane", "herdr_session"])]
         session: Option<String>,
+        /// The machine whose node has it, when core doesn't know [default: where core saw it]
+        #[arg(long, conflicts_with_all = ["pane", "herdr_session", "session"])]
+        node: Option<String>,
         /// Check it and say what would happen, changing nothing
         #[arg(long)]
         dry_run: bool,
@@ -763,13 +766,14 @@ fn main() -> Result<()> {
             })
         }
         Cmd::Agents(AgentsArgs {
-            cmd: AgentsCmd::Move { name, pane, herdr_session, session, dry_run, status, cancel, socket },
+            cmd: AgentsCmd::Move { name, pane, herdr_session, session, node, dry_run, status, cancel, socket },
         }) => cli::agents::move_here(
             &cli::agents::Move {
                 name: &name,
                 pane: pane.as_deref(),
                 herdr_session: herdr_session.as_deref(),
                 session: session.as_deref(),
+                node: node.as_deref(),
                 dry_run,
                 status,
                 cancel,
@@ -1200,6 +1204,10 @@ async fn run(a: RunArgs) -> Result<()> {
         nonces: nonces.clone(),
         joined: joined.clone(),
     });
+    // sessions moved in from elsewhere (`pointman agents move`, MB-418), through the waker: from this machine's
+    // socket, or as an `agents.move` job a person asked for from another
+    let moves =
+        moves::Moves::new(waker.clone(), sessions.clone(), stream.clone(), machine_name.clone(), moves::claude_dir());
     let ctx = jobs::Ctx {
         name: cfg.name.into(),
         stream: stream.clone(),
@@ -1212,6 +1220,7 @@ async fn run(a: RunArgs) -> Result<()> {
         spawns: Some(spawns),
         health,
         register: Some(register::Register::new(allow_file.clone(), machine_name.clone(), stream.clone())),
+        moves: Some(moves.clone()),
     };
     tokio::spawn(jobs::run(ctx, cmd_rx));
     if takes_secrets {
@@ -1222,8 +1231,6 @@ async fn run(a: RunArgs) -> Result<()> {
         let sessions = sessions.clone();
         tokio::spawn(async move { sessions.rebuild().await });
     }
-    // sessions moved in from elsewhere (`pointman agents move`, MB-418), through the waker
-    let moves = moves::Moves::new(waker.clone(), sessions.clone(), machine_name.clone(), moves::claude_dir());
     let ctx = std::sync::Arc::new(socket::Ctx {
         stream,
         vault,

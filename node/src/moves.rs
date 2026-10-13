@@ -25,8 +25,14 @@
 //! Code's session registry), when its transcript gives its folder and step 5 starts it, as shipwright's was
 //! on 12 Oct. An agent core knows no conversation of starts fresh (`fresh`) in the folder core registered.
 //!
+//! A session suspended (^Z) outside herdr, as rtx-render was in a Ghostty tab on nixos (James, #board-eng 7940
+//! [9476]), can't be mid-turn and has its conversation saved: the node ends it (SIGTERM, then SIGCONT so it
+//! takes it) and moves it as a closed one. One that's running outside herdr is refused: end it there.
+//!
 //! Each step is kept (`agent.move.status`) and logged; `agent.move.cancel` stops a move still waiting. The ops
-//! come only from the node's socket (this user's, 0600): core can't move a session.
+//! come from the node's socket (this user's, 0600), or as an `agents.move` job a person asked core for from
+//! another machine ([`Moves::perform`]; James, #board-eng 7940 [9479]): the node does the same steps and
+//! registers the agent with core through that job.
 
 use std::collections::HashMap;
 use std::io::BufRead;
@@ -41,11 +47,20 @@ use serde_json::{json, Value};
 use tracing::{info, warn};
 
 use crate::claude_logs::folder_name as project_dir_name;
+use crate::jobs::Outcome;
+use crate::proto::Command;
 use crate::sessions::{self, Sessions};
 use crate::wakes::{MoveSpec, Waker};
 
 /// The socket ops this module answers.
 pub const OPS: [&str; 4] = ["agent.move.check", "agent.move", "agent.move.status", "agent.move.cancel"];
+
+/// The job core sends for a move a person asked for from another machine.
+pub const JOB_KIND: &str = "agents.move";
+
+pub fn is_move_kind(kind: &str) -> bool {
+    kind == JOB_KIND
+}
 
 /// How long a move waits for the session to be idle, unless it's told: a long turn finishes first.
 const IDLE_WAIT: Duration = Duration::from_secs(4 * 3600);
@@ -146,6 +161,15 @@ pub fn running(claude_dir: &Path, session_id: &str) -> Option<i64> {
     })
 }
 
+/// Whether a process is suspended (stopped by job control: `ps`'s state `T`).
+fn suspended(pid: i64) -> bool {
+    std::process::Command::new("ps")
+        .args(["-o", "stat=", "-p", &pid.to_string()])
+        .output()
+        .ok()
+        .is_some_and(|o| String::from_utf8_lossy(&o.stdout).trim_start().starts_with('T'))
+}
+
 /// Whether a process is there (one of another user's still is).
 fn alive(pid: i64) -> bool {
     let Ok(pid) = libc::pid_t::try_from(pid) else { return false };
@@ -212,6 +236,8 @@ struct Found {
     folder: String,
     status: Option<AgentStatus>,
     fresh: bool,
+    /// A process outside herdr that has it open, suspended: the node ends it, then moves it as a closed one.
+    suspended: Option<i64>,
 }
 
 /// This machine's herdr sessions that are running: (name, socket), the default one too.
@@ -231,6 +257,8 @@ fn herdr_sessions() -> Vec<(String, PathBuf)> {
 pub struct Moves {
     waker: Arc<Waker>,
     sessions: Arc<Sessions>,
+    /// Core: an `agents.move` job's progress, and the agent's registration through it.
+    stream: Arc<crate::stream::Stream>,
     machine: String,
     /// Claude Code's own folder (`~/.claude`), where its conversations are.
     claude_dir: PathBuf,
@@ -247,8 +275,14 @@ fn herr(e: &pointman_herdr::Error) -> String {
 }
 
 impl Moves {
-    pub fn new(waker: Arc<Waker>, sessions: Arc<Sessions>, machine: String, claude_dir: PathBuf) -> Arc<Moves> {
-        Arc::new(Moves { waker, sessions, machine, claude_dir, moves: Mutex::default() })
+    pub fn new(
+        waker: Arc<Waker>,
+        sessions: Arc<Sessions>,
+        stream: Arc<crate::stream::Stream>,
+        machine: String,
+        claude_dir: PathBuf,
+    ) -> Arc<Moves> {
+        Arc::new(Moves { waker, sessions, stream, machine, claude_dir, moves: Mutex::default() })
     }
 
     /// One socket line whose op is one of [`OPS`].
@@ -265,11 +299,14 @@ impl Moves {
         }
     }
 
+    /// A move's state and steps, and this node's machine (the CLI's way to tell where it is).
     fn status(&self, handle: &str) -> Value {
-        match self.moves.lock().unwrap().get(handle) {
+        let mut v = match self.moves.lock().unwrap().get(handle) {
             Some(m) => m.view(handle),
             None => json!({"ok": true, "handle": handle, "state": "none", "steps": []}),
-        }
+        };
+        v["machine"] = json!(self.machine);
+        v
     }
 
     fn cancel(&self, handle: &str) -> Value {
@@ -317,19 +354,23 @@ impl Moves {
                 folder,
                 status: None,
                 fresh: true,
+                suspended: None,
             });
         }
         let dir = self.claude_dir.clone();
         let open = crate::runs::off_runtime(|| running(&dir, &id));
+        let mut outside = None;
         if let Some(pid) = open {
             let own = self.sessions.herdr_session().to_string();
-            return match self.locate(&id).await {
+            match self.locate(&id).await {
                 Some((s, _)) if s == own => {
-                    Err(format!("its conversation runs in the node's own herdr session ({own})"))
+                    return Err(format!("its conversation runs in the node's own herdr session ({own})"))
                 }
-                Some((s, p)) => self.find_in_pane(ask, &s, &p).await,
-                None => Err(format!("it runs outside herdr (pid {pid}): end it there, then move it again")),
-            };
+                Some((s, p)) => return self.find_in_pane(ask, &s, &p).await,
+                // suspended (^Z): not mid-turn, its conversation saved, so the node may end it
+                None if crate::runs::off_runtime(|| suspended(pid)) => outside = Some(pid),
+                None => return Err(format!("it runs outside herdr (pid {pid}): end it there, then move it again")),
+            }
         }
         let folder = crate::runs::off_runtime(|| {
             let t = transcript(&dir, None, &id)
@@ -344,6 +385,7 @@ impl Moves {
             folder,
             status: None,
             fresh: false,
+            suspended: outside,
         })
     }
 
@@ -406,6 +448,7 @@ impl Moves {
             folder,
             status: Some(agent.agent_status),
             fresh: false,
+            suspended: None,
         })
     }
 
@@ -442,11 +485,12 @@ impl Moves {
         let state = match found.status {
             Some(s) => sessions::map_status(s).as_str(),
             None if found.fresh => "new",
+            None if found.suspended.is_some() => "suspended",
             None => "closed",
         };
         Ok(json!({"ok": true, "machine": self.machine, "herdr_session": self.sessions.herdr_session(),
                   "session_id": found.session_id, "folder": plan.folder, "state": state,
-                  "from_herdr_session": found.herdr_session, "from_pane": found.pane,
+                  "from_herdr_session": found.herdr_session, "from_pane": found.pane, "pid": found.suspended,
                   "servers": plan.servers, "left_out": plan.left_out}))
     }
 
@@ -485,6 +529,8 @@ impl Moves {
             )
         } else if found.fresh {
             format!("no conversation of its own yet: a new one, {}, in {}", found.session_id, found.folder)
+        } else if let Some(pid) = found.suspended {
+            format!("found session {}, suspended outside herdr (pid {pid}), in {}", found.session_id, found.folder)
         } else {
             format!("found conversation {}, open nowhere, in {}", found.session_id, found.folder)
         };
@@ -508,9 +554,13 @@ impl Moves {
         self.waker.hold(&handle);
         tokio::spawn(async move {
             let wait = ask.wait_secs.map(Duration::from_secs).unwrap_or(IDLE_WAIT);
-            let out = match found.herdr.is_some() {
-                true => me.clone().run(&ask, found, spec, cancel, wait).await,
-                false => me.clone().run_closed(&ask, spec).await,
+            let out = match (found.herdr.is_some(), found.suspended) {
+                (true, _) => me.clone().run(&ask, found, spec, cancel, wait).await,
+                (false, Some(pid)) => match me.end_suspended(&ask.handle, pid, &spec.session_id).await {
+                    Ok(()) => me.clone().run_closed(&ask, spec).await,
+                    Err(why) => Err(("failed", why)),
+                },
+                (false, None) => me.clone().run_closed(&ask, spec).await,
             };
             me.waker.release(&ask.handle, out.is_ok()).await;
             match out {
@@ -523,6 +573,36 @@ impl Moves {
             }
         });
         Ok(first)
+    }
+
+    /// Ends a session suspended outside herdr: SIGTERM, then SIGCONT so it takes it, and waits for it to go.
+    async fn end_suspended(&self, handle: &str, pid: i64, session_id: &str) -> Result<(), String> {
+        if !crate::runs::off_runtime(|| suspended(pid)) {
+            return Err(format!("it runs outside herdr again (pid {pid}): end it there, then move it again"));
+        }
+        if let Some(m) = self.moves.lock().unwrap().get_mut(handle) {
+            m.state = "moving"; // no cancelling from here
+        }
+        self.step(handle, format!("ending it outside herdr, where it's suspended (pid {pid})"));
+        let Ok(p) = libc::pid_t::try_from(pid) else { return Err(format!("pid {pid} isn't one")) };
+        // SAFETY: plain signals to one process of this user's, which it handles as any other
+        unsafe {
+            libc::kill(p, libc::SIGTERM);
+            libc::kill(p, libc::SIGCONT);
+        }
+        let until = Instant::now() + EXIT_WAIT;
+        let (dir, id) = (self.claude_dir.clone(), session_id.to_string());
+        while Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(250)).await;
+            let (dir, id) = (dir.clone(), id.clone());
+            if !alive(pid) || crate::runs::off_runtime(move || running(&dir, &id)).is_none() {
+                self.step(handle, format!("ended (pid {pid})"));
+                return Ok(());
+            }
+        }
+        Err(format!(
+            "it was told to end but still runs (pid {pid}): nothing was moved (end it there, then move it again)"
+        ))
     }
 
     /// A closed conversation's move once it's checked: started here, if nothing opened it meanwhile.
@@ -681,6 +761,112 @@ impl Moves {
         }
     }
 
+    // ------------------------------------------------------------ a move asked for from another machine
+
+    /// An `agents.move` job: a person asked core, from another machine, to move an agent whose session runs
+    /// here (James, #board-eng 7940 [9479]). Its params are core's conversation and folder for the agent (null
+    /// when it knows none) and the agent's registry settings: `{handle, session_id, folder, dry_run, model, mcp,
+    /// mcp_servers, permissions}`. The node does what the socket's `agent.move` does, says where it found the
+    /// agent as the job's message, registers it through this job as the person who asked, and follows the move
+    /// to its end. Its result: `{state, machine, herdr_session, pane, pid, lives}`.
+    pub async fn perform(self: &Arc<Self>, cmd: &Command) -> Outcome {
+        let p = &cmd.params;
+        let text = |k: &str| p.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
+        let strings = |k: &str| -> Vec<String> {
+            p.get(k)
+                .and_then(Value::as_array)
+                .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                .unwrap_or_default()
+        };
+        let handle = text("handle").unwrap_or_default();
+        if !sessions::valid_handle(&handle) {
+            return failed("handle: the agent's name on the board".into());
+        }
+        let (session_id, folder) = (text("session_id"), text("folder"));
+        let fresh = session_id.is_none();
+        if fresh && folder.is_none() {
+            return failed(format!("@{handle} not moved: core knows no conversation or folder of it"));
+        }
+        let ask = Ask {
+            handle: handle.clone(),
+            session_id: session_id.or_else(|| Some(crate::cli::setup::uuid4())),
+            fresh,
+            folder,
+            model: text("model"),
+            mcp: text("mcp"),
+            mcp_servers: strings("mcp_servers"),
+            permissions: strings("permissions"),
+            ..Default::default()
+        };
+        let checked = match self.check(&ask).await {
+            Ok(c) => c,
+            Err(e) => return failed(format!("@{handle} not moved: {e}")),
+        };
+        let mut result = json!({"state": checked["state"], "machine": self.machine, "lives": false,
+                                "herdr_session": checked["from_herdr_session"], "pane": checked["from_pane"],
+                                "pid": checked["pid"]});
+        if checked["state"] == "in_node" {
+            result["lives"] = json!(true);
+            return done(format!("@{handle} already lives in the node on {}.", self.machine), result);
+        }
+        let said = where_line(&handle, &self.machine, &checked);
+        if p.get("dry_run").and_then(Value::as_bool).unwrap_or(false) {
+            return done(format!("{said}\nDry run: nothing changed."), result);
+        }
+        // where it is, at once: the move may wait long for it to be idle
+        let path = format!("/v1/node/requests/{}", cmd.id);
+        crate::jobs::patch(&self.stream, &path, &json!({"status": "running", "message": said}), "a move's progress")
+            .await;
+        if let Err(e) = self.start(ask).await {
+            return failed(format!("@{handle} not moved: {e}"));
+        }
+        // registered as the person who asked, through this job, now that the node holds core's wakes for it
+        let mut guard = CancelOnDrop { moves: self.clone(), handle: handle.clone(), armed: true };
+        if let Err(e) = self.register(cmd.id, &handle, &checked).await {
+            guard.armed = false;
+            if self.cancel(&handle)["cancelled"] == true {
+                return failed(format!("@{handle} not moved: registering it with core: {e}"));
+            }
+            return failed(format!("@{handle} is moving into the node, but registering it with core failed: {e}"));
+        }
+        loop {
+            tokio::time::sleep(POLL).await;
+            let st = self.status(&handle);
+            match st["state"].as_str() {
+                Some("done") => {
+                    guard.armed = false;
+                    result["lives"] = json!(true);
+                    result["new_pane"] = st["new_pane"].clone();
+                    return done(format!("@{handle} lives in the node on {} now.", self.machine), result);
+                }
+                Some("failed" | "cancelled") => {
+                    guard.armed = false;
+                    return failed(format!("@{handle} not moved: {}", st["why"].as_str().unwrap_or("it stopped")));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    /// `PUT /v1/node/agents/{handle}/registration` for this job: where it runs now, with its conversation.
+    async fn register(&self, job: i64, handle: &str, checked: &Value) -> Result<(), String> {
+        let body = json!({"job": job, "machine": self.machine, "folder": checked["folder"], "client": "claude",
+                          "resident": true, "session_id": checked["session_id"]});
+        let raw = serde_json::value::to_raw_value(&body).map_err(|e| e.to_string())?;
+        let path = format!("/v1/node/agents/{handle}/registration");
+        let reply = self
+            .stream
+            .call("PUT", &path, &serde_json::Map::new(), &std::collections::BTreeMap::new(), Some(&raw))
+            .await
+            .map_err(|e| format!("the board didn't answer: {e:?}"))?;
+        if reply.status >= 300 {
+            let v: Value = reply.body.and_then(|b| serde_json::from_str(b.get()).ok()).unwrap_or_default();
+            let said = v["error"]["message"].as_str().or(v["detail"].as_str()).unwrap_or("");
+            return Err(format!("{} {said}", reply.status).trim().to_string());
+        }
+        Ok(())
+    }
+
     /// What's typed in the pane's prompt box ("" for nothing); None when its screen can't be read or shows none.
     async fn typed(&self, herdr: &Client, pane: &str) -> Option<String> {
         let screen = herdr.pane_read(&PaneRead::new(pane, ReadSource::Visible)).await.ok()?.text;
@@ -717,6 +903,44 @@ impl Moves {
             }
         }
         format!("`{line}` was typed into pane {pane}, where it was; if it isn't running there, {yourself}")
+    }
+}
+
+/// Where a move found the agent, as the CLI says it: one line.
+fn where_line(handle: &str, machine: &str, checked: &Value) -> String {
+    let field = |k: &str| checked[k].as_str().unwrap_or_default().to_string();
+    match checked["state"].as_str() {
+        Some("new") => format!("@{handle} has never run."),
+        Some("closed") => format!("@{handle} isn't running."),
+        Some("suspended") => format!("@{handle} is on {machine}, suspended outside herdr."),
+        _ => format!(
+            "@{handle} is on {machine}, in herdr session {}, pane {}.",
+            field("from_herdr_session"),
+            field("from_pane")
+        ),
+    }
+}
+
+fn done(message: String, result: Value) -> Outcome {
+    Outcome { status: "done", message, result: Some(result) }
+}
+
+fn failed(message: String) -> Outcome {
+    Outcome { status: "failed", message, result: None }
+}
+
+/// A job's move, cancelled (while it still waits) if core cancels the job: the job's task is dropped then.
+struct CancelOnDrop {
+    moves: Arc<Moves>,
+    handle: String,
+    armed: bool,
+}
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        if self.armed {
+            self.moves.cancel(&self.handle);
+        }
     }
 }
 
@@ -790,6 +1014,31 @@ mod tests {
         std::fs::write(d.join("sessions/999999.json"), format!(r#"{{"pid":999999,"sessionId":"{id}"}}"#)).unwrap();
         assert_eq!(running(&d, id), None);
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn a_suspended_process_is_told_from_a_running_one() {
+        let mut child = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+        let pid = i64::from(child.id());
+        assert!(!suspended(pid));
+        // SAFETY: signals to this test's own child
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGSTOP) };
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(suspended(pid), "stopped, as ^Z leaves it");
+        unsafe { libc::kill(child.id() as libc::pid_t, libc::SIGCONT) };
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!suspended(pid));
+        child.kill().ok();
+        child.wait().ok();
+    }
+
+    #[test]
+    fn where_a_move_found_the_agent_is_one_line() {
+        let at = |state: &str| json!({"state": state, "from_herdr_session": "nvim", "from_pane": "w9:p5", "pid": 7});
+        assert_eq!(where_line("x", "nixos", &at("idle")), "@x is on nixos, in herdr session nvim, pane w9:p5.");
+        assert_eq!(where_line("x", "nixos", &at("suspended")), "@x is on nixos, suspended outside herdr.");
+        assert_eq!(where_line("x", "nixos", &at("closed")), "@x isn't running.");
+        assert_eq!(where_line("x", "nixos", &at("new")), "@x has never run.");
     }
 
     #[test]
