@@ -1258,8 +1258,8 @@ Task { @MainActor in
           "selected \(pillPicked.debugDescription), copied \(String(describing: pillCopied))")
     // its words are still the link, in the text that selects: a click on them opens it, as on any post's link
     let pillText = pill?.attributedStringValue ?? NSAttributedString()
-    let words = (pillText.string as NSString).range(of: "PR")
-    let pillLink = words.location == NSNotFound ? nil : pillText.attribute(.link, at: words.location, effectiveRange: nil)
+    let pillWords = (pillText.string as NSString).range(of: "PR")
+    let pillLink = pillWords.location == NSNotFound ? nil : pillText.attribute(.link, at: pillWords.location, effectiveRange: nil)
     check("the pill's words are still its link",
           ((pillLink as? URL)?.absoluteString ?? pillLink as? String) == "https://github.com/pointman-ai/message-board/pull/42",
           "link \(String(describing: pillLink))")
