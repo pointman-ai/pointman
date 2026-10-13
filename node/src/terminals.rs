@@ -750,23 +750,61 @@ if [[ -o interactive ]] && builtin autoload -Uz add-zsh-hook 2>/dev/null; then
 fi
 "#;
 
+/// bash's start in a node's shell: started with this as its --rcfile (not as a login shell, which would read
+/// its own files first and never this; bash 3.2, a Mac's, can't take Ghostty's POSIX-mode ENV instead), it reads
+/// your startup files as a login bash would, then adds the mark to whatever PROMPT_COMMAND they set (ss-oai,
+/// thread 7940 [9361]: one that sets its own replaced a mark put in the environment).
+const BASH_ENV: &str = r#"# Pointman's node starts bash with this as its rcfile, so it can read your startup files as a login bash would,
+# then mark each prompt (OSC 133 A, which ends what a program said it was blocked on or working at, OSC 7501).
+if [[ -n "$POINTMAN_BASH_INJECT" ]]; then
+  __pointman_inject=$POINTMAN_BASH_INJECT
+  builtin unset POINTMAN_BASH_INJECT
+  if [[ "$__pointman_inject" == login ]]; then
+    [ -r /etc/profile ] && builtin source /etc/profile
+    for __pointman_rc in "$HOME/.bash_profile" "$HOME/.bash_login" "$HOME/.profile"; do
+      [ -r "$__pointman_rc" ] && { builtin source "$__pointman_rc"; break; }
+    done
+  else
+    for __pointman_rc in /etc/bash.bashrc /etc/bash/bashrc /etc/bashrc; do
+      [ -r "$__pointman_rc" ] && { builtin source "$__pointman_rc"; break; }
+    done
+    [ -r "$HOME/.bashrc" ] && builtin source "$HOME/.bashrc"
+  fi
+  builtin unset __pointman_rc __pointman_inject
+fi
+if [[ "$-" == *i* ]]; then
+  _pointman_prompt_mark() { builtin printf '\033]133;A\007'; }
+  if [[ "$(builtin declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
+    PROMPT_COMMAND+=(_pointman_prompt_mark)
+  else
+    PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND$'\n'}_pointman_prompt_mark"
+  fi
+fi
+"#;
+
+/// A file of the node's for a shell's start, written when it isn't as it should be. False when it can't be.
+fn start_file(file: &Path, text: &str) -> bool {
+    std::fs::read_to_string(file).ok().as_deref() == Some(text)
+        || file.parent().is_some_and(|d| std::fs::create_dir_all(d).is_ok()) && std::fs::write(file, text).is_ok()
+}
+
 /// A shell's prompts marked (OSC 133 A), at which OSC 7501's working and blocked records end (osc-review, thread
-/// 7940 [9347] P2-5): zsh from a folder of the node's in `dir` (ZSHENV), bash with PROMPT_COMMAND. fish marks its
-/// own; others don't, and their records end when the program clears them or the shell exits.
+/// 7940 [9347] P2-5): zsh from a folder of the node's in `dir` (ZSHENV), bash from its own --rcfile (BASH_ENV),
+/// so the mark is added after your own files. fish marks its own; others don't, and their records end when the
+/// program clears them or the shell exits.
 fn mark_prompts(cmd: &mut tokio::process::Command, name: &str, dir: &Path) {
     match name {
         "zsh" => {
             let zdot = dir.join("zsh");
-            let file = zdot.join(".zshenv");
-            let have = std::fs::read_to_string(&file).ok();
-            let ready = have.as_deref() == Some(ZSHENV)
-                || std::fs::create_dir_all(&zdot).and_then(|()| std::fs::write(&file, ZSHENV)).is_ok();
-            if ready {
+            if start_file(&zdot.join(".zshenv"), ZSHENV) {
                 cmd.env("ZDOTDIR", &zdot);
             }
         }
         "bash" => {
-            cmd.env("PROMPT_COMMAND", r"printf '\033]133;A\007'");
+            let file = dir.join("bash").join("pointman.bash");
+            if start_file(&file, BASH_ENV) {
+                cmd.arg0("bash").arg("--rcfile").arg(&file).env("POINTMAN_BASH_INJECT", "login");
+            }
         }
         _ => {}
     }
@@ -1147,9 +1185,12 @@ impl Terminals {
         let Some(status) = &term.status else { return Vec::new() };
         let (fed, kept) = {
             let mut t = status.lock().unwrap();
+            let was_midway = t.midway();
             let fed = t.feed_at(at, bytes);
-            let kept = (fed.changed || !fed.replies.is_empty()).then(|| t.kept());
-            (fed, kept)
+            // kept, before the output's acked, when it changed something, was answered, or is (or was) partway
+            // into a sequence the next node must carry on
+            let keep = fed.changed || !fed.replies.is_empty() || was_midway || t.midway();
+            (fed, keep.then(|| t.kept()))
         };
         for why in &fed.ignored {
             debug!("terminal {}: a program's status not taken ({why})", term.id);
@@ -1228,6 +1269,10 @@ impl Terminals {
         let me = self.clone();
         tokio::spawn(async move {
             me.adopt().await;
+            // the registry's first set can go now, with what the adopted shells' programs said
+            if let Some(sink) = me.needs.get() {
+                sink.adopted();
+            }
             let mut up = me.stream.watch_up();
             loop {
                 if up.wait_for(|u| *u).await.is_err() {

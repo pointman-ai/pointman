@@ -2172,9 +2172,11 @@ async fn zsh_marks_its_prompts_and_still_reads_your_files() {
     records(&mut core, &[env]).await;
 }
 
-/// bash marks its prompts too, from PROMPT_COMMAND: ^C on a blocked program, and its record goes.
+/// bash marks its prompts too, after your own files: a profile that sets its own PROMPT_COMMAND (ss-oai, thread
+/// 7940 [9361]) still runs, keeps it, and ^C on a blocked program still takes its record; history stays
+/// ~/.bash_history though bash starts in POSIX mode.
 #[tokio::test]
-async fn bash_marks_its_prompts() {
+async fn bash_marks_its_prompts_after_your_files() {
     let bash = Path::new("/bin/bash");
     if !bash.exists() {
         eprintln!("no /bin/bash here: skipped");
@@ -2183,6 +2185,7 @@ async fn bash_marks_its_prompts() {
     let dir = Scratch::new("tbash");
     let home = dir.path("home");
     std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join(".bash_profile"), "export FROM_PROFILE=yes\nPROMPT_COMMAND=':'\n").unwrap();
     let mut core = Mock::start(Opts::default()).await;
     let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(&dir, r#"["shell"]"#));
     let args = ["--kinds", "node_ping,terminal.open", "--machine", MACHINE, "--key-file", &key, "--allow-file", &allow,
@@ -2192,11 +2195,17 @@ async fn bash_marks_its_prompts() {
     let mut app = App::new(&dir.path("secret.key"), 10, "shell");
     ctl.send(Ctl::Send(open_shell(906, "term_b1", &app, &dir.0))).unwrap();
     ctl_frame(&mut core, "term_b1", "opened", 5.0).await;
+    let said = "pc=lost; [ \"${PROMPT_COMMAND%%$'\\n'*}\" = : ] && pc=kept; \
+                printf '\\033]7501;state=done:id=env-%s-%s-%s\\007' \"$FROM_PROFILE\" \"${HISTFILE##*/}\" \"$pc\"\n";
+    ctl.send(Ctl::Send(app.frame("term_b1", said))).unwrap();
+    // the profile's PROMPT_COMMAND (`:`) is kept, and the mark comes after it
+    let env = ("testbox/terminals/term_b1/id/env-yes-.bash_history-kept", "done");
     let stuck = "sh -c \"printf '\\033]7501;state=blocked:kind=auth:id=login\\007'; sleep 60\"\n";
+    records(&mut core, &[env]).await;
     ctl.send(Ctl::Send(app.frame("term_b1", stuck))).unwrap();
-    records(&mut core, &[("testbox/terminals/term_b1/id/login", "blocked")]).await;
+    records(&mut core, &[env, ("testbox/terminals/term_b1/id/login", "blocked")]).await;
     ctl.send(Ctl::Send(app.frame("term_b1", "\u{3}"))).unwrap();
-    records(&mut core, &[]).await;
+    records(&mut core, &[env]).await;
 }
 
 /// A program blocked in a shell stays in Needs you through a node's restart (osc-review, thread 7940 [9347]

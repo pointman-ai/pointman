@@ -264,7 +264,7 @@ pub enum Found {
     Reset,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 enum Mode {
     #[default]
     Ground,
@@ -278,7 +278,7 @@ enum Mode {
 }
 
 /// Finds OSC 7501, OSC 133 A and RIS in a terminal's output, across reads.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Scanner {
     mode: Mode,
     /// ESC seen inside an OSC (an ST may follow).
@@ -294,6 +294,12 @@ const OURS: &[u8] = b"7501;";
 const PROMPT: &[u8] = b"133;A";
 
 impl Scanner {
+    /// Partway into something it reads (an ESC, or an OSC of its own or one it hasn't told yet), which a node
+    /// after this one must carry on from: never partway through anyone else's OSC, which it only skips.
+    pub fn midway(&self) -> bool {
+        matches!(self.mode, Mode::Esc | Mode::Head | Mode::Keep)
+    }
+
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Found> {
         let mut out = Vec::new();
         for &b in bytes {
@@ -519,12 +525,15 @@ pub struct Tracker {
     pub read_to: u64,
 }
 
-/// What a terminal's tracker keeps across a node's restart (its keeper keeps the shell): its records and how far
-/// it had read.
+/// What a terminal's tracker keeps across a node's restart (its keeper keeps the shell): its records, how far
+/// it had read, and where its scanner was if that was partway into a sequence (ss-oai, thread 7940 [9361]: the
+/// start of one already acked can't be replayed).
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub struct Kept {
     pub records: Records,
     pub read_to: u64,
+    #[serde(default)]
+    scanner: Scanner,
 }
 
 /// What some output did.
@@ -540,12 +549,17 @@ pub struct Fed {
 impl Tracker {
     /// What to keep of it.
     pub fn kept(&self) -> Kept {
-        Kept { records: self.records.clone(), read_to: self.read_to }
+        Kept { records: self.records.clone(), read_to: self.read_to, scanner: self.scanner.clone() }
     }
 
     /// One a node before this one kept.
     pub fn from_kept(k: Kept) -> Tracker {
-        Tracker { scanner: Scanner::default(), records: k.records, read_to: k.read_to }
+        Tracker { scanner: k.scanner, records: k.records, read_to: k.read_to }
+    }
+
+    /// Partway into a sequence: what's kept must say where.
+    pub fn midway(&self) -> bool {
+        self.scanner.midway()
     }
 
     /// Output at `at` in the terminal's stream: only what's past what it has read.
@@ -765,6 +779,29 @@ mod tests {
         assert!(matches!(parse_body(format!("state=idle:{}=1", "k".repeat(16)).as_bytes()), Parsed::Report(_)));
         // app over 32 bytes breaks a limit
         assert_eq!(ignored(&format!("state=idle:app={}", "a".repeat(33))), "an app over 32 bytes");
+    }
+
+    /// A sequence split across a node's restart, at every byte (ss-oai, thread 7940 [9361]): the next node carries
+    /// on from where the last one's scanner was, so the clear still clears.
+    #[test]
+    fn a_sequence_split_across_a_restart_still_counts() {
+        let seq = b"\x1b]7501;state=clear:id=x\x07";
+        for k in 0..=seq.len() {
+            let mut t = Tracker::default();
+            t.feed_at(0, b"\x1b]7501;state=blocked:id=x\x07");
+            let start = t.read_to;
+            t.feed_at(start, &seq[..k]);
+            let kept = serde_json::to_vec(&t.kept()).unwrap();
+            let mut next = Tracker::from_kept(serde_json::from_slice(&kept).unwrap());
+            next.feed_at(start + k as u64, &seq[k..]);
+            assert!(next.records.is_empty(), "split at {k}: {:?}", next.records);
+        }
+        // partway into someone else's OSC isn't kept: it's skipped either way
+        let mut t = Tracker::default();
+        t.feed(b"\x1b]52;c;aGVsbG8=");
+        assert!(!t.midway());
+        t.feed(b"\x1b]75");
+        assert!(t.midway());
     }
 
     /// Output a keeper replays to the next node (what the last one never acked) is read only past where the last

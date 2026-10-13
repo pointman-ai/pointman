@@ -88,22 +88,29 @@ programs wrote it. `node/src/osc7501.rs` (boardsmith's) reads it, to the spec:
   - **zsh** starts from a folder of the node's (`ZDOTDIR`, beside the keepers' sockets). Its `.zshenv` gives
     zsh your own folder back at once, reads your `.zshenv`, and adds a precmd hook that prints OSC 133 A.
     Your `.zprofile` and `.zshrc` run as they always do.
-  - **bash** gets it in `PROMPT_COMMAND`, unless your files set their own.
+  - **bash** starts with a file of the node's as its `--rcfile`. It reads `/etc/profile` and the first of
+    your `~/.bash_profile`, `~/.bash_login`, `~/.profile`, as a login bash would, then adds the mark to
+    whatever `PROMPT_COMMAND` they set, string or array. So bash isn't a login shell itself: `logout` is
+    `exit`. (Ghostty starts bash in POSIX mode with `ENV` instead, but a Mac's bash 3.2 never reads `ENV`
+    that way.)
   - **fish** marks its own. Any other shell's records end when the program clears them or the shell exits.
 - **The query:** `ESC ] 7501 ; ? ST` is answered `ESC ] 7501 ; ? ST`, ended as the query was.
 - **The frames are unchanged:** the app still gets every byte, sealed as before, so its own terminal view
   (libghostty) can show the status too.
 - **Agents' sessions** opened as terminals aren't read for OSC 7501: their hooks report instead.
 
-**The node's set** (node/src/needs.rs) goes to core 10 s after the node starts, then whenever it changes,
-at most once a second:
-- **Waiting at the start:** in those 10 s, shells a node before it left are carried on with what their
-  programs said, so the first set has those records rather than clearing them for a moment. What the old
-  process had that's no longer so is gone.
-- **Kept across restarts:** a shell's records, and how far its output was read, are kept beside its
-  keeper's socket (`<terms>/<id>.needs.json`, 0600, only once a program has used OSC 7501). Output the
-  keeper replays to the next node (what the last one never acked) is read only from there, so a query isn't
-  answered twice. The file goes when the terminal closes.
+**The node's set** (node/src/needs.rs) goes to core once the node has carried its shells on, then whenever
+it changes, at most once a second:
+- **Waiting at the start:** the first set waits until the shells a node before it left are carried on with
+  what their programs said (terminals.rs's adopt says when, however long that takes; 5 minutes is only a
+  logged safety net). So the first set has those records rather than clearing them for a moment. What the
+  old process had that's no longer so is gone.
+- **Kept across restarts:** a shell's records, how far its output was read, and where the scanner was if it
+  was partway into a sequence are kept beside its keeper's socket (`<terms>/<id>.needs.json`, 0600). The
+  file is written only when a program has used OSC 7501, before the output is acked. Output the keeper
+  replays to the next node (what the last one never acked) is read only from there, so a query isn't
+  answered twice, and a sequence split across the restart still counts. The file goes when the terminal
+  closes.
 - **Ordering:** each set carries the process's `incarnation` (when it started, unix ms) and a `rev` that
   counts up from 1, so core can tell a late set from a newer one. A `stale` answer is logged with core's
   newer numbers: another node process, or this clock set back.

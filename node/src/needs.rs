@@ -28,9 +28,10 @@ const KINDS: [&str; 5] = ["permission", "question", "auth", "setup", "decision"]
 const SETTLE: Duration = Duration::from_secs(1);
 /// After a report that didn't reach core.
 const RETRY: Duration = Duration::from_secs(30);
-/// Before the first set: the shells a node before this one left are carried on (terminals.rs's adopt) and
-/// raise again what their programs said, so the first set has them rather than clearing them for a moment.
-const START: Duration = Duration::from_secs(10);
+/// The first set waits for the shells a node before this one left to be carried on (terminals.rs's adopt says
+/// when, NeedSink::adopted), so it has what their programs said rather than clearing it for a moment. This is
+/// only the net under that, should adopt never say (a bug): it's logged.
+const START_AT_MOST: Duration = Duration::from_secs(300);
 /// After one core didn't take all of (it refused a record, or the set): sent again, unchanged, in case what it
 /// depended on has changed since (a person joined, the machine's token was bound).
 const AGAIN: Duration = Duration::from_secs(300);
@@ -42,6 +43,8 @@ pub struct Needs {
     changed: Notify,
     /// What core last refused, to say so once rather than at each resend.
     refused: Mutex<String>,
+    /// Whether the shells left by a node before this one are carried on.
+    adopted: tokio::sync::watch::Sender<bool>,
     /// When this process started (unix ms), and its sets so far.
     incarnation: u64,
     rev: AtomicU64,
@@ -89,6 +92,10 @@ impl NeedSink for Needs {
         }
     }
 
+    fn adopted(&self) {
+        self.adopted.send_replace(true);
+    }
+
     fn clear(&self, prefix: &str) {
         let changed = {
             let mut held = self.held.lock().unwrap();
@@ -111,13 +118,14 @@ impl Needs {
             held: Mutex::default(),
             changed: Notify::new(),
             refused: Mutex::default(),
+            adopted: tokio::sync::watch::Sender::new(false),
             incarnation,
             rev: AtomicU64::new(0),
         })
     }
 
-    /// Reports the set once the shells left by a process before this one are carried on (what it had that's
-    /// no longer so is gone), then whenever it changes.
+    /// Reports the set once the shells left by a process before this one are carried on (NeedSink::adopted;
+    /// what it had that's no longer so is gone), then whenever it changes.
     pub fn start(self: &Arc<Self>) {
         let me = self.clone();
         tokio::spawn(async move { me.run().await });
@@ -137,7 +145,10 @@ impl Needs {
         let mut sent: Option<Vec<Value>> = None;
         let mut whole = true;
         let mut again = false;
-        tokio::time::sleep(START).await;
+        let mut adopted = self.adopted.subscribe();
+        if tokio::time::timeout(START_AT_MOST, adopted.wait_for(|a| *a)).await.is_err() {
+            warn!("needs: the shells from before weren't carried on in {} s; sending the set", START_AT_MOST.as_secs());
+        }
         loop {
             let set = self.records();
             if again || sent.as_ref() != Some(&set) {

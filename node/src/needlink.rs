@@ -34,6 +34,9 @@ pub trait NeedSink: Send + Sync {
     fn set(&self, need: NeedRecord);
     /// Removes the record at `prefix` and every one under it.
     fn clear(&self, prefix: &str);
+    /// The shells a node before this one left are carried on, with what their programs said: the registry's
+    /// first set can go (terminals.rs's adopt says so, once, whatever it found).
+    fn adopted(&self) {}
 }
 
 /// A key's bounds: core's for a record's whole id (256 bytes, 12 deep), less the machine's segment in front.
