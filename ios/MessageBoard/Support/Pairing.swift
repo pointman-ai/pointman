@@ -129,7 +129,7 @@ struct PairDeviceView: View {
                         VStack(spacing: Space.m) {
                             Image(systemName: "clock.badge.xmark").font(.system(size: 44)).foregroundStyle(.secondary)
                             Text("This code has run out.").font(.headline)
-                            Button("New code") { Task { await make() } }.buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
+                            Button("New code") { Task { await make() } }.inkButton()
                         }
                         .frame(minHeight: 260)
                     }

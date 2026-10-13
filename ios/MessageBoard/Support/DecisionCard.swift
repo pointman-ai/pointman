@@ -186,7 +186,7 @@ struct DecisionCard: View {
                     MarkLoader().controlSize(.small)
                 } else {
                     Button(writing == .settle ? "Save" : "Send") { send() }
-                        .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink).clickable()
+                        .inkButton().clickable()
                         .disabled(words.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 }
             }

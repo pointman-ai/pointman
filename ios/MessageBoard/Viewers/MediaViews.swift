@@ -406,7 +406,7 @@ struct ModelViewer: View {
                     Button {
                         Task { quickLook = try? await download(usdz) }
                     } label: { Label("View in AR", systemImage: "arkit") }
-                    .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
+                    .inkButton()
                 }
             } else {
                 Text("No USDZ for this version (see the preview render).").font(.caption).foregroundStyle(.secondary)

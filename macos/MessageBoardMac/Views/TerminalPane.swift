@@ -98,7 +98,7 @@ struct TerminalPane: View {
                     .help("Watch again; the agent's session stops taking your typing")
             } else if TerminalTyping.allowed {
                 Button { session.takeKeys() } label: { Label("Take the keys", systemImage: "keyboard") }
-                    .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
+                    .inkButton()
                     .help("Type into the agent's session")
                     .accessibilityIdentifier("terminal-take-keys")
             }
@@ -116,7 +116,7 @@ struct TerminalPane: View {
                     Button("Give back the keys") { session.takeKeys(false) }
                 } else if TerminalTyping.allowed {
                     Button { session.takeKeys() } label: { Label("Take the keys", systemImage: "keyboard") }
-                        .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
+                        .inkButton()
                         .help("Type into the agent's session")
                         .accessibilityIdentifier("terminal-take-keys")
                 }

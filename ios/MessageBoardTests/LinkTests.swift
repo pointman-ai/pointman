@@ -4,6 +4,25 @@ import XCTest
 /// Links in posts: file links drawn short ("↗ name at 1:21"), and what tapping one opens.
 @MainActor
 final class LinkTests: XCTestCase {
+    /// A post as the lists preview it (Inbox, the thread list, a profile, search): its words, without Markdown's marks or a
+    /// code block's fences and language (macaudit, thread 9175: "## Heading two", and "swift struct ZoomBox…").
+    func testAPreviewIsPlainWords() {
+        XCTAssertEqual(BoardSearch.flatten("## Heading two\n\n> A quote with **bold** and `code`.\n\n- one\n- two"),
+                       "Heading two A quote with bold and code. one two")
+        XCTAssertEqual(BoardSearch.flatten("The zoom box:\n\n```swift\nstruct ZoomBox {}\n```\n\nand more"),
+                       "The zoom box: struct ZoomBox {} and more")
+    }
+
+    /// A post's headings and quotes, which inline-only Markdown left as typed: a heading's line in bold, a quote's behind
+    /// a bar; a # or > inside a line stays as it is (macaudit, thread 9175).
+    func testHeadingsAndQuotesAreDrawnNotTyped() {
+        XCTAssertEqual(PostBlocks.inline("## Heading two\n> A quote\n>tight\nplain #1 and > not\n   ### Third ###\n#hashtag"),
+                       "**Heading two**\n\u{2502} A quote\n\u{2502} tight\nplain #1 and > not\n**Third**\n#hashtag")
+        var text = AttributedString("\u{2502} quoted\nnot \u{2502} here")
+        PostBlocks.quiet(&text)
+        XCTAssertEqual(text.runs.filter { $0.foregroundColor != nil }.count, 1, "only the bar at a line's start")
+    }
+
     /// A file link's moment past what an Int holds trapped as the post was drawn, for everyone who opened its
     /// thread (iobugs, thread 7376); one that isn't a number at all is only a link.
     func testAFileLinksMomentNeverCrashes() {

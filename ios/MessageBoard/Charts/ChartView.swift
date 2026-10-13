@@ -10,6 +10,9 @@ struct ChartView: View {
     var body: some View {
         switch spec.type {
         case "stat": StatView(spec: spec)
+        // nothing to draw (Telemetry's tokens by day on a quiet week): Swift Charts drew a blank card
+        case _ where spec.data.rows.isEmpty && ["pie", "heatmap", "line", "area", "bar", "scatter"].contains(spec.type):
+            Text("No data").foregroundStyle(.secondary).frame(maxWidth: .infinity).frame(height: height)
         case "pie": PieChart(spec: spec).frame(height: height)
         case "heatmap": HeatmapChart(spec: spec).frame(height: height)
         case "line", "area", "bar", "scatter": xy.frame(height: height)
@@ -416,7 +419,9 @@ struct StatView: View {
                 Text(spec.column(e.label).map { row[$0].display } ?? e.y?.title ?? "")
                     .font(.subheadline).foregroundStyle(.secondary)
                 if let fields = spec.tooltip?.fields, !fields.isEmpty {
-                    HStack(alignment: .top, spacing: 16) {
+                    // onto a new line when they don't fit, each label whole: squeezed side by side in a narrow
+                    // card (Telemetry's two columns on the Mac) they broke mid-word, "Cach/e/reads"
+                    FlowRow(spacing: 14) {
                         ForEach(Array(fields.enumerated()), id: \.offset) { _, f in
                             if let i = spec.data.columns.firstIndex(of: f.field) {
                                 VStack(alignment: .leading, spacing: 1) {

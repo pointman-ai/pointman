@@ -280,6 +280,44 @@ private struct CopyCode: View {
     }
 }
 
+/// A post's headings and quotes, which the text's inline-only Markdown left as typed ("## Heading", "> quote"): a
+/// heading's line in bold, a quote's behind a bar (`bar`), which `quiet` greys.
+enum PostBlocks {
+    static let bar = "\u{2502} "
+
+    static func inline(_ text: String) -> String {
+        text.split(separator: "\n", omittingEmptySubsequences: false).map { line -> String in
+            let indent = line.prefix { $0 == " " }
+            guard indent.count <= 3 else { return String(line) }
+            let rest = line.dropFirst(indent.count)
+            let hashes = rest.prefix { $0 == "#" }
+            if (1...6).contains(hashes.count), rest.dropFirst(hashes.count).first == " " {
+                var words = rest.dropFirst(hashes.count).trimmingCharacters(in: .whitespaces)
+                while words.hasSuffix("#") { words = String(words.dropLast()).trimmingCharacters(in: .whitespaces) }
+                return words.isEmpty || words.contains("**") ? words : "**\(words)**"
+            }
+            if rest.first == ">" {
+                let quoted = rest.dropFirst()
+                return bar + (quoted.first == " " ? String(quoted.dropFirst()) : String(quoted))
+            }
+            return String(line)
+        }.joined(separator: "\n")
+    }
+
+    /// Each quote's bar in the secondary colour, found by its place among the characters (an attribute set
+    /// anywhere leaves the characters where they were, while an index into the string may not stay valid).
+    static func quiet(_ text: inout AttributedString) {
+        let chars = Array(text.characters)
+        let marks = chars.indices.filter { i in
+            chars[i] == "\u{2502}" && (i == 0 || chars[i - 1] == "\n") && i + 1 < chars.count && chars[i + 1] == " "
+        }
+        for i in marks {
+            let at = text.characters.index(text.startIndex, offsetBy: i)
+            text[at..<text.characters.index(after: at)].foregroundColor = .secondary
+        }
+    }
+}
+
 #if os(iOS)
 /// The code blocks' frames in a post (in its "post" coordinate space): a sideways drag that starts
 /// on one scrolls the code, and mustn't also swipe the post to reply (MessageRow).

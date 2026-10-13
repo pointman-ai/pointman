@@ -111,10 +111,15 @@ struct TodayRing: View {
                         .minimumScaleFactor(0.5).lineLimit(1).padding(Space.m + Self.line / 2)
                 }
             }
+            // the name on one line, a little smaller where a ring's cell is narrow (the Mac's middle column beside the
+            // sidebar): wrapped, "Agents / at work" sat a line lower than its neighbours. Its line keeps its words, on two
+            // lines if it must
             VStack(spacing: 2) {
                 Text(title).font(.subheadline.weight(.semibold)).multilineTextAlignment(.center)
+                    .lineLimit(typeSize.isAccessibilitySize ? nil : 1).minimumScaleFactor(0.75)
                 if !detail.isEmpty {
                     Text(detail).font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
+                        .minimumScaleFactor(0.85)
                 }
             }
         }
@@ -172,7 +177,7 @@ struct TodayView: View {
     private var order: [String] { (model.config ?? AppConfig()).todaySections }
 
     var body: some View {
-        ScrollView {
+        ScrollViewReader { proxy in ScrollView {
             // offline, its zeros would read as a quiet day (thread 1018); in the page, not over it,
             // which would hide the big title
             if let error = model.boardError {
@@ -189,6 +194,10 @@ struct TodayView: View {
                          send: { section, input in store.send(section, input, model) },
                          openPane: { opened = $0 })
                 .environment(\.checklistAdd, addTodo)
+        }
+        // New Todo: the add field into view, which its focus alone didn't do (below the fold, what you typed was out of
+        // sight; macaudit, thread 9175)
+        .onChange(of: addTodo) { _, _ in withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(TodayContent.anchor("todos"), anchor: .bottom) } }
         }
         .background { TodayBackdrop() }             // a background image, if the theme has one (Backdrops.swift)
         .lookSky()
@@ -333,6 +342,7 @@ struct TodayContent: View {
             ForEach(sections, id: \.section.id) { s in
                 if s.section.isCore {
                     TodaySectionView(section: s.section, blocks: s.blocks, problems: s.problems)
+                        .id(Self.anchor(s.section.id))
                         .environment(\.paneSend, { send(s.section.id, $0) })
                         .environment(\.paneRefused, refusal.flatMap { r in
                             r.section == s.section.id ? PaneRefusal(block: r.block, reason: r.reason, n: r.n) : nil
@@ -349,6 +359,9 @@ struct TodayContent: View {
         .frame(maxWidth: 640, alignment: .leading)
         .frame(maxWidth: .infinity)
     }
+
+    /// A core section's place on the page, to scroll to.
+    static func anchor(_ section: String) -> String { "today-section-\(section)" }
 
     /// The page's sections in your order, their blocks decoded (one core no longer has isn't there).
     static func decoded(_ page: TodayPage, order: [String]) -> [(section: TodaySection, blocks: [PaneBlock], problems: [String])] {

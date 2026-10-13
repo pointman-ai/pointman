@@ -761,6 +761,7 @@ private struct PanelStatusLine: View {
                         }
                     }
                     .font(.caption.weight(on ? .semibold : .regular))
+                    .fixedSize()                          // its name whole: the hints give way first
                     .padding(.horizontal, Space.s).frame(height: 22)
                     .background(RoundedRectangle(cornerRadius: Radius.chip).fill(on ? Tone.working.opacity(Fill.chip) : .clear))
                     .contentShape(Rectangle())
@@ -777,20 +778,35 @@ private struct PanelStatusLine: View {
                 .help(Keys.shared.hint("Save this layout", "panels.save_layout"))
                 .popover(isPresented: $saving) { SaveLayoutPopover(name: $name, saving: $saving) }
             Spacer(minLength: Space.s)
-            Group {
-                let keys = Keys.shared
-                if panels.edited, let c = panels.current {
-                    Text("\(panels.layouts[c].name) has changes").foregroundStyle(.secondary)
-                    KeyHint(keys: keys.keys("panels.save_layout").first?.symbol, what: "save them")
-                }
-                KeyHint(keys: keys.keys("panels.split_right").first?.symbol, what: "split")
-                KeyHint(keys: Keys.runs["panels.focus_left"].flatMap(keys.modifiers), what: "arrows move")
-                KeyHint(keys: keys.keys("panels.close").first?.symbol, what: "close")
+            // as many of the hints as fit, each whole: squeezed (150% in a narrow window) they broke mid-word, "ar-/row…",
+            // and their keys over two lines, "⌘/W"
+            ViewThatFits(in: .horizontal) {
+                hints(all: true)
+                hints(all: false)
+                Color.clear.frame(width: 0, height: 0)
             }
             .font(.caption)
         }
         .padding(.horizontal, Space.m).frame(height: 30)
         .onReceive(NotificationCenter.default.publisher(for: .saveLayout)) { _ in name = ""; saving = true }
+    }
+
+    /// The layout's unsaved changes and the key that saves them, then (`all`) the panels' keys, on one line.
+    private func hints(all: Bool) -> some View {
+        let keys = Keys.shared, panels = nav.panels
+        return HStack(spacing: Space.s) {
+            if panels.edited, let c = panels.current {
+                Text("\(panels.layouts[c].name) has changes").foregroundStyle(.secondary)
+                KeyHint(keys: keys.keys("panels.save_layout").first?.symbol, what: "save them")
+            }
+            if all {
+                KeyHint(keys: keys.keys("panels.split_right").first?.symbol, what: "split")
+                KeyHint(keys: Keys.runs["panels.focus_left"].flatMap(keys.modifiers), what: "arrows move")
+                KeyHint(keys: keys.keys("panels.close").first?.symbol, what: "close")
+            }
+        }
+        .lineLimit(1)
+        .fixedSize()
     }
 }
 

@@ -30,10 +30,23 @@ struct AgentSettingsSection: View {
                         .accessibilityIdentifier("profile-open-session")
                     }
                     if canEdit {
-                        NavigationLink("Edit how it runs") {
+                        NavigationLink {
                             AgentSettingsEditor(agent: agent, machines: model.machines.map(\.machine)) { changes in
                                 try await save(changes)
                             }
+                        } label: {
+                            #if os(macOS)
+                            // a Mac list draws a link as plain text, like the rows above it: in the tint, with its chevron,
+                            // it reads as something to open
+                            HStack {
+                                Text("Edit how it runs").foregroundStyle(.tint)
+                                Spacer()
+                                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                            }
+                            .contentShape(Rectangle())
+                            #else
+                            Text("Edit how it runs")
+                            #endif
                         }
                     }
                 } else if let failure {

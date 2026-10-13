@@ -556,13 +556,14 @@ def search(request: Request, q: str = Query(min_length=1, max_length=500), limit
 
     x = request.app.state.ctx
     rows = core_search.search(c, p.member_id, q, limit, x.search_service, workspace_id=w.id)
+    words, filters = board.search_filters(q)
     roots: dict[int, sqlite3.Row] = {}
     for r in rows:
         tid = r["thread_id"] or r["id"]
         if tid not in roots:
             roots[tid] = board.message(c, tid)
     return SearchOut(posts=posts_out(c, x, p.member_id, rows), threads=threads_out(c, x, p.member_id, list(roots.values())),
-                     files=search_files(c, x, w, p, board.search_filters(q)[0], 10))
+                     files=search_files(c, x, w, p, words, 10, filters))
 
 
 @router.get("/workspaces/{ws}/posts/{post}", response_model=PostInThread, tags=["conversations"])

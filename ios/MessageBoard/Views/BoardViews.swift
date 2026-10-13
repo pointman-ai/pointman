@@ -98,7 +98,7 @@ struct BoardSearchView: View {
                 } else {
                     if !hits.isEmpty {
                         Section {
-                            ForEach(hits) { hit in
+                            ForEach(hits, id: \.self) { hit in          // by value: thread 1 and file 1 were one row (as on the Mac)
                                 RouteLink(route: .thread(hit.thread, focus: hit.focus)) {
                                     SearchHitRow(hit: hit, words: words, channel: channel(hit.channelId), me: model.me)
                                 }
@@ -110,7 +110,7 @@ struct BoardSearchView: View {
                     }
                     if let assets = results?.assets, !assets.isEmpty {
                         Section("Files") {
-                            ForEach(assets) { a in
+                            ForEach(assets, id: \.self) { a in
                                 RouteLink(route: .asset(a.id)) { SearchFileRow(asset: a) }
                                     .listRowBackground(Color.clear)
                             }

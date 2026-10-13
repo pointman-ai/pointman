@@ -278,7 +278,7 @@ struct AssetDetailView: View {
                 } label: {
                     if sending { MarkLoader().controlSize(.small) } else { Text("Add Note") }
                 }
-                .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink).controlSize(.small)
+                .inkButton().controlSize(.small)
                 .disabled(!canSendNote)
             }
         }

@@ -44,6 +44,7 @@ struct ThreadListView: View {
         }
         .listStyle(.inset)
         .focused($listFocused)
+        .environment(\.listHasKeys, listFocused)
         .onKeyPress(phases: [.down, .repeat]) { ListKeys.press($0, nav, picked: nav.thread != nil, move: move) }   // ↑↓ are the list's own
         .onChange(of: nav.listFocus, initial: true) { _, back in   // Esc in the reply box, ⌥⌘2
             guard back else { return }
@@ -61,7 +62,7 @@ struct ThreadListView: View {
             if note.object as? ThreadCommand == .markRead { Task { await markAllRead() } }
         }
         .navigationTitle(channel?.title ?? "")
-        .navigationSubtitle(channel.map { "\($0.threadCount ?? threads.count) threads" } ?? "")
+        .navigationSubtitle(subtitle)
         .toolbar {
             ToolbarItem {
                 Button { NotificationCenter.default.post(name: .newThread, object: nil) } label: {
@@ -82,7 +83,7 @@ struct ThreadListView: View {
                     Text("Start one: give it a title, say what it's about, drop in files.")
                 } actions: {
                     Button("Start a Thread") { NotificationCenter.default.post(name: .newThread, object: nil) }
-                        .buttonStyle(.borderedProminent).foregroundStyle(Tone.ink)
+                        .inkButton()
                 }
             } else if threads.isEmpty {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
@@ -105,6 +106,12 @@ struct ThreadListView: View {
                 await load()
             }
         }
+    }
+
+    /// "9 threads", "1 thread"
+    private var subtitle: String {
+        guard let channel else { return "" }
+        return TodayText.count(channel.threadCount ?? threads.count, "thread")
     }
 
     /// The first page again, keeping any older pages already loaded.
@@ -286,13 +293,14 @@ struct ThreadRow: View {
         .padding(.vertical, 4)
     }
 
-    /// The latest post ("James: looks good"), else how the thread starts.
+    /// The latest post ("James: looks good"), else how the thread starts, as plain words: a heading's #s and a
+    /// quote's > showed as typed
     private var line: String {
         if let last = thread.lastPost {
             let who = last.author == model.me?.handle ? "You" : last.authorName
-            return "\(who): \(PostLinks.shorten(last.body))"
+            return "\(who): \(BoardSearch.flatten(last.body))"
         }
-        return PostLinks.shorten(thread.preview)
+        return BoardSearch.flatten(thread.preview)
     }
 
     /// The face beside that line is whoever wrote it: the last poster, else who started the thread.
@@ -331,6 +339,7 @@ struct InboxListView: View {
         }
         .listStyle(.inset)
         .focused($listFocused)
+        .environment(\.listHasKeys, listFocused)
         .onKeyPress(phases: [.down, .repeat]) { ListKeys.press($0, nav, picked: selection != nil, move: move) }
         .onChange(of: nav.listFocus, initial: true) { _, back in
             guard back else { return }
@@ -432,17 +441,22 @@ struct MachinesListView: View {
                     Text("No machine has checked in yet.").foregroundStyle(.secondary)
                 }
                 ForEach(model.machines) { m in
-                    MachineNodesRow(machine: m)
-                    MachineUsageRows(machine: m)                 // what its agents use (resources.md §1)
-                    OpenTerminalRow(machine: m)                  // MB-265: a shell there, owners only
-                    DisclosureGroup("What it runs") {             // MB-32: the node, clients, extensions, MCP servers
-                        MachinePartsList(machine: m.machine)
+                    // each row's line from its own leading edge: left to AppKit, the terminal row's started under
+                    // its button's title, halfway across
+                    Group {
+                        MachineNodesRow(machine: m)
+                        MachineUsageRows(machine: m)                 // what its agents use (resources.md §1)
+                        OpenTerminalRow(machine: m)                  // MB-265: a shell there, owners only
+                        DisclosureGroup("What it runs") {             // MB-32: the node, clients, extensions, MCP servers
+                            MachinePartsList(machine: m.machine)
+                        }
+                        .font(.callout)
+                        DisclosureGroup("Permissions") {              // MB-337: its settings.json rules
+                            MachinePermissionsList(machine: m.machine)
+                        }
+                        .font(.callout)
                     }
-                    .font(.callout)
-                    DisclosureGroup("Permissions") {              // MB-337: its settings.json rules
-                        MachinePermissionsList(machine: m.machine)
-                    }
-                    .font(.callout)
+                    .alignmentGuide(.listRowSeparatorLeading) { $0[.leading] }
                 }
             }
             NewAgentsSection { nav.show(thread: $0) }
@@ -495,6 +509,7 @@ struct NeedsYouListView: View {
         }
         .listStyle(.inset)
         .focused($listFocused)
+        .environment(\.listHasKeys, listFocused)
         .navigationTitle("Needs you")
         .navigationSubtitle(items.isEmpty ? "" : "\(items.count) waiting")
         .onChange(of: selection) { _, id in
@@ -585,9 +600,16 @@ struct InboxRow: View {
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
                     Image(systemName: icon).font(.caption2).foregroundStyle(.tint)
-                    Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
-                    Spacer()
-                    Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
+                    // what it is, whole, with its channel where that fits too: cut as one, a narrow list read
+                    // "New in your threa…"
+                    ViewThatFits(in: .horizontal) {
+                        Text(item.why == "dm" ? kind : "\(kind) in \(channel)").fixedSize()
+                        Text(kind).fixedSize()
+                        Text(kind).lineLimit(1)
+                    }
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary).fixedSize()
                     if item.unread { UnreadDot() }
                 }
                 if let title = item.threadTitle {
@@ -595,7 +617,7 @@ struct InboxRow: View {
                         .fontWeight(.semibold).lineLimit(1)
                 }
                 (Text(m.author?.name ?? "Someone").fontWeight(.medium).foregroundStyle(.primary)
-                 + Text(m.body.isEmpty ? "" : "  ") + Text(MessageText.attributed(m.body)).foregroundStyle(.secondary))
+                 + Text(m.body.isEmpty ? "" : "  ") + Text(MessageText.attributed(BoardSearch.flatten(m.body))).foregroundStyle(.secondary))
                     .font(.callout).lineLimit(2)
                 if m.attachmentCount > 0 {
                     Label("\(m.attachmentCount) attachment\(m.attachmentCount == 1 ? "" : "s")", systemImage: "paperclip")
@@ -614,11 +636,11 @@ struct InboxRow: View {
         }
     }
 
-    private var label: String {
+    private var kind: String {
         switch item.why {
-        case "mention": return "Mentioned you in \(channel)"
+        case "mention": return "Mentioned you"
         case "dm": return "Direct message"
-        default: return "New in your thread in \(channel)"
+        default: return "New in your thread"
         }
     }
 }
@@ -642,8 +664,10 @@ struct SearchResultsView: View {
         List {
             if let results {
                 if !hits.isEmpty {
+                    // threads and files by values of their own: by their ids, thread 1 and file 1 were one row to the
+                    // list, so the Files section drew the thread again
                     Section(hits.count == 1 ? "1 thread" : "\(hits.count) threads") {
-                        ForEach(hits) { hit in
+                        ForEach(hits, id: \.self) { hit in
                             Button { open(hit) } label: {
                                 SearchHitRow(hit: hit, words: words, channel: channel(hit.channelId), me: model.me)
                                     .contentShape(Rectangle())
@@ -654,7 +678,7 @@ struct SearchResultsView: View {
                 }
                 if !results.assets.isEmpty {
                     Section("Files") {
-                        ForEach(results.assets) { a in
+                        ForEach(results.assets, id: \.self) { a in
                             Button { nav.detailPath.append(.asset(a.id)) } label: {
                                 HStack(spacing: 10) {
                                     RemoteImage(file: a.latest?.thumb, maxPixel: 160)

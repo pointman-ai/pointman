@@ -40,7 +40,7 @@ struct Avatar: View {
                     .font(.system(size: size * 0.28, weight: .bold))
                     .foregroundStyle(Tone.ink)
                     .padding(size * 0.07)
-                    .background(Color.accentColor, in: Circle())
+                    .background(Tone.new, in: Circle())      // the theme's: in a sheet Color.accentColor is the system's (graphite)
                     .overlay(Circle().stroke(Color(nsColor: .windowBackgroundColor), lineWidth: 1.5))
                     .offset(x: size * 0.08, y: size * 0.08)
             }
@@ -99,7 +99,8 @@ struct MessageText: View {
         let bolded = linked.replacingOccurrences(of: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
                                                  with: "**@$1**", options: .regularExpression)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
-        var out = (try? AttributedString(markdown: bolded, options: opts)) ?? AttributedString(text)
+        var out = (try? AttributedString(markdown: PostBlocks.inline(bolded), options: opts)) ?? AttributedString(text)
+        PostBlocks.quiet(&out)                  // a heading bold and a quote behind a bar, not "## …" and "> …"
         if let me { MentionsOfYou.highlight(&out, me: me) }
         return out
     }
@@ -669,9 +670,18 @@ struct Composer: View {
                 .buttonStyle(.plain).foregroundStyle(.secondary)
                 .help(Keys.shared.hint("Attach files", "thread.attach") + ", or drop them on the thread")
                 .accessibilityLabel("Attach files")
-                TextField(placeholder, text: $text, axis: .vertical)
+                // its placeholder drawn on one line, cut short: a vertical field wraps its own, so a long thread
+                // title made the empty box two lines tall
+                TextField("", text: $text, axis: .vertical)
                     .textFieldStyle(.plain)
                     .lineLimit(1...10)
+                    .overlay(alignment: .topLeading) {
+                        if text.isEmpty {
+                            Text(placeholder).foregroundStyle(Color(nsColor: .placeholderTextColor)).lineLimit(1)
+                                .allowsHitTesting(false).accessibilityHidden(true)
+                        }
+                    }
+                    .accessibilityLabel(placeholder)
                     .focused($focused)
                     .background(WindowProbe { home.window = $0 })
                     .onSubmit(submit)

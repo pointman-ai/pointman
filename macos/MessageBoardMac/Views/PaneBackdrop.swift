@@ -27,12 +27,20 @@ extension View {
     }
 }
 
+extension EnvironmentValues {
+    /// the list these rows are in has the keys (its own focus): its picked row says so in the accent
+    @Entry var listHasKeys = false
+}
+
 private struct PickedRowBackground: View {
     let picked: Bool
+    @Environment(\.listHasKeys) private var keys
 
     var body: some View {
+        // the accent while the list has the keys, the highlight's grey while it doesn't: with the same chip either way,
+        // ⌥⌘1 and ⌥⌘2 moved the keys between the sidebar and the list with nothing to show where they'd gone
         RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-            .fill(picked ? Tone.highlight.opacity(Fill.chip) : .clear)
+            .fill(picked ? (keys ? Tone.new : Tone.highlight).opacity(Fill.chip) : .clear)
             .padding(.horizontal, 10)            // where AppKit drew its own
             .background(SystemSelectionOff())
     }

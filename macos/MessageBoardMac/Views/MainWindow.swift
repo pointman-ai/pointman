@@ -65,14 +65,14 @@ struct BoardSplitView: View {
     @FocusState private var searchFocused: Bool
     @State private var columns = NavigationSplitViewVisibility.all
     @State private var fold = SidebarFold()
+    /// the window's room (in its zoom's points), for a sheet that would be wider than the window (Keyboard Shortcuts)
+    @State private var room = CGSize(width: 1240, height: 860)
     /// the columns showing before a page filled the window, to go back to
     @State private var columnsBeforePage: NavigationSplitViewVisibility?
 
     var body: some View {
         @Bindable var nav = nav
         split
-        // a terminal that's open with its pane hidden (or a project's board has the window): its live banner
-        .safeAreaInset(edge: .top, spacing: 0) { MacTerminalBanner(always: onBoard, inPanel: nav.panels.hasTerminal) }
         .animation(.snappy(duration: 0.25), value: model.terminalShown)
         // the toolbar over the panes' sky (MB-214): with no buttons of its own in the middle column
         // (Today, Telemetry), macOS 26 joins the middle and right toolbars into one with an opaque grey
@@ -81,6 +81,7 @@ struct BoardSplitView: View {
             if let window, !window.titlebarAppearsTransparent { window.titlebarAppearsTransparent = true }
             if let window { FullScreenToolbar.watch(window) }
         })
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { room = $0 }
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width in
             if let show = fold.resized(to: width, showing: columns == .all) {
                 withAnimation(.snappy(duration: 0.25)) { columns = show ? .all : .doubleColumn }
@@ -148,7 +149,7 @@ struct BoardSplitView: View {
         .onReceive(NotificationCenter.default.publisher(for: .keyMap)) { _ in keyMap = true }
         .sheet(isPresented: $jumping) { JumpSheet() }
         .modifier(LetAgentHost())
-        .sheet(isPresented: $keyMap) { KeyMapSheet() }
+        .sheet(isPresented: $keyMap) { KeyMapSheet(room: CGSize(width: room.width - 40, height: room.height - 60)) }
     }
 
     /// A project's board fills the window, with no column waiting for a card (James, thread 2295
@@ -165,7 +166,7 @@ struct BoardSplitView: View {
     private var projectSplit: some View {
         @Bindable var nav = nav
         return NavigationSplitView(columnVisibility: $columns) {
-            Sidebar()
+            Sidebar(showsNew: columns != .detailOnly)
                 .navigationSplitViewColumnWidth(min: sidebarMin, ideal: 220 / unzoomed, max: 280 / unzoomed)
         } detail: {
             NavigationStack(path: $nav.detailPath) {
@@ -182,6 +183,9 @@ struct BoardSplitView: View {
                         if let item = nav.item { ProjectItemView(id: item).id(item) }   // its card, then its thread as the comments
                     }
                     .paneBackdrop(.sky)
+                    // its edge: on the same sky as the board, the columns it covers ended mid-word ("In revie") with
+                    // nothing to show where the card began
+                    .overlay(alignment: .leading) { Rectangle().fill(.separator).frame(width: 1).ignoresSafeArea() }
                     .inspectorColumnWidth(min: 380, ideal: 500, max: 800)
                 }
                 .toolbar {
@@ -196,6 +200,7 @@ struct BoardSplitView: View {
                     }
                 }
                 .navigationDestination(for: Route.self) { route in RouteView(route: route) }
+                .modifier(TerminalBannerInset(always: true, inPanel: false))
             }
         }
     }
@@ -205,7 +210,7 @@ struct BoardSplitView: View {
     private var threeColumns: some View {
         @Bindable var nav = nav
         return NavigationSplitView(columnVisibility: $columns) {
-            Sidebar()
+            Sidebar(showsNew: columns == .all)
                 .navigationSplitViewColumnWidth(min: sidebarMin, ideal: 220 / unzoomed, max: 280 / unzoomed)
         } content: {
             Group {
@@ -231,8 +236,10 @@ struct BoardSplitView: View {
         } detail: {
             NavigationStack(path: $nav.detailPath) {
                 PanelsView()                          // the thread, or several panels (Tiles, 649 [4106])
+                .modifier(DetailToolbarSection())
                 .navigationDestination(for: Route.self) { route in RouteView(route: route) }
                 .terminalPane(model, inPanel: nav.panels.hasTerminal)   // MB-265: a terminal on the thread's right, unless a panel has it
+                .modifier(TerminalBannerInset(always: false, inPanel: nav.panels.hasTerminal))
             }
             .paneBackdrop(.sky)                       // MB-178: the thread on the theme's sky, as on the iPhone
             .environment(\.panelsReachTop, panelsReachTop)
@@ -441,6 +448,14 @@ struct RouteView: View {
         page
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .paneBackdrop(.sky)
+            // Back at the page's own column, first: SwiftUI's sat over the middle column's list, beside its title
+            .navigationBarBackButtonHidden(true)
+            .toolbar {
+                ToolbarItem {
+                    Button { if !nav.detailPath.isEmpty { nav.detailPath.removeLast() } } label: { Label("Back", systemImage: "chevron.left") }
+                        .help("Back")          // no ⌘[ of its own: that's Previous Panel (keys.toml)
+                }
+            }
     }
 
     @ViewBuilder private var page: some View {
@@ -464,12 +479,45 @@ struct RouteView: View {
     }
 }
 
+/// A terminal that's open with its pane hidden (or a project's board has the window): its live banner, at the top of
+/// the column it's for, which makes room for it. Over the whole split view, where it was, the columns (each hosted on
+/// its own) never took its inset, so it sat across the list and the thread, over the thread's title.
+struct TerminalBannerInset: ViewModifier {
+    let always: Bool
+    let inPanel: Bool
+
+    func body(content: Content) -> some View {
+        // above the column's content in its own place, not as a safe-area inset (the thread's title bar kept its place
+        // under that, and the banner sat on it)
+        VStack(spacing: 0) {
+            MacTerminalBanner(always: always, inPanel: inPanel)
+            content
+        }
+    }
+}
+
+/// The right column's own part of the toolbar, with nothing in it. With no item of its own there (no thread open,
+/// or panels), macOS 26 ran the middle column's part to the window's edge, so the list's New Thread and Mark All Read
+/// (and Telemetry's Add Panel) jumped from over the list to the far right each time a thread closed.
+struct DetailToolbarSection: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(macOS 26.0, *) {
+            content.toolbar { ToolbarSpacer(.flexible) }
+        } else {
+            content
+        }
+    }
+}
+
 // MARK: - sidebar
 
 struct Sidebar: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
     @FocusState private var focused: Bool
+    /// New (+) over the sidebar, while it shows: folded away, its item went into the toolbar's overflow, a lone »
+    /// at the window's right edge (⌘N, ⌥⌘N and ⇧⌘N, and the list's own New Thread, stay)
+    var showsNew = true
 
     private var channels: [Channel] { model.channels.filter { !$0.isDM } }
     private var dms: [Channel] { model.channels.filter(\.isDM) }
@@ -535,6 +583,7 @@ struct Sidebar: View {
         }
         .listStyle(.sidebar)
         .focused($focused)
+        .environment(\.listHasKeys, focused)
         .onChange(of: nav.sidebarFocus, initial: true) { _, now in   // ⌥⌘1: ↑↓ open what they move to
             guard now else { return }
             nav.sidebarFocus = false
@@ -549,7 +598,7 @@ struct Sidebar: View {
         }
         .safeAreaInset(edge: .bottom) { MacStatusFooter() }
         .toolbar {
-            ToolbarItem {
+            if showsNew { ToolbarItem {
                 Menu {
                     Button("New Thread") { NotificationCenter.default.post(name: .newThread, object: nil) }
                     Button("New Channel…") { NotificationCenter.default.post(name: .newChannel, object: nil) }
@@ -557,7 +606,7 @@ struct Sidebar: View {
                 } label: { Label("New", systemImage: "plus") }      // the pen is New Thread's (MB-195)
                 .tint(.primary)                       // as the other toolbar buttons, not the theme's accent
                 .help("New thread, channel or direct message")
-            }
+            } }
         }
     }
 }

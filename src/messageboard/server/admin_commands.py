@@ -73,7 +73,7 @@ def run(conn, p, ws: int, text: str, base_url: str) -> str:
     name, args = words[0][1:], words[1:]
     if name == "pair":
         code, expires = pairing.new_code(conn, p.member_id, p.token_id, " ".join(args) or None)
-        link = f"dailies://pair?url={quote(base_url, safe='')}&code={code}"
+        link = f"pointman://pair?url={quote(base_url, safe='')}&code={code}"
         return (f"Open this on the new device, or scan it as a QR code: `{link}`\n\nIt works once, until "
                 f"{time.strftime('%H:%M', time.gmtime(expires))} UTC.")
     action, rest = (args[0], args[1:]) if args else ("list", [])

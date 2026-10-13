@@ -400,14 +400,16 @@ enum CommandInput {
 }
 
 /// Its content as tall as it would be, up to `most`: a scroll view in it is only as tall as what it holds
-/// until that's more than `most`, then scrolls.
+/// until that's more than `most`, then scrolls. `withinOffer`: and never taller than the height it's offered.
 struct UpTo: Layout {
     let most: CGFloat
+    var withinOffer = false
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         guard let content = subviews.first else { return .zero }
         let ideal = content.sizeThatFits(ProposedViewSize(width: proposal.width, height: nil))
-        return CGSize(width: proposal.width ?? ideal.width, height: min(ideal.height, most))
+        let offer = withinOffer ? (proposal.height ?? .infinity) : .infinity
+        return CGSize(width: proposal.width ?? ideal.width, height: min(ideal.height, most, offer))
     }
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {

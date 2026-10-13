@@ -70,6 +70,9 @@ final class TodayTests: XCTestCase {
         XCTAssertEqual(AgentEventRow.headline(new[1]), "@youtube-22 joined on its own")
         XCTAssertEqual(AgentEventRow.detail(new[0]), "by @gtm · /spawn · M4 Max")
         XCTAssertEqual(AgentEventRow.detail(new[1]), "~/Documents/youtube")
+        // one added with /member add: the command as it's typed (core says "member add"; macaudit, thread 9175)
+        let added = try JSONDecoder().decode(TelemetryEvent.self, from: Data(#"{"at": "2026-10-05T13:00:00+00:00", "what": "joined", "agent": "scout", "by": "james", "how": "member add"}"#.utf8))
+        XCTAssertEqual(AgentEventRow.detail(added), "by @james · /member add")
     }
 
 }

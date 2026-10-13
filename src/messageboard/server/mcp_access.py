@@ -87,10 +87,10 @@ def request(conn, agent_id: int, server: str, reason: str, thread_id: int) -> in
                 f"If you allow it, it's added to my runs{f' on {machine}' if machine else ''}, and I carry on here "
                 f"with it.")
     mid = board.post(conn, root["channel_id"], agent_id, text, thread_id=root["thread_id"] or root["id"])
-    decisions.attach(conn, mid, [ALLOW.format(server=server), NOT_NOW], None)
     meta = db.loads(board.message(conn, mid)["meta"], {}) or {}
-    meta["access"] = {"agent": agent_id, "server": server}
+    meta["access"] = {"agent": agent_id, "server": server}            # before attach, which reads it
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
+    decisions.attach(conn, mid, [ALLOW.format(server=server), NOT_NOW], None)
     return mid
 
 
@@ -131,10 +131,10 @@ def request_permission(conn, agent_id: int, rule: str, reason: str, thread_id: i
             f"If you allow it, my runs{f' on {machine}' if machine else ''} may do that from my next one on. "
             "You can take it back in my settings.")
     mid = board.post(conn, root["channel_id"], agent_id, text, thread_id=root["thread_id"] or root["id"])
-    decisions.attach(conn, mid, [ALLOW_RULE.format(handle=agent["handle"]), NOT_NOW], None)
     meta = db.loads(board.message(conn, mid)["meta"], {}) or {}
-    meta["permission"] = {"agent": agent_id, "rule": rule}
+    meta["permission"] = {"agent": agent_id, "rule": rule}            # before attach, which reads it
     conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
+    decisions.attach(conn, mid, [ALLOW_RULE.format(handle=agent["handle"]), NOT_NOW], None)
     return mid
 
 

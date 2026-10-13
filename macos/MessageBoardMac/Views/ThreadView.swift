@@ -425,17 +425,13 @@ struct ThreadView: View {
             if !(inPanel && bar == .always) {                    // a strip that's always there has it
                 Text(t.title).font(.title2.bold()).lineLimit(2).textSelection(.enabled).neonGlow(.titles)
             }
-            HStack(spacing: 6) {
-                if !(inPanel && bar == .always) {                   // and names the channel
-                    Text(model.channels.first { $0.id == t.channelId }?.title ?? "")
-                    Text("·")
-                }
-                Text("Thread \(String(t.id))").monospacedDigit()     // not "2.255" (MB-241)
-                Text("·")
-                Text("\(t.replyCount) repl\(t.replyCount == 1 ? "y" : "ies")")
-                if t.attachmentCount > 0 {
-                    Text("·")
-                    Text("\(t.attachmentCount) file\(t.attachmentCount == 1 ? "" : "s")")
+            // each piece whole, onto the next line where they don't fit: as separate texts in a narrow panel each wrapped
+            // on its own ("board-" over "eng", "13" over "replies"). (One line cut short would hold the window wider:
+            // a one-line text's least width is its whole width, which the window's least size is made from.)
+            FlowRow(spacing: 6) {
+                let pieces = wherePieces(t)
+                ForEach(Array(pieces.enumerated()), id: \.offset) { i, piece in
+                    Text(i < pieces.count - 1 ? piece + " ·" : piece).monospacedDigit()   // "Thread 2255", not "2.255" (MB-241)
                 }
             }
             .font(.callout).foregroundStyle(.secondary)
@@ -446,6 +442,16 @@ struct ThreadView: View {
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 8)
         .skyEdgeBackground(top: true)
         .overlay(alignment: .bottom) { Divider() }
+    }
+
+    /// board-eng, Thread 2255, 13 replies, 2 files (the channel left out where the panel's strip names it)
+    private func wherePieces(_ t: ForumThread) -> [String] {
+        var parts: [String] = []
+        if !(inPanel && bar == .always) { parts.append(model.channels.first { $0.id == t.channelId }?.title ?? "") }
+        parts.append("Thread \(String(t.id))")
+        parts.append("\(t.replyCount) repl\(t.replyCount == 1 ? "y" : "ies")")
+        if t.attachmentCount > 0 { parts.append("\(t.attachmentCount) file\(t.attachmentCount == 1 ? "" : "s")") }
+        return parts.filter { !$0.isEmpty }
     }
 
     /// The posts drawn from `start`: under a task card, all but the first (the item's words, which the card shows).
