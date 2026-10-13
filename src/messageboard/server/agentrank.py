@@ -109,12 +109,15 @@ class Graph:
     def read(cls, conn, viewer_id: int, workspace_id: int, now: float,
              kind_weight: dict[str, float] = KIND_WEIGHT) -> "Graph":
         k = (now, kind_weight["mention"], kind_weight["follows"])
-        incoming = dict(conn.execute(f"""SELECT dst_member_id, SUM({_NOW_WEIGHT}) FROM agent_edges
-                                         WHERE workspace_id = ? GROUP BY dst_member_id""", (*k, workspace_id)).fetchall())
-        friends = dict(conn.execute(f"""
-            SELECT CASE WHEN src_member_id = ? THEN dst_member_id ELSE src_member_id END, SUM({_NOW_WEIGHT})
-            FROM agent_edges WHERE workspace_id = ? AND (src_member_id = ? OR dst_member_id = ?) GROUP BY 1""",
-            (viewer_id, *k, workspace_id, viewer_id, viewer_id)).fetchall())
+        # both in one statement: @ suggestions are a hot read (tests/test_latency_budgets.py)
+        rows = conn.execute(f"""
+            SELECT 0, dst_member_id, SUM({_NOW_WEIGHT}) FROM agent_edges WHERE workspace_id = ? GROUP BY dst_member_id
+            UNION ALL
+            SELECT 1, CASE WHEN src_member_id = ? THEN dst_member_id ELSE src_member_id END, SUM({_NOW_WEIGHT})
+            FROM agent_edges WHERE workspace_id = ? AND (src_member_id = ? OR dst_member_id = ?) GROUP BY 2""",
+            (*k, workspace_id, viewer_id, *k, workspace_id, viewer_id, viewer_id)).fetchall()
+        incoming = {b: w for friend, b, w in rows if not friend}
+        friends = {b: w for friend, b, w in rows if friend}
         return cls(friends, incoming)
 
     def friend(self, b: int) -> float:
