@@ -37,8 +37,8 @@ KINDS = ("thread", "item")
 POSTS = 200              # posts from each side, before they're summed into threads
 THREAD_REST = 0.3        # a thread: its best post's score + this × the sum of its THREAD_TOP next best
 THREAD_TOP = 1           # (all of them made the longest threads win every query: MRR 0.84 -> 0.39)
-W_NAV = 0.5              # navboost: × (1 + W_NAV × (nav_score - 0.5)), 0.5 being no evidence either way
-                         # (untuned: no counts yet; 5 good visits to none bad is ×1.18)
+W_NAV = 0.05             # navboost: + W_NAV × (nav_score - 0.5), 0.5 being no evidence either way (untuned
+                         # until search_impressions and engagement say what's clicked: 5 good visits, +0.018)
 W_REC = 0.02             # recent activity: + W_REC × recency on relevance scaled to the best's 1, recency
                          # halving every HALF_LIFE[kind] (added, not multiplied: RRF's ranks are ~2% apart)
 
@@ -248,7 +248,7 @@ def ranked(conn, member_id: int, query: str, limit: int = 20, service: Service |
     Each side scores posts (words: full-text relevance; meaning: cosine), a thread is thread_score of
     its posts' scores, an item scores as itself; each side's ranking is fused (RRF, meaning ×2) per kind,
     so threads and items each have their own best at the top, then
-        score = (relevance / best relevance + W_REC × recency(last activity)) × (1 + W_NAV × (nav − 0.5))
+        score = relevance / best relevance + W_REC × recency(last activity) + W_NAV × (nav − 0.5)
     Filters as for posts (from:, in:, has:, is:, before:, after:): a thread is found by its posts that
     meet them; items take from: (creator) and dates. A number ("217", "thread 217") finds the thread
     with that post first."""
@@ -267,20 +267,22 @@ def ranked(conn, member_id: int, query: str, limit: int = 20, service: Service |
                                                         CANDIDATES).items()})
     number = board.NUMBER_QUERY.match(text)
     if service is not None and not number and ("thread" in kinds or items is not None):
-        try:
-            channels = visible_channels(conn, member_id, workspace_id) if "thread" in kinds else []
-            spaces = [r[0] for r in conn.execute(
-                "SELECT workspace_id FROM workspace_members WHERE member_id = ?", (member_id,))
-                if workspace_id is None or r[0] == workspace_id] if items else []
-            author = board.member_by_handle(conn, filters["from"].lower()) if "from" in filters else None
-            dates = board.search_dates(filters)
-            asked = [k for k, on in (("post", "thread" in kinds), ("item", items is not None)) if on]
-            hits = [] if "from" in filters and author is None else service.hits(
-                text.strip(), asked, channels, spaces, POSTS, author["id"] if author else None,
-                dates.get("after"), dates.get("before"))
-        except (httpx.HTTPError, ValueError, KeyError) as e:
-            log.warning("ranked: the service didn't answer (%s); words alone", e)
-            hits = []
+        channels = visible_channels(conn, member_id, workspace_id) if "thread" in kinds else []
+        spaces = [r[0] for r in conn.execute(
+            "SELECT workspace_id FROM workspace_members WHERE member_id = ?", (member_id,))
+            if workspace_id is None or r[0] == workspace_id] if items else []
+        author = board.member_by_handle(conn, filters["from"].lower()) if "from" in filters else None
+        dates = board.search_dates(filters)
+        hits = []
+        # one question per kind, so the many posts never crowd the items out of the nearest
+        for kind, on, limit_ in (("post", "thread" in kinds, POSTS), ("item", items is not None, CANDIDATES)):
+            if not on or ("from" in filters and author is None):
+                continue
+            try:
+                hits += service.hits(text.strip(), [kind], channels, spaces, limit_, author["id"] if author else None,
+                                     dates.get("after"), dates.get("before"))
+            except (httpx.HTTPError, ValueError, KeyError) as e:
+                log.warning("ranked: the service didn't answer for %ss (%s); words alone", kind, e)
         meaning.update(_threads(conn, {i: s for k, i, s in hits if k == "post"}, cond, args))
         found = [i for k, i, _ in hits if k == "item"]
         if found and items:       # checked again here: the service never decides who sees what
@@ -305,10 +307,34 @@ def ranked(conn, member_id: int, query: str, limit: int = 20, service: Service |
     for k in keys:
         n = nav.get(k, rank.nav_score(0, 0))
         rec = rank.recency(last.get(k, 0.0), now, rank.HALF_LIFE[k[0]])
-        out.append({"kind": k[0], "id": k[1], "score": (relevance[k] / top + W_REC * rec) * (1 + W_NAV * (n - 0.5)),
+        out.append({"kind": k[0], "id": k[1], "score": relevance[k] / top + W_REC * rec + W_NAV * (n - 0.5),
                     "relevance": relevance[k], "nav": n, "recency": rec, "row": rows[k]})
     out.sort(key=lambda h: -h["score"])
-    return out[:limit]
+    out = out[:limit]
+    shown(conn, member_id, query, out, now)
+    return out
+
+
+IMPRESSION_DAYS = 90
+
+
+def shown(conn, member_id: int, query: str, hits: list[dict], now: float) -> None:
+    """What a person's search showed (search_impressions: the first 10, by position), so that with
+    engagement's source=search opens, navboost can be tuned on click-through by position. Agents'
+    searches aren't kept."""
+    top = hits[:10]
+    if not top or conn.execute("SELECT kind FROM members WHERE id = ?", (member_id,)).fetchone()[0] != "human":
+        return
+    key = query_key(query)
+    conn.execute("INSERT INTO search_impressions (member_id, query_key, subject_kind, subject_id, position, at) "
+                 f"VALUES {', '.join(['(?, ?, ?, ?, ?, ?)'] * len(top))}",
+                 [v for i, h in enumerate(top) for v in (member_id, key, h["kind"], h["id"], i + 1, now)])
+
+
+def prune_impressions(conn, days: float = IMPRESSION_DAYS) -> int:
+    """The janitor: impressions older than `days` go. How many."""
+    return conn.execute("DELETE FROM search_impressions WHERE at < ?",
+                        (db.now() - days * 86400,)).rowcount
 
 
 def _subjects(conn, member_id: int, keys: list[Key], workspace_id: int | None) -> dict[Key, object]:

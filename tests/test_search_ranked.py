@@ -126,7 +126,8 @@ def test_navboost_and_recency_raise_a_match(b):
     # counts decay: a month on (HALF_LIFE nav), half as many
     conn.execute("DELETE FROM nav_counters")
     nav(conn, "thread", second, "", 4, 0, now - rank.HALF_LIFE["nav"])
-    assert search.ranked(conn, i["james"], "router", now=now)[0]["nav"] == pytest.approx(3 / 4)
+    hits = search.ranked(conn, i["james"], "router", now=now)
+    assert next(h for h in hits if h["id"] == second)["nav"] == pytest.approx(3 / 4)
     # a new reply makes the other thread recent: it's first again
     conn.execute("DELETE FROM nav_counters")
     first = tie[0]["id"]
@@ -147,7 +148,7 @@ class FakeService:
         if self.fail:
             raise httpx.ConnectError("down")
         self.asked.append({"kinds": kinds, "channels": channel_ids, "workspaces": workspace_ids, "author": author_id})
-        return [h for h in self.found if h[0] in kinds]
+        return sorted((h for h in self.found if h[0] in kinds), key=lambda h: -h[2])[:limit]
 
     def upsert(self, docs):
         if self.fail:
@@ -178,9 +179,9 @@ def test_meaning_summed_into_threads_fused_and_checked_again(b):
     # words' thread; the DM and the other workspace's item are dropped
     assert found == [("item", task), ("thread", meaning), ("thread", words)]
     assert ("thread", private) not in found and ("item", elsewhere) not in found
-    # one question for both kinds, with the channels and workspaces the viewer may see
-    assert svc.asked[0]["kinds"] == ["post", "item"] and svc.asked[0]["workspaces"] == [1]
-    assert svc.asked[0]["channels"] == search.visible_channels(conn, i["james"])
+    # one question per kind, posts with the channels and items with the workspaces the viewer may see
+    assert [a["kinds"] for a in svc.asked] == [["post"], ["item"]]
+    assert svc.asked[0]["channels"] == search.visible_channels(conn, i["james"]) and svc.asked[1]["workspaces"] == [1]
     # the service down, or none: words alone, no error
     assert keys(search.ranked(conn, i["james"], "upload", 10, FakeService(fail=True))) == [("thread", words)]
     assert keys(search.ranked(conn, i["james"], "upload", 10, None)) == [("thread", words)]
@@ -244,3 +245,30 @@ def test_ranked_on_v1_and_api(env):
     assert "Herdr on Rust" in text and "thread " not in text
     assert "where does herdr run" in call(c, env["scene"], "search", query="herdr")[0]
     assert call(c, env["scene"], "search", query="herdr", find="people")[1]
+
+
+def test_many_near_posts_never_crowd_an_item_out(b):
+    conn, i = b
+    root = board.post(conn, i["eng"], i["scene"], "a", title="Long")
+    posts = [board.post(conn, i["eng"], i["scene"], f"p{n}", thread_id=root) for n in range(search.POSTS + 50)]
+    task = item(conn, "Something else")
+    svc = FakeService([("post", p, 0.9) for p in posts] + [("item", task, 0.5)])
+    assert ("item", task) in keys(search.ranked(conn, i["james"], "unrelated words", 10, svc))
+
+
+def test_what_a_persons_search_shows_is_kept_90_days(b):
+    conn, i = b
+    for n in range(12):
+        board.post(conn, i["eng"], i["scene"], f"router note {n}", title=f"Router {n}")
+    hits = search.ranked(conn, i["james"], "Router!", 20)
+    rows = conn.execute("SELECT member_id, query_key, subject_kind, subject_id, position FROM search_impressions "
+                        "ORDER BY position").fetchall()
+    # the first 10, by position, under the query's key
+    assert [tuple(r) for r in rows] == [(i["james"], "router", "thread", h["id"], n + 1) for n, h in enumerate(hits[:10])]
+    # an agent's searches aren't kept
+    search.ranked(conn, i["scene"], "router", 20)
+    assert conn.execute("SELECT COUNT(*) FROM search_impressions").fetchone()[0] == 10
+    # the janitor drops those past 90 days
+    conn.execute("UPDATE search_impressions SET at = ? WHERE position <= 4", (db.now() - 91 * DAY,))
+    assert search.prune_impressions(conn) == 4
+    assert conn.execute("SELECT COUNT(*) FROM search_impressions").fetchone()[0] == 6

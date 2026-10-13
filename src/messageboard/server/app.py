@@ -695,6 +695,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     await asyncio.to_thread(sweep_engagement)
                 except Exception:
                     log.exception("engagement sweep failed")
+                try:
+                    await asyncio.to_thread(prune_impressions)
+                except Exception:
+                    log.exception("search impressions pruning failed")
                 await asyncio.sleep(3600)
 
         async def shadow_routing():
@@ -1592,6 +1596,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         conn = db.connect(db_path)
         try:
             return db.prune_events(conn)
+        finally:
+            conn.close()
+
+    def prune_impressions() -> int:
+        """What searches showed keeps 90 days (search.IMPRESSION_DAYS)."""
+        conn = db.connect(db_path)
+        try:
+            return search.prune_impressions(conn)
         finally:
             conn.close()
 
