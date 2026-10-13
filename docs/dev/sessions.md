@@ -269,7 +269,12 @@ you records from it (James, thread 7940 [9454], [9457]). `pointman agents restar
   which renames a new file over the old, is another build. One kept by an earlier node has none: another build's.
 - **When:** the node's restart loop (restarts.rs) looks at each marked session every poll. It waits while the
   session works, is blocked, or answers a post (a run of core's going in it); then `Waker::restart`, holding off
-  the agent's prompts and wakes, checks again that it's idle with an empty prompt box, twice a second apart.
+  the agent's prompts and wakes, checks again that it's idle with an empty prompt box and nothing in the
+  background, twice a second apart. Nothing in the background: no command it left running (a child of the
+  program in a process group of its own: Claude Code starts each Bash call in one, and its MCP servers stay in
+  its group; `/proc` on Linux, `ps` on macOS), and no subagent that ran a tool in the last 2 minutes (its hooks
+  carry the subagent's id). A session that ended with either would lose it, and its agent would never hear
+  how it went.
 - **How:** `/exit` through herdr's `agent.prompt` (`Sessions::end`), its pane and tab kept, then `session.start`
   in that pane: its kept command line, `--resume` with the same conversation, with this build's `--settings` (its
   hooks; its servers' rules as they were; added after `--mcp-config` when it had none), on the account rota picks

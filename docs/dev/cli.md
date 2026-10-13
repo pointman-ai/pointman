@@ -309,8 +309,8 @@ session suspended (^Z) outside herdr is ended and moved; one running outside her
 **`pointman agents restart [name…] [--outdated] [--dry-run]`** restarts the agent sessions in this node, every
 one or those named, each when it's next idle (James, thread 7940 [9454]). A session keeps the settings it was
 started with, so one an earlier build of the node started has that build's: before hooks, no Needs you records
-from it. Each waits until it's idle, answers no post and has nothing in its prompt box, never mid-turn or while
-it asks something; then it's ended in its pane with `/exit` and its conversation resumed there, on the account
+from it. Each waits until it's idle, answers no post, has nothing in its prompt box and nothing running in the
+background (a command it left running, or a subagent), never mid-turn or while it asks something; then it's ended in its pane with `/exit` and its conversation resumed there, on the account
 rota picks now, with the node's settings as they are now. `--outdated` takes only those an earlier build started
 (what `pointman upgrade` does). `claude -p` runs are left alone: they end with their turn. A session the node
 doesn't remember starting is put away instead, and core starts it at its next post.

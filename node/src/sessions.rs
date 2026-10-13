@@ -164,6 +164,43 @@ fn started_at(pid: u32) -> Option<f64> {
     Some((now() - age as f64).floor())
 }
 
+/// Every process here: its id, its parent's and its process group's.
+fn processes() -> Result<Vec<(u32, u32, u32)>, String> {
+    if cfg!(target_os = "linux") {
+        let mut out = Vec::new();
+        for d in std::fs::read_dir("/proc").map_err(|e| format!("/proc: {e}"))?.flatten() {
+            let Some(pid) = d.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
+            // pid (comm) state ppid pgrp …, where comm can hold anything but the last ')'
+            let Ok(stat) = std::fs::read_to_string(d.path().join("stat")) else { continue };
+            let mut rest = stat.rsplit_once(')').map_or("", |(_, r)| r).split_whitespace().skip(1);
+            if let (Some(Ok(ppid)), Some(Ok(pgid))) = (rest.next().map(str::parse), rest.next().map(str::parse)) {
+                out.push((pid, ppid, pgid));
+            }
+        }
+        return Ok(out);
+    }
+    let out = std::process::Command::new("/bin/ps")
+        .args(["-A", "-o", "pid=,ppid=,pgid="])
+        .stderr(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("ps: {e}"))?;
+    Ok(String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|l| {
+            let mut f = l.split_whitespace().map(|x| x.parse::<u32>().ok());
+            Some((f.next()??, f.next()??, f.next()??))
+        })
+        .collect())
+}
+
+/// How many commands a program in process group `group` runs: Claude Code starts each Bash call in a process
+/// group of its own, under one of its processes (its MCP servers stay in its group). One left running while
+/// its session is idle runs in the background.
+fn commands_of(group: u32, table: &[(u32, u32, u32)]) -> usize {
+    let ours: std::collections::HashSet<u32> = table.iter().filter(|p| p.2 == group).map(|p| p.0).collect();
+    table.iter().filter(|p| ours.contains(&p.1) && p.2 != group).count()
+}
+
 /// A question Claude Code asks at start, known by its exact words. A session that asks one the node
 /// doesn't answer is `blocked`, and says which question it is.
 pub struct Question {
@@ -1014,6 +1051,19 @@ impl Sessions {
         Ok(json!({"ok": true, "stopped": true}))
     }
 
+    /// How many commands the program in the pane runs ([`commands_of`]): while its session is idle, those it
+    /// left running in the background, which ending it would end.
+    pub async fn commands(&self, pane: &str) -> Result<usize, String> {
+        let herdr = self.herdr(false).await?;
+        let pi = herdr.pane_process_info(pane).await.map_err(|e| herr(&e))?;
+        match pi.foreground_process_group_id.filter(|g| Some(*g) != pi.shell_pid) {
+            Some(group) => {
+                Ok(commands_of(group, &tokio::task::spawn_blocking(processes).await.map_err(|e| e.to_string())??))
+            }
+            None => Ok(0),
+        }
+    }
+
     /// Ends the agent's program and keeps its pane, so it can start again there (a restart, wakes.rs): `/exit`
     /// through herdr's `agent.prompt` (a paste, so Claude Code's vim mode doesn't matter), then the pane's shell
     /// back within `wait`. Its pane. Nothing is sent to one that has exited already.
@@ -1138,6 +1188,28 @@ pub fn exec_launch(file: &Path) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_programs_commands_are_its_childrens_own_process_groups() {
+        // claude 100 (its group), its MCP servers 101 and 102 in it, a Bash call 103 in its own group, and that
+        // call's child 104 in that one; elsewhere, a shell 200 and its job 201
+        let table = [
+            (100, 50, 100),
+            (101, 100, 100),
+            (102, 100, 100),
+            (103, 100, 103),
+            (104, 103, 103),
+            (200, 1, 200),
+            (201, 200, 201),
+        ];
+        assert_eq!(commands_of(100, &table), 1);
+        assert_eq!(commands_of(100, &table[..3]), 0, "its MCP servers aren't commands");
+        assert_eq!(commands_of(100, &[(100, 50, 100), (103, 100, 103), (105, 100, 105)]), 2);
+        // this test's own process is in the table, under its parent
+        let me = std::process::id();
+        let all = processes().unwrap();
+        assert!(all.iter().any(|p| p.0 == me && p.1 == std::os::unix::process::parent_id()), "{}", all.len());
+    }
 
     #[test]
     fn handles_labels_and_names() {

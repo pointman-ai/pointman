@@ -1202,6 +1202,8 @@ const RUN_ENDING_WAIT: Duration = Duration::from_secs(20);
 const SLOW_WAKE: Duration = Duration::from_secs(1);
 /// How long `/exit` has to end a session being restarted.
 const RESTART_EXIT_WAIT: Duration = Duration::from_secs(30);
+/// A subagent that ran a tool this lately may still be working in the background: its session isn't restarted.
+const SUBAGENT_QUIET: f64 = 120.0;
 
 /// Where a `claude -p` run's stream and errors are kept: the Python node's place on a Mac, so what reads
 /// them (bench/wake_split.py) still finds them; the node's state elsewhere.
@@ -2212,6 +2214,21 @@ impl Waker {
         self.live.lock().unwrap().values().any(|r| r.handle == handle) || self.runs.has(handle).is_some()
     }
 
+    /// What an idle session still does in the background, which ending it would end without its agent ever
+    /// hearing how it went: a command it left running, or a subagent that ran a tool lately.
+    async fn in_background(&self, pane: &str) -> Option<String> {
+        let lately = self.status.get().and_then(|s| s.subagent_at(pane)).is_some_and(|at| now() - at < SUBAGENT_QUIET);
+        if lately {
+            return Some("a subagent working in the background".into());
+        }
+        match self.sessions.commands(pane).await {
+            Ok(0) => None,
+            Ok(1) => Some("a command running in the background".into()),
+            Ok(n) => Some(format!("{n} commands running in the background")),
+            Err(e) => Some(format!("its commands couldn't be seen ({e})")),
+        }
+    }
+
     /// A kept command line with this build's `--settings`: its hooks, and its servers' rules as they were.
     fn current_argv(&self, argv: &[String]) -> Vec<String> {
         with_settings(argv, |had| self.session_settings(had))
@@ -2219,7 +2236,8 @@ impl Waker {
 
     /// An idle resident session started again in its own pane with this build's settings, its conversation
     /// resumed (`--resume`, the same id) on the account the hooks (rota) pick now. Only when it's idle, answers
-    /// no post and has nothing in its prompt box, twice a second apart; then `/exit` ends it there. One the node
+    /// no post, has nothing in its prompt box and nothing in the background ([`Waker::in_background`]), twice a
+    /// second apart; then `/exit` ends it there. One the node
     /// doesn't remember starting (no command line kept) is put away instead, for core to start at its next post
     /// as this build starts any. The agent's prompts and wakes wait meanwhile.
     pub async fn restart(&self, handle: &str) -> Result<Restarted, String> {
@@ -2227,7 +2245,6 @@ impl Waker {
         let _moving = moving.lock().await;
         let waking = self.wake_lock(handle);
         let _waking = waking.lock().await;
-        let mut pane = String::new();
         for look in 0..2 {
             if look > 0 {
                 tokio::time::sleep(Duration::from_secs(1)).await;
@@ -2243,12 +2260,15 @@ impl Waker {
                 "idle" => {}
                 other => return Ok(Restarted::NotNow(other.to_string())),
             }
-            pane = status["pane"].as_str().unwrap_or_default().to_string();
+            let pane = status["pane"].as_str().unwrap_or_default().to_string();
             let screen = self.sessions.screen(&pane, false).await.unwrap_or_default();
             match crate::moves::prompt_box(&screen).as_deref() {
                 Some("") => {}
                 Some(_) => return Ok(Restarted::NotNow("text in its prompt box".into())),
                 None => return Ok(Restarted::NotNow("no prompt box on its screen".into())),
+            }
+            if let Some(on) = self.in_background(&pane).await {
+                return Ok(Restarted::NotNow(on));
             }
         }
         let stop =
@@ -2265,7 +2285,7 @@ impl Waker {
         });
         // the account it goes on (rota), asked before it's ended
         let prepared = self.runs.prepare(l.info()).await;
-        pane = self.sessions.end(handle, RESTART_EXIT_WAIT).await?;
+        let pane = self.sessions.end(handle, RESTART_EXIT_WAIT).await?;
         if let (Some(status), Some(id)) = (self.status.get(), &id) {
             status.expect(id, handle, true);
         }

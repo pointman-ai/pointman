@@ -5,10 +5,10 @@
 //!
 //! `agent.restart` marks the node's sessions (in its own herdr session; `claude -p` runs end with their turn, so
 //! they're left alone), every one, those named, or only those another build started (`outdated`). Each restarts
-//! when it's next idle ([`Waker::restart`]): never while it works, asks something, answers a post or has text in
-//! its prompt box; then `/exit` in its pane, and `claude --resume` with the same conversation there, on the
-//! account rota picks now, with this build's `--settings`. One the node doesn't remember starting is put away,
-//! for core to start at its next post. `agent.restart.status` says how each went, `agent.restart.cancel` drops
+//! when it's next idle ([`Waker::restart`]): never while it works, asks something, answers a post, has text in
+//! its prompt box or runs something in the background (a command, a subagent); then `/exit` in its pane, and
+//! `claude --resume` with the same conversation there, on the account rota picks now, with this build's
+//! `--settings`. One the node doesn't remember starting is put away, for core to start at its next post. `agent.restart.status` says how each went, `agent.restart.cancel` drops
 //! those still waiting. Only the node's socket (this user's, 0600) takes these; a node that restarts forgets
 //! what was waiting (`pointman upgrade` asks its new node again).
 
@@ -48,7 +48,8 @@ struct Ask {
 /// `closed`, `failed` or `cancelled`.
 struct Restart {
     state: &'static str,
-    /// While it waits: what it's doing (working, blocked, answering a post, text in its prompt box).
+    /// While it waits: what it's doing (working, blocked, answering a post, text in its prompt box, something in
+    /// the background).
     waiting_on: Option<String>,
     pane: Option<String>,
     why: Option<String>,

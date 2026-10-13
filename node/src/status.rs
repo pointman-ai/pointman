@@ -156,6 +156,10 @@ struct Entry {
     pid: Option<u32>,
     seq: u64,
     at: f64,
+    /// When one of its subagents last ran a tool: a subagent in the background works on after its session's
+    /// turn ends, while the session looks idle.
+    #[serde(default)]
+    subagent_at: f64,
     /// A person's session's limit or failure (an agent's are by handle).
     #[serde(default)]
     problems: Problems,
@@ -177,6 +181,7 @@ impl Entry {
             pid: None,
             seq,
             at: now(),
+            subagent_at: 0.0,
             problems: Problems::default(),
             herdr_said: None,
         }
@@ -476,6 +481,9 @@ impl Status {
         let before = entry.view();
         entry.seq = r.seq;
         entry.at = now();
+        if r.subagent.is_some() {
+            entry.subagent_at = entry.at;
+        }
         if r.pane.is_some() && r.herdr_socket.is_some() {
             entry.pane = r.pane.clone();
             entry.socket = r.herdr_socket.clone();
@@ -652,15 +660,7 @@ impl Status {
     /// is), and that session's id.
     pub fn state_of_pane(&self, pane: &str) -> Option<(State, String)> {
         let g = self.inner.lock().unwrap();
-        let held = self.board_socket.as_ref().and_then(|b| g.owners.get(&(b.clone(), pane.to_string()))).cloned();
-        // an agent's session in that pane, if herdr's socket is named differently from the node's idea of it
-        let id = held.filter(|h| g.sessions.contains_key(h)).or_else(|| {
-            g.sessions
-                .iter()
-                .filter(|(id, e)| e.pane.as_deref() == Some(pane) && g.agents.get(*id).is_some_and(|a| a.resident))
-                .max_by_key(|(_, e)| e.seq)
-                .map(|(id, _)| id.clone())
-        })?;
+        let id = self.session_in(&g, pane)?;
         let e = g.sessions.get(&id)?;
         let state = match e.state {
             Hooked::Idle => State::Idle,
@@ -668,6 +668,27 @@ impl Status {
             Hooked::Blocked => State::Blocked,
         };
         Some((state, id))
+    }
+
+    /// When a subagent of the session in the node's pane last ran a tool (None: none has, or nothing's reported
+    /// from there). One in the background runs on after the session's turn ends, while it looks idle.
+    pub fn subagent_at(&self, pane: &str) -> Option<f64> {
+        let g = self.inner.lock().unwrap();
+        let id = self.session_in(&g, pane)?;
+        g.sessions.get(&id).map(|e| e.subagent_at).filter(|at| *at > 0.0)
+    }
+
+    /// The session in the node's pane, by its hooks.
+    fn session_in(&self, g: &Inner, pane: &str) -> Option<String> {
+        let held = self.board_socket.as_ref().and_then(|b| g.owners.get(&(b.clone(), pane.to_string()))).cloned();
+        // an agent's session in that pane, if herdr's socket is named differently from the node's idea of it
+        held.filter(|h| g.sessions.contains_key(h)).or_else(|| {
+            g.sessions
+                .iter()
+                .filter(|(id, e)| e.pane.as_deref() == Some(pane) && g.agents.get(*id).is_some_and(|a| a.resident))
+                .max_by_key(|(_, e)| e.seq)
+                .map(|(id, _)| id.clone())
+        })
     }
 
     /// A session is starting in this node pane: what was there before is gone.
