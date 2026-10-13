@@ -775,7 +775,12 @@ fi
 if [[ "$-" == *i* ]]; then
   _pointman_prompt_mark() { builtin printf '\033]133;A\007'; }
   if [[ "$(builtin declare -p PROMPT_COMMAND 2>/dev/null)" == "declare -a"* ]]; then
-    PROMPT_COMMAND+=(_pointman_prompt_mark)
+    # bash runs each element of an array from 5.1; before that, only the first
+    if (( BASH_VERSINFO[0] > 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] >= 1) )); then
+      PROMPT_COMMAND+=(_pointman_prompt_mark)
+    else
+      PROMPT_COMMAND[0]="${PROMPT_COMMAND[0]:+${PROMPT_COMMAND[0]}$'\n'}_pointman_prompt_mark"
+    fi
   else
     PROMPT_COMMAND="${PROMPT_COMMAND:+$PROMPT_COMMAND$'\n'}_pointman_prompt_mark"
   fi

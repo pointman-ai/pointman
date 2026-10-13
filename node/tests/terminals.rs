@@ -2173,38 +2173,49 @@ async fn zsh_marks_its_prompts_and_still_reads_your_files() {
 }
 
 /// bash marks its prompts too, after your own files: a profile that sets its own PROMPT_COMMAND (ss-oai, thread
-/// 7940 [9361]) still runs, keeps it, and ^C on a blocked program still takes its record; history stays
-/// ~/.bash_history though bash starts in POSIX mode.
+/// 7940 [9361]), as a string or an array ([9368]: bash before 5.1 runs only an array's first element), still
+/// runs, keeps it, and ^C on a blocked program still takes its record; history stays ~/.bash_history.
 #[tokio::test]
 async fn bash_marks_its_prompts_after_your_files() {
+    bash_case("PROMPT_COMMAND=':'", "term_b1", 10).await;
+}
+
+#[tokio::test]
+async fn bash_marks_its_prompts_after_an_array_prompt_command() {
+    bash_case("PROMPT_COMMAND=(':')", "term_b2", 11).await;
+}
+
+async fn bash_case(prompt_command: &str, id: &str, byte: u8) {
     let bash = Path::new("/bin/bash");
     if !bash.exists() {
         eprintln!("no /bin/bash here: skipped");
         return;
     }
-    let dir = Scratch::new("tbash");
+    let dir = Scratch::new(&format!("tbash-{id}"));
     let home = dir.path("home");
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join(".bash_profile"), "export FROM_PROFILE=yes\nPROMPT_COMMAND=':'\n").unwrap();
+    std::fs::write(home.join(".bash_profile"), format!("export FROM_PROFILE=yes\n{prompt_command}\n")).unwrap();
     let mut core = Mock::start(Opts::default()).await;
     let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(&dir, r#"["shell"]"#));
     let args = ["--kinds", "node_ping,terminal.open", "--machine", MACHINE, "--key-file", &key, "--allow-file", &allow,
         "--shell", "/bin/bash"];
     let _node = Node::start_with_env(&dir, &core.url(), TOKEN, &args, &[("HOME", home.as_path())]);
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
-    let mut app = App::new(&dir.path("secret.key"), 10, "shell");
-    ctl.send(Ctl::Send(open_shell(906, "term_b1", &app, &dir.0))).unwrap();
-    ctl_frame(&mut core, "term_b1", "opened", 5.0).await;
+    let mut app = App::new(&dir.path("secret.key"), byte, "shell");
+    ctl.send(Ctl::Send(open_shell(906, id, &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, id, "opened", 5.0).await;
     let said = "pc=lost; [ \"${PROMPT_COMMAND%%$'\\n'*}\" = : ] && pc=kept; \
                 printf '\\033]7501;state=done:id=env-%s-%s-%s\\007' \"$FROM_PROFILE\" \"${HISTFILE##*/}\" \"$pc\"\n";
-    ctl.send(Ctl::Send(app.frame("term_b1", said))).unwrap();
+    ctl.send(Ctl::Send(app.frame(id, said))).unwrap();
     // the profile's PROMPT_COMMAND (`:`) is kept, and the mark comes after it
-    let env = ("testbox/terminals/term_b1/id/env-yes-.bash_history-kept", "done");
-    let stuck = "sh -c \"printf '\\033]7501;state=blocked:kind=auth:id=login\\007'; sleep 60\"\n";
+    let env_id = format!("testbox/terminals/{id}/id/env-yes-.bash_history-kept");
+    let login_id = format!("testbox/terminals/{id}/id/login");
+    let env = (env_id.as_str(), "done");
     records(&mut core, &[env]).await;
-    ctl.send(Ctl::Send(app.frame("term_b1", stuck))).unwrap();
-    records(&mut core, &[env, ("testbox/terminals/term_b1/id/login", "blocked")]).await;
-    ctl.send(Ctl::Send(app.frame("term_b1", "\u{3}"))).unwrap();
+    let stuck = "sh -c \"printf '\\033]7501;state=blocked:kind=auth:id=login\\007'; sleep 60\"\n";
+    ctl.send(Ctl::Send(app.frame(id, stuck))).unwrap();
+    records(&mut core, &[env, (login_id.as_str(), "blocked")]).await;
+    ctl.send(Ctl::Send(app.frame(id, "\u{3}"))).unwrap();
     records(&mut core, &[env]).await;
 }
 

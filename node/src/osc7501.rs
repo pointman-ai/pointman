@@ -294,10 +294,11 @@ const OURS: &[u8] = b"7501;";
 const PROMPT: &[u8] = b"133;A";
 
 impl Scanner {
-    /// Partway into something it reads (an ESC, or an OSC of its own or one it hasn't told yet), which a node
-    /// after this one must carry on from: never partway through anyone else's OSC, which it only skips.
+    /// Partway into something it reads (an ESC, an OSC of its own or one it hasn't told yet, or a prompt's
+    /// `133;A` waiting for its end), which a node after this one must carry on from: never partway through
+    /// anyone else's OSC, which it only skips (ss-oai, thread 7940 [9368]).
     pub fn midway(&self) -> bool {
-        matches!(self.mode, Mode::Esc | Mode::Head | Mode::Keep)
+        matches!(self.mode, Mode::Esc | Mode::Head | Mode::Keep) || self.mode == Mode::Skip && self.buf == PROMPT
     }
 
     pub fn feed(&mut self, bytes: &[u8]) -> Vec<Found> {
@@ -795,6 +796,19 @@ mod tests {
             let mut next = Tracker::from_kept(serde_json::from_slice(&kept).unwrap());
             next.feed_at(start + k as u64, &seq[k..]);
             assert!(next.records.is_empty(), "split at {k}: {:?}", next.records);
+        }
+        // a prompt's mark split the same way still ends what was blocked, with either ending
+        for mark in [&b"\x1b]133;A\x07"[..], &b"\x1b]133;A\x1b\\"[..], &b"\x1b]133;A;cl=m\x07"[..]] {
+            for k in 0..=mark.len() {
+                let mut t = Tracker::default();
+                t.feed_at(0, b"\x1b]7501;state=blocked:id=x\x07");
+                let start = t.read_to;
+                t.feed_at(start, &mark[..k]);
+                let kept = serde_json::to_vec(&t.kept()).unwrap();
+                let mut next = Tracker::from_kept(serde_json::from_slice(&kept).unwrap());
+                next.feed_at(start + k as u64, &mark[k..]);
+                assert!(next.records.is_empty(), "{:?} split at {k}: {:?}", String::from_utf8_lossy(mark), next.records);
+            }
         }
         // partway into someone else's OSC isn't kept: it's skipped either way
         let mut t = Tracker::default();
