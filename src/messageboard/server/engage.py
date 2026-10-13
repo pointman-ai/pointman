@@ -25,6 +25,8 @@ STILL_OPEN = 6 * 3600    # seconds: an open never closed is swept closed after t
 VOTE_EVERY = 86400       # seconds: one good and one bad per person, subject and query in this long
 BAD_SOURCES = ("mention", "push", "search")    # sent there, so leaving at once says it wasn't worth it
 QUERY_MAX = 500          # characters of a search query kept
+LOGS_WITHIN = 7 * 86400   # seconds: a Done counts only from someone whose app logged a visit this recently (an older
+                         # app, or the CLI, opens threads without logging them, so every Done would look unopened)
 
 
 def person(conn, member_id: int) -> bool:
@@ -138,13 +140,16 @@ def on_post(conn, member_id: int, thread_id: int) -> None:
 
 def on_done(conn, member_id: int, message_id: int) -> None:
     """decisions.mark_done: a mention of theirs swiped Done without their opening its thread since it came is a bad
-    for that thread."""
+    for that thread, once their app is known to log visits (one in LOGS_WITHIN)."""
     if not person(conn, member_id):
         return
     m = conn.execute("""SELECT msg.id, msg.thread_id, msg.created_at FROM messages msg
                         JOIN mentions mn ON mn.message_id = msg.id AND mn.member_id = ? WHERE msg.id = ?""",
                      (member_id, message_id)).fetchone()
     if m is None:
+        return
+    if not conn.execute("SELECT 1 FROM engagement WHERE member_id = ? AND opened_at >= ?",
+                        (member_id, db.now() - LOGS_WITHIN)).fetchone():
         return
     thread = m["thread_id"] or m["id"]
     if conn.execute("""SELECT 1 FROM engagement WHERE member_id = ? AND subject_kind = 'thread' AND subject_id = ?

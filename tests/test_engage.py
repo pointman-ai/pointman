@@ -179,9 +179,9 @@ def test_a_mention_swiped_done_without_opening_its_thread_is_bad(env, clock):
     c, james = env["client"], env["james"]
     quick, later, opened = thread(env)["id"], thread(env)["id"], thread(env)["id"]
     clock["now"] += 10
+    c.post(f"{V1}/engagements", json={"subject": f"thr_{opened}", "source": "mention"}, headers=james)
     assert c.post(f"{V1}/needs-you/post_{quick}/done", headers=james).status_code == 204
     assert c.post(f"{V1}/needs-you/post_{quick}/done", headers=james).status_code == 204      # once
-    c.post(f"{V1}/engagements", json={"subject": f"thr_{opened}", "source": "mention"}, headers=james)
     c.post(f"{V1}/needs-you/post_{opened}/done", headers=james)
     clock["now"] += 3 * 86400                                   # however long after: no clock
     c.post(f"{V1}/needs-you/post_{later}/done", headers=james)
@@ -218,3 +218,11 @@ def test_verdict_thresholds():
     assert v("list", engage.BAD_DWELL - 0.1, False, False, had_unread=True) == "bad"
     assert all(v(s, 0, False, False) == "bad" for s in engage.BAD_SOURCES)
     assert v("list", 0, False, True) == "good"
+
+
+def test_a_done_counts_nothing_from_someone_whose_app_logs_no_visits(env, clock):
+    c, james = env["client"], env["james"]
+    t = thread(env)["id"]
+    clock["now"] += 10
+    assert c.post(f"{V1}/needs-you/post_{t}/done", headers=james).status_code == 204
+    assert nav(env) == {}
