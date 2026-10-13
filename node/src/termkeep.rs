@@ -624,7 +624,7 @@ async fn keeper(spec: &Spec, any_peer: bool) -> Result<(), String> {
         Some(shell) => {
             let (master, slave) =
                 open_pty(spec.cols, spec.rows).map_err(|e| undo(format!("making a terminal: {e}")))?;
-            let child = spawn_shell(shell, &spec.folder, slave)
+            let child = spawn_shell(shell, &spec.folder, slave, &spec.dir)
                 .map_err(|e| undo(format!("starting {}: {e}", shell.display())))?;
             let master = AsyncFd::new(master).map_err(|e| undo(format!("making a terminal: {e}")))?;
             Some((child, master))

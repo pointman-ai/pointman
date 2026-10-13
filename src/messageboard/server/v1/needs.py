@@ -36,7 +36,7 @@ def record_out(r: dict) -> NeedRecordOut:
 def node_needs(body: NeedsReport, p=Depends(a_node), c: sqlite3.Connection = Depends(conn)) -> dict:
     """This node's whole set of records, every id under its machine (`<machine>/…`): what it sends is kept, what it
     leaves out is gone. `refused`: the records that weren't right, each with why; the rest are kept. A set that
-    isn't newer than the last, by (`incarnation`, `rev`), is ignored (`stale`)."""
+    isn't newer than the last, by (`incarnation`, `rev`), is ignored (`stale`, with `newer`: the last one's)."""
     machine = node_binding.machine_of(c, p.token_id)
     if not machine:
         raise ApiError(403, "forbidden", "this node's token speaks for no machine yet")
@@ -45,8 +45,8 @@ def node_needs(body: NeedsReport, p=Depends(a_node), c: sqlite3.Connection = Dep
     ws = audit.workspace_of(c, p.member_id)
     try:
         with core_db.transaction(c):
-            if not needs.take_rev(c, ws, machine, body.incarnation, body.rev):
-                return {"refused": [], "stale": True}
+            if (newer := needs.take_rev(c, ws, machine, body.incarnation, body.rev)) is not None:
+                return {"refused": [], "stale": True, "newer": newer}
             records = needs.fill_for(c, ws, machine, body.records)
             touched, refused_ = needs.replace_set(c, ws, machine, records, f"node:{machine}")
             if touched:

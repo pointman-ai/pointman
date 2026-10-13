@@ -87,8 +87,10 @@ a `claude -p` run) Claude Code hooks in its `--settings`, each running `pointman
   transcript) and exits 0 within a second, printing nothing. Each command ends `|| true`, so it never
   blocks a prompt or a stop, even from a `pointman` without `hook`.
 - **The node** (node/src/status.rs) keys reports by session id and applies them in the order the hooks
-  started. A session's end is kept (with the rest, across a restart): a hook that started before it but
-  came after is dropped, so it can't bring the session back; the conversation resumed later starts again. A session is an agent's when the waker started it as that session id (a `/clear` or
+  started. A session's end is kept (with the rest, across a restart): its SessionEnd, or the moment the
+  node let it go without one (its pane forgotten, or the watch saw it closed). A hook that started before
+  then but came after is dropped, and so is any later one but a SessionStart, so nothing brings the session
+  back until the conversation starts again. A session is an agent's when the waker started it as that session id (a `/clear` or
   `/resume` in its pane carries it on). A blocked agent session is a record
   `sessions/<handle>/permission|question|auth`; a usage limit `sessions/<handle>/limit` (state `error`,
   Claude Code's own words, its reset time included when it says one); a failure

@@ -210,6 +210,7 @@ def test_a_late_set_is_ignored_and_an_offline_nodes_records_hidden(env):  # noqa
     assert report(env, rev=101).status_code == 200
     r = report(env, BUILD, rev=100)
     assert r.status_code == 200 and r.json()["stale"] is True and mine(env) == []
+    assert r.json()["newer"] == {"incarnation": 1, "rev": 101}
     assert report(env, BUILD, rev=102).json()["stale"] is False and len(mine(env)) == 1
     # the node restarts: its new process counts from 1 again, and a set the old one sent late is ignored
     assert report(env, incarnation=2, rev=1).json()["stale"] is False and mine(env) == []

@@ -18,14 +18,19 @@ use tracing::{info, warn};
 use crate::needlink::{NeedRecord, NeedSink};
 use crate::stream::Stream;
 
-/// The records a node keeps, all told (core's limit for a node's set).
-pub const MAX_HELD: usize = 1024;
+/// The records a node sends, all told (core's limit for a node's set): past it, the rest wait their turn.
+pub const MAX_SENT: usize = 1024;
+/// The records it keeps, all told: a runaway reporter's past this are let go.
+pub const MAX_HELD: usize = 4 * MAX_SENT;
 /// Kinds core takes, with `blocked` only.
 const KINDS: [&str; 5] = ["permission", "question", "auth", "setup", "decision"];
 /// Between a change and its report, so a burst (a progress bar) goes as one: at most a report a second.
 const SETTLE: Duration = Duration::from_secs(1);
 /// After a report that didn't reach core.
 const RETRY: Duration = Duration::from_secs(30);
+/// Before the first set: the shells a node before this one left are carried on (terminals.rs's adopt) and
+/// raise again what their programs said, so the first set has them rather than clearing them for a moment.
+const START: Duration = Duration::from_secs(10);
 /// After one core didn't take all of (it refused a record, or the set): sent again, unchanged, in case what it
 /// depended on has changed since (a person joined, the machine's token was bound).
 const AGAIN: Duration = Duration::from_secs(300);
@@ -72,7 +77,7 @@ impl NeedSink for Needs {
             if held.get(&need.key) == Some(&need) {
                 false
             } else if !held.contains_key(&need.key) && held.len() >= MAX_HELD {
-                warn!("needs: {} records held already; {} isn't kept", MAX_HELD, need.key);
+                warn!("needs: {MAX_HELD} records held already; {} isn't kept", need.key);
                 false
             } else {
                 held.insert(need.key.clone(), need);
@@ -111,16 +116,20 @@ impl Needs {
         })
     }
 
-    /// Reports the set now (an empty one at first: whatever a process before this one left is gone), then
-    /// whenever it changes.
+    /// Reports the set once the shells left by a process before this one are carried on (what it had that's
+    /// no longer so is gone), then whenever it changes.
     pub fn start(self: &Arc<Self>) {
         let me = self.clone();
         tokio::spawn(async move { me.run().await });
     }
 
-    /// The whole set, as core takes it.
+    /// The whole set, as core takes it: the first MAX_SENT by key, the rest when there's room.
     pub fn records(&self) -> Vec<Value> {
-        self.held.lock().unwrap().values().map(|n| record_json(&self.machine, n)).collect()
+        let held = self.held.lock().unwrap();
+        if held.len() > MAX_SENT {
+            warn!("needs: {} records; the first {MAX_SENT} go to core, the rest once there's room", held.len());
+        }
+        held.values().take(MAX_SENT).map(|n| record_json(&self.machine, n)).collect()
     }
 
     async fn run(self: Arc<Self>) {
@@ -128,6 +137,7 @@ impl Needs {
         let mut sent: Option<Vec<Value>> = None;
         let mut whole = true;
         let mut again = false;
+        tokio::time::sleep(START).await;
         loop {
             let set = self.records();
             if again || sent.as_ref() != Some(&set) {
@@ -170,25 +180,7 @@ impl Needs {
             .call("PUT", "/v1/node/needs", &Map::new(), &BTreeMap::new(), Some(&raw))
             .await
             .map_err(|e| format!("{e:?}"))?;
-        let said = r.body.as_ref().map(|b| b.get().chars().take(600).collect::<String>()).unwrap_or_default();
-        let refused = match r.status {
-            200..=299 => {
-                let answer: Value = serde_json::from_str(&said).unwrap_or_default();
-                answer["refused"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .take(10)
-                    .map(|x| {
-                        format!("{}: {}", x["id"].as_str().unwrap_or("a record"), x["why"].as_str().unwrap_or("?"))
-                    })
-                    .collect::<Vec<_>>()
-                    .join("; ")
-            }
-            404 | 405 => format!("core doesn't take records yet ({})", r.status),
-            400..=499 => format!("core refused the set ({}): {said}", r.status),
-            s => return Err(format!("core answered {s}")),
-        };
+        let refused = answer_of(r.status, r.body.as_ref().map(|b| b.get()))?;
         let mut last = self.refused.lock().unwrap();
         if refused != *last {
             if refused.is_empty() {
@@ -199,6 +191,45 @@ impl Needs {
             *last = refused.clone();
         }
         Ok(refused.is_empty())
+    }
+}
+
+/// What core's answer to a set says: Ok("") when it took all of it, else Ok(why) when it didn't (records or the
+/// set refused, a stale set, an answer it can't read: each sent again later); Err when the set didn't get there.
+fn answer_of(status: u16, body: Option<&str>) -> Result<String, String> {
+    let short = |s: &str| s.chars().take(300).collect::<String>();
+    match status {
+        200..=299 => {
+            let Some(a) = body.and_then(|b| serde_json::from_str::<Value>(b).ok()).filter(|a| a["refused"].is_array())
+            else {
+                return Ok(format!("core's answer isn't one the node can read: {}", short(body.unwrap_or(""))));
+            };
+            if a["stale"] == true {
+                return Ok(format!(
+                    "core has a newer set than this one (incarnation {}, rev {}): another node process, or this clock set back",
+                    a["newer"]["incarnation"], a["newer"]["rev"]
+                ));
+            }
+            let refused = a["refused"].as_array().expect("checked above");
+            let mut said: Vec<String> = refused
+                .iter()
+                .take(10)
+                .map(|x| {
+                    format!(
+                        "{}: {}",
+                        short(x["id"].as_str().unwrap_or("a record")),
+                        short(x["why"].as_str().unwrap_or("?"))
+                    )
+                })
+                .collect();
+            if refused.len() > 10 {
+                said.push(format!("and {} more", refused.len() - 10));
+            }
+            Ok(if said.is_empty() { String::new() } else { format!("core left out {}", said.join("; ")) })
+        }
+        404 | 405 => Ok(format!("core doesn't take records yet ({status})")),
+        400..=499 => Ok(format!("core refused the set ({status}): {}", short(body.unwrap_or("")))),
+        s => Err(format!("core answered {s}")),
     }
 }
 
@@ -233,6 +264,42 @@ mod tests {
         // an error's own word isn't a kind core takes; a session's has no terminal to open
         let limit = record_json("mac-m4", &need("sessions/scout/limit", "error", Some("limit")));
         assert!(limit.get("kind").is_none() && limit.get("action").is_none(), "{limit}");
+    }
+
+    #[test]
+    fn what_core_answered_is_read_whole() {
+        assert_eq!(answer_of(200, Some(r#"{"refused": [], "stale": false}"#)), Ok(String::new()));
+        // a long list of refusals is still read (it was cut before it was parsed, and read as "all taken")
+        let many: Vec<Value> = (0..14)
+            .map(|i| json!({"id": format!("mac-m4/terminals/term_{i}/id/{}", "x".repeat(80)), "why": "w".repeat(120)}))
+            .collect();
+        let body = json!({"refused": many, "stale": false}).to_string();
+        assert!(body.len() > 600);
+        let said = answer_of(200, Some(&body)).unwrap();
+        assert!(said.starts_with("core left out mac-m4/terminals/term_0") && said.ends_with("and 4 more"), "{said}");
+        // an answer it can't read isn't taken as all taken
+        for bad in [None, Some(""), Some("{\"refused\": [tr"), Some("{}"), Some("[]")] {
+            assert!(answer_of(200, bad).unwrap().starts_with("core's answer isn't"), "{bad:?}");
+        }
+        let stale = answer_of(200, Some(r#"{"refused": [], "stale": true, "newer": {"incarnation": 7, "rev": 3}}"#));
+        assert!(stale.unwrap().contains("incarnation 7, rev 3"));
+        assert!(answer_of(403, Some("{}")).unwrap().starts_with("core refused the set (403)"));
+        assert!(answer_of(404, None).unwrap().contains("doesn't take records yet"));
+        assert!(answer_of(502, None).is_err());
+    }
+
+    #[tokio::test]
+    async fn past_the_cap_the_rest_wait_their_turn() {
+        let n = needs();
+        for i in 0..MAX_SENT + 5 {
+            n.set(need(&format!("terminals/term_1/id/r{i:05}"), "done", None));
+        }
+        let first = n.records();
+        assert_eq!(first.len(), MAX_SENT);
+        assert_eq!(first[MAX_SENT - 1]["id"], format!("mac-m4/terminals/term_1/id/r{:05}", MAX_SENT - 1));
+        // room again: the rest go
+        n.clear("terminals/term_1/id/r00000");
+        assert_eq!(n.records().last().unwrap()["id"], format!("mac-m4/terminals/term_1/id/r{:05}", MAX_SENT));
     }
 
     #[tokio::test]

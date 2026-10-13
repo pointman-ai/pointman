@@ -280,8 +280,8 @@ async fn osc_7501_in_a_shell_reaches_core_as_records() {
     let mut core = Mock::start(Opts::default()).await;
     let _node = node(&dir, &core, r#"["shell"]"#, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
-    // first, the empty set: whatever a process before this one left is gone
-    let first = core.call(10.0, |f| f["method"] == "PUT" && f["path"] == "/v1/node/needs").await.expect("a report");
+    // first, once shells left by a node before are carried on (10 s), the empty set: what it had is gone
+    let first = core.call(20.0, |f| f["method"] == "PUT" && f["path"] == "/v1/node/needs").await.expect("a report");
     assert_eq!(first["body"]["records"], json!([]));
     assert_eq!(first["body"]["rev"], 1);
     let incarnation = first["body"]["incarnation"].as_u64().unwrap();
@@ -2132,6 +2132,111 @@ async fn a_shell_carries_on_when_the_stream_comes_back() {
     ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": id, "op": "close", "reason": "done"}))).unwrap();
     ctl_frame(&mut core, id, "closed", 5.0).await;
     assert!(node.log_text().contains("the stream is back: 1 terminal(s) claimed"), "{}", node.log_text());
+}
+
+/// zsh in a node's shell marks its prompts (osc-review, thread 7940 [9347] P2-5): a program blocked on the person
+/// and stopped with ^C leaves no record once the prompt is back, and the person's own .zshenv and .zshrc still run
+/// (the node's folder gives zsh theirs back at once).
+#[tokio::test]
+async fn zsh_marks_its_prompts_and_still_reads_your_files() {
+    let zsh = Path::new("/bin/zsh");
+    if !zsh.exists() {
+        eprintln!("no /bin/zsh here: skipped");
+        return;
+    }
+    let dir = Scratch::new("tzsh");
+    let home = dir.path("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join(".zshenv"), "export FROM_ZSHENV=yes\n").unwrap();
+    std::fs::write(home.join(".zshrc"), "export FROM_ZSHRC=yes\n").unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(&dir, r#"["shell"]"#));
+    let args = ["--kinds", "node_ping,terminal.open", "--machine", MACHINE, "--key-file", &key, "--allow-file", &allow,
+        "--shell", "/bin/zsh"];
+    let _node = Node::start_with_env(&dir, &core.url(), TOKEN, &args, &[("HOME", home.as_path())]);
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    let mut app = App::new(&dir.path("secret.key"), 9, "shell");
+    ctl.send(Ctl::Send(open_shell(905, "term_z1", &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, "term_z1", "opened", 5.0).await;
+
+    // its own files ran, and zsh has its own folder back: a record says so
+    let said = "printf '\\033]7501;state=done:id=env-%s-%s-%s\\007' \"$FROM_ZSHENV\" \"$FROM_ZSHRC\" \"${ZDOTDIR-unset}\"\n";
+    ctl.send(Ctl::Send(app.frame("term_z1", said))).unwrap();
+    let env = ("testbox/terminals/term_z1/id/env-yes-yes-unset", "done");
+    records(&mut core, &[env]).await;
+    // a program blocked on the person, then stopped with ^C: the prompt comes back, and its record goes
+    let stuck = "sh -c \"printf '\\033]7501;state=blocked:kind=auth:id=login\\007'; sleep 60\"\n";
+    ctl.send(Ctl::Send(app.frame("term_z1", stuck))).unwrap();
+    records(&mut core, &[env, ("testbox/terminals/term_z1/id/login", "blocked")]).await;
+    ctl.send(Ctl::Send(app.frame("term_z1", "\u{3}"))).unwrap();
+    records(&mut core, &[env]).await;
+}
+
+/// bash marks its prompts too, from PROMPT_COMMAND: ^C on a blocked program, and its record goes.
+#[tokio::test]
+async fn bash_marks_its_prompts() {
+    let bash = Path::new("/bin/bash");
+    if !bash.exists() {
+        eprintln!("no /bin/bash here: skipped");
+        return;
+    }
+    let dir = Scratch::new("tbash");
+    let home = dir.path("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(&dir, r#"["shell"]"#));
+    let args = ["--kinds", "node_ping,terminal.open", "--machine", MACHINE, "--key-file", &key, "--allow-file", &allow,
+        "--shell", "/bin/bash"];
+    let _node = Node::start_with_env(&dir, &core.url(), TOKEN, &args, &[("HOME", home.as_path())]);
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    let mut app = App::new(&dir.path("secret.key"), 10, "shell");
+    ctl.send(Ctl::Send(open_shell(906, "term_b1", &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, "term_b1", "opened", 5.0).await;
+    let stuck = "sh -c \"printf '\\033]7501;state=blocked:kind=auth:id=login\\007'; sleep 60\"\n";
+    ctl.send(Ctl::Send(app.frame("term_b1", stuck))).unwrap();
+    records(&mut core, &[("testbox/terminals/term_b1/id/login", "blocked")]).await;
+    ctl.send(Ctl::Send(app.frame("term_b1", "\u{3}"))).unwrap();
+    records(&mut core, &[]).await;
+}
+
+/// A program blocked in a shell stays in Needs you through a node's restart (osc-review, thread 7940 [9347]
+/// P2-4): the next node carries the shell on with what its programs had said, and its first set has it.
+#[tokio::test]
+async fn a_shells_records_outlive_its_node() {
+    let dir = Scratch::new("tneedskeep");
+    let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
+    let mut first = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let (id, byte) = ("term_r1", 78u8);
+    let mut app = App::new(&dir.path("secret.key"), byte, "shell");
+    ctl.send(Ctl::Send(open_shell(903, id, &app, &dir.0))).unwrap();
+    ctl_frame(&mut core, id, "opened", 5.0).await;
+    let blocked = "printf '\\033]7501;state=blocked:kind=auth:app=gh:id=login\\007'\n";
+    ctl.send(Ctl::Send(app.frame(id, blocked))).unwrap();
+    let want = [("testbox/terminals/term_r1/id/login", "blocked")];
+    let before = core
+        .call(25.0, |f| f["path"] == "/v1/node/needs" && f["body"]["records"].as_array().is_some_and(|r| !r.is_empty()))
+        .await
+        .expect("the blocked record");
+    assert_eq!(before["body"]["records"][0]["id"], want[0].0);
+    let was = before["body"]["incarnation"].as_u64().unwrap();
+
+    // the node stops (an update); the next one carries the shell on, and its first set still has the record
+    unsafe { libc::kill(first.child.id() as i32, libc::SIGTERM) };
+    first.exited(10.0).await;
+    let second = node(&dir, &core, r#"["shell"]"#, &[]);
+    let (_, _, _, ctl) = core.hello(10.0).await.expect("the next node");
+    let next = core
+        .call(25.0, |f| f["path"] == "/v1/node/needs" && f["body"]["incarnation"].as_u64() != Some(was))
+        .await
+        .expect("the next node's first set");
+    assert_eq!(next["body"]["records"].as_array().map(|r| r.len()), Some(1), "{next}");
+    assert_eq!((next["body"]["records"][0]["id"].clone(), next["body"]["rev"].clone()), (json!(want[0].0), json!(1)));
+    assert!(second.log_text().contains("terminal term_r1 carried on from the last node"), "{}", second.log_text());
+    // closed: its records go, and so does what was kept of them
+    ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": id, "op": "close", "reason": "done"}))).unwrap();
+    records(&mut core, &[]).await;
+    assert!(!dir.path("terms/term_r1.needs.json").exists());
 }
 
 #[tokio::test]

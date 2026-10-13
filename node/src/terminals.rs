@@ -738,9 +738,49 @@ pub fn login_shell() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("/bin/sh"))
 }
 
+/// zsh's start in a node's shell: it gives zsh your own folder back at once (the folder your .zshenv may set),
+/// reads your .zshenv, and marks each prompt, so your .zprofile and .zshrc run as they always do.
+const ZSHENV: &str = r#"# Pointman's node starts zsh here so each prompt is marked (OSC 133 A, which ends what a program said it was
+# blocked on or working at, OSC 7501). Your own folder comes back at once, so your files run as ever.
+unset ZDOTDIR
+[[ -r "$HOME/.zshenv" ]] && builtin source "$HOME/.zshenv"
+if [[ -o interactive ]] && builtin autoload -Uz add-zsh-hook 2>/dev/null; then
+  _pointman_prompt_mark() { builtin print -n '\e]133;A\a' }
+  add-zsh-hook precmd _pointman_prompt_mark
+fi
+"#;
+
+/// A shell's prompts marked (OSC 133 A), at which OSC 7501's working and blocked records end (osc-review, thread
+/// 7940 [9347] P2-5): zsh from a folder of the node's in `dir` (ZSHENV), bash with PROMPT_COMMAND. fish marks its
+/// own; others don't, and their records end when the program clears them or the shell exits.
+fn mark_prompts(cmd: &mut tokio::process::Command, name: &str, dir: &Path) {
+    match name {
+        "zsh" => {
+            let zdot = dir.join("zsh");
+            let file = zdot.join(".zshenv");
+            let have = std::fs::read_to_string(&file).ok();
+            let ready = have.as_deref() == Some(ZSHENV)
+                || std::fs::create_dir_all(&zdot).and_then(|()| std::fs::write(&file, ZSHENV)).is_ok();
+            if ready {
+                cmd.env("ZDOTDIR", &zdot);
+            }
+        }
+        "bash" => {
+            cmd.env("PROMPT_COMMAND", r"printf '\033]133;A\007'");
+        }
+        _ => {}
+    }
+}
+
 /// The shell, as a login shell (`-zsh`), in its own session with the PTY as its terminal, in
-/// `folder`, with a small environment of its own (never the node's).
-pub(crate) fn spawn_shell(shell: &Path, folder: &Path, slave: OwnedFd) -> std::io::Result<tokio::process::Child> {
+/// `folder`, with a small environment of its own (never the node's), its prompts marked (`dir` holds what
+/// that takes).
+pub(crate) fn spawn_shell(
+    shell: &Path,
+    folder: &Path,
+    slave: OwnedFd,
+    dir: &Path,
+) -> std::io::Result<tokio::process::Child> {
     let name = shell.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "sh".into());
     let home = config::home();
     let user = account().0.unwrap_or_default();
@@ -766,6 +806,7 @@ pub(crate) fn spawn_shell(shell: &Path, folder: &Path, slave: OwnedFd) -> std::i
     if let Ok(tmp) = std::env::var("TMPDIR") {
         cmd.env("TMPDIR", tmp);
     }
+    mark_prompts(&mut cmd, &name, dir);
     // SAFETY: only async-signal-safe calls between fork and exec
     unsafe {
         cmd.pre_exec(|| {
@@ -1099,17 +1140,56 @@ impl Terminals {
         let _ = self.needs.set(sink);
     }
 
-    /// A shell's output, read for OSC 7501: its records kept, and raised; the replies to write back to it.
-    fn program_status(&self, term: &Term, bytes: &[u8]) -> Vec<Vec<u8>> {
+    /// A shell's output at `at` in its stream, read for OSC 7501: its records kept, and raised; the replies to
+    /// write back to it. What it read is kept with the shell's state when it changed something or was answered,
+    /// so a node after this one carries on from there (osc-review, thread 7940 [9347]).
+    fn program_status(&self, term: &Term, at: u64, bytes: &[u8]) -> Vec<Vec<u8>> {
         let Some(status) = &term.status else { return Vec::new() };
-        let fed = status.lock().unwrap().feed(bytes);
+        let (fed, kept) = {
+            let mut t = status.lock().unwrap();
+            let fed = t.feed_at(at, bytes);
+            let kept = (fed.changed || !fed.replies.is_empty()).then(|| t.kept());
+            (fed, kept)
+        };
         for why in &fed.ignored {
             debug!("terminal {}: a program's status not taken ({why})", term.id);
+        }
+        if let Some(k) = kept {
+            self.keep_status(&term.id, &k);
         }
         if fed.changed {
             self.raise_status(term);
         }
         fed.replies
+    }
+
+    /// Where a shell's program status is kept between nodes, beside its keeper's socket.
+    fn status_file(&self, id: &str) -> PathBuf {
+        self.terms_dir().join(format!("{id}.needs.json"))
+    }
+
+    fn keep_status(&self, id: &str, k: &crate::osc7501::Kept) {
+        let file = self.status_file(id);
+        let tmp = file.with_extension("json.tmp");
+        let wrote = serde_json::to_vec(k).map_err(|e| e.to_string()).and_then(|bytes| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create(true)
+                .truncate(true)
+                .mode(0o600)
+                .open(&tmp)
+                .and_then(|mut f| f.write_all(&bytes))
+                .and_then(|()| std::fs::rename(&tmp, &file))
+                .map_err(|e| e.to_string())
+        });
+        if let Err(e) = wrote {
+            warn!("terminal {id}: keeping its programs' status: {e}");
+        }
+    }
+
+    /// What a node before this one kept of a shell's program status, if anything.
+    fn kept_status(&self, id: &str) -> Option<crate::osc7501::Kept> {
+        std::fs::read(self.status_file(id)).ok().and_then(|b| serde_json::from_slice(&b).ok())
     }
 
     /// What a shell's programs need of a person now, as records: blocked, failed and done.
@@ -1390,6 +1470,14 @@ impl Terminals {
                 Err(why) => warn!("terminal {id} not carried on: {why}"),
             }
         }
+        // the program status of shells not carried on goes with them
+        let open = self.ids();
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name.strip_suffix(".needs.json").is_some_and(|id| !open.iter().any(|o| o == id)) {
+                let _ = std::fs::remove_file(e.path());
+            }
+        }
     }
 
     async fn adopt_one(self: &Arc<Self>, dir: &Path, id: &str) -> Result<String, String> {
@@ -1445,6 +1533,8 @@ impl Terminals {
             (Kind::Shell, _) => None,
         };
         let (term, input) = self.register(&held, kind, &key, Some(Instant::now() + ADOPTED_WAIT), (80, 24));
+        // what its programs said before, raised again (it never left Needs you for long: needs.rs waits for this)
+        self.raise_status(&term);
         match pane {
             Some(pane) => tokio::spawn(self.clone().run_session(term.clone(), pane, from, to, input)),
             None => tokio::spawn(self.clone().run_shell(term.clone(), from, to, input)),
@@ -1776,6 +1866,7 @@ impl Terminals {
         }
         *term.reason.lock().unwrap() = Some(reason.to_string());
         term.closed.send_replace(true);
+        let _ = std::fs::remove_file(self.status_file(id));
         // its programs' records go with it
         if let Some(sink) = self.needs.get() {
             term.raised.lock().unwrap().clear_all(sink.as_ref());
@@ -2380,7 +2471,10 @@ impl Terminals {
             driver: Mutex::new(None),
             driver_told: Mutex::new(None),
             screen: (kind == Kind::Shell).then(|| Mutex::new(vt100::Parser::new(size.1, size.0, SCROLLBACK))),
-            status: (kind == Kind::Shell).then(|| Mutex::new(crate::osc7501::Tracker::default())),
+            // a shell's program status as a node before this one left it (none for a new one)
+            status: (kind == Kind::Shell).then(|| {
+                Mutex::new(self.kept_status(&h.id).map(crate::osc7501::Tracker::from_kept).unwrap_or_default())
+            }),
             raised: Mutex::default(),
             drawn: Notify::new(),
             drawn_n: AtomicU64::new(0),
@@ -2521,7 +2615,7 @@ impl Terminals {
                     Some(FromKeeper::Output { at, bytes }) => {
                         term.drew(&bytes);
                         // a program asking whether the terminal takes OSC 7501 hears that it does
-                        for reply in self.program_status(&term, &bytes) {
+                        for reply in self.program_status(&term, at, &bytes) {
                             if to.keys(&reply).await.is_err() {
                                 break;
                             }

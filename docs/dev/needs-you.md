@@ -78,20 +78,39 @@ programs wrote it. `node/src/osc7501.rs` (boardsmith's) reads it, to the spec:
   `progress`, `app`, `title`, `msg`. A malformed pair is skipped and an unknown key ignored. A report with no
   known state or a bad id is ignored; one over a limit (4,096 bytes whole; a title 256 encoded or 192
   decoded, a msg 2,732 or 2,048; an id 128 bytes, 32 a segment, 8 deep), with bad base64 or a control
-  character, is discarded whole. Every other OSC is skipped without being kept.
+  character, is discarded whole. An id with a `.` or `..` segment is ignored: the board takes none, since
+  they'd be lost from a record's URL. Every other OSC is skipped without being kept.
 - **Lifetimes, as the spec has them:** a new prompt (OSC 133 `A`) or the program's exit drops `working`
   and `blocked`; a full reset (`ESC c`) drops everything. `done` and `error` stay until replaced or
   cleared, or the terminal closes. At most 256 records a terminal.
+- **Prompts are marked** in the node's shells, so a program stopped with ^C while it was blocked leaves no
+  record once the prompt is back:
+  - **zsh** starts from a folder of the node's (`ZDOTDIR`, beside the keepers' sockets). Its `.zshenv` gives
+    zsh your own folder back at once, reads your `.zshenv`, and adds a precmd hook that prints OSC 133 A.
+    Your `.zprofile` and `.zshrc` run as they always do.
+  - **bash** gets it in `PROMPT_COMMAND`, unless your files set their own.
+  - **fish** marks its own. Any other shell's records end when the program clears them or the shell exits.
 - **The query:** `ESC ] 7501 ; ? ST` is answered `ESC ] 7501 ; ? ST`, ended as the query was.
 - **The frames are unchanged:** the app still gets every byte, sealed as before, so its own terminal view
   (libghostty) can show the status too.
 - **Agents' sessions** opened as terminals aren't read for OSC 7501: their hooks report instead.
 
-**The node's set** goes to core once when the node starts (empty: whatever a process before it left is
-gone), then whenever it changes, at most once a second, and again after 30 s if core didn't get it. Each
-set carries the process's `incarnation` (when it started, unix ms) and a `rev` that counts up from 1, so
-core can tell a late set from a newer one. A node that restarts loses its shells' records until their
-programs report again.
+**The node's set** (node/src/needs.rs) goes to core 10 s after the node starts, then whenever it changes,
+at most once a second:
+- **Waiting at the start:** in those 10 s, shells a node before it left are carried on with what their
+  programs said, so the first set has those records rather than clearing them for a moment. What the old
+  process had that's no longer so is gone.
+- **Kept across restarts:** a shell's records, and how far its output was read, are kept beside its
+  keeper's socket (`<terms>/<id>.needs.json`, 0600, only once a program has used OSC 7501). Output the
+  keeper replays to the next node (what the last one never acked) is read only from there, so a query isn't
+  answered twice. The file goes when the terminal closes.
+- **Ordering:** each set carries the process's `incarnation` (when it started, unix ms) and a `rev` that
+  counts up from 1, so core can tell a late set from a newer one. A `stale` answer is logged with core's
+  newer numbers: another node process, or this clock set back.
+- **Retries:** after 30 s if the set didn't reach core. Every 5 minutes, unchanged, while core hasn't taken
+  all of it: some records refused, the set refused (a 4xx), or an answer the node can't read. That covers
+  a person who joined since, or a machine's token bound since. A refusal is logged once, when it changes.
+- **Size:** at most 1,024 records go in a set, by key. The rest are kept and go once there's room.
 
 **Claude Code sessions in herdr** aren't terminals the node hosts. Their hooks report to the node over
 its socket, and also write OSC 7501 to the session's terminal, so herdr, Ghostty and Rex show it as well.
@@ -105,8 +124,16 @@ its socket, and also write OSC 7501 to the session's terminal, so herdr, Ghostty
 | `POST /v1/workspaces/{ws}/needs-you/records/{id}/seen {version}` | a person | You've seen that version: a `done` record leaves your Needs you until it changes. A late seen of an older version never hides a newer one |
 | `raise_need`, `clear_need` | an agent | Its own records, under `agents/<handle>/`. `for` is the workspace's owners unless it names people; the button only opens a link. |
 
-**While a node is offline** (not seen for 2 minutes, as thread status has it), its records are hidden, not
-deleted: what's still so comes back with it, and its next set says what isn't.
+**While a node is offline,** its records are hidden, not deleted: what's still so comes back with it, and
+its next set says what isn't. A machine is online while its node is on the stream (bound to the machine),
+its bound token's heartbeat is less than 2 minutes old, or it reported its records in the last 2 minutes.
+That's by the machine its token is bound to, never the token's own name; with none of these, it's offline.
+
+**A terminal core has closed** hides its records at once, until the node's next set drops them, so Open
+never leads to a closed terminal.
+
+**Text is UTF-8.** A title, msg, `for`, label, link or params that isn't (a lone surrogate, which a JSON
+escape can make) is one refused record, never a failed set, and what core says back is always UTF-8.
 
 A change to anyone's records is a `needs_you.changed` event for them, as a decision is now. The event
 carries `needs_records`, the list as `GET …/needs-you/records` has it, beside `needs_you`.

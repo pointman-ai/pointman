@@ -242,19 +242,20 @@ def _write(conn, workspace_id: int, rid: str, source: str, row: tuple, now: floa
                  (workspace_id, rid, source, *row, now))
 
 
-def take_rev(conn, workspace_id: int, prefix: str, incarnation: int, rev: int) -> bool:
+def take_rev(conn, workspace_id: int, prefix: str, incarnation: int, rev: int) -> dict | None:
     """Whether a source's set is newer than the last it sent, by (incarnation, rev): the node process (when it
     started) and its count of sets. An older one (a request that came late, or a process a newer one replaced)
-    is ignored, so it can't bring back what a newer one cleared; a restarted node counts from 1 again."""
+    is ignored, so it can't bring back what a newer one cleared; a restarted node counts from 1 again. None when
+    it's taken, else the last one's (incarnation, rev)."""
     row = conn.execute("SELECT incarnation, rev FROM needs_sources WHERE workspace_id = ? AND prefix = ?",
                        (workspace_id, prefix)).fetchone()
     if row is not None and (incarnation, rev) <= (row["incarnation"], row["rev"]):
-        return False
+        return {"incarnation": row["incarnation"], "rev": row["rev"]}
     conn.execute("""INSERT INTO needs_sources (workspace_id, prefix, incarnation, rev, updated_at) VALUES (?, ?, ?, ?, ?)
                     ON CONFLICT (workspace_id, prefix) DO UPDATE SET incarnation = excluded.incarnation,
                         rev = excluded.rev, updated_at = excluded.updated_at""",
                  (workspace_id, prefix, incarnation, rev, db.now()))
-    return True
+    return None
 
 
 def put_one(conn, workspace_id: int, prefix: str, raw: dict, source: str) -> set[int]:

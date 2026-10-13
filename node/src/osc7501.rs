@@ -26,6 +26,7 @@ use std::collections::HashMap;
 
 use base64::engine::general_purpose::{STANDARD, STANDARD_NO_PAD};
 use base64::Engine;
+use serde::{Deserialize, Serialize};
 
 /// The whole sequence, OSC through ST, at most.
 pub const MAX_SEQUENCE: usize = 4096;
@@ -45,7 +46,8 @@ pub const MAX_RECORDS: usize = 256;
 /// states and kinds).
 pub const QUERY_REPLY: &[u8] = b"\x1b]7501;?";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum State {
     Idle,
     Working,
@@ -71,7 +73,8 @@ impl State {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Kind {
     Permission,
     Question,
@@ -126,8 +129,9 @@ fn control(c: char) -> bool {
     matches!(c as u32, 0..=0x1f | 0x7f | 0x80..=0x9f)
 }
 
-/// An id: segments of `[A-Za-z0-9_.+-]{1,32}` joined by `/`, at most 128 bytes and 8 deep. Err(true) when it
-/// breaks a limit (the report is discarded), Err(false) when it doesn't fit the grammar (ignored).
+/// An id: segments of `[A-Za-z0-9_.+-]{1,32}` joined by `/`, at most 128 bytes and 8 deep, and none of them `.`
+/// or `..` (they'd be lost from a record's URL, so the board takes none: ignored here, not dropped later). Err(true)
+/// when it breaks a limit (the report is discarded), Err(false) when it doesn't fit the grammar (ignored).
 fn check_id(v: &str) -> Result<(), bool> {
     if v.len() > MAX_ID {
         return Err(true);
@@ -140,7 +144,7 @@ fn check_id(v: &str) -> Result<(), bool> {
         if s.len() > MAX_SEGMENT {
             return Err(true);
         }
-        if s.is_empty() || !s.bytes().all(id_byte) {
+        if s.is_empty() || *s == "." || *s == ".." || !s.bytes().all(id_byte) {
             return Err(false);
         }
     }
@@ -407,7 +411,7 @@ pub fn query_reply(bel: bool) -> Vec<u8> {
 // ------------------------------------------------------------------------------- records
 
 /// A record: exactly the keys of the last report that used its id.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Record {
     pub state: State,
     pub kind: Option<Kind>,
@@ -420,7 +424,7 @@ pub struct Record {
 }
 
 /// A terminal's records, by id ("" is the root).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
 pub struct Records {
     map: HashMap<String, Record>,
     clock: u64,
@@ -510,6 +514,17 @@ impl Records {
 pub struct Tracker {
     scanner: Scanner,
     pub records: Records,
+    /// How far into the terminal's output it has read: output a keeper replays to a new node (what the last
+    /// one never acked) is read only from here, so nothing in it is applied or answered twice.
+    pub read_to: u64,
+}
+
+/// What a terminal's tracker keeps across a node's restart (its keeper keeps the shell): its records and how far
+/// it had read.
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct Kept {
+    pub records: Records,
+    pub read_to: u64,
 }
 
 /// What some output did.
@@ -523,6 +538,27 @@ pub struct Fed {
 }
 
 impl Tracker {
+    /// What to keep of it.
+    pub fn kept(&self) -> Kept {
+        Kept { records: self.records.clone(), read_to: self.read_to }
+    }
+
+    /// One a node before this one kept.
+    pub fn from_kept(k: Kept) -> Tracker {
+        Tracker { scanner: Scanner::default(), records: k.records, read_to: k.read_to }
+    }
+
+    /// Output at `at` in the terminal's stream: only what's past what it has read.
+    pub fn feed_at(&mut self, at: u64, bytes: &[u8]) -> Fed {
+        let end = at + bytes.len() as u64;
+        if end <= self.read_to {
+            return Fed::default();
+        }
+        let skip = self.read_to.saturating_sub(at) as usize;
+        self.read_to = end;
+        self.feed(&bytes[skip..])
+    }
+
     pub fn feed(&mut self, bytes: &[u8]) -> Fed {
         let mut fed = Fed::default();
         for found in self.scanner.feed(bytes) {
@@ -716,7 +752,8 @@ mod tests {
         );
         // ids: the grammar, else ignored (never the root)
         assert_eq!(report("state=idle:id=a/b.c/d+e_f-g").id.as_deref(), Some("a/b.c/d+e_f-g"));
-        for bad in ["id=", "id=a//b", "id=/a", "id=a/", "id=a b"] {
+        assert_eq!(report("state=idle:id=.a/b..").id.as_deref(), Some(".a/b.."), "dots inside a segment are fine");
+        for bad in ["id=", "id=a//b", "id=/a", "id=a/", "id=a b", "id=..", "id=.", "id=a/./b", "id=a/../b"] {
             assert!(matches!(parse_body(format!("state=idle:{bad}").as_bytes()), Parsed::Ignored(_)), "{bad}");
         }
         assert_eq!(ignored(&format!("state=idle:id={}", "a".repeat(33))), "an id over its limits");
@@ -728,6 +765,26 @@ mod tests {
         assert!(matches!(parse_body(format!("state=idle:{}=1", "k".repeat(16)).as_bytes()), Parsed::Report(_)));
         // app over 32 bytes breaks a limit
         assert_eq!(ignored(&format!("state=idle:app={}", "a".repeat(33))), "an app over 32 bytes");
+    }
+
+    /// Output a keeper replays to the next node (what the last one never acked) is read only past where the last
+    /// one had got to, so a query isn't answered twice nor a report applied twice (osc-review, thread 7940 [9347]).
+    #[test]
+    fn output_is_read_once_across_nodes() {
+        let mut t = Tracker::default();
+        let asked = b"before\x1b]7501;?\x07\x1b]7501;state=blocked:id=x\x07";
+        let fed = t.feed_at(0, asked);
+        assert_eq!((fed.replies.len(), fed.changed), (1, true));
+        let kept = serde_json::to_vec(&t.kept()).unwrap();
+        // the next node: the same bytes again, then more after them in one chunk
+        let mut next = Tracker::from_kept(serde_json::from_slice(&kept).unwrap());
+        assert_eq!(next.records.len(), 1);
+        assert_eq!(next.feed_at(0, asked), Fed::default());
+        let mut more = asked.to_vec();
+        more.extend_from_slice(b"\x1b]7501;?\x1b\\");
+        let fed = next.feed_at(0, &more);
+        assert_eq!(fed.replies, vec![query_reply(false)], "only the new query is answered");
+        assert_eq!(next.read_to, more.len() as u64);
     }
 
     #[test]

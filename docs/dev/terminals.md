@@ -212,7 +212,9 @@ ESC ] 7501 ; state=blocked:kind=permission:app=terraform:msg=QXBwbHkgMyB0byBhZGQ
   (node/src/needs.rs; [Needs you](needs-you.md)).
 - **Lifetimes:** a new shell prompt (OSC 133 A) or the shell's exit drops working and blocked records; a
   full reset (RIS) drops every one; done and error stay until replaced or cleared; the terminal closing
-  takes them all.
+  takes them all. The node's zsh and bash mark their prompts (zsh from the node's own `ZDOTDIR`, which hands
+  yours back; bash from `PROMPT_COMMAND`). A shell's records are kept across a node's restart (see [Needs
+  you](needs-you.md)).
 - **Feature detection:** `OSC 7501 ; ?` is answered `OSC 7501 ; ? ST` into the shell (the standard states
   and kinds). Nothing from a report is ever written back.
 - An agent's session terminal (a herdr pane) has no raw output to read: its session reports through Claude
