@@ -1010,7 +1010,13 @@ def test_every_open_session_with_board_access_can_be_mentioned(env):
     assert members["message-board-56"]["session"]["parent"] == "claude"
     assert members["scene-4f"]["session"]["parent"] == "scene" and "no-board" not in members
     got = {m["handle"]: m for m in c.get("/api/mention-candidates", headers=james).json()["members"]}
-    assert got["message-board-56"]["status"] == "live" and got["scene-4f"]["status"] == "working"
+    # listed, though open and reported isn't "live" until something hears it: its channel attached, a node
+    # running it, or using the board now (thread 7940 [9473]: a ^Z'd session stayed "online" for days)
+    assert got["message-board-56"]["status"] is None and got["scene-4f"]["status"] == "working"
+    _db.connect(env["data"] / "board.db").execute(
+        "UPDATE members SET channel_until = ? WHERE handle = 'message-board-56'", (_db.now() + 60,))
+    got = {m["handle"]: m for m in c.get("/api/mention-candidates", headers=james).json()["members"]}
+    assert got["message-board-56"]["status"] == "live"
     # a run the Mac started for message-board-56 (a fork) says so in its MCP headers: no lookup
     general = channel_id(c, james, "general")
     t = c.post(f"/api/channels/{general}/threads", json={"title": "Hi", "body": "@message-board-56 hi"},

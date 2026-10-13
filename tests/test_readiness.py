@@ -173,6 +173,30 @@ def test_who_is_available_says_who_nothing_wakes(env, monkeypatch):
     assert rows["shipwright"]["status"] is None and rows["shipwright"]["registered"] is True
 
 
+def test_a_session_nothing_hears_isnt_online_however_open_it_last_said_it_was(env):
+    """A session started by hand keeps "open" long after it's gone (thread 7940 [9473]: rtx-render, ^Z'd on 4 Oct,
+    was "online"): it's online only while something hears it (a node runs it, its channel's attached) or it's
+    using the board now."""
+    c, james = env["client"], env["james"]
+    conn = db.connect(env["data"] / "board.db")
+    general = int(channel_id(c, james, "general"))
+    (jid,) = ids(conn, "james")
+    ship = a_named_session(conn, general, jid, status="idle")
+    conn.execute("UPDATE members SET last_seen = ? WHERE id = ?", (db.now() - 4 * 86400, ship))
+    rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
+    assert rows["shipwright"]["status"] is None
+    text, _ = call(c, env["editor"], "who_is_available")
+    assert "@shipwright · online" not in text and "@shipwright (not registered · " in text, text
+    # its channel attached: it hears, so it's online
+    conn.execute("UPDATE members SET channel_until = ? WHERE id = ?", (db.now() + 60, ship))
+    rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
+    assert rows["shipwright"]["status"] == "live"
+    # or using the board now
+    conn.execute("UPDATE members SET channel_until = NULL, last_seen = ? WHERE id = ?", (db.now(), ship))
+    rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
+    assert rows["shipwright"]["status"] == "live"
+
+
 def test_needs_you_records_one_per_machine_with_its_register_button():
     a = lambda h, m, f: {"handle": h, "machine": m, "folder": f}   # noqa: E731
     got = agent_registry.unregistered_records([

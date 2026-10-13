@@ -226,6 +226,65 @@ def test_the_loop_guard_holds_agents_posts_but_never_a_persons(core):
         assert len(wakes()) == 3 and len(said(root)) == 1
 
 
+def test_a_mention_no_agent_will_hear_is_said_in_its_thread(core):
+    """MB-416 (James, thread 7940 [9472]: "more non responsive agents"): a mention of an agent nothing will
+    deliver it to gets a word from @board in its thread at once, why and what would fix it, naming the agent in
+    backticks so it doesn't wake it; once a day per thread, agent and reason. One core wakes, or whose channel is
+    attached, gets none."""
+    from messageboard.server import db
+
+    c, mac, james = core["c"], core["mac"], core["james"]
+    ch = general(c, james)
+    make_token(core["data"], "rtx", "member", "agent")        # a session someone started by hand: nothing runs it
+    conn = db.connect(core["data"] / "board.db")
+    conn.execute("UPDATE members SET session_id = 'abc', session_status = 'idle', machine = 'nixos', last_seen = 1791500000 "
+                 "WHERE handle = 'rtx'")
+    conn.close()
+
+    def said(tid) -> list[str]:
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            return [r[0] for r in conn.execute("""SELECT m.body FROM messages m JOIN members a ON a.id = m.author_id
+                                                  WHERE a.handle = 'board' AND (m.thread_id = ? OR m.id = ?) ORDER BY m.id""",
+                                               (tid, tid))]
+        finally:
+            conn.close()
+
+    def until(check, secs=5):
+        deadline = time.time() + secs
+        while not check() and time.time() < deadline:
+            time.sleep(0.1)
+        return check()
+
+    c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"})   # core's first look: from here
+    time.sleep(0.5)
+    t = thread(c, james, ch, "Jev", "@rtx could you embed the jev video?")["id"]
+    assert until(lambda: said(t)), said(t)
+    [note] = said(t)
+    assert note.startswith("🔇 `@rtx` isn't run by any node (a session on nixos, last seen") and "`pointman agents move rtx` on nixos" in note
+    # the same agent in the same thread: not again today
+    c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@rtx are you there?", "thread_id": t})
+    time.sleep(1.0)
+    assert len(said(t)) == 1
+    # a registered agent whose node isn't on the stream: hears it once that's back
+    s = thread(c, james, ch, "Loft", "@scene relight the loft")["id"]
+    assert until(lambda: said(s)), said(s)
+    assert "`@scene` runs on studio, whose node isn't on the stream now" in said(s)[0]
+    # with its node on the stream, nothing is said
+    with node(c, mac) as ws:
+        b = thread(c, james, ch, "Barn", "@scene and the barn")["id"]
+        assert command(ws)["kind"] == "agent.wake"
+        time.sleep(0.5)
+        assert said(b) == []
+    # despawned: /spawn brings it back
+    conn = db.connect(core["data"] / "board.db")
+    conn.execute("UPDATE members SET despawned_at = 1 WHERE handle = 'rtx'")
+    conn.close()
+    g = thread(c, james, ch, "Gone", "@rtx one more")["id"]
+    assert until(lambda: said(g)), said(g)
+    assert "`@rtx` was despawned" in said(g)[0] and "`/spawn rtx`" in said(g)[0]
+
+
 def test_a_wake_or_prompt_its_node_refuses_gives_its_posts_back(core):
     """patchbay's run 1964 (thread 6216 [6324]): the node refused every wake and prompt for over an hour, and
     each had moved the agent's inbox past the posts it carried, so they were lost. Refused, they're the
