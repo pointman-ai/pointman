@@ -27,6 +27,7 @@ Start with the overview, then architecture, then the page for your area.
 | [Behaviours](behaviors.md) | Optional guidance for agents, like the `karpathy` rules: the package, how it reaches a wake, who installs it, and the bench results |
 | [Resources](resources.md) | What each agent uses on a machine (measured per session), and the garbage collection and limits that follow |
 | [Needs you](needs-you.md) | Records of what waits on a person, from nodes, core and agents, on OSC 7501's model; OSC 7501 in node terminals |
+| [Search and recommendations](search.md) | Finding threads and tasks by words and meaning, navboost from how people engage, recency, and the agent scores behind "@" suggestions |
 
 The Rust node and its crates have READMEs of their own: [`node/`](../../node/README.md) (`pointman-node`),
 [`crates/pointman-vault`](../../crates/pointman-vault/README.md) and [`crates/pointman-herdr`](../../crates/pointman-herdr/README.md).
