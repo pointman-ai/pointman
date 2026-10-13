@@ -8,6 +8,8 @@ WEIGHTS found.
 
     python bench/agentrank/replay.py posts.json [--grid]
     python bench/agentrank/replay.py --snapshot <board data folder> posts.json   # writes posts.json first
+    python bench/agentrank/replay.py --csv <folder of messages.csv, members.csv> posts.json   # the same, from
+        the CSV snapshot bench/search uses (mentions read from each post's text, as board.post finds them)
 
 posts.json: [{"id", "thread", "channel", "author", "at" (unix seconds or ISO), "mentions": [handles]}],
 board content: keep it out of git. "Would answer now" isn't in the history: a member counts as
@@ -22,6 +24,7 @@ from collections import defaultdict
 from messageboard.server import agentrank, rank
 
 LIVE = 600
+LEFT_OUT = {"board", "mac"}      # agentrank.LEFT_OUT as the CSVs can tell it: @board and the Mac's daemon (no tokens)
 HL = rank.HALF_LIFE["edge"]
 
 
@@ -50,6 +53,28 @@ def snapshot(folder: str, out: str) -> None:
                            WHERE m.deleted = 0 AND c.kind = 'channel' ORDER BY m.id""").fetchall()
     json.dump([{"id": i, "thread": t, "channel": c, "author": a, "at": at, "mentions": mentions.get(i, [])}
                for i, t, c, a, at in rows], open(out, "w"))
+
+
+def from_csv(folder: str, out: str) -> None:
+    import csv
+    from pathlib import Path
+
+    from messageboard.server import board
+    csv.field_size_limit(10**8)
+    rows = list(csv.DictReader(open(Path(folder) / "members.csv")))
+    handles, names = {r["id"]: r["handle"] for r in rows}, {r["id"]: r["name"] for r in rows}
+    known = set(handles.values()) - LEFT_OUT
+    posts = []
+    for r in csv.DictReader(open(Path(folder) / "messages.csv")):
+        if r["deleted"] not in ("0", "f", "false", ""):
+            continue
+        author = handles.get(r["author_id"])
+        if r["kind"] not in agentrank.POST_KINDS or author in LEFT_OUT or (names[r["author_id"]] or "").lower().startswith("board @"):
+            continue
+        posts.append({"id": int(r["id"]), "thread": int(r["thread_id"] or r["id"]), "channel": int(r["channel_id"]),
+                      "author": author, "at": float(r["created_at"]),
+                      "mentions": sorted(h for h in board.mentioned_handles(r["body"]) if h in known and h != author)})
+    json.dump(posts, open(out, "w"))
 
 
 class State:
@@ -83,23 +108,27 @@ class State:
         self.seen.add(p["author"])
 
     def graph(self, viewer, now, kind_weight):
-        own, incoming = defaultdict(float), defaultdict(float)
+        """agentrank.Graph.read's answer, from the edges so far."""
+        friends, incoming = defaultdict(float), defaultdict(float)
         for (s, d, k), (w, u) in self.edges.items():
             w = rank.decay(w, u, now, HL) * kind_weight[k]
             incoming[d] += w
             if s == viewer:
-                own[d] += w
-        return agentrank.Graph(own, incoming)
+                friends[d] += w
+            elif d == viewer:
+                friends[s] += w
+        return agentrank.Graph(friends, incoming)
 
     def rows(self, p):
         now = p["at"]
         posters = {m: self.thread_at[(p["thread"], m)] for m in self.in_thread[p["thread"]]}
         turn = agentrank.turns(posters)
+        channel_turn = agentrank.turns({m: self.channel_at[(p["channel"], m)] for m in self.in_channel[p["channel"]]})
         for b in sorted(self.seen - {p["author"]}):
             last = self.last_post.get(b)
             yield {"id": b, "handle": b, "last_post_at": last,
                    "status": "live" if last and now - last < LIVE else None,
-                   "last_in_thread": self.thread_at.get((p["thread"], b)), "turn": turn.get(b),
+                   "last_in_thread": self.thread_at.get((p["thread"], b)), "turn": turn.get(b), "channel_turn": channel_turn.get(b),
                    "last_in_channel": self.channel_at.get((p["channel"], b))}
 
 
@@ -146,8 +175,8 @@ def scored(weights=agentrank.WEIGHTS, kind_weight=agentrank.KIND_WEIGHT):
 
 def main():
     args = sys.argv[1:]
-    if args[0] == "--snapshot":
-        snapshot(args[1], args[2])
+    if args[0] in ("--snapshot", "--csv"):
+        (snapshot if args[0] == "--snapshot" else from_csv)(args[1], args[2])
         args = args[2:]
     posts = load(args[0])
     rankers = {"tiers (before)": lambda p, s, rows: [c["handle"] for c in sorted(rows, key=tiers)],
@@ -158,49 +187,80 @@ def main():
         grid_search(posts)
 
 
-FEATURES = ("thread", "turn", "channel", "friend", "social", "recency", "available")
+FEATURES = ("thread", "turn", "channel", "channel_turn", "friend", "social", "recency", "available")
+TRAIN = 0.8              # tune on the oldest 80% of the mentions, report on the newest 20%
 
 
 def features(posts, kind_weight):
-    """Each case's rows as feature vectors (agentrank.score's terms, unweighted), with its targets' indexes."""
+    """Each case's rows as feature vectors (agentrank.score's terms, unweighted), the tiebreak, its targets'
+    indexes, and where the old tiers put each target."""
     out = []
     for p, state, rows, targets in cases(posts):
         g = state.graph(p["author"], p["at"], kind_weight)
         one = {f: 0.0 for f in FEATURES}
         vecs = [[agentrank.score(c, g, p["at"], {**one, f: 1.0}) for f in FEATURES] for c in rows]
-        ties = [-(c["last_post_at"] or 0) for c in rows]
         handles = [c["handle"] for c in rows]
-        out.append((vecs, ties, [handles.index(t) for t in targets]))
+        old = [c["handle"] for c in sorted(rows, key=tiers)]
+        out.append((vecs, [-(c["last_post_at"] or 0) for c in rows], [handles.index(t) for t in targets],
+                    [old.index(t) + 1 for t in targets]))
+    return out
+
+
+def ranks_of(W, case):
+    """Each target's rank (1 = first) under each row of weights W: rows scoring higher, or the same with a more
+    recent post, ahead of it."""
+    import numpy as np
+
+    vecs, ties, targets, _ = case
+    S = W @ np.array(vecs).T
+    tie = np.array(ties)
+    out = []
+    for t in targets:
+        better = (S > S[:, [t]] + 1e-9) | ((np.abs(S - S[:, [t]]) <= 1e-9) & (tie < tie[t]))
+        out.append(better.sum(axis=1) + 1)
     return out
 
 
 def grid_search(posts):
     import numpy as np
 
-    grid = {"thread": [2, 4, 8], "turn": [0, 1, 2, 4], "channel": [0, 0.5, 1, 2], "friend": [0, 1, 2, 4], "social": [0, 0.5, 1, 2],
-            "recency": [0, 0.5, 1, 2, 4], "available": [0, 0.5, 1, 2]}
+    grid = {"thread": [8], "turn": [1, 2, 4], "channel": [1, 2],
+            "channel_turn": [0, 1], "friend": [0.5, 1, 2], "social": [0, 0.5, 1], "recency": [0.5, 1, 2],
+            "available": [0, 1]}
     W = np.array(list(itertools.product(*grid.values())), dtype=float)       # (configs, features)
-    results = []
-    for follows in (0.0, 0.25, 0.5, 1.0, 2.0):
-        rr = np.zeros(len(W))
-        hits1 = np.zeros(len(W))
-        n = 0
-        for vecs, ties, targets in features(posts, {"mention": 1.0, "follows": follows}):
-            S = W @ np.array(vecs).T                                           # (configs, rows)
-            tie = np.array(ties)
-            for t in targets:
-                # rank: rows scoring higher, or the same with a more recent post, plus one
-                better = (S > S[:, [t]] + 1e-9) | ((np.abs(S - S[:, [t]]) <= 1e-9) & (tie < tie[t]))
-                r = better.sum(axis=1) + 1
-                rr += 1 / r
-                hits1 += r == 1
-                n += 1
-        for i in range(len(W)):
-            results.append((rr[i] / n, hits1[i] / n, dict(zip(FEATURES, W[i])), follows))
+    default = np.array([[agentrank.WEIGHTS[f] for f in FEATURES]])
+    results, report = [], {}
+    for follows in (0.0, 0.5, 1.0):
+        cases_ = features(posts, {"mention": 1.0, "follows": follows})
+        cut = int(len(cases_) * TRAIN)
+        train, test = cases_[:cut], cases_[cut:]
+
+        def score(weights, part):
+            rr, h1, n = np.zeros(len(weights)), np.zeros(len(weights)), 0
+            for case in part:
+                for r in ranks_of(weights, case):
+                    rr += 1 / r
+                    h1 += r == 1
+                    n += 1
+            return rr / n, h1 / n
+        tr_mrr, _ = score(W, train)
+        best = np.argsort(-tr_mrr)[:5]
+        te_mrr, te_h1 = score(W[best], test)
+        for j, i in enumerate(best):
+            results.append((tr_mrr[i], te_mrr[j], te_h1[j], dict(zip(FEATURES, W[i].tolist())), follows))
+        if follows == agentrank.KIND_WEIGHT["follows"]:
+            report["score (after), defaults"] = [float(x[0]) for x in score(default, test)]
+        old = [r for case in test for r in case[3]]
+        report["tiers (before)"] = [sum(1 / r for r in old) / len(old), sum(r == 1 for r in old) / len(old)]
+        report["cases"] = [len(train), len(test)]
     results.sort(key=lambda r: -r[0])
-    print(f"{len(results)} settings tried; best by MRR:")
-    for mrr, h1, w, f in results[:8]:
-        print(f"  mrr {mrr:.3f} hit@1 {h1:.3f}  {({k: float(v) for k, v in w.items()})}  follows {f}")
+    print(f"train/test mention cases: {report.pop('cases')}")
+    for name, (mrr, h1) in report.items():
+        print(f"  test  {name:26} mrr {mrr:.3f} hit@1 {h1:.3f}")
+    print(f"{len(W) * 3} settings tried; best on train, with their test numbers:")
+    for tr, te, h1, w, f in results[:5]:
+        print(f"  train mrr {tr:.3f} | test mrr {te:.3f} hit@1 {h1:.3f}  {w}  follows {f}")
+
 
 if __name__ == "__main__":
     main()

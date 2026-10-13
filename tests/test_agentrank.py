@@ -141,3 +141,51 @@ def test_the_last_to_speak_in_a_thread_comes_first(conn, monkeypatch):
     assert agentrank.turns({scene: 1.0, editor: 2.0, james: 3.0}) == {james: 1.0, editor: 0.5, scene: 1 / 3}
     got = board.available_members(conn, james, thread_id=t, channel_id=ch)
     assert [m["handle"] for m in got[:2]] == ["editor", "scene"]
+
+
+def test_edges_stay_in_their_workspace_and_leave_the_board_out(conn, monkeypatch):
+    from messageboard.server import thread_status
+    james, scene, editor = members(conn, "james", "scene", "editor")
+    bot = thread_status.board_member(conn)
+    ch = board.create_channel(conn, "loft", "the loft", james)
+    monkeypatch.setattr(db, "now", lambda: 1_000_000.0)
+    root = board.post(conn, ch, james, "start", title="Loft")
+    board.post(conn, ch, bot, "✅ **scene** is ready", thread_id=root)          # the board's card: no edges
+    board.post(conn, ch, scene, "@board hi", thread_id=root)
+    board.post(conn, ch, editor, "a cut", thread_id=root, kind="spawn")        # not a post anyone wrote
+    got = edges(conn)
+    assert got.keys() == {(james, scene, "follows")}                           # past the card, to James's post
+    assert conn.execute("SELECT DISTINCT workspace_id FROM agent_edges").fetchall() == [(1,)]
+    # another workspace's edges count for nothing here
+    conn.execute("INSERT INTO agent_edges VALUES (2, ?, ?, 'mention', 50, 1000000)", (james, editor))
+    g = agentrank.Graph.read(conn, james, 1, 1_000_000.0)
+    assert g.friend(editor) == 0 and g.social(editor) == 0 and g.friend(scene) == 1.0
+
+
+def test_friend_is_personal_and_both_ways(conn, monkeypatch):
+    james, scene, editor, sound = members(conn, "james", "scene", "editor", "sound")
+    ch = board.create_channel(conn, "loft", "the loft", james)
+    monkeypatch.setattr(db, "now", lambda: 1_000_000.0)
+    board.post(conn, ch, scene, "@james look", title="A")                    # scene → james: james's friend
+    for _ in range(5):
+        board.post(conn, ch, editor, "@sound levels", title="B")             # popular, but not with James
+    g = agentrank.Graph.read(conn, james, 1, 1_000_000.0)
+    assert g.friend(scene) == 1.0 and g.friend(sound) == 0.0
+    assert g.social(sound) == 1.0 and g.social(scene) == 0.0
+
+
+def test_reading_the_graph_is_quick_with_50k_edges(conn):
+    import random
+    import time
+
+    rnd = random.Random(7)
+    rows = {(1, rnd.randrange(400), rnd.randrange(400), rnd.choice(agentrank.KINDS)) for _ in range(60_000)}
+    rows = list(rows)[:50_000]
+    conn.executemany("INSERT INTO agent_edges VALUES (?, ?, ?, ?, ?, ?)",
+                     [(*r, rnd.uniform(1, 20), 1_000_000 - rnd.uniform(0, 1e6)) for r in rows])
+    took = []
+    for _ in range(3):
+        t = time.perf_counter()
+        g = agentrank.Graph.read(conn, 7, 1, 1_000_000.0)
+        took.append(time.perf_counter() - t)
+    assert len(g.incoming) == 400 and min(took) < 0.25, took

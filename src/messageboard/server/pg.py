@@ -1359,16 +1359,18 @@ CREATE TABLE IF NOT EXISTS unheard (
     PRIMARY KEY (thread_id, handle, reason)
 );
 
--- who mentions and answers whom (agentrank.py), for @ suggestions: src → dst grows by one when src's post
--- mentions dst ('mention') or dst posts in a thread right after src ('follows'), halving every 14 days
+-- who mentions and answers whom in a workspace (agentrank.py), for @ suggestions: src → dst grows by one when
+-- src's post mentions dst ('mention') or dst posts in a thread right after src ('follows'), halving every 14 days
 CREATE TABLE IF NOT EXISTS agent_edges (
+    workspace_id bigint NOT NULL,
     src_member_id bigint NOT NULL,
     dst_member_id bigint NOT NULL,
     kind text NOT NULL,
     weight double precision NOT NULL,
     updated_at double precision NOT NULL,
-    PRIMARY KEY (src_member_id, dst_member_id, kind)
+    PRIMARY KEY (workspace_id, src_member_id, dst_member_id, kind)
 );
+CREATE INDEX IF NOT EXISTS agent_edges_dst ON agent_edges (workspace_id, dst_member_id);
 
 -- the agent registry (agent_registry.py): each agent's settings, and an agent.updated event (a
 -- workspace's, in no channel) when they change

@@ -166,9 +166,13 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
                     "activity": working.get(m["id"]),
                     "last_in_thread": in_thread.get(m["id"]), "last_in_channel": in_channel.get(m["id"]),
                     "last_active": max(seen) if seen else None, "last_post": last_public.get(m["id"])})
-    score, turn = agentrank.scorer(conn, viewer_id, now), agentrank.turns(in_thread)
+    from .audit import workspace_of
+    ws = channel(conn, channel_id)["workspace_id"] if channel_id else workspace_of(conn, viewer_id)
+    score = agentrank.scorer(conn, viewer_id, ws, now)
+    turn, channel_turn = agentrank.turns(in_thread), agentrank.turns(in_channel)
     for c in out:
-        c["score"] = round(score({**c, "turn": turn.get(c["id"]), "last_post_at": anywhere.get(c["id"])}), 3)
+        c["score"] = round(score({**c, "turn": turn.get(c["id"]), "channel_turn": channel_turn.get(c["id"]),
+                                  "last_post_at": anywhere.get(c["id"])}), 3)
     out.sort(key=lambda c: (-c["score"], c["session_id"] is not None, -(c["last_active"] or 0)))
     return out
 

@@ -1,14 +1,13 @@
 """Who to suggest after "@", best first (board.available_members; haystack's plan, thread 9495 [9515]).
 Each candidate b, as the viewer v writing in thread T of channel C sees them, scores
 
-    WEIGHTS·([b posted in T], turn(b in T), [b posted in C], friend(v, b), social(b), recency(b's last post),
+    WEIGHTS·([b posted in T], turn(b in T), [b posted in C], turn(b in C), friend(v, b), social(b), recency(b's last post),
              [b would answer now])
 
-over agent_edges: an edge A → B grows by one each time A's post mentions B ('mention') or B posts in a
+over agent_edges, kept per workspace: an edge A → B grows by one each time A's post mentions B ('mention') or B posts in a
 thread right after A ('follows'), and halves every HALF_LIFE["edge"] (rank.decay), so an update is one
 row and nothing is recounted. Two scores come of it (James, thread 9495 [9525]), each from 0 to 1:
-- friend(v, b): how much v mentions and is answered by b, blended with everyone's (v's own edges count
-  for more the more of them there are), each as a share of its largest;
+- friend(v, b): v's edges with b both ways (mentions, and answers in a thread), against v's closest;
 - social(b): b's incoming weight from everyone, against the most anyone has (log scale).
 bench/agentrank/replay.py tunes WEIGHTS on the board's own history: who each post went on to mention."""
 
@@ -21,37 +20,51 @@ WEIGHTS = {
     "thread": 8.0,       # posted in this thread: more than all the rest together, so they always come first
     "turn": 1.0,         # how lately they spoke in this thread: 1 the last to, 1/2 the one before, ...
     "channel": 2.0,      # posted in this channel: weaker, someone you talk to a lot elsewhere can pass them
+    "channel_turn": 1.0, # how lately they spoke in this channel, as turn
     "friend": 2.0,
     "social": 1.0,
     "recency": 1.0,      # b's last post, half-life HALF_LIFE["agent"]
     "available": 1.0,    # would answer now: working, live or wakes (board.available_members' status)
 }
 KIND_WEIGHT = {"mention": 1.0, "follows": 1.0}     # what each kind of edge counts for when read
-OWN_PRIOR = 5.0          # v's own edge weight at which v's edges and everyone's count the same
 KINDS = ("mention", "follows")
+POST_KINDS = ("message", "chart")       # what people and agents write: not spawn and ready cards, dailies, notes...
 _HL = rank.HALF_LIFE["edge"]
-_UPSERT = f"""INSERT INTO agent_edges (src_member_id, dst_member_id, kind, weight, updated_at) VALUES (?, ?, ?, 1, ?)
-              ON CONFLICT (src_member_id, dst_member_id, kind) DO UPDATE
+# who makes no edges and gets none: @board (its spawn and ready cards would teach `follows` "the board → every
+# agent"), the machines' daemons, and the members old woken runs made of themselves (db._migrate_data retires them)
+LEFT_OUT = """SELECT id FROM members WHERE handle = 'board' OR LOWER(name) LIKE 'board @%'
+              OR id IN (SELECT member_id FROM tokens WHERE role = 'daemon')"""
+_COUNTED = f"m.deleted = 0 AND m.kind IN {POST_KINDS} AND m.author_id NOT IN ({LEFT_OUT})"
+_UPSERT = f"""INSERT INTO agent_edges (workspace_id, src_member_id, dst_member_id, kind, weight, updated_at)
+              VALUES (?, ?, ?, ?, 1, ?)
+              ON CONFLICT (workspace_id, src_member_id, dst_member_id, kind) DO UPDATE
               SET weight = agent_edges.weight * power(2, -(excluded.updated_at - agent_edges.updated_at) / {_HL}) + 1,
                   updated_at = excluded.updated_at"""
-
-
-def bump(conn, src: int, dst: int, kind: str, at: float) -> None:
-    """An edge src → dst grows by one at `at`: weight = decay(weight, updated_at, at, HALF_LIFE["edge"]) + 1."""
-    if src != dst:
-        conn.execute(_UPSERT, (src, dst, kind, at))
+# an edge's weight now, as rank.decay, times its kind's: parameters now, then KIND_WEIGHT's mention and follows
+_NOW_WEIGHT = f"weight * power(2, -(? - updated_at) / {_HL}) * CASE kind WHEN 'mention' THEN ? ELSE ? END"
 
 
 def on_post(conn, message_id: int) -> None:
-    """A new post's edges: its author → each member it mentions, and the thread's previous poster → its author."""
-    m = conn.execute("SELECT author_id, thread_id, created_at FROM messages WHERE id = ?", (message_id,)).fetchone()
-    for (dst,) in conn.execute("SELECT member_id FROM mentions WHERE message_id = ?", (message_id,)).fetchall():
-        bump(conn, m["author_id"], dst, "mention", m["created_at"])
+    """A new post's edges, in its channel's workspace: its author → each member it mentions, and the thread's
+    previous poster → its author."""
+    m = conn.execute(f"""SELECT m.author_id, m.thread_id, m.created_at, c.workspace_id FROM messages m
+                         JOIN channels c ON c.id = m.channel_id WHERE m.id = ? AND {_COUNTED}""", (message_id,)).fetchone()
+    if m is None:
+        return
+    ws, author, at = m["workspace_id"], m["author_id"], m["created_at"]
+    dsts = [r[0] for r in conn.execute(f"SELECT member_id FROM mentions WHERE message_id = ? AND member_id NOT IN ({LEFT_OUT})",
+                                       (message_id,))]
     if m["thread_id"] is not None:
-        prev = conn.execute("""SELECT author_id FROM messages WHERE (id = ? OR thread_id = ?) AND id < ? AND deleted = 0
-                               ORDER BY id DESC LIMIT 1""", (m["thread_id"], m["thread_id"], message_id)).fetchone()
-        if prev:
-            bump(conn, prev["author_id"], m["author_id"], "follows", m["created_at"])
+        prev = conn.execute(f"""SELECT m.author_id FROM messages m WHERE (m.id = ? OR m.thread_id = ?) AND m.id < ?
+                                AND {_COUNTED} ORDER BY m.id DESC LIMIT 1""",
+                            (m["thread_id"], m["thread_id"], message_id)).fetchone()
+    else:
+        prev = None
+    rows = [(ws, author, d, "mention", at) for d in dsts if d != author]
+    if prev and prev[0] != author:
+        rows.append((ws, prev[0], author, "follows", at))
+    for r in rows:
+        conn.execute(_UPSERT, r)
 
 
 def backfill(conn) -> int:
@@ -60,55 +73,56 @@ def backfill(conn) -> int:
     if conn.execute("SELECT 1 FROM agent_edges LIMIT 1").fetchone():
         return 0
     mentioned: dict[int, list[int]] = defaultdict(list)
-    for mid, dst in conn.execute("SELECT message_id, member_id FROM mentions").fetchall():
+    for mid, dst in conn.execute(f"SELECT message_id, member_id FROM mentions WHERE member_id NOT IN ({LEFT_OUT})"):
         mentioned[mid].append(dst)
-    edges: dict[tuple[int, int, str], tuple[float, float]] = {}
+    edges: dict[tuple[int, int, int, str], tuple[float, float]] = {}
 
-    def add(src: int, dst: int, kind: str, at: float) -> None:
+    def add(ws: int, src: int, dst: int, kind: str, at: float) -> None:
         if src != dst:
-            w, u = edges.get((src, dst, kind), (0.0, at))
-            edges[(src, dst, kind)] = (rank.decay(w, u, at, _HL) + 1, at)
+            w, u = edges.get((ws, src, dst, kind), (0.0, at))
+            edges[(ws, src, dst, kind)] = (rank.decay(w, u, at, _HL) + 1, at)
 
     last: dict[int, int] = {}            # each thread's latest author so far
-    for mid, author, tid, at in conn.execute("""SELECT id, author_id, COALESCE(thread_id, id), created_at FROM messages
-                                                WHERE deleted = 0 ORDER BY id""").fetchall():
+    for mid, author, tid, at, ws in conn.execute(f"""
+            SELECT m.id, m.author_id, COALESCE(m.thread_id, m.id), m.created_at, c.workspace_id
+            FROM messages m JOIN channels c ON c.id = m.channel_id WHERE {_COUNTED} ORDER BY m.id""").fetchall():
         for dst in mentioned.get(mid, ()):
-            add(author, dst, "mention", at)
+            add(ws, author, dst, "mention", at)
         if tid in last:
-            add(last[tid], author, "follows", at)
+            add(ws, last[tid], author, "follows", at)
         last[tid] = author
-    conn.executemany("INSERT INTO agent_edges (src_member_id, dst_member_id, kind, weight, updated_at) "
-                     "VALUES (?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
-                     [(s, d, k, w, u) for (s, d, k), (w, u) in edges.items()])
+    conn.executemany("INSERT INTO agent_edges (workspace_id, src_member_id, dst_member_id, kind, weight, updated_at) "
+                     "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                     [(*k, w, u) for k, (w, u) in edges.items()])
     return len(edges)
 
 
 class Graph:
-    """The edges as one viewer reads them at `now`: own[b] (v → b) and incoming[b] (everyone → b), decayed."""
+    """The edges in one workspace as a viewer v reads them at `now`, decayed: friends[b], v's edges with b both
+    ways (v mentions b or is answered by b, and b mentions or is answered by v), and incoming[b], everyone → b."""
 
-    def __init__(self, own: dict[int, float], incoming: dict[int, float]):
-        self.own, self.incoming = own, incoming
-        self.own_total = sum(own.values())
-        self.top_own, self.top_in = max(own.values(), default=0), max(incoming.values(), default=0)
+    def __init__(self, friends: dict[int, float], incoming: dict[int, float]):
+        self.friends, self.incoming = friends, incoming
+        self.top_friend, self.top_in = max(friends.values(), default=0), max(incoming.values(), default=0)
 
     @classmethod
-    def read(cls, conn, viewer_id: int, now: float, kind_weight: dict[str, float] = KIND_WEIGHT) -> "Graph":
-        own, incoming = defaultdict(float), defaultdict(float)
-        for src, dst, kind, w, u in conn.execute(
-                "SELECT src_member_id, dst_member_id, kind, weight, updated_at FROM agent_edges").fetchall():
-            w = rank.decay(w, u, now, _HL) * kind_weight.get(kind, 0.0)
-            incoming[dst] += w
-            if src == viewer_id:
-                own[dst] += w
-        return cls(own, incoming)
+    def read(cls, conn, viewer_id: int, workspace_id: int, now: float,
+             kind_weight: dict[str, float] = KIND_WEIGHT) -> "Graph":
+        k = (now, kind_weight["mention"], kind_weight["follows"])
+        incoming = dict(conn.execute(f"""SELECT dst_member_id, SUM({_NOW_WEIGHT}) FROM agent_edges
+                                         WHERE workspace_id = ? GROUP BY dst_member_id""", (*k, workspace_id)).fetchall())
+        friends = dict(conn.execute(f"""
+            SELECT CASE WHEN src_member_id = ? THEN dst_member_id ELSE src_member_id END, SUM({_NOW_WEIGHT})
+            FROM agent_edges WHERE workspace_id = ? AND (src_member_id = ? OR dst_member_id = ?) GROUP BY 1""",
+            (viewer_id, *k, workspace_id, viewer_id, viewer_id)).fetchall())
+        return cls(friends, incoming)
 
-    def friend(self, b: int, prior: float = OWN_PRIOR) -> float:
-        lam = self.own_total / (self.own_total + prior)
-        mine = self.own.get(b, 0) / self.top_own if self.top_own else 0.0
-        everyone = self.incoming.get(b, 0) / self.top_in if self.top_in else 0.0
-        return lam * mine + (1 - lam) * everyone
+    def friend(self, b: int) -> float:
+        """v's friend score for b, 0 to 1: their edges both ways, against v's closest."""
+        return self.friends.get(b, 0) / self.top_friend if self.top_friend else 0.0
 
     def social(self, b: int) -> float:
+        """b's social score, 0 to 1: everyone's edges into b, against the most anyone has (log scale)."""
         return math.log1p(self.incoming.get(b, 0)) / math.log1p(self.top_in) if self.top_in else 0.0
 
 
@@ -120,18 +134,18 @@ def turns(last_in_thread: dict[int, float]) -> dict[int, float]:
 
 
 def score(c: dict, graph: Graph, now: float, weights: dict[str, float] = WEIGHTS) -> float:
-    """A candidate row's score (id, status, last_in_thread, turn, last_in_channel and last_post_at: b's last
-    post anywhere)."""
+    """A candidate row's score (id, status, last_in_thread, turn, last_in_channel, channel_turn and
+    last_post_at: b's last post anywhere)."""
     b = c["id"]
     recent = min(rank.recency(c["last_post_at"], now, rank.HALF_LIFE["agent"]), 1.0) if c["last_post_at"] else 0.0
     return (weights["thread"] * (c["last_in_thread"] is not None) + weights["turn"] * (c.get("turn") or 0.0)
-            + weights["channel"] * (c["last_in_channel"] is not None)
+            + weights["channel"] * (c["last_in_channel"] is not None) + weights["channel_turn"] * (c.get("channel_turn") or 0.0)
             + weights["friend"] * graph.friend(b) + weights["social"] * graph.social(b)
             + weights["recency"] * recent + weights["available"] * (c["status"] is not None))
 
 
-def scorer(conn, viewer_id: int, now: float | None = None):
-    """score(candidate) for available_members' rows, as the viewer sees them now."""
+def scorer(conn, viewer_id: int, workspace_id: int, now: float | None = None):
+    """score(candidate) for available_members' rows, as the viewer sees them now in a workspace."""
     now = db.now() if now is None else now
-    graph = Graph.read(conn, viewer_id, now)
+    graph = Graph.read(conn, viewer_id, workspace_id, now)
     return lambda c: score(c, graph, now)
