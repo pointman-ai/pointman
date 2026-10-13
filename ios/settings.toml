@@ -31,6 +31,7 @@ themesEarned = "themes earned so far (core counts them)"
 backgroundMigrated = "the first backgrounds' settings moved once"
 catppuccin = "Catppuccin's flavour before theme files: moved once into `look` as catppuccin-<flavour> (MB-380)"
 "backgroundOn.catppuccin-<flavour>" = "each Catppuccin flavour's Background switch, set once from the old shared one (MB-380)"
+KEYS_SMOKE_STALL = "keys-smoke's environment, not the apps': a shorter stall to sample, in seconds, to see what one is in"
 
 [[group]]
 id = "app-theme"
