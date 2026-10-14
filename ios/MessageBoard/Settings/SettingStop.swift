@@ -15,6 +15,9 @@ struct SettingStopActions {
     var change: ((Int) -> Void)?
     var delete: (() -> Void)?
     var key: ((KeyPress) -> KeyPress.Result)?
+    /// a text field's row being typed in: what `key` leaves goes to the text (←→, Space, ⌫), not the page. The page
+    /// is asked before the field (a form's rows are hosted apart), so a field's own onKeyPress never sees a key.
+    var typing: (() -> Bool)?
 }
 
 /// A page's stops: the row the keys are on, where each is, and the way back to the sidebar.
@@ -24,6 +27,8 @@ struct SettingStops {
     let order: SettingStopOrder
     /// ← on a row with nothing to change: back to the sidebar
     let back: () -> Void
+    /// the keys back on the page's rows, from a field on it being typed in (Return, ↑↓ or Esc in the field)
+    var focusPage: () -> Void = {}
 }
 
 /// Where each stop of a page is drawn, so ↑ and ↓ go in reading order, and what each does. Frames are the
@@ -63,6 +68,7 @@ final class SettingStopOrder {
         let at = current.wrappedValue
         let row = at.flatMap { actions[$0] }
         if let key = row?.key, key(press) == .handled { return .handled }
+        if row?.typing?() == true { return .ignored }
         guard press.modifiers.subtracting([.shift, .numericPad, .function]).isEmpty else { return .ignored }
         switch press.key {
         case .downArrow, .upArrow:
@@ -97,10 +103,12 @@ extension View {
     /// The row as a stop of its Settings page (on the Mac), `id` naming it for the keys and for search.
     /// `activate`: Return and Space (a switch flips, a button acts, a row opens). `change`: ← and →, by -1 or 1
     /// (a picker's next, a slider's step). `delete`: ⌫ (a remove that asks first). `key`: any press, asked
-    /// before the rest (keys of the row's own).
+    /// before the rest (keys of the row's own). `typing`: a text field's row while it's typed in (the rest is the text's).
     func settingStop(_ id: String, activate: (() -> Void)? = nil, change: ((Int) -> Void)? = nil,
-                     delete: (() -> Void)? = nil, key: ((KeyPress) -> KeyPress.Result)? = nil) -> some View {
-        modifier(SettingStopKeys(id: id, actions: SettingStopActions(activate: activate, change: change, delete: delete, key: key)))
+                     delete: (() -> Void)? = nil, key: ((KeyPress) -> KeyPress.Result)? = nil,
+                     typing: (() -> Bool)? = nil) -> some View {
+        modifier(SettingStopKeys(id: id, actions: SettingStopActions(activate: activate, change: change, delete: delete, key: key,
+                                                                     typing: typing)))
     }
 }
 

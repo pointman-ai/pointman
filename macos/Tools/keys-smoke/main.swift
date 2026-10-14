@@ -1436,6 +1436,48 @@ Task { @MainActor in
     await press("escape", window: settingsWindow, gap: 0.6)
     await press("escape", window: settingsWindow, gap: 0.6)
     check("Esc from the row found, then Esc again, closes Settings", !settingsWindow.isVisible, "visible \(settingsWindow.isVisible)")
+    // 12b. Settings › MCP servers by keys (thread 10562): → into the page is its first server, ↓ to the next and to Add,
+    // Return opens the form on its Name, Return types in it and Return again goes on to Connects by, → makes it a
+    // command, ↓ is then the Command; Esc cancels back to Add, and Return on a server opens its form, Esc back to it
+    model.mcpServers = [McpServer(name: "linear", url: "https://mcp.linear.app/mcp"),
+                        McpServer(name: "notion", url: "https://mcp.notion.com/mcp", auth: .oauth, signedIn: ["mac-m4": true])]
+    settingsNav.page = .mcp
+    settingsWindow.orderFrontRegardless()
+    settingsWindow.makeKey()
+    await settle(1.5)
+    var mcpAt: [String] = []
+    for key in ["right", "down", "down"] {
+        await press(key, window: settingsWindow, gap: 0.6)
+        mcpAt.append(settingsNav.keysAt ?? "nowhere")
+    }
+    await press("enter", window: settingsWindow, gap: 0.8)
+    let formAt = settingsNav.keysAt ?? "nowhere"
+    await press("enter", window: settingsWindow, gap: 0.6)
+    let mcpTyping = settingsNav.typing
+    await press("g", "i", "t", window: settingsWindow, gap: 0.3)
+    let typedName = textView(settingsWindow)?.string ?? "nothing"
+    await press("enter", window: settingsWindow, gap: 0.6)
+    let afterName = settingsNav.keysAt ?? "nowhere"
+    let afterNameAt = settingsWindow.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
+    await press("right", window: settingsWindow, gap: 0.6)
+    await press("down", window: settingsWindow, gap: 0.6)
+    let afterCommand = settingsNav.keysAt ?? "nowhere"
+    check("MCP servers: → ↓ ↓ through the servers to Add, Return opens the form on Name, Return types \"git\" there, Return goes on, → ↓ is Command",
+          mcpAt == [SettingsItem.mcpServers.id, "mcp.server.notion", SettingsItem.mcpAdd.id] && formAt == "mcp.edit.name" && mcpTyping
+          && typedName == "git" && afterName == "mcp.edit.transport" && afterCommand == "mcp.edit.command",
+          "keys at \(mcpAt), form at \(formAt), typing \(mcpTyping), typed \(typedName.debugDescription), then \(afterName) (\(afterNameAt)), \(afterCommand)")
+    let beforeEscAt = settingsWindow.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
+    await press("escape", window: settingsWindow, gap: 0.8)
+    let cancelledTo = settingsNav.keysAt ?? "nowhere"
+    await press("up", window: settingsWindow, gap: 0.6)
+    await press("enter", window: settingsWindow, gap: 0.8)
+    let editAt = settingsNav.keysAt ?? "nowhere"
+    await press("escape", window: settingsWindow, gap: 0.8)
+    let backTo = settingsNav.keysAt ?? "nowhere"
+    check("MCP servers: Esc cancels the form back to Add; Return on a server opens its form, Esc back to the server",
+          cancelledTo == SettingsItem.mcpAdd.id && editAt == "mcp.edit.transport" && backTo == "mcp.server.notion",
+          "cancelled to \(cancelledTo) (from \(beforeEscAt)), edit at \(editAt), back to \(backTo)")
+    model.mcpServers = nil
     settingsWindow.orderOut(nil)
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
     UserDefaults.standard.removeObject(forKey: SettingsNav.pageKey)

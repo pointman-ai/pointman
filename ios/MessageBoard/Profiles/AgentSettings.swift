@@ -21,6 +21,7 @@ struct AgentSettingsSection: View {
                     ForEach(AgentSettings.rows(agent), id: \.0) { label, value in
                         LabeledContent(label, value: value)
                     }
+                    AgentMcpServersRow(handle: handle, machine: agent.machine)
                     if agent.resident == true, let machine = agent.machine, model.canOpenTerminals {
                         Button {
                             Task { await model.openTerminal(.session(handle, on: machine)) }
@@ -72,6 +73,8 @@ struct AgentSettingsSection: View {
             agent = try await v1.agent(handle, in: ws)
             canEdit = model.canEditAgents
             failure = nil
+            // the servers it gets, from the list owners and admins can read (asked once, then `mcp.updated` keeps it)
+            if canEdit, model.mcpServers == nil, model.mcpServersFailure == nil { await model.refreshMcpServers() }
         } catch let e as BoardV1.Failure where e.status == 404 {
             missing = true                          // not in the registry, or a core without it
         } catch {
@@ -84,6 +87,33 @@ struct AgentSettingsSection: View {
         let v1 = BoardV1(api)
         guard let ws = try await model.workspaceID(v1) else { return }
         agent = try await v1.editAgent(handle, in: ws, changes)
+    }
+}
+
+/// The workspace's MCP servers this agent gets (Settings › MCP servers, thread 10562): those for every agent or
+/// naming it, on its machine. Only for those who can see the list (owners and admins); `mcp.updated` keeps it
+/// current. Opens the page, where they're changed.
+struct AgentMcpServersRow: View {
+    @Environment(AppModel.self) private var model
+    let handle: String
+    let machine: String?
+
+    var body: some View {
+        if let all = model.mcpServers {
+            let names = McpText.servers(for: handle, on: machine, in: all).map(\.name)
+            Button {
+                SettingsNav.shared.open(.mcp, item: SettingsItem.mcpServers.id)
+            } label: {
+                LabeledContent("MCP servers") {
+                    Text(names.isEmpty ? "None" : names.joined(separator: ", "))
+                        .multilineTextAlignment(.trailing)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityHint("Opens Settings › MCP servers")
+            .accessibilityIdentifier("profile-mcp-servers")
+        }
     }
 }
 

@@ -39,6 +39,8 @@ struct SettingsPageContent: View {
         case .agents:
             AgentPanesSection()
             ExtensionsSection()
+        case .mcp:
+            McpServersSections()
         case .security:
             MachinesSection()
             VaultSection()

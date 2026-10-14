@@ -184,6 +184,11 @@ final class AppModel {
     var machineProblems: [MachineProblem] = []
     /// core's list of nodes (API v1)
     var nodes: [NodeInfo]?
+    /// the workspace's MCP servers (Settings › MCP servers, each agent's page), nil until something shows them;
+    /// `mcp.updated` loads them again
+    var mcpServers: [McpServer]?
+    /// why they couldn't be loaded: not an owner, a core without them, offline
+    var mcpServersFailure: BoardV1.Failure?
     /// what the machines' extensions need a person to fill in (`/rota add`, Add in Machines)
     var extensionForms: [ExtensionForm] { ExtensionForms.all(nodes ?? []) }
     /// what GitHub links in posts are now, for their pills (Support/GitHub.swift)
@@ -270,6 +275,20 @@ final class AppModel {
         if rules != linkRules {
             ExtensionLinks.learn(rules)
             linkRules = rules
+        }
+    }
+
+    /// The workspace's MCP servers as core has them now, by name.
+    func refreshMcpServers() async {
+        guard let api else { return }
+        do {
+            let list = try await api.mcpServers().sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+            if list != mcpServers { mcpServers = list }
+            mcpServersFailure = nil
+        } catch let e as BoardV1.Failure {
+            mcpServersFailure = e
+        } catch {
+            mcpServersFailure = BoardV1.Failure(status: 0, code: "offline", message: LoadFailure(error).message)
         }
     }
 
@@ -786,6 +805,10 @@ final class AppModel {
             }
             if e._type == "config.updated" {                // your settings, changed on another device or in app.toml
                 if let c = e.config.flatMap(AppConfig.init(core:)) { adoptConfig(c) }
+                continue
+            }
+            if e._type == "mcp.updated" {                   // a server added, changed or removed, here or by `pointman mcp-servers`
+                if mcpServers != nil || mcpServersFailure != nil { Task { await refreshMcpServers() } }
                 continue
             }
             if e._type == "themes.updated" {                // your themes, changed on another device or in ~/.config/pointman/themes
