@@ -255,9 +255,9 @@ struct PanelCommands: Commands {
             item(panels.zoomed == nil ? "Zoom Panel" : "Unzoom Panel", "panels.zoom", act)
             item("Even Out", "panels.even", act)
             Divider()
-            Button("Open Inbox in a Panel") { withAnimation(.snappy(duration: 0.2)) { panels.split(.h, content: PanelContent(kind: .inbox)) } }
+            Button("Open Inbox in a Panel") { withAnimation(.snappy(duration: 0.2)) { panels.open(PanelContent(kind: .inbox)) } }
             Button("Open Claude Accounts in a Panel") {
-                withAnimation(.snappy(duration: 0.2)) { panels.split(.h, content: PanelContent(kind: .accounts)) }
+                withAnimation(.snappy(duration: 0.2)) { panels.open(PanelContent(kind: .accounts)) }
             }
             Divider()
             item("Save Layout…", "panels.save_layout", act)

@@ -418,3 +418,48 @@ enum PanelDropZone: Equatable {
         return d.min { $0.1 < $1.1 }!.0
     }
 }
+
+/// Where a panel opened with no side named goes (James, thread 5179 [10027], [10042]), as tiling window managers
+/// place a new window by default (bspwm's longest_side, Hyprland's dwindle, Pop Shell): the panel it's opened from
+/// splits along its longer side, so a wide one takes it on its right and a tall one below, and each half comes
+/// out as near square as that panel allows. Each kind has a least room it works in: a line of text of about 45
+/// characters (50–75 read best), a terminal's 80 columns. Where a half would come out smaller, the other panels'
+/// longer sides are tried, the roomiest first, then every panel's shorter side; with no room anywhere, the
+/// roomiest panel's longer side takes it. ⌘D and ⇧⌘D still split right and down.
+enum PanelPlacement {
+    /// The least room, in points, a panel of this kind works in (nil: one asking what goes in it).
+    static func least(_ kind: PanelKind?) -> CGSize {
+        switch kind {
+        case .thread?, .file?, .artifact?: CGSize(width: 360, height: 280)
+        case .inbox?: CGSize(width: 320, height: 280)
+        case .terminal?: CGSize(width: 580, height: 280)
+        case .page?: CGSize(width: 420, height: 320)
+        case .project?: CGSize(width: 560, height: 320)
+        case .accounts?, .pane?: CGSize(width: 320, height: 240)
+        case nil: CGSize(width: 300, height: 200)
+        }
+    }
+
+    /// The panel to split for a new `kind`, opened from `from`, and which way: the new one goes after it.
+    /// With no room known yet (nothing drawn), beside `from`, on its right.
+    static func place(_ kind: PanelKind?, from: UUID, in tree: PanelNode, room: CGSize, gap: CGFloat) -> (panel: UUID, axis: PanelAxis) {
+        guard room.width > 0, room.height > 0 else { return (from, .h) }
+        let frames = tree.frames(in: CGRect(origin: .zero, size: room), gap: gap)
+        guard frames[from] != nil else { return (from, .h) }
+        let order = tree.leaves.map(\.id)
+        func area(_ id: UUID) -> CGFloat { frames[id].map { $0.width * $0.height } ?? 0 }
+        let others = order.filter { $0 != from }.sorted { area($0) > area($1) }     // stable: left to right among equals
+        let panels = [from] + others
+        func longer(_ id: UUID) -> PanelAxis { (frames[id]?.width ?? 0) >= (frames[id]?.height ?? 0) ? .h : .v }
+        func fits(_ id: UUID, _ axis: PanelAxis) -> Bool {
+            guard let r = frames[id] else { return false }
+            let (kept, new, _) = PanelNode.cut(r, axis, 0.5, gap)
+            let a = least(tree.panel(id)?.content?.kind), b = least(kind)
+            return kept.width >= a.width && kept.height >= a.height && new.width >= b.width && new.height >= b.height
+        }
+        if let id = panels.first(where: { fits($0, longer($0)) }) { return (id, longer(id)) }
+        if let id = panels.first(where: { fits($0, longer($0) == .h ? .v : .h) }) { return (id, longer(id) == .h ? .v : .h) }
+        let roomiest = panels.max { area($0) < area($1) } ?? from
+        return (roomiest, longer(roomiest))
+    }
+}

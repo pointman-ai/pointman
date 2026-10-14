@@ -766,7 +766,7 @@ struct Composer: View {
         // Not just because the thread opened: that took the keys from the thread list, so ↑↓
         // stopped after one thread. Return in the list, or clicking a row, puts you here.
         .onAppear { takeFocus() }
-        .onChange(of: nav?.replyFocus) { _, _ in takeFocus() }
+        .onChange(of: nav?.replyAsks) { _, _ in takeFocus() }
         .onChange(of: focused) { _, now in if now { vim.reset() } }      // back in the box: typing
         .onChange(of: vimOn) { _, _ in vim.reset() }
         .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in   // ⌘U

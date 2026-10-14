@@ -17,7 +17,7 @@ struct TilesView: View {
     /// a panel being moved by its number: which, and where the finger is
     @State private var moving: (panel: UUID, at: CGPoint)?
 
-    static let gap: CGFloat = 8
+    static let gap = TouchTiles.gap
     static let spring = Animation.spring(duration: 0.35, bounce: 0.12)
 
     var body: some View {
@@ -43,6 +43,7 @@ struct TilesView: View {
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             .coordinateSpace(name: "tiles")
+            .onChange(of: room.size, initial: true) { _, size in tiles.room = size }   // where a new tile goes
         }
         .background { TileKeys() }
         .background {

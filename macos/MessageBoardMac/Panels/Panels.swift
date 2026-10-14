@@ -29,6 +29,8 @@ final class Panels: TileTree {
 
     /// told after each change, so the layout in core follows (LayoutSync)
     @ObservationIgnored var changed: (() -> Void)?
+    /// the panels' room (PanelsView's), for where a new one goes (PanelPlacement)
+    @ObservationIgnored var room: CGSize = .zero
 
     /// The tests run inside the app, with its settings: they keep their panels under a key of their own
     static let key = NSClassFromString("XCTestCase") == nil ? "panels.window.v1" : "panels.window.tests"
@@ -105,7 +107,7 @@ final class Panels: TileTree {
     // MARK: terminals
 
     /// A terminal opened outside its panels (a machine's row, an agent's session from its thread): an
-    /// empty terminal panel takes it, else a new one beside the focused panel (James, 4841 [4843]). It
+    /// empty terminal panel takes it, else a new one where there's room (PanelPlacement; James, 4841 [4843]). It
     /// takes the focus, as any panel you open does (James, 649 [6610]).
     func placeTerminal(_ session: String) {
         guard !tree.leaves.contains(where: { $0.content?.session == session }) else { return }
@@ -114,13 +116,13 @@ final class Panels: TileTree {
             focus(empty.id)
             return
         }
-        split(focused, .h, before: false, content: PanelContent(kind: .terminal, session: session))
+        open(PanelContent(kind: .terminal, session: session))
     }
 
     // MARK: pages
 
-    /// A page from a link in a thread (James, 649 [4330]): in a panel on the thread's right, or in
-    /// the page panel that thread opened before (the new page in it). The page takes the focus (James,
+    /// A page from a link in a thread (James, 649 [4330]): in a new panel by the thread where there's room,
+    /// or in the page panel that thread opened before (the new page in it). The page takes the focus (James,
     /// 649 [6610]: it stayed on the thread), as a panel opened any other way does. A sign-in's page is
     /// named for its extension (SignInPages).
     func openPage(_ url: URL, from thread: Int) {
@@ -134,8 +136,7 @@ final class Panels: TileTree {
             persist()
             return
         }
-        let beside = tree.leaves.first { $0.content == .thread(thread) }?.id ?? focused
-        split(beside, .h, before: false, content: content)
+        open(content, from: tree.leaves.first { $0.content == .thread(thread) }?.id)
     }
 
     /// A sign-in's page, once its value is stored (James, Rota thread 8028): each page panel showing that
@@ -156,7 +157,7 @@ final class Panels: TileTree {
     // MARK: extensions' panes
 
     /// An extension's pane for a link, beside the thread: the thread's pane of that extension takes it,
-    /// else a new panel to its right.
+    /// else a new panel by it, where there's room.
     func openPane(_ request: PaneRequest, from thread: Int) {
         let content = PanelContent(kind: .pane, thread: thread,
                                    pane: .ext(request.ext, open: request.open, target: request.target))
@@ -168,11 +169,17 @@ final class Panels: TileTree {
             persist()
             return
         }
-        let beside = tree.leaves.first { $0.content == .thread(thread) }?.id ?? focused
-        split(beside, .h, before: false, content: content)
+        open(content, from: tree.leaves.first { $0.content == .thread(thread) }?.id)
     }
 
     // MARK: splitting, closing, moving
+
+    /// A panel opened with no side named (a terminal, a page, an extension's pane, Open in a Panel): where
+    /// PanelPlacement finds it the most room, from `id` (the focused panel unless told). It takes the focus.
+    func open(_ content: PanelContent, from id: UUID? = nil) {
+        let place = PanelPlacement.place(content.kind, from: id ?? focused, in: tree, room: room, gap: PanelsView.gap)
+        split(place.panel, place.axis, before: false, content: content)
+    }
 
     /// A new panel beside the focused one (right, or below), asking what goes in it unless told; it takes the focus.
     func split(_ axis: PanelAxis, content: PanelContent? = nil) {

@@ -83,6 +83,7 @@ struct PanelsView: View {
                     // the held panel went mid-drag (a layout from core): its gesture never ends, so the drag does
                     if let held = panels.moving.panel, now[held] == nil { panels.moving.end() }
                 }
+                .onChange(of: room.size, initial: true) { _, size in panels.room = size }   // where a new panel goes
             }
             // several panels go up into the window's header, empty over them (James, 5827 [6509])
             .ignoresSafeArea(.container, edges: multi && reachTop ? .top : [])
@@ -109,10 +110,10 @@ struct PanelsView: View {
             withAnimation(.snappy(duration: 0.2)) { panels.closePages(showing: link) }
             nav.closeDoc(link)
         }
-        // Open as Panel on a file's card: beside the focused panel
+        // Open as Panel on a file's card: where there's room, from the focused panel
         .onReceive(NotificationCenter.default.publisher(for: .openPanel)) { note in
             guard let content = note.object as? PanelContent else { return }
-            withAnimation(.snappy(duration: 0.2)) { panels.split(.h, content: content) }
+            withAnimation(.snappy(duration: 0.2)) { panels.open(content) }
         }
         .overlay { if panels.showingKeys { PanelKeysCard(single: !multi).transition(.opacity) } }
         .animation(.easeOut(duration: 0.15), value: panels.showingKeys)

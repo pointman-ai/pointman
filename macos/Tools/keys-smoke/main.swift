@@ -1197,10 +1197,11 @@ Task { @MainActor in
     await settle(0.3)
     nav.listFocus = true
     await settle(0.5)
+    let askedBefore = nav.replyFocus
     await press("opt+cmd+r", window: window)
     await settle(0.5)
     check("⌥⌘R puts the cursor in the reply box", textView(window) != nil,
-          "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+          "first responder \(String(describing: window.firstResponder.map { type(of: $0) })), panels \(nav.panels.tree.shape), the focused \(nav.panels.focusedPanel?.content?.kind.rawValue ?? "-") at \(PanelKeys.frames[nav.panels.focused].map { "\(Int($0.width))×\(Int($0.height))" } ?? "-"), reply asked \(askedBefore) → \(nav.replyFocus), window \(Int(window.frame.width))×\(Int(window.frame.height)), zoom \(UserDefaults.standard.object(forKey: AppZoom.key) ?? "none")")
     window.makeFirstResponder(nil)
     await settle(0.2)
     await press("shift+cmd+i", window: window)
@@ -1594,6 +1595,23 @@ Task { @MainActor in
     } else {
         check("behind other windows, the sidebar keeps its backdrop and its text as in front", false, "no capture of the window")
     }
+
+    // a panel opened with no side named goes where there's room (James, thread 5179 [10027]): the panels know the room
+    // they're drawn in, and the new one lands on the side PanelPlacement picks for it
+    window.makeFirstResponder(nil)
+    await settle(0.3)
+    let placeRoom = nav.panels.room
+    let placeFrom = nav.panels.focused
+    let placed = PanelPlacement.place(.inbox, from: placeFrom, in: nav.panels.tree, room: placeRoom, gap: PanelsView.gap)
+    let placedBefore = PanelKeys.frames[placed.panel]
+    nav.panels.open(PanelContent(kind: .inbox))
+    await settle(0.6)
+    let placedNow = PanelKeys.frames[nav.panels.focused], placedKept = PanelKeys.frames[placed.panel]
+    let onItsSide = placedNow.flatMap { n in placedKept.map { k in placed.axis == .h ? n.minX > k.maxX && abs(n.minY - k.minY) < 1
+                                                                       : n.minY > k.maxY && abs(n.minX - k.minX) < 1 } } ?? false
+    check("a panel opened with no side goes where there's room", placeRoom.width > 100 && placeRoom.height > 100 && onItsSide
+          && nav.panels.focusedPanel?.content?.kind == .inbox,
+          "room \(Int(placeRoom.width))×\(Int(placeRoom.height)), \(placed.axis == .h ? "right of" : "below") a panel \(placedBefore.map { "\(Int($0.width))×\(Int($0.height))" } ?? "-"), \(placed.panel == placeFrom ? "the focused one" : "another"), landed \(placedNow.map { "\($0)" } ?? "-")")
 
     let failed = results.filter { !$0.1 }
     print("\(results.count - failed.count) of \(results.count) passed")

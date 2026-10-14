@@ -29,6 +29,10 @@ final class TouchTiles: TileTree {
     @ObservationIgnored var changed: (() -> Void)?
     /// shown one at a time (the iPhone, a narrow iPad window), not as tiles
     @ObservationIgnored var stacked = false
+    /// the tiles' room (TilesView's), for where a new one goes (PanelPlacement)
+    @ObservationIgnored var room: CGSize = .zero
+    /// between two tiles
+    static let gap: CGFloat = 8
     /// who's signed in, and whether you're in this agent's thread now (`beside`: the thread its pane
     /// went next to, which core picks as the one the agent works in)
     @ObservationIgnored var me: () -> String? = { nil }
@@ -117,14 +121,14 @@ final class TouchTiles: TileTree {
     }
 
     /// A new pane from the "+" menu (James, thread 7235 [7239]): in the focused pane while it's empty, else
-    /// beside it, and in front (on the iPhone the stack comes up on it).
+    /// by it where there's room, and in front (on the iPhone the stack comes up on it).
     func newPane(_ content: PanelContent) {
-        if focusedPanel?.content == nil { set(focused, content: content) } else { split(.h, content: content) }
+        if focusedPanel?.content == nil { set(focused, content: content) } else { open(content) }
         if stacked { stackShown = true }
     }
 
     /// A web page from a link (James, thread 5404 [7152]), as on the Mac: in the page tile the focused thread
-    /// opened before, else in a new one beside it, which takes the focus.
+    /// opened before, else in a new one by it where there's room, which takes the focus.
     func openPage(_ url: URL) {
         let thread = focusedPanel?.content?.thread
         let content = PanelContent(kind: .page, thread: thread, url: url.absoluteString)
@@ -133,7 +137,7 @@ final class TouchTiles: TileTree {
             focus(there.id)
             return
         }
-        split(.h, content: content)
+        open(content)
     }
 
     /// A sign-in's page, once its value is stored (James, Rota thread 8028): each page tile showing that link
@@ -148,6 +152,13 @@ final class TouchTiles: TileTree {
     }
 
     // MARK: splitting, closing, moving
+
+    /// A tile opened with no side named (the "+" menu, a page): where PanelPlacement finds it the most room,
+    /// from the focused tile, as on the Mac. It takes the focus.
+    func open(_ content: PanelContent) {
+        let place = PanelPlacement.place(content.kind, from: focused, in: tree, room: room, gap: Self.gap)
+        split(place.panel, place.axis, before: false, content: content)
+    }
 
     /// ⌘D, ⇧⌘D: a new panel beside the focused one (right, or below), asking what goes in it unless
     /// told; it takes the focus.

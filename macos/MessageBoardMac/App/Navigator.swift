@@ -61,7 +61,10 @@ final class Navigator {
     }
     /// The reply box should take the keys (Return or a click in a list). Opening a thread doesn't
     /// do it by itself, so ↑↓ keep moving through the list.
-    var replyFocus = false
+    var replyFocus = false { didSet { if replyFocus { replyAsks &+= 1 } } }
+    /// each time the reply box is asked for, which the reply boxes follow: asked again while an ask no box took
+    /// (a page panel had the keys) was still waiting, a box took nothing, and ⌥⌘R did nothing from then on
+    private(set) var replyAsks = 0
     /// The list beside the thread should take the keys back (Esc in the reply box, ⌥⌘2).
     var listFocus = false
     /// The sidebar should take the keys (⌥⌘1): ↑↓ move through it, Return goes on to the list.
