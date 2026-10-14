@@ -2411,6 +2411,95 @@
     "title": "GitHubStatus",
     "type": "object"
    },
+   "Grant": {
+    "description": "A sign-in grant from api.pointman.ai (`POST /v1/workspaces/{name}/grant` there), for this device.",
+    "properties": {
+     "device": {
+      "$ref": "#/components/schemas/GrantDevice"
+     },
+     "grant": {
+      "description": "the grant, as api.pointman.ai gave it (a JWT)",
+      "maxLength": 8192,
+      "minLength": 1,
+      "title": "Grant",
+      "type": "string"
+     }
+    },
+    "required": [
+     "grant",
+     "device"
+    ],
+    "title": "Grant",
+    "type": "object"
+   },
+   "GrantDevice": {
+    "properties": {
+     "kind": {
+      "description": "as in /v1/me/devices: mobile (iPhone, iPad) or desktop (Mac)",
+      "enum": [
+       "mobile",
+       "desktop"
+      ],
+      "title": "Kind",
+      "type": "string"
+     },
+     "name": {
+      "description": "this device's name, as Settings \u203a Apps shows it",
+      "maxLength": 64,
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "kind"
+    ],
+    "title": "GrantDevice",
+    "type": "object"
+   },
+   "Granted": {
+    "properties": {
+     "member": {
+      "$ref": "#/components/schemas/GrantedMember",
+      "description": "who it's signed in as"
+     },
+     "token": {
+      "description": "this device's own app token, already a device's: keep it in the keychain",
+      "title": "Token",
+      "type": "string"
+     },
+     "workspace": {
+      "description": "the workspace it signed in to (ws_\u2026)",
+      "title": "Workspace",
+      "type": "string"
+     }
+    },
+    "required": [
+     "token",
+     "member",
+     "workspace"
+    ],
+    "title": "Granted",
+    "type": "object"
+   },
+   "GrantedMember": {
+    "properties": {
+     "handle": {
+      "title": "Handle",
+      "type": "string"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "handle"
+    ],
+    "title": "GrantedMember",
+    "type": "object"
+   },
    "HTTPValidationError": {
     "properties": {
      "detail": {
@@ -9418,6 +9507,48 @@
      }
     ],
     "summary": "Sign Out App",
+    "tags": [
+     "you"
+    ]
+   }
+  },
+  "/auth/grant": {
+   "post": {
+    "description": "A device signed in through api.pointman.ai trades the grant it got there for its own app token, already a\ndevice's, so there's no Let in (grants.py). Its person becomes a member at their first sign-in, and takes the\ngrant's role each time. No token needed to ask; bad grants count against the address, like wrong pairing codes.\n401 `grant_expired` for a grant that's expired or used, `invalid_grant` for any other; 404 on a core that\ndoesn't take grants (no MB_GRANT_ISSUER), or for a workspace it doesn't have.",
+    "operationId": "redeemGrant",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/Grant"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Granted"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "summary": "Redeem Grant",
     "tags": [
      "you"
     ]

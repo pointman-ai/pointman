@@ -3284,6 +3284,125 @@ extension Components {
                 case hookUrl = "hook_url"
             }
         }
+        /// A sign-in grant from api.pointman.ai (`POST /v1/workspaces/{name}/grant` there), for this device.
+        ///
+        /// - Remark: Generated from `#/components/schemas/Grant`.
+        internal struct Grant: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Grant/device`.
+            internal var device: Components.Schemas.GrantDevice
+            /// the grant, as api.pointman.ai gave it (a JWT)
+            ///
+            /// - Remark: Generated from `#/components/schemas/Grant/grant`.
+            internal var grant: Swift.String
+            /// Creates a new `Grant`.
+            ///
+            /// - Parameters:
+            ///   - device:
+            ///   - grant: the grant, as api.pointman.ai gave it (a JWT)
+            internal init(
+                device: Components.Schemas.GrantDevice,
+                grant: Swift.String
+            ) {
+                self.device = device
+                self.grant = grant
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case device
+                case grant
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/GrantDevice`.
+        internal struct GrantDevice: Codable, Hashable, Sendable {
+            /// as in /v1/me/devices: mobile (iPhone, iPad) or desktop (Mac)
+            ///
+            /// - Remark: Generated from `#/components/schemas/GrantDevice/kind`.
+            internal enum KindPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case mobile = "mobile"
+                case desktop = "desktop"
+            }
+            /// as in /v1/me/devices: mobile (iPhone, iPad) or desktop (Mac)
+            ///
+            /// - Remark: Generated from `#/components/schemas/GrantDevice/kind`.
+            internal var kind: Components.Schemas.GrantDevice.KindPayload
+            /// this device's name, as Settings › Apps shows it
+            ///
+            /// - Remark: Generated from `#/components/schemas/GrantDevice/name`.
+            internal var name: Swift.String
+            /// Creates a new `GrantDevice`.
+            ///
+            /// - Parameters:
+            ///   - kind: as in /v1/me/devices: mobile (iPhone, iPad) or desktop (Mac)
+            ///   - name: this device's name, as Settings › Apps shows it
+            internal init(
+                kind: Components.Schemas.GrantDevice.KindPayload,
+                name: Swift.String
+            ) {
+                self.kind = kind
+                self.name = name
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case kind
+                case name
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/Granted`.
+        internal struct Granted: Codable, Hashable, Sendable {
+            /// who it's signed in as
+            ///
+            /// - Remark: Generated from `#/components/schemas/Granted/member`.
+            internal var member: Components.Schemas.GrantedMember
+            /// this device's own app token, already a device's: keep it in the keychain
+            ///
+            /// - Remark: Generated from `#/components/schemas/Granted/token`.
+            internal var token: Swift.String
+            /// the workspace it signed in to (ws_…)
+            ///
+            /// - Remark: Generated from `#/components/schemas/Granted/workspace`.
+            internal var workspace: Swift.String
+            /// Creates a new `Granted`.
+            ///
+            /// - Parameters:
+            ///   - member: who it's signed in as
+            ///   - token: this device's own app token, already a device's: keep it in the keychain
+            ///   - workspace: the workspace it signed in to (ws_…)
+            internal init(
+                member: Components.Schemas.GrantedMember,
+                token: Swift.String,
+                workspace: Swift.String
+            ) {
+                self.member = member
+                self.token = token
+                self.workspace = workspace
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case member
+                case token
+                case workspace
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/GrantedMember`.
+        internal struct GrantedMember: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/GrantedMember/handle`.
+            internal var handle: Swift.String
+            /// - Remark: Generated from `#/components/schemas/GrantedMember/id`.
+            internal var id: Swift.String
+            /// Creates a new `GrantedMember`.
+            ///
+            /// - Parameters:
+            ///   - handle:
+            ///   - id:
+            internal init(
+                handle: Swift.String,
+                id: Swift.String
+            ) {
+                self.handle = handle
+                self.id = id
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case handle
+                case id
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/HTTPValidationError`.
         internal struct HTTPValidationError: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/HTTPValidationError/detail`.

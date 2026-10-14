@@ -10,10 +10,10 @@ import time
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import audit, avatars, board, db as core_db, devices, node_binding, pairing, sessions, vault
+from .. import audit, avatars, board, db as core_db, devices, grants, node_binding, pairing, sessions, vault
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
-from .models import (ApiCallOut, AppOut, AuditOut, MachineDecision, MachineKeyOut, MeChanges, MeOut, MemberOut, NodeOut,
-                     MemberChanges, NewPairing, NodePublishingOut, Page, ResidentSessionOut, SessionUsageOut, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
+from .models import (ApiCallOut, AppOut, AuditOut, Grant, Granted, GrantedMember, MachineDecision, MachineKeyOut, MeChanges,
+                     MeOut, MemberOut, NodeOut, MemberChanges, NewPairing, NodePublishingOut, Page, ResidentSessionOut, SessionUsageOut, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
                      PushDevice, PushRegistered, WorkspaceOut)
 
 router = APIRouter()
@@ -124,6 +124,29 @@ def pair(body: Pair, request: Request, c: sqlite3.Connection = Depends(conn)):
         limited(("unauthenticated", address), *FAILED_AUTH, "pairing attempts")
         raise ApiError(400, "invalid_request", str(e)) from None
     return Paired(token=token, member=board.member(c, member_id)["handle"])
+
+
+@router.post("/auth/grant", response_model=Granted, tags=["you"])
+def redeem_grant(body: Grant, request: Request, c: sqlite3.Connection = Depends(conn)):
+    """A device signed in through api.pointman.ai trades the grant it got there for its own app token, already a
+    device's, so there's no Let in (grants.py). Its person becomes a member at their first sign-in, and takes the
+    grant's role each time. No token needed to ask; bad grants count against the address, like wrong pairing codes.
+    401 `grant_expired` for a grant that's expired or used, `invalid_grant` for any other; 404 on a core that
+    doesn't take grants (no MB_GRANT_ISSUER), or for a workspace it doesn't have."""
+    if not (iss := grants.issuer()):
+        raise ApiError(404, "not_found", "this core doesn't take sign-in grants: pair from one of your apps instead")
+    address = request.client.host if request.client else "?"
+    try:
+        claims = grants.verify(body.grant, iss, request.app.state.ctx.base_url(request))
+        with core_db.transaction(c):
+            token, member_id, workspace_id = grants.sign_in(c, claims, body.device.name, body.device.kind)
+    except grants.GrantError as e:
+        if e.status == 401:
+            limited(("unauthenticated", address), *FAILED_AUTH, "sign-in attempts")
+        raise ApiError(e.status, e.code, str(e)) from None
+    return Granted(token=token, member=GrantedMember(id=encode("member", member_id),
+                                                     handle=board.member(c, member_id)["handle"]),
+                   workspace=encode("workspace", workspace_id))
 
 
 @router.get("/me/progress", response_model=ProgressOut, tags=["you"])

@@ -97,6 +97,11 @@ SETTINGS: tuple[Setting, ...] = (
     S("NODE_SESSIONS_ONLY", "bool", "", "The board takes Claude Code sessions a node started (its resident "
       "sessions and agents' runs) and no others: their board MCP calls and channels are refused, saying how to "
       "move them in (`pointman agents move`), and no session is named automatically (MB-418).", "switches"),
+    S("GRANT_ISSUER", "url", None, "Who signs the sign-in grants core takes at `POST /v1/auth/grant`, e.g. "
+      "`https://api.pointman.ai` (its keys are at `<issuer>/.well-known/jwks.json`). Unset, that route answers 404 "
+      "and devices pair from an app.", "switches"),
+    S("CORS_ORIGINS", "list", None, "Web pages that may call /v1 from a browser, comma-separated, e.g. "
+      "`https://console.pointman.ai`: a bearer token and a JSON body, never cookies.", "switches"),
     # MCP tuning
     S("MCP_VARIANT", "enum", "dyn", "The MCP instructions agents get: `dyn` v3 rules and the directory, `dyn2` "
       "v2's, `dyn1` the first text and the directory, `static` the first text alone.", "mcp",

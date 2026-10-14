@@ -58,8 +58,39 @@ one (a trigger, whatever made it):
 | `node` | software running agents on a machine (the Mac's daemon, nixos) | node routes only: never reads or posts as anyone |
 | `agent` | an agent's own token | what its member can |
 
-Live today: 6 apps, 2 nodes, 6 agent tokens. Sign-in itself (and so how apps get their tokens)
-waits for the provider choice (James, [1811]).
+Live today: 6 apps, 2 nodes, 6 agent tokens. Apps get their tokens by pairing from another app, or
+by signing in through api.pointman.ai (below).
+
+## Signing in through api.pointman.ai (thread 9927)
+
+People sign in once with WorkOS. To get into a workspace, a client asks api.pointman.ai for a
+**grant**, then trades it at that workspace's core: `POST /v1/auth/grant`
+`{grant, device: {name, kind: mobile|desktop}}`, with no token. The answer is
+`{token, member: {id, handle}, workspace}`. Cores trust only the grants and never hold a WorkOS
+secret. `server/grants.py`; tests in `tests/test_grants.py`.
+
+- **Off unless `MB_GRANT_ISSUER` is set** (`https://api.pointman.ai`): the route answers 404
+  `not_found`, and a self-hosted core pairs as before.
+- **The grant** is an ES256 JWT. `kid` is in its header. Its claims are `iss`, `aud` (this core's
+  URL, as `base_url` builds it from the request), `sub` (the WorkOS user), `email`, `name`, `role`
+  (`owner|admin|member`), `ws` (the workspace's slug), `jti`, `iat` and `exp`, at most 120 s apart.
+  Times get 30 s of leeway.
+- **Keys** are `<iss>/.well-known/jwks.json` (PyJWKClient, kept 5 minutes). An unknown `kid` fetches
+  them again at most once a minute, so publish a new key there a minute before signing with it.
+- **Once each:** a used `jti` is kept in `grant_jtis` until `exp` + the leeway.
+- **Errors:** 401 `grant_expired` (expired or used), 401 `invalid_grant` (anything else wrong: alg,
+  key, signature, `iss`, `aud`, a missing claim, too long a life), 404 `not_found` (no workspace
+  with that slug), 503 `upstream` (the keys couldn't be fetched). 401s count against the address,
+  like wrong pairing codes.
+- **Who:** the member with that WorkOS user in the workspace (`identities`, tool `workos`). At their
+  first sign-in, a person member is made. Their handle is their name lowercased with `-` between
+  words (`José Núñez` → `jose-nunez`), else their email's local part, with digits added when taken
+  (handles are unique across the core). Each sign-in sets their workspace role to the grant's.
+- **The token** is an app token, already a device's (`paired_at` set, as a QR pairing from a device
+  makes), so there's no Let in. It's named after the device, and audited as `auth.grant`.
+- **CORS:** `MB_CORS_ORIGINS` (comma-separated, none by default) lets those pages call /v1 from a
+  browser, for the console at `https://console.pointman.ai`. Only the `Authorization` and
+  `Content-Type` headers, and never cookies.
 
 ## API v1
 

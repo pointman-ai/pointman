@@ -1336,6 +1336,28 @@ class Paired(BaseModel):
     member: str = Field(description="who it's signed in as (handle)")
 
 
+class GrantDevice(BaseModel):
+    name: str = Field(max_length=64, description="this device's name, as Settings › Apps shows it")
+    kind: Literal["mobile", "desktop"] = Field(description="as in /v1/me/devices: mobile (iPhone, iPad) or desktop (Mac)")
+
+
+class Grant(BaseModel):
+    """A sign-in grant from api.pointman.ai (`POST /v1/workspaces/{name}/grant` there), for this device."""
+    grant: str = Field(min_length=1, max_length=8192, description="the grant, as api.pointman.ai gave it (a JWT)")
+    device: GrantDevice
+
+
+class GrantedMember(BaseModel):
+    id: str
+    handle: str
+
+
+class Granted(BaseModel):
+    token: str = Field(description="this device's own app token, already a device's: keep it in the keychain")
+    member: GrantedMember = Field(description="who it's signed in as")
+    workspace: str = Field(description="the workspace it signed in to (ws_…)")
+
+
 class ProgressOut(BaseModel):
     """What a person has done, counted for the looks they unlock (which look needs what is the apps')."""
     days_on_board: int = Field(description="days with at least one post of yours")

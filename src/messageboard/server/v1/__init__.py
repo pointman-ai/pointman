@@ -5,8 +5,10 @@ Mounted at /v1 beside today's /api, which keeps working until the apps have move
 """
 
 from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from ... import __version__
+from ...env import env
 from . import agents, config, conversations, docs, engage, events, extensions, files, github, health, integrations, items, jobs, launch, memories, needs, panes, people, permissions, project_files, secrets, spawn_folders, syncs, terminals, themes, today, usage
 from . import common
 from .common import install_errors
@@ -28,6 +30,11 @@ def build(ctx) -> FastAPI:
                   "`{\"error\": {\"code\", \"message\"}}`; lists page with `after` and `next`. Every number "
                   "in a body is finite and within ±2^53.", dependencies=[Depends(common.bounded)])
     app.state.ctx = ctx
+    if origins := [o.strip().rstrip("/") for o in (env("CORS_ORIGINS") or "").split(",") if o.strip()]:
+        # web pages that call /v1 from the browser (MB_CORS_ORIGINS, none by default): the console at
+        # https://console.pointman.ai sends a bearer token, never cookies
+        app.add_middleware(CORSMiddleware, allow_origins=origins, allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
+                           allow_headers=["Authorization", "Content-Type"], allow_credentials=False)
     common.reset_limits()        # a new core starts with full buckets (tests make many, with the same token ids)
     install_errors(app)
     app.include_router(people.router)

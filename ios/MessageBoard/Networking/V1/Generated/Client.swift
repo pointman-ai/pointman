@@ -166,6 +166,103 @@ internal struct Client: APIProtocol {
             }
         )
     }
+    /// Redeem Grant
+    ///
+    /// A device signed in through api.pointman.ai trades the grant it got there for its own app token, already a
+    /// device's, so there's no Let in (grants.py). Its person becomes a member at their first sign-in, and takes the
+    /// grant's role each time. No token needed to ask; bad grants count against the address, like wrong pairing codes.
+    /// 401 `grant_expired` for a grant that's expired or used, `invalid_grant` for any other; 404 on a core that
+    /// doesn't take grants (no MB_GRANT_ISSUER), or for a workspace it doesn't have.
+    ///
+    /// - Remark: HTTP `POST /auth/grant`.
+    /// - Remark: Generated from `#/paths//auth/grant/post(redeemGrant)`.
+    internal func redeemGrant(_ input: Operations.RedeemGrant.Input) async throws -> Operations.RedeemGrant.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RedeemGrant.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/auth/grant",
+                    parameters: []
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .post
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RedeemGrant.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.Granted.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RedeemGrant.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
     /// List Extensions
     ///
     /// Every extension the caller can install: what it adds (commands, tools for agents) and its

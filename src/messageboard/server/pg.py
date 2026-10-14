@@ -1087,6 +1087,12 @@ CREATE TABLE IF NOT EXISTS pairings (
     used_at double precision,
     token_id bigint
 );
+-- sign-in grants from api.pointman.ai a device has traded here (grants.py): each works once, so its jti is kept
+-- until the grant would be refused anyway
+CREATE TABLE IF NOT EXISTS grant_jtis (
+    jti text PRIMARY KEY,
+    expires_at double precision NOT NULL
+);
 -- the GitHub App (github_app.py): installations a workspace connected, and its one-time links' states
 CREATE TABLE IF NOT EXISTS github_installations (
     id bigint PRIMARY KEY,

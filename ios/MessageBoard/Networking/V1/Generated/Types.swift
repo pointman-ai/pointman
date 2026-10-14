@@ -25,6 +25,17 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /apps/{app}`.
     /// - Remark: Generated from `#/paths//apps/{app}/delete(signOutApp)`.
     func signOutApp(_ input: Operations.SignOutApp.Input) async throws -> Operations.SignOutApp.Output
+    /// Redeem Grant
+    ///
+    /// A device signed in through api.pointman.ai trades the grant it got there for its own app token, already a
+    /// device's, so there's no Let in (grants.py). Its person becomes a member at their first sign-in, and takes the
+    /// grant's role each time. No token needed to ask; bad grants count against the address, like wrong pairing codes.
+    /// 401 `grant_expired` for a grant that's expired or used, `invalid_grant` for any other; 404 on a core that
+    /// doesn't take grants (no MB_GRANT_ISSUER), or for a workspace it doesn't have.
+    ///
+    /// - Remark: HTTP `POST /auth/grant`.
+    /// - Remark: Generated from `#/paths//auth/grant/post(redeemGrant)`.
+    func redeemGrant(_ input: Operations.RedeemGrant.Input) async throws -> Operations.RedeemGrant.Output
     /// List Extensions
     ///
     /// Every extension the caller can install: what it adds (commands, tools for agents) and its
@@ -1559,6 +1570,25 @@ extension APIProtocol {
         try await signOutApp(Operations.SignOutApp.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// Redeem Grant
+    ///
+    /// A device signed in through api.pointman.ai trades the grant it got there for its own app token, already a
+    /// device's, so there's no Let in (grants.py). Its person becomes a member at their first sign-in, and takes the
+    /// grant's role each time. No token needed to ask; bad grants count against the address, like wrong pairing codes.
+    /// 401 `grant_expired` for a grant that's expired or used, `invalid_grant` for any other; 404 on a core that
+    /// doesn't take grants (no MB_GRANT_ISSUER), or for a workspace it doesn't have.
+    ///
+    /// - Remark: HTTP `POST /auth/grant`.
+    /// - Remark: Generated from `#/paths//auth/grant/post(redeemGrant)`.
+    internal func redeemGrant(
+        headers: Operations.RedeemGrant.Input.Headers = .init(),
+        body: Operations.RedeemGrant.Input.Body
+    ) async throws -> Operations.RedeemGrant.Output {
+        try await redeemGrant(Operations.RedeemGrant.Input(
+            headers: headers,
+            body: body
         ))
     }
     /// List Extensions
