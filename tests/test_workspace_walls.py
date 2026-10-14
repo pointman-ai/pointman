@@ -758,10 +758,8 @@ def test_bs_node_on_the_stream_gets_none_of_as_wakes(walls, a_machine):
 # ---------------------------------------------------------------- membership and names
 
 
-@gap("wakes", "Every start of core joins every member, B's too, to workspace 1 (A): after a deploy B's people and "
-     "agents are A's members, read all of A and wake A's agents",
-     "db.py:205-210 (_migrate_data)", "join members to workspace 1 only while it's the only one (as the "
-     "members_join_the_workspace trigger does), or not at all")
+# closed by cells/provision (thread 9793): a start joins everyone to workspace 1 only on a board from before
+# workspaces, once (db._migrate_data), so someone taken out of a workspace stays out too
 def test_a_restart_keeps_b_out_of_a(walls):
     from messageboard.server import schema
 
