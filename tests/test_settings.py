@@ -15,6 +15,7 @@ SKIP = {
     "env.py": "the reader itself",
     "server/settings.py": "on()'s reads are its callers', which the scan sees",
     "extensions/sdk": "the extension SDK runs in each extension's own process, not core's",
+    "cloud": "api.pointman.ai is its own service, with its own settings (cloud/app.py Settings), not core's",
 }
 
 
