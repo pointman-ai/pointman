@@ -11,8 +11,9 @@ it's resident, and its limits.
   nor a stolen admin app can make a machine run an agent in an arbitrary folder.
 - **Behaviours** (docs/dev/behaviors.md) are extension ids switched on for the agent. Core sends them
   with each run it starts; the node adds only those it has installed and allowed to the wake prompt.
-- **MCP servers** (`mcp_servers`, mcp_access.py) are servers from its machine's Claude Code config
-  that its runs get besides the board, granted by a person: core sends them with each run too.
+- **MCP servers** are the workspace's (mcp_servers.py), each saying which agents it's for. `mcp_servers` here
+  holds the claude.ai connectors a person granted it (mcp_access.py), which aren't servers core can describe;
+  names granted before the workspace's servers wait there until a server of that name is made, which takes them.
 - **Permissions** (`permissions`, mcp_access.py's request_permission) are Claude Code permission rules
   ("Bash(gh pr merge:*)") a person granted it: its node adds them to its runs' allowed tools, unless its
   node-allow.toml turns grants off. Nothing too broad (`rule_problem`).
@@ -38,6 +39,7 @@ MAX_BEHAVIORS = 16
 # an MCP server's name in a Claude Code config, or a claude.ai connector as Claude Code lists it ("claude.ai Google
 # Drive", agent/connectors.py; James, thread 1018 [4229])
 SERVER = re.compile(r"^(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,63}|claude\.ai [A-Za-z0-9][A-Za-z0-9 ._-]{0,60})$")
+CONNECTOR = "claude.ai "
 MAX_SERVERS = 20
 MAX_PERMISSIONS = 30
 # a Claude Code permission rule: a tool, or a tool and what it may do ("Bash(gh pr merge:*)", "Edit(src/**)")
@@ -186,6 +188,13 @@ def edit(conn, member_id: int, workspace_id: int, editor_id: int, changes: dict)
     changes = check(changes)
     old = conn.execute("SELECT * FROM agent_settings WHERE member_id = ?", (member_id,)).fetchone()
     before = {k: old[k] for k in FIELDS} if old else {}
+    if changes.get("mcp_servers"):
+        # connectors only: any other server is the workspace's, which says its agents (one granted before stays)
+        had = set(behaviors(old["mcp_servers"])) if old else set()
+        if new := [s for s in behaviors(changes["mcp_servers"]) if not s.startswith(CONNECTOR) and s not in had]:
+            raise Invalid(f"mcp_servers: {new[0]} isn't a claude.ai connector. The workspace's MCP servers say which "
+                          f"agents they're for: add this one to {new[0]}'s agents (Settings › MCP servers, or "
+                          f"`pointman mcp-servers edit {new[0]} --agents …`)")
     if old is None:
         conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, source, updated_at, updated_by)
                         VALUES (?, ?, 'core', ?, ?)""", (member_id, workspace_id, db.now(), editor_id))

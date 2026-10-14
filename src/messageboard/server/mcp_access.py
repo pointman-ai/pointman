@@ -1,18 +1,18 @@
 """An agent asking for an MCP server it doesn't have (James, thread 2255 [2780]), or a claude.ai connector
 (James, thread 1018 [4229]: like Google Drive, which the person connected on claude.ai once).
 
-A woken run gets the board and its project's own servers (`mcp = "board"`), and an agent can't widen
-its own access. So it asks: `request_access(server, reason)` posts a decision from it in the thread it's
-working in, for the workspace's owners, with "Allow <server>" and "Not now". When a person who's an
-owner or admin there allows it (a tap in the apps, or a reply naming the option), the server goes on the
-agent's `mcp_servers` in the registry (audited), and the answer, which @mentions the agent, wakes it in
-that thread: its node resumes the session with the server added to its MCP config, so it carries on
-where it was, with the tool. `mb wake grant` does the same from the machine.
+A woken run gets the board, its node's extensions and the workspace's MCP servers that are for it
+(mcp_servers.py), and an agent can't widen its own access. So it asks: `request_access(server, reason)` posts a
+decision from it in the thread it's working in, for the workspace's owners, with "Allow <server>" and "Not
+now". When a person who's an owner or admin there allows it (a tap in the apps, or a reply naming the option),
+the agent goes on that server's `agents` (a claude.ai connector: on its own `mcp_servers` in the registry),
+audited, and its node restarts its session with the server once it's idle; the answer, which @mentions the
+agent, wakes it in that thread, so it carries on where it was, with the tool.
 """
 
 from __future__ import annotations
 
-from . import agent_registry, audit, board, db, decisions
+from . import agent_registry, audit, board, db, decisions, mcp_servers
 
 ALLOW = "Allow {server}"
 NOT_NOW = "Not now"
@@ -62,15 +62,24 @@ def request(conn, agent_id: int, server: str, reason: str, thread_id: int) -> in
     known = servers_on(conn, machine)
     server = connector_name(server, known)
     if not agent_registry.SERVER.match(server) or server in ("message-board", "pointman"):
-        raise board.BoardError("server: an MCP server's name, as in the machine's Claude Code config (like "
-                               "linear), or a claude.ai connector (like \"claude.ai Google Drive\")")
-    if server in agent_registry.mcp_servers_of(conn, agent_id):
-        raise board.BoardError(f"you have {server} already: it's in your next run")
+        raise board.BoardError("server: one of the workspace's MCP servers, by name (like linear), or a claude.ai "
+                               "connector (like \"claude.ai Google Drive\")")
     connector = server.startswith(CONNECTOR)
-    if known is not None and server not in known and not connector:
-        have = ", ".join(sorted(known)) or "none"
-        raise board.BoardError(f"{machine} has no MCP server called {server} (it has: {have}). A claude.ai connector "
-                               f"is asked for as \"claude.ai <its name>\". Never ask a person to add a server by hand")
+    if connector and server in agent_registry.mcp_servers_of(conn, agent_id):
+        raise board.BoardError(f"you have {server} already: it's in your next run")
+    if not connector:
+        servers = {s["name"]: s for s in mcp_servers.listing(conn, audit.workspace_of(conn, agent_id))}
+        if server not in servers:
+            have = ", ".join(sorted(servers)) or "none yet"
+            raise board.BoardError(f"the workspace has no MCP server called {server} (it has: {have}). A claude.ai "
+                                   "connector is asked for as \"claude.ai <its name>\". Never ask a person to add a "
+                                   "server by hand: say what you need it for, and an owner adds it in Settings › MCP "
+                                   "servers")
+        s = servers[server]
+        if s["agents"] == "all" or agent["handle"] in s["agents"]:
+            off = "" if mcp_servers.applies(s, agent["handle"], machine) else \
+                f", but it isn't on {machine or 'your machine'}: an owner adds that machine to its nodes"
+            raise board.BoardError(f"you have {server} already{off}")
     reason = " ".join(str(reason or "").split())[:300]
     if not reason:
         raise board.BoardError("reason: what you need it for, in a line")
@@ -95,12 +104,20 @@ def request(conn, agent_id: int, server: str, reason: str, thread_id: int) -> in
 
 
 def grant(conn, agent_id: int, server: str, by: int, how: str) -> bool:
-    """The server on the agent's list (inside the caller's transaction), audited. False if it was there."""
-    have = agent_registry.mcp_servers_of(conn, agent_id)
-    if server in have:
-        return False
+    """The agent on the server's `agents` (a connector: on its own list), inside the caller's transaction, audited.
+    False if it had it."""
     ws = audit.workspace_of(conn, agent_id)
-    agent_registry.edit(conn, agent_id, ws, by, {"mcp_servers": [*have, server]})
+    if server.startswith(CONNECTOR):
+        have = agent_registry.mcp_servers_of(conn, agent_id)
+        if server in have:
+            return False
+        agent_registry.edit(conn, agent_id, ws, by, {"mcp_servers": [*have, server]})
+    else:
+        try:
+            if not mcp_servers.add_agent(conn, ws, by, server, board.member(conn, agent_id)["handle"]):
+                return False
+        except (mcp_servers.NotFound, mcp_servers.Invalid) as e:
+            raise board.BoardError(str(e)) from None
     audit.record(conn, by, "agent.mcp_grant", f"@{board.member(conn, agent_id)['handle']}",
                  {"server": server, "how": how}, workspace_id=ws)
     return True

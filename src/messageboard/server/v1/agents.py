@@ -16,7 +16,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import agent_moves, agent_registry, audit, board, node_binding, sessions, vault, waking
+from .. import agent_moves, agent_registry, audit, board, mcp_servers, node_binding, sessions, vault, waking
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .conversations import actor, thread_row, visible
@@ -574,7 +574,8 @@ def move_agent(handle: str, body: AgentMove, request: Request, w: Workspace = De
                                             "(`pointman upgrade` there)")
     a = agent_out(row)      # its settings in the registry, or the defaults when it isn't registered
     params = {"handle": row["handle"], "session_id": known.session_id, "folder": known.folder,
-              "dry_run": body.dry_run, "model": a.model, "mcp": a.mcp, "mcp_servers": a.mcp_servers,
+              "dry_run": body.dry_run, "model": a.model, "mcp": a.mcp, "mcp_servers": waking.connectors(a.mcp_servers),
+              "mcp_records": mcp_servers.for_agent(c, w.id, row["handle"], machine),
               "permissions": a.permissions, "signed": body.signed}
     if to != machine:
         if not (key := vault.machine_keys(c, [to]).get(to)):

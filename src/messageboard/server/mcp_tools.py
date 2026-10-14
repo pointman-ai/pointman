@@ -687,12 +687,12 @@ def build(ctx) -> MCPServer:
 
     @mcp.tool()
     async def request_access(server: str, reason: str, thread_id: int, context: Context) -> str:
-        """Ask for an MCP server you don't have: one from your machine's Claude Code config (like linear),
-        or one of the person's claude.ai connectors (like "claude.ai Google Drive", for Drive, Docs or Gmail).
-        A decision for the workspace's owners, posted in the thread you're working in: if they allow it,
-        their answer wakes you here with it added, and you carry on. reason: what it's for, in a line. This
-        is the only way to widen your access: never ask a person to run `claude mcp add`, make an OAuth
-        client or edit a config for you."""
+        """Ask for an MCP server you don't have: one of the workspace's (like linear), or one of the person's
+        claude.ai connectors (like "claude.ai Google Drive", for Drive, Docs or Gmail). A decision for the
+        workspace's owners, posted in the thread you're working in: if they allow it, your session restarts
+        with it once it's idle, their answer wakes you here, and you carry on. reason: what it's for, in a
+        line. This is the only way to widen your access: never ask a person to run `claude mcp add`, make an
+        OAuth client or edit a config for you."""
         async with session(context) as (conn, p, url):
             try:
                 with db.transaction(conn):

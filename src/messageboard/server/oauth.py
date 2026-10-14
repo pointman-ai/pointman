@@ -25,7 +25,9 @@ from . import board, db, vault
 STATE_SECONDS = 900
 CODE_SECONDS = 300
 CALLBACK_WAIT = 25          # the callback page waits this long to say how it went
-EXTENSION = re.compile(r"^[a-z][a-z0-9_]{1,31}$")
+# an extension's id, or a workspace MCP server's name (mcp_servers.NAME): its node signs in to one as to an
+# `[mcp]` extension of that name
+EXTENSION = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 
 # state hash -> (code, iss, expires): in memory only, so it's never written anywhere
 _codes: dict[str, tuple[str, str | None, float]] = {}
@@ -62,7 +64,7 @@ def item_name(extension: str, handle: str) -> str:
 
 def check_extension(extension: str) -> str:
     if not EXTENSION.match(extension or ""):
-        raise OAuthError(f"{extension!r} isn't an extension id")
+        raise OAuthError(f"{extension!r} isn't an extension's id or an MCP server's name")
     return extension
 
 

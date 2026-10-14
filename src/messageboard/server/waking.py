@@ -21,7 +21,7 @@ import logging
 import time
 import uuid
 
-from . import agent_moves, board, db, otel, settings
+from . import agent_moves, audit, board, db, mcp_servers, otel, settings
 
 log = logging.getLogger("messageboard.waking")
 
@@ -59,6 +59,12 @@ def resident_agents(conn, every: bool = False) -> list[dict]:
                     "mcp_servers": db.loads(r["mcp_servers"], []) or [],
                     "permissions": db.loads(r["permissions"], []) or []})
     return out
+
+
+def connectors(granted) -> list[str]:
+    """The claude.ai connectors of an agent's granted servers: any other name waits for a workspace server of that
+    name (mcp_servers.take_grants), and goes to no run meanwhile."""
+    return [s for s in granted or [] if s.startswith("claude.ai ")]
 
 
 def report(conn, machine: str, sessions: list[dict]) -> None:
@@ -318,7 +324,12 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
                     "session": {"id": session_id, "how": "resume" if known else "new"},
                     "prompt": prompt_v4(handle, items),
                     # added to the prompt by the node, from those it has installed (docs/dev/behaviors.md)
-                    "behaviors": a.get("behaviors") or [], "mcp_servers": a.get("mcp_servers") or [],
+                    "behaviors": a.get("behaviors") or [],
+                    # its claude.ai connectors, and the workspace's MCP servers it has there (mcp_servers.py), the
+                    # only ones besides the board's and its node's extensions: never its machine's Claude Code config
+                    "mcp_servers": connectors(a.get("mcp_servers")),
+                    "mcp_records": mcp_servers.for_agent(conn, audit.workspace_of(conn, m["id"]), handle,
+                                                         a.get("machine")),
                     "permissions": a.get("permissions") or [],
                     # not resident: the node runs it as `claude -p`, which ends with its turn (RUNS), resuming
                     # the same session

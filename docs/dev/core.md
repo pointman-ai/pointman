@@ -147,6 +147,7 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET /v1/workspaces/{ws}/launch` | an app's first screen in one answer: below |
 | `GET /v1/workspaces/{ws}/audit` | who did what (owners and admins) |
 | `GET /v1/extensions` · `GET /v1/workspaces/{ws}/extensions` | the extensions core knows; which nodes have each |
+| `GET/POST /v1/workspaces/{ws}/mcp-servers` · `PATCH/DELETE …/{name}` · `POST …/{name}/sign-in {machine?}` | the workspace's MCP servers (owners and admins; agents, "The agent registry"): headers and env name vault secrets; a change is `mcp.updated` and an `mcp.changed {agents}` job for the nodes of the agents it changes for. Sign-in answers as an extension's (`open` with `url`, or `starting` with `job`) |
 | `GET /v1/workspaces/{ws}/files` · `GET …/files/{file}` | files you can see; one with every version and signed links |
 | `POST /v1/workspaces/{ws}/files` · `POST …/files/{file}/versions` | a file from uploaded bytes; a new version |
 | `POST /v1/workspaces/{ws}/uploads` · `PUT …/uploads/{upl}` · `POST …/complete` | send bytes (resumable) |
@@ -311,16 +312,30 @@ it's heading the right way. A run that's done nothing for 30 min (`stuck`), or w
 **The agent registry** (`agent_registry.py`, PRD step 2): each agent's settings in core, where
 the apps show and edit them: the machine whose node runs it, its folder there, its client
 (`claude`, `codex`, `gemini`), model, MCP mode, whether it's resident, limits, the behaviours
-switched on for it ([behaviors.md](behaviors.md)), and the MCP servers it's been granted
+switched on for it ([behaviors.md](behaviors.md)), and the claude.ai connectors it's been granted
 (`mcp_servers`), which go to its node with each run it starts.
+- **The workspace's MCP servers** (`mcp_servers.py`, `GET/POST /v1/workspaces/{ws}/mcp-servers`, `PATCH/DELETE
+  …/{name}`, `POST …/{name}/sign-in`; James, thread 9927 [10559]): the only place an agent's servers come from
+  besides the board, its node's extensions and its connectors. Each is `{name, transport: http|stdio, url |
+  command + args, headers, env, auth: none|header|oauth, agents: "all"|[handles], nodes: "all"|[machines]}`, set up
+  by owners and admins in the apps or with `pointman mcp-servers`. A header's or env variable's value names a vault
+  item (`secret:LINEAR_KEY`) you may use, never a value; core seals each named item to the server's nodes
+  (`vault.machines` counts them, and asks a holder to reseal), and each agent's wake carries `mcp_records`, the
+  servers that apply to it with their secrets as seals to its machine, so the node resolves them itself
+  (`GET /v1/node/agent/mcp-servers?machine=` gives a node all of its machine's). A change is an `mcp.updated` event
+  (`{name, change}`) and an `mcp.changed {agents}` job for each node with an agent it changes for, which writes
+  those agents' MCP configs again and restarts each session when it's next idle; a new version of a named secret,
+  or a reseal that reaches a node, sends the same job. An OAuth server signs in as an `[mcp]` extension does (its
+  node runs one named as the server), per person and machine (`signed_in`). The grants from before (names on an
+  agent's `mcp_servers` that aren't connectors) go to no run; a server made under one of those names takes the
+  agents granted it, once (`take_grants`, audited as `from_grants`).
 - **Asking for an MCP server** (`mcp_access.py`; James, thread 2255 [2780]): an agent can't widen its
   own access, so `request_access(server, reason, thread_id)` posts a decision from it, for the
-  workspace's owners ("Allow spacesheep" / "Not now"), checked against the servers its machine's node
-  reports. Allowed by a person who's an owner or admin, the server goes on its `mcp_servers` (audited
-  `agent.mcp_grant`), and the answer @mentions it, which wakes it in that thread: the node resumes its
-  session with the server added to the run's `--mcp-config` (a resumed Claude Code session picks up
-  new MCP servers and keeps its memory; tested), so it carries on where it was. `mb wake grant` does
-  the same from the machine.
+  workspace's owners ("Allow linear" / "Not now"), for one of the workspace's servers or a claude.ai
+  connector. Allowed by a person who's an owner or admin, the agent goes on that server's `agents` (a
+  connector: on its own `mcp_servers`), audited `agent.mcp_grant`; its node restarts its session with the
+  server once it's idle, and the answer @mentions it, which wakes it in that thread, so it carries on where
+  it was. `/agent <name> add <server>` does the same from a thread.
 - **Seeded from the machines:** a node reports its `wake.toml` with its wake list, and each
   agent's row is filled from it (source `node`), never over settings edited in core (source `core`).
 - **Edited** by a workspace's owners and admins, through an app; each change is audited with what

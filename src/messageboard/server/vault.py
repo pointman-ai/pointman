@@ -85,7 +85,11 @@ def machines(conn, secret) -> list[str]:
         return sorted(r[0] for r in conn.execute("SELECT machine FROM machine_keys WHERE approved_key IS NOT NULL"))
     ids = access(conn, secret["item"]) if secret["item"] else recipients(secret)
     rows = conn.execute(f"SELECT machine FROM members WHERE id IN ({','.join('?' * len(ids))})", ids) if ids else []
-    return sorted({secret["machine"], *(r["machine"] for r in rows if r["machine"])})
+    # and where the workspace's MCP servers that name it are: their nodes resolve it (mcp_servers.py)
+    from .mcp_servers import machines_for_item
+
+    servers = machines_for_item(conn, secret["item"]) if secret["item"] else set()
+    return sorted({secret["machine"], *(r["machine"] for r in rows if r["machine"]), *servers})
 
 
 def key_status(row) -> str:
@@ -190,6 +194,11 @@ def ready(conn, secret_id: int, seals: dict[str, str], info: dict) -> int:
     info = {k: info[k] for k in ("kind", "bytes", "keys", "name") if k in info}
     conn.execute("UPDATE secrets SET status = 'ready', name = ?, info = ? WHERE id = ?",
                  (name, db.dumps(info), secret_id))
+    if s["item"]:
+        # a new version of an item MCP servers name: their nodes resolve it again (mcp_servers.py)
+        from .mcp_servers import sealed
+
+        sealed(conn, secret_id, sorted(kept))
     if s["channel_id"] is None:               # a vault item stored without announcing it
         return None
     mid = board.post(conn, s["channel_id"], s["shared_by"], announcement(conn, get(conn, secret_id), name),
@@ -434,6 +443,10 @@ def on_request_done(conn, req, result: dict | None) -> None:
     elif req["kind"] == "secret_reseal":
         log(conn, "resealed", secret=s, member_id=req["member_id"], machine=req["machine"],
             detail="for " + ", ".join(params.get("machines") or []))
+        # sealed at last where MCP servers that name it are: their agents there get it (mcp_servers.py)
+        from .mcp_servers import sealed
+
+        sealed(conn, s["id"], [m for m in params.get("machines") or [] if seal_for(conn, s["id"], m) is not None])
 
 
 # ---------------------------------------------------------------- what people and agents see

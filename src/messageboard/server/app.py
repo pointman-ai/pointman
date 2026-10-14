@@ -2002,7 +2002,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if r["kind"].startswith("secret_"):
             # the agent that asked hears back through its tool; the vault logs what was done
             if body.status == "done" and r["status"] != "done":
-                vault.on_request_done(conn, row, body.result)
+                with db.transaction(conn):          # a reseal can queue jobs (mcp_servers.sealed)
+                    vault.on_request_done(conn, row, body.result)
         elif body.status in ("done", "failed") and r["status"] != body.status \
                 and not r["kind"].startswith(terminals.CORE_KINDS):     # a terminal's end isn't news
             notifier.send_async(conn_factory=lambda: db.connect(db_path),

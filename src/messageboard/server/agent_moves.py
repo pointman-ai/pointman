@@ -35,7 +35,8 @@ OPEN = ("queued", "running")
 ENDED = ("done", "failed", "cancelled")
 SHA256 = re.compile(r"[0-9a-f]{64}")
 IROH_ID = re.compile(r"[0-9a-f]{64}")
-SETTINGS = ("handle", "session_id", "dry_run", "model", "mcp", "mcp_servers", "permissions", "signed")
+SETTINGS = ("handle", "session_id", "dry_run", "model", "mcp", "mcp_servers", "mcp_records", "permissions",
+            "signed")
 
 
 def first_of_two(params: dict) -> bool:
@@ -91,6 +92,13 @@ def ended(conn, job_id: int) -> None:
                             (SELECT member_id FROM tokens WHERE name = ?)""", (fresh, fresh))
 
 
+def _records(conn, job, params: dict, machine) -> list[dict]:
+    """The workspace's MCP servers the agent has on the machine a job runs on, its secrets sealed to that one."""
+    from . import mcp_servers
+
+    return mcp_servers.for_agent(conn, job["workspace_id"], params.get("handle") or "", machine)
+
+
 def _back(conn, job, params: dict) -> None:
     """Job 2 failed: job 3 for S, a move within S, which resumes the agent in S's node from its own copy of the
     conversation (S ended it for job 1). Made once per job 2; S is `from`."""
@@ -98,7 +106,7 @@ def _back(conn, job, params: dict) -> None:
     if not isinstance(source, str) or not source or not params.get("session_id"):
         return
     back = {**{k: params.get(k) for k in SETTINGS}, "dry_run": False, "folder": params.get("from_folder"),
-            "back_from": job["id"]}
+            "back_from": job["id"], "mcp_records": _records(conn, job, params, source)}
     if conn.execute("SELECT 1 FROM requests WHERE kind = ? AND params::jsonb ->> 'back_from' = ?",
                     (KIND, str(job["id"]))).fetchone():
         return
@@ -136,7 +144,8 @@ def _next(conn, job, params: dict) -> None:
     text = lambda k: v if isinstance(v := result.get(k), str) and v else None      # noqa: E731
     nxt = {**{k: params.get(k) for k in SETTINGS}, "session_id": text("session_id") or params.get("session_id"),
            "folder": params.get("to_folder"), "from": job["machine"], "conversation": conversation,
-           "from_folder": text("folder"), "from_home": text("home")}
+           "from_folder": text("folder"), "from_home": text("home"),
+           "mcp_records": _records(conn, job, params, params.get("to"))}
     t = db.now()
     rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
                                                 created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
