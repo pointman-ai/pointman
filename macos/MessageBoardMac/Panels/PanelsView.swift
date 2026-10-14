@@ -236,19 +236,26 @@ private struct PanelFrame: View {
     static let band: CGFloat = 42
 
     private var bar: AppConfig.Bar { chrome ? (model.config ?? AppConfig()).panesBar : .hidden }
+    /// a panel waiting for what goes in it (What goes here?): its bar always shows, unless bars are turned off, and its
+    /// empty sky picks it up. With the bar shown on hover it had none: hover and the top band's drag only reach what
+    /// draws something, and its top is empty, so it couldn't be moved by the mouse at all (James, 1018 [9759])
+    private var empty: Bool { chrome && panel.content == nil }
     /// how much of its own sky it draws (`app.panes.opacity`; alone, it has none of its own)
     private var opacity: Double { chrome ? (model.config ?? AppConfig()).panesOpacity : 1 }
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: Radius.card, style: .continuous)
         VStack(spacing: 0) {
-            if bar == .always { strip }
+            if bar == .always || (empty && bar == .hover) { strip }
             PanelBody(panel: panel, focused: focused)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background {
+                    if empty { Color.clear.contentShape(Rectangle()).gesture(moveDrag(fromBand: false)) }   // behind its picker
+                }
         }
         .overlay(alignment: .top) {
             // kept while it's held, as the pointer leaves the panel mid-drag (panedrag's PanelMove)
-            if bar == .hover && (nearTop || nav.panels.moving.panel == panel.id) { strip.transition(.opacity) }
+            if bar == .hover && !empty && (nearTop || nav.panels.moving.panel == panel.id) { strip.transition(.opacity) }
         }
         .onContinuousHover { phase in
             guard bar == .hover else { return }

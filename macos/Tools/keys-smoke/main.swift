@@ -867,6 +867,46 @@ Task { @MainActor in
     window.makeFirstResponder(nil)
     await settle(0.4)
 
+    // 8c. a panel waiting for what goes in it (What goes here?) moves as any other (James, 1018 [9759]): with bars shown
+    // on hover (the default) it had no bar, and its empty top took no hover or drag, so the mouse couldn't move it. Its
+    // bar shows now, pointer or not: a click on its × closes it. And from its picker's field, ⌃⇧⌘← moves it
+    var noBar = kept?.values ?? [:]
+    noBar[AppConfig.barKey] = .string("hover")
+    model.adoptConfig(AppConfig(version: (kept?.version ?? 0) + 3, values: noBar))
+    let roomBefore = window.frame
+    window.setFrame(NSRect(x: roomBefore.minX, y: roomBefore.minY, width: roomBefore.width + 900, height: roomBefore.height),
+                    display: true)                                            // three panels, each with room for its bar
+    nav.panels.focus(east)
+    nav.panels.split(.h)
+    let blank = nav.panels.focused
+    nav.panels.even()
+    await settle(1.0)
+    let picking = (window.firstResponder as? NSTextView)?.isFieldEditor == true
+    let leavesBefore = nav.panels.tree.leaves.map(\.id)
+    await press("ctrl+shift+cmd+left", window: window)
+    await settle(0.5)
+    let leavesAfter = nav.panels.tree.leaves.map(\.id)
+    let movedLeft = (leavesBefore.firstIndex(of: blank) ?? 0) - (leavesAfter.firstIndex(of: blank) ?? 0)
+    var closedByBar = false, hitThere = "-"
+    if let f = PanelKeys.frames[blank] {
+        let at = CGPoint(x: f.maxX - Space.s - 12, y: f.minY + 15)            // its bar's ×, at the bar's right end
+        var chain: [String] = [], v = themeFrame.hitTest(themeFrame.convert(inWindow(at), from: nil))
+        while let view = v, chain.count < 5 { chain.append("\(type(of: view))".prefix(28).description); v = view.superview }
+        hitThere = "\(Int(at.x)),\(Int(at.y)) in \(Int(f.minX)),\(Int(f.minY)) \(Int(f.width))×\(Int(f.height)): \(chain.joined(separator: "<"))"
+        mouse(.leftMouseDown, at)
+        mouse(.leftMouseUp, at)
+        await settle(0.6)
+        closedByBar = !nav.panels.tree.leaves.contains { $0.id == blank }
+    }
+    check("an empty panel moves as any other: ⌃⇧⌘← from its picker's field, and its bar shows with bars on hover (a click on its × closes it)",
+          picking && movedLeft == 1 && closedByBar,
+          "picker had the keys \(picking), moved \(movedLeft) to the left, closed by its bar's × \(closedByBar) (hit \(hitThere))")
+    if !closedByBar { nav.panels.close(blank) }
+    window.setFrame(roomBefore, display: true)
+    if let kept { model.adoptConfig(AppConfig(version: kept.version + 4, values: kept.values)) }
+    window.makeFirstResponder(nil)
+    await settle(0.4)
+
     // 9. app.links.open (5404 [7152]): a web link opens in a page panel beside the thread, or is the browser's
     let pages = { nav.panels.tree.leaves.filter { $0.content?.kind == .page }.count }
     let pagesBefore = pages()
