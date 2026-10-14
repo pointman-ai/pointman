@@ -41,7 +41,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use pointman_herdr::{AgentInfo, AgentPrompt, AgentStatus, Client, PaneRead, ReadSource, SocketTarget};
+use pointman_herdr::{AgentInfo, AgentPrompt, AgentStatus, Client, PaneRead, ReadFormat, ReadSource, SocketTarget};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use tracing::{info, warn};
@@ -234,6 +234,82 @@ pub fn prompt_box(screen: &str) -> Option<String> {
     let mut typed = vec![first.trim()];
     typed.extend(inside[1..].iter().map(|l| l.trim()));
     Some(typed.join("\n").trim().to_string())
+}
+
+/// A screen read with its colours ([`PaneRead`] as ANSI), as plain text without what's drawn faint or grey: the
+/// next prompt Claude Code suggests in an idle box is drawn that way and isn't typed, so [`prompt_box`] read
+/// it as text and an idle session's restart waited for good (James, thread 9927 [10528]). Typed text is in
+/// the terminal's own colour.
+pub fn without_ghosts(ansi: &str) -> String {
+    let mut out = String::with_capacity(ansi.len());
+    let (mut faint, mut grey) = (false, false);
+    let mut chars = ansi.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\u{1b}' {
+            // the box itself (its rules, its ❯) is kept whatever its colour: Claude Code may draw it grey too
+            if !(faint || grey) || matches!(c, '\n' | '─' | '❯') {
+                out.push(c);
+            }
+            continue;
+        }
+        match chars.next() {
+            Some('[') => {
+                let mut params = String::new();
+                let mut fin = None;
+                for p in chars.by_ref() {
+                    if ('\u{40}'..='\u{7e}').contains(&p) {
+                        fin = Some(p);
+                        break;
+                    }
+                    params.push(p);
+                }
+                if fin == Some('m') {
+                    sgr(&params, &mut faint, &mut grey);
+                }
+            }
+            // OSC (a title, a link): up to BEL or ESC \
+            Some(']') => {
+                while let Some(p) = chars.next() {
+                    if p == '\u{7}' || (p == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                        break;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// One SGR's change to whether what follows is faint or grey.
+fn sgr(params: &str, faint: &mut bool, grey: &mut bool) {
+    let n: Vec<u32> = params.split([';', ':']).map(|x| x.parse().unwrap_or(0)).collect();
+    let mut i = 0;
+    while i < n.len() {
+        match n[i] {
+            0 => (*faint, *grey) = (false, false),
+            2 => *faint = true,
+            22 => *faint = false,
+            30..=37 | 39 | 91..=97 => *grey = false,
+            90 => *grey = true,
+            38 if n.get(i + 1) == Some(&5) => {
+                let c = n.get(i + 2).copied().unwrap_or(0);
+                *grey = c == 8 || (232..=250).contains(&c);
+                i += 2;
+            }
+            38 if n.get(i + 1) == Some(&2) => {
+                let rgb = [n.get(i + 2), n.get(i + 3), n.get(i + 4)].map(|v| v.copied().unwrap_or(0));
+                let (lo, hi) = (rgb.iter().min().copied().unwrap_or(0), rgb.iter().max().copied().unwrap_or(0));
+                *grey = hi - lo <= 16 && (64..=192).contains(&rgb[0]);
+                i += 4;
+            }
+            // a background's colour changes nothing here
+            48 if n.get(i + 1) == Some(&5) => i += 2,
+            48 if n.get(i + 1) == Some(&2) => i += 4,
+            _ => {}
+        }
+        i += 1;
+    }
 }
 
 /// A step of a move, as `agent.move.status` says it.
@@ -1320,8 +1396,10 @@ impl Moves {
 
     /// What's typed in the pane's prompt box ("" for nothing); None when its screen can't be read or shows none.
     async fn typed(&self, herdr: &Client, pane: &str) -> Option<String> {
-        let screen = herdr.pane_read(&PaneRead::new(pane, ReadSource::Visible)).await.ok()?.text;
-        prompt_box(&screen)
+        let mut read = PaneRead::new(pane, ReadSource::Visible);
+        (read.format, read.strip_ansi) = (Some(ReadFormat::Ansi), Some(false));
+        let screen = herdr.pane_read(&read).await.ok()?.text;
+        prompt_box(&without_ghosts(&screen))
     }
 
     /// The session started again where it was, in its old pane's shell, after it didn't start in the node.
@@ -1624,6 +1702,32 @@ mod tests {
         // no box on screen (a dialog, a shell): not idle as far as a move goes
         assert_eq!(prompt_box("$ ls\nfile\n"), None);
         assert_eq!(prompt_box(&format!("{rule}\nDo you trust the files in this folder?\n{rule}\n")), None);
+    }
+
+    #[test]
+    fn a_suggested_prompt_drawn_grey_isnt_typed() {
+        let rule = "─".repeat(40);
+        // its rules drawn grey, as Claude Code's theme may
+        let grey_rule = format!("\u{1b}[38;5;244m{rule}\u{1b}[39m");
+        let screen = |boxed: &str| {
+            format!(
+                "\u{1b}]0;board @x\u{7}⏺ ok\n\n{grey_rule}\n{boxed}\n{grey_rule}\n  \u{1b}[2m-- INSERT --\u{1b}[22m\n"
+            )
+        };
+        let typed = |boxed: &str| prompt_box(&without_ghosts(&screen(boxed)));
+        // Claude Code's suggestion after a turn, faint or in a grey of its theme: empty
+        assert_eq!(typed("❯ \u{1b}[2mcommit and push\u{1b}[22m").as_deref(), Some(""));
+        assert_eq!(typed("❯ \u{1b}[38;2;153;153;153mTry \"fix the lint\"\u{1b}[39m").as_deref(), Some(""));
+        assert_eq!(typed("❯ \u{1b}[90mrun the tests\u{1b}[0m").as_deref(), Some(""));
+        assert_eq!(typed("\u{1b}[38;5;244m❯\u{1b}[0m \u{1b}[38;5;245mdeploy it\u{1b}[39m").as_deref(), Some(""));
+        // what a person typed is in the terminal's colour, a coloured word in it too
+        assert_eq!(typed("❯ draft \u{1b}[1mwords\u{1b}[0m").as_deref(), Some("draft words"));
+        assert_eq!(typed("❯ \u{1b}[38;2;215;119;87mred\u{1b}[39m text").as_deref(), Some("red text"));
+        assert_eq!(typed("❯ ").as_deref(), Some(""));
+        // a grey background is still typed text
+        assert_eq!(typed("❯ \u{1b}[48;2;55;55;55mtyped\u{1b}[49m").as_deref(), Some("typed"));
+        // the plain screen of an old read is unchanged
+        assert_eq!(without_ghosts("❯ plain\n"), "❯ plain\n");
     }
 
     #[test]

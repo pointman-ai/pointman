@@ -2268,8 +2268,9 @@ impl Waker {
                 other => return Ok(Restarted::NotNow(other.to_string())),
             }
             let pane = status["pane"].as_str().unwrap_or_default().to_string();
-            let screen = self.sessions.screen(&pane, false).await.unwrap_or_default();
-            match crate::moves::prompt_box(&screen).as_deref() {
+            // with its colours: the next prompt Claude Code suggests, drawn grey, isn't typed
+            let screen = self.sessions.screen(&pane, true).await.unwrap_or_default();
+            match crate::moves::prompt_box(&crate::moves::without_ghosts(&screen)).as_deref() {
                 Some("") => {}
                 Some(_) => return Ok(Restarted::NotNow("text in its prompt box".into())),
                 None => return Ok(Restarted::NotNow("no prompt box on its screen".into())),
