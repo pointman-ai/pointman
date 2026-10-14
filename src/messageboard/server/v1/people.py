@@ -14,7 +14,7 @@ from .. import audit, avatars, board, db as core_db, devices, grants, node_bindi
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (ApiCallOut, AppOut, AuditOut, Grant, Granted, GrantedMember, MachineDecision, MachineKeyOut, MeChanges,
                      MeOut, MemberOut, NodeOut, MemberChanges, NewPairing, NodePublishingOut, Page, ResidentSessionOut, SessionUsageOut, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
-                     PushDevice, PushRegistered, Removal, Removed, WorkspaceOut)
+                     PushDevice, PushRegistered, Removal, Removed, RoleChange, RoleChanged, WorkspaceOut)
 
 router = APIRouter()
 log = logging.getLogger("messageboard.v1.people")
@@ -171,6 +171,25 @@ def revoke_grant(body: Removal, request: Request, c: sqlite3.Connection = Depend
             request.app.state.ctx.streams.terminals.close_now(t["id"], "removed from the workspace")
     return Removed(removed=member_id is not None, tokens=len(ids),
                    member=board.member(c, member_id)["handle"] if member_id is not None else None)
+
+
+@router.post("/auth/role", response_model=RoleChanged, include_in_schema=False)
+def change_role(body: RoleChange, request: Request, c: sqlite3.Connection = Depends(conn)):
+    """api.pointman.ai gives a member a new role (grants.py), on the devices they're already in on as well as at
+    their next sign-in. As the revoke route: not the apps', no token, bad changes count against the address."""
+    if not (iss := grants.issuer()):
+        raise ApiError(404, "not_found", "this core doesn't take sign-in grants")
+    address = request.client.host if request.client else "?"
+    try:
+        claims = grants.verify_role(body.change, iss, request.app.state.ctx.base_url(request))
+        with core_db.transaction(c):
+            member_id, was = grants.set_role(c, claims)
+    except grants.GrantError as e:
+        if e.status == 401:
+            limited(("unauthenticated", address), *FAILED_AUTH, "sign-in attempts")
+        raise ApiError(e.status, e.code, str(e)) from None
+    return RoleChanged(changed=member_id is not None, role=claims["role"], was=was,
+                       member=board.member(c, member_id)["handle"] if member_id is not None else None)
 
 
 @router.get("/me/progress", response_model=ProgressOut, tags=["you"])

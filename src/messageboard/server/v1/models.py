@@ -1369,6 +1369,18 @@ class Removed(BaseModel):
     tokens: int = Field(description="how many of their tokens (apps, nodes) were deleted")
 
 
+class RoleChange(BaseModel):
+    """api.pointman.ai giving a member a new role (grants.py): a role change it signed."""
+    change: str = Field(min_length=1, max_length=8192, description="the role change, as api.pointman.ai signed it (a JWT)")
+
+
+class RoleChanged(BaseModel):
+    changed: bool = Field(description="whether they were a member here (False: never signed in, or left)")
+    member: str | None = Field(description="their handle here")
+    role: str = Field(description="their role now")
+    was: str | None = Field(description="the role they had")
+
+
 class ProgressOut(BaseModel):
     """What a person has done, counted for the looks they unlock (which look needs what is the apps')."""
     days_on_board: int = Field(description="days with at least one post of yours")

@@ -14,6 +14,8 @@ the grants and never hold a WorkOS secret.
 - **A grant works once:** its `jti` is kept (grant_jtis) until the grant would be refused anyway.
 - **Who:** the workspace's member with that WorkOS user (identities, tool `workos`), made at their first sign-in.
   Their role is the grant's each time: api.pointman.ai keeps who's in the workspace, and as what.
+- **A new role** (`POST /v1/auth/role`): api.pointman.ai signs a role change (`act` `role`, with `role`), and the
+  member has it at once, on the devices they're already in on, not only from their next sign-in.
 - **Shutting someone out** (`POST /v1/auth/revoke`): api.pointman.ai signs a removal with the same keys, `act`
   `remove` and no role, email or name, before it takes them out of the workspace there. Core takes that member out
   of the workspace and deletes every token of theirs (apps, nodes), so their devices stop at once. A grant is never
@@ -124,6 +126,16 @@ def verify_removal(token: str, iss: str, audience: str) -> dict:
     return claims
 
 
+def verify_role(token: str, iss: str, audience: str) -> dict:
+    """A role change's claims (see _checked): `act` is `role`, and `role` is owner, admin or member."""
+    claims = _checked(token, iss, audience)
+    if claims.get("act") != "role":
+        raise _invalid("that isn't a role change (act role)")
+    if claims.get("role") not in ROLES:
+        raise _invalid("a role change's role is owner, admin or member")
+    return claims
+
+
 def _once(conn, claims: dict) -> None:
     """Keep the grant's jti, or refuse it when it's been used."""
     conn.execute("DELETE FROM grant_jtis WHERE expires_at < ?", (db.now(),))
@@ -184,6 +196,27 @@ def remove(conn, claims: dict) -> tuple[int | None, list[int]]:
                  {"by": claims["iss"], "sub": claims["sub"], "role": left["role"] if left else None, "tokens": len(ids)},
                  workspace_id=ws_id)
     return member_id, ids
+
+
+def set_role(conn, claims: dict) -> tuple[int | None, str | None]:
+    """Give a checked role change's WorkOS user their new role in its workspace at once, on devices already in
+    as well as at their next sign-in (platformer's threat model, thread 9793: a demoted admin stayed admin): (member_id,
+    the role they had), or (None, None) for someone who never signed in here or has left. Inside a transaction."""
+    _once(conn, claims)
+    ws_id = _workspace(conn, claims["ws"])
+    member_id = mirrors.member_for(conn, ws_id, TOOL, claims["sub"])
+    if member_id is None:
+        return None, None
+    had = conn.execute("SELECT role FROM workspace_members WHERE workspace_id = ? AND member_id = ?",
+                       (ws_id, member_id)).fetchone()
+    if had is None:
+        return None, None
+    conn.execute("UPDATE workspace_members SET role = ? WHERE workspace_id = ? AND member_id = ?",
+                 (claims["role"], ws_id, member_id))
+    audit.record(conn, member_id, "auth.role", f"@{board.member(conn, member_id)['handle']}",
+                 {"by": claims["iss"], "sub": claims["sub"], "from": had["role"], "to": claims["role"]},
+                 workspace_id=ws_id)
+    return member_id, had["role"]
 
 
 def new_person(conn, name: str, email: str) -> int:

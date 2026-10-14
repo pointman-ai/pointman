@@ -425,3 +425,61 @@ def test_removals_are_off_unless_the_issuer_is_set(core, issuer, monkeypatch):
 
 def test_the_revoke_route_isnt_the_apps(core):
     assert "/auth/revoke" not in core["client"].get("/v1/openapi.json").json()["paths"]
+
+
+# -------------------------------------------------- a new role, at once (thread 9793: a demoted admin stayed admin)
+
+def role_change(issuer, **claims) -> str:
+    """A role change as api.pointman.ai signs one (cloud Signer.role_change): Sam is now `role` in James's workspace."""
+    return issuer.removal(**{"act": "role", "role": "member", **claims})
+
+
+def change(core, token: str):
+    return core["client"].post("/v1/auth/role", json={"change": token})
+
+
+def test_a_new_role_reaches_devices_already_in(core, issuer):
+    c = core["client"]
+    phone = trade(core, issuer.grant(role="admin")).json()
+    sam = {"Authorization": f"Bearer {phone['token']}"}
+    assert c.get("/v1/me", headers=sam).json()["workspaces"][0]["role"] == "admin"
+
+    r = change(core, role_change(issuer, role="member"))
+    assert r.status_code == 200, r.text
+    assert r.json() == {"changed": True, "member": "sam-rivers", "role": "member", "was": "admin"}
+    # the same device, no new sign-in: a member now
+    assert c.get("/v1/me", headers=sam).json()["workspaces"][0]["role"] == "member"
+    audit = c.get("/v1/workspaces/ws_1/audit", headers=core["james"]).json()["items"]
+    assert [a["target"] for a in audit if a["action"] == "auth.role"] == ["@sam-rivers"]
+
+
+def test_a_role_change_for_someone_not_here(core, issuer):
+    r = change(core, role_change(issuer, sub="user_09NEVER"))
+    assert r.status_code == 200 and r.json() == {"changed": False, "member": None, "role": "member", "was": None}
+    # nor for someone removed: it doesn't put them back
+    trade(core, issuer.grant())
+    assert revoke(core, issuer.removal()).status_code == 200
+    r = change(core, role_change(issuer, role="owner"))
+    assert r.status_code == 200 and r.json()["changed"] is False
+
+
+def test_role_changes_removals_and_grants_never_pass_for_each_other(core, issuer):
+    trade(core, issuer.grant())
+    for wrong in (issuer.grant(), issuer.removal()):
+        assert error(change(core, wrong)) == "invalid_grant"
+    assert error(revoke(core, role_change(issuer))) == "invalid_grant"
+    assert error(trade(core, role_change(issuer))) == "invalid_grant"
+    assert error(change(core, role_change(issuer, role="boss"))) == "invalid_grant"
+
+
+def test_a_role_change_works_once(core, issuer):
+    trade(core, issuer.grant())
+    token = role_change(issuer, role="admin")
+    assert change(core, token).status_code == 200
+    assert error(change(core, token)) == "grant_expired"
+
+
+def test_the_role_route_is_off_unless_the_issuer_is_set_and_isnt_the_apps(core, issuer, monkeypatch):
+    assert "/auth/role" not in core["client"].get("/v1/openapi.json").json()["paths"]
+    monkeypatch.delenv("MB_GRANT_ISSUER")
+    assert change(core, role_change(issuer)).status_code == 404
