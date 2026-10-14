@@ -51,8 +51,6 @@ pub struct Options {
     pub sessions: Arc<crate::sessions::Sessions>,
     pub extensions: Option<Arc<Extensions>>,
     pub runs: Arc<crate::runs::Runs>,
-    /// By handle: behaviours a wake asked for that this node lacks (the waker's).
-    pub missing_behaviors: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
     pub allow_file: PathBuf,
     pub extensions_dir: PathBuf,
     /// health.json here: the builds of this node core gave it.
@@ -260,15 +258,11 @@ impl Health {
         // every file read off the runtime's threads (a stalled read, as in sandboxd's hang on 8 Oct, then
         // holds up only this check)
         let (mut env, folders) = (self.env(), self.agent_folders());
-        let (dir, allow, missing) = (
-            self.o.extensions_dir.clone(),
-            self.o.allow_file.clone(),
-            self.o.missing_behaviors.lock().unwrap().clone(),
-        );
+        let (dir, allow) = (self.o.extensions_dir.clone(), self.o.allow_file.clone());
         let (logs, other) = (self.o.claude_logs.clone(), self.o.other_accounts.clone());
         let (clients, behaviors, servers, seen) = tokio::task::spawn_blocking(move || {
             env.folders = folders();
-            let behaviors = behavior_parts(&dir, &allow, &env.machine, &missing);
+            let behaviors = behavior_parts(&dir, &allow);
             let (clients, login) = clients::parts_and_login(&env);
             let seen = AccountsSeen { heard: channels_heard(&logs, login.as_ref(), other), login };
             (clients, behaviors, mcp::parts(&env), seen)
@@ -667,14 +661,9 @@ impl Health {
     }
 }
 
-/// Behaviours (thread 2484): each one installed here, and each one a wake asked for that this node
-/// hasn't got. Kind `behavior`, so the apps offer them as switches on an agent; ids `extension/<id>`.
-pub fn behavior_parts(
-    extensions_dir: &Path,
-    allow_file: &Path,
-    machine: &str,
-    missing: &BTreeMap<String, Vec<String>>,
-) -> Vec<Part> {
+/// Behaviours (thread 2484): each one installed here, kind `behavior`, ids `extension/<id>`. One allowed is
+/// in every run here (James, thread 6914 [9835]); no agent asks for one, so none is ever missing.
+pub fn behavior_parts(extensions_dir: &Path, allow_file: &Path) -> Vec<Part> {
     let allowed = Allow::load(allow_file).map(|a| a.extensions).unwrap_or_default();
     let mut ids: Vec<String> = std::fs::read_dir(extensions_dir)
         .into_iter()
@@ -685,14 +674,13 @@ pub fn behavior_parts(
         .filter(|n| !n.starts_with('.'))
         .collect();
     ids.sort();
-    let (mut out, mut have) = (vec![], BTreeSet::new());
+    let mut out = vec![];
     for id in ids {
         let Some(root) = crate::behaviors::find(extensions_dir, &id) else { continue };
         let Ok(m) = crate::extensions::manifest::Manifest::load(&root) else { continue };
         if m.behavior.is_none() || m.id() != id {
             continue;
         }
-        have.insert(id.clone());
         let ok = allowed.contains(&id);
         let name = if m.extension.name.is_empty() { id.clone() } else { m.extension.name.clone() };
         out.push(
@@ -700,25 +688,8 @@ pub fn behavior_parts(
                 .name(name)
                 .version(Some(m.version().to_string()))
                 .state(if ok { "ok" } else { "stopped" })
-                .why((!ok).then(|| format!("not in extensions in {}, so wakes leave it out", allow_file.display()))),
+                .why((!ok).then(|| format!("not in extensions in {}, so runs leave it out", allow_file.display()))),
         );
-    }
-    let mut asked: BTreeMap<String, Vec<String>> = BTreeMap::new();
-    for (handle, ids) in missing.iter() {
-        for id in ids {
-            asked.entry(id.clone()).or_default().push(format!("@{handle}"));
-        }
-    }
-    for (id, who) in asked {
-        if !have.contains(&id) {
-            out.push(
-                Part::new(format!("extension/{id}"), "behavior")
-                    .name(id)
-                    .state("failing")
-                    .needs(&["update"])
-                    .why(Some(format!("switched on for {}, but not installed on {}", who.join(", "), machine))),
-            );
-        }
     }
     out
 }
@@ -796,7 +767,6 @@ mod tests {
                 sessions,
                 extensions: None,
                 runs: crate::runs::Runs::new(stream, d.join("runs")),
-                missing_behaviors: Arc::default(),
                 allow_file: d.join("node-allow.toml"),
                 extensions_dir: d.join("extensions"),
                 state_dir: d.join("state"),
@@ -873,7 +843,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn behaviours_installed_and_asked_for() {
+    async fn behaviours_installed_here() {
         let d = scratch("behaviors");
         let h = health(&d);
         for (id, name) in [("karpathy", "Karpathy"), ("terse", "Terse")] {
@@ -886,20 +856,15 @@ mod tests {
             .unwrap();
             std::fs::write(dir.join("SKILL.md"), "Be terse.").unwrap();
         }
-        std::fs::write(d.join("node-allow.toml"), "extensions = [\"karpathy\"]\n").unwrap();
-        h.o.missing_behaviors.lock().unwrap().insert("scene".into(), vec!["karpathy".into(), "caveman".into()]);
-        h.o.missing_behaviors.lock().unwrap().insert("ed".into(), vec!["caveman".into()]);
-        let missing = h.o.missing_behaviors.lock().unwrap().clone();
-        let got: Vec<Value> =
-            behavior_parts(&h.o.extensions_dir, &h.o.allow_file, "studio", &missing).iter().map(Part::value).collect();
+        std::fs::write(d.join("node-allow.toml"), "extensions = [\"karpathy\", \"caveman\"]\n").unwrap();
+        let got: Vec<Value> = behavior_parts(&h.o.extensions_dir, &h.o.allow_file).iter().map(Part::value).collect();
+        // allowed but not installed (caveman): nothing to say, as no agent asks for one
         let ids: Vec<&str> = got.iter().map(|p| p["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["extension/karpathy", "extension/terse", "extension/caveman"]);
+        assert_eq!(ids, ["extension/karpathy", "extension/terse"]);
         assert_eq!((got[0]["kind"].clone(), got[0]["state"].clone()), (json!("behavior"), json!("ok")));
         assert_eq!((got[0]["name"].clone(), got[0]["version"].clone()), (json!("Karpathy"), json!("0.2.0")));
         assert_eq!(got[1]["state"], "stopped");
-        assert!(got[1]["why"].as_str().unwrap().contains("so wakes leave it out"));
-        assert_eq!((got[2]["state"].clone(), got[2]["needs"].clone()), (json!("failing"), json!(["update"])));
-        assert_eq!(got[2]["why"], "switched on for @ed, @scene, but not installed on studio");
+        assert!(got[1]["why"].as_str().unwrap().contains("so runs leave it out"));
     }
 
     #[tokio::test]
@@ -913,9 +878,8 @@ mod tests {
             "[extension]\nid = \"karpathy\"\nversion = \"0.1.0\"\n\n[behavior]\n",
         )
         .unwrap();
-        h.o.missing_behaviors.lock().unwrap().insert("scene".into(), vec!["gone".into(), "gone".into()]);
         let parts = h.check().await;
         let ids: Vec<&str> = parts.iter().map(|p| p["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["node", "herdr", "extension/karpathy", "extension/gone"]);
+        assert_eq!(ids, ["node", "herdr", "extension/karpathy"]);
     }
 }

@@ -920,21 +920,12 @@ pub struct WakeAgent {
     pub model: Option<String>,
     pub mcp: String,
     pub kind: String,
-    pub behaviors: Vec<String>,
     pub mcp_servers: Vec<String>,
 }
 
 impl WakeAgent {
     fn new(handle: &str, dir: PathBuf, model: Option<String>) -> WakeAgent {
-        WakeAgent {
-            handle: handle.into(),
-            dir,
-            model,
-            mcp: "board".into(),
-            kind: "claude".into(),
-            behaviors: vec![],
-            mcp_servers: vec![],
-        }
+        WakeAgent { handle: handle.into(), dir, model, mcp: "board".into(), kind: "claude".into(), mcp_servers: vec![] }
     }
 }
 
@@ -995,7 +986,6 @@ impl WakeConfig {
                 model: field("model").filter(|m| !m.is_empty()).map(str::to_string),
                 mcp: field("mcp").unwrap_or("board").into(),
                 kind: field("type").unwrap_or("claude").into(),
-                behaviors: list(a.get("behaviors")),
                 mcp_servers: list(a.get("mcp_servers")),
             });
         }
@@ -1038,12 +1028,6 @@ impl WakeConfig {
                     other => other,
                 };
                 lines.push(format!("type = {}   # {name}", q(&a.kind)));
-            }
-            if !a.behaviors.is_empty() {
-                lines.push(format!(
-                    "behaviors = {}   # installed extensions whose guidance its wakes add",
-                    py_json(&json!(a.behaviors))
-                ));
             }
             if !a.mcp_servers.is_empty() {
                 lines.push(format!(
@@ -1221,11 +1205,10 @@ pub fn agents(a: &Agents, path: &Path, home: &Path, out: &mut dyn Write) -> Resu
         }
         let mut agent = WakeAgent::new(&handle, folder.clone(), a.model.map(str::to_string));
         if let Some(old) = old {
-            // adding it again moves its folder (or model); it keeps its CLI, MCP servers and behaviours
+            // adding it again moves its folder (or model); it keeps its CLI and MCP servers
             agent.model = a.model.filter(|m| !m.is_empty()).map(str::to_string).or(old.model);
             agent.mcp = old.mcp;
             agent.kind = old.kind;
-            agent.behaviors = old.behaviors;
             agent.mcp_servers = old.mcp_servers;
         }
         cfg.agents.push(agent);
@@ -1367,16 +1350,15 @@ pub struct OpenFiles<'a> {
     pub claude_json: &'a Path,
     pub mcp_dir: &'a Path,
     pub extensions_dir: &'a Path,
-    /// node-allow.toml's extensions: the behaviours this node may add
+    /// node-allow.toml's extensions: those installed are every agent's here
     pub allowed: &'a [String],
 }
 
-/// What opening an agent runs: argv, in its folder, and the behaviours this node lacks.
+/// What opening an agent runs: argv, in its folder.
 #[derive(Debug)]
 pub struct Opened {
     pub argv: Vec<String>,
     pub folder: PathBuf,
-    pub missing: Vec<String>,
 }
 
 /// The board's server among a config's mcpServers, under either name (sessions.py's `board_entry`).
@@ -1512,12 +1494,11 @@ fn write_private(path: &Path, text: &str) -> Result<()> {
 /// `pointman spawn` of an agent this node runs (wake.py's `open_command`; MB-94, James, thread 2484
 /// [2903]): a session opened by hand, but through the node. Claude Code in the agent's folder, as the
 /// agent on the board (its own board connection, bound to a new session id, as a woken run's), with the
-/// MCP servers its runs get and its behaviours in the system prompt, where they stay through compaction.
-/// `wanted`: core's list of its behaviours, when core said (the apps switch them).
+/// MCP servers its runs get, and as every run here: the behaviours installed here in the system prompt, where
+/// they stay through compaction, and their extensions' permission rules (James, thread 6914 [9835]).
 pub fn open_command(
     handle: &str,
     machine: &str,
-    wanted: Option<&[String]>,
     cfg: &WakeConfig,
     wake_path: &Path,
     files: &OpenFiles,
@@ -1529,14 +1510,15 @@ pub fn open_command(
     if agent.kind != "claude" {
         bail!("@{handle} runs {}: only Claude Code agents open through the node so far", agent.kind);
     }
-    let ids = wanted.map(<[String]>::to_vec).unwrap_or_else(|| agent.behaviors.clone());
-    let added = behaviors::add("", &ids, "claude", files.extensions_dir, files.allowed);
+    let exts = behaviors::installed(files.extensions_dir, files.allowed);
+    let added = behaviors::add("", "claude", &exts);
     let session = uuid4();
     let mut argv: Vec<String> =
         vec![cfg.claude.clone(), "--name".into(), format!("@{handle}"), "--session-id".into(), session.clone()];
     argv.push("--allowedTools".into());
     let mut tools: Vec<String> = Vec::new();
-    for t in cfg.allowed_tools.iter().cloned().chain(wakes::board_tools()).chain(wakes::cli_tools()) {
+    let tools_here = cfg.allowed_tools.iter().cloned().chain(wakes::board_tools()).chain(wakes::cli_tools());
+    for t in tools_here.chain(behaviors::rules(&exts)) {
         if !tools.contains(&t) {
             tools.push(t);
         }
@@ -1593,14 +1575,7 @@ pub fn open_command(
         argv.push("--model".into());
         argv.push(m.to_string());
     }
-    Ok(Opened { argv, folder: agent.dir.clone(), missing: added.missing })
-}
-
-/// The agent's behaviours as core has them (the apps switch them), or None when core can't say.
-fn behaviors_from_core(core: &Core, handle: &str) -> Option<Vec<String>> {
-    let ws = api::workspace(core).ok()?;
-    let got = core.get(&format!("/v1/workspaces/{ws}/agents/{handle}")).ok()?;
-    got["behaviors"].as_array().map(|b| b.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+    Ok(Opened { argv, folder: agent.dir.clone() })
 }
 
 // ------------------------------------------------------------------------------- the commands, on this machine
@@ -1663,7 +1638,7 @@ pub fn spawn_here(a: &Spawn) -> Result<()> {
         }
         run_command(person.as_ref().expect("set above"), text)
     };
-    let mut open = |handle: &str| open_here(handle, &p, &board, &here);
+    let mut open = |handle: &str| open_here(handle, &p, &here);
     let with = SpawnWith { here: &here, on_this_node: &on_this_node, run_command: &mut run, open: &mut open };
     spawn(a, with, &mut Real, &mut std::io::stdout())
 }
@@ -1674,7 +1649,7 @@ pub fn despawn_here(name: &str) -> Result<()> {
 }
 
 /// Opens Claude Code as one of this machine's agents: this process becomes it, in the agent's folder.
-fn open_here(handle: &str, p: &Places, board: &super::Board, machine: &str) -> Result<()> {
+fn open_here(handle: &str, p: &Places, machine: &str) -> Result<()> {
     use std::os::unix::process::CommandExt;
     let cfg = load_wake(&p.wake_toml, &p.home)?;
     let extensions_dir = agent_toml(&p.agent_toml)
@@ -1683,18 +1658,14 @@ fn open_here(handle: &str, p: &Places, board: &super::Board, machine: &str) -> R
         .map(|d| py_path(&d, &p.home))
         .unwrap_or_else(behaviors::default_dir);
     let allowed = wakes::Allow::load(&p.allow_file).map(|a| a.extensions).unwrap_or_default();
-    let wanted = board.core(None).ok().and_then(|c| behaviors_from_core(&c, handle));
     let files = OpenFiles {
         claude_json: &p.home.join(".claude.json"),
         mcp_dir: &p.config_dir.join("wake-mcp"),
         extensions_dir: &extensions_dir,
         allowed: &allowed,
     };
-    let opened = open_command(handle, machine, wanted.as_deref(), &cfg, &p.wake_toml, &files, &Relays::here())
+    let opened = open_command(handle, machine, &cfg, &p.wake_toml, &files, &Relays::here())
         .map_err(|e| anyhow!("pointman spawn: {e}"))?;
-    if !opened.missing.is_empty() {
-        eprintln!("(not on this machine, so left out: {})", opened.missing.join(", "));
-    }
     let err = std::process::Command::new(&opened.argv[0]).args(&opened.argv[1..]).current_dir(&opened.folder).exec();
     bail!("running {}: {err}", opened.argv[0])
 }
@@ -1769,7 +1740,7 @@ mod tests {
     // wake.py's `save` of a config with two agents: the keys only wake.py used drop out of what's written
     const WAKE_PY_TOML: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove|list`.\nclaude = \"/opt/homebrew/bin/claude\"\npermission_mode = \"auto\"   # auto: Claude Code's safety checks, no prompts\nmax_minutes = 30             # stop a run after this long; 0: no limit\nmax_budget_usd = 2.5         # per run; 0: no cap (the Claude Code subscription)\nmax_concurrent = 3          # runs at once; 0: no limit\nmax_runs_per_hour = 12     # per agent: stops agents waking each other in a loop\nmodel = \"\"              # empty: Claude Code's default\nprompt = \"v4\"             # wake prompt version (bench/agents compares them)\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nlive_runs = true   # a post in a running session's thread goes into it, not after it\nboard_mcp = \"local\"   # local: runs reach the board through `mb mcp`; node: through the Rust node's stream (`pointman-node mcp`, else `mb mcp`); remote: its /mcp\nresident_idle_minutes = 30   # a resident session idle this long is put away\n\n[[agents]]\nhandle = \"scene\"\ndir = \"/h/Documents/youtube/sc\\u00e8ne\"\nmodel = \"opus\"\n\n[[agents]]\nhandle = \"thumbs\"\ndir = \"/h/agents/thumbs\"\nmcp = \"all\"   # all: every MCP server; board: the board + the project's own\ntype = \"codex\"   # Codex CLI\nresident = true   # lives in herdr through the Rust node (docs/dev/sessions.md)\nbehaviors = [\"karpathy\"]   # installed extensions whose guidance its wakes add\nmcp_servers = [\"spacesheep\", \"claude.ai Google Drive\"]   # from your Claude Code config, for its runs too\n";
     // what `pointman agents` writes of it, and `pointman agents list`
-    const WAKE_TOML: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove|list`.\nclaude = \"/opt/homebrew/bin/claude\"\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nboard_mcp = \"local\"   # local or node: agents reach the board through this machine's node; remote: core's /mcp\n\n[[agents]]\nhandle = \"scene\"\ndir = \"/h/Documents/youtube/sc\\u00e8ne\"\nmodel = \"opus\"\n\n[[agents]]\nhandle = \"thumbs\"\ndir = \"/h/agents/thumbs\"\nmcp = \"all\"   # all: every MCP server; board: the board + the project's own\ntype = \"codex\"   # Codex CLI\nbehaviors = [\"karpathy\"]   # installed extensions whose guidance its wakes add\nmcp_servers = [\"spacesheep\", \"claude.ai Google Drive\"]   # from your Claude Code config, for its runs too\n";
+    const WAKE_TOML: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove|list`.\nclaude = \"/opt/homebrew/bin/claude\"\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nboard_mcp = \"local\"   # local or node: agents reach the board through this machine's node; remote: core's /mcp\n\n[[agents]]\nhandle = \"scene\"\ndir = \"/h/Documents/youtube/sc\\u00e8ne\"\nmodel = \"opus\"\n\n[[agents]]\nhandle = \"thumbs\"\ndir = \"/h/agents/thumbs\"\nmcp = \"all\"   # all: every MCP server; board: the board + the project's own\ntype = \"codex\"   # Codex CLI\nmcp_servers = [\"spacesheep\", \"claude.ai Google Drive\"]   # from your Claude Code config, for its runs too\n";
     const WAKE_LIST: &str = "claude: /opt/homebrew/bin/claude\n  @scene        /h/Documents/youtube/scène  (model opus)\n  @thumbs       /h/agents/thumbs\nconfig: /tmp/wake.toml\n";
     const WAKE_DEFAULTS: &str = "# Agents the Mac starts a Claude Code session for when they're @mentioned, DMed,\n# or replied to on Pointman. Managed with `pointman agents add|remove|list`.\nclaude = \"claude\"\nallowed_tools = [\"mcp__message-board\"]   # skip the permission check for these\nboard_mcp = \"local\"   # local or node: agents reach the board through this machine's node; remote: core's /mcp\n";
     const DEFAULTS_LIST: &str =
@@ -2600,7 +2571,8 @@ mod tests {
         std::fs::create_dir_all(&k).unwrap();
         std::fs::write(
             k.join("extension.toml"),
-            "[extension]\nid = \"karpathy\"\nname = \"Karpathy rules\"\nversion = \"0.1.0\"\n\n[behavior]\nskill = \"SKILL.md\"\n",
+            "[extension]\nid = \"karpathy\"\nname = \"Karpathy rules\"\nversion = \"0.1.0\"\n\n[behavior]\nskill = \"SKILL.md\"\n\n\
+             [permissions]\nrules = [\"Bash(sheep:*)\", \"Bash(*)\"]\n",
         )
         .unwrap();
         std::fs::write(k.join("SKILL.md"), "---\nname: mb-karpathy\n---\n\n# How to work\n\n1. **Read.**\n").unwrap();
@@ -2615,7 +2587,7 @@ mod tests {
         .unwrap();
         let wake = format!(
             "claude = \"/opt/homebrew/bin/claude\"\n[[agents]]\nhandle = \"scene\"\ndir = \"{}\"\nmodel = \"opus\"\n\
-             behaviors = [\"karpathy\", \"careful\"]\nmcp_servers = [\"spacesheep\"]\n",
+             mcp_servers = [\"spacesheep\"]\n",
             folder.display()
         );
         let cfg = WakeConfig::parse(&wake, "claude", &home).unwrap();
@@ -2623,13 +2595,16 @@ mod tests {
         let allowed = vec!["karpathy".to_string()];
         let files = OpenFiles { claude_json: &claude_json, mcp_dir: &mcp_dir, extensions_dir: &ext, allowed: &allowed };
         let relays = Relays { node: None, socket: home.join("node.sock"), socket_up: false, server: None };
-        let o = open_command("scene", "studio", None, &cfg, Path::new("/w/wake.toml"), &files, &relays).unwrap();
-        assert_eq!((&o.folder, o.missing.as_slice()), (&folder, &["careful".to_string()][..]));
+        let o = open_command("scene", "studio", &cfg, Path::new("/w/wake.toml"), &files, &relays).unwrap();
+        assert_eq!(o.folder, folder);
         let argv = &o.argv;
         assert_eq!(argv[..3], ["/opt/homebrew/bin/claude", "--name", "@scene"]);
         let at = |flag: &str| argv.iter().position(|a| a == flag).unwrap();
         let tools = &argv[at("--allowedTools") + 1..at("--mcp-config")];
         assert_eq!(tools[..3], ["mcp__message-board", "mcp__pointman", "Bash(pointman post:*)"]);
+        // an installed extension's rules, as every run here has them: every command refused
+        assert_eq!(tools.last().map(String::as_str), Some("Bash(sheep:*)"));
+        assert!(!tools.contains(&"Bash(*)".to_string()));
         let session = &argv[at("--session-id") + 1];
         assert!(wakes::valid_uuid(session));
         let guidance = &argv[at("--append-system-prompt") + 1];
@@ -2652,21 +2627,20 @@ mod tests {
         assert!(std::fs::read_dir(&folder).unwrap().next().is_none()); // nothing written in the folder
 
         // through the Rust node where it runs, for wake.toml's "local" (the default) and "node" alike (the
-        // Python `pointman mcp` went with the Python node, MB-283); core's list of behaviours wins
+        // Python `pointman mcp` went with the Python node, MB-283); the node's behaviours with either
         let mut cfg = cfg;
         let relays = Relays { node: Some("/bin/pointman-node".into()), socket_up: true, ..relays };
         for via in ["local", "node"] {
             cfg.board_mcp = via.into();
-            let o =
-                open_command("scene", "studio", Some(&[]), &cfg, Path::new("/w/wake.toml"), &files, &relays).unwrap();
-            assert!(!o.argv.contains(&"--append-system-prompt".to_string()));
+            let o = open_command("scene", "studio", &cfg, Path::new("/w/wake.toml"), &files, &relays).unwrap();
+            assert!(o.argv.contains(&"--append-system-prompt".to_string()));
             let mcp = &o.argv[o.argv.iter().position(|a| a == "--mcp-config").unwrap() + 1];
             let config: Value = serde_json::from_str(&std::fs::read_to_string(mcp).unwrap()).unwrap();
             assert_eq!(config["mcpServers"]["pointman"]["command"], "/bin/pointman-node", "{via}");
             assert_eq!(config["mcpServers"]["pointman"]["env"]["MB_TOKEN"], "scene-token");
         }
 
-        let err = open_command("nobody", "studio", None, &cfg, Path::new("/w/wake.toml"), &files, &relays).unwrap_err();
+        let err = open_command("nobody", "studio", &cfg, Path::new("/w/wake.toml"), &files, &relays).unwrap_err();
         assert_eq!(err.to_string(), "no agent @nobody on this machine (its wake.toml: /w/wake.toml)");
 
         // the board entry as the Mac has it since MB-379: `pointman mcp` with the agent's MB_TOKEN, for this
@@ -2675,7 +2649,7 @@ mod tests {
             json!({"type": "stdio", "command": "/bin/pointman", "args": ["mcp"], "env": {"MB_TOKEN": "scene-token"}});
         std::fs::write(&claude_json, json!({"mcpServers": {"pointman": node_entry}}).to_string()).unwrap();
         let away = Relays { node: None, socket_up: false, server: Some("https://b/".into()), ..relays };
-        let o = open_command("scene", "studio", Some(&[]), &cfg, Path::new("/w/wake.toml"), &files, &away).unwrap();
+        let o = open_command("scene", "studio", &cfg, Path::new("/w/wake.toml"), &files, &away).unwrap();
         let session = &o.argv[o.argv.iter().position(|a| a == "--session-id").unwrap() + 1];
         let mcp = &o.argv[o.argv.iter().position(|a| a == "--mcp-config").unwrap() + 1];
         let config: Value = serde_json::from_str(&std::fs::read_to_string(mcp).unwrap()).unwrap();

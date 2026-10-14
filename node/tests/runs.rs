@@ -122,6 +122,107 @@ async fn a_run_that_isnt_resident_is_claude_p_with_live_posts_and_its_end() {
     assert!(dir.path("runs/run-5.json").exists(), "its stream is kept");
 }
 
+/// James, thread 6914 [9835]: an extension installed into a node applies to every agent on it. A run gets
+/// each behaviour installed and allowed here, whatever its agent asked for, and the `[permissions] rules` of
+/// each extension installed here that the node passes on.
+#[tokio::test]
+async fn every_run_gets_the_behaviours_and_rules_of_the_nodes_extensions() {
+    let dir = Scratch::new("runs-node-wide");
+    let folder = dir.path("scene");
+    std::fs::create_dir_all(&folder).unwrap();
+    let claude = dir.path("bin/claude");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::fs::write(
+        &claude,
+        "#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$(dirname \"$0\")/args\"\nwhile IFS= read -r line; do\n  \
+         printf '%s\\n' \"$line\" >> \"$(dirname \"$0\")/input\"\n  \
+         echo '{\"type\":\"result\",\"is_error\":false,\"result\":\"Done.\",\"total_cost_usd\":0.01}'\ndone\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let ext = dir.path("ext");
+    for (id, tables, skill) in [
+        (
+            "careful",
+            "[behavior]\n\n[permissions]\nrules = [\"Bash(sheep:*)\", \"Bash(*)\"]\n",
+            "---\nname: c\n---\nCheck twice.",
+        ),
+        ("sheep", "[permissions]\nrules = [\"Bash(sheep doc:*)\", \"Bash(sheep:*)\"]\n", ""),
+        ("unasked", "[behavior]\n\n[permissions]\nrules = [\"Bash(rg:*)\"]\n", "Installed, not allowed."),
+    ] {
+        let root = ext.join(id).join("0.1.0");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(
+            root.join("extension.toml"),
+            format!("[extension]\nid = \"{id}\"\nname = \"{id}\"\nversion = \"0.1.0\"\n\n{tables}"),
+        )
+        .unwrap();
+        std::fs::write(root.join("SKILL.md"), skill).unwrap();
+    }
+    let config = dir.path("agent.toml");
+    std::fs::write(&config, format!("extensions_dir = \"{}\"\n", ext.display())).unwrap();
+    let allow = dir.path("node-allow.toml");
+    std::fs::write(
+        &allow,
+        format!(
+            "folders = [{:?}]\nclients = [\"claude\"]\nextensions = [\"sheep\", \"careful\"]\n",
+            folder.canonicalize().unwrap().to_string_lossy()
+        ),
+    )
+    .unwrap();
+    let agents = dir.path("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
+    let claude_json = dir.path("claude.json");
+    std::fs::write(&claude_json, "{}").unwrap();
+
+    let mut core = Mock::start(Opts::default()).await;
+    let node = Node::start(
+        &dir,
+        &core.url(),
+        TOKEN,
+        &[
+            "--kinds",
+            "agent.wake,agent.prompt,agent.stop,agent.run",
+            "--allow-file",
+            allow.to_str().unwrap(),
+            "--claude-bin",
+            claude.to_str().unwrap(),
+            "--claude-json",
+            claude_json.to_str().unwrap(),
+            "--agents-dir",
+            agents.to_str().unwrap(),
+            "--config",
+            config.to_str().unwrap(),
+        ],
+    );
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    // its agent asks for a behaviour this node hasn't got, and none of those it has
+    let wake = json!({"run_id": 6, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+                      "client": "claude", "mcp": "board", "permission_mode": "auto", "behaviors": ["gone"],
+                      "session": {"id": "4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d", "how": "new"},
+                      "prompt": "You are @scene. Relight the loft.", "resident": false});
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 73, "kind": "agent.wake", "params": wake, "machine": null})))
+        .unwrap();
+    let end = core
+        .call(10.0, |f| f["path"] == "/v1/node/runs/6" && body_of(f)["status"].is_string())
+        .await
+        .unwrap_or_else(|| panic!("no end:\n{}", node.log_text()));
+    assert_eq!(body_of(&end)["status"], "done", "{end}");
+
+    let bin = claude.parent().unwrap();
+    let input = std::fs::read_to_string(bin.join("input")).unwrap();
+    let said: Value = serde_json::from_str(input.lines().next().unwrap()).unwrap();
+    assert_eq!(said["message"]["content"], "You are @scene. Relight the loft.\n\nCheck twice.\n");
+    let args = std::fs::read_to_string(bin.join("args")).unwrap();
+    let tools: Vec<&str> =
+        args.lines().find_map(|a| a.strip_prefix("--allowedTools=")).expect("its tools").split(',').collect();
+    assert!(tools.contains(&"Bash(sheep:*)") && tools.contains(&"Bash(sheep doc:*)"), "{tools:?}");
+    assert_eq!(tools.iter().filter(|t| **t == "Bash(sheep:*)").count(), 1, "each rule once");
+    assert!(!tools.contains(&"Bash(*)"), "every command: refused");
+    assert!(!tools.contains(&"Bash(rg:*)"), "installed but not allowed here");
+}
+
 #[tokio::test]
 async fn a_stopped_run_is_cancelled() {
     let dir = Scratch::new("runs-stop");

@@ -1,16 +1,18 @@
 //! Behaviours on the Rust node (MB-93; thread 2484, patchbay's [2555]): text-only extensions, a
 //! `[behavior]` table and no process, whose `SKILL.md` is added to the prompt of an `agent.wake`, as
-//! `agent/behaviors.py` does for the Python node's woken runs.
+//! `agent/behaviors.py` did for the Python node's woken runs. And what any extension installed here lets
+//! every run do without asking: its `[permissions] rules`.
 //!
-//! - **Core says which:** `agent.wake` carries `behaviors: ["karpathy"]`, the agent's list.
-//! - **The node has the last word:** an id is added only if `node-allow.toml`'s `extensions` names it
-//!   and it's installed here: `<extensions_dir>/<id>/extension.toml`, or the newest
-//!   `<extensions_dir>/<id>/<version>/`, with a `[behavior]` table.
+//! - **A node's extensions are every agent's** (James, thread 6914 [9835]): each one installed and
+//!   allowed here goes into every run, whatever the agent's own settings. Installed:
+//!   `<extensions_dir>/<id>/extension.toml`, or the newest `<extensions_dir>/<id>/<version>/`; allowed:
+//!   named in `node-allow.toml`'s `extensions`. By id, each once.
 //! - **Exactly what the bench tested:** each body (the skill file without its frontmatter, trimmed)
-//!   goes after the prompt as `"\n\n" + body + "\n"`, in the order given. One written for other
-//!   clients is left out and isn't missing; one this node lacks is missing (node health says so).
+//!   goes after the prompt as `"\n\n" + body + "\n"`. One written for other clients is left out.
 //! - **Files** (`files = ["references"]`): the body starts with where they are, and the session gets
 //!   the folder with `--add-dir`.
+//! - **Rules** (`[permissions] rules = ["Bash(spacesheep:*)"]`): into every run's `--allowedTools`, each
+//!   checked as a granted rule is ([`crate::wakes::granted_rule_ok`]); one refused is logged and left out.
 
 use std::path::{Path, PathBuf};
 
@@ -39,11 +41,20 @@ fn valid_skill(s: &str) -> bool {
 struct Manifest {
     extension: Ext,
     behavior: Option<Behavior>,
+    #[serde(default)]
+    permissions: Permissions,
 }
 
 #[derive(Deserialize)]
 struct Ext {
     id: String,
+}
+
+#[derive(Deserialize, Default)]
+struct Permissions {
+    /// Claude Code permission rules every run here gets: `Bash(spacesheep:*)`
+    #[serde(default)]
+    rules: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -99,41 +110,67 @@ pub fn body(text: &str) -> String {
     text.trim().to_string()
 }
 
-/// What `add` did: the prompt with the behaviours after it, the ids this node was asked for but
-/// lacks (not installed, or not allowed), and the folders of those with files.
+/// An extension installed here and allowed: its folder, and what it gives every run.
+pub struct Installed {
+    id: String,
+    root: PathBuf,
+    behavior: Option<Behavior>,
+    rules: Vec<String>,
+}
+
+/// The extensions installed here and allowed (`allowed`: node-allow.toml's `extensions`), by id, each once:
+/// what every run on this node gets (James, thread 6914 [9835]). One whose folder holds another id is left out.
+pub fn installed(dir: &Path, allowed: &[String]) -> Vec<Installed> {
+    let mut ids: Vec<&String> = allowed.iter().filter(|id| valid_id(id)).collect();
+    ids.sort();
+    ids.dedup();
+    ids.into_iter()
+        .filter_map(|id| {
+            let root = find(dir, id)?;
+            let text = std::fs::read_to_string(root.join("extension.toml")).ok()?;
+            let m: Manifest = toml::from_str(&text)
+                .map_err(|e| tracing::warn!("extension {id}: {} isn't a manifest: {e}", root.display()))
+                .ok()?;
+            (m.extension.id == *id).then_some(())?;
+            Some(Installed { id: id.clone(), root, behavior: m.behavior, rules: m.permissions.rules })
+        })
+        .collect()
+}
+
+/// The `[permissions] rules` of the extensions installed here, each once, for every run's `--allowedTools`.
+/// Each is checked as a rule a person granted is; one this node wouldn't pass on is logged and left out.
+pub fn rules(exts: &[Installed]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for e in exts {
+        for r in &e.rules {
+            if !crate::wakes::granted_rule_ok(r) {
+                tracing::warn!("extension {}: its rule {r:?} is one this node doesn't pass on: left out", e.id);
+            } else if !out.contains(r) {
+                out.push(r.clone());
+            }
+        }
+    }
+    out
+}
+
+/// What `add` did: the prompt with the behaviours after it, and the folders of those with files.
 #[derive(Debug, Default, PartialEq)]
 pub struct Added {
     pub prompt: String,
-    pub missing: Vec<String>,
     pub folders: Vec<PathBuf>,
 }
 
-/// The prompt with each behaviour's guidance after it, in the order given (each id once).
-pub fn add(prompt: &str, ids: &[String], client: &str, dir: &Path, allowed: &[String]) -> Added {
+/// The prompt with the guidance of each behaviour installed here ([`installed`]) after it, by id.
+pub fn add(prompt: &str, client: &str, exts: &[Installed]) -> Added {
     let mut out = Added { prompt: prompt.to_string(), ..Default::default() };
-    let mut seen: Vec<&str> = Vec::new();
-    for id in ids {
-        if seen.contains(&id.as_str()) {
-            continue;
-        }
-        seen.push(id);
-        let got = (valid_id(id) && allowed.iter().any(|a| a == id)).then(|| find(dir, id)).flatten().and_then(|root| {
-            let text = std::fs::read_to_string(root.join("extension.toml")).ok()?;
-            let m: Manifest = toml::from_str(&text).ok()?;
-            (m.extension.id == *id).then_some(())?;
-            Some((root, m.behavior?))
-        });
-        let Some((root, b)) = got else {
-            out.missing.push(id.clone());
-            continue;
-        };
+    for e in exts {
+        let Some(b) = &e.behavior else { continue };
         if !b.clients.iter().any(|c| c == client) {
             continue;
         }
-        let read = valid_skill(&b.skill).then(|| std::fs::read_to_string(root.join(&b.skill)).ok()).flatten();
+        let read = valid_skill(&b.skill).then(|| std::fs::read_to_string(e.root.join(&b.skill)).ok()).flatten();
         let Some(text) = read else {
-            tracing::warn!("behaviour {id}: can't read {}", b.skill);
-            out.missing.push(id.clone());
+            tracing::warn!("behaviour {}: can't read {}", e.id, b.skill);
             continue;
         };
         let mut text = body(&text);
@@ -141,9 +178,9 @@ pub fn add(prompt: &str, ids: &[String], client: &str, dir: &Path, allowed: &[St
             // where its relative paths start, as skills say their base directory
             text = format!(
                 "(This behaviour's files are in {}; paths in it are relative to that folder.)\n\n{text}",
-                root.display()
+                e.root.display()
             );
-            out.folders.push(root);
+            out.folders.push(e.root.clone());
         }
         if !text.is_empty() {
             out.prompt.push_str("\n\n");
@@ -165,13 +202,13 @@ mod tests {
         d
     }
 
-    fn package(root: &Path, id: &str, extra: &str, skill: &str) {
+    fn package(root: &Path, id: &str, tables: &str, skill: &str) {
         std::fs::create_dir_all(root).unwrap();
         std::fs::write(
             root.join("extension.toml"),
             format!(
                 "[extension]\nid = \"{id}\"\nname = \"{id}\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\n\
-                 summary = \"x\"\nnode = \">=0.1,<1\"\nplatforms = [\"macos-arm64\"]\n\n[behavior]\n{extra}"
+                 summary = \"x\"\nnode = \">=0.1,<1\"\nplatforms = [\"macos-arm64\"]\n\n{tables}"
             ),
         )
         .unwrap();
@@ -180,36 +217,64 @@ mod tests {
 
     const SKILL: &str = "---\nname: karpathy\ndescription: Rules.\n---\n\n# Rules\n\nThink first.\n";
 
+    fn ids(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// James, thread 6914 [9835]: every behaviour installed and allowed here goes into every run, by id,
+    /// each once; no agent asks for it.
     #[test]
-    fn behaviours_go_after_the_prompt_as_the_bench_tested() {
+    fn every_behaviour_installed_here_goes_after_the_prompt_as_the_bench_tested() {
         let dir = scratch("add");
-        package(&dir.join("karpathy/0.1.0"), "karpathy", "", SKILL);
-        package(&dir.join("karpathy/0.2.0"), "karpathy", "", "---\nname: k\n---\nNewest.");
-        package(&dir.join("youtube"), "youtube", "files = [\"references\"]\n", "Titles.");
-        package(&dir.join("codexonly"), "codexonly", "clients = [\"codex\"]\n", "Codex only.");
-        package(&dir.join("other"), "different", "", "Its id isn't its folder's.");
-        let allowed: Vec<String> = ["karpathy", "youtube", "codexonly", "other"].map(String::from).to_vec();
-        let ids: Vec<String> =
-            ["youtube", "karpathy", "karpathy", "codexonly", "careful", "other", "../x"].map(String::from).to_vec();
-        let got = add("Hello.", &ids, "claude", &dir, &allowed);
+        package(&dir.join("karpathy/0.1.0"), "karpathy", "[behavior]\n", SKILL);
+        package(&dir.join("karpathy/0.2.0"), "karpathy", "[behavior]\n", "---\nname: k\n---\nNewest.");
+        package(&dir.join("youtube"), "youtube", "[behavior]\nfiles = [\"references\"]\n", "Titles.");
+        package(&dir.join("codexonly"), "codexonly", "[behavior]\nclients = [\"codex\"]\n", "Codex only.");
+        package(&dir.join("other"), "different", "[behavior]\n", "Its id isn't its folder's.");
+        package(&dir.join("unasked"), "unasked", "[behavior]\n", "Installed, not allowed.");
+        package(&dir.join("sheep"), "sheep", "[permissions]\nsecrets = [\"sheep.*\"]\n", "Not a behaviour.");
+        // the order allowed in, twice, not installed, not an id: none of it matters
+        let allowed = ids(&["youtube", "karpathy", "karpathy", "codexonly", "careful", "other", "../x", "sheep"]);
+        let exts = installed(&dir, &allowed);
+        assert_eq!(
+            exts.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
+            ["codexonly", "karpathy", "sheep", "youtube"]
+        );
+        let got = add("Hello.", "claude", &exts);
         assert_eq!(
             got.prompt,
             format!(
-                "Hello.\n\n(This behaviour's files are in {}; paths in it are relative to that folder.)\n\nTitles.\n\n\n\
-                 Newest.\n",
+                "Hello.\n\nNewest.\n\n\n(This behaviour's files are in {}; paths in it are relative to that folder.)\n\n\
+                 Titles.\n",
                 dir.join("youtube").display()
             )
         );
-        // not installed, its folder holding another id, and not an id at all; not codex's
-        assert_eq!(got.missing, vec!["careful", "other", "../x"]);
         assert_eq!(got.folders, vec![dir.join("youtube")]);
+        // written for codex only: in codex's runs, not claude's
+        assert!(add("Hi.", "codex", &exts).prompt.starts_with("Hi.\n\nCodex only.\n\n\nNewest.\n"));
 
         // the node's allowlist has the last word
-        let got = add("Hello.", &["karpathy".to_string()], "claude", &dir, &[]);
-        assert_eq!((got.prompt.as_str(), got.missing), ("Hello.", vec!["karpathy".to_string()]));
-        // written for codex only: left out for claude, and not missing
-        let got = add("Hi.", &["codexonly".to_string()], "codex", &dir, &allowed);
-        assert_eq!(got.prompt, "Hi.\n\nCodex only.\n");
+        assert!(installed(&dir, &[]).is_empty());
+        assert_eq!(add("Hello.", "claude", &installed(&dir, &[])).prompt, "Hello.");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An installed extension's `[permissions] rules` reach every run, each checked as a granted rule is.
+    #[test]
+    fn installed_extensions_rules_each_once_and_checked() {
+        let dir = scratch("rules");
+        let sheep = "[permissions]\nsecrets = [\"spacesheep.*\"]\n\
+                     rules = [\"Bash(spacesheep:*)\", \"Bash(*)\", \"mcp__spacesheep__read_doc\"]\n";
+        package(&dir.join("spacesheep/0.3.0"), "spacesheep", sheep, "");
+        let skill_rules = "[behavior]\n\n[permissions]\nrules = [\"Bash(spacesheep:*)\", \"Bash(pointman post:*)\"]\n";
+        package(&dir.join("karpathy"), "karpathy", skill_rules, SKILL);
+        package(&dir.join("unasked"), "unasked", "[permissions]\nrules = [\"Bash(rg:*)\"]\n", "");
+        package(&dir.join("plain"), "plain", "[behavior]\n", SKILL);
+        let exts = installed(&dir, &ids(&["spacesheep", "karpathy", "plain"]));
+        // by id: karpathy's first; Pointman's own and every command refused; nothing twice
+        assert_eq!(rules(&exts), ["Bash(spacesheep:*)", "mcp__spacesheep__read_doc"]);
+        assert!(add("", "claude", &exts).prompt.contains("Think first."), "a behaviour with rules is a behaviour");
+        assert!(rules(&installed(&dir, &ids(&["plain"]))).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

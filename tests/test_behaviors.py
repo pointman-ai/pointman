@@ -1,6 +1,6 @@
 """Behaviours (thread 2484): text-only extensions whose SKILL.md the node adds to an agent's wake prompt. Core
-checks their manifests and sends each wake the ones switched on for its agent; the Rust node adds those it has
-installed and node-allow.toml names (node/src/behaviors.rs, tested there)."""
+checks their manifests; the Rust node adds every one it has installed and node-allow.toml names to every run there,
+whatever core says of the agent (James, thread 6914 [9835]; node/src/behaviors.rs, tested there)."""
 
 import pytest
 
@@ -32,6 +32,18 @@ def test_a_behaviour_is_an_extension_with_guidance_and_no_process():
         parse(MANIFEST.format(clients='files = ["../../.ssh"]'))
     with pytest.raises(ManifestError, match="clients"):
         parse(MANIFEST.format(clients='clients = ["cursor"]'))
+
+
+def test_a_behaviours_rules_reach_every_run_and_are_checked_as_a_grant_is():
+    """`[permissions] rules` beside `[behavior]` (a CLI's commands, which its guidance says to use): the node adds
+    them to every run's --allowedTools, so each is checked as request_permission checks one."""
+    m = parse(MANIFEST.format(clients="") + '\n[permissions]\nrules = ["Bash(spacesheep:*)", " mcp__linear__get_issue"]\n')
+    assert m.permissions.rules == ["Bash(spacesheep:*)", "mcp__linear__get_issue"]
+    assert parse(MANIFEST.format(clients="")).permissions.rules == []
+    for bad, why in [("Bash(*)", "every command"), ("Bash(pointman post:*)", "Pointman's own"), ("Bash", "every command"),
+                     ("Cursor(x)", "isn't a tool"), ("Bash(sudo rm:*)", "another user"), ("--yolo", "permission rule")]:
+        with pytest.raises(ManifestError, match=why):
+            parse(MANIFEST.format(clients="") + f'\n[permissions]\nrules = ["{bad}"]\n')
 
 
 def test_a_woken_agent_gets_its_behaviours(world):
