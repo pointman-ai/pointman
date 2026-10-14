@@ -752,11 +752,12 @@ pub fn mcp_config(
     }
 }
 
-/// The servers a run was granted from this machine's Claude Code config, by name (wake.py's
-/// board_mcp_config; thread 2255 [2780]). One this node serves itself goes through it as the agent: its
-/// person's sign-in, or a sign-in tool until there is one (MB-256; cairn, thread 2800 [3711]). Any other
-/// is the user-scope entry as it is. claude.ai connectors are Claude Code's own (connectors.rs), and a
-/// name the config lacks is left out.
+/// The servers a run gets beside the board's. Every one this node serves itself, an installed extension's
+/// MCP server, goes to every run (James, thread 6914 [9828]: with Spacesheep installed, every agent uses it,
+/// and its instructions with it), through the node as the agent: its person's sign-in, or a sign-in tool
+/// until there is one (MB-256; cairn, thread 2800 [3711]). Then those granted from this machine's Claude
+/// Code config, by name (wake.py's board_mcp_config; thread 2255 [2780]): the user-scope entry as it is.
+/// claude.ai connectors are Claude Code's own (connectors.rs), and a name the config lacks is left out.
 pub fn granted_servers(
     wake: &Wake,
     token: &str,
@@ -765,17 +766,20 @@ pub fn granted_servers(
     (served, socket): &(Vec<String>, PathBuf),
 ) -> Map<String, Value> {
     let mut out = Map::new();
-    for name in &wake.mcp_servers {
-        if name.starts_with(crate::connectors::PREFIX) || BOARD_NAMES.contains(&name.as_str()) {
-            continue;
-        }
-        if served.contains(name) {
+    for name in served {
+        if !BOARD_NAMES.contains(&name.as_str()) {
             out.insert(
                 name.clone(),
                 json!({"type": "stdio", "command": exe, "args": ["mcp", "--server", name, "--socket", socket],
                        "env": {"MB_TOKEN": token}}),
             );
-        } else if let Some(entry) = user.get(name) {
+        }
+    }
+    for name in &wake.mcp_servers {
+        if name.starts_with(crate::connectors::PREFIX) || BOARD_NAMES.contains(&name.as_str()) || out.contains_key(name) {
+            continue;
+        }
+        if let Some(entry) = user.get(name) {
             out.insert(name.clone(), entry.clone());
         } else {
             warn!(
@@ -1749,9 +1753,14 @@ impl Waker {
         })?;
         let machine = machine_servers(&self.opts.board.claude_json, &folder);
         let (mut config, strict) = mcp_config(&wake, &token, &self.opts.relay, dot_mcp(&folder), local);
-        if strict && wake.mcp_servers.iter().any(|g| !g.starts_with(crate::connectors::PREFIX)) {
+        if strict {
+            // what this node serves goes to every run; a grant from Claude Code's own config, where there is one
             let served = self.served.lock().unwrap().clone().map(|f| f()).unwrap_or_default();
-            let user = user_servers(&self.opts.board.claude_json);
+            let user = if wake.mcp_servers.iter().any(|g| !g.starts_with(crate::connectors::PREFIX)) {
+                user_servers(&self.opts.board.claude_json)
+            } else {
+                Map::new()
+            };
             if let Some(m) = config["mcpServers"].as_object_mut() {
                 m.extend(granted_servers(&wake, &token, &self.opts.relay.exe, &user, &served));
             }
@@ -2813,6 +2822,31 @@ mod tests {
                           "projects": {folder.to_string_lossy(): {"mcpServers": {"figma": {}}}}});
         std::fs::write(&cj, body.to_string()).unwrap();
         assert_eq!(machine_servers(&cj, &folder), vec!["pointman", "spacesheep", "figma", "blender"]);
+    }
+
+    /// James, thread 6914 [9828]: an extension's MCP server this node serves (Spacesheep) goes to every run,
+    /// granted or not; a grant from Claude Code's own config comes as its entry, and nothing twice.
+    #[test]
+    fn every_run_gets_what_the_node_serves_and_its_grants() {
+        let (exe, socket) = (Path::new("/bin/pointman"), PathBuf::from("/s/node.sock"));
+        let served = (vec!["spacesheep".to_string()], socket.clone());
+        let none = parse_wake(&wake_params()).unwrap();
+        let got = granted_servers(&none, "tok", exe, &Map::new(), &served);
+        assert_eq!(
+            Value::Object(got),
+            json!({"spacesheep": {"type": "stdio", "command": "/bin/pointman",
+                                  "args": ["mcp", "--server", "spacesheep", "--socket", "/s/node.sock"],
+                                  "env": {"MB_TOKEN": "tok"}}})
+        );
+        let granted = parse_wake(&with("mcp_servers", json!(["spacesheep", "figma", "claude.ai Google Drive"]))).unwrap();
+        let user = json!({"figma": {"type": "http", "url": "https://figma.example/mcp"}});
+        let got = granted_servers(&granted, "tok", exe, user.as_object().unwrap(), &served);
+        assert_eq!(got.keys().collect::<Vec<_>>(), ["spacesheep", "figma"], "what the node serves first");
+        assert_eq!(got["figma"]["url"], "https://figma.example/mcp");
+        assert_eq!(got["spacesheep"]["args"][2], "spacesheep", "the node's, not Claude Code's own entry");
+        // a node that serves none: grants only, as before
+        let got = granted_servers(&granted, "tok", exe, user.as_object().unwrap(), &(vec![], socket));
+        assert_eq!(got.keys().collect::<Vec<_>>(), ["figma"]);
     }
 
     #[test]
