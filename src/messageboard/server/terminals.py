@@ -71,6 +71,9 @@ NUMBER = re.compile(r"[0-9]{1,18}")       # ids' numbers: ASCII digits only ("²
 OPTION_KEY = re.compile(r"[\x20-\x7e]{1,16}")    # typed into a pane: printable ASCII, never a control key
 PANE = re.compile(r"[A-Za-z0-9:._-]{1,128}")
 CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")    # shown, never obeyed: no escapes in a card
+# Claude Code's countdown to denying a permission on its own ("will automatically deny this request in 1:58") ticks
+# every second: the same question each time, never a new card (James, thread 1018 [9711]: 39 cards for one ask)
+COUNTDOWN = re.compile(r"(automatically deny this request) in \d+:\d{2}")
 ADDRESS = re.compile(r"[0-9A-Fa-f.:%a-z]{2,64}")   # an IPv4 or IPv6 address (with a zone), for a direct path
 HANDLE = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 IROH_ID = re.compile(r"[a-z0-9]{1,64}")
@@ -153,6 +156,11 @@ def clean_options(options) -> list[dict]:
     return out
 
 
+def steady(text: str) -> str:
+    """A pane's question without what changes while it waits (Claude Code's auto-deny countdown)."""
+    return COUNTDOWN.sub(r"\1 soon", text)
+
+
 def card_text(kind: str, text: str, options: list[dict]) -> str:
     """The card as words, for an app that doesn't draw cards and an agent reading the thread. The pane's
     text is all in a code block, so nothing in it can @mention anyone."""
@@ -171,6 +179,7 @@ def ask(conn, *, workspace_id: int, machine: str, agent, root, pane: str, kind: 
     """The question a pane is blocked on, as a card in the agent's thread. The same question again from
     the same pane (a node that reconnected) is the one already open; a different one replaces it.
     Returns (its id, whether it's new)."""
+    text = steady(text)
     open_ = conn.execute("SELECT * FROM questions WHERE machine = ? AND pane = ? AND state = 'open'",
                          (machine, pane)).fetchall()
     for q in open_:

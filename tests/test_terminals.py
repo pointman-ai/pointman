@@ -212,6 +212,20 @@ def test_a_failed_answer_reopens_the_card_and_a_moved_on_pane_ends_it(core):
                       json={"key": "a"}).status_code == 409
 
 
+def test_a_countdown_ticking_in_the_question_is_the_same_card(core):
+    """Claude Code counts down to denying a permission on its own, and the node sends the pane's words each time
+    they change: one card for the question, not one a tick (James, thread 1018 [9711]: 39 cards for one ask)."""
+    tick = ("Bash command\n  rm -r $(basename $D)\n⚠ Claude Code will automatically deny this request in {}, to avoid "
+            "blocking progress on an unattended session\n\nDo you want to proceed?")
+    first = ask(core, text=tick.format("1:58")).json()
+    assert [ask(core, text=tick.format(t)).json()["id"] for t in ("1:56", "0:09")] == [first["id"]] * 2
+    assert rows(core, "SELECT count(*) AS n FROM questions")[0]["n"] == 1
+    post = rows(core, "SELECT body FROM messages WHERE id = ?", (int(first["post"][5:]),))[0]["body"]
+    assert "automatically deny this request soon, to avoid" in post and "1:58" not in post
+    # another question from that pane is still a card of its own
+    assert ask(core, text="Bash command\n  ls\nDo you want to proceed?").json()["id"] != first["id"]
+
+
 def test_a_question_goes_in_the_thread_the_agent_is_working_in(core):
     """One agent is one session (James, thread 1018 [5655]): the node names only the agent, and its card goes
     in the thread of the agent's running run, else of its latest."""
