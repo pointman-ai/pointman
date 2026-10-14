@@ -51,8 +51,9 @@ decays it to now and doesn't write anything.
   loaded, 610 MB at most while it embeds, one post at a time) and `qdrant` (512 MB at most). They took the unused
   router's place on 13 October (with TEI and bge-small until the model moved into the service). The search image
   is built in Actions beside core's (`deploy/search/model.py` makes the model, which takes ~2.6 GB) and push.sh
-  pulls it. Core fills an empty index itself (a new box, a new model: the collection is named after it), and if
-  the service is down, search falls back to words alone.
+  pulls it. Core fills an empty index itself (a new box, a new model: the collection is named after it), newest
+  first; the board's ~11k posts and tasks take 40–60 minutes of the service's one CPU (~106 ms a post on an M4,
+  slower on the box's x86). If the service is down, search falls back to words alone.
 - **Where:** `search.ranked()`, at `GET /v1/workspaces/{ws}/search/ranked?kinds=thread,item`,
   `/api/search/ranked`, and in the MCP `search` tool with `find="threads"`, `"tasks"` or `"threads,tasks"`.
 - **The post search** (`search.search`: `/v1/…/search`, `/api/search`, the MCP `search` tool's posts) follows

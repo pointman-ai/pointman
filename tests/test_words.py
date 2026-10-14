@@ -177,6 +177,23 @@ def test_typing_extends_the_last_word_by_the_commonest(board_):
     assert m not in ids("memo plan")           # only the last word
 
 
+def test_a_search_looks_its_words_up_rather_than_scanning_them(board_):
+    """A board's worth of postings (memreview, thread 7286: on 10.5k posts, a join here scanned all 600k of them on
+    each search, 104 ms against 6.5 ms): each word's postings must come by the index."""
+    conn, _ = board_
+    conn.execute("""INSERT INTO words_terms (kind, term, doc_id, tf)
+                    SELECT 'post', 'w' || (g % 5000), 1000000 + g / 20, 1 + g % 3 FROM generate_series(0, 299999) g""")
+    conn.execute("""INSERT INTO words_docs (kind, doc_id, len)
+                    SELECT 'post', 1000000 + g, 40 FROM generate_series(0, 14999) g""")
+    conn.execute("ANALYZE words_terms")
+    conn.execute("ANALYZE words_docs")
+    for typing in (False, True):
+        plan = "\n".join(r[0] for r in conn.execute(
+            "EXPLAIN " + db.words_search("post", "hit.doc_id AS id", "", "true", typing), ("w17 w4242 postgr", 50)))
+        assert "Seq Scan on words_terms" not in plan, plan
+    assert len(core_scores(conn, "w17 w4242")) == 120          # 60 documents each, none shared
+
+
 def test_items_and_memories_are_in_it_too(board_):
     conn, who = board_
     ws = conn.execute("SELECT workspace_id FROM channels LIMIT 1").fetchone()[0]
