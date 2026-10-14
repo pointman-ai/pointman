@@ -1727,6 +1727,30 @@ Task { @MainActor in
           && nav.panels.focusedPanel?.content?.kind == .inbox,
           "room \(Int(placeRoom.width))×\(Int(placeRoom.height)), \(placed.axis == .h ? "right of" : "below") a panel \(placedBefore.map { "\(Int($0.width))×\(Int($0.height))" } ?? "-"), \(placed.panel == placeFrom ? "the focused one" : "another"), landed \(placedNow.map { "\($0)" } ?? "-")")
 
+    // zoomed in, a click reaches what's drawn under it (James, thread 1018 [10290]: "the pointer and where I'm clicking
+    // is completely out of sync"): SwiftUI found the AppKit views in the zoomed content at the point times the zoom, so
+    // the split view that holds the window took clicks in its top-left two thirds only, at 150%
+    @MainActor func zoomedMisses(_ zoom: Double) async -> String {
+        UserDefaults.standard.set(zoom, forKey: AppZoom.key)
+        await settle(1.2)
+        @MainActor func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+        guard let split = all(window.contentView!).first(where: { $0 is NSSplitView }) else { return "no split view" }
+        let r = split.convert(split.visibleRect, to: nil)
+        var missed: [String] = []
+        for fx in [0.2, 0.5, 0.8] { for fy in [0.2, 0.5, 0.8] {
+            let p = NSPoint(x: r.minX + r.width * fx, y: r.minY + r.height * fy)
+            guard let h = window.contentView!.superview!.hitTest(p), h === split || h.isDescendant(of: split) else {
+                missed.append("\(Int(p.x)),\(Int(p.y))"); continue
+            }
+        } }
+        return missed.isEmpty ? "" : "at \(Int(zoom * 100))% missed \(missed.joined(separator: " "))"
+    }
+    var zoomMisses: [String] = []
+    for z in [1.5, 2.0, 1.25, 0.75] { let m = await zoomedMisses(z); if !m.isEmpty { zoomMisses.append(m) } }
+    UserDefaults.standard.removeObject(forKey: AppZoom.key)
+    await settle(0.8)
+    check("zoomed in or out, a click reaches the window's views where they're drawn", zoomMisses.isEmpty, zoomMisses.joined(separator: "; "))
+
     let failed = results.filter { !$0.1 }
     print("\(results.count - failed.count) of \(results.count) passed")
     window.orderOut(nil)

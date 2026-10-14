@@ -140,8 +140,18 @@ private struct ZoomedHost<Content: View>: NSViewRepresentable {
     }
 }
 
-/// The content's host: its safe area (under the toolbar) in its own, zoomed, points.
+/// The content's host: its safe area (under the toolbar) in its own, zoomed, points, and where a click goes.
 private final class ZoomHost<Content: View>: NSHostingView<Content> {
+    /// The view under a point in the box's points. Zoomed in, SwiftUI found the AppKit views in it (a post's text, the
+    /// lists, the split view itself) at the point times the zoom, from the top left, so a click reached what was drawn
+    /// that much further away and AppKit's views couldn't be clicked where they show (James, 1018 [10290]); 75% was
+    /// right. The sharp text's scale (ZoomScale, zoomed in only) is in SwiftUI's sums: the point goes in over the zoom.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let zoom = (superview as? ZoomBox)?.zoom ?? 1
+        guard zoom > 1 else { return super.hitTest(point) }
+        return super.hitTest(NSPoint(x: point.x / zoom, y: point.y / zoom))
+    }
+
     override var safeAreaInsets: NSEdgeInsets {
         let insets = super.safeAreaInsets, zoom = (superview as? ZoomBox)?.zoom ?? 1
         guard zoom != 1 else { return insets }
