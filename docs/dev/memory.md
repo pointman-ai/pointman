@@ -39,9 +39,7 @@ notes themselves (below).
 
 **A memory that cites posts lifts them**: each post it cites takes the memory's rank in that lane, and the
 posts come back in its place (`memories` on the post gives each one that cites it, its kind and words). A memory without refs (a preference, a todo)
-comes back as itself. On the bench, an agent given posts ranked with notes answered 83% of questions, against
-57% given the notes themselves. It's one ranking: weighted
-reciprocal rank fusion, as the bench's `src/lanes.py` does,
+comes back as itself. It's one ranking: weighted reciprocal rank fusion, as the bench's `src/lanes.py` does,
 
     score = Σ over lanes of weight / (k + rank + 1),  times  1 + recency · 2^(-age / half_life)
 
@@ -67,7 +65,7 @@ so new bench numbers go in without a code change; a value recall can't use stops
 
 | Variable | Default | |
 |---|---|---|
-| `POINTMAN_RECALL_WEIGHTS` | `post_words=2,post_meaning=3,note_words=3,note_meaning=3,memory_words=3,memory_meaning=3` | a lane left out or 0 isn't asked |
+| `POINTMAN_RECALL_WEIGHTS` | `post_words=1,post_meaning=1,note_words=0.25,note_meaning=0.5,memory_words=1,memory_meaning=1` | a lane left out or 0 isn't asked |
 | `POINTMAN_RECALL_NOTE_WEIGHTS` | `note_words=2,note_meaning=3,post_words=2,post_meaning=2` | the notes' own ranking |
 | `POINTMAN_RECALL_NOTES_SHARE` | `0.25` | how much of the context the notes lead with |
 | `POINTMAN_RECALL_K` | `10` | |
@@ -76,12 +74,16 @@ so new bench numbers go in without a code change; a value recall can't use stops
 | `POINTMAN_RECALL_DEPTH` | `50` | results each lane brings |
 | `POINTMAN_RECALL_AROUND` | `1` | posts before and after each post |
 
-The defaults are MorpheusBench's, tuned on its fair gold v2: RRF k 10, no recency (it gained 0.3 points at most,
-which is noise), and with the notes, post words 2, post meaning 3 and note words and meaning 3 each ("posts, note
-lanes"), the notes ranked by note words 2, note meaning 3 and post words and meaning 2 each ("online notes"). An
-agent's memories weigh as notes do (the bench has no set of them yet). Without notes, words and meaning alike
-scored nDCG@10 0.573 and recall within 8k characters 0.678 on test with modernbert-embed-base; posts ranked with
-note lanes 0.615 and 0.731. The bench can also call `recall` with a `Config` of its own.
+The defaults are MorpheusBench's, tuned on its fair gold v2 with notes written online, per thread as core writes
+them (morpheus, thread 7286 [10156]): RRF k 10, no recency (it gained 0.3 points at most, which is noise), post words
+and meaning alike, note lanes light (words 0.25, meaning 0.5: "posts, online note lanes (tuned)"), and the notes
+that lead ranked by note words 2, note meaning 3 and post words and meaning 2 each ("online notes"). An agent's
+memories weigh as posts do (the bench has no set of them yet). With modernbert-embed-base, posts ranked with the
+light note lanes scored nDCG@10 0.596 and recall within 8k characters 0.705 on test (the bench's
+`results/final/post-onlinenotes.log`). Graded by whether the context answers the question (235 dev questions, 8k characters): posts by words and
+meaning 76%; the same with the light note lanes 77%, which is noise; 2k of the top notes, then 6k of those posts,
+82% (+6.0 points, 95% CI +2.1 to +10.2). Notes pay as the context's lead more than as a ranking signal. The bench can
+also call `recall` with a `Config` of its own.
 
 ## The board's notes
 
@@ -98,14 +100,31 @@ MorpheusBench cuts them: at the first gap of 2 hours, or at 40 posts. A span is 
 thread went quiet) or the 40 are there; `notes.due(conn)` lists the threads with one ready. A span of chatter alone
 (acks, "On it", thanks, a few words) is noted on the way, without the writer.
 
-**The writer** (where it runs, an API key in core or a node agent, is James's call; `notes.ask` is a stub until
-then):
+**Notes start from the deploy:** the writer's first pass keeps the newest post then (`notes_start`), and posts up
+to it are never noted, so there's no backlog to write or pay for (morpheus, thread 7286 [10157]). A thread that goes
+on after it gets its first notes from its new posts, with the posts before as context.
+
+**The writer** runs in core (James, thread 7286 [10158]), on Anthropic's Message Batches API, half the price of
+one call at a time, since notes can wait:
 
 | Step | |
 |---|---|
-| `notes.span_input(conn, thread)` | the ready span: its new posts, the 10 before them and the thread's 20 newest kept notes |
-| `notes.prompt(span)` | MorpheusBench's prompt (`src/notes_online.py`): add, revise or close notes, in JSON |
+| `notes.span_input(conn, thread)` | the ready span: its new posts, the 10 before them and the thread's 40 newest kept notes |
+| `notes.request(span)` | MorpheusBench's prompt (`src/notes_online.py`): the fixed instructions as a cached system block, the thread as the user's turn, the reply held to `notes.CHANGES` (structured outputs) |
+| `notes.tick(conn, client)` | every 5 minutes (`app.py`): the batch in flight applied once it has ended, then the spans due sent as the next |
 | `notes.apply(conn, thread, span, changes)` | each change checked, then written; the thread is noted to the span's end |
+
+One batch is in flight at a time, with one span a thread: a thread's next span waits for the notes of the one
+before. Its id is in `note_batches` as soon as it's made, so a core that restarts carries on with it, and each
+span is applied in a transaction with its thread's noting, so a restart part way through applies the rest and
+nothing twice. A reply that fails (an error, cut short at `max_tokens`, refused, or not a list of changes) leaves
+its span due; at the third failure (`notes.TRIES`) it's noted without notes, so one bad span can't hold a thread
+up. A batch the API no longer has (made with another key) is closed, and its spans go out again.
+
+Sonnet 5.5 refuses a forced tool call, hence structured outputs (`output_config`); it thinks by default, so the
+writer asks for its least (`thinking: between_tools`). The system block is ~1,300 tokens with the schema: Sonnet
+5.5 caches it (512 at least), Haiku 4.5 doesn't (4,096). One live call on 14 Oct: 242 tokens in, 1,290 from the
+cache, ~110 out, no thinking.
 
 A change is written only if its kind is a note's, its note isn't empty (600 characters at most), it cites 1–20
 posts, every one of them the thread's, up to the span's end, and a revise or close names a kept note of the thread
@@ -117,6 +136,17 @@ notes that cite them), and the best lead the context: `Recall.notes`, about a qu
 the MCP tool's answer and `notes` in /v1's. Their words are what the bench's note records read:
 `#channel › thread title`, then `YYYY-MM-DD: note`, the day of the latest post cited. The search service has them
 as kind `note`.
+
+| Variable | Default | |
+|---|---|---|
+| `ANTHROPIC_API_KEY` | unset | turns the writer on; unset, there are no notes and recall works as it does without them |
+| `POINTMAN_NOTES_MODEL` | `claude-sonnet-5-5` | the model the bench measured; `claude-haiku-4-5-20251001` with `default` thinking to try it |
+| `POINTMAN_NOTES_THINKING` | `between_tools` | `between_tools`, `adaptive`, or `default` (send nothing) |
+
+**What it costs:** each batch's tokens (in, out, cache read and write) are logged as it ends and kept in
+`note_batches`; the admin usage (`GET /v1/workspaces/{ws}/usage`, `usage.summary`) has them as `notes`: by day and
+in total, with their cost at list prices (`prices.py`) halved for the Batches API. MorpheusBench's run put it at
+about $2 a day at the board's pace, before batching.
 
 ## For agents and apps
 

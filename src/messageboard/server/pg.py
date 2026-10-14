@@ -1911,12 +1911,36 @@ CREATE INDEX IF NOT EXISTS memory_posts_post ON memory_posts(post_id);
 INSERT INTO memory_posts (memory_id, post_id)
     SELECT y.id, x::bigint FROM memories y, jsonb_array_elements_text(y.refs::jsonb) x
     WHERE NOT EXISTS (SELECT 1 FROM memory_posts) ON CONFLICT DO NOTHING;
--- how far each thread's notes reach (notes.py): its posts after noted_upto are new
+-- how far each thread's notes reach (notes.py): its posts after noted_upto are new; tries: the writer's failed
+-- replies for its next span (at notes.TRIES, the span is noted without notes)
 CREATE TABLE IF NOT EXISTS note_threads (
     thread_id bigint PRIMARY KEY,
     noted_upto bigint NOT NULL,
-    noted_at double precision NOT NULL
+    noted_at double precision NOT NULL,
+    tries integer NOT NULL DEFAULT 0
 );
+-- where notes start (notes.start): the newest post when the writer first ran, so the posts before it are never
+-- noted and a board's history isn't one large first bill (morpheus, thread 7286 [10157])
+CREATE TABLE IF NOT EXISTS notes_start (
+    one integer PRIMARY KEY DEFAULT 1 CHECK (one = 1),
+    post_id bigint NOT NULL,
+    started_at double precision NOT NULL
+);
+-- the writer's Message Batches (notes.tick), one in flight at a time: Anthropic's batch id, its spans by custom_id
+-- ({"t<thread>-<end>": {thread_id, start, end}}, JSON), and once it has ended its tokens and what it changed
+CREATE TABLE IF NOT EXISTS note_batches (
+    id text PRIMARY KEY,
+    model text NOT NULL,
+    spans text NOT NULL,
+    created_at double precision NOT NULL,
+    ended_at double precision,
+    input bigint NOT NULL DEFAULT 0,
+    output bigint NOT NULL DEFAULT 0,
+    cache_read bigint NOT NULL DEFAULT 0,
+    cache_write bigint NOT NULL DEFAULT 0,
+    result text
+);
+CREATE INDEX IF NOT EXISTS note_batches_open ON note_batches(created_at) WHERE ended_at IS NULL;
 CREATE TABLE IF NOT EXISTS memory_outbox (
     memory_id bigint PRIMARY KEY,
     queued_at double precision NOT NULL

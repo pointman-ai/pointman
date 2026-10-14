@@ -14,7 +14,7 @@ from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 
 from . import charts as chart_specs
-from . import db, prices
+from . import db, notes, prices
 
 TOKENS = ("input", "output", "cache_read", "cache_write")
 QUARTER = 900       # machines report usage per quarter hour, and Today is drawn in them
@@ -108,7 +108,9 @@ def summary(conn, *, days: int = 7, tz_minutes: int = 0) -> dict:
                                                      "by_model": rows("model"), "by_machine": rows("machine"),
                                                      "by_tool": rows("tool"), "by_day": rows("day"),
                                                      "unpriced": sorted(unpriced), "prices_as_of": prices.AS_OF},
-           "runs": runs, "messages": messages(conn, since, day, slot if days == 1 else None)}
+           "runs": runs, "messages": messages(conn, since, day, slot if days == 1 else None),
+           # the board's notes' writer: core's own API spend, paid at the Batches API's price (notes.py)
+           "notes": notes.spend(conn, since, day)}
     if days == 1:       # today: every quarter hour since midnight (a day is one bar)
         slots = [slot(since + i * QUARTER) for i in range(int((now - since) // QUARTER) + 1)]
         out["tokens"]["by_time"] = [{"time": h, **by["time"].get(h, blank())} for h in slots]

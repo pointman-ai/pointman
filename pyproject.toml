@@ -7,6 +7,7 @@ authors = [
 ]
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "anthropic>=1.13.0",                   # the board's notes writer (notes.py), when ANTHROPIC_API_KEY is set
     "fastapi>=0.141.1",
     "httpx[http2]>=0.28.1",
     "mcp>=1.10",

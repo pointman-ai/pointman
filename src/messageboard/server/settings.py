@@ -111,8 +111,8 @@ SETTINGS: tuple[Setting, ...] = (
     S("SEARCH_RECENCY", "number", "0.05", "How much newer posts count in search: each score is multiplied by "
       "1 + this × 2^(-age / half-life). 0 turns it off; MorpheusBench found little either way.", "search"),
     S("SEARCH_HALF_LIFE", "number", "14", "Search's recency half-life, in days.", "search"),
-    S("RECALL_WEIGHTS", "string", "post_words=2,post_meaning=3,note_words=3,note_meaning=3,memory_words=3,"
-      "memory_meaning=3", "Each of recall's lanes' weight in the fusion, `lane=weight` comma-separated: words and "
+    S("RECALL_WEIGHTS", "string", "post_words=1,post_meaning=1,note_words=0.25,note_meaning=0.5,memory_words=1,"
+      "memory_meaning=1", "Each of recall's lanes' weight in the fusion, `lane=weight` comma-separated: words and "
       "meaning (with `SEARCH_URL`) over posts, over the board's notes and over the member's memories. A note or a "
       "memory lifts the posts it cites. 0 leaves a lane out. The default is MorpheusBench's.", "search"),
     S("RECALL_NOTE_WEIGHTS", "string", "note_words=2,note_meaning=3,post_words=2,post_meaning=2", "The weights that "
@@ -120,6 +120,11 @@ SETTINGS: tuple[Setting, ...] = (
       "notes that cite them. The default is MorpheusBench's.", "search"),
     S("RECALL_NOTES_SHARE", "number", "0.25", "How much of recall's context the board's notes lead with, by "
       "characters.", "search"),
+    S("NOTES_MODEL", "string", "claude-sonnet-5-5", "The model that writes the board's notes (notes.py), with "
+      "`ANTHROPIC_API_KEY`. The default is the one MorpheusBench measured.", "search"),
+    S("NOTES_THINKING", "enum", "between_tools", "How much the notes writer's model thinks: `between_tools`, Sonnet "
+      "5.5's least, `adaptive`, or `default` to send nothing (Haiku 4.5 thinks only when asked).", "search",
+      values=("between_tools", "adaptive", "default")),
     S("RECALL_K", "number", "10", "The fusion's k: a result at rank r in a lane scores weight / (k + r + 1).",
       "search"),
     S("RECALL_RECENCY", "number", "0", "How much newer results count: each score is multiplied by "
@@ -150,6 +155,9 @@ SETTINGS: tuple[Setting, ...] = (
       "sync.", "integrations"),
     S("OPENAI_API_KEY", "secret", None, "Turns on generate_avatar (OpenAI's image model).", "integrations",
       raw=True),
+    S("ANTHROPIC_API_KEY", "secret", None, "Turns on the board's notes (notes.py): core sends each thread's new "
+      "posts, as it goes quiet, to Anthropic's Message Batches API for notes recall leads with. Unset, there are no "
+      "notes.", "integrations", raw=True),
     S("APNS_KEY", "path", None, "The APNs `.p8` key, e.g. `/data/apns.p8`. Push is on when it's there with the "
       "key id and team id.", "integrations"),
     S("APNS_KEY_ID", "string", None, "The APNs key's 10-character id.", "integrations"),

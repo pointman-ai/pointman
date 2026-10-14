@@ -278,8 +278,9 @@ def test_settings(monkeypatch):
         monkeypatch.delenv("POINTMAN_" + name, raising=False)
         monkeypatch.delenv("MB_" + name, raising=False)
     assert memory.Config.from_env() == memory.Config()
-    assert memory.Config().weights == {"post_words": 2, "post_meaning": 3, "note_words": 3, "note_meaning": 3,
-                                       "memory_words": 3, "memory_meaning": 3}
+    # MorpheusBench's, notes written online (morpheus, thread 7286 [10127], [10157]): posts 1 : 1, notes' lanes light
+    assert memory.Config().weights == {"post_words": 1, "post_meaning": 1, "note_words": 0.25, "note_meaning": 0.5,
+                                       "memory_words": 1, "memory_meaning": 1}
     assert memory.Config().note_weights == {"note_words": 2, "note_meaning": 3, "post_words": 2, "post_meaning": 2}
     assert (memory.Config().k, memory.Config().recency) == (10, 0)
     monkeypatch.setenv("MB_RECALL_WEIGHTS", "post_meaning=3, memory_words=0.5")

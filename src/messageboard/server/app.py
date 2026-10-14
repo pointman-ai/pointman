@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, engage, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, memory, needs, node_binding, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, engage, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -635,6 +635,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     ctx.search_service = search.Service(env("SEARCH_URL")) if env("SEARCH_URL") else None
     # agents' recall (memory.py): its fusion's settings, read now so a bad one stops core with its name
     ctx.recall = memory.Config.from_env()
+    # the board's notes' writer (notes.py): on with ANTHROPIC_API_KEY, its settings read now as recall's are
+    ctx.notes = notes.configured()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -751,6 +753,29 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     log.warning("search: indexing failed (%s); retrying in 30 s", e)
                     await asyncio.sleep(30)
 
+        async def notes_writing():
+            """The board's notes (notes.py, MB-443): every few minutes, the batch in flight applied once it has ended,
+            and the threads gone quiet since sent as the next. Off without ANTHROPIC_API_KEY."""
+            if ctx.notes is None:
+                log.info("notes: off (no ANTHROPIC_API_KEY)")
+                return
+            import anthropic
+
+            client = anthropic.Anthropic(api_key=ctx.notes["key"])
+            log.info("notes: written by %s (thinking %s)", ctx.notes["model"], ctx.notes["thinking"])
+            while not changes.closing:
+                def once():
+                    conn = db.connect(db_path)
+                    try:
+                        return notes.tick(conn, client, ctx.notes["model"], ctx.notes["thinking"])
+                    finally:
+                        conn.close()
+                try:
+                    await asyncio.to_thread(once)
+                except Exception:  # noqa: BLE001 - the API is down or refused: the next pass tries again
+                    log.exception("notes: the writer's pass failed")
+                await asyncio.sleep(notes.EVERY)
+
         async def mirroring():
             """Projects' copies: GitHub for board-led ones (github_mirror.py), Linear for Linear-led ones
             (linear_mirror.py). The board's changes go out on every change; Linear is read once a minute."""
@@ -814,6 +839,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         pane_sweep = asyncio.create_task(streams.panes.run(changes))           # and idle panes (panes.py)
         router = asyncio.create_task(shadow_routing())
         indexer = asyncio.create_task(search_indexing())
+        note_writer = asyncio.create_task(notes_writing())
         asyncio.get_running_loop().run_in_executor(None, adopt_plain_images)
         asyncio.get_running_loop().run_in_executor(None, own_deploy)
         # the MCP app is mounted, and mounted apps don't get lifespan events: run its manager here
@@ -831,6 +857,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             needs_you.cancel()
             router.cancel()
             indexer.cancel()
+            note_writer.cancel()
             mirror.cancel()
             clock_task.cancel()
             waker.cancel()

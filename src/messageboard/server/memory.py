@@ -4,19 +4,23 @@ board together.
 A memory is one statement a member chose to keep (remember): a fact, a decision, a preference, a todo
 or a note, with the posts it came from (refs). Only its owner sees it, in the workspace it was made in.
 
-recall() asks up to four lanes and fuses them, as MorpheusBench does (src/lanes.py, branch morpheus/lanes):
+recall() asks up to six lanes and fuses them, as MorpheusBench does (src/lanes.py, branch morpheus/lanes):
 
     post_words      the board's word search (board.search: BM25) over the posts the member sees
     memory_words    BM25 over the member's memories (the same words index, kind 'memory')
+    note_words      BM25 over the board's notes (notes.py, kind 'note') the member may read
     post_meaning    the search service's posts (search.meaning), when there is a service
     memory_meaning  its memories (kind 'memory'), the member's own
+    note_meaning    its notes (kind 'note')
 
 Each lane ranks up to `depth` results. A memory that cites posts (refs) lifts them: each takes the memory's
 rank in that lane, and the posts come back in its place; a memory without refs (a preference, a todo) is
 its own hit. A result scores the sum over lanes of weight / (k + rank + 1), times 1 + recency ·
 2^(-age / half_life), its age in days (a post's, a memory's last change). The numbers are settings
-(RECALL_*), the bench's by default: words and meaning weighted alike, k 10, no recency (gold v2,
-modernbert-embed-base, posts: nDCG@10 0.573 and recall within 8k characters 0.678 on test). Whatever the
+(RECALL_*), the bench's by default: words and meaning weighted alike, notes' lanes light (words 0.25, meaning
+0.5), k 10, no recency (gold v2, modernbert-embed-base, posts: nDCG@10 0.573 and recall within 8k characters 0.678
+on test; with notes written online, 0.596 and 0.705). The board's notes the member may read lead the context
+(`Recall.notes`, a quarter of it), ranked apart. Whatever the
 service names is checked again here (visible, the member's own, every filter met), so the service never
 decides who sees what. A lane the service didn't answer is named in the result (`unanswered`), so the
 caller says so rather than passing words alone off as everything.
@@ -49,7 +53,7 @@ MAX_REFS = 20
 DAY = 86400.0
 POST_FILTERS = ("from", "in", "has", "is", "before", "after")
 Key = tuple[str, int]           # ("post", id), ("memory", id) or ("note", id)
-WEIGHTS = "post_words=2,post_meaning=3,note_words=3,note_meaning=3,memory_words=3,memory_meaning=3"
+WEIGHTS = "post_words=1,post_meaning=1,note_words=0.25,note_meaning=0.5,memory_words=1,memory_meaning=1"
 NOTE_WEIGHTS = "note_words=2,note_meaning=3,post_words=2,post_meaning=2"
 
 
@@ -113,8 +117,8 @@ class Config:
         share = _number("RECALL_NOTES_SHARE", env("RECALL_NOTES_SHARE", "0.25"))
         if share >= 1:
             raise SettingError(f"{given('RECALL_NOTES_SHARE')}={share}: a share of the context, less than 1")
-        return cls(weights=weights(env("RECALL_WEIGHTS", "post_words=2,post_meaning=3,note_words=3,note_meaning=3,"
-                                                         "memory_words=3,memory_meaning=3")),
+        return cls(weights=weights(env("RECALL_WEIGHTS", "post_words=1,post_meaning=1,note_words=0.25,note_meaning=0.5,"
+                                                         "memory_words=1,memory_meaning=1")),
                    note_weights=weights(env("RECALL_NOTE_WEIGHTS", "note_words=2,note_meaning=3,post_words=2,"
                                                                    "post_meaning=2"), NOTE_LANES, "RECALL_NOTE_WEIGHTS"),
                    notes_share=share, k=_number("RECALL_K", env("RECALL_K", "10")),
@@ -335,8 +339,9 @@ def recall(conn, member_id: int, query: str, scope: str = "all", limit: int = 10
             add("memory_meaning", "memory", found)
 
     # the notes the member may read lift the posts they cite; so does a memory that cites posts, and both come back
-    # as those posts, a memory carrying its words (MorpheusBench: an 8k context of posts ranked with notes answered
-    # 83% of questions, the notes themselves 57%). A memory without refs is its own hit, and so is every memory
+    # as those posts, a memory carrying its words (MorpheusBench, notes written online: the top notes leading an 8k
+    # context, then posts ranked with these lanes, answered 82% of questions, posts alone 76%). A memory without refs
+    # is its own hit, and so is every memory
     # when it's memories asked for (scope mine). A note the member may not read counts nowhere.
     readable = _readable(conn, member_id, [k[1] for keys in lanes.values() for k in keys if k[0] == "note"],
                          workspace_id)

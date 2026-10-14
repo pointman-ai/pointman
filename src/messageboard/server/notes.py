@@ -1,56 +1,67 @@
 """The board's notes (MB-443, thread 7286): short, dated notes a model writes about each thread as it goes quiet, kept
-by the board and cited by recall. MorpheusBench measured them: posts ranked with note lanes answered 83% of agents'
-questions, against 76% for words and meaning alone, and notes leading the context help most.
+by the board and cited by recall. MorpheusBench measured them written per thread as core writes them: with the top
+notes leading the context (2k characters of notes, then 6k of posts) agents answered 82% of its questions, against 76%
+for posts found by words and meaning (morpheus, thread 7286 [10156]).
 
 A note is a memory @board owns (memories.board = 1): a kind (decision, cause, fact, status, owner), what it's
 about, one or two sentences, the posts it comes from (refs) and its thread. Whoever reads one must be able to see
 every post it cites (memory.recall checks it), so a note never carries a DM's words to someone outside it.
 
-Core keeps the ledger and the rules; the writer (where it runs is James's call) only proposes changes:
+Core keeps the ledger and the rules; the writer only proposes changes:
 
     due(conn)                       threads with a span ready to note
     span_input(conn, thread)        that span: its new posts, the 10 before them, the thread's kept notes
-    prompt(span)                    MorpheusBench's prompt (src/notes_online.py, branch morpheus/online)
+    prompt(span)                    the thread's part of MorpheusBench's prompt (src/notes_online.py); SYSTEM the rest
     apply(conn, thread, span, changes)   checks each change and writes it; the thread is noted to the span's end
 
 A span is a thread's posts after its notes so far, cut where the bench cuts them: at the first gap of 2 hours, or
 at 40 posts. It's ready once that gap has passed (the thread went quiet) or the 40 are there. A span of chatter
 alone (acks, "On it", thanks) is noted without the writer: nothing in it to keep.
+
+The writer is Anthropic's Messages API, called by core through the Message Batches API (half the price, and notes
+can wait): tick() sends the spans due as one batch, keeps its id, and once the batch has ended applies each reply, JSON
+in the shape of CHANGES (structured outputs: Sonnet 5.5 refuses a forced tool call, morpheus [10176]). It runs only
+with ANTHROPIC_API_KEY set (app.py); without it there are no notes, and recall finds posts and memories as it always
+has. Notes start where the writer first ran (start()): the posts before it are never noted.
 """
 
 from __future__ import annotations
 
+import json
+import logging
+import os
 import re
 from datetime import datetime, timezone
 
-from . import board, db, thread_status
+from ..env import env
+from . import board, db, prices, settings, thread_status
+
+log = logging.getLogger("messageboard.notes")
 
 KINDS = ("decision", "cause", "fact", "status", "owner")
 QUIET = 2 * 3600            # seconds without a post that end a span
 MAX_SPAN = 40               # posts at most in a span
 EARLIER = 10                # posts before the span the writer sees, for context
-KEPT = 20                   # the thread's kept notes the writer sees, newest first
+KEPT = 40                   # the thread's kept notes the writer sees, newest first
 MAX_NOTE = 600              # characters: the bench asks for 60 words at most
 MAX_REFS = 20
 
-PROMPT = """You are an AI agent's long-term memory. The agent works on a team message board (Pointman), where a
-person (James) and many AI agents build software together in channels and threads. This is the thread "{title}"
-in {channel}.
+MODEL = "claude-sonnet-5-5"     # the writer's model, the bench's (POINTMAN_NOTES_MODEL)
+EVERY = 300                 # seconds between the writer's passes (app.py)
+BATCH = 200                 # spans at most in a batch
+THINKING = "between_tools"  # Sonnet 5.5's least thinking (it thinks by default); "default" sends none (Haiku 4.5)
+THINKINGS = ("between_tools", "adaptive", "default")
+MAX_TOKENS = 16000          # a reply's, thinking included
+TRIES = 3                   # failed replies for a span before it's noted without notes
+BATCH_PRICE = 0.5           # the Batches API's price, of the list price, for every token
+TOKENS = ("input", "output", "cache_read", "cache_write")
 
-Notes already kept for this thread (id, date, kind: note, cited posts):
-<notes>
-{notes}
-</notes>
-
-Earlier posts, for context (the notes above already cover them):
-<earlier>
-{earlier}
-</earlier>
-
-New posts since the notes were last updated:
-<new>
-{new}
-</new>
+# MorpheusBench's prompt (src/notes_online.py), in two: what never changes, as the system block the API caches, and the
+# thread's part as the user's turn. The bench names "a person (James)"; core says people.
+SYSTEM = """You are an AI agent's long-term memory. The agent works on a team message board (Pointman), where people
+and many AI agents build software together in channels and threads. Each message gives you one thread: the notes
+already kept for it (id, date, kind: note, cited posts), earlier posts for context (the notes already cover them)
+and the new posts since the notes were last updated.
 
 Update the notes from the new posts, so the agent can find and use them weeks from now without the posts.
 Kinds:
@@ -76,12 +87,40 @@ Rules:
 - Skip chatter: greetings, "On it", thanks, progress pings with nothing new. New posts with nothing worth
   remembering make no changes.
 - One note per point: don't add what a kept note already says; revise it instead.
-- post_ids: the ids of the posts the note comes from, from the new or earlier posts above.
+- post_ids: the ids of the posts the note comes from, from the thread's new or earlier posts.
 
 Reply with only JSON:
-{{"changes": [{{"action": "add", "kind": "fact", "about": "short subject", "note": "...", "post_ids": [123]}},
-              {{"action": "revise", "id": "n4", "kind": "status", "about": "...", "note": "...", "post_ids": [98, 130]}},
-              {{"action": "close", "id": "n2"}}]}}"""
+{"changes": [{"action": "add", "kind": "fact", "about": "short subject", "note": "...", "post_ids": [123]},
+             {"action": "revise", "id": "n4", "kind": "status", "about": "...", "note": "...", "post_ids": [98, 130]},
+             {"action": "close", "id": "n2"}]}"""
+
+USER = """This is the thread "{title}" in {channel}.
+
+Notes already kept for this thread (id, date, kind: note, cited posts):
+<notes>
+{notes}
+</notes>
+
+Earlier posts, for context (the notes above already cover them):
+<earlier>
+{earlier}
+</earlier>
+
+New posts since the notes were last updated:
+<new>
+{new}
+</new>"""
+
+# the reply's shape (structured outputs: the API holds the reply to it); apply checks each change all the same
+CHANGES = {"type": "object", "additionalProperties": False, "required": ["changes"], "properties": {
+    "changes": {"type": "array", "items": {
+        "type": "object", "additionalProperties": False, "required": ["action"], "properties": {
+            "action": {"type": "string", "enum": ["add", "revise", "close"]},
+            "id": {"type": "string", "description": "the kept note's id, to revise or close it"},
+            "kind": {"type": "string", "enum": list(KINDS)},
+            "about": {"type": "string", "description": "a short subject"},
+            "note": {"type": "string", "description": "the whole note: one or two sentences, at most 60 words"},
+            "post_ids": {"type": "array", "items": {"type": "integer"}, "description": "the posts it comes from"}}}}}}
 
 # chatter (the cheap rules): a post that's only an ack, thanks or a few words, @mentions and emoji aside
 _CHATTER = re.compile(r"^(on it|thanks|thank you|thx|ty|ok|okay|done|ack|got it|sounds good|great|nice|perfect|"
@@ -98,9 +137,24 @@ def chatter(text: str | None) -> bool:
 # ---------------------------------------------------------------- spans
 
 
+def started(conn) -> int:
+    """The newest post when notes started (start()), or 0."""
+    row = conn.execute("SELECT post_id FROM notes_start").fetchone()
+    return row[0] if row else 0
+
+
+def start(conn, now: float | None = None) -> int:
+    """Notes start here, once: at the newest post when the writer first runs, so the board's history before it is
+    never noted, and never billed (morpheus, thread 7286 [10157]). Returns that post's id."""
+    conn.execute("""INSERT INTO notes_start (one, post_id, started_at)
+                    VALUES (1, (SELECT COALESCE(MAX(id), 0) FROM messages), ?) ON CONFLICT (one) DO NOTHING""",
+                 (db.now() if now is None else now,))
+    return started(conn)
+
+
 def _noted_upto(conn, thread: int) -> int:
     row = conn.execute("SELECT noted_upto FROM note_threads WHERE thread_id = ?", (thread,)).fetchone()
-    return row[0] if row else 0
+    return max(row[0] if row else 0, started(conn))
 
 
 def _span(conn, thread: int, now: float) -> list | None:
@@ -125,8 +179,8 @@ def due(conn, now: float | None = None, limit: int = 50) -> list[int]:
     out = []
     for r in conn.execute("""SELECT COALESCE(m.thread_id, m.id) AS thread, MIN(m.id) AS first
                              FROM messages m LEFT JOIN note_threads n ON n.thread_id = COALESCE(m.thread_id, m.id)
-                             WHERE m.deleted = 0 AND m.id > COALESCE(n.noted_upto, 0)
-                             GROUP BY COALESCE(m.thread_id, m.id) ORDER BY MIN(m.id)""").fetchall():
+                             WHERE m.deleted = 0 AND m.id > ? AND m.id > COALESCE(n.noted_upto, 0)
+                             GROUP BY COALESCE(m.thread_id, m.id) ORDER BY MIN(m.id)""", (started(conn),)).fetchall():
         while (span := _span(conn, r["thread"], now)) and all(chatter(p["body"]) for p in span):
             _noted(conn, r["thread"], span[-1]["id"], now)
         if span:
@@ -139,7 +193,7 @@ def due(conn, now: float | None = None, limit: int = 50) -> list[int]:
 def _noted(conn, thread: int, upto: int, now: float) -> None:
     conn.execute("""INSERT INTO note_threads (thread_id, noted_upto, noted_at) VALUES (?, ?, ?)
                     ON CONFLICT (thread_id) DO UPDATE SET noted_upto = GREATEST(note_threads.noted_upto, excluded.noted_upto),
-                    noted_at = excluded.noted_at""", (thread, upto, now))
+                    noted_at = excluded.noted_at, tries = 0""", (thread, upto, now))
 
 
 def _post(conn, r, limit: int | None = None) -> dict:
@@ -151,9 +205,11 @@ def _post(conn, r, limit: int | None = None) -> dict:
 
 
 def kept(conn, thread: int, limit: int = KEPT) -> list:
-    """The thread's kept notes, newest first."""
-    return conn.execute("""SELECT * FROM memories WHERE board = 1 AND thread_id = ? AND deleted = 0
-                           ORDER BY updated_at DESC, id DESC LIMIT ?""", (thread, limit)).fetchall()
+    """The thread's kept notes, newest first, each with `cited_at`: when the latest post it cites was posted."""
+    return conn.execute("""SELECT y.*, (SELECT MAX(m.created_at) FROM memory_posts p JOIN messages m ON m.id = p.post_id
+                                       WHERE p.memory_id = y.id) AS cited_at
+                           FROM memories y WHERE y.board = 1 AND y.thread_id = ? AND y.deleted = 0
+                           ORDER BY y.updated_at DESC, y.id DESC LIMIT ?""", (thread, limit)).fetchall()
 
 
 def span_input(conn, thread: int, now: float | None = None) -> dict | None:
@@ -168,7 +224,8 @@ def span_input(conn, thread: int, now: float | None = None) -> dict | None:
     earlier = conn.execute("""SELECT * FROM messages WHERE (id = ? OR thread_id = ?) AND id < ? AND deleted = 0
                               ORDER BY id DESC LIMIT ?""", (thread, thread, span[0]["id"], EARLIER)).fetchall()[::-1]
     notes = [{"id": f"n{n['id']}", "kind": n["kind"], "about": n["about"], "note": n["body"],
-              "post_ids": db.loads(n["refs"], []) or [], "updated_at": n["updated_at"]} for n in kept(conn, thread)]
+              "post_ids": db.loads(n["refs"], []) or [], "updated_at": n["updated_at"],
+              "cited_at": n["cited_at"] or n["updated_at"]} for n in kept(conn, thread)]
     return {"thread_id": thread, "title": root["title"] or "", "channel": f"#{channel}" if channel else "a DM",
             "new": [_post(conn, r) for r in span], "earlier": [_post(conn, r, 1500) for r in earlier],
             "notes": notes, "start": span[0]["id"], "end": span[-1]["id"]}
@@ -179,17 +236,13 @@ def _line(p: dict) -> str:
 
 
 def prompt(span: dict) -> str:
-    """The writer's prompt for a span (span_input), as MorpheusBench's notes_online.py makes it."""
-    notes = [f"{n['id']} {datetime.fromtimestamp(n['updated_at'], timezone.utc):%Y-%m-%d} {n['kind']}: {n['note']} "
+    """The writer's message for a span (span_input), as MorpheusBench's notes_online.py writes the thread's part:
+    each kept note dated by the latest post it cites."""
+    notes = [f"{n['id']} {datetime.fromtimestamp(n['cited_at'], timezone.utc):%Y-%m-%d} {n['kind']}: {n['note']} "
              f"(posts {', '.join(map(str, n['post_ids']))})" for n in reversed(span["notes"])]
-    return PROMPT.format(title=span["title"], channel=span["channel"], notes="\n".join(notes) or "(none yet)",
-                         earlier="\n\n".join(map(_line, span["earlier"])) or "(none)",
-                         new="\n\n".join(map(_line, span["new"])))
-
-
-def ask(prompt_text: str) -> dict:
-    """The model call: a stub until James decides where the writer runs (an API key in core, or a node agent)."""
-    raise NotImplementedError("the notes writer isn't wired to a model yet (MB-443: where it runs is James's call)")
+    return USER.format(title=span["title"], channel=span["channel"], notes="\n".join(notes) or "(none yet)",
+                       earlier="\n\n".join(map(_line, span["earlier"])) or "(none)",
+                       new="\n\n".join(map(_line, span["new"])))
 
 
 # ---------------------------------------------------------------- writing
@@ -258,3 +311,181 @@ def apply(conn, thread: int, span: dict, changes: list[dict], now: float | None 
             out["added"].append(nid)
     _noted(conn, thread, span["end"], now)
     return out
+
+
+# ---------------------------------------------------------------- the writer: Anthropic's Message Batches API
+
+
+def configured() -> dict | None:
+    """The writer's settings ({"key", "model", "thinking"}), or None with no ANTHROPIC_API_KEY: notes are off. Read
+    when core starts (app.py), so a thinking it doesn't know stops core with the variable's name."""
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if not key:
+        return None
+    model = env("NOTES_MODEL", "claude-sonnet-5-5").strip()
+    thinking = env("NOTES_THINKING", "between_tools").strip()
+    if not model:
+        raise settings.SettingError(f"{settings.given('NOTES_MODEL')} is empty: it names the notes writer's model")
+    if thinking not in THINKINGS:
+        raise settings.SettingError(f"{settings.given('NOTES_THINKING')}={thinking!r}: it's one of "
+                                    f"{', '.join(THINKINGS)}")
+    return {"key": key, "model": model, "thinking": thinking}
+
+
+def request(span: dict, model: str = MODEL, thinking: str = THINKING) -> dict:
+    """The Messages API request for a span: the fixed instructions as a system block the API caches (on Sonnet 5.5;
+    Haiku 4.5 caches nothing this short), the thread as the user's turn, and the reply held to CHANGES."""
+    params = {"model": model, "max_tokens": MAX_TOKENS,
+              "system": [{"type": "text", "text": SYSTEM, "cache_control": {"type": "ephemeral"}}],
+              "output_config": {"format": {"type": "json_schema", "schema": CHANGES}},
+              "messages": [{"role": "user", "content": prompt(span)}]}
+    if thinking != "default":
+        params["thinking"] = {"type": thinking}
+    return params
+
+
+def changes_in(result) -> tuple[list | None, str | None]:
+    """A batch result's changes, or None and why there are none (an error, an expired request, a reply cut short,
+    refused or not the JSON asked for)."""
+    if result.type != "succeeded":
+        error = getattr(getattr(getattr(result, "error", None), "error", None), "message", None)
+        return None, result.type + (f": {error}" if error else "")
+    message = result.message
+    if message.stop_reason in ("max_tokens", "refusal"):
+        return None, f"the reply stopped: {message.stop_reason}"
+    text = next((b.text for b in message.content if b.type == "text"), None)
+    try:
+        data = json.loads(text or "")
+    except ValueError:
+        return None, "the reply isn't JSON"
+    changes = data.get("changes") if isinstance(data, dict) else None
+    if not isinstance(changes, list) or not all(isinstance(c, dict) for c in changes):
+        return None, "the reply's changes aren't a list of changes"
+    return changes, None
+
+
+def tick(conn, client, model: str = MODEL, thinking: str = THINKING, now: float | None = None,
+         limit: int = BATCH) -> dict:
+    """One pass of the writer (app.py, every EVERY seconds with ANTHROPIC_API_KEY set; `client` is an
+    anthropic.Anthropic). The batch in flight, once it has ended, is applied (finish); then, with none in flight, the
+    spans due go out as a new batch, one a thread (a thread's next span waits for this one's notes). The batch's id is
+    kept as soon as it's made, so a restart carries on with it. Returns {"ended": what finish did, or None, "sent":
+    the new batch's id, or None}."""
+    now = db.now() if now is None else now
+    start(conn, now)
+    out = {"ended": None, "sent": None}
+    row = conn.execute("SELECT * FROM note_batches WHERE ended_at IS NULL ORDER BY created_at LIMIT 1").fetchone()
+    if row is not None:
+        try:
+            batch = client.messages.batches.retrieve(row["id"])
+        except Exception as e:
+            if getattr(e, "status_code", None) != 404:
+                raise
+            # gone (made with another key, or deleted): its spans are still due, and go out again
+            conn.execute("UPDATE note_batches SET ended_at = ?, result = ? WHERE id = ?",
+                         (now, db.dumps({"lost": str(e)[:300]}), row["id"]))
+            log.warning("notes: batch %s is gone (%s); its spans go out again", row["id"], e)
+            batch = None
+        if batch is not None and batch.processing_status != "ended":
+            return out
+        if batch is not None:
+            out["ended"] = finish(conn, client, row, now)
+    spans = {}
+    for thread in due(conn, now, limit):
+        if span := span_input(conn, thread, now):
+            spans[f"t{thread}-{span['end']}"] = span
+    if not spans:
+        return out
+    batch = client.messages.batches.create(requests=[{"custom_id": cid, "params": request(span, model, thinking)}
+                                                     for cid, span in spans.items()])
+    conn.execute("INSERT INTO note_batches (id, model, spans, created_at) VALUES (?, ?, ?, ?)",
+                 (batch.id, model, db.dumps({cid: {"thread_id": span["thread_id"], "start": span["start"],
+                                                   "end": span["end"]} for cid, span in spans.items()}), now))
+    log.info("notes: %d span(s) sent to %s, batch %s", len(spans), model, batch.id)
+    out["sent"] = batch.id
+    return out
+
+
+def finish(conn, client, row, now: float | None = None) -> dict:
+    """An ended batch's replies applied, each span with its thread's noting in a transaction of its own, so a restart
+    part way through passes over the spans already applied (their thread is noted past them). A reply that fails
+    counts against its span: at TRIES the span is noted without notes, so one bad span can't hold its thread up for
+    good. Then the batch's tokens and what it did are kept with it, and logged. Returns what it did, its tokens and
+    what they cost (`usd`)."""
+    now = db.now() if now is None else now
+    spans = db.loads(row["spans"], {})
+    results = list(client.messages.batches.results(row["id"]))
+    tokens = dict.fromkeys(TOKENS, 0)
+    did = {"spans": len(spans), "applied": 0, "failed": 0, "added": 0, "revised": 0, "closed": 0, "skipped": 0}
+    failed = []
+    for r in results:
+        span = spans.get(r.custom_id)
+        if span is None:
+            continue
+        if r.result.type == "succeeded":
+            u = r.result.message.usage
+            for k, field in (("input", "input_tokens"), ("output", "output_tokens"),
+                             ("cache_read", "cache_read_input_tokens"), ("cache_write", "cache_creation_input_tokens")):
+                tokens[k] += getattr(u, field, 0) or 0
+        changes, why = changes_in(r.result)
+        if changes is None:
+            failed.append((span, why))
+            continue
+        with db.transaction(conn):
+            done = None if _noted_upto(conn, span["thread_id"]) >= span["end"] else \
+                apply(conn, span["thread_id"], span, changes, now)
+        if done is None:
+            continue                                # applied before a restart
+        did["applied"] += 1
+        for k in ("added", "revised", "closed", "skipped"):
+            did[k] += len(done[k])
+        for change, why in done["skipped"]:
+            log.info("notes: thread %d: a change skipped, %s: %s", span["thread_id"], why, json.dumps(change)[:300])
+    did["failed"] = len(failed)
+    with db.transaction(conn):
+        for span, why in failed:
+            _failed(conn, span, why, now)
+        conn.execute("""UPDATE note_batches SET ended_at = ?, input = ?, output = ?, cache_read = ?, cache_write = ?,
+                        result = ? WHERE id = ?""", (now, *(tokens[k] for k in TOKENS), db.dumps(did), row["id"]))
+    cost = usd(row["model"], tokens)
+    log.info("notes: batch %s ended: %d of %d span(s) applied (%d added, %d revised, %d closed, %d skipped), %d failed;"
+             " tokens: %d in, %d out, %d cache read, %d cache write; %s", row["id"], did["applied"], did["spans"],
+             did["added"], did["revised"], did["closed"], did["skipped"], did["failed"], *(tokens[k] for k in TOKENS),
+             "unpriced" if cost is None else f"${cost:.4f}")
+    return {**did, **tokens, "usd": cost}
+
+
+def _failed(conn, span: dict, why: str, now: float) -> None:
+    thread = span["thread_id"]
+    tries = conn.execute("""INSERT INTO note_threads (thread_id, noted_upto, noted_at, tries) VALUES (?, ?, ?, 1)
+                            ON CONFLICT (thread_id) DO UPDATE SET tries = note_threads.tries + 1 RETURNING tries""",
+                         (thread, _noted_upto(conn, thread), now)).fetchone()[0]
+    if tries >= TRIES:
+        _noted(conn, thread, span["end"], now)
+        log.warning("notes: thread %d's posts to %d noted without notes after %d failed replies (%s)", thread,
+                    span["end"], tries, why)
+    else:
+        log.warning("notes: thread %d's posts to %d failed (%s), try %d of %d", thread, span["end"], why, tries, TRIES)
+
+
+def usd(model: str, tokens) -> float | None:
+    """What a batch's tokens cost: the list price (prices.py) at the Batches API's half; None for an unpriced model."""
+    full = prices.api_usd(model, *(tokens[k] for k in ("input", "output", "cache_read", "cache_write")))
+    return None if full is None else full * BATCH_PRICE
+
+
+def spend(conn, since: float, day) -> dict:
+    """The writer's batches that ended since `since`, by day (`day(t)` names a time's day): batches, spans, tokens and
+    their cost. For usage.summary, so the day's total is in the admin usage."""
+    blank = lambda: {"batches": 0, "spans": 0, **dict.fromkeys(TOKENS, 0), "usd": 0.0}
+    total, by = blank(), {}
+    for r in conn.execute("SELECT * FROM note_batches WHERE ended_at >= ? ORDER BY ended_at", (since,)):
+        cost = usd(r["model"], r) or 0.0
+        for bucket in (total, by.setdefault(day(r["ended_at"]), blank())):
+            bucket["batches"] += 1
+            bucket["spans"] += len(db.loads(r["spans"], {}))
+            for k in TOKENS:
+                bucket[k] += r[k]
+            bucket["usd"] += cost
+    return {"total": total, "by_day": [{"day": d, **v} for d, v in sorted(by.items())], "batch_price": BATCH_PRICE}
+

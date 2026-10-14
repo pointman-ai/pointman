@@ -64,6 +64,9 @@ def _no_real_services(monkeypatch):
 
     monkeypatch.setattr(local, "CONFIG_PATH", Path(tempfile.gettempdir()) / "no-such-agent.toml")
     monkeypatch.setattr(local, "available", lambda: False)
+    # nor Anthropic's API: a core a test starts with ANTHROPIC_API_KEY in the shell would send the test board's
+    # threads to the notes writer (notes.py). A test of it hands notes.tick a fake client
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
 
 
 @pytest.fixture(autouse=True)

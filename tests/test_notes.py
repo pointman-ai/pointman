@@ -1,9 +1,13 @@
 """The board's notes (notes.py, MB-443): threads due as they go quiet, the writer's input, its changes checked and
 written, and recall leading with notes and lifting the posts they cite, for whoever may read every one."""
 
+import itertools
+import json
+from types import SimpleNamespace
+
 import pytest
 
-from messageboard.server import board, db, memory, notes, search, thread_status
+from messageboard.server import board, db, memory, notes, prices, search, settings, thread_status, usage
 from tests.test_board import env  # noqa: F401  (a fixture)
 from tests.test_memory import FakeService, b, keys, no_recency  # noqa: F401  (b is a fixture)
 
@@ -77,10 +81,16 @@ def test_the_writer_sees_the_span_its_context_and_the_kept_notes(t):
     assert [p["id"] for p in span["earlier"]] == earlier_ones[-10:]
     assert [(n["kind"], n["about"], n["post_ids"]) for n in span["notes"]] == [("decision", "vector store", [ps[1]])]
     text = notes.prompt(span)
-    assert 'the thread "Hosting"\nin #board-eng' in text and f"[{new}] " in text and "@scene (agent)" in text
+    assert text.startswith('This is the thread "Hosting" in #board-eng.') and f"[{new}] " in text \
+        and "@scene (agent)" in text
     assert f"{span['notes'][0]['id']} " in text and "decision: Qdrant runs beside Postgres on core." in text
-    with pytest.raises(NotImplementedError):
-        notes.ask(text)
+    # what the API is sent: the fixed instructions cached, the thread, the reply held to the changes' shape
+    req = notes.request(span)
+    assert req["system"] == [{"type": "text", "text": notes.SYSTEM, "cache_control": {"type": "ephemeral"}}]
+    assert req["messages"] == [{"role": "user", "content": text}] and "{" not in notes.SYSTEM.split("JSON:")[0]
+    assert req["output_config"] == {"format": {"type": "json_schema", "schema": notes.CHANGES}}
+    assert (req["model"], req["thinking"]) == ("claude-sonnet-5-5", {"type": "between_tools"})
+    assert "thinking" not in notes.request(span, "claude-haiku-4-5-20251001", "default")
 
 
 def test_changes_are_checked_then_written(t):
@@ -204,3 +214,185 @@ def test_v1_recall_leads_with_notes(env):
     assert [(n["id"], n["kind"], n["about"], n["thread_title"], n["posts"]) for n in got["notes"]] == \
         [(f"memo_{note}", "decision", "vector store", "Hosting", [f"post_{root}"])]
     assert got["hits"][0]["post"] == f"post_{root}" and "note_words" in got["hits"][0]["lanes"]
+
+
+# ---------------------------------------------------------------- the writer, with a fake Anthropic
+
+
+class NotFound(Exception):
+    status_code = 404
+
+
+BATCH_IDS = itertools.count(1)          # unique, as Anthropic's are
+
+
+class FakeAnthropic:
+    """Anthropic's Message Batches API as notes.tick calls it (client.messages.batches): the batches made, kept in
+    `server` (a new client can share it, as after a restart), each in progress until the test ends it."""
+
+    def __init__(self, server=None):
+        self.server = {} if server is None else server
+        self.messages = SimpleNamespace(batches=self)
+
+    def create(self, requests):
+        bid = f"msgbatch_{next(BATCH_IDS):03d}"
+        self.server[bid] = {"requests": list(requests), "status": "in_progress", "results": {}}
+        return SimpleNamespace(id=bid, processing_status="in_progress")
+
+    def retrieve(self, bid):
+        if bid not in self.server:
+            raise NotFound(f"no batch {bid}")
+        return SimpleNamespace(id=bid, processing_status=self.server[bid]["status"])
+
+    def results(self, bid):
+        return iter([SimpleNamespace(custom_id=cid, result=r) for cid, r in self.server[bid]["results"].items()])
+
+    def end(self, bid, replies):
+        self.server[bid] |= {"status": "ended", "results": replies}
+
+    def ids(self, bid):
+        return [r["custom_id"] for r in self.server[bid]["requests"]]
+
+
+TOKENS = {"input_tokens": 1000, "output_tokens": 120, "cache_read_input_tokens": 1290, "cache_creation_input_tokens": 0}
+
+
+def reply(changes, stop="end_turn"):
+    """A reply that succeeded: the changes as the API's JSON, or a text as it is (a malformed one)."""
+    text = changes if isinstance(changes, str) else json.dumps({"changes": changes})
+    return SimpleNamespace(type="succeeded", message=SimpleNamespace(
+        stop_reason=stop, content=[SimpleNamespace(type="text", text=text)], usage=SimpleNamespace(**TOKENS)))
+
+
+def errored(message):
+    return SimpleNamespace(type="errored", error=SimpleNamespace(
+        type="error", error=SimpleNamespace(type="invalid_request_error", message=message)))
+
+
+def test_notes_start_where_the_writer_first_ran(t):
+    conn, i, root, ps, now = t
+    api = FakeAnthropic()
+    # the thread's posts before the writer's first pass are never noted: no backlog (morpheus, thread 7286 [10157])
+    assert notes.due(conn, now) == [root]
+    assert notes.tick(conn, api, now=now) == {"ended": None, "sent": None} and api.server == {}
+    assert notes.started(conn) >= ps[-1] and notes.due(conn, now) == [] and notes.span_input(conn, root, now) is None
+    first = notes.started(conn)
+    new = post(conn, i, "Qdrant moved to its own box, with 1 GB", root, at=now - 3 * HOUR)
+    assert notes.tick(conn, api, now=now)["sent"] and notes.started(conn) == first      # it starts once
+    span = notes.span_input(conn, root, now)
+    assert [p["id"] for p in span["new"]] == [new] and [p["id"] for p in span["earlier"]] == ps   # the rest, context
+
+
+def test_the_writer_sends_due_spans_as_a_batch_and_applies_the_replies(t):
+    conn, i, root, ps, now = t
+    api = FakeAnthropic()
+    notes.tick(conn, api, now=now)
+    new = [post(conn, i, text, root, at=now - 3 * HOUR + n) for n, text in enumerate((
+        "Qdrant moved to its own box, with 1 GB", "On it"))]
+    other = post(conn, i, "The loft lights are too blue", at=now - 3 * HOUR + 5, title="Loft", channel="spark")
+    bid = notes.tick(conn, api, now=now)["sent"]
+    assert api.ids(bid) == [f"t{root}-{new[-1]}", f"t{other}-{other}"]                # one span a thread
+    req = api.server[bid]["requests"][0]["params"]
+    assert req == notes.request(notes.span_input(conn, root, now)) and f"[{new[0]}] " in req["messages"][0]["content"]
+    # in flight: nothing else goes, and the threads aren't sent again
+    router = post(conn, i, "Unrelated: the router is down", at=now - 3 * HOUR, title="Router")
+    assert notes.tick(conn, api, now=now + 60) == {"ended": None, "sent": None} and len(api.server) == 1
+    api.end(bid, {f"t{root}-{new[-1]}": reply([{"action": "add", "kind": "status", "about": "vector store",
+                                                "note": "Qdrant moved to its own box, with 1 GB",
+                                                "post_ids": [new[0]]}]),
+                  f"t{other}-{other}": reply([])})
+    out = notes.tick(conn, api, now=now + 120)
+    assert {k: out["ended"][k] for k in ("spans", "applied", "failed", "added", "skipped")} == \
+        {"spans": 2, "applied": 2, "failed": 0, "added": 1, "skipped": 0}
+    assert [(n["kind"], n["body"], db.loads(n["refs"])) for n in notes.kept(conn, root)] == \
+        [("status", "Qdrant moved to its own box, with 1 GB", [new[0]])]
+    # and with it ended, the thread that came due meanwhile goes out
+    assert api.ids(out["sent"]) == [f"t{router}-{router}"]
+    row = conn.execute("SELECT * FROM note_batches WHERE id = ?", (bid,)).fetchone()
+    assert (row["input"], row["output"], row["cache_read"], row["cache_write"]) == (2000, 240, 2580, 0)
+    # what it cost, at the Batches API's half of the list price, in the day's usage
+    spend = usage.summary(conn, days=1)["notes"]
+    assert (spend["total"]["batches"], spend["total"]["spans"], spend["total"]["input"]) == (1, 2, 2000)
+    assert spend["total"]["usd"] == pytest.approx(prices.api_usd("claude-sonnet-5-5", 2000, 240, 2580, 0) / 2)
+
+
+def test_failed_and_malformed_replies_are_tried_again_then_given_up(t):
+    conn, i, root, ps, now = t
+    api = FakeAnthropic()
+    notes.tick(conn, api, now=now)
+    threads = [post(conn, i, f"Thread {n}: the render took {n} minutes", at=now - 3 * HOUR + n, title=f"T{n}")
+               for n in range(5)]
+    good = post(conn, i, "The loft render took 52 s a frame", threads[4], at=now - 3 * HOUR + 10)
+    bid = notes.tick(conn, api, now=now)["sent"]
+    cid = dict(zip(threads, api.ids(bid)))
+    bad = {cid[threads[0]]: reply("Here are the notes: none"),                         # not JSON
+           cid[threads[1]]: errored("prompt is too long"),
+           cid[threads[2]]: reply([{"action": "add"}], stop="max_tokens"),             # cut short
+           cid[threads[3]]: reply('{"changes": "none"}')}                             # not a list
+    api.end(bid, bad | {cid[threads[4]]: reply([
+        {"action": "add", "kind": "rumour", "note": "x", "post_ids": [good]},            # rejected by apply
+        {"action": "add", "kind": "fact", "about": "loft render", "note": "The loft renders at 52 s a frame",
+         "post_ids": [good]}])})
+    out = notes.tick(conn, api, now=now + 60)
+    assert {k: out["ended"][k] for k in ("applied", "failed", "added", "skipped")} == \
+        {"applied": 1, "failed": 4, "added": 1, "skipped": 1}
+    assert [n["body"] for n in notes.kept(conn, threads[4])] == ["The loft renders at 52 s a frame"]
+    # the failed spans are due again, and go out again; at the third failure each is noted without notes
+    for attempt in (2, 3):
+        assert sorted(api.ids(out["sent"])) == sorted(cid[th] for th in threads[:4]), attempt
+        api.end(out["sent"], {c: errored("overloaded") for c in api.ids(out["sent"])})
+        out = notes.tick(conn, api, now=now + 60 * attempt)
+        assert out["ended"]["failed"] == 4
+    assert out["sent"] is None and notes.due(conn, now + 600) == []
+    assert all(notes.kept(conn, th) == [] for th in threads[:4])
+    assert {r[0] for r in conn.execute("SELECT tries FROM note_threads WHERE thread_id = ANY(?)", (threads[:4],))} \
+        == {0}
+
+
+def test_a_restart_mid_batch_carries_on_with_its_id(t, monkeypatch):
+    conn, i, root, ps, now = t
+    api = FakeAnthropic()
+    notes.tick(conn, api, now=now)
+    a = post(conn, i, "Qdrant moved to its own box", root, at=now - 3 * HOUR)
+    b = post(conn, i, "The loft lights are warmer at 3200 K", at=now - 3 * HOUR + 1, title="Loft")
+    bid = notes.tick(conn, api, now=now)["sent"]
+    api.end(bid, {f"t{root}-{a}": reply([{"action": "add", "kind": "fact", "about": "vector store",
+                                          "note": "Qdrant moved to its own box", "post_ids": [a]}]),
+                  f"t{b}-{b}": reply([{"action": "add", "kind": "fact", "about": "loft lights",
+                                       "note": "The loft lights are 3200 K now", "post_ids": [b]}])})
+    # core stops part way through applying the replies: the first is in, the batch is still open
+    apply = notes.apply
+
+    def stops_on_the_loft(conn, thread, span, changes, now=None):
+        if thread == b:
+            raise SystemExit("core stopped")
+        return apply(conn, thread, span, changes, now)
+    monkeypatch.setattr(notes, "apply", stops_on_the_loft)
+    with pytest.raises(SystemExit):
+        notes.tick(conn, api, now=now + 60)
+    assert len(notes.kept(conn, root)) == 1 and notes.kept(conn, b) == []
+    monkeypatch.setattr(notes, "apply", apply)
+    # started again with a new client: the batch found by the id core kept, the rest applied, nothing twice
+    out = notes.tick(conn, FakeAnthropic(api.server), now=now + 120)
+    assert (out["ended"]["spans"], out["ended"]["applied"]) == (2, 1)
+    assert [n["body"] for n in notes.kept(conn, root)] == ["Qdrant moved to its own box"]
+    assert [n["body"] for n in notes.kept(conn, b)] == ["The loft lights are 3200 K now"]
+    # a batch the API no longer has (made with another key): its spans go out again in a new one
+    c = post(conn, i, "Qdrant has 1 GB on its box", root, at=now - 2.5 * HOUR)
+    lost = notes.tick(conn, FakeAnthropic(api.server), now=now + 180)["sent"]
+    other_key = FakeAnthropic()
+    out = notes.tick(conn, other_key, now=now + 240)
+    assert out["ended"] is None and other_key.ids(out["sent"]) == [f"t{root}-{c}"]
+    assert "lost" in db.loads(conn.execute("SELECT result FROM note_batches WHERE id = ?", (lost,)).fetchone()[0])
+
+
+def test_no_key_no_notes(monkeypatch, env):
+    assert env["app"].state.ctx.notes is None             # the writer doesn't run; recall works as it did
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    assert notes.configured() == {"key": "sk-test", "model": "claude-sonnet-5-5", "thinking": "between_tools"}
+    monkeypatch.setenv("MB_NOTES_MODEL", "claude-haiku-4-5-20251001")
+    monkeypatch.setenv("MB_NOTES_THINKING", "default")
+    assert notes.configured()["model"] == "claude-haiku-4-5-20251001" and notes.configured()["thinking"] == "default"
+    monkeypatch.setenv("MB_NOTES_THINKING", "disabled")
+    with pytest.raises(settings.SettingError, match="MB_NOTES_THINKING='disabled'"):
+        notes.configured()
