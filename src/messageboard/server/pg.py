@@ -421,15 +421,16 @@ def words_search(kind: str, select: str, join: str, cond: str, typing: bool = Fa
                          WHERE EXISTS (SELECT 1 FROM words_terms WHERE kind = '{kind}' AND term = a.w)),
                typed AS ({typed}),
                starts AS (SELECT w FROM asked WHERE w NOT IN (SELECT term FROM known) UNION SELECT w FROM typed),
-               q AS (SELECT term FROM known
+               q AS MATERIALIZED (SELECT term FROM known
                      UNION SELECT e.term FROM starts a, LATERAL (
                          SELECT term FROM words_terms WHERE kind = '{kind}' AND term > a.w AND term < a.w || '~'
                          GROUP BY term ORDER BY count(*) DESC, term LIMIT 20) e
                      WHERE length(a.w) >= 3),
-               s AS (SELECT count(*)::float8 AS n, avg(len)::float8 AS avgdl FROM words_docs WHERE kind = '{kind}'),
-               t AS (SELECT q.term, (SELECT count(*) FROM words_terms x
-                                     WHERE x.kind = '{kind}' AND x.term = q.term)::float8 AS df FROM q),
-               hit AS (SELECT wt.doc_id, sum(ln(1 + (s.n - t.df + 0.5) / (t.df + 0.5)) * wt.tf * {K1 + 1}
+               s AS MATERIALIZED (SELECT count(*)::float8 AS n, avg(len)::float8 AS avgdl FROM words_docs
+                                  WHERE kind = '{kind}'),
+               t AS MATERIALIZED (SELECT q.term, (SELECT count(*) FROM words_terms x
+                                                  WHERE x.kind = '{kind}' AND x.term = q.term)::float8 AS df FROM q),
+               hit AS MATERIALIZED (SELECT wt.doc_id, sum(ln(1 + (s.n - t.df + 0.5) / (t.df + 0.5)) * wt.tf * {K1 + 1}
                                              / (wt.tf + {K1} * ({1 - B} + {B} * d.len / s.avgdl))) AS relevance
                        FROM t CROSS JOIN LATERAL (SELECT x.doc_id, x.tf FROM words_terms x
                                                   WHERE x.kind = '{kind}' AND x.term = t.term OFFSET 0) wt
@@ -1925,6 +1926,10 @@ BEGIN
         SELECT d.kind, d.id, coalesce(n.len, 0) FROM mb_words_docs() d
         LEFT JOIN (SELECT x.kind, x.doc_id, sum(x.tf) AS len FROM words_terms x GROUP BY x.kind, x.doc_id) n
             ON n.kind = d.kind AND n.doc_id = d.id;
+    -- the planner's statistics now, not when autovacuum gets to it: without them the first searches after a
+    -- rebuild planned badly (5 s on 10.5k posts)
+    ANALYZE words_terms;
+    ANALYZE words_docs;
     RETURN (SELECT count(*) FROM words_docs);
 END $$;
 DO $$ BEGIN

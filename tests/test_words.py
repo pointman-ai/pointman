@@ -188,9 +188,12 @@ def test_a_search_looks_its_words_up_rather_than_scanning_them(board_):
     conn.execute("ANALYZE words_terms")
     conn.execute("ANALYZE words_docs")
     for typing in (False, True):
-        plan = "\n".join(r[0] for r in conn.execute(
-            "EXPLAIN " + db.words_search("post", "hit.doc_id AS id", "", "true", typing), ("w17 w4242 postgr", 50)))
-        assert "Seq Scan on words_terms" not in plan, plan
+        plan = [r[0] for r in conn.execute("EXPLAIN (ANALYZE) " + db.words_search(
+            "post", "hit.doc_id AS id", "", "true", typing), ("w17 w4242 postgr", 50))]
+        assert not any("Seq Scan on words_terms" in line for line in plan), "\n".join(plan)
+        # and each step over it runs once a word, not once a posting (an inlined df did: 1.1 s on 10.5k posts)
+        loops = [int(re.search(r"loops=(\d+)", line)[1]) for line in plan if "words_terms" in line and "loops=" in line]
+        assert loops and max(loops) <= 5, "\n".join(plan)
     assert len(core_scores(conn, "w17 w4242")) == 120          # 60 documents each, none shared
 
 
