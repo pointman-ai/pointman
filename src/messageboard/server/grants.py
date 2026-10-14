@@ -14,6 +14,10 @@ the grants and never hold a WorkOS secret.
 - **A grant works once:** its `jti` is kept (grant_jtis) until the grant would be refused anyway.
 - **Who:** the workspace's member with that WorkOS user (identities, tool `workos`), made at their first sign-in.
   Their role is the grant's each time: api.pointman.ai keeps who's in the workspace, and as what.
+- **Shutting someone out** (`POST /v1/auth/revoke`): api.pointman.ai signs a removal with the same keys, `act`
+  `remove` and no role, email or name, before it takes them out of the workspace there. Core takes that member out
+  of the workspace and deletes every token of theirs (apps, nodes), so their devices stop at once. A grant is never
+  a removal and a removal never a grant (`act`); each works once, from the same jtis.
 """
 
 from __future__ import annotations
@@ -67,11 +71,11 @@ def keys(iss: str) -> jwt.PyJWKClient:
         return _clients[iss]
 
 
-def verify(grant: str, iss: str, audience: str) -> dict:
-    """The grant's claims, if `iss` signed it for this core (`audience`) and it's still good. Fetches iss's keys
-    when it must, so call it outside a transaction."""
+def _checked(token: str, iss: str, audience: str) -> dict:
+    """A grant's or a removal's claims, if `iss` signed it for this core (`audience`) and it's still good. Fetches
+    iss's keys when it must, so call it outside a transaction."""
     try:
-        header = jwt.get_unverified_header(grant)
+        header = jwt.get_unverified_header(token)
     except jwt.InvalidTokenError:
         raise _invalid("that isn't a grant") from None
     if header.get("alg") != "ES256":
@@ -85,7 +89,7 @@ def verify(grant: str, iss: str, audience: str) -> dict:
     except (jwt.PyJWKClientError, jwt.PyJWKSetError):
         raise _invalid(f"{iss} has no key {kid!r}") from None
     try:
-        claims = jwt.decode(grant, key.key, algorithms=["ES256"], issuer=iss, audience=audience, leeway=LEEWAY,
+        claims = jwt.decode(token, key.key, algorithms=["ES256"], issuer=iss, audience=audience, leeway=LEEWAY,
                             options={"require": ["iss", "aud", "sub", "jti", "iat", "exp"], "strict_aud": True})
     except jwt.ExpiredSignatureError:
         raise _expired("that grant has expired: ask for another") from None
@@ -93,34 +97,62 @@ def verify(grant: str, iss: str, audience: str) -> dict:
         raise _invalid(f"that grant isn't good here: {e}") from None
     if claims["exp"] - claims["iat"] > MAX_LIFE:
         raise _invalid(f"a grant is good for at most {MAX_LIFE} s")
-    if claims.get("role") not in ROLES:
-        raise _invalid("a grant's role is owner, admin or member")
     if not isinstance(claims.get("ws"), str) or not claims["ws"]:
         raise _invalid("a grant names its workspace (ws)")
-    if not all(isinstance(claims.get(k) or "", str) for k in ("email", "name")) or not claims["sub"] or not claims["jti"]:
+    if not isinstance(claims["sub"], str) or not claims["sub"] or not isinstance(claims["jti"], str) or not claims["jti"]:
+        raise _invalid("a grant's sub and jti are strings")
+    return claims
+
+
+def verify(grant: str, iss: str, audience: str) -> dict:
+    """A sign-in grant's claims (see _checked). A removal is refused here."""
+    claims = _checked(grant, iss, audience)
+    if "act" in claims:
+        raise _invalid("that's a removal, not a sign-in grant")
+    if claims.get("role") not in ROLES:
+        raise _invalid("a grant's role is owner, admin or member")
+    if not all(isinstance(claims.get(k) or "", str) for k in ("email", "name")):
         raise _invalid("a grant's sub, jti, email and name are strings")
     return claims
+
+
+def verify_removal(token: str, iss: str, audience: str) -> dict:
+    """A removal's claims (see _checked): `act` is `remove`."""
+    claims = _checked(token, iss, audience)
+    if claims.get("act") != "remove":
+        raise _invalid("that isn't a removal (act remove)")
+    return claims
+
+
+def _once(conn, claims: dict) -> None:
+    """Keep the grant's jti, or refuse it when it's been used."""
+    conn.execute("DELETE FROM grant_jtis WHERE expires_at < ?", (db.now(),))
+    if conn.execute("INSERT INTO grant_jtis (jti, expires_at) VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING jti",
+                    (claims["jti"], claims["exp"] + LEEWAY)).fetchone() is None:
+        raise _expired("that grant has been used: ask for another")
+
+
+def _workspace(conn, slug: str) -> int:
+    ws = conn.execute("SELECT id FROM workspaces WHERE slug = ?", (slug,)).fetchone()
+    if ws is None:
+        raise GrantError(404, "not_found", "no such workspace")
+    return ws["id"]
 
 
 def sign_in(conn, claims: dict, device: str | None, kind: str) -> tuple[str, int, int]:
     """Trade a checked grant's claims for a device's app token, once: (token, member_id, workspace_id). Inside a
     transaction, so a grant refused here (no such workspace) can still be used."""
     t = db.now()
-    conn.execute("DELETE FROM grant_jtis WHERE expires_at < ?", (t,))
-    if conn.execute("INSERT INTO grant_jtis (jti, expires_at) VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING jti",
-                    (claims["jti"], claims["exp"] + LEEWAY)).fetchone() is None:
-        raise _expired("that grant has been used: ask for another")
-    ws = conn.execute("SELECT id FROM workspaces WHERE slug = ?", (claims["ws"],)).fetchone()
-    if ws is None:
-        raise GrantError(404, "not_found", "no such workspace")
+    _once(conn, claims)
+    ws_id = _workspace(conn, claims["ws"])
     email = claims.get("email") or ""
-    member_id = mirrors.member_for(conn, ws["id"], TOOL, claims["sub"])
+    member_id = mirrors.member_for(conn, ws_id, TOOL, claims["sub"])
     if member_id is None:
         member_id = new_person(conn, claims.get("name") or "", email)
-        mirrors.set_identity(conn, ws["id"], TOOL, claims["sub"], member_id, email or None)
+        mirrors.set_identity(conn, ws_id, TOOL, claims["sub"], member_id, email or None)
     conn.execute("""INSERT INTO workspace_members (workspace_id, member_id, role, joined_at) VALUES (?, ?, ?, ?)
                     ON CONFLICT (workspace_id, member_id) DO UPDATE SET role = excluded.role""",
-                 (ws["id"], member_id, claims["role"], t))
+                 (ws_id, member_id, claims["role"], t))
     label = (device or "").strip()[:64] or "a new device"
     token = f"mb_{secrets.token_urlsafe(24)}"
     tid = conn.execute("INSERT INTO tokens (name, role, token_hash, member_id, created_at, paired_at) "
@@ -128,8 +160,30 @@ def sign_in(conn, claims: dict, device: str | None, kind: str) -> tuple[str, int
                        (label, hash_token(token), member_id, t, t)).fetchone()[0]
     audit.record(conn, member_id, "auth.grant", f"app_{tid}",
                  {"name": label, "kind": kind, "role": claims["role"], "sub": claims["sub"]},
-                 token_id=tid, token_kind="app", workspace_id=ws["id"])
-    return token, member_id, ws["id"]
+                 token_id=tid, token_kind="app", workspace_id=ws_id)
+    return token, member_id, ws_id
+
+
+def remove(conn, claims: dict) -> tuple[int | None, list[int]]:
+    """Take a checked removal's WorkOS user out of its workspace, once: (member_id, the ids of their tokens now
+    deleted), or (None, []) for someone who never signed in here. Their identity stays, so a person invited back
+    is the same member again. Inside a transaction."""
+    _once(conn, claims)
+    ws_id = _workspace(conn, claims["ws"])
+    member_id = mirrors.member_for(conn, ws_id, TOOL, claims["sub"])
+    if member_id is None:
+        return None, []
+    left = conn.execute("DELETE FROM workspace_members WHERE workspace_id = ? AND member_id = ? RETURNING role",
+                        (ws_id, member_id)).fetchone()
+    ids = [r[0] for r in conn.execute("SELECT id FROM tokens WHERE member_id = ? ORDER BY id", (member_id,))]
+    if ids:
+        marks = ",".join("?" * len(ids))
+        conn.execute(f"DELETE FROM node_machines WHERE token_id IN ({marks})", ids)     # admin.revoke_token's order
+        conn.execute(f"DELETE FROM tokens WHERE id IN ({marks})", ids)
+    audit.record(conn, member_id, "auth.remove", f"@{board.member(conn, member_id)['handle']}",
+                 {"by": claims["iss"], "sub": claims["sub"], "role": left["role"] if left else None, "tokens": len(ids)},
+                 workspace_id=ws_id)
+    return member_id, ids
 
 
 def new_person(conn, name: str, email: str) -> int:

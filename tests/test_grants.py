@@ -66,6 +66,14 @@ class Issuer:
         return jwt.encode({k: v for k, v in body.items() if v is not None},
                           key if key is not None else self.keys[kid], algorithm=alg, headers={"kid": kid})
 
+    def removal(self, kid: str = "k1", **claims) -> str:
+        """A removal as api.pointman.ai signs one (cloud Signer.removal): Sam is out of James's workspace."""
+        now = int(time.time())
+        body = {"iss": self.url, "aud": CORE, "sub": "user_01SAM", "ws": "james", "act": "remove",
+                "jti": secrets.token_hex(12), "iat": now, "exp": now + 60, **claims}
+        return jwt.encode({k: v for k, v in body.items() if v is not None}, self.keys[kid], algorithm="ES256",
+                          headers={"kid": kid})
+
 
 @pytest.fixture
 def issuer(monkeypatch):
@@ -249,3 +257,147 @@ def test_no_cors_by_default(env):  # noqa: F811
     pre = c.options("/v1/me", headers={"Origin": CONSOLE, "Access-Control-Request-Method": "GET"})
     assert "access-control-allow-origin" not in pre.headers
     assert "access-control-allow-origin" not in c.get("/v1/me", headers={**env["james"], "Origin": CONSOLE}).headers
+
+
+# ---------------------------------------------------------------- a hosted workspace's core (thread 9927, cells)
+
+
+def revoke(core, removal: str):
+    return core["client"].post("/v1/auth/revoke", json={"removal": removal})
+
+
+def test_a_hosted_workspace_is_named_before_anyone_joins(tmp_path, monkeypatch, issuer):
+    """MB_WORKSPACE_SLUG: a new core for `acme` is `acme` from its first start, so the grants into it work, and
+    the first person to join doesn't rename it after themselves."""
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("MB_GRANT_ISSUER", issuer.url)
+    monkeypatch.setenv("MB_WORKSPACE_SLUG", "acme")
+    with TestClient(create_app(tmp_path)) as c:
+        r = c.post("/v1/auth/grant", json={"grant": issuer.grant(ws="acme", role="owner"),
+                                           "device": {"name": "Sam's Mac", "kind": "desktop"}})
+        assert r.status_code == 200, r.text
+        sam = {"Authorization": f"Bearer {r.json()['token']}"}
+        assert c.get("/v1/me", headers=sam).json()["workspaces"] == [
+            {"id": "ws_1", "slug": "acme", "name": "acme", "role": "owner"}]
+        # a second person, and a start again: still acme
+        assert c.post("/v1/auth/grant", json={"grant": issuer.grant(ws="acme", sub="user_02", name="Ana"),
+                                              "device": {"name": "Ana's iPhone", "kind": "mobile"}}).status_code == 200
+    with TestClient(create_app(tmp_path)) as c:
+        assert c.get("/v1/me", headers=sam).json()["workspaces"][0]["slug"] == "acme"
+    # a board already named keeps its name
+    monkeypatch.setenv("MB_WORKSPACE_SLUG", "other")
+    with TestClient(create_app(tmp_path)) as c:
+        assert c.get("/v1/me", headers=sam).json()["workspaces"][0]["slug"] == "acme"
+
+
+def test_without_the_setting_a_new_board_is_still_named_after_its_first_person(tmp_path, monkeypatch, issuer):
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("MB_GRANT_ISSUER", issuer.url)
+    with TestClient(create_app(tmp_path)):
+        conn = db.connect(tmp_path / "board.db")
+        assert conn.execute("SELECT slug FROM workspaces").fetchone()["slug"] == "board"
+        make_token(tmp_path, "james", "member", "human")
+        assert conn.execute("SELECT slug FROM workspaces").fetchone()["slug"] == "james"
+
+
+@pytest.mark.parametrize("bad", ["Acme", "acme co", "-acme", "a" * 33, "acme.pointman"])
+def test_a_slug_that_isnt_one_stops_core(tmp_path, monkeypatch, bad):
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("MB_WORKSPACE_SLUG", bad)
+    with pytest.raises(RuntimeError, match="MB_WORKSPACE_SLUG"):
+        create_app(tmp_path)
+
+
+def test_a_removal_shuts_someone_out(core, issuer):
+    c = core["client"]
+    phone = trade(core, issuer.grant()).json()
+    mac = trade(core, issuer.grant(), name="Sam's Mac", kind="desktop").json()
+    sam = {"Authorization": f"Bearer {phone['token']}"}
+    assert c.get("/v1/me", headers=sam).status_code == 200
+    handles = lambda: {m["handle"] for m in c.get("/v1/workspaces/ws_1/members", headers=core["james"]).json()}  # noqa: E731
+    assert "sam-rivers" in handles()
+
+    r = revoke(core, issuer.removal())
+    assert r.status_code == 200, r.text
+    assert r.json() == {"removed": True, "member": "sam-rivers", "tokens": 2}
+    # both devices stop at once, and they're out of the workspace
+    for token in (phone["token"], mac["token"]):
+        assert c.get("/v1/me", headers={"Authorization": f"Bearer {token}"}).status_code == 401
+    assert "sam-rivers" not in handles()
+    audit = c.get("/v1/workspaces/ws_1/audit", headers=core["james"]).json()["items"]
+    removed = [a for a in audit if a["action"] == "auth.remove"]
+    assert len(removed) == 1 and removed[0]["target"] == "@sam-rivers"
+    # core starting again doesn't put them back (db._migrate_data joins everyone only on a board from before
+    # workspaces)
+    with TestClient(create_app(core["data"])) as again:
+        assert "sam-rivers" not in {m["handle"] for m in again.get("/v1/workspaces/ws_1/members",
+                                                                    headers=core["james"]).json()}
+    # James is untouched
+    assert c.get("/v1/me", headers=core["james"]).json()["workspaces"][0]["role"] == "owner"
+
+    # invited back, they're the same member again
+    back = trade(core, issuer.grant())
+    assert back.status_code == 200 and back.json()["member"] == phone["member"]
+    assert "sam-rivers" in handles()
+
+
+def test_a_removal_for_someone_who_never_signed_in(core, issuer):
+    r = revoke(core, issuer.removal(sub="user_09NEVER"))
+    assert r.status_code == 200 and r.json() == {"removed": False, "member": None, "tokens": 0}
+
+
+def test_removals_and_grants_never_pass_for_each_other(core, issuer):
+    trade(core, issuer.grant())
+    # a grant sent as a removal, a removal sent as a grant
+    r = revoke(core, issuer.grant())
+    assert r.status_code == 401 and error(r) == "invalid_grant"
+    r = trade(core, issuer.removal())
+    assert r.status_code == 401 and error(r) == "invalid_grant"
+    # a removal with a role and the rest still isn't a grant
+    r = trade(core, issuer.grant(act="remove"))
+    assert r.status_code == 401 and error(r) == "invalid_grant"
+    assert revoke(core, issuer.removal(act="delete")).status_code == 401
+    conn = db.connect(core["data"] / "board.db")
+    assert conn.execute("SELECT COUNT(*) FROM workspace_members wm JOIN members m ON m.id = wm.member_id "
+                        "WHERE m.handle = 'sam-rivers'").fetchone()[0] == 1       # still in
+
+
+@pytest.mark.parametrize("why, make, code", [
+    ("another core's", lambda i: i.removal(aud="https://someone.pointman.network"), "invalid_grant"),
+    ("another issuer's", lambda i: i.removal(iss="https://api.evil.example"), "invalid_grant"),
+    ("signed by another key", lambda i: jwt.encode(
+        {"iss": i.url, "aud": CORE, "sub": "user_01SAM", "ws": "james", "act": "remove", "jti": "x",
+         "iat": int(time.time()), "exp": int(time.time()) + 60},
+        ec.generate_private_key(ec.SECP256R1()), algorithm="ES256", headers={"kid": "k1"}), "invalid_grant"),
+    ("no jti", lambda i: i.removal(jti=None), "invalid_grant"),
+    ("no workspace named", lambda i: i.removal(ws=None), "invalid_grant"),
+    ("good for too long", lambda i: i.removal(exp=int(time.time()) + 600), "invalid_grant"),
+    ("expired", lambda i: i.removal(iat=int(time.time()) - 200, exp=int(time.time()) - 100), "grant_expired"),
+])
+def test_bad_removals_are_refused(core, issuer, why, make, code):
+    trade(core, issuer.grant())
+    r = revoke(core, make(issuer))
+    assert r.status_code == 401 and error(r) == code, (why, r.text)
+    conn = db.connect(core["data"] / "board.db")
+    assert conn.execute("SELECT COUNT(*) FROM tokens t JOIN members m ON m.id = t.member_id "
+                        "WHERE m.handle = 'sam-rivers'").fetchone()[0] == 1
+
+
+def test_a_removal_works_once_and_for_its_own_workspace(core, issuer):
+    trade(core, issuer.grant())
+    removal = issuer.removal()
+    assert revoke(core, removal).status_code == 200
+    used = revoke(core, removal)
+    assert used.status_code == 401 and error(used) == "grant_expired"
+    other = revoke(core, issuer.removal(ws="someone-else"))
+    assert other.status_code == 404 and error(other) == "not_found"
+
+
+def test_removals_are_off_unless_the_issuer_is_set(core, issuer, monkeypatch):
+    monkeypatch.delenv("MB_GRANT_ISSUER")
+    r = revoke(core, issuer.removal())
+    assert r.status_code == 404 and error(r) == "not_found"
+
+
+def test_the_revoke_route_isnt_the_apps(core):
+    assert "/auth/revoke" not in core["client"].get("/v1/openapi.json").json()["paths"]

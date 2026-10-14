@@ -14,7 +14,7 @@ from .. import audit, avatars, board, db as core_db, devices, grants, node_bindi
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (ApiCallOut, AppOut, AuditOut, Grant, Granted, GrantedMember, MachineDecision, MachineKeyOut, MeChanges,
                      MeOut, MemberOut, NodeOut, MemberChanges, NewPairing, NodePublishingOut, Page, ResidentSessionOut, SessionUsageOut, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
-                     PushDevice, PushRegistered, WorkspaceOut)
+                     PushDevice, PushRegistered, Removal, Removed, WorkspaceOut)
 
 router = APIRouter()
 log = logging.getLogger("messageboard.v1.people")
@@ -147,6 +147,30 @@ def redeem_grant(body: Grant, request: Request, c: sqlite3.Connection = Depends(
     return Granted(token=token, member=GrantedMember(id=encode("member", member_id),
                                                      handle=board.member(c, member_id)["handle"]),
                    workspace=encode("workspace", workspace_id))
+
+
+@router.post("/auth/revoke", response_model=Removed, include_in_schema=False)
+def revoke_grant(body: Removal, request: Request, c: sqlite3.Connection = Depends(conn)):
+    """api.pointman.ai shuts someone out (grants.py): with a removal it signed for this core, their member leaves
+    the workspace, every token of theirs is deleted and the terminals those opened close. Not the apps': no token
+    needed, and bad removals count against the address as bad grants do. 404 on a core that doesn't take grants."""
+    if not (iss := grants.issuer()):
+        raise ApiError(404, "not_found", "this core doesn't take sign-in grants")
+    address = request.client.host if request.client else "?"
+    try:
+        claims = grants.verify_removal(body.removal, iss, request.app.state.ctx.base_url(request))
+        with core_db.transaction(c):
+            member_id, ids = grants.remove(c, claims)
+    except grants.GrantError as e:
+        if e.status == 401:
+            limited(("unauthenticated", address), *FAILED_AUTH, "sign-in attempts")
+        raise ApiError(e.status, e.code, str(e)) from None
+    if ids:
+        marks = ",".join("?" * len(ids))
+        for t in c.execute(f"SELECT id FROM terminals WHERE token_id IN ({marks}) AND closed_at IS NULL", ids).fetchall():
+            request.app.state.ctx.streams.terminals.close_now(t["id"], "removed from the workspace")
+    return Removed(removed=member_id is not None, tokens=len(ids),
+                   member=board.member(c, member_id)["handle"] if member_id is not None else None)
 
 
 @router.get("/me/progress", response_model=ProgressOut, tags=["you"])

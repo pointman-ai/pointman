@@ -1358,6 +1358,17 @@ class Granted(BaseModel):
     workspace: str = Field(description="the workspace it signed in to (ws_…)")
 
 
+class Removal(BaseModel):
+    """api.pointman.ai shutting someone out of the workspace (grants.py): a removal it signed."""
+    removal: str = Field(min_length=1, max_length=8192, description="the removal, as api.pointman.ai signed it (a JWT)")
+
+
+class Removed(BaseModel):
+    removed: bool = Field(description="whether they were a member here (False: they never signed in)")
+    member: str | None = Field(description="their handle here")
+    tokens: int = Field(description="how many of their tokens (apps, nodes) were deleted")
+
+
 class ProgressOut(BaseModel):
     """What a person has done, counted for the looks they unlock (which look needs what is the apps')."""
     days_on_board: int = Field(description="days with at least one post of yours")

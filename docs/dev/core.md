@@ -91,6 +91,18 @@ secret. `server/grants.py`; tests in `tests/test_grants.py`.
 - **CORS:** `MB_CORS_ORIGINS` (comma-separated, none by default) lets those pages call /v1 from a
   browser, for the console at `https://console.pointman.ai`. Only the `Authorization` and
   `Content-Type` headers, and never cookies.
+- **Shutting someone out:** `POST /v1/auth/revoke` `{removal}`, with no token, not in the apps' spec.
+  api.pointman.ai signs the removal with the same keys before it takes someone out of a workspace
+  there: claims `iss`, `aud`, `sub`, `ws`, `act: "remove"`, `jti`, `iat`, `exp` (60 s). Their member
+  leaves the workspace, every token of theirs (apps, nodes) is deleted, and the terminals those
+  opened close. The answer is `{removed, member, tokens}`; `removed` is false for someone who never
+  signed in here. Their identity stays, so a person invited back is the same member. A grant is
+  never taken as a removal, nor a removal as a grant (`act`). Errors as the grant's; audited as
+  `auth.remove`. A start no longer joins everyone to workspace 1 again (only a board from before
+  workspaces, once), so someone taken out stays out.
+- **A hosted workspace's core** (deploy/cells) is named before anyone joins: `MB_WORKSPACE_SLUG=acme`
+  makes a new core's workspace `acme`, so grants for it work, and the first person to join doesn't
+  rename it after themselves.
 
 ## API v1
 

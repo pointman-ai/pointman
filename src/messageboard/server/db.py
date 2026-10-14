@@ -200,7 +200,14 @@ def _migrate_data(conn) -> None:
         slug, name = (row["handle"], f"{row['name']}'s board") if row else ("board", "Board")
         conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (1, ?, ?, ?)", (slug, name, now()))
         reset_id_sequence(conn, "workspaces")
-    if conn.execute("SELECT COUNT(*) FROM members").fetchone()[0] > 0:
+    # a hosted workspace's core (MB_WORKSPACE_SLUG, thread 9927): named before anyone joins, since the grants
+    # into it name it, and then the first person to join doesn't rename it (members_join_the_workspace)
+    if slug := workspace_slug():
+        conn.execute("UPDATE workspaces SET slug = ?, name = ? WHERE id = 1 AND slug = 'board'", (slug, slug))
+    # once, on a board from before workspaces: on later starts, someone taken out of the workspace
+    # (grants.remove) stays out
+    if conn.execute("SELECT COUNT(*) FROM members").fetchone()[0] > 0 \
+            and conn.execute("SELECT 1 FROM workspace_members LIMIT 1").fetchone() is None:
         owner = owner_member(conn)
         # everyone on a one-workspace board belongs to it: its owner, the other people, the agents
         conn.execute("""INSERT INTO workspace_members (workspace_id, member_id, role, joined_at)
@@ -284,6 +291,15 @@ def prune_events(conn, days: float = EVENT_DAYS) -> int:
     conn.execute("DELETE FROM run_activity WHERE at < ?", (now() - RUN_ACTIVITY_DAYS * 86400,))
     conn.execute("DELETE FROM app_timings WHERE received_at < ?", (now() - TIMING_DAYS * 86400,))
     return conn.execute("DELETE FROM events WHERE at < ?", (now() - days * 86400,)).rowcount
+
+
+def workspace_slug() -> str | None:
+    """MB_WORKSPACE_SLUG, checked as a slug is (board.rename's rule), or None when it isn't set."""
+    slug = (env("WORKSPACE_SLUG") or "").strip()
+    if slug and not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,31}", slug):
+        raise RuntimeError(f"MB_WORKSPACE_SLUG {slug!r}: 1-32 lowercase letters, digits, - or _, starting with a "
+                           "letter or digit")
+    return slug or None
 
 
 def owner_member(conn) -> int:
