@@ -41,8 +41,9 @@ decays it to now and doesn't write anything.
   again.
 - **Posts to threads:** a thread's score on each side is its best post's score plus 0.3 × its next best. Summing
   every post let the longest threads win every query (MRR 0.84 → 0.39).
-- **Fusing:** reciprocal rank fusion, `Σ w / (60 + rank)`, with meaning counted ×2. Threads and tasks are fused
-  separately, so each has its own best at the top.
+- **Fusing:** reciprocal rank fusion, `Σ w / (60 + rank)`, words and meaning alike (with BM25 and modernbert,
+  bench/search's top 8 grid settings all weigh meaning 1; held out, threads MRR 0.90 against 0.89 at ×2). Threads
+  and tasks are fused separately, so each has its own best at the top.
 - **Running:** in `deploy/docker-compose.yml`: `search` (the API and the model, one CPU, 768 MB at most: ~400 MB
   loaded, 610 MB at most while it embeds, one post at a time) and `qdrant` (512 MB at most). They took the unused
   router's place on 13 October (with TEI and bge-small until the model moved into the service). The search image

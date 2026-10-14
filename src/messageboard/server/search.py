@@ -33,7 +33,8 @@ from ..env import env
 log = logging.getLogger("messageboard.search")
 
 RRF_K = 60
-WEIGHTS = {"words": 1.0, "meaning": 2.0}          # ranked()'s (bench/search)
+WEIGHTS = {"words": 1.0, "meaning": 1.0}          # ranked()'s (bench/search: with BM25 and modernbert, the grid's
+                                                  # top 8 all weigh meaning 1; held out 0.90 against 0.89 at 2)
 SEARCH_WEIGHTS = {"words": 1.0, "meaning": 1.0}   # search()'s, for a question (MorpheusBench)
 # a search that asks a question leans on meaning (MorpheusBench's navboost.QUESTION)
 QUESTION = re.compile(r"^(why|how|what|when|who|whom|which|where|did|does|do|is|are|was|were|should|can|could|"
@@ -268,7 +269,7 @@ def ranked(conn, member_id: int, query: str, limit: int = 20, service: Service |
     [{kind, id, score, relevance, nav, recency, row}], row the thread's first post or the item.
 
     Each side scores posts (words: full-text relevance; meaning: cosine), a thread is thread_score of
-    its posts' scores, an item scores as itself; each side's ranking is fused (RRF, meaning ×2) per kind,
+    its posts' scores, an item scores as itself; each side's ranking is fused (RRF, WEIGHTS) per kind,
     so threads and items each have their own best at the top, then
         score = relevance / best relevance + W_REC × recency(last activity) + W_NAV × (nav − 0.5)
     Filters as for posts (from:, in:, has:, is:, before:, after:): a thread is found by its posts that

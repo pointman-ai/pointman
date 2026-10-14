@@ -162,7 +162,7 @@ class FakeService:
         self.item_deletes.extend(ids)
 
 
-def test_meaning_summed_into_threads_fused_and_checked_again(b):
+def test_meaning_summed_into_threads_fused_and_checked_again(b, monkeypatch):
     conn, i = b
     words = board.post(conn, i["eng"], i["scene"], "the upload stalled on HTTP/2", title="HTTP/2")
     meaning = board.post(conn, i["eng"], i["editor"], "pasted screenshots hung", title="Screenshots")
@@ -175,10 +175,17 @@ def test_meaning_summed_into_threads_fused_and_checked_again(b):
                        ("item", task, 0.75), ("item", elsewhere, 0.95)])
     hits = search.ranked(conn, i["james"], "why did uploads hang", 10, svc)
     found = keys(hits)
-    # the task is found both ways ("hangs"), so it's first; meaning counts double, so its thread beats the
-    # words' thread; the DM and the other workspace's item are dropped
-    assert found == [("item", task), ("thread", meaning), ("thread", words)]
+    # the task is found both ways ("hangs"), so it's first; each thread is found one way, and words and meaning
+    # weigh alike; the DM and the other workspace's item are dropped
+    assert found[0] == ("item", task) and set(found[1:]) == {("thread", meaning), ("thread", words)}
     assert ("thread", private) not in found and ("item", elsewhere) not in found
+    # the weights decide: meaning ×2 puts its thread above the words' thread
+    monkeypatch.setitem(search.WEIGHTS, "meaning", 2.0)
+    assert keys(search.ranked(conn, i["james"], "why did uploads hang", 10, svc)) == \
+        [("item", task), ("thread", meaning), ("thread", words)]
+    monkeypatch.undo()
+    svc.asked.clear()
+    search.ranked(conn, i["james"], "why did uploads hang", 10, svc)
     # one question per kind, posts with the channels and items with the workspaces the viewer may see
     assert [a["kinds"] for a in svc.asked] == [["post"], ["item"]]
     assert svc.asked[0]["channels"] == search.visible_channels(conn, i["james"]) and svc.asked[1]["workspaces"] == [1]
