@@ -94,3 +94,17 @@ API v1 (`v1/memories.py`, tag `memory`), the caller's own memories only:
 Search's clicks are logged once, by the engagement log and `search_impressions` ([search.md](search.md#engagement-and-navboost)):
 what a person's search showed, and which result they opened and stayed in. Agents' searches and reads aren't
 kept there; recall doesn't log anything of its own.
+
+## The model
+
+The search service runs `nomic-ai/modernbert-embed-base` as int8 ONNX in its own process
+([search.md](search.md#retrieval-words-and-meaning)), as MorpheusBench's `deploy/embedder/embedder.py` runs it:
+`search_query: ` before a query and `search_document: ` before a document, a document's first 2,000 characters and
+512 tokens, the mean of the last hidden state, normalised, and one text a call with onnxruntime's arena off (a batch
+of 16 held 2.8 GB). `deploy/search/model.py` makes it when the image is built: the repo's fp32 ONNX and tokenizer at
+a pinned revision, each checked against its sha256, quantised as the bench did (dynamic QInt8, per channel, reduced
+range). With onnxruntime 1.31.0 the file is the bench's to the byte (`1efe65ad…`); the build log prints its sha256.
+
+Measured on mac-m4: ~400 MB once loaded and 610 MB at most over 400 posts, a query in ~9 ms of CPU, a post in
+~110 ms. Core's x86 is slower a thread, so the first index of the board's posts takes about 15–30 minutes of the
+service's one CPU, once.

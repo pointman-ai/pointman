@@ -31,8 +31,10 @@ decays it to now and doesn't write anything.
 - **Words:** BM25 over core's words index (`db.words_search`; [postgres.md](postgres.md#search)), for posts (with
   their thread's title) and tasks: the words and scores of MorpheusBench's `retrievers.BM25` (thread 7286), tested
   against its code. A word the index doesn't have is the start of one; a quoted phrase must be there whole.
-- **Meaning:** the search service (`deploy/search`) embeds each post and each task with `bge-small-en-v1.5` in TEI,
-  and keeps the vectors in Qdrant. Posts keep their id as the point id. Tasks get a UUID made from kind and id, since
+- **Meaning:** the search service (`deploy/search`) embeds each post, task and agent's memory with
+  `modernbert-embed-base` (int8 ONNX, in its own process: MorpheusBench's pick, thread 7286, gold v2 nDCG@10 0.441
+  against bge-small's 0.367), and keeps the vectors in Qdrant. A post is embedded as the bench embedded it:
+  `#channel › thread title`, then `[id] time @author: text`. Posts keep their id as the point id. Tasks get a UUID made from kind and id, since
   ids are only unique within a kind. Core sends documents through two outboxes (`search_outbox`,
   `search_outbox_items`), so a restart on either side loses nothing. The service never decides who may see what:
   core asks it only about the channels (posts) and workspaces (tasks) the viewer can see, then checks every hit
@@ -41,10 +43,12 @@ decays it to now and doesn't write anything.
   every post let the longest threads win every query (MRR 0.84 → 0.39).
 - **Fusing:** reciprocal rank fusion, `Σ w / (60 + rank)`, with meaning counted ×2. Threads and tasks are fused
   separately, so each has its own best at the top.
-- **Running:** on the board's server since 13 October, in `deploy/docker-compose.yml`: `search` (the API), `tei`
-  (`bge-small-en-v1.5` on the CPU, 1 GB at most; about 0.5 GB used) and `qdrant` (512 MB at most). They took the
-  unused router's place. Core fills an empty index itself (a new box, a new model), and if the service is down,
-  search falls back to words alone.
+- **Running:** in `deploy/docker-compose.yml`: `search` (the API and the model, one CPU, 768 MB at most: ~400 MB
+  loaded, 610 MB at most while it embeds, one post at a time) and `qdrant` (512 MB at most). They took the unused
+  router's place on 13 October (with TEI and bge-small until the model moved into the service). The search image
+  is built in Actions beside core's (`deploy/search/model.py` makes the model, which takes ~2.6 GB) and push.sh
+  pulls it. Core fills an empty index itself (a new box, a new model: the collection is named after it), and if
+  the service is down, search falls back to words alone.
 - **Where:** `search.ranked()`, at `GET /v1/workspaces/{ws}/search/ranked?kinds=thread,item`,
   `/api/search/ranked`, and in the MCP `search` tool with `find="threads"`, `"tasks"` or `"threads,tasks"`.
 - **The post search** (`search.search`: `/v1/…/search`, `/api/search`, the MCP `search` tool's posts) follows

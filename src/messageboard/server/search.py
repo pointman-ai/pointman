@@ -1,7 +1,7 @@
 """Search by words and meaning (thread 868; PRD: "Search and file indexing").
 
 Words: board.search, BM25 over core's words index (db.words_search). Meaning: the search service
-(deploy/search: Qdrant and an embedding model in TEI), when MB_SEARCH_URL is set. search() finds posts
+(deploy/search: Qdrant, and modernbert-embed-base in its own process), when MB_SEARCH_URL is set. search() finds posts
 by words alone unless the search asks a question (why, how, did...): then words and meaning, fused
 alike (MorpheusBench's 435 typed board searches, thread 7286: words alone 0.571 nDCG@10 against 0.546
 for meaning ×2; meaning for questions only, 0.591). Every result is checked again against what the
@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import logging
 import re
+import time
 
 import httpx
 
@@ -38,7 +39,7 @@ SEARCH_WEIGHTS = {"words": 1.0, "meaning": 1.0}   # search()'s, for a question (
 QUESTION = re.compile(r"^(why|how|what|when|who|whom|which|where|did|does|do|is|are|was|were|should|can|could|"
                       r"will|has|have)\b", re.I)
 CANDIDATES = 50          # from each side, before fusing
-BATCH = 64               # posts a drain sends at once
+BATCH = 32               # posts a drain sends at once (the service embeds them one at a time on one CPU: seconds)
 # ranked(): threads and items (bench/search's grid on 80 questions, checked on 50 held out: README)
 KINDS = ("thread", "item")
 POSTS = 200              # posts from each side, before they're summed into threads
@@ -53,12 +54,14 @@ W_REC = 0.02             # recent activity: + W_REC × recency on relevance scal
 class Service:
     """The search service's API (deploy/search/service.py)."""
 
-    def __init__(self, url: str, http: httpx.Client | None = None, timeout: float = 2.0):
+    def __init__(self, url: str, http: httpx.Client | None = None, timeout: float = 2.0, indexing: float = 120.0):
+        """timeout: a search's (someone is waiting); indexing: a batch's, which the model embeds on one CPU."""
         self.url = url.rstrip("/")
-        self.http = http or httpx.Client(timeout=timeout)
+        self.http = http or httpx.Client()
+        self.timeout, self.indexing = timeout, indexing
 
-    def _post(self, path: str, body: dict) -> dict:
-        r = self.http.post(self.url + path, json=body)
+    def _post(self, path: str, body: dict, timeout: float | None = None) -> dict:
+        r = self.http.post(self.url + path, json=body, timeout=timeout or self.indexing)
         r.raise_for_status()
         return r.json()
 
@@ -66,7 +69,7 @@ class Service:
                after: float | None = None, before: float | None = None) -> list[int]:
         return [h["id"] for h in self._post("/search", {"q": q, "limit": limit, "channel_ids": channel_ids,
                                                         "author_id": author_id, "after": after,
-                                                        "before": before})["hits"]]
+                                                        "before": before}, self.timeout)["hits"]]
 
     def hits(self, q: str, kinds: list[str], channel_ids: list[int], workspace_ids: list[int], limit: int,
              author_id: int | None = None, after: float | None = None,
@@ -74,11 +77,11 @@ class Service:
         """(kind, id, cosine) of posts in the channels and items in the workspaces, nearest first."""
         return [(h["kind"], h["id"], h["score"]) for h in self._post("/search", {
             "q": q, "limit": limit, "kinds": kinds, "channel_ids": channel_ids, "workspace_ids": workspace_ids,
-            "author_id": author_id, "after": after, "before": before})["hits"]]
+            "author_id": author_id, "after": after, "before": before}, self.timeout)["hits"]]
 
     def count(self) -> int:
         """How many points the index holds (0: new, or a new model)."""
-        r = self.http.get(self.url + "/health")
+        r = self.http.get(self.url + "/health", timeout=self.indexing)
         r.raise_for_status()
         return r.json()["count"]
 
@@ -379,11 +382,19 @@ def _subjects(conn, member_id: int, keys: list[Key], workspace_id: int | None) -
 
 
 def doc(conn, r) -> dict:
+    """A post as MorpheusBench embedded it (deploy/embedder's post_text): '#channel › thread title', then '[id]
+    2026-10-06T22:29Z @author: text', '(agent)' after an agent's handle."""
     root = r["thread_id"] or r["id"]
     title = r["title"] if r["thread_id"] is None else conn.execute(
         "SELECT title FROM messages WHERE id = ?", (root,)).fetchone()[0]
+    head = conn.execute("SELECT c.name, a.handle, a.kind FROM channels c, members a WHERE c.id = ? AND a.id = ?",
+                        (r["channel_id"], r["author_id"])).fetchone()
+    where = f"#{head['name']}" if head["name"] else "a DM"
+    who = f"@{head['handle']}" + (" (agent)" if head["kind"] == "agent" else "")
+    when = time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(r["created_at"]))
     return {"id": r["id"], "thread_id": root, "channel_id": r["channel_id"], "author_id": r["author_id"],
-            "created_at": r["created_at"], "kind": "post", "title": title or "", "text": r["body"]}
+            "created_at": r["created_at"], "kind": "post", "title": "",
+            "text": f"{where} › {title or ''}\n[{r['id']}] {when} {who}: {r['body']}"}
 
 
 def item_doc(r) -> dict:

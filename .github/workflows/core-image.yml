@@ -1,6 +1,7 @@
-# Core's image, with the Linux node in it, built here and pushed to GHCR: the server only pulls it
-# (James, thread 5922: its own Rust build ran it out of memory on 9 Oct). deploy/push.sh starts this for
-# the commit it deploys and waits for it; a commit built once isn't built again.
+# Core's image, with the Linux node in it, and the search service's (deploy/search: Qdrant's API and the
+# embedding model), built here and pushed to GHCR: the server only pulls them (James, thread 5922: its own
+# Rust build ran it out of memory on 9 Oct). deploy/push.sh starts this for the commit it deploys and waits
+# for it; a commit built once isn't built again.
 name: core image
 run-name: core image ${{ inputs.sha }}
 
@@ -44,3 +45,13 @@ jobs:
           # the Rust stage is reused while node/, crates/, themes/, keys/, settings/ and the extensions' SDK don't change
           cache-from: type=gha
           cache-to: type=gha,mode=max
+      # the search service: its model stage (the model fetched and quantised, ~2.6 GB) is reused while
+      # deploy/search/model.py doesn't change
+      - uses: docker/build-push-action@v6
+        with:
+          context: deploy/search
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/pointman-ai/pointman-search:${{ inputs.sha }}
+          cache-from: type=gha,scope=search
+          cache-to: type=gha,mode=max,scope=search

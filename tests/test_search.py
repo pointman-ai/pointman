@@ -1,6 +1,8 @@
 """Search (board.search): BM25 over posts and their threads' titles (the words index), with filters; and
 search.search, which adds meaning for a question."""
 
+import time
+
 import httpx
 import pytest
 
@@ -162,8 +164,11 @@ def test_the_outbox_keeps_the_service_current(b):
     reply = board.post(conn, i["eng"], i["scene"], "herdr is fine", thread_id=root)
     svc = FakeService()
     assert search.drain(conn, svc) == 2
-    assert [(d["id"], d["title"], d["text"]) for d in svc.upserts] == [(root, "Nodes", "first"),
-                                                                       (reply, "Nodes", "herdr is fine")]
+    # each as MorpheusBench embedded it: channel and thread, then id, time, author (an agent marked) and words
+    when = lambda pid: time.strftime("%Y-%m-%dT%H:%MZ", time.gmtime(board.message(conn, pid)["created_at"]))
+    assert [(d["id"], d["text"]) for d in svc.upserts] == [
+        (root, f"#board-eng › Nodes\n[{root}] {when(root)} @james: first"),
+        (reply, f"#board-eng › Nodes\n[{reply}] {when(reply)} @scene (agent): herdr is fine")]
     assert search.drain(conn, svc) == 0
     # an edit, a renamed thread (its replies carry the title), a delete
     board.edit(conn, reply, i["scene"], "herdr is the backend")
@@ -171,7 +176,7 @@ def test_the_outbox_keeps_the_service_current(b):
     board.delete(conn, root, i["james"])
     svc = FakeService()
     search.drain(conn, svc)
-    assert [(d["id"], d["title"]) for d in svc.upserts] == [(reply, "Nodes and herdr")]
+    assert [(d["id"], d["text"].split("\n")[0]) for d in svc.upserts] == [(reply, "#board-eng › Nodes and herdr")]
     assert svc.deletes == [root]
     # the service down: the posts stay queued for the next try
     board.post(conn, i["eng"], i["scene"], "one more", thread_id=reply)
