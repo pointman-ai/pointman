@@ -133,9 +133,18 @@ pub fn worktree_roots(folders: &[PathBuf]) -> Vec<PathBuf> {
 }
 
 /// What would be collected now. `scratch_root` is Claude Code's (`/tmp/claude-<uid>`), `tmp` the other
-/// places build output is looked for (/tmp, agents' worktrees: [`worktree_roots`]), `keep` the sessions that
-/// are open or are the node's agents'.
-pub fn plan(procs: &[Proc], scratch_root: &Path, tmp: &[PathBuf], keep: &HashSet<String>, now: SystemTime) -> Vec<Collect> {
+/// places build output is looked for (/tmp), `worktrees` agents' worktrees and the folders beside them
+/// ([`worktree_roots`]), `keep` the sessions that are open or are the node's agents'. In a worktree, no build
+/// goes while any process works anywhere in it: a server started there runs from its `.venv` while its own
+/// folder is the worktree's.
+pub fn plan(
+    procs: &[Proc],
+    scratch_root: &Path,
+    tmp: &[PathBuf],
+    worktrees: &[PathBuf],
+    keep: &HashSet<String>,
+    now: SystemTime,
+) -> Vec<Collect> {
     let mut out = vec![];
     // the scratch folders: <root>/<project>/<session id>
     let mut gone: Vec<PathBuf> = vec![];
@@ -170,9 +179,13 @@ pub fn plan(procs: &[Proc], scratch_root: &Path, tmp: &[PathBuf], keep: &HashSet
             removed.push(g.clone());
         }
     }
-    let roots: Vec<PathBuf> = std::iter::once(scratch_root.to_path_buf()).chain(tmp.iter().cloned()).collect();
+    let roots: Vec<PathBuf> =
+        std::iter::once(scratch_root.to_path_buf()).chain(tmp.iter().cloned()).chain(worktrees.iter().cloned()).collect();
     let mut seen = HashSet::new();
     for root in &roots {
+        if worktrees.contains(root) && in_use(root) {
+            continue; // something runs in this worktree: its builds may be what it runs on
+        }
         for b in build_output(root) {
             if removed.iter().any(|r| b.starts_with(r)) || !seen.insert(b.clone()) {
                 continue;
@@ -324,7 +337,7 @@ mod tests {
             Proc { pid: 52, ppid: 1, kb: 1024, name: "cargo".into(), cwd: Some(tmp.join("busy/target/debug")) },
         ];
         let keep = HashSet::from([SID_OPEN.to_string()]);
-        let got = plan(&procs, &root, std::slice::from_ref(&tmp), &keep, SystemTime::now());
+        let got = plan(&procs, &root, std::slice::from_ref(&tmp), &[], &keep, SystemTime::now());
         assert_eq!(
             got,
             vec![
@@ -335,7 +348,7 @@ mod tests {
             "the gone session's folder stays while a process works in it; fresh and busy builds stay"
         );
         // once nothing works there, the gone session's folder goes too, and what's in it isn't listed again
-        let got = plan(&procs[2..], &root, std::slice::from_ref(&tmp), &keep, SystemTime::now());
+        let got = plan(&procs[2..], &root, std::slice::from_ref(&tmp), &[], &keep, SystemTime::now());
         assert!(got.contains(&Collect::Remove { path: gone.clone(), why: "a gone session's, untouched 3 days".into() }), "{got:?}");
         assert!(!got.iter().any(|c| matches!(c, Collect::Remove { path, .. } if path.starts_with(&gone) && path != &gone)));
         std::fs::remove_dir_all(&d).unwrap();
@@ -376,12 +389,18 @@ mod tests {
         let docs = wt.parent().unwrap().to_path_buf();
         let roots = worktree_roots(&[repo.clone(), d.join("docs"), d.join("missing")]);
         assert_eq!(roots, vec![wt.clone(), docs.join("mb-feature-dd.noindex"), docs.join("notes.noindex")]);
-        let got = plan(&[], &d.join("no-scratch"), &roots, &HashSet::new(), SystemTime::now());
+        let got = plan(&[], &d.join("no-scratch"), &[], &roots, &HashSet::new(), SystemTime::now());
         let removes: Vec<&Path> = got
             .iter()
             .filter_map(|c| if let Collect::Remove { path, .. } = c { Some(path.as_path()) } else { None })
             .collect();
         assert_eq!(removes, vec![wt.join("node/target").as_path(), docs.join("mb-feature-dd.noindex/dd").as_path()]);
+        // a process working anywhere in the worktree (a server started there, on its .venv): none of its builds
+        // go, nor those in a .noindex folder something runs in (a test core's Postgres beside Xcode's build)
+        let server = Proc { pid: 70, ppid: 1, kb: 1024, name: "uvicorn".into(), cwd: Some(wt.join("backend")) };
+        let pg = Proc { pid: 71, ppid: 1, kb: 1024, name: "postgres".into(), cwd: Some(docs.join("mb-feature-dd.noindex/pg")) };
+        let got = plan(&[server, pg], &d.join("no-scratch"), &[], &roots, &HashSet::new(), SystemTime::now());
+        assert!(got.is_empty(), "{got:?}");
         std::fs::remove_dir_all(&d).unwrap();
     }
 

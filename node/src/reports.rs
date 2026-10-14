@@ -530,8 +530,16 @@ impl Reports {
         let folders: Vec<PathBuf> = crate::wakes::Allow::load(&self.allow_file)
             .map(|a| a.folders.iter().map(|f| crate::config::expand(Path::new(f))).collect())
             .unwrap_or_default();
-        let roots: Vec<PathBuf> = std::iter::once(tmp).chain(crate::gc::worktree_roots(&folders)).collect();
-        let plan = crate::gc::plan(&crate::footprint::processes(), &scratch, &roots, &keep, SystemTime::now());
+        let worktrees = crate::gc::worktree_roots(&folders);
+        let plan = crate::gc::plan(
+            &crate::footprint::processes(),
+            &scratch,
+            std::slice::from_ref(&tmp),
+            &worktrees,
+            &keep,
+            SystemTime::now(),
+        );
+        let roots: Vec<PathBuf> = std::iter::once(tmp).chain(worktrees).collect();
         let items: Vec<Value> = plan
             .iter()
             .map(|c| match c {
