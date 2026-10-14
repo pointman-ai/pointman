@@ -300,6 +300,30 @@ def test_without_the_setting_a_new_board_is_still_named_after_its_first_person(t
         assert conn.execute("SELECT slug FROM workspaces").fetchone()["slug"] == "james"
 
 
+def test_a_hosted_workspaces_core_holds_exactly_one_workspace(tmp_path, monkeypatch):
+    """shipwright, thread 9793 [10642]: core-wide names, `member add` and joining at start are only harmless while a
+    hosted core has one workspace, so its database refuses a second, whatever tries to add it."""
+    import psycopg
+
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setenv("MB_WORKSPACE_SLUG", "acme")
+    with TestClient(create_app(tmp_path)):
+        conn = db.connect(tmp_path / "board.db")
+        with pytest.raises(psycopg.errors.UniqueViolation, match="workspaces_just_one"):
+            conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'bravo', 'Bravo', 0)")
+        assert [r["slug"] for r in conn.execute("SELECT slug FROM workspaces")] == ["acme"]
+
+
+def test_a_core_with_two_workspaces_wont_start_as_a_hosted_one(tmp_path, monkeypatch):
+    monkeypatch.setenv("MB_STORAGE", "local")
+    with TestClient(create_app(tmp_path)):           # not hosted: a second workspace can be made (tests do)
+        db.connect(tmp_path / "board.db").execute(
+            "INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'bravo', 'Bravo', 0)")
+    monkeypatch.setenv("MB_WORKSPACE_SLUG", "acme")
+    with pytest.raises(RuntimeError, match="exactly one"):
+        create_app(tmp_path)
+
+
 @pytest.mark.parametrize("bad", ["Acme", "acme co", "-acme", "a" * 33, "acme.pointman"])
 def test_a_slug_that_isnt_one_stops_core(tmp_path, monkeypatch, bad):
     monkeypatch.setenv("MB_STORAGE", "local")

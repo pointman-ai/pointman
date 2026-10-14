@@ -201,9 +201,14 @@ def _migrate_data(conn) -> None:
         conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (1, ?, ?, ?)", (slug, name, now()))
         reset_id_sequence(conn, "workspaces")
     # a hosted workspace's core (MB_WORKSPACE_SLUG, thread 9927): named before anyone joins, since the grants
-    # into it name it, and then the first person to join doesn't rename it (members_join_the_workspace)
+    # into it name it, and then the first person to join doesn't rename it (members_join_the_workspace). It holds
+    # that one workspace and never another (thread 9793 [10642]): core-wide names and `member add` are only safe so
     if slug := workspace_slug():
+        if conn.execute("SELECT COUNT(*) FROM workspaces").fetchone()[0] > 1:
+            raise RuntimeError("MB_WORKSPACE_SLUG is set, but this core holds more than one workspace: a hosted "
+                               "workspace's core holds exactly one")
         conn.execute("UPDATE workspaces SET slug = ?, name = ? WHERE id = 1 AND slug = 'board'", (slug, slug))
+        conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS workspaces_just_one ON workspaces ((true))")
     # once, on a board from before workspaces: on later starts, someone taken out of the workspace
     # (grants.remove) stays out
     if conn.execute("SELECT COUNT(*) FROM members").fetchone()[0] > 0 \

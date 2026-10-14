@@ -55,7 +55,8 @@ SETTINGS: tuple[Setting, ...] = (
       default_doc="the first person who joined, else one named after the OS user on first run"),
     S("WORKSPACE_SLUG", "string", None, "A new core's workspace slug and name, e.g. `acme` for a hosted workspace "
       "at `acme.pointman.network`, whose sign-in grants name it before anyone has joined. Only a workspace not yet "
-      "named (`board`) takes it, and the first person to join doesn't rename it.", "process",
+      "named (`board`) takes it, and the first person to join doesn't rename it. Set, the core holds that one workspace and "
+      "refuses another.", "process",
       default_doc="`board` until the first person joins, then their handle"),
     S("PORT", "int", "8787", "The port `pointman core serve` listens on when `--port` isn't given. The image passes "
       "`--port 8787`.", "process", raw=True),

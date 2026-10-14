@@ -102,7 +102,9 @@ secret. `server/grants.py`; tests in `tests/test_grants.py`.
   workspaces, once), so someone taken out stays out.
 - **A hosted workspace's core** (deploy/cells) is named before anyone joins: `MB_WORKSPACE_SLUG=acme`
   makes a new core's workspace `acme`, so grants for it work, and the first person to join doesn't
-  rename it after themselves.
+  rename it after themselves. Such a core holds exactly one workspace: its database refuses a second (a
+  unique index on a constant, `workspaces_just_one`), and it won't start on one that has two. Core-wide
+  names and `member add` are only harmless so.
 
 ## API v1
 
