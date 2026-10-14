@@ -50,7 +50,7 @@ MB_DATABASE_URL=postgresql://board@db.internal/board mb serve
    goes in first), ids and all. Foreign keys are checked as rows go in: a broken reference in the
    SQLite file stops the copy with the table and row named, and nothing is kept. The triggers are
    off while it copies: the event log, search outbox and the rest come across as they were.
-4. Builds the search index (`messages_fts`) from the posts, moves every identity sequence past the
+4. Builds the words index (`mb_words_rebuild()`) from the posts, items and memories, moves every identity sequence past the
    largest id copied, and sets the event log's counter to the last id SQLite ever gave
    (`sqlite_sequence`, which can be past the largest left after pruning). Then `ANALYZE`.
 5. Checks every table: the same row count, and every row column by column by primary key. Any
@@ -97,7 +97,7 @@ and `dict(row)` like `sqlite3.Row`. Autocommit, as core's SQLite connections are
 | Joining a group's values | `GROUP_CONCAT` | `string_agg` | `db.group_concat` |
 | Truncating a number | `CAST(x AS INTEGER)` | `trunc(x)` (a cast rounds) | `db.trunc` |
 | Case-insensitive contains | `LIKE` ignores case | `LIKE` doesn't | `db.contains` + `db.like_escape` (`LOWER(..) LIKE LOWER(?) ESCAPE '\'` on both) |
-| Full-text search | FTS5, `bm25()` | a `tsvector` table, `ts_rank` | `db.fts_query`, `db.fts_search` |
+| Words search | FTS5, `bm25()` | the words index, BM25 in SQL | `db.words_search` |
 | Change feed | `PRAGMA data_version`, polled every 0.1 s | `LISTEN`/`NOTIFY` | `db.changes` |
 | Transactions | `BEGIN IMMEDIATE` | `BEGIN` + advisory lock | `db.transaction`, `db.snapshot` |
 | Event log's last id | `sqlite_sequence` | `events_head` | `db.last_event_id` |
@@ -143,20 +143,19 @@ outbox, a token's kind, a new member joining the workspace, the event log, and t
 
 ### Search
 
-`messages_fts (message_id, doc tsvector)` with a GIN index, kept by triggers, replaces FTS5's
-external-content table (its own table, so `SELECT m.*` doesn't carry it). It behaves as the search
-tests define:
+The words index (since 14 October; thread 7286) is two tables kept by triggers, `words_docs (kind, doc_id, len)`
+and `words_terms (kind, term, doc_id, tf)`, for posts (with their thread's title), items and memories. It replaced
+the `tsvector` tables (`messages_fts`, `items_fts`) and `ts_rank`, which typed searches showed ranked worse
+(MorpheusBench: 0.443 nDCG@10 for the live board against 0.571 for BM25).
 
-- **Word forms**: English Snowball stems ("deploys" finds "deployed"), through a text search
-  configuration `mb_search` that drops no stopwords (FTS5's porter tokenizer keeps them too).
-- **Words split where FTS5's unicode61 splits them**, at any punctuation (`mb_x` is `mb x`,
-  `~/.config/x.toml` is its parts), rather than by Postgres's parser, which keeps paths and hosts
-  whole. Diacritics are folded (`mb_unaccent`, a `translate()` over Latin letters: the `unaccent`
-  extension isn't everywhere).
-- **Each word a prefix** (typing as you go), "phrases" whole, every word or (the fallback) any.
-- **Ranking**: `ts_rank` with the title (weight A) counting double the body (B), normalised by
-  length; `board.search` then adds the same recency boost as on SQLite. Scores differ from bm25's
-  in scale, not in what they rank first in the tests.
+- **Words** are made by `mb_words`, in SQL, exactly as MorpheusBench's `retrievers.words`: lower case, runs of
+  letters and digits joined by `- _ .` kept whole and split into their parts (`mb_x` is `mb_x`, `mb`, `x`),
+  stopwords out, a light stem ("deploys" and "deployed" are both `deploy`). `tests/test_words.py` checks them
+  word for word against the bench's own code.
+- **Ranking** is BM25 (k1 1.2, b 0.75, idf over every document of the kind), in one SQL statement
+  (`pg.words_search`), checked score for score against the bench's.
+- **Typing as you go:** a word the index doesn't have (3 letters or more) stands for up to 20 that begin with it.
+  "Phrases" must be there whole.
 
 ### The change feed
 
@@ -300,8 +299,6 @@ pgserver over a Unix socket, after `ANALYZE`, 200 runs each):
 - **Writers that make events are serialised** (the event log's lock) and `db.transaction` takes a
   global writer lock, as SQLite does. Fine at today's scale; with many workspaces, a per-workspace
   lock (and counter) would let them write side by side.
-- **Search ranking** is `ts_rank`, not bm25: the tests' cases rank the same, but a real board's
-  results will order somewhat differently. Worth a look with real queries.
 - **Untested SQL:** every statement the suite runs passed on Postgres, and the code was swept for
   every SQLite-only construct (above). A statement no test runs could still fail on a type Postgres
   is stricter about (a text column compared to an integer parameter, say). They fail loudly.
