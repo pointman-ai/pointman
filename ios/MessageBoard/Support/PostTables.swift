@@ -16,6 +16,63 @@ struct MarkdownTable: Hashable {
     var rows: [[String]]
 }
 
+extension MarkdownTable {
+    /// Its rows (0 is the header) and columns, all of them unless said, as rows of tab-separated
+    /// cells: what a spreadsheet copies, and pastes back into cells. Each cell as it reads, on one line.
+    @MainActor func tsv(rows: ClosedRange<Int>? = nil, columns: ClosedRange<Int>? = nil) -> String {
+        let all = [header] + self.rows
+        let rows = rows ?? 0...(all.count - 1), columns = columns ?? 0...max(header.count - 1, 0)
+        return rows.clamped(to: 0...(all.count - 1)).map { r in
+            columns.map { c in
+                c < all[r].count ? String(TableMemo.cell(all[r][c], me: nil).characters)
+                    .replacingOccurrences(of: "\t", with: " ").replacingOccurrences(of: "\n", with: " ") : ""
+            }.joined(separator: "\t")
+        }.joined(separator: "\n")
+    }
+}
+
+/// The cells a drag across a table picks, on the Mac (TablePicks; James, thread 649 [10049]: "I can't
+/// highlight multiple cells and rows in tables"): every one between the two corners, as a spreadsheet
+/// picks them. Where each cell is comes from the table's layout as it places them.
+@Observable
+final class TableCells {
+    /// a cell's place: row 0 is the header
+    struct Cell: Hashable {
+        var row: Int
+        var column: Int
+    }
+
+    struct Pick: Equatable {
+        var from: Cell
+        var to: Cell
+        var rows: ClosedRange<Int> { min(from.row, to.row)...max(from.row, to.row) }
+        var columns: ClosedRange<Int> { min(from.column, to.column)...max(from.column, to.column) }
+    }
+
+    var picked: Pick?
+    /// where each cell is in the table, as its layout last placed it: not watched (it's kept during layout)
+    @ObservationIgnored var frames: [Cell: CGRect] = [:]
+
+    func isPicked(_ cell: Cell) -> Bool {
+        guard let picked else { return false }
+        return picked.rows.contains(cell.row) && picked.columns.contains(cell.column)
+    }
+
+    /// The cell at a point in the table, or (past its edge) the nearest.
+    func cell(near point: CGPoint) -> Cell? {
+        func away(_ r: CGRect) -> CGFloat {
+            hypot(max(r.minX - point.x, 0, point.x - r.maxX), max(r.minY - point.y, 0, point.y - r.maxY))
+        }
+        return frames.min { away($0.value) < away($1.value) }?.key
+    }
+
+    /// Every cell, header to last row.
+    func pickAll() {
+        guard let rows = frames.keys.map(\.row).max(), let columns = frames.keys.map(\.column).max() else { return }
+        picked = Pick(from: Cell(row: 0, column: 0), to: Cell(row: rows, column: columns))
+    }
+}
+
 /// A fenced code block: its lines as written, and the language its fence names (```swift).
 struct CodeBlock: Equatable {
     var language: String? = nil
@@ -30,6 +87,14 @@ enum PostSegment: Equatable {
 }
 
 enum PostSegments {
+    /// A post's tables: its menu's Copy Table (the phone's text copies whole; on the Mac, a table at once).
+    static func tables(_ body: String) -> [MarkdownTable] {
+        split(body).compactMap { if case .table(let table) = $0 { table } else { nil } }
+    }
+
+    /// Tables as rows of tab-separated cells, a blank line between them.
+    @MainActor static func tsv(_ tables: [MarkdownTable]) -> String { tables.map { $0.tsv() }.joined(separator: "\n\n") }
+
     /// The post as text, tables and code, in order. A post with neither is one `.text`, unchanged.
     static func split(_ body: String) -> [PostSegment] {
         guard body.contains("|") || body.contains("```") || body.contains("~~~") else { return [.text(body)] }
@@ -167,6 +232,8 @@ struct PostTable: View {
     let table: MarkdownTable
     var rows: Int? = nil
     var tap: ((Int) -> Void)? = nil
+    /// what a drag across its cells picked (the Mac's TablePicks)
+    @State private var cells = TableCells()
 
     var body: some View {
         // not clipped to its corners (the header's strip rounds its own): a clipShape around selectable
@@ -191,22 +258,29 @@ struct PostTable: View {
         let shown = shown
         let me = model?.me?.handle
         let sized = TableMemo.floors(table, typeSize) { floors(TableCell.measuring(typeSize)) }
+        let edge = table.header.count - 1
         return TableLayout(columns: table.header.count, floors: sized.floors,
-                           cap: min(TableCell.wrapAt * sized.em, TableCell.widest)) {
+                           cap: min(TableCell.wrapAt * sized.em, TableCell.widest), cells: tap == nil ? cells : nil) {
             ForEach(Array(table.header.enumerated()), id: \.offset) { c, cell in
                 TableCell(text: TableMemo.cell(cell, me: me), column: nil, align: align(c),
-                          header: true, last: shown.isEmpty,
-                          corners: (c == 0, c == table.header.count - 1))
+                          header: true, last: shown.isEmpty, corners: (c == 0, c == edge),
+                          picked: cells.isPicked(.init(row: 0, column: c)))
             }
             ForEach(Array(shown.enumerated()), id: \.offset) { r, row in
                 ForEach(Array(row.enumerated()), id: \.offset) { c, cell in
                     tappable(r) {
                         TableCell(text: TableMemo.cell(cell, me: me), column: table.header[c], align: align(c),
-                                  header: false, last: r == shown.count - 1)
+                                  header: false, last: r == shown.count - 1, corners: (c == 0, c == edge),
+                                  picked: cells.isPicked(.init(row: r + 1, column: c)))
                     }
                 }
             }
         }
+        #if os(macOS)
+        .background {                                 // where a drag across it picks cells, and what ⌘C copies
+            if tap == nil { TablePicks.Probe(cells: cells, table: MarkdownTable(header: table.header, align: table.align, rows: shown)) }
+        }
+        #endif
     }
 
     /// Too wide to fit: a block per row, its first cell as the title, then the rest by their headers.
@@ -340,9 +414,17 @@ private struct TableCell: View {
     let align: MarkdownTable.Align
     let header: Bool
     let last: Bool
-    /// a header cell at the table's leading or trailing edge: its strip rounds that corner (top, and
-    /// bottom too when the table has no rows)
+    /// a cell at the table's leading or trailing edge: its fill rounds the table's corner there, if it's
+    /// in the top row (the header's strip) or the bottom one
     var corners: (leading: Bool, trailing: Bool) = (false, false)
+    /// picked by a drag across the table (TableCells)
+    var picked = false
+
+    #if os(macOS)
+    static let pickedFill = Color(nsColor: .selectedTextBackgroundColor)
+    #else
+    static let pickedFill = Color.accentColor.opacity(0.25)
+    #endif
 
     #if os(macOS)
     static let font = Font.body
@@ -362,13 +444,13 @@ private struct TableCell: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity,
                    alignment: align == .trailing ? .topTrailing : align == .center ? .top : .topLeading)
             .background {
-                if header {
+                if header || picked {
                     let r = Radius.control
-                    UnevenRoundedRectangle(topLeadingRadius: corners.leading ? r : 0,
-                                           bottomLeadingRadius: corners.leading && last ? r : 0,
-                                           bottomTrailingRadius: corners.trailing && last ? r : 0,
-                                           topTrailingRadius: corners.trailing ? r : 0, style: .continuous)
-                        .fill(Color.primary.opacity(Fill.card))
+                    let shape = UnevenRoundedRectangle(topLeadingRadius: header && corners.leading ? r : 0,
+                                                       bottomLeadingRadius: last && corners.leading ? r : 0,
+                                                       bottomTrailingRadius: last && corners.trailing ? r : 0,
+                                                       topTrailingRadius: header && corners.trailing ? r : 0, style: .continuous)
+                    shape.fill(picked ? Self.pickedFill : Color.primary.opacity(Fill.card))
                 }
             }
             .overlay(alignment: .bottom) { if !last { Divider() } }
@@ -386,6 +468,8 @@ private struct TableLayout: Layout {
     let columns: Int
     let floors: [CGFloat]
     let cap: CGFloat
+    /// told where each cell went, in the table's own space (a drag picks cells by it)
+    var cells: TableCells? = nil
 
     func makeCache(subviews: Subviews) -> [CGFloat] {
         var natural = Array(repeating: CGFloat(0), count: max(columns, 1))
@@ -435,14 +519,17 @@ private struct TableLayout: Layout {
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout [CGFloat]) {
         let w = widths(proposal.width, natural: cache)
         var y = bounds.minY
+        var placed: [TableCells.Cell: CGRect] = [:]
         for (r, h) in heights(w, subviews).enumerated() {
             var x = bounds.minX
             for c in 0..<columns where r * columns + c < subviews.count {
                 subviews[r * columns + c].place(at: CGPoint(x: x, y: y), anchor: .topLeading,
                                                 proposal: ProposedViewSize(width: w[c], height: h))
+                placed[.init(row: r, column: c)] = CGRect(x: x - bounds.minX, y: y - bounds.minY, width: w[c], height: h)
                 x += w[c]
             }
             y += h
         }
+        cells?.frames = placed
     }
 }

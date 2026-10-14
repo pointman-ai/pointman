@@ -245,6 +245,7 @@ struct MessageRow: View {
         .contextMenu {
             Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
             Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
+            copyTables
             Button("Copy Link") {
                     Pasteboard.copy(PostActions.link(message))
                     model.notice = "Copied the post's link"
@@ -256,6 +257,17 @@ struct MessageRow: View {
                 Divider()
                 Button("Edit…") { onEdit() }
                 Button("Delete", role: .destructive) { onDelete() }
+            }
+        }
+    }
+
+    /// A post's tables at once, as rows of tab-separated cells (a drag picks some of one: TablePicks).
+    @ViewBuilder private var copyTables: some View {
+        let tables = PostSegments.tables(message.body)
+        if !tables.isEmpty {
+            Button(tables.count == 1 ? "Copy Table" : "Copy Tables") {
+                Pasteboard.copy(PostSegments.tsv(tables))
+                model.notice = tables.count == 1 ? "Copied the table" : "Copied the tables"
             }
         }
     }
@@ -272,6 +284,7 @@ struct MessageRow: View {
             Menu {
                 Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
                 Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
+                copyTables
                 Button("Copy Link") {
                     Pasteboard.copy(PostActions.link(message))
                     model.notice = "Copied the post's link"
@@ -810,6 +823,7 @@ enum PostTextMenus {
             }
         }
         copyAsRead()
+        TablePicks.install()
     }
 
     /// NSTextView's Copy, then, for read-only text whose selection doesn't read as it's written, the words
@@ -904,6 +918,138 @@ enum PostTextMenus {
         required init(coder: NSCoder) { fatalError("not used") }
 
         @objc private func copySelection() { Pasteboard.copy(PostTextMenus.plain(text)) }
+    }
+}
+
+/// A drag across a table in a post picks its cells (James, thread 649 [10049]: "I can't highlight multiple
+/// cells and rows in tables"): every cell between the one it started in and the one under the pointer, as a
+/// spreadsheet picks them, in the selection's colour (TableCells). Within one cell the drag selects its text,
+/// as before. ⌘C (Edit › Copy) then copies them as rows of tab-separated cells, ⌘A picks the whole table,
+/// and a click anywhere else lets go. A drag that selects text runs AppKit's own loop, which takes the mouse's
+/// events before the app's monitors see them, so they're watched where every event leaves the queue.
+enum TablePicks {
+    /// the drag under way: the table it started in, and the cell
+    @MainActor private static var drag: (picker: Picker, from: TableCells.Cell)?
+    /// the selected text's look in the cell the drag started in, while it picks cells instead
+    @MainActor private static var hidden: (editor: NSTextView, look: [NSAttributedString.Key: Any])?
+
+    static func install() {
+        let sel = #selector(NSApplication.nextEvent(matching:until:inMode:dequeue:))
+        guard let method = class_getInstanceMethod(NSApplication.self, sel) else { return }
+        typealias Next = @convention(c) (NSApplication, Selector, UInt64, NSDate?, NSString, Bool) -> NSEvent?
+        let original = unsafeBitCast(method_getImplementation(method), to: Next.self)
+        let next: @convention(block) (NSApplication, UInt64, NSDate?, NSString, Bool) -> NSEvent? = { app, mask, until, mode, dequeue in
+            let event = original(app, sel, mask, until, mode, dequeue)
+            guard dequeue, let event, Thread.isMainThread else { return event }
+            switch event.type {
+            case .leftMouseDown, .leftMouseDragged, .leftMouseUp: MainActor.assumeIsolated { saw(event) }
+            default: break
+            }
+            return event
+        }
+        method_setImplementation(method, imp_implementationWithBlock(next))
+    }
+
+    @MainActor static func saw(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDown:
+            show()
+            let under = Picker.all.first { $0.window === event.window && $0.inside(event.locationInWindow) }
+            if let window = event.window, window.firstResponder is Picker { window.makeFirstResponder(nil) }   // a click lets go
+            for picker in Picker.all where picker.cells.picked != nil { picker.cells.picked = nil }
+            if let under, let from = under.cell(at: event.locationInWindow) { drag = (under, from) } else { drag = nil }
+        case .leftMouseDragged:
+            guard let picker = drag?.picker, let from = drag?.from, let at = picker.cell(at: event.locationInWindow) else { return }
+            let pick = at == from ? nil : TableCells.Pick(from: from, to: at)        // back in its first cell: its text
+            if pick != picker.cells.picked { picker.cells.picked = pick }
+            if pick == nil { show() } else { hide(in: picker.window) }
+        case .leftMouseUp:
+            guard let picker = drag?.picker else { return }
+            drag = nil
+            show()
+            if picker.cells.picked != nil {                           // after AppKit's loop: ⌘C comes here
+                DispatchQueue.main.async { picker.window?.makeFirstResponder(picker) }
+            }
+        default: break
+        }
+    }
+
+    /// The text the drag started selecting doesn't show its selection while cells are picked.
+    @MainActor private static func hide(in window: NSWindow?) {
+        guard hidden == nil, let editor = window?.firstResponder as? NSTextView, PostTextMenus.readOnlyText(editor) != nil
+        else { return }
+        hidden = (editor, editor.selectedTextAttributes)
+        editor.selectedTextAttributes = [:]
+    }
+
+    @MainActor private static func show() {
+        guard let hidden else { return }
+        Self.hidden = nil
+        hidden.editor.selectedTextAttributes = hidden.look
+    }
+
+    /// Behind a post's table: where it is in the window, and what's picked in it.
+    struct Probe: NSViewRepresentable {
+        let cells: TableCells
+        /// the table as shown (a folded post's first rows)
+        let table: MarkdownTable
+
+        func makeNSView(context: Context) -> Picker { Picker(cells: cells, table: table) }
+
+        func updateNSView(_ view: Picker, context: Context) {
+            view.cells = cells
+            view.table = table
+        }
+    }
+
+    /// Takes the keys once cells are picked: Copy (⌘C) and Select All (⌘A), and Esc lets go. Never the mouse.
+    final class Picker: NSView, NSMenuItemValidation {
+        var cells: TableCells
+        var table: MarkdownTable
+        /// every table on screen
+        @MainActor static var all: [Picker] { onScreen.allObjects }
+        @MainActor private static let onScreen = NSHashTable<Picker>.weakObjects()
+
+        init(cells: TableCells, table: MarkdownTable) {
+            self.cells = cells
+            self.table = table
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override var isFlipped: Bool { true }                       // as SwiftUI places the cells
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override var acceptsFirstResponder: Bool { cells.picked != nil }
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil { Self.onScreen.remove(self) } else { Self.onScreen.add(self) }
+        }
+
+        /// A point in the window is on this table, where it shows.
+        func inside(_ point: NSPoint) -> Bool { visibleRect.contains(convert(point, from: nil)) }
+
+        /// The cell at a point in the window, or (past the table's edge) the nearest.
+        func cell(at point: NSPoint) -> TableCells.Cell? { cells.cell(near: convert(point, from: nil)) }
+
+        @objc func copy(_ sender: Any?) {
+            guard let picked = cells.picked else { return }
+            Pasteboard.copy(table.tsv(rows: picked.rows, columns: picked.columns))
+        }
+
+        override func selectAll(_ sender: Any?) { cells.pickAll() }
+
+        override func cancelOperation(_ sender: Any?) { window?.makeFirstResponder(nil) }
+
+        override func resignFirstResponder() -> Bool {
+            cells.picked = nil
+            return super.resignFirstResponder()
+        }
+
+        func validateMenuItem(_ item: NSMenuItem) -> Bool {
+            item.action == #selector(copy(_:)) ? cells.picked != nil : item.action == #selector(selectAll(_:))
+        }
     }
 }
 

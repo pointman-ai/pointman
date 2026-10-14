@@ -1444,7 +1444,7 @@ Task { @MainActor in
     }
     @MainActor func copySelection() async -> String? {
         copied.clearContents()
-        NSApp.sendAction(#selector(NSText.copy(_:)), to: window.firstResponder, from: nil)
+        _ = window.firstResponder?.tryToPerform(#selector(NSText.copy(_:)), with: nil)   // sent to one that can't, it'd throw
         await settle(0.2)
         return copied.string(forType: .string)
     }
@@ -1483,6 +1483,42 @@ Task { @MainActor in
     await settle(0.3)
     check("y on the selected post still copies all of it, as written", copied.string(forType: .string) == richBodies[1],
           "copied \(String(describing: copied.string(forType: .string))), first responder \(window.firstResponder.map { "\(type(of: $0))" } ?? "nil")")
+    // a drag across a table picks its cells and rows, ⌘C copies them as rows of tab-separated cells, ⌘A picks the whole
+    // table and a click anywhere else lets go (James, thread 649 [10049]: "I can't highlight multiple cells and rows in
+    // tables"). The drag's events go through the queue as the mouse makes them (TablePicks watches them there).
+    @MainActor func cellText(_ written: String) -> NSTextField? { selectableTexts(window.contentView!).first { $0.stringValue == written } }
+    @MainActor func dragAcross(_ a: String, _ b: String) async -> String? {
+        guard let fa = cellText(a), let fb = cellText(b) else { return "no cells \(a), \(b)" }
+        let ra = fa.convert(fa.bounds, to: nil), rb = fb.convert(fb.bounds, to: nil)
+        let from = NSPoint(x: ra.minX + 4, y: ra.midY), to = NSPoint(x: rb.maxX - 2, y: rb.midY)
+        NSApp.postEvent(mouse(.leftMouseDown, from, 1), atStart: false)
+        for i in 1...8 {
+            let t = CGFloat(i) / 8
+            NSApp.postEvent(mouse(.leftMouseDragged, NSPoint(x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t), 1), atStart: false)
+        }
+        NSApp.postEvent(mouse(.leftMouseUp, to, 1), atStart: false)
+        await settle(0.5)
+        return await copySelection()
+    }
+    window.makeFirstResponder(nil)
+    let block = await dragAcross("Cobalt", "Yellow")
+    let column = await dragAcross("Colour", "Blue")
+    let pickedBy = window.firstResponder.map { "\(type(of: $0))" } ?? "nil"
+    check("a drag across a table's cells picks them, and ⌘C copies rows of tab-separated cells",
+          block == "Cobalt\tBlue\nOchre\tYellow" && column == "Colour\nBlue",
+          "Cobalt→Yellow \(String(describing: block)), Colour→Blue \(String(describing: column)), first responder \(pickedBy)")
+    _ = window.firstResponder?.tryToPerform(#selector(NSText.selectAll(_:)), with: nil)
+    let whole = await copySelection()
+    check("⌘A then picks the whole table", whole == "Name\tColour\nCobalt\tBlue\nOchre\tYellow", "copied \(String(describing: whole))")
+    let away = (cellText("Yellow")?.convert(cellText("Yellow")!.bounds, to: nil)).map { NSPoint(x: $0.maxX + 300, y: $0.midY) } ?? .zero
+    NSApp.postEvent(mouse(.leftMouseDown, away, 1), atStart: false)
+    NSApp.postEvent(mouse(.leftMouseUp, away, 1), atStart: false)
+    await settle(0.4)
+    let afterClick = await copySelection()
+    let within = await dragAcross("Cobalt", "Cobalt")
+    check("a click beside the table lets go of its cells, and a drag within one cell picks none (its text selects, as before)",
+          afterClick == nil && within == nil, "after the click \(String(describing: afterClick)), within a cell \(String(describing: within))")
+    window.makeFirstResponder(nil)
     nav.listFocus = true
     if nav.panels.zoomed != nil { nav.panels.toggleZoom() }
     await settle(0.3)

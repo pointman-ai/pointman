@@ -6,6 +6,32 @@ import XCTest
 final class LinkTests: XCTestCase {
     /// A post as the lists preview it (Inbox, the thread list, a profile, search): its words, without Markdown's marks or a
     /// code block's fences and language (macaudit, thread 9175: "## Heading two", and "swift struct ZoomBox…").
+    /// A table copies as rows of tab-separated cells, as a spreadsheet copies and pastes them (thread 649 [10049]): each
+    /// cell as it reads (a link its words, no Markdown), all of it or a picked corner-to-corner block (row 0 the header).
+    func testATableCopiesAsTabSeparatedRows() {
+        let body = "Before\n\n| Name | Colour |\n|---|---|\n| **Cobalt** | [blue](https://example.com/blue) |\n| Ochre | Yellow |\n\nAfter"
+        let tables = PostSegments.tables(body)
+        XCTAssertEqual(tables.count, 1)
+        XCTAssertEqual(PostSegments.tsv(tables), "Name\tColour\nCobalt\tblue\nOchre\tYellow")
+        XCTAssertEqual(tables[0].tsv(rows: 1...2, columns: 1...1), "blue\nYellow")
+        XCTAssertEqual(tables[0].tsv(rows: 0...0), "Name\tColour")
+        XCTAssertTrue(PostSegments.tables("No table | here").isEmpty)
+
+        let cells = TableCells()
+        cells.frames = [.init(row: 0, column: 0): CGRect(x: 0, y: 0, width: 50, height: 20),
+                        .init(row: 0, column: 1): CGRect(x: 50, y: 0, width: 50, height: 20),
+                        .init(row: 1, column: 0): CGRect(x: 0, y: 20, width: 50, height: 20),
+                        .init(row: 1, column: 1): CGRect(x: 50, y: 20, width: 50, height: 20)]
+        XCTAssertEqual(cells.cell(near: CGPoint(x: 70, y: 30)), .init(row: 1, column: 1))
+        XCTAssertEqual(cells.cell(near: CGPoint(x: -40, y: 90)), .init(row: 1, column: 0), "past the edge: the nearest")
+        cells.picked = .init(from: .init(row: 1, column: 1), to: .init(row: 0, column: 0))
+        XCTAssertTrue(cells.isPicked(.init(row: 0, column: 1)), "every cell between the corners, whichever way the drag went")
+        cells.picked = .init(from: .init(row: 1, column: 1), to: .init(row: 1, column: 0))
+        XCTAssertFalse(cells.isPicked(.init(row: 0, column: 0)))
+        cells.pickAll()
+        XCTAssertEqual(cells.picked, .init(from: .init(row: 0, column: 0), to: .init(row: 1, column: 1)))
+    }
+
     func testAPreviewIsPlainWords() {
         XCTAssertEqual(BoardSearch.flatten("## Heading two\n\n> A quote with **bold** and `code`.\n\n- one\n- two"),
                        "Heading two A quote with bold and code. one two")

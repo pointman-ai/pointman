@@ -344,6 +344,12 @@ struct MessageRow: View {
             Label(inThread ? "Reply" : "Reply in thread", systemImage: "arrowshape.turn.up.left")
         }
         Button { copy(message.body, "Copied the post") } label: { Label("Copy text", systemImage: "doc.on.doc") }
+        let tables = PostSegments.tables(message.body)
+        if !tables.isEmpty {                            // a table's cells and rows, tab-separated (thread 649 [10049])
+            Button { copy(PostSegments.tsv(tables), tables.count == 1 ? "Copied the table" : "Copied the tables") } label: {
+                Label(tables.count == 1 ? "Copy table" : "Copy tables", systemImage: "tablecells")
+            }
+        }
         Button { copy(PostActions.link(message), "Copied the post's link") } label: { Label("Copy link", systemImage: "link") }
         if mine && !message.deleted && !message.isDailies {
             Section {
