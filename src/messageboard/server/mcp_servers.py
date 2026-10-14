@@ -80,14 +80,14 @@ def _pairs(value, field: str, key: re.Pattern, what: str) -> dict:
     return dict(value)
 
 
-def _who(conn, workspace_id: int, value, field: str):
-    """agents: "all" or the workspace's agents, by handle."""
+def _who(conn, workspace_id: int, value, field: str, had=()):
+    """agents: "all" or the workspace's agents, by handle (one it had stays, despawned since or not)."""
     if value == "all":
         return "all"
     if not isinstance(value, list) or len(value) > MAX_AGENTS or not all(isinstance(h, str) for h in value):
         raise Invalid(f"{field}: \"all\", or a list of agents' handles")
     handles = list(dict.fromkeys(h.strip().lstrip("@").lower() for h in value if h.strip()))
-    have = set(agents_of(conn, workspace_id))
+    have = set(agents_of(conn, workspace_id)) | set(had if isinstance(had, list) else ())
     if missing := [h for h in handles if h not in have]:
         raise Invalid(f"{field}: no agent {', '.join('@' + h for h in missing)} in this workspace")
     return handles
@@ -111,6 +111,10 @@ def check(conn, workspace_id: int, given: dict, current: dict | None = None) -> 
     if unknown := set(given) - set(FIELDS):
         raise Invalid(f"{sorted(unknown)[0]}: not a field of an MCP server")
     s = {k: None for k in FIELDS} | (current or {}) | given
+    if current and given.get("transport") and given["transport"] != current.get("transport"):
+        # another kind of server: what the old kind had goes, unless it's given
+        for k in ("command", "args", "env") if given["transport"] == "http" else ("url", "headers"):
+            s[k] = given.get(k)
     s["transport"] = s["transport"] or ("stdio" if s.get("command") and not s.get("url") else "http")
     if s["transport"] not in TRANSPORTS:
         raise Invalid(f"transport: one of {', '.join(TRANSPORTS)}")
@@ -142,7 +146,8 @@ def check(conn, workspace_id: int, given: dict, current: dict | None = None) -> 
         raise Invalid("auth header: give the headers, each a vault secret")
     if s["auth"] == "none" and s["headers"]:
         raise Invalid("auth none: an http server with headers is auth header")
-    s["agents"] = _who(conn, workspace_id, s["agents"] if s["agents"] is not None else [], "agents")
+    s["agents"] = _who(conn, workspace_id, s["agents"] if s["agents"] is not None else [], "agents",
+                       (current or {}).get("agents") or ())
     s["nodes"] = _where(s["nodes"] if s["nodes"] is not None else "all", "nodes")
     return s
 

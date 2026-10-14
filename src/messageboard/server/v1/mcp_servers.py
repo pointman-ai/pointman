@@ -140,10 +140,9 @@ async def sign_in_mcp_server(name: str, body: McpServerSignIn, request: Request,
     """Sign in to an OAuth server, for you (your agents use your sign-in), on one of its machines: as an `mcp`
     extension's sign-in, its node makes the link (`open` with `url`, within 20 seconds; else `starting`, and
     follow `job`). With no machine, the one it's on, or of several the one you aren't signed in on yet. Once it's
-    done, the list's `signed_in` has that machine."""
-    owner(w, p)
-    if p.token_kind != "app":
-        raise ApiError(403, "forbidden", "a person signs in from an app or `pointman`, never an agent")
+    done, the list's `signed_in` has that machine. Any member signs in for themselves, not only owners."""
+    if p.token_kind != "app" or p.kind != "human" or w.role == "guest":
+        raise ApiError(403, "forbidden", "a person signs in from an app or `pointman`, never an agent or a guest")
     db_path = request.app.state.ctx.db_path
 
     def own(fn):
@@ -187,4 +186,12 @@ def node_mcp_servers(machine: str = Query(min_length=1, max_length=64), p=Depend
         node_binding.check(c, p, machine)
     except node_binding.Mismatch as e:
         raise ApiError(403, "forbidden", str(e)) from None
-    return {"servers": mcp_servers.for_machine(c, machine)}
+    servers = mcp_servers.for_machine(c, machine)
+    if any(v is None for s in servers for v in s["secrets"].values()):
+        # one not sealed here yet (this machine's key approved since, say): a holder's asked to, and an
+        # mcp.changed follows once it has
+        with core_db.transaction(c):
+            for s in mcp_servers.listing(c, node_binding.workspace_of_machine(c, machine)):
+                if s["name"] in {x["name"] for x in servers}:
+                    mcp_servers.seal_where_needed(c, s)
+    return {"servers": servers}

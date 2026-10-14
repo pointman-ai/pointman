@@ -219,3 +219,52 @@ def test_its_secrets_go_where_it_is_and_a_new_version_reaches_its_agents(world):
         vault.ready(conn, v2, {"laptop": "v2-laptop", "studio": "v2-studio"}, {"kind": "env", "name": "LINEAR_KEY"})
     assert set(vault.holders(conn, v2)) == {"laptop", "studio"}       # studio's kept: a server there names it
     assert jobs(conn)[before:] == [("studio", {"agents": ["scene"]})]
+
+
+def test_edits_keep_what_they_dont_name(world):
+    c, conn = world["client"], connect(world)
+    james = app_token(world["data"], "james", "iPhone")
+    store(conn, "LINEAR_KEY", {"studio": "s"})
+    c.post("/v1/workspaces/ws_1/mcp-servers", json={"name": "x", "command": "npx", "args": ["-y", "x-mcp"],
+                                                    "env": {"X_KEY": "secret:LINEAR_KEY"}, "agents": ["scene"]},
+           headers=james)
+    # scene is taken away: the server still lists it, and an edit of something else goes through
+    conn.execute("UPDATE members SET despawned_at = ? WHERE handle = 'scene'", (db.now(),))
+    r = c.patch("/v1/workspaces/ws_1/mcp-servers/x", json={"nodes": ["studio"]}, headers=james)
+    assert r.status_code == 200 and r.json()["agents"] == ["scene"], r.text
+    # made an http one: what only a stdio one has goes with it
+    r = c.patch("/v1/workspaces/ws_1/mcp-servers/x", json={"transport": "http", "url": "https://x.dev/mcp"},
+                headers=james)
+    assert r.status_code == 200, r.text
+    assert (r.json()["command"], r.json()["args"], r.json()["env"], r.json()["auth"]) == (None, [], {}, "none")
+
+
+def test_a_member_signs_in_for_themselves(world, monkeypatch):
+    from messageboard.server.v1 import mcp_servers as routes
+
+    monkeypatch.setattr(routes, "SIGN_IN_WAIT", 0.1)
+    c = world["client"]
+    james = app_token(world["data"], "james", "iPhone")
+    c.post("/v1/workspaces/ws_1/mcp-servers", json={"name": "notion", "url": "https://mcp.notion.com/mcp",
+                                                    "auth": "oauth", "nodes": ["studio"]}, headers=james)
+    olive = make_token(world["data"], "olive", "member", "human")
+    r = c.post("/v1/workspaces/ws_1/mcp-servers/notion/sign-in", json={}, headers=olive)
+    assert r.status_code == 201 and r.json()["state"] == "starting", r.text
+    assert jobs(connect(world), "oauth_start")[-1][1]["person"] == "olive"
+
+
+def test_a_node_that_asks_gets_its_secrets_sealed(world):
+    c, conn = world["client"], connect(world)
+    james = app_token(world["data"], "james", "iPhone")
+    laptop = make_token(world["data"], "laptop", "daemon", "agent")
+    approve(conn, "laptop", "laptop")
+    c.post("/api/agent/heartbeat", json={"info": {"hostname": "laptop"}}, headers=laptop)
+    sid = store(conn, "LINEAR_KEY", {"laptop": "sealed-for-laptop"})
+    c.post("/v1/workspaces/ws_1/mcp-servers", json={**LINEAR, "nodes": ["studio"]}, headers=james)
+    assert jobs(conn, "secret_reseal") == []          # studio has no approved key yet: nothing to seal to
+    approve(conn, "studio")
+    got = c.get("/v1/node/agent/mcp-servers", params={"machine": "studio"}, headers=world["mac"]).json()["servers"]
+    assert got[0]["secrets"] == {"LINEAR_KEY": None}
+    assert jobs(conn, "secret_reseal") == [("laptop", {"secret_id": sid, "machines": ["studio"]})]
+    c.get("/v1/node/agent/mcp-servers", params={"machine": "studio"}, headers=world["mac"])
+    assert len(jobs(conn, "secret_reseal")) == 1      # asked once
