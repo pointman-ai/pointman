@@ -55,6 +55,7 @@ POST_FILTERS = ("from", "in", "has", "is", "before", "after")
 Key = tuple[str, int]           # ("post", id), ("memory", id) or ("note", id)
 WEIGHTS = "post_words=1,post_meaning=1,note_words=0.25,note_meaning=0.5,memory_words=1,memory_meaning=1"
 NOTE_WEIGHTS = "note_words=2,note_meaning=3,post_words=2,post_meaning=2"
+LEAD_POSTS = 20             # a note citing a post a post lane ranks this high may lead the context
 
 
 # ---------------------------------------------------------------- settings
@@ -380,8 +381,8 @@ def recall(conn, member_id: int, query: str, scope: str = "all", limit: int = 10
             hit["memories"] = [{"id": m, "kind": rows[("memory", m)]["kind"], "text": rows[("memory", m)]["body"]}
                                for m in by.get(key, [])]
         out.append(hit)
-    return Recall(out, unanswered, _leading_notes(conn, member_id, lanes, rows, readable, out, cfg, workspace_id)
-                  if notes else [])
+    return Recall(out, unanswered, _leading_notes(conn, member_id, text, lanes, rows, readable, out, cfg,
+                                                  workspace_id) if notes else [])
 
 
 def _fused(ranks: dict[str, dict[Key, int]], weights: dict[str, float], k: float) -> dict[Key, float]:
@@ -393,11 +394,17 @@ def _fused(ranks: dict[str, dict[Key, int]], weights: dict[str, float], k: float
     return score
 
 
-def _leading_notes(conn, member_id: int, lanes: dict, rows: dict, readable: dict, hits: list, cfg: Config,
-                   workspace_id: int | None) -> list[dict]:
+def _leading_notes(conn, member_id: int, text: str, lanes: dict, rows: dict, readable: dict, hits: list,
+                   cfg: Config, workspace_id: int | None) -> list[dict]:
     """The board's notes to lead the context with, best first, about cfg.notes_share of it (by characters, against
     the hits'). Ranked as MorpheusBench ranks them (its "online notes"): words and meaning over the notes, and the
-    posts found lift the notes that cite them (RECALL_NOTE_WEIGHTS)."""
+    posts found lift the notes that cite them (RECALL_NOTE_WEIGHTS).
+
+    Only a note that's about what was asked leads (morpheus, thread 7286 [10347]): one citing a post either post lane
+    ranks in its top LEAD_POSTS, or whose words hold two of the query's (its one, for a one-word query). The meaning
+    lane ranks every note, so while the board has few, the best of them led whatever the question; and one word in
+    common isn't enough ("fits" made a note on the notes' cost lead "terminal panel font fit hang"). With none
+    about it, there are no notes and the posts have the context."""
     ranks: dict[str, dict[Key, int]] = {lane: {k: i for i, k in enumerate(lanes.get(lane, []))}
                                         for lane in ("note_words", "note_meaning")}
     found = {k[1] for lane in ("post_words", "post_meaning") for k in lanes.get(lane, [])}
@@ -415,7 +422,9 @@ def _leading_notes(conn, member_id: int, lanes: dict, rows: dict, readable: dict
             for n in sorted(citing.get(post, ())):
                 if n in readable:
                     ranks[lane].setdefault(("note", n), i)
-    score = _fused(ranks, cfg.note_weights, cfg.k)
+    about = {k for lane in ("post_words", "post_meaning") for k, i in ranks[lane].items() if i < LEAD_POSTS}
+    about |= _words_hold(conn, text, [k[1] for k in ranks["note_words"]])
+    score = {k: v for k, v in _fused(ranks, cfg.note_weights, cfg.k).items() if k in about}
     if not score:
         return []
     missing = [k[1] for k in score if k not in rows]
@@ -437,6 +446,17 @@ def _leading_notes(conn, member_id: int, lanes: dict, rows: dict, readable: dict
                     "lanes": {lane: got[key] for lane, got in ranks.items() if key in got}})
         spent += len(r["body"])
     return out
+
+
+def _words_hold(conn, text: str, ids: list[int]) -> set[Key]:
+    """The notes among `ids` whose words hold two of the query's distinct words, or its one."""
+    if not ids:
+        return set()
+    return {("note", r[0]) for r in conn.execute(f"""
+        WITH q AS (SELECT DISTINCT w FROM mb_words(?) AS w)
+        SELECT doc_id FROM words_terms WHERE kind = 'note' AND doc_id IN ({','.join('?' * len(ids))})
+            AND term IN (SELECT w FROM q)
+        GROUP BY doc_id HAVING count(*) >= LEAST(2, (SELECT count(*) FROM q))""", (text, *ids))}
 
 
 def _cited(conn, member_id: int, memories: list, workspace_id: int | None) -> dict[int, list]:

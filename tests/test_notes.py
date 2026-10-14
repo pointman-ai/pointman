@@ -168,6 +168,29 @@ def test_recall_leads_with_notes_and_they_lift_their_posts(t):
     assert memory.recall(conn, i["editor"], "vectors", "mine", config=no_recency()).notes == []
 
 
+def test_only_a_note_about_the_question_leads(t):
+    """morpheus, thread 7286 [10347]: with few notes on the board, the meaning lane ranked the note on the notes' cost
+    first for "terminal panel font fit hang", and it led. A note leads only if it cites a post a post lane ranks in
+    its top 20, or its words hold two of the question's (its one, for a one-word question)."""
+    conn, i, root, ps, now = t
+    cost = notes.apply(conn, root, notes.span_input(conn, root, now), [
+        {"action": "add", "kind": "fact", "about": "notes cap", "post_ids": [ps[1]],
+         "note": "A batch takes only the spans whose worst cost fits in what's left of the daily cap"}])["added"][0]
+    term = post(conn, i, "The terminal panel hangs while its font is fitted to the width", at=now - 5 * HOUR,
+                title="Terminals", channel="spark")
+    svc = FakeService(ranking=[term], hits=[("note", cost, 0.4)])
+    ask = lambda q: memory.recall(conn, i["editor"], q, config=no_recency(), service=svc, workspace_id=i["ws"])
+    found = ask("terminal panel font fit hang")
+    # found by meaning, and its post lifted among the rest, but it doesn't lead: one word in common ("fits")
+    assert next(h for h in found.hits if h["id"] == ps[1])["lanes"]["note_meaning"] == 0
+    assert found.notes == [] and ("post", term) in keys(found)
+    # two of the question's words, or its only one: it leads
+    assert [n["id"] for n in ask("daily cap").notes] == [cost]
+    assert [n["id"] for n in ask("cap").notes] == [cost]
+    # no word in common, but it cites a post the question finds
+    assert [n["id"] for n in ask("qdrant postgres").notes] == [cost]
+
+
 def test_a_note_is_read_only_by_who_can_see_every_post_it_cites(t):
     conn, i, root, ps, now = t
     dm = board.dm(conn, [i["james"], i["scene"]])

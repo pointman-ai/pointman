@@ -145,7 +145,12 @@ the note). Anything else is skipped, and `apply` says which and why.
 **In recall:** words and meaning over the notes are two lanes; a note lifts the posts it cites, and they come back
 in its place. The notes themselves are ranked apart (their own words and meaning, and the posts found lifting the
 notes that cite them), and the best lead the context: `Recall.notes`, about a quarter of it by characters, first in
-the MCP tool's answer and `notes` in /v1's. Their words are what the bench's note records read:
+the MCP tool's answer and `notes` in /v1's. Only a note that's about the question leads: one citing a post either
+post lane ranks in its top 20, or whose words hold two of the question's (its one, for a one-word question). The
+meaning lane ranks every note, so while the board had few, the best led whatever was asked, and one word in common
+wasn't enough ("fits" led a note on the notes' cost for "terminal panel font fit hang"; morpheus, thread 7286
+[10347]). With none about it, there are no notes and the posts have the context. Their words are what the bench's
+note records read:
 `#channel › thread title`, then `YYYY-MM-DD: note`, the day of the latest post cited. The search service has them
 as kind `note`.
 
