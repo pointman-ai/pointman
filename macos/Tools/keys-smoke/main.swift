@@ -669,10 +669,21 @@ Task { @MainActor in
     let again = sidebarShown()
     check("⌘B hides the sidebar and shows it again", shown == true && hidden == false && again == true,
           "\(String(describing: shown)) → \(String(describing: hidden)) → \(String(describing: again))")
+    /// ⌘D's New Panel goes where there's room (James, thread 5179 [10150]), and the checks after these were written
+    /// for a row of panels, as ⌘D split right: the new one goes to the right of the one it came from
+    @MainActor func backInRow(from: UUID) {
+        let made = nav.panels.focused
+        guard made != from else { return }
+        nav.panels.move(made, onto: from, .right)
+        nav.panels.focus(made)
+    }
     let two = nav.panels.count
+    let fromTwo = nav.panels.focused
     await press("cmd+d", window: window)
     await settle(0.3)
-    check("⌘D splits", nav.panels.count == two + 1, "panels \(two) → \(nav.panels.count)")
+    check("⌘D opens a panel", nav.panels.count == two + 1, "panels \(two) → \(nav.panels.count)")
+    backInRow(from: fromTwo)
+    await settle(0.3)
 
     // 5. a terminal with the focus keeps ⌃W and ⌃C; ⌘D still splits
     var stopped = 0
@@ -688,10 +699,13 @@ Task { @MainActor in
     await press("ctrl+c", window: window)
     await settle(0.2)
     check("⌃C reaches the terminal, and stops no agent", bytes.sent.contains([0x03]) && stopped == 0, "sent \(bytes.sent), stops \(stopped)")
+    let fromThree = nav.panels.focused
     await press("cmd+d", window: window)
     await settle(0.3)
-    check("⌘D still splits from a terminal", nav.panels.count == three + 1 && !bytes.sent.contains { $0.contains(0x64) },
+    check("⌘D still opens a panel from a terminal", nav.panels.count == three + 1 && !bytes.sent.contains { $0.contains(0x64) },
           "panels \(three) → \(nav.panels.count)")
+    backInRow(from: fromThree)
+    await settle(0.3)
     NotificationCenter.default.removeObserver(watch)
 
     // 6. yours: New Panel on ⌘E, and ⌘D no longer
@@ -699,9 +713,12 @@ Task { @MainActor in
     model.adoptConfig(AppConfig(version: 99, values: ["app.keys.panels.new": .array([.string("cmd+e")])]))
     await settle(0.3)
     let four = nav.panels.count
+    let fromFour = nav.panels.focused
     await press("cmd+e", window: window)
     await settle(0.3)
     let withE = nav.panels.count
+    backInRow(from: fromFour)
+    await settle(0.3)
     await press("cmd+d", window: window)
     await settle(0.3)
     check("a config change: ⌘E opens a panel, ⌘D doesn't", withE == four + 1 && nav.panels.count == withE
