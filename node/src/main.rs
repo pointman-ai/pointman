@@ -27,6 +27,7 @@ mod logs;
 mod lookups;
 mod mcp_bridge;
 mod media;
+mod moveoffer;
 mod moves;
 mod needlink;
 mod needs;
@@ -1207,6 +1208,10 @@ async fn run(a: RunArgs) -> Result<()> {
         vault.clone(),
     );
     terminals.set_needs(needs.clone());
+    // moves' conversations, offered on the iroh endpoint to the node each goes to (moveoffer.rs)
+    let offers =
+        moveoffer::Offers::new(moveoffer::dir(&socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home)));
+    terminals.set_also(offers.also());
     terminals.start();
     let terminals_stop = terminals.clone();
     // the person's app settings, kept in step with ~/.config/pointman/app.toml and each group's and device's
@@ -1249,10 +1254,10 @@ async fn run(a: RunArgs) -> Result<()> {
         waker: waker.clone(),
         sessions: sessions.clone(),
         stream: stream.clone(),
-        files: files::Files::new(stream.clone(), Some(token.clone()), server.clone()),
+        offers,
+        terminals: terminals.clone(),
         vault: vault.clone(),
         agents_dir: agents_dir_for_moves,
-        state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
         machine: machine_name.clone(),
         claude_dir: moves::claude_dir(),
     });

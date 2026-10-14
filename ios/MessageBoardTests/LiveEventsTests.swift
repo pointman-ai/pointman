@@ -96,6 +96,7 @@ final class LiveEventsTests: XCTestCase {
         let model = try model()
         let core = FakeTodayCore(page: TodayFake.page(TodayStateBefore()))
         model.todayStore.core = { _ in core }
+        model.todayStore.launch = { _ in nil }     // no launch to wait for: Today is read from core
         model.todayStore.appeared(model)
         model.apply([try event(["type": "today.updated", "cursor": "ev_4"])])
         for _ in 0..<100 where core.reads.isEmpty { try await Task.sleep(for: .milliseconds(10)) }

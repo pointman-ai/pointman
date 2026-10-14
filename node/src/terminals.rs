@@ -1145,6 +1145,8 @@ pub struct Terminals {
     stopping: AtomicBool,
     /// Where programs' statuses become records (none until the node has a registry).
     needs: std::sync::OnceLock<Arc<dyn crate::needlink::NeedSink>>,
+    /// Another protocol on the iroh endpoint: moves' offered conversations (moveoffer.rs).
+    also: std::sync::OnceLock<irohpaths::Also>,
 }
 
 /// An id being opened; let go when the open's done, whichever way.
@@ -1175,12 +1177,24 @@ impl Terminals {
             iroh_live: Arc::default(),
             stopping: AtomicBool::new(false),
             needs: std::sync::OnceLock::new(),
+            also: std::sync::OnceLock::new(),
         })
     }
 
     /// Where shells' programs' statuses become records.
     pub fn set_needs(&self, sink: Arc<dyn crate::needlink::NeedSink>) {
         let _ = self.needs.set(sink);
+    }
+
+    /// Another protocol the iroh endpoint serves, set before it starts.
+    pub fn set_also(&self, also: irohpaths::Also) {
+        let _ = self.also.set(also);
+    }
+
+    /// The iroh endpoint, started if it isn't yet; none when it's off or couldn't start (moves carry a
+    /// conversation over it, moveoffer.rs).
+    pub async fn iroh_endpoint(self: &Arc<Self>) -> Option<iroh::Endpoint> {
+        self.iroh().await.map(|i| i.endpoint.clone())
     }
 
     /// A shell's output at `at` in its stream, read for OSC 7501: its records kept, and raised; the replies to
@@ -2492,7 +2506,8 @@ impl Terminals {
                         tokio::spawn(async move { me.reach_moved().await });
                     }
                 });
-                irohpaths::try_start(&self.opts.iroh, &self.opts.iroh_key, self.iroh_live.clone(), on, moved).await
+                let also = self.also.get().cloned();
+                irohpaths::try_start(&self.opts.iroh, &self.opts.iroh_key, self.iroh_live.clone(), on, moved, also).await
             })
             .await
             .as_ref()

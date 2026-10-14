@@ -664,6 +664,10 @@ def jobs(conn) -> list[dict]:
             for r in conn.execute("SELECT * FROM requests WHERE kind = 'agents.move' ORDER BY id")]
 
 
+# where studio's node offers a sealed conversation: its iroh endpoint (node/src/moveoffer.rs)
+OFFER = {"iroh": "5e" * 32, "relay": "https://euc1-1.relay.n0.iroh.link./", "addrs": ["192.168.1.20:41641"]}
+
+
 def finish(c, headers, job_id: int, status: str = "done", **result):
     r = c.patch(f"/api/requests/{job_id}", headers=headers, json={"status": status, **({"result": result}
                                                                                         if result else {})})
@@ -672,9 +676,10 @@ def finish(c, headers, job_id: int, status: str = "done", **result):
 
 def test_a_move_to_another_machine_is_two_jobs_one_after_the_other(core):
     """`pointman agents move spark-triage --node nixos` (#board-eng [9510], [9519]): job 1 for studio's node, with
-    nixos's key, ends the session and uploads the conversation sealed to it; once it's done, in the same
-    transaction, job 2 for nixos's node, with a signed link to it, takes it in and registers the agent there. Job 1's
-    result names job 2 (`next`); job 1 never registers; core wakes the agent nowhere until both are over."""
+    nixos's key, ends the session and offers the conversation sealed to it over iroh; once it's done, in the same
+    transaction, job 2 for nixos's node, with that offer, fetches it from studio's, takes it in and registers the
+    agent there. Job 1's result names job 2 (`next`); job 1 never registers; core wakes the agent nowhere until
+    both are over."""
     from messageboard.server import agent_moves
     c, conn, james, mac, cid = core["c"], core["conn"], core["james"], core["mac"], core["claude_id"]
     nixos = make_token(core["data"], "nixos", "agent")
@@ -710,11 +715,11 @@ def test_a_move_to_another_machine_is_two_jobs_one_after_the_other(core):
                       json={"job": j1, "machine": "studio", "folder": "/Users/j/spark"})
             assert r.status_code == 403 and "sends @spark-triage on to nixos" in r.json()["error"]["message"]
 
-            # studio's node ends it and uploads the conversation, sealed; job 1 done makes job 2 at once
+            # studio's node ends it and offers the conversation, sealed, over iroh (core never has it); job 1
+            # done makes job 2 at once
             sealed = b"age-encryption.org/v1 ... the conversation, sealed to nixos"
             sha = hashlib.sha256(sealed).hexdigest()
-            assert c.put(f"/api/blobs/{sha}", content=sealed, headers=mac).status_code == 200
-            finish(c, mac, j1, sealed=sha, size=len(sealed), folder="/Users/j/spark", home="/Users/j",
+            finish(c, mac, j1, sealed=sha, size=len(sealed), offer=OFFER, folder="/Users/j/spark", home="/Users/j",
                    session_id="S-spark")
             first, second = jobs(conn)
             assert first["status"] == "done" and first["result"]["next"] == f"job_{second['id']}"
@@ -722,16 +727,15 @@ def test_a_move_to_another_machine_is_two_jobs_one_after_the_other(core):
             assert (second["machine"], second["created_by"], second["member_id"], second["status"]) == \
                 ("nixos", "james", first["member_id"], "queued")
             p = second["params"]
-            assert p["conversation"]["sha256"] == sha and p["conversation"]["url"].startswith(f"/media/{sha}/")
+            assert p["conversation"] == {"sha256": sha, "size": len(sealed), **OFFER}
             assert {k: v for k, v in p.items() if k != "conversation"} == {
                 "handle": "spark-triage", "session_id": "S-spark", "folder": "~/spark", "dry_run": False,
                 "model": None, "mcp": "board", "mcp_servers": [], "permissions": [], "signed": None,
                 "from": "studio", "from_folder": "/Users/j/spark", "from_home": "/Users/j"}
-            # the CLI follows both; nixos's node downloads the ciphertext from the signed link, no token needed
+            # the CLI follows both
             got = c.get(f"/v1/workspaces/ws_1/jobs/{one['id']}", headers=james).json()
             assert got["result"]["next"] == f"job_{second['id']}"
             assert c.get(f"/v1/workspaces/ws_1/jobs/job_{second['id']}", headers=james).json()["machine"] == "nixos"
-            assert c.get(p["conversation"]["url"]).content == sealed
             assert command(there)["id"] == second["id"]
             assert agent_moves.moving(conn) == {"spark-triage"}         # still none while job 2 runs
 
@@ -750,7 +754,7 @@ def test_a_move_to_another_machine_is_two_jobs_one_after_the_other(core):
 
 
 def test_no_second_job_unless_the_first_sent_the_conversation(core):
-    """Job 1 failed, or done without a sealed conversation it uploaded: no job 2, and the agent stays where it was
+    """Job 1 failed, or done without a sealed conversation it offers: no job 2, and the agent stays where it was
     (the second is failed, saying why). A dry run chains with no conversation: nixos's node says what it would do."""
     from messageboard.server import agent_moves
     c, conn, james, mac, cid = core["c"], core["conn"], core["james"], core["mac"], core["claude_id"]
@@ -771,13 +775,20 @@ def test_no_second_job_unless_the_first_sent_the_conversation(core):
     nothing = move()
     finish(c, mac, nothing, folder="/Users/j/spark")                    # done, but sent nothing
     missing = move()
-    finish(c, mac, missing, sealed="ab" * 32, folder="/Users/j/spark")  # not uploaded
+    finish(c, mac, missing, sealed="ab" * 32, size=9, folder="/Users/j/spark")  # not offered
+    sizeless = move()
+    finish(c, mac, sizeless, sealed="ab" * 32, offer=OFFER, folder="/Users/j/spark")
+    stranger = move()
+    finish(c, mac, stranger, sealed="ab" * 32, size=9, offer={**OFFER, "iroh": "not an id"})
     assert [(j["id"], j["status"], j["result"] and j["result"].get("next")) for j in jobs(conn)] == \
-        [(failed, "failed", None), (nothing, "failed", None), (missing, "failed", None)]
+        [(j, "failed", None) for j in (failed, nothing, missing, sizeless, stranger)]
     said = {j["id"]: j["message"] for j in jobs(conn)}
     assert said[nothing] == ("@spark-triage not moved to nixos: its result has no sealed conversation (sealed: its "
                              "sha256)")
-    assert said[missing] == f"@spark-triage not moved to nixos: the sealed conversation {'ab' * 6}… isn't uploaded"
+    not_offered = (f"@spark-triage not moved to nixos: the sealed conversation {'ab' * 6}… isn't offered (offer: its "
+                   "node's iroh ID, relay, addrs)")
+    assert said[missing] == said[stranger] == not_offered
+    assert said[sizeless] == "@spark-triage not moved to nixos: its result doesn't say the sealed conversation's size"
     assert agent_moves.moving(conn) == set()
 
     dry = move(dry_run=True)
@@ -804,9 +815,8 @@ def test_a_failed_second_job_resumes_the_agent_where_it_was(core):
             assert r.status_code == 201, r.text
             sealed = f"the conversation {dry_run}".encode()
             sha = hashlib.sha256(sealed).hexdigest()
-            c.put(f"/api/blobs/{sha}", content=sealed, headers=mac)
-            finish(c, mac, int(r.json()["id"].split("_")[1]), sealed=sha, folder="/Users/j/spark", home="/Users/j",
-                   session_id="S-spark")
+            finish(c, mac, int(r.json()["id"].split("_")[1]), sealed=sha, size=len(sealed), offer=OFFER,
+                   folder="/Users/j/spark", home="/Users/j", session_id="S-spark")
             return command(there)["id"]
 
     j2 = second_job()
@@ -853,8 +863,8 @@ def test_an_agent_with_its_own_token_gets_a_fresh_one_there(core):
             assert r.status_code == 201, r.text
             sealed = f"scene's conversation {dry_run}".encode()
             sha = hashlib.sha256(sealed).hexdigest()
-            c.put(f"/api/blobs/{sha}", content=sealed, headers=mac)
-            finish(c, mac, int(r.json()["id"].split("_")[1]), sealed=sha, folder="/Users/j/scene", home="/Users/j")
+            finish(c, mac, int(r.json()["id"].split("_")[1]), sealed=sha, size=len(sealed), offer=OFFER,
+                   folder="/Users/j/scene", home="/Users/j")
             return command(there)["id"]
 
     def token(job_id, handle="scene", who=nixos):

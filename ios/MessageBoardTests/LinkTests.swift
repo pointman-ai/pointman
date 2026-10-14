@@ -77,4 +77,24 @@ final class LinkTests: XCTestCase {
                        "https://spacesheep.dev/@james/message-board-apps")
         XCTAssertNil(Docs.page(for: URL(string: "https://github.com/jamescalam/message-board/blob/main/docs/dev/apps.md")!))
     }
+
+    /// A web address written without https:// is a link (James, thread 1018 [9947]: "spacesheep.dev/settings/api-keys"
+    /// was plain text), and a file, a setting, an event, a folder, code or a URL's own path stay as they are.
+    func testABareWebAddressIsALink() {
+        func links(_ text: String) -> [String] {
+            MessageText.attributed(text, links: [], tasks: []).runs.compactMap { $0.link?.absoluteString }
+        }
+        XCTAssertEqual(links("Add it at spacesheep.dev/settings/api-keys."), ["https://spacesheep.dev/settings/api-keys"])
+        XCTAssertEqual(links("docs.pointman.ai/cli/ and linear.app/pointman/issue/MB-1, then"),
+                       ["https://docs.pointman.ai/cli/", "https://linear.app/pointman/issue/MB-1"])
+        XCTAssertEqual(links("(see github.com/pointman-ai/pointman)"), ["https://github.com/pointman-ai/pointman"])
+        for plain in ["Format.swift and app.today on today.updated", "Pointman.app/Contents/MacOS/Pointman",
+                      "ios/MessageBoard.xcodeproj/project.pbxproj", "mb-panelrota.git/HEAD", "~/.config/pointman/app.toml",
+                      "`spacesheep.dev/settings`", "0.13.0/notes"] {
+            XCTAssertEqual(links(plain), [], plain)
+        }
+        XCTAssertEqual(links("james@example.com/x"), ["mailto:james@example.com"], "the address, as the parser links it")
+        XCTAssertEqual(links("https://spacesheep.dev/a?next=docs.pointman.ai/b"), ["https://spacesheep.dev/a?next=docs.pointman.ai/b"])
+        XCTAssertEqual(links("[the keys](https://spacesheep.dev/settings/api-keys)"), ["https://spacesheep.dev/settings/api-keys"])
+    }
 }

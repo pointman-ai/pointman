@@ -88,6 +88,38 @@ enum LinkSkip {
     static let pattern = #"(`+)[\s\S]*?\1|\[(?:\\.|[^\]\\\n])*\]\([^)\s]*\)"#
 }
 
+/// A web address written without its https:// ("spacesheep.dev/settings/api-keys") is a link too (James, thread
+/// 1018 [9947]): a lowercase name with a dot, a top-level domain of letters, then a path. The path is what tells it
+/// from a file (Format.swift), a setting (app.today) or an event (today.updated), and the lowercase from a folder
+/// (Pointman.app/Contents); a folder's own endings (.xcodeproj/, .git/) never are. https:// and www. ones the
+/// Markdown parser links itself; text in `code`, in a link or in another URL is left alone.
+enum BareLinks {
+    private static let bare = try! NSRegularExpression(
+        pattern: #"(?<![\w@/.:=?&#~<-])(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+([a-z]{2,24})/[^\s)\]>"'`]*"#)
+    private static let folders: Set<String> = ["xcodeproj", "xcworkspace", "xcassets", "xctest", "framework", "bundle",
+                                               "lproj", "noindex", "git", "appex", "docc", "dsym", "playground"]
+    // left alone: `code`, text that's already a [link](…), and any URL with a scheme
+    private static let skip = try! NSRegularExpression(pattern: LinkSkip.pattern + #"|[A-Za-z][A-Za-z0-9+.-]*://[^\s)\]>]*"#)
+
+    static func linkify(_ text: String) -> String {
+        guard text.contains("/"), text.contains(".") else { return text }
+        let ns = text as NSString
+        let whole = NSRange(location: 0, length: ns.length)
+        let skipped = skip.matches(in: text, range: whole).map(\.range)
+        var out = text
+        for m in bare.matches(in: text, range: whole).reversed()
+        where !folders.contains(ns.substring(with: m.range(at: 1)))
+            && !skipped.contains(where: { NSIntersectionRange($0, m.range).length > 0 }) {
+            var written = ns.substring(with: m.range)
+            while let last = written.last, ".,;:!?".contains(last) { written.removeLast() }   // the sentence's, not the link's
+            let at = NSRange(location: m.range.location, length: (written as NSString).length)
+            guard let range = Range(at, in: out) else { continue }
+            out.replaceSubrange(range, with: "[\(written)](https://\(written))")
+        }
+        return out
+    }
+}
+
 /// Agents cite threads and posts by number: "thread 217" in a post links to the thread
 /// (messageboard://thread/217), and "[2578]", the way read_thread shows a post, to that post
 /// (messageboard://message/2578), which opens its thread there.
