@@ -111,10 +111,15 @@ SETTINGS: tuple[Setting, ...] = (
     S("SEARCH_RECENCY", "number", "0.05", "How much newer posts count in search: each score is multiplied by "
       "1 + this × 2^(-age / half-life). 0 turns it off; MorpheusBench found little either way.", "search"),
     S("SEARCH_HALF_LIFE", "number", "14", "Search's recency half-life, in days.", "search"),
-    S("RECALL_WEIGHTS", "string", "post_words=1,memory_words=1,post_meaning=1,memory_meaning=1", "Each of "
-      "recall's lanes' weight in the fusion, `lane=weight` comma-separated: words over posts and over memories, "
-      "meaning over posts and over memories (with `SEARCH_URL`). 0 leaves a lane out. The default is "
-      "MorpheusBench's.", "search"),
+    S("RECALL_WEIGHTS", "string", "post_words=2,post_meaning=3,note_words=3,note_meaning=3,memory_words=3,"
+      "memory_meaning=3", "Each of recall's lanes' weight in the fusion, `lane=weight` comma-separated: words and "
+      "meaning (with `SEARCH_URL`) over posts, over the board's notes and over the member's memories. A note or a "
+      "memory lifts the posts it cites. 0 leaves a lane out. The default is MorpheusBench's.", "search"),
+    S("RECALL_NOTE_WEIGHTS", "string", "note_words=2,note_meaning=3,post_words=2,post_meaning=2", "The weights that "
+      "rank the board's notes recall leads with: words and meaning over the notes, and the posts found lifting the "
+      "notes that cite them. The default is MorpheusBench's.", "search"),
+    S("RECALL_NOTES_SHARE", "number", "0.25", "How much of recall's context the board's notes lead with, by "
+      "characters.", "search"),
     S("RECALL_K", "number", "10", "The fusion's k: a result at rank r in a lane scores weight / (k + r + 1).",
       "search"),
     S("RECALL_RECENCY", "number", "0", "How much newer results count: each score is multiplied by "

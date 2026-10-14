@@ -398,7 +398,7 @@ async def feed(url: str, channels: tuple[str, ...] = (CHANNEL, EVENTS, JOBS, INB
 
 # ---------------------------------------------------------------- words (BM25)
 
-WORDS_KINDS = ("post", "item", "memory")
+WORDS_KINDS = ("post", "item", "memory", "note")
 K1, B = 1.2, 0.75       # MorpheusBench's retrievers.BM25
 
 
@@ -1895,22 +1895,64 @@ CREATE TABLE IF NOT EXISTS memories (
     deleted integer NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS memories_member ON memories(member_id, workspace_id, updated_at) WHERE deleted = 0;
+-- the board's notes (notes.py, MB-443): memories @board owns (board 1), each about a thread, read by whoever can see
+-- every post it cites. Words kind 'note', and the search service's kind 'note'.
+ALTER TABLE memories ADD COLUMN IF NOT EXISTS board integer NOT NULL DEFAULT 0;
+ALTER TABLE memories ADD COLUMN IF NOT EXISTS about text;
+ALTER TABLE memories ADD COLUMN IF NOT EXISTS thread_id bigint;
+CREATE INDEX IF NOT EXISTS memories_thread ON memories(thread_id, updated_at) WHERE board = 1 AND deleted = 0;
+-- each memory's refs, by post: a post found lifts the notes that cite it
+CREATE TABLE IF NOT EXISTS memory_posts (
+    memory_id bigint NOT NULL,
+    post_id bigint NOT NULL,
+    PRIMARY KEY (memory_id, post_id)
+);
+CREATE INDEX IF NOT EXISTS memory_posts_post ON memory_posts(post_id);
+INSERT INTO memory_posts (memory_id, post_id)
+    SELECT y.id, x::bigint FROM memories y, jsonb_array_elements_text(y.refs::jsonb) x
+    WHERE NOT EXISTS (SELECT 1 FROM memory_posts) ON CONFLICT DO NOTHING;
+-- how far each thread's notes reach (notes.py): its posts after noted_upto are new
+CREATE TABLE IF NOT EXISTS note_threads (
+    thread_id bigint PRIMARY KEY,
+    noted_upto bigint NOT NULL,
+    noted_at double precision NOT NULL
+);
 CREATE TABLE IF NOT EXISTS memory_outbox (
     memory_id bigint PRIMARY KEY,
     queued_at double precision NOT NULL
 );
+-- a memory's words: an agent's, its own; a note's, as MorpheusBench's note records read ('#channel › thread title',
+-- then 'YYYY-MM-DD: note', the day of the latest post it cites). NULL when it's forgotten or closed.
+CREATE OR REPLACE FUNCTION mb_memory_words(p_id bigint) RETURNS text LANGUAGE sql STABLE AS $$
+    SELECT CASE WHEN y.board = 0 THEN y.body
+                ELSE '#' || coalesce(c.name, '') || ' › ' || coalesce(r.title, '') || E'\n'
+                     || coalesce(to_char(to_timestamp(last.at) AT TIME ZONE 'UTC', 'YYYY-MM-DD'), '') || ': ' || y.body END
+    FROM memories y
+    LEFT JOIN messages r ON r.id = y.thread_id
+    LEFT JOIN channels c ON c.id = r.channel_id
+    LEFT JOIN LATERAL (SELECT max(m.created_at) AS at FROM memory_posts p JOIN messages m ON m.id = p.post_id
+                       WHERE p.memory_id = y.id) last ON true
+    WHERE y.id = p_id AND y.deleted = 0
+$$;
 CREATE OR REPLACE FUNCTION memory_changed() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
     mid bigint := CASE WHEN TG_OP = 'DELETE' THEN old.id ELSE new.id END;
 BEGIN
-    PERFORM mb_words_index('memory', mid, CASE WHEN TG_OP <> 'DELETE' AND new.deleted = 0 THEN new.body END);
+    DELETE FROM memory_posts WHERE memory_id = mid;
+    IF TG_OP = 'DELETE' THEN
+        PERFORM mb_words_index(CASE WHEN old.board = 1 THEN 'note' ELSE 'memory' END, mid, NULL);
+    ELSE
+        INSERT INTO memory_posts (memory_id, post_id)
+            SELECT mid, x::bigint FROM jsonb_array_elements_text(new.refs::jsonb) x ON CONFLICT DO NOTHING;
+        PERFORM mb_words_index(CASE WHEN new.board = 1 THEN 'note' ELSE 'memory' END, mid, mb_memory_words(mid));
+    END IF;
     INSERT INTO memory_outbox (memory_id, queued_at) VALUES (mid, extract(epoch FROM clock_timestamp()))
         ON CONFLICT (memory_id) DO UPDATE SET queued_at = excluded.queued_at;
     RETURN NULL;
 END $$;
 CREATE OR REPLACE TRIGGER memory_insert AFTER INSERT ON memories FOR EACH ROW EXECUTE FUNCTION memory_changed();
-CREATE OR REPLACE TRIGGER memory_update AFTER UPDATE OF body, kind, deleted, workspace_id ON memories
-    FOR EACH ROW EXECUTE FUNCTION memory_changed();
+CREATE OR REPLACE TRIGGER memory_update AFTER UPDATE OF body, kind, about, refs, deleted, workspace_id, thread_id
+    ON memories FOR EACH ROW EXECUTE FUNCTION memory_changed();
 CREATE OR REPLACE TRIGGER memory_delete AFTER DELETE ON memories FOR EACH ROW EXECUTE FUNCTION memory_changed();
 
 -- every post, item and memory into the words index again (a board from before it, or a copy: pgcopy), a statement
@@ -1921,7 +1963,8 @@ CREATE OR REPLACE FUNCTION mb_words_docs() RETURNS TABLE (kind text, id bigint, 
                          || coalesce(m.body, '')
         FROM messages m LEFT JOIN messages r ON r.id = m.thread_id WHERE m.deleted = 0
     UNION ALL SELECT 'item', i.id, i.title || ' ' || coalesce(i.body, '') FROM items i
-    UNION ALL SELECT 'memory', y.id, y.body FROM memories y WHERE y.deleted = 0
+    UNION ALL SELECT CASE WHEN y.board = 1 THEN 'note' ELSE 'memory' END, y.id, mb_memory_words(y.id)
+        FROM memories y WHERE y.deleted = 0
 $$;
 CREATE OR REPLACE FUNCTION mb_words_rebuild() RETURNS bigint LANGUAGE plpgsql AS $$
 BEGIN

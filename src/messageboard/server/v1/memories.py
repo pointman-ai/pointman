@@ -12,7 +12,7 @@ from .. import db as core_db
 from .common import Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor
 from .models import (CitingMemoryOut, MemoryChanges, MemoryOut, MemoryRefOut, NearPostOut, NewMemory, Page,
-                     RecallHitOut, RecallOut)
+                     RecallHitOut, RecallNoteOut, RecallOut)
 
 router = APIRouter()
 
@@ -102,4 +102,8 @@ def recall(request: Request, q: str = Query("", max_length=500), scope: memory.S
                                     channel=encode("channel", h["channel_id"]), author=h["author"],
                                     created_at=iso(h["created_at"]), text=h["text"], before=near(h["before"]),
                                     after=near(h["after"])))
-    return RecallOut(hits=out, unanswered=found.unanswered)
+    notes = [RecallNoteOut(id=encode("memory", n["id"]), kind=n["kind"], about=n["about"], text=n["text"],
+                           thread=encode("thread", n["thread_id"]), thread_title=n["thread_title"],
+                           posts=[encode("post", p) for p in n["posts"]], updated_at=iso(n["updated_at"]),
+                           score=n["score"]) for n in found.notes]
+    return RecallOut(notes=notes, hits=out, unanswered=found.unanswered)

@@ -23,19 +23,24 @@ workspace, its owner as the author, so a search for memories names both and find
 ## recall
 
 `memory.recall(conn, member, query, scope, limit, filters, workspace_id=, service=, config=, now=)`
-asks up to four lanes, each for up to `depth` results:
+asks up to six lanes, each for up to `depth` results:
 
 | Lane | What it ranks |
 |---|---|
 | `post_words` | `board.search` (BM25) over the posts the member sees |
-| `memory_words` | BM25 over the member's memories |
 | `post_meaning` | the search service's posts (`search.meaning`), with the service |
+| `note_words` | BM25 over the board's notes (below) |
+| `note_meaning` | the service's notes |
+| `memory_words` | BM25 over the member's memories |
 | `memory_meaning` | the service's memories, the member's own |
+
+**A note always lifts the posts it cites**, and they come back in its place; the context then leads with the best
+notes themselves (below).
 
 **A memory that cites posts lifts them**: each post it cites takes the memory's rank in that lane, and the
 posts come back in its place (`memories` on the post gives each one that cites it, its kind and words). A memory without refs (a preference, a todo)
 comes back as itself. On the bench, an agent given posts ranked with notes answered 83% of questions, against
-57% given the notes themselves; 2k of notes plus 6k of posts answered 89%. It's one ranking: weighted
+57% given the notes themselves. It's one ranking: weighted
 reciprocal rank fusion, as the bench's `src/lanes.py` does,
 
     score = Σ over lanes of weight / (k + rank + 1),  times  1 + recency · 2^(-age / half_life)
@@ -46,10 +51,11 @@ meaning lane the service didn't answer (down, or slower than 2 s) is named in th
 (`Recall.unanswered`); the MCP tool says so above its results and /v1 returns it, so words alone are
 never passed off as everything.
 
-- **scope:** `mine` (your memories, each as itself: nothing is lifted), `board` (posts) or `all`.
+- **scope:** `mine` (your memories, each as itself: nothing is lifted), `board` (posts and notes) or `all`.
 - **Filters**, in the query or `filters`: `from:@handle`, `in:#channel`, `has:file`, `before:`/`after:`
   `YYYY-MM-DD` as in search; `is:decision` finds decision posts and decision memories; `is:<kind>` or
-  `kind` another kind of memory alone. `in:`, `has:` and `from:` someone else leave memories out.
+  `kind` another kind of memory alone. `in:`, `has:` and `from:` someone else leave memories out, and any
+  filter leaves the notes out (the post lanes answer a filtered search).
 - **No words** with scope `mine`: the newest memories.
 - **Results** say how each was found (`lanes`: its rank in each) and its fused `score`. A post comes
   with its thread's title, its channel, its author and `around` posts before and after it.
@@ -61,17 +67,56 @@ so new bench numbers go in without a code change; a value recall can't use stops
 
 | Variable | Default | |
 |---|---|---|
-| `POINTMAN_RECALL_WEIGHTS` | `post_words=1,memory_words=1,post_meaning=1,memory_meaning=1` | a lane left out or 0 isn't asked |
+| `POINTMAN_RECALL_WEIGHTS` | `post_words=2,post_meaning=3,note_words=3,note_meaning=3,memory_words=3,memory_meaning=3` | a lane left out or 0 isn't asked |
+| `POINTMAN_RECALL_NOTE_WEIGHTS` | `note_words=2,note_meaning=3,post_words=2,post_meaning=2` | the notes' own ranking |
+| `POINTMAN_RECALL_NOTES_SHARE` | `0.25` | how much of the context the notes lead with |
 | `POINTMAN_RECALL_K` | `10` | |
 | `POINTMAN_RECALL_RECENCY` | `0` | off |
 | `POINTMAN_RECALL_HALF_LIFE` | `14` | days, when recency is on |
 | `POINTMAN_RECALL_DEPTH` | `50` | results each lane brings |
 | `POINTMAN_RECALL_AROUND` | `1` | posts before and after each post |
 
-The defaults are MorpheusBench's, tuned on its fair gold v2: words and meaning alike, RRF k 10, no recency
-(it gained 0.3 points at most, which is noise). With modernbert-embed-base that scored nDCG@10 0.573 and
-recall within 8k characters 0.678 on test, against 0.530 and 0.630 with bge-small. The bench can also call
-`recall` with a `Config` of its own.
+The defaults are MorpheusBench's, tuned on its fair gold v2: RRF k 10, no recency (it gained 0.3 points at most,
+which is noise), and with the notes, post words 2, post meaning 3 and note words and meaning 3 each ("posts, note
+lanes"), the notes ranked by note words 2, note meaning 3 and post words and meaning 2 each ("online notes"). An
+agent's memories weigh as notes do (the bench has no set of them yet). Without notes, words and meaning alike
+scored nDCG@10 0.573 and recall within 8k characters 0.678 on test with modernbert-embed-base; posts ranked with
+note lanes 0.615 and 0.731. The bench can also call `recall` with a `Config` of its own.
+
+## The board's notes
+
+Short, dated notes about each thread, which a model writes as the thread goes quiet (`notes.py`, MB-443), so recall
+can find what a thread decided, why, and where it stands, and lead an agent's context with it. A note is a memory
+@board owns (`memories.board = 1`): a kind (`decision`, `cause`, `fact`, `status`, `owner`), what it's `about`, one
+or two sentences, its `thread_id` and the posts it comes from (`refs`, kept by post in `memory_posts` too).
+
+**Who reads one:** whoever can see every post it cites, checked at recall, so a note never carries a DM's words to
+someone outside it. A note isn't anyone's memory: members' own reads (`memory.mine`, `get`) leave notes out.
+
+**When a thread is noted:** its posts after `note_threads.noted_upto` are new. They're cut into spans where
+MorpheusBench cuts them: at the first gap of 2 hours, or at 40 posts. A span is ready once that gap has passed (the
+thread went quiet) or the 40 are there; `notes.due(conn)` lists the threads with one ready. A span of chatter alone
+(acks, "On it", thanks, a few words) is noted on the way, without the writer.
+
+**The writer** (where it runs, an API key in core or a node agent, is James's call; `notes.ask` is a stub until
+then):
+
+| Step | |
+|---|---|
+| `notes.span_input(conn, thread)` | the ready span: its new posts, the 10 before them and the thread's 20 newest kept notes |
+| `notes.prompt(span)` | MorpheusBench's prompt (`src/notes_online.py`): add, revise or close notes, in JSON |
+| `notes.apply(conn, thread, span, changes)` | each change checked, then written; the thread is noted to the span's end |
+
+A change is written only if its kind is a note's, its note isn't empty (600 characters at most), it cites 1–20
+posts, every one of them the thread's, up to the span's end, and a revise or close names a kept note of the thread
+(`n<id>`, as the prompt shows them). Anything else is skipped, and `apply` says which and why.
+
+**In recall:** words and meaning over the notes are two lanes; a note lifts the posts it cites, and they come back
+in its place. The notes themselves are ranked apart (their own words and meaning, and the posts found lifting the
+notes that cite them), and the best lead the context: `Recall.notes`, about a quarter of it by characters, first in
+the MCP tool's answer and `notes` in /v1's. Their words are what the bench's note records read:
+`#channel › thread title`, then `YYYY-MM-DD: note`, the day of the latest post cited. The search service has them
+as kind `note`.
 
 ## For agents and apps
 

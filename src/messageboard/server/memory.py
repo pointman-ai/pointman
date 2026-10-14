@@ -42,12 +42,15 @@ KINDS = ("fact", "decision", "preference", "todo", "note")
 SCOPES = ("mine", "board", "all")
 Kind = Literal["fact", "decision", "preference", "todo", "note"]
 Scope = Literal["mine", "board", "all"]
-LANES = ("post_words", "memory_words", "post_meaning", "memory_meaning")
+LANES = ("post_words", "post_meaning", "note_words", "note_meaning", "memory_words", "memory_meaning")
+NOTE_LANES = ("note_words", "note_meaning", "post_words", "post_meaning")     # the notes' own ranking
 MAX_CHARS = 4000          # one statement, not a document
 MAX_REFS = 20
 DAY = 86400.0
 POST_FILTERS = ("from", "in", "has", "is", "before", "after")
-Key = tuple[str, int]           # ("post", id) or ("memory", id)
+Key = tuple[str, int]           # ("post", id), ("memory", id) or ("note", id)
+WEIGHTS = "post_words=2,post_meaning=3,note_words=3,note_meaning=3,memory_words=3,memory_meaning=3"
+NOTE_WEIGHTS = "note_words=2,note_meaning=3,post_words=2,post_meaning=2"
 
 
 # ---------------------------------------------------------------- settings
@@ -63,34 +66,38 @@ def _number(name: str, value: str, kind=float):
     return n
 
 
-def weights(value: str) -> dict[str, float]:
+def weights(value: str, lanes: tuple[str, ...] = LANES, name: str = "RECALL_WEIGHTS") -> dict[str, float]:
     """'post_words=1,post_meaning=2' -> every lane's weight, 0 for those it leaves out."""
-    out = dict.fromkeys(LANES, 0.0)
+    out = dict.fromkeys(lanes, 0.0)
     for part in filter(None, (p.strip() for p in value.split(","))):
         lane, _, w = (x.strip() for x in part.partition("="))
         try:
             if lane not in out or float(w) < 0:
                 raise ValueError
         except ValueError:
-            raise SettingError(f"{given('RECALL_WEIGHTS')}={value!r}: lane=weight, comma-separated, the lanes "
-                               f"{', '.join(LANES)}") from None
+            raise SettingError(f"{given(name)}={value!r}: lane=weight, comma-separated, the lanes "
+                               f"{', '.join(lanes)}") from None
         out[lane] = float(w)
     return out
 
 
 @dataclass
 class Recall:
-    """recall's answer: the hits, best first, and the lanes that should have answered and didn't (the
-    search service down or slow)."""
+    """recall's answer: the board's notes to lead with (about a quarter of the context, best first), the hits
+    (posts and memories, best first), and the lanes that should have answered and didn't (the search service
+    down or slow)."""
     hits: list[dict]
     unanswered: list[str] = field(default_factory=list)
+    notes: list[dict] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
 class Config:
     """recall's fusion (settings.py, RECALL_*). Core reads it when it starts; the bench makes its own."""
-    weights: dict[str, float] = field(default_factory=lambda: weights(
-        "post_words=1,memory_words=1,post_meaning=1,memory_meaning=1"))
+    weights: dict[str, float] = field(default_factory=lambda: weights(WEIGHTS))
+    note_weights: dict[str, float] = field(default_factory=lambda: weights(NOTE_WEIGHTS, NOTE_LANES,
+                                                                           "RECALL_NOTE_WEIGHTS"))
+    notes_share: float = 0.25     # of the context, led by notes
     k: float = 10.0
     recency: float = 0.0
     half_life: float = 14.0       # days
@@ -103,8 +110,14 @@ class Config:
         half_life = _number("RECALL_HALF_LIFE", env("RECALL_HALF_LIFE", "14"))
         if not half_life:
             raise SettingError(f"{given('RECALL_HALF_LIFE')}=0: a half-life is more than 0 days")
-        return cls(weights=weights(env("RECALL_WEIGHTS", "post_words=1,memory_words=1,post_meaning=1,memory_meaning=1")),
-                   k=_number("RECALL_K", env("RECALL_K", "10")),
+        share = _number("RECALL_NOTES_SHARE", env("RECALL_NOTES_SHARE", "0.25"))
+        if share >= 1:
+            raise SettingError(f"{given('RECALL_NOTES_SHARE')}={share}: a share of the context, less than 1")
+        return cls(weights=weights(env("RECALL_WEIGHTS", "post_words=2,post_meaning=3,note_words=3,note_meaning=3,"
+                                                         "memory_words=3,memory_meaning=3")),
+                   note_weights=weights(env("RECALL_NOTE_WEIGHTS", "note_words=2,note_meaning=3,post_words=2,"
+                                                                   "post_meaning=2"), NOTE_LANES, "RECALL_NOTE_WEIGHTS"),
+                   notes_share=share, k=_number("RECALL_K", env("RECALL_K", "10")),
                    recency=_number("RECALL_RECENCY", env("RECALL_RECENCY", "0")), half_life=half_life,
                    depth=max(1, _number("RECALL_DEPTH", env("RECALL_DEPTH", "50"), int)),
                    around=_number("RECALL_AROUND", env("RECALL_AROUND", "1"), int))
@@ -154,7 +167,7 @@ def remember(conn, member_id: int, workspace_id: int, text: str, kind: str | Non
 
 def get(conn, member_id: int, memory_id: int):
     """One of the member's memories (not forgotten)."""
-    row = conn.execute("SELECT * FROM memories WHERE id = ? AND member_id = ? AND deleted = 0",
+    row = conn.execute("SELECT * FROM memories WHERE id = ? AND member_id = ? AND deleted = 0 AND board = 0",
                        (memory_id, member_id)).fetchone()
     if row is None:
         raise board.BoardError(f"no memory {memory_id} of yours")
@@ -180,7 +193,7 @@ def forget(conn, member_id: int, memory_id: int):
 def mine(conn, member_id: int, workspace_id: int, kind: str | None = None, limit: int = 50,
          before: int | None = None) -> list:
     """The member's memories in the workspace, newest first (before: an id, to page)."""
-    return conn.execute("""SELECT * FROM memories WHERE member_id = ? AND workspace_id = ? AND deleted = 0
+    return conn.execute("""SELECT * FROM memories WHERE member_id = ? AND workspace_id = ? AND deleted = 0 AND board = 0
                            AND (CAST(? AS TEXT) IS NULL OR kind = ?) AND (CAST(? AS BIGINT) IS NULL OR id < ?)
                            ORDER BY id DESC LIMIT ?""",
                         (member_id, workspace_id, kind and _kind(kind), kind and _kind(kind), before, before,
@@ -191,7 +204,7 @@ def mine(conn, member_id: int, workspace_id: int, kind: str | None = None, limit
 
 
 def _memory_where(member_id: int, workspace_id: int | None, kind: str | None, dates: dict) -> tuple[str, list]:
-    where, args = ["m.member_id = ?", "m.deleted = 0"], [member_id]
+    where, args = ["m.member_id = ?", "m.deleted = 0", "m.board = 0"], [member_id]
     if workspace_id is not None:
         where.append("m.workspace_id = ?")
         args.append(workspace_id)
@@ -203,6 +216,12 @@ def _memory_where(member_id: int, workspace_id: int | None, kind: str | None, da
             where.append(f"m.created_at {op} ?")
             args.append(dates[key])
     return " AND ".join(where), args
+
+
+def _note_where(workspace_id: int | None) -> tuple[str, list]:
+    if workspace_id is None:
+        return "m.board = 1 AND m.deleted = 0", []
+    return "m.board = 1 AND m.deleted = 0 AND m.workspace_id = ?", [workspace_id]
 
 
 MEMORY_WORDS = "JOIN memories m ON m.id = hit.doc_id"
@@ -225,13 +244,34 @@ def _checked_memories(conn, ids: list[int], cond: str, args: list) -> list:
     return [ok[i] for i in ids if i in ok]
 
 
+def _readable(conn, member_id: int, note_ids, workspace_id: int | None) -> dict[int, list]:
+    """note id -> the posts it cites (rows, oldest first), for the notes the member may read: every post it cites is
+    one the member can see, so a note never carries a DM's words to someone outside it."""
+    ids = sorted(set(note_ids))
+    if not ids:
+        return {}
+    cites: dict[int, set] = {}
+    for r in conn.execute(f"SELECT memory_id, post_id FROM memory_posts WHERE memory_id IN ({','.join('?' * len(ids))})",
+                          ids):
+        cites.setdefault(r[0], set()).add(r[1])
+    wanted = sorted({p for ps in cites.values() for p in ps})
+    if not wanted:
+        return {}
+    cond, args = board.search_where(member_id, {}, workspace_id)
+    seen = {r["id"]: r for r in conn.execute(f"""SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
+                                                 WHERE m.id IN ({','.join('?' * len(wanted))}) AND {cond}""",
+                                             (*wanted, *args))}
+    return {n: [seen[p] for p in sorted(ps)] for n, ps in cites.items() if all(p in seen for p in ps)}
+
+
 def recall(conn, member_id: int, query: str, scope: str = "all", limit: int = 10, filters: dict | None = None, *,
            workspace_id: int | None = None, service: search.Service | None = None, config: Config | None = None,
            now: float | None = None) -> Recall:
-    """The member's memories and the posts it can see that best match the query (see the module), best
-    first, each with how it was found. scope: mine (memories), board (posts) or all. Filters, in the query
-    or `filters`: from:@handle, in:#channel, has:file, is:decision (or a memory's kind), before:/after:
-    YYYY-MM-DD, and kind (a memory's). A post comes with its thread's title and the posts around it."""
+    """The member's memories and the posts it can see that best match the query (see the module), best first,
+    each with how it was found, and the board's notes to lead with. scope: mine (memories), board (posts and
+    notes) or all. Filters, in the query or `filters`: from:@handle, in:#channel, has:file, is:decision (or a
+    memory's kind), before:/after: YYYY-MM-DD, and kind (a memory's); a filtered search leaves notes out. A post
+    comes with its thread's title and the posts around it."""
     if scope not in SCOPES:
         raise board.BoardError(f"scope is one of {', '.join(SCOPES)}")
     cfg = config or Config.from_env()
@@ -246,8 +286,11 @@ def recall(conn, member_id: int, query: str, scope: str = "all", limit: int = 10
     posts = scope != "mine" and "kind" not in filters and (is_ not in KINDS or is_ == "decision")
     memories = scope != "board" and "in" not in filters and "has" not in filters \
         and filters.get("from", me["handle"]).lower() == me["handle"]
-    on = lambda lane: cfg.weights.get(lane, 0) > 0
+    notes = posts and bool(text) and not any(k in filters for k in POST_FILTERS)
+    on = lambda lane: cfg.weights.get(lane, 0) > 0 or (lane in NOTE_LANES and notes and cfg.note_weights.get(lane, 0) > 0)
     meaning = service is not None and bool(text) and not board.NUMBER_QUERY.match(text)
+    spaces = [workspace_id] if workspace_id is not None else [r[0] for r in conn.execute(
+        "SELECT workspace_id FROM workspace_members WHERE member_id = ?", (member_id,))]
     lanes: dict[str, list] = {}
     rows: dict[Key, object] = {}
     unanswered: list[str] = []
@@ -256,6 +299,15 @@ def recall(conn, member_id: int, query: str, scope: str = "all", limit: int = 10
         lanes[lane] = [(kind_, r["id"]) for r in found]
         for r in found:
             rows.setdefault((kind_, r["id"]), r)
+
+    def by_meaning(lane: str, kind_: str, cond: str, args: list, author: int | None) -> list | None:
+        try:
+            hits = service.hits(text, [kind_], [], spaces, cfg.depth, author, dates.get("after"), dates.get("before"))
+        except (httpx.HTTPError, ValueError, KeyError) as e:
+            log.warning("recall: the service didn't answer (%s)", e)
+            unanswered.append(lane)
+            return None
+        return _checked_memories(conn, [i for k, i, _ in hits if k == kind_], cond, args)
 
     if posts and on("post_words"):
         words_q = " ".join([text] + [f'{k}:"{v}"' for k, v in filters.items() if k in POST_FILTERS])
@@ -267,29 +319,33 @@ def recall(conn, member_id: int, query: str, scope: str = "all", limit: int = 10
             unanswered.append("post_meaning")
         else:
             add("post_meaning", "post", found)
+    if notes:
+        cond, args = _note_where(workspace_id)
+        if on("note_words"):
+            add("note_words", "note", conn.execute(db.words_search("note", "m.*", MEMORY_WORDS, cond),
+                                                   (text, *args, cfg.depth)).fetchall())
+        if meaning and on("note_meaning") and (found := by_meaning("note_meaning", "note", cond, args, None)) is not None:
+            add("note_meaning", "note", found)
     if memories:
         cond, args = _memory_where(member_id, workspace_id, kind, dates)
         if on("memory_words"):
             add("memory_words", "memory", _memory_words(conn, text, cond, args, cfg.depth))
-        if meaning and on("memory_meaning"):
-            spaces = [workspace_id] if workspace_id is not None else [r[0] for r in conn.execute(
-                "SELECT workspace_id FROM workspace_members WHERE member_id = ?", (member_id,))]
-            try:
-                hits = service.hits(text, ["memory"], [], spaces, cfg.depth, member_id, dates.get("after"),
-                                    dates.get("before"))
-            except (httpx.HTTPError, ValueError, KeyError) as e:
-                log.warning("recall: the service didn't answer (%s)", e)
-                unanswered.append("memory_meaning")
-            else:
-                add("memory_meaning", "memory", _checked_memories(conn, [i for k, i, _ in hits if k == "memory"],
-                                                                  cond, args))
+        if meaning and on("memory_meaning") and (found := by_meaning("memory_meaning", "memory", cond, args,
+                                                                     member_id)) is not None:
+            add("memory_meaning", "memory", found)
 
-    # a memory that cites posts lifts them, and they come back in its place, carrying its words (MorpheusBench: an
-    # 8k context of posts ranked with notes answered 83% of questions, the notes themselves 57%); one without refs
-    # is its own hit, and so is every memory when it's memories asked for (scope mine)
+    # the notes the member may read lift the posts they cite; so does a memory that cites posts, and both come back
+    # as those posts, a memory carrying its words (MorpheusBench: an 8k context of posts ranked with notes answered
+    # 83% of questions, the notes themselves 57%). A memory without refs is its own hit, and so is every memory
+    # when it's memories asked for (scope mine). A note the member may not read counts nowhere.
+    readable = _readable(conn, member_id, [k[1] for keys in lanes.values() for k in keys if k[0] == "note"],
+                         workspace_id)
+    for lane in ("note_words", "note_meaning"):
+        if lane in lanes:
+            lanes[lane] = [k for k in lanes[lane] if k[1] in readable]
     cited = {} if scope == "mine" else _cited(
         conn, member_id, [rows[key] for keys in lanes.values() for key in keys if key[0] == "memory"], workspace_id)
-    for post_rows in cited.values():
+    for post_rows in (*cited.values(), *readable.values()):
         for r in post_rows:
             rows.setdefault(("post", r["id"]), r)
     ranks: dict[str, dict[Key, int]] = {}
@@ -297,17 +353,14 @@ def recall(conn, member_id: int, query: str, scope: str = "all", limit: int = 10
     for lane, keys in lanes.items():
         ranks[lane] = {}
         for i, key in enumerate(keys):
-            lifted = [("post", r["id"]) for r in cited.get(key[1], ())] if key[0] == "memory" else []
+            lifted = ([("post", r["id"]) for r in readable[key[1]]] if key[0] == "note" else
+                      [("post", r["id"]) for r in cited.get(key[1], ())] if key[0] == "memory" else [])
             for k in lifted or [key]:
                 ranks[lane].setdefault(k, i)
-                if lifted and key[1] not in by.setdefault(k, []):
+                if key[0] == "memory" and lifted and key[1] not in by.setdefault(k, []):
                     by[k].append(key[1])
-    score: dict[Key, float] = {}
-    for lane, got in ranks.items():
-        if w := cfg.weights.get(lane, 0):
-            for key, i in got.items():
-                score[key] = score.get(key, 0.0) + w / (cfg.k + i + 1)
     now = db.now() if now is None else now
+    score = _fused(ranks, cfg.weights, cfg.k)
     if cfg.recency:
         for key in score:
             r = rows[key]
@@ -322,7 +375,63 @@ def recall(conn, member_id: int, query: str, scope: str = "all", limit: int = 10
             hit["memories"] = [{"id": m, "kind": rows[("memory", m)]["kind"], "text": rows[("memory", m)]["body"]}
                                for m in by.get(key, [])]
         out.append(hit)
-    return Recall(out, unanswered)
+    return Recall(out, unanswered, _leading_notes(conn, member_id, lanes, rows, readable, out, cfg, workspace_id)
+                  if notes else [])
+
+
+def _fused(ranks: dict[str, dict[Key, int]], weights: dict[str, float], k: float) -> dict[Key, float]:
+    score: dict[Key, float] = {}
+    for lane, got in ranks.items():
+        if w := weights.get(lane, 0):
+            for key, i in got.items():
+                score[key] = score.get(key, 0.0) + w / (k + i + 1)
+    return score
+
+
+def _leading_notes(conn, member_id: int, lanes: dict, rows: dict, readable: dict, hits: list, cfg: Config,
+                   workspace_id: int | None) -> list[dict]:
+    """The board's notes to lead the context with, best first, about cfg.notes_share of it (by characters, against
+    the hits'). Ranked as MorpheusBench ranks them (its "online notes"): words and meaning over the notes, and the
+    posts found lift the notes that cite them (RECALL_NOTE_WEIGHTS)."""
+    ranks: dict[str, dict[Key, int]] = {lane: {k: i for i, k in enumerate(lanes.get(lane, []))}
+                                        for lane in ("note_words", "note_meaning")}
+    found = {k[1] for lane in ("post_words", "post_meaning") for k in lanes.get(lane, [])}
+    citing: dict[int, list[int]] = {}
+    if found:
+        cond, args = _note_where(workspace_id)
+        for r in conn.execute(f"""SELECT p.post_id, p.memory_id FROM memory_posts p JOIN memories m ON m.id = p.memory_id
+                                  WHERE p.post_id IN ({','.join('?' * len(found))}) AND {cond}""", (*found, *args)):
+            citing.setdefault(r[0], []).append(r[1])
+        more = {n for ns in citing.values() for n in ns} - set(readable)
+        readable = {**readable, **_readable(conn, member_id, more, workspace_id)}
+    for lane in ("post_words", "post_meaning"):
+        ranks[lane] = {}
+        for i, (_, post) in enumerate(lanes.get(lane, [])):
+            for n in sorted(citing.get(post, ())):
+                if n in readable:
+                    ranks[lane].setdefault(("note", n), i)
+    score = _fused(ranks, cfg.note_weights, cfg.k)
+    if not score:
+        return []
+    missing = [k[1] for k in score if k not in rows]
+    if missing:
+        for r in conn.execute(f"SELECT * FROM memories WHERE id IN ({','.join('?' * len(missing))})", missing):
+            rows[("note", r["id"])] = r
+    used = sum(min(len(h.get("text") or ""), 600) for h in hits)
+    budget = used * cfg.notes_share / (1 - cfg.notes_share)
+    out, spent = [], 0
+    for key in sorted(score, key=lambda key: -score[key]):
+        r = rows[key]
+        if out and spent + len(r["body"]) > budget:
+            break
+        cites = readable[key[1]]
+        root = r["thread_id"]
+        out.append({"type": "note", "id": r["id"], "kind": r["kind"], "about": r["about"], "text": r["body"],
+                    "updated_at": r["updated_at"], "thread_id": root, "thread_title": _title(conn, root) if root else "",
+                    "posts": [p["id"] for p in cites], "score": round(score[key], 6),
+                    "lanes": {lane: got[key] for lane, got in ranks.items() if key in got}})
+        spent += len(r["body"])
+    return out
 
 
 def _cited(conn, member_id: int, memories: list, workspace_id: int | None) -> dict[int, list]:
@@ -336,9 +445,6 @@ def _cited(conn, member_id: int, memories: list, workspace_id: int | None) -> di
                                                  WHERE m.id IN ({','.join('?' * len(wanted))}) AND {cond}""",
                                              (*wanted, *args))}
     return {mid: [seen[p] for p in ps if p in seen] for mid, ps in refs.items() if any(p in seen for p in ps)}
-
-
-# ---------------------------------------------------------------- what recall gives back
 
 
 def _title(conn, root: int) -> str:
@@ -385,10 +491,19 @@ def _when(t: float) -> str:
 
 
 def render(found: Recall, chars: int = 600) -> str:
-    """recall's results as text for a model: each memory, and each post with its thread and the posts
-    around it, best first; first, any lane that didn't answer."""
+    """recall's results as text for a model: any lane that didn't answer; the board's notes to lead with, each with
+    its thread and the posts it cites; then each memory, and each post with its thread and the posts around it,
+    best first."""
     lines = [f"(Search by meaning didn't answer, so this is by words alone: {', '.join(found.unanswered)}.)"
              ] if found.unanswered else []
+    if found.notes:
+        lines.append("The board's notes:")
+        for n in found.notes:
+            about = f" · {n['about']}" if n["about"] else ""
+            lines.append(f"  note {n['id']} · {n['kind']}{about} · {_when(n['updated_at'])}: {_cut(n['text'], chars)}\n"
+                         f"    from {', '.join(f'[{p}]' for p in n['posts'])} in “{n['thread_title']}” "
+                         f"(thread {n['thread_id']})")
+        lines.append("Posts and memories:")
     for h in found.hits:
         if h["type"] == "memory":
             refs = ", ".join(f"[{r['id']}] in “{r['thread_title']}” (thread {r['thread_id']})" for r in h["refs"])

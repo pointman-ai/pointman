@@ -15,7 +15,7 @@ class FakeService:
 
     def __init__(self, ranking=(), hits=(), fail=False, count=1):
         self.ranking, self.found, self.fail, self.n = list(ranking), list(hits), fail, count
-        self.asked, self.upserts, self.deletes, self.memory_deletes = [], [], [], []
+        self.asked, self.upserts, self.deletes, self.memory_deletes, self.note_deletes = [], [], [], [], []
 
     def search(self, q, channel_ids, limit, author_id=None, after=None, before=None):
         if self.fail:
@@ -38,8 +38,8 @@ class FakeService:
     def delete_items(self, ids):
         pass
 
-    def delete_memories(self, ids):
-        self.memory_deletes.extend(ids)
+    def delete_memories(self, ids, kind="memory"):
+        (self.note_deletes if kind == "note" else self.memory_deletes).extend(ids)
 
     def count(self):
         return self.n
@@ -212,7 +212,7 @@ def test_meaning_lanes_are_checked_again(b):
     # the service down: what words find, and it says so
     down = memory.recall(conn, i["james"], "upload", config=no_recency(), service=FakeService(fail=True),
                          workspace_id=i["ws"])
-    assert keys(down) == [("post", words)] and down.unanswered == ["post_meaning", "memory_meaning"]
+    assert keys(down) == [("post", words)] and down.unanswered == ["post_meaning", "note_meaning", "memory_meaning"]
     assert memory.render(down).startswith("(Search by meaning didn't answer, so this is by words alone: ")
 
 
@@ -278,12 +278,15 @@ def test_settings(monkeypatch):
         monkeypatch.delenv("POINTMAN_" + name, raising=False)
         monkeypatch.delenv("MB_" + name, raising=False)
     assert memory.Config.from_env() == memory.Config()
-    assert memory.Config().weights == {"post_words": 1, "memory_words": 1, "post_meaning": 1, "memory_meaning": 1}
+    assert memory.Config().weights == {"post_words": 2, "post_meaning": 3, "note_words": 3, "note_meaning": 3,
+                                       "memory_words": 3, "memory_meaning": 3}
+    assert memory.Config().note_weights == {"note_words": 2, "note_meaning": 3, "post_words": 2, "post_meaning": 2}
     assert (memory.Config().k, memory.Config().recency) == (10, 0)
     monkeypatch.setenv("MB_RECALL_WEIGHTS", "post_meaning=3, memory_words=0.5")
     monkeypatch.setenv("MB_RECALL_HALF_LIFE", "7")
     cfg = memory.Config.from_env()
-    assert cfg.weights == {"post_words": 0, "memory_words": 0.5, "post_meaning": 3, "memory_meaning": 0}
+    assert cfg.weights == {"post_words": 0, "post_meaning": 3, "note_words": 0, "note_meaning": 0,
+                           "memory_words": 0.5, "memory_meaning": 0}
     assert cfg.half_life == 7
     monkeypatch.setenv("MB_RECALL_WEIGHTS", "meaning=2")
     with pytest.raises(SettingError, match="MB_RECALL_WEIGHTS='meaning=2': lane=weight"):

@@ -2165,6 +2165,20 @@ class RecallHitOut(BaseModel):
     after: list[NearPostOut] = []
 
 
+class RecallNoteOut(BaseModel):
+    """A note of the board's (MB-443) that recall leads with: about a thread, from posts you can all see."""
+    id: str = Field(examples=["memo_31"])
+    kind: Literal["decision", "cause", "fact", "status", "owner"]
+    about: str | None = None
+    text: str
+    thread: str
+    thread_title: str
+    posts: list[str]
+    updated_at: str
+    score: float
+
+
 class RecallOut(BaseModel):
+    notes: list[RecallNoteOut] = Field([], description="the board's notes to lead with, best first")
     hits: list[RecallHitOut]
     unanswered: list[str] = Field([], description="lanes the search service didn't answer: words alone")

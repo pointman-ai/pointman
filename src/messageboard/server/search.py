@@ -95,8 +95,9 @@ class Service:
     def delete(self, ids: list[int]) -> None:
         self._post("/delete", {"ids": ids})
 
-    def delete_memories(self, ids: list[int]) -> None:
-        self._post("/delete", {"ids": ids, "kind": "memory"})
+    def delete_memories(self, ids: list[int], kind: str = "memory") -> None:
+        """Memories (kind memory) or the board's notes (kind note) out of the index."""
+        self._post("/delete", {"ids": ids, "kind": kind})
 
 
 def query_key(q: str | None) -> str:
@@ -412,8 +413,14 @@ def item_doc(r) -> dict:
             "title": r["title"], "text": r["body"] or ""}
 
 
-def memory_doc(r) -> dict:
-    """An agent's memory (memory.py): its owner is the doc's author, so the service finds it for them alone."""
+def memory_doc(conn, r) -> dict:
+    """An agent's memory (memory.py): its owner is the doc's author, so the service finds it for them alone. A note of
+    the board's (notes.py) is kind note, in the words MorpheusBench's note records have (mb_memory_words): core
+    decides who may read it."""
+    if r["board"]:
+        return {"id": r["id"], "kind": "note", "workspace_id": r["workspace_id"], "author_id": r["member_id"],
+                "created_at": r["created_at"], "title": "",
+                "text": conn.execute("SELECT mb_memory_words(?)", (r["id"],)).fetchone()[0]}
     return {"id": r["id"], "kind": "memory", "workspace_id": r["workspace_id"], "author_id": r["member_id"],
             "created_at": r["created_at"], "title": r["kind"], "text": r["body"]}
 
@@ -430,12 +437,14 @@ def drain_memories(conn, service: Service, batch: int = BATCH) -> int:
     if not queued:
         return 0
     marks = ",".join("?" * len(queued))
-    keep = [r for r in conn.execute(f"SELECT * FROM memories WHERE id IN ({marks}) AND deleted = 0", queued)]
+    rows = {r["id"]: r for r in conn.execute(f"SELECT * FROM memories WHERE id IN ({marks})", queued)}
+    keep = [rows[i] for i in queued if i in rows and not rows[i]["deleted"]]
     gone = [i for i in queued if i not in {r["id"] for r in keep}]
     if keep:
-        service.upsert([memory_doc(r) for r in keep])
-    if gone:
-        service.delete_memories(gone)
+        service.upsert([memory_doc(conn, r) for r in keep])
+    for kind in ("memory", "note"):     # one deleted for good: either kind, so both
+        if ids := [i for i in gone if i not in rows or (rows[i]["board"] == 1) == (kind == "note")]:
+            service.delete_memories(ids, kind)
     conn.execute(f"DELETE FROM memory_outbox WHERE memory_id IN ({marks})", queued)
     return len(queued)
 

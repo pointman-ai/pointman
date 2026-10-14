@@ -1598,7 +1598,7 @@ def build(ctx) -> MCPServer:
             found = memory.recall(conn, p.member_id, query, scope, max(1, min(limit, 50)),
                                   workspace_id=workspace_of(conn, p).id, service=ctx.search_service, config=ctx.recall)
             text = memory.render(found)
-            return text if found.hits else "\n".join(filter(None, (text, f"Nothing matches {query!r}.")))
+            return text if found.hits or found.notes else "\n".join(filter(None, (text, f"Nothing matches {query!r}.")))
 
     @mcp.tool()
     async def forget(memory_id: int, context: Context) -> str:
