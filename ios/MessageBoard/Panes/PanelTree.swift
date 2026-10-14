@@ -27,7 +27,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .thread: "Thread"
-        case .accounts: "Claude accounts"
+        case .accounts: "Rota"                          // rota's pane (James, thread 8028 [8035])
         case .terminal: "Terminal"
         case .file: "File"
         case .artifact: "Artifact"
