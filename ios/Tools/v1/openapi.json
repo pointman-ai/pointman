@@ -32,7 +32,7 @@
       "type": "string"
      },
      "mcp_servers": {
-      "description": "MCP servers' names, the whole list; [] or null for none",
+      "description": "claude.ai connectors, the whole list; [] or null for none (the workspace's MCP servers say their agents)",
       "items": {
        "type": "string"
       },
@@ -140,7 +140,7 @@
      },
      "mcp_servers": {
       "default": [],
-      "description": "MCP servers from its machine's Claude Code config that its runs get besides the board (granted by a person)",
+      "description": "claude.ai connectors granted to it (\"claude.ai Google Drive\"). The workspace's MCP servers say which agents they're for (GET \u2026/mcp-servers)",
       "items": {
        "type": "string"
       },
@@ -1624,6 +1624,10 @@
       "$ref": "#/components/schemas/LayoutOut",
       "description": "layout.updated: this device's layout as it is now"
      },
+     "mcp_server": {
+      "$ref": "#/components/schemas/McpServerChange",
+      "description": "mcp.updated: which server, and how it changed (GET \u2026/mcp-servers has the list)"
+     },
      "member": {
       "$ref": "#/components/schemas/MemberOut",
       "description": "member.created / member.updated: the member as GET \u2026/members lists them now (null: no longer listed, like an agent taken away)"
@@ -1714,7 +1718,7 @@
       "description": "today.updated: which of Today's sections changed, and its version now"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | mcp.updated (one of the workspace's MCP servers added, changed or removed: `mcp_server`)",
       "examples": [
        "post.created"
       ],
@@ -4001,6 +4005,438 @@
      "fingerprint"
     ],
     "title": "MachineKeyOut",
+    "type": "object"
+   },
+   "McpServerChange": {
+    "properties": {
+     "change": {
+      "enum": [
+       "added",
+       "changed",
+       "removed"
+      ],
+      "title": "Change",
+      "type": "string"
+     },
+     "name": {
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "change"
+    ],
+    "title": "McpServerChange",
+    "type": "object"
+   },
+   "McpServerFields": {
+    "additionalProperties": false,
+    "description": "What an MCP server is (mcp_servers.py). Header and env values name vault secrets, never hold one.",
+    "properties": {
+     "agents": {
+      "anyOf": [
+       {
+        "const": "all",
+        "type": "string"
+       },
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      ],
+      "description": "\"all\", or the agents it's for, by handle",
+      "examples": [
+       "all",
+       [
+        "shipwright",
+        "loupe"
+       ]
+      ],
+      "title": "Agents"
+     },
+     "args": {
+      "description": "stdio: its arguments",
+      "examples": [
+       [
+        "-y",
+        "@sentry/mcp-server"
+       ]
+      ],
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 64,
+      "title": "Args",
+      "type": "array"
+     },
+     "auth": {
+      "description": "none | header (its headers) | oauth (Sign in, per person and machine); left out, header if it has headers",
+      "enum": [
+       "none",
+       "header",
+       "oauth"
+      ],
+      "title": "Auth",
+      "type": "string"
+     },
+     "command": {
+      "description": "stdio: the program it runs",
+      "examples": [
+       "npx"
+      ],
+      "maxLength": 500,
+      "title": "Command",
+      "type": "string"
+     },
+     "env": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "stdio: environment variables, each a vault secret (secret:NAME)",
+      "examples": [
+       {
+        "SENTRY_TOKEN": "secret:SENTRY_TOKEN"
+       }
+      ],
+      "title": "Env",
+      "type": "object"
+     },
+     "headers": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "http: each header's value a vault secret, as secret:NAME (the whole value, like `Bearer \u2026`); anything else is refused",
+      "examples": [
+       {
+        "Authorization": "secret:LINEAR_KEY"
+       }
+      ],
+      "title": "Headers",
+      "type": "object"
+     },
+     "nodes": {
+      "anyOf": [
+       {
+        "const": "all",
+        "type": "string"
+       },
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      ],
+      "description": "\"all\", or the machines whose nodes run it for their agents",
+      "examples": [
+       "all",
+       [
+        "mac-m4"
+       ]
+      ],
+      "title": "Nodes"
+     },
+     "transport": {
+      "description": "http (a url) | stdio (a command); left out, what the rest says",
+      "enum": [
+       "http",
+       "stdio"
+      ],
+      "title": "Transport",
+      "type": "string"
+     },
+     "url": {
+      "description": "http: https://, or http:// on the node's own machine (localhost)",
+      "examples": [
+       "https://mcp.linear.app/mcp"
+      ],
+      "maxLength": 2000,
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "title": "McpServerFields",
+    "type": "object"
+   },
+   "McpServerIn": {
+    "additionalProperties": false,
+    "description": "A new MCP server. Left out, `nodes` is \"all\", and `agents` the agents granted its name before servers were\nthe workspace's (Allow, request_access), else none: today's grants carry over, once.",
+    "properties": {
+     "agents": {
+      "anyOf": [
+       {
+        "const": "all",
+        "type": "string"
+       },
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      ],
+      "description": "\"all\", or the agents it's for, by handle",
+      "examples": [
+       "all",
+       [
+        "shipwright",
+        "loupe"
+       ]
+      ],
+      "title": "Agents"
+     },
+     "args": {
+      "description": "stdio: its arguments",
+      "examples": [
+       [
+        "-y",
+        "@sentry/mcp-server"
+       ]
+      ],
+      "items": {
+       "type": "string"
+      },
+      "maxItems": 64,
+      "title": "Args",
+      "type": "array"
+     },
+     "auth": {
+      "description": "none | header (its headers) | oauth (Sign in, per person and machine); left out, header if it has headers",
+      "enum": [
+       "none",
+       "header",
+       "oauth"
+      ],
+      "title": "Auth",
+      "type": "string"
+     },
+     "command": {
+      "description": "stdio: the program it runs",
+      "examples": [
+       "npx"
+      ],
+      "maxLength": 500,
+      "title": "Command",
+      "type": "string"
+     },
+     "env": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "stdio: environment variables, each a vault secret (secret:NAME)",
+      "examples": [
+       {
+        "SENTRY_TOKEN": "secret:SENTRY_TOKEN"
+       }
+      ],
+      "title": "Env",
+      "type": "object"
+     },
+     "headers": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "description": "http: each header's value a vault secret, as secret:NAME (the whole value, like `Bearer \u2026`); anything else is refused",
+      "examples": [
+       {
+        "Authorization": "secret:LINEAR_KEY"
+       }
+      ],
+      "title": "Headers",
+      "type": "object"
+     },
+     "name": {
+      "description": "lower case: letters, digits, - and _; how agents' sessions name it. Not pointman, message-board, pointman-\u2026, nor an extension's id",
+      "examples": [
+       "linear"
+      ],
+      "maxLength": 32,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     },
+     "nodes": {
+      "anyOf": [
+       {
+        "const": "all",
+        "type": "string"
+       },
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      ],
+      "description": "\"all\", or the machines whose nodes run it for their agents",
+      "examples": [
+       "all",
+       [
+        "mac-m4"
+       ]
+      ],
+      "title": "Nodes"
+     },
+     "transport": {
+      "description": "http (a url) | stdio (a command); left out, what the rest says",
+      "enum": [
+       "http",
+       "stdio"
+      ],
+      "title": "Transport",
+      "type": "string"
+     },
+     "url": {
+      "description": "http: https://, or http:// on the node's own machine (localhost)",
+      "examples": [
+       "https://mcp.linear.app/mcp"
+      ],
+      "maxLength": 2000,
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "McpServerIn",
+    "type": "object"
+   },
+   "McpServerOut": {
+    "description": "One of the workspace's MCP servers.",
+    "properties": {
+     "agents": {
+      "anyOf": [
+       {
+        "const": "all",
+        "type": "string"
+       },
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      ],
+      "description": "\"all\", or the agents it's for, by handle",
+      "title": "Agents"
+     },
+     "args": {
+      "default": [],
+      "items": {
+       "type": "string"
+      },
+      "title": "Args",
+      "type": "array"
+     },
+     "auth": {
+      "description": "none | header | oauth",
+      "title": "Auth",
+      "type": "string"
+     },
+     "command": {
+      "title": "Command",
+      "type": "string"
+     },
+     "created_at": {
+      "title": "Created At",
+      "type": "string"
+     },
+     "env": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "default": {},
+      "description": "each a vault secret, as secret:NAME",
+      "title": "Env",
+      "type": "object"
+     },
+     "headers": {
+      "additionalProperties": {
+       "type": "string"
+      },
+      "default": {},
+      "description": "each a vault secret, as secret:NAME",
+      "title": "Headers",
+      "type": "object"
+     },
+     "name": {
+      "examples": [
+       "linear"
+      ],
+      "title": "Name",
+      "type": "string"
+     },
+     "nodes": {
+      "anyOf": [
+       {
+        "const": "all",
+        "type": "string"
+       },
+       {
+        "items": {
+         "type": "string"
+        },
+        "type": "array"
+       }
+      ],
+      "description": "\"all\", or the machines it's on",
+      "title": "Nodes"
+     },
+     "signed_in": {
+      "additionalProperties": {
+       "type": "boolean"
+      },
+      "description": "oauth: whether you're signed in to it on each machine it's on (your agents use your sign-in); null otherwise",
+      "examples": [
+       {
+        "mac-m4": true,
+        "nixos": false
+       }
+      ],
+      "title": "Signed In",
+      "type": "object"
+     },
+     "transport": {
+      "description": "http | stdio",
+      "title": "Transport",
+      "type": "string"
+     },
+     "updated_at": {
+      "title": "Updated At",
+      "type": "string"
+     },
+     "url": {
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name",
+     "transport",
+     "auth",
+     "agents",
+     "nodes",
+     "created_at",
+     "updated_at"
+    ],
+    "title": "McpServerOut",
+    "type": "object"
+   },
+   "McpServerSignIn": {
+    "properties": {
+     "machine": {
+      "description": "whose node signs in (the tokens work only there); none: the one it's on, of several, the one you're not signed in on yet",
+      "maxLength": 64,
+      "minLength": 1,
+      "title": "Machine",
+      "type": "string"
+     }
+    },
+    "title": "McpServerSignIn",
     "type": "object"
    },
    "MeChanges": {
@@ -16209,6 +16645,296 @@
     "summary": "Reject Machine",
     "tags": [
      "nodes"
+    ]
+   }
+  },
+  "/workspaces/{ws}/mcp-servers": {
+   "get": {
+    "description": "The workspace's MCP servers, by name: what each is, which agents and nodes it's for, and (OAuth) whether\nyou're signed in to it on each machine. Owners and admins.",
+    "operationId": "listMcpServers",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/McpServerOut"
+         },
+         "title": "Response Listmcpservers",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Mcp Servers",
+    "tags": [
+     "mcp"
+    ]
+   },
+   "post": {
+    "description": "A new MCP server for the workspace's agents. Its headers (http) or env (stdio) name vault secrets you may\nuse (secret:NAME), never values. Left out, `nodes` is \"all\" and `agents` the agents granted its name before\n(Allow, request_access): those grants are this server's from now on. Each node with an agent it's for writes\nthat agent's MCP config again and restarts its session when it's next idle.",
+    "operationId": "addMcpServer",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/McpServerIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/McpServerOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Add Mcp Server",
+    "tags": [
+     "mcp"
+    ]
+   }
+  },
+  "/workspaces/{ws}/mcp-servers/{name}": {
+   "delete": {
+    "description": "Remove a server: the agents it was for restart without it when each is next idle. Its secrets stay in the\nvault, and OAuth sign-ins with it.",
+    "operationId": "removeMcpServer",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Remove Mcp Server",
+    "tags": [
+     "mcp"
+    ]
+   },
+   "patch": {
+    "description": "Change a server: each field sent replaces the one there whole (`headers` all of them). Its name stays. The\nagents it was for and is for now restart with it when each is next idle.",
+    "operationId": "editMcpServer",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/McpServerFields"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/McpServerOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Edit Mcp Server",
+    "tags": [
+     "mcp"
+    ]
+   }
+  },
+  "/workspaces/{ws}/mcp-servers/{name}/sign-in": {
+   "post": {
+    "description": "Sign in to an OAuth server, for you (your agents use your sign-in), on one of its machines: as an `mcp`\nextension's sign-in, its node makes the link (`open` with `url`, within 20 seconds; else `starting`, and\nfollow `job`). With no machine, the one it's on, or of several the one you aren't signed in on yet. Once it's\ndone, the list's `signed_in` has that machine.",
+    "operationId": "signInMcpServer",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "name",
+      "required": true,
+      "schema": {
+       "title": "Name",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/McpServerSignIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ExtensionSignInOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Sign In Mcp Server",
+    "tags": [
+     "mcp"
     ]
    }
   },

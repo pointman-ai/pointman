@@ -957,6 +957,50 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/reject`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/reject/post(rejectMachine)`.
     func rejectMachine(_ input: Operations.RejectMachine.Input) async throws -> Operations.RejectMachine.Output
+    /// List Mcp Servers
+    ///
+    /// The workspace's MCP servers, by name: what each is, which agents and nodes it's for, and (OAuth) whether
+    /// you're signed in to it on each machine. Owners and admins.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/mcp-servers`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/get(listMcpServers)`.
+    func listMcpServers(_ input: Operations.ListMcpServers.Input) async throws -> Operations.ListMcpServers.Output
+    /// Add Mcp Server
+    ///
+    /// A new MCP server for the workspace's agents. Its headers (http) or env (stdio) name vault secrets you may
+    /// use (secret:NAME), never values. Left out, `nodes` is "all" and `agents` the agents granted its name before
+    /// (Allow, request_access): those grants are this server's from now on. Each node with an agent it's for writes
+    /// that agent's MCP config again and restarts its session when it's next idle.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/mcp-servers`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/post(addMcpServer)`.
+    func addMcpServer(_ input: Operations.AddMcpServer.Input) async throws -> Operations.AddMcpServer.Output
+    /// Edit Mcp Server
+    ///
+    /// Change a server: each field sent replaces the one there whole (`headers` all of them). Its name stays. The
+    /// agents it was for and is for now restart with it when each is next idle.
+    ///
+    /// - Remark: HTTP `PATCH /workspaces/{ws}/mcp-servers/{name}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/{name}/patch(editMcpServer)`.
+    func editMcpServer(_ input: Operations.EditMcpServer.Input) async throws -> Operations.EditMcpServer.Output
+    /// Remove Mcp Server
+    ///
+    /// Remove a server: the agents it was for restart without it when each is next idle. Its secrets stay in the
+    /// vault, and OAuth sign-ins with it.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/mcp-servers/{name}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/{name}/delete(removeMcpServer)`.
+    func removeMcpServer(_ input: Operations.RemoveMcpServer.Input) async throws -> Operations.RemoveMcpServer.Output
+    /// Sign In Mcp Server
+    ///
+    /// Sign in to an OAuth server, for you (your agents use your sign-in), on one of its machines: as an `mcp`
+    /// extension's sign-in, its node makes the link (`open` with `url`, within 20 seconds; else `starting`, and
+    /// follow `job`). With no machine, the one it's on, or of several the one you aren't signed in on yet. Once it's
+    /// done, the list's `signed_in` has that machine.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/mcp-servers/{name}/sign-in`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/{name}/sign-in/post(signInMcpServer)`.
+    func signInMcpServer(_ input: Operations.SignInMcpServer.Input) async throws -> Operations.SignInMcpServer.Output
     /// List Members
     ///
     /// People and agents in the workspace, people first, each with their role, picture, description
@@ -3476,6 +3520,96 @@ extension APIProtocol {
         try await rejectMachine(Operations.RejectMachine.Input(
             path: path,
             headers: headers
+        ))
+    }
+    /// List Mcp Servers
+    ///
+    /// The workspace's MCP servers, by name: what each is, which agents and nodes it's for, and (OAuth) whether
+    /// you're signed in to it on each machine. Owners and admins.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/mcp-servers`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/get(listMcpServers)`.
+    internal func listMcpServers(
+        path: Operations.ListMcpServers.Input.Path,
+        headers: Operations.ListMcpServers.Input.Headers = .init()
+    ) async throws -> Operations.ListMcpServers.Output {
+        try await listMcpServers(Operations.ListMcpServers.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Add Mcp Server
+    ///
+    /// A new MCP server for the workspace's agents. Its headers (http) or env (stdio) name vault secrets you may
+    /// use (secret:NAME), never values. Left out, `nodes` is "all" and `agents` the agents granted its name before
+    /// (Allow, request_access): those grants are this server's from now on. Each node with an agent it's for writes
+    /// that agent's MCP config again and restarts its session when it's next idle.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/mcp-servers`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/post(addMcpServer)`.
+    internal func addMcpServer(
+        path: Operations.AddMcpServer.Input.Path,
+        headers: Operations.AddMcpServer.Input.Headers = .init(),
+        body: Operations.AddMcpServer.Input.Body
+    ) async throws -> Operations.AddMcpServer.Output {
+        try await addMcpServer(Operations.AddMcpServer.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Edit Mcp Server
+    ///
+    /// Change a server: each field sent replaces the one there whole (`headers` all of them). Its name stays. The
+    /// agents it was for and is for now restart with it when each is next idle.
+    ///
+    /// - Remark: HTTP `PATCH /workspaces/{ws}/mcp-servers/{name}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/{name}/patch(editMcpServer)`.
+    internal func editMcpServer(
+        path: Operations.EditMcpServer.Input.Path,
+        headers: Operations.EditMcpServer.Input.Headers = .init(),
+        body: Operations.EditMcpServer.Input.Body
+    ) async throws -> Operations.EditMcpServer.Output {
+        try await editMcpServer(Operations.EditMcpServer.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Remove Mcp Server
+    ///
+    /// Remove a server: the agents it was for restart without it when each is next idle. Its secrets stay in the
+    /// vault, and OAuth sign-ins with it.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/mcp-servers/{name}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/{name}/delete(removeMcpServer)`.
+    internal func removeMcpServer(
+        path: Operations.RemoveMcpServer.Input.Path,
+        headers: Operations.RemoveMcpServer.Input.Headers = .init()
+    ) async throws -> Operations.RemoveMcpServer.Output {
+        try await removeMcpServer(Operations.RemoveMcpServer.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Sign In Mcp Server
+    ///
+    /// Sign in to an OAuth server, for you (your agents use your sign-in), on one of its machines: as an `mcp`
+    /// extension's sign-in, its node makes the link (`open` with `url`, within 20 seconds; else `starting`, and
+    /// follow `job`). With no machine, the one it's on, or of several the one you aren't signed in on yet. Once it's
+    /// done, the list's `signed_in` has that machine.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/mcp-servers/{name}/sign-in`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/{name}/sign-in/post(signInMcpServer)`.
+    internal func signInMcpServer(
+        path: Operations.SignInMcpServer.Input.Path,
+        headers: Operations.SignInMcpServer.Input.Headers = .init(),
+        body: Operations.SignInMcpServer.Input.Body
+    ) async throws -> Operations.SignInMcpServer.Output {
+        try await signInMcpServer(Operations.SignInMcpServer.Input(
+            path: path,
+            headers: headers,
+            body: body
         ))
     }
     /// List Members

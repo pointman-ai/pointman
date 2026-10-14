@@ -30,7 +30,7 @@ extension Components {
             internal var machine: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AgentChanges/mcp`.
             internal var mcp: Swift.String?
-            /// MCP servers' names, the whole list; [] or null for none
+            /// claude.ai connectors, the whole list; [] or null for none (the workspace's MCP servers say their agents)
             ///
             /// - Remark: Generated from `#/components/schemas/AgentChanges/mcp_servers`.
             internal var mcpServers: [Swift.String]?
@@ -51,7 +51,7 @@ extension Components {
             ///   - limits:
             ///   - machine:
             ///   - mcp:
-            ///   - mcpServers: MCP servers' names, the whole list; [] or null for none
+            ///   - mcpServers: claude.ai connectors, the whole list; [] or null for none (the workspace's MCP servers say their agents)
             ///   - model:
             ///   - permissions: Claude Code permission rules, the whole list; [] or null for none
             ///   - resident:
@@ -156,7 +156,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AgentOut/mcp`.
             internal var mcp: Swift.String?
-            /// MCP servers from its machine's Claude Code config that its runs get besides the board (granted by a person)
+            /// claude.ai connectors granted to it ("claude.ai Google Drive"). The workspace's MCP servers say which agents they're for (GET …/mcp-servers)
             ///
             /// - Remark: Generated from `#/components/schemas/AgentOut/mcp_servers`.
             internal var mcpServers: [Swift.String]?
@@ -198,7 +198,7 @@ extension Components {
             ///   - limits:
             ///   - machine: the machine whose node runs it
             ///   - mcp: board: the board's tools only (faster) | all: every connector
-            ///   - mcpServers: MCP servers from its machine's Claude Code config that its runs get besides the board (granted by a person)
+            ///   - mcpServers: claude.ai connectors granted to it ("claude.ai Google Drive"). The workspace's MCP servers say which agents they're for (GET …/mcp-servers)
             ///   - model:
             ///   - name:
             ///   - permissions: Claude Code permission rules a person granted it ("Bash(gh pr merge:*)"): its runs may do these without asking
@@ -2181,6 +2181,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/layout`.
             internal var layout: Components.Schemas.LayoutOut?
+            /// mcp.updated: which server, and how it changed (GET …/mcp-servers has the list)
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/mcp_server`.
+            internal var mcpServer: Components.Schemas.McpServerChange?
             /// member.created / member.updated: the member as GET …/members lists them now (null: no longer listed, like an agent taken away)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/member`.
@@ -2245,7 +2249,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/today`.
             internal var today: Components.Schemas.TodayUpdated?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them)
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | mcp.updated (one of the workspace's MCP servers added, changed or removed: `mcp_server`)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -2269,6 +2273,7 @@ extension Components {
             ///   - item: item.created / item.updated / item.moved: the item as it is now
             ///   - job: job.updated: the job as it is now
             ///   - layout: layout.updated: this device's layout as it is now
+            ///   - mcpServer: mcp.updated: which server, and how it changed (GET …/mcp-servers has the list)
             ///   - member: member.created / member.updated: the member as GET …/members lists them now (null: no longer listed, like an agent taken away)
             ///   - move: item.moved: the move
             ///   - needsRecords: needs_you.changed (yours): the records waiting on you now, as GET …/needs-you/records lists them
@@ -2286,7 +2291,7 @@ extension Components {
             ///   - themes: themes.updated (yours): your themes' version now; GET /v1/me/themes has them
             ///   - thread:
             ///   - today: today.updated: which of Today's sections changed, and its version now
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them)
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | mcp.updated (one of the workspace's MCP servers added, changed or removed: `mcp_server`)
             ///   - work: work.updated: that agent at work now, as GET …/at-work shows it (empty: it's stopped)
             ///   - workspace:
             internal init(
@@ -2301,6 +2306,7 @@ extension Components {
                 item: Components.Schemas.ItemOut? = nil,
                 job: Components.Schemas.JobOut? = nil,
                 layout: Components.Schemas.LayoutOut? = nil,
+                mcpServer: Components.Schemas.McpServerChange? = nil,
                 member: Components.Schemas.MemberOut? = nil,
                 move: Components.Schemas.MoveOut? = nil,
                 needsRecords: [Components.Schemas.NeedRecordOut]? = nil,
@@ -2333,6 +2339,7 @@ extension Components {
                 self.item = item
                 self.job = job
                 self.layout = layout
+                self.mcpServer = mcpServer
                 self.member = member
                 self.move = move
                 self.needsRecords = needsRecords
@@ -2366,6 +2373,7 @@ extension Components {
                 case item
                 case job
                 case layout
+                case mcpServer = "mcp_server"
                 case member
                 case move
                 case needsRecords = "needs_records"
@@ -5446,6 +5454,929 @@ extension Components {
                 case machine
                 case sentAt = "sent_at"
                 case status
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/McpServerChange`.
+        internal struct McpServerChange: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/McpServerChange/change`.
+            internal enum ChangePayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case added = "added"
+                case changed = "changed"
+                case removed = "removed"
+            }
+            /// - Remark: Generated from `#/components/schemas/McpServerChange/change`.
+            internal var change: Components.Schemas.McpServerChange.ChangePayload
+            /// - Remark: Generated from `#/components/schemas/McpServerChange/name`.
+            internal var name: Swift.String
+            /// Creates a new `McpServerChange`.
+            ///
+            /// - Parameters:
+            ///   - change:
+            ///   - name:
+            internal init(
+                change: Components.Schemas.McpServerChange.ChangePayload,
+                name: Swift.String
+            ) {
+                self.change = change
+                self.name = name
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case change
+                case name
+            }
+        }
+        /// What an MCP server is (mcp_servers.py). Header and env values name vault secrets, never hold one.
+        ///
+        /// - Remark: Generated from `#/components/schemas/McpServerFields`.
+        internal struct McpServerFields: Codable, Hashable, Sendable {
+            /// "all", or the agents it's for, by handle
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerFields/agents`.
+            internal struct AgentsPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/McpServerFields/agents/value1`.
+                internal enum Value1Payload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case all = "all"
+                }
+                /// - Remark: Generated from `#/components/schemas/McpServerFields/agents/value1`.
+                internal var value1: Components.Schemas.McpServerFields.AgentsPayload.Value1Payload?
+                /// - Remark: Generated from `#/components/schemas/McpServerFields/agents/value2`.
+                internal var value2: [Swift.String]?
+                /// Creates a new `AgentsPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Components.Schemas.McpServerFields.AgentsPayload.Value1Payload? = nil,
+                    value2: [Swift.String]? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1,
+                        self.value2
+                    ])
+                }
+            }
+            /// "all", or the agents it's for, by handle
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerFields/agents`.
+            internal var agents: Components.Schemas.McpServerFields.AgentsPayload?
+            /// stdio: its arguments
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerFields/args`.
+            internal var args: [Swift.String]?
+            /// none | header (its headers) | oauth (Sign in, per person and machine); left out, header if it has headers
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerFields/auth`.
+            internal enum AuthPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case none = "none"
+                case header = "header"
+                case oauth = "oauth"
+            }
+            /// none | header (its headers) | oauth (Sign in, per person and machine); left out, header if it has headers
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerFields/auth`.
+            internal var auth: Components.Schemas.McpServerFields.AuthPayload?
+            /// stdio: the program it runs
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerFields/command`.
+            internal var command: Swift.String?
+            /// stdio: environment variables, each a vault secret (secret:NAME)
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerFields/env`.
+            internal struct EnvPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Swift.String]
+                /// Creates a new `EnvPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Swift.String] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// stdio: environment variables, each a vault secret (secret:NAME)
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerFields/env`.
+            internal var env: Components.Schemas.McpServerFields.EnvPayload?
+            /// http: each header's value a vault secret, as secret:NAME (the whole value, like `Bearer …`); anything else is refused
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerFields/headers`.
+            internal struct HeadersPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Swift.String]
+                /// Creates a new `HeadersPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Swift.String] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// http: each header's value a vault secret, as secret:NAME (the whole value, like `Bearer …`); anything else is refused
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerFields/headers`.
+            internal var headers: Components.Schemas.McpServerFields.HeadersPayload?
+            /// "all", or the machines whose nodes run it for their agents
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerFields/nodes`.
+            internal struct NodesPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/McpServerFields/nodes/value1`.
+                internal enum Value1Payload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case all = "all"
+                }
+                /// - Remark: Generated from `#/components/schemas/McpServerFields/nodes/value1`.
+                internal var value1: Components.Schemas.McpServerFields.NodesPayload.Value1Payload?
+                /// - Remark: Generated from `#/components/schemas/McpServerFields/nodes/value2`.
+                internal var value2: [Swift.String]?
+                /// Creates a new `NodesPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Components.Schemas.McpServerFields.NodesPayload.Value1Payload? = nil,
+                    value2: [Swift.String]? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1,
+                        self.value2
+                    ])
+                }
+            }
+            /// "all", or the machines whose nodes run it for their agents
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerFields/nodes`.
+            internal var nodes: Components.Schemas.McpServerFields.NodesPayload?
+            /// http (a url) | stdio (a command); left out, what the rest says
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerFields/transport`.
+            internal enum TransportPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case http = "http"
+                case stdio = "stdio"
+            }
+            /// http (a url) | stdio (a command); left out, what the rest says
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerFields/transport`.
+            internal var transport: Components.Schemas.McpServerFields.TransportPayload?
+            /// http: https://, or http:// on the node's own machine (localhost)
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerFields/url`.
+            internal var url: Swift.String?
+            /// Creates a new `McpServerFields`.
+            ///
+            /// - Parameters:
+            ///   - agents: "all", or the agents it's for, by handle
+            ///   - args: stdio: its arguments
+            ///   - auth: none | header (its headers) | oauth (Sign in, per person and machine); left out, header if it has headers
+            ///   - command: stdio: the program it runs
+            ///   - env: stdio: environment variables, each a vault secret (secret:NAME)
+            ///   - headers: http: each header's value a vault secret, as secret:NAME (the whole value, like `Bearer …`); anything else is refused
+            ///   - nodes: "all", or the machines whose nodes run it for their agents
+            ///   - transport: http (a url) | stdio (a command); left out, what the rest says
+            ///   - url: http: https://, or http:// on the node's own machine (localhost)
+            internal init(
+                agents: Components.Schemas.McpServerFields.AgentsPayload? = nil,
+                args: [Swift.String]? = nil,
+                auth: Components.Schemas.McpServerFields.AuthPayload? = nil,
+                command: Swift.String? = nil,
+                env: Components.Schemas.McpServerFields.EnvPayload? = nil,
+                headers: Components.Schemas.McpServerFields.HeadersPayload? = nil,
+                nodes: Components.Schemas.McpServerFields.NodesPayload? = nil,
+                transport: Components.Schemas.McpServerFields.TransportPayload? = nil,
+                url: Swift.String? = nil
+            ) {
+                self.agents = agents
+                self.args = args
+                self.auth = auth
+                self.command = command
+                self.env = env
+                self.headers = headers
+                self.nodes = nodes
+                self.transport = transport
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+                case args
+                case auth
+                case command
+                case env
+                case headers
+                case nodes
+                case transport
+                case url
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.agents = try container.decodeIfPresent(
+                    Components.Schemas.McpServerFields.AgentsPayload.self,
+                    forKey: .agents
+                )
+                self.args = try container.decodeIfPresent(
+                    [Swift.String].self,
+                    forKey: .args
+                )
+                self.auth = try container.decodeIfPresent(
+                    Components.Schemas.McpServerFields.AuthPayload.self,
+                    forKey: .auth
+                )
+                self.command = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .command
+                )
+                self.env = try container.decodeIfPresent(
+                    Components.Schemas.McpServerFields.EnvPayload.self,
+                    forKey: .env
+                )
+                self.headers = try container.decodeIfPresent(
+                    Components.Schemas.McpServerFields.HeadersPayload.self,
+                    forKey: .headers
+                )
+                self.nodes = try container.decodeIfPresent(
+                    Components.Schemas.McpServerFields.NodesPayload.self,
+                    forKey: .nodes
+                )
+                self.transport = try container.decodeIfPresent(
+                    Components.Schemas.McpServerFields.TransportPayload.self,
+                    forKey: .transport
+                )
+                self.url = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .url
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "agents",
+                    "args",
+                    "auth",
+                    "command",
+                    "env",
+                    "headers",
+                    "nodes",
+                    "transport",
+                    "url"
+                ])
+            }
+        }
+        /// A new MCP server. Left out, `nodes` is "all", and `agents` the agents granted its name before servers were
+        /// the workspace's (Allow, request_access), else none: today's grants carry over, once.
+        ///
+        /// - Remark: Generated from `#/components/schemas/McpServerIn`.
+        internal struct McpServerIn: Codable, Hashable, Sendable {
+            /// "all", or the agents it's for, by handle
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerIn/agents`.
+            internal struct AgentsPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/McpServerIn/agents/value1`.
+                internal enum Value1Payload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case all = "all"
+                }
+                /// - Remark: Generated from `#/components/schemas/McpServerIn/agents/value1`.
+                internal var value1: Components.Schemas.McpServerIn.AgentsPayload.Value1Payload?
+                /// - Remark: Generated from `#/components/schemas/McpServerIn/agents/value2`.
+                internal var value2: [Swift.String]?
+                /// Creates a new `AgentsPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Components.Schemas.McpServerIn.AgentsPayload.Value1Payload? = nil,
+                    value2: [Swift.String]? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1,
+                        self.value2
+                    ])
+                }
+            }
+            /// "all", or the agents it's for, by handle
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerIn/agents`.
+            internal var agents: Components.Schemas.McpServerIn.AgentsPayload?
+            /// stdio: its arguments
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerIn/args`.
+            internal var args: [Swift.String]?
+            /// none | header (its headers) | oauth (Sign in, per person and machine); left out, header if it has headers
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerIn/auth`.
+            internal enum AuthPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case none = "none"
+                case header = "header"
+                case oauth = "oauth"
+            }
+            /// none | header (its headers) | oauth (Sign in, per person and machine); left out, header if it has headers
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerIn/auth`.
+            internal var auth: Components.Schemas.McpServerIn.AuthPayload?
+            /// stdio: the program it runs
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerIn/command`.
+            internal var command: Swift.String?
+            /// stdio: environment variables, each a vault secret (secret:NAME)
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerIn/env`.
+            internal struct EnvPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Swift.String]
+                /// Creates a new `EnvPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Swift.String] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// stdio: environment variables, each a vault secret (secret:NAME)
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerIn/env`.
+            internal var env: Components.Schemas.McpServerIn.EnvPayload?
+            /// http: each header's value a vault secret, as secret:NAME (the whole value, like `Bearer …`); anything else is refused
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerIn/headers`.
+            internal struct HeadersPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Swift.String]
+                /// Creates a new `HeadersPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Swift.String] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// http: each header's value a vault secret, as secret:NAME (the whole value, like `Bearer …`); anything else is refused
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerIn/headers`.
+            internal var headers: Components.Schemas.McpServerIn.HeadersPayload?
+            /// lower case: letters, digits, - and _; how agents' sessions name it. Not pointman, message-board, pointman-…, nor an extension's id
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerIn/name`.
+            internal var name: Swift.String
+            /// "all", or the machines whose nodes run it for their agents
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerIn/nodes`.
+            internal struct NodesPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/McpServerIn/nodes/value1`.
+                internal enum Value1Payload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case all = "all"
+                }
+                /// - Remark: Generated from `#/components/schemas/McpServerIn/nodes/value1`.
+                internal var value1: Components.Schemas.McpServerIn.NodesPayload.Value1Payload?
+                /// - Remark: Generated from `#/components/schemas/McpServerIn/nodes/value2`.
+                internal var value2: [Swift.String]?
+                /// Creates a new `NodesPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Components.Schemas.McpServerIn.NodesPayload.Value1Payload? = nil,
+                    value2: [Swift.String]? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1,
+                        self.value2
+                    ])
+                }
+            }
+            /// "all", or the machines whose nodes run it for their agents
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerIn/nodes`.
+            internal var nodes: Components.Schemas.McpServerIn.NodesPayload?
+            /// http (a url) | stdio (a command); left out, what the rest says
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerIn/transport`.
+            internal enum TransportPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case http = "http"
+                case stdio = "stdio"
+            }
+            /// http (a url) | stdio (a command); left out, what the rest says
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerIn/transport`.
+            internal var transport: Components.Schemas.McpServerIn.TransportPayload?
+            /// http: https://, or http:// on the node's own machine (localhost)
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerIn/url`.
+            internal var url: Swift.String?
+            /// Creates a new `McpServerIn`.
+            ///
+            /// - Parameters:
+            ///   - agents: "all", or the agents it's for, by handle
+            ///   - args: stdio: its arguments
+            ///   - auth: none | header (its headers) | oauth (Sign in, per person and machine); left out, header if it has headers
+            ///   - command: stdio: the program it runs
+            ///   - env: stdio: environment variables, each a vault secret (secret:NAME)
+            ///   - headers: http: each header's value a vault secret, as secret:NAME (the whole value, like `Bearer …`); anything else is refused
+            ///   - name: lower case: letters, digits, - and _; how agents' sessions name it. Not pointman, message-board, pointman-…, nor an extension's id
+            ///   - nodes: "all", or the machines whose nodes run it for their agents
+            ///   - transport: http (a url) | stdio (a command); left out, what the rest says
+            ///   - url: http: https://, or http:// on the node's own machine (localhost)
+            internal init(
+                agents: Components.Schemas.McpServerIn.AgentsPayload? = nil,
+                args: [Swift.String]? = nil,
+                auth: Components.Schemas.McpServerIn.AuthPayload? = nil,
+                command: Swift.String? = nil,
+                env: Components.Schemas.McpServerIn.EnvPayload? = nil,
+                headers: Components.Schemas.McpServerIn.HeadersPayload? = nil,
+                name: Swift.String,
+                nodes: Components.Schemas.McpServerIn.NodesPayload? = nil,
+                transport: Components.Schemas.McpServerIn.TransportPayload? = nil,
+                url: Swift.String? = nil
+            ) {
+                self.agents = agents
+                self.args = args
+                self.auth = auth
+                self.command = command
+                self.env = env
+                self.headers = headers
+                self.name = name
+                self.nodes = nodes
+                self.transport = transport
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+                case args
+                case auth
+                case command
+                case env
+                case headers
+                case name
+                case nodes
+                case transport
+                case url
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.agents = try container.decodeIfPresent(
+                    Components.Schemas.McpServerIn.AgentsPayload.self,
+                    forKey: .agents
+                )
+                self.args = try container.decodeIfPresent(
+                    [Swift.String].self,
+                    forKey: .args
+                )
+                self.auth = try container.decodeIfPresent(
+                    Components.Schemas.McpServerIn.AuthPayload.self,
+                    forKey: .auth
+                )
+                self.command = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .command
+                )
+                self.env = try container.decodeIfPresent(
+                    Components.Schemas.McpServerIn.EnvPayload.self,
+                    forKey: .env
+                )
+                self.headers = try container.decodeIfPresent(
+                    Components.Schemas.McpServerIn.HeadersPayload.self,
+                    forKey: .headers
+                )
+                self.name = try container.decode(
+                    Swift.String.self,
+                    forKey: .name
+                )
+                self.nodes = try container.decodeIfPresent(
+                    Components.Schemas.McpServerIn.NodesPayload.self,
+                    forKey: .nodes
+                )
+                self.transport = try container.decodeIfPresent(
+                    Components.Schemas.McpServerIn.TransportPayload.self,
+                    forKey: .transport
+                )
+                self.url = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .url
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "agents",
+                    "args",
+                    "auth",
+                    "command",
+                    "env",
+                    "headers",
+                    "name",
+                    "nodes",
+                    "transport",
+                    "url"
+                ])
+            }
+        }
+        /// One of the workspace's MCP servers.
+        ///
+        /// - Remark: Generated from `#/components/schemas/McpServerOut`.
+        internal struct McpServerOut: Codable, Hashable, Sendable {
+            /// "all", or the agents it's for, by handle
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/agents`.
+            internal struct AgentsPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/McpServerOut/agents/value1`.
+                internal enum Value1Payload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case all = "all"
+                }
+                /// - Remark: Generated from `#/components/schemas/McpServerOut/agents/value1`.
+                internal var value1: Components.Schemas.McpServerOut.AgentsPayload.Value1Payload?
+                /// - Remark: Generated from `#/components/schemas/McpServerOut/agents/value2`.
+                internal var value2: [Swift.String]?
+                /// Creates a new `AgentsPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Components.Schemas.McpServerOut.AgentsPayload.Value1Payload? = nil,
+                    value2: [Swift.String]? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1,
+                        self.value2
+                    ])
+                }
+            }
+            /// "all", or the agents it's for, by handle
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/agents`.
+            internal var agents: Components.Schemas.McpServerOut.AgentsPayload
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/args`.
+            internal var args: [Swift.String]?
+            /// none | header | oauth
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/auth`.
+            internal var auth: Swift.String
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/command`.
+            internal var command: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/created_at`.
+            internal var createdAt: Swift.String
+            /// each a vault secret, as secret:NAME
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/env`.
+            internal struct EnvPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Swift.String]
+                /// Creates a new `EnvPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Swift.String] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// each a vault secret, as secret:NAME
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/env`.
+            internal var env: Components.Schemas.McpServerOut.EnvPayload?
+            /// each a vault secret, as secret:NAME
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/headers`.
+            internal struct HeadersPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Swift.String]
+                /// Creates a new `HeadersPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Swift.String] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// each a vault secret, as secret:NAME
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/headers`.
+            internal var headers: Components.Schemas.McpServerOut.HeadersPayload?
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/name`.
+            internal var name: Swift.String
+            /// "all", or the machines it's on
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/nodes`.
+            internal struct NodesPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/McpServerOut/nodes/value1`.
+                internal enum Value1Payload: String, Codable, Hashable, Sendable, CaseIterable {
+                    case all = "all"
+                }
+                /// - Remark: Generated from `#/components/schemas/McpServerOut/nodes/value1`.
+                internal var value1: Components.Schemas.McpServerOut.NodesPayload.Value1Payload?
+                /// - Remark: Generated from `#/components/schemas/McpServerOut/nodes/value2`.
+                internal var value2: [Swift.String]?
+                /// Creates a new `NodesPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Components.Schemas.McpServerOut.NodesPayload.Value1Payload? = nil,
+                    value2: [Swift.String]? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1,
+                        self.value2
+                    ])
+                }
+            }
+            /// "all", or the machines it's on
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/nodes`.
+            internal var nodes: Components.Schemas.McpServerOut.NodesPayload
+            /// oauth: whether you're signed in to it on each machine it's on (your agents use your sign-in); null otherwise
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/signed_in`.
+            internal struct SignedInPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: [String: Swift.Bool]
+                /// Creates a new `SignedInPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: [String: Swift.Bool] = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// oauth: whether you're signed in to it on each machine it's on (your agents use your sign-in); null otherwise
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/signed_in`.
+            internal var signedIn: Components.Schemas.McpServerOut.SignedInPayload?
+            /// http | stdio
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/transport`.
+            internal var transport: Swift.String
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/updated_at`.
+            internal var updatedAt: Swift.String
+            /// - Remark: Generated from `#/components/schemas/McpServerOut/url`.
+            internal var url: Swift.String?
+            /// Creates a new `McpServerOut`.
+            ///
+            /// - Parameters:
+            ///   - agents: "all", or the agents it's for, by handle
+            ///   - args:
+            ///   - auth: none | header | oauth
+            ///   - command:
+            ///   - createdAt:
+            ///   - env: each a vault secret, as secret:NAME
+            ///   - headers: each a vault secret, as secret:NAME
+            ///   - name:
+            ///   - nodes: "all", or the machines it's on
+            ///   - signedIn: oauth: whether you're signed in to it on each machine it's on (your agents use your sign-in); null otherwise
+            ///   - transport: http | stdio
+            ///   - updatedAt:
+            ///   - url:
+            internal init(
+                agents: Components.Schemas.McpServerOut.AgentsPayload,
+                args: [Swift.String]? = nil,
+                auth: Swift.String,
+                command: Swift.String? = nil,
+                createdAt: Swift.String,
+                env: Components.Schemas.McpServerOut.EnvPayload? = nil,
+                headers: Components.Schemas.McpServerOut.HeadersPayload? = nil,
+                name: Swift.String,
+                nodes: Components.Schemas.McpServerOut.NodesPayload,
+                signedIn: Components.Schemas.McpServerOut.SignedInPayload? = nil,
+                transport: Swift.String,
+                updatedAt: Swift.String,
+                url: Swift.String? = nil
+            ) {
+                self.agents = agents
+                self.args = args
+                self.auth = auth
+                self.command = command
+                self.createdAt = createdAt
+                self.env = env
+                self.headers = headers
+                self.name = name
+                self.nodes = nodes
+                self.signedIn = signedIn
+                self.transport = transport
+                self.updatedAt = updatedAt
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case agents
+                case args
+                case auth
+                case command
+                case createdAt = "created_at"
+                case env
+                case headers
+                case name
+                case nodes
+                case signedIn = "signed_in"
+                case transport
+                case updatedAt = "updated_at"
+                case url
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/McpServerSignIn`.
+        internal struct McpServerSignIn: Codable, Hashable, Sendable {
+            /// whose node signs in (the tokens work only there); none: the one it's on, of several, the one you're not signed in on yet
+            ///
+            /// - Remark: Generated from `#/components/schemas/McpServerSignIn/machine`.
+            internal var machine: Swift.String?
+            /// Creates a new `McpServerSignIn`.
+            ///
+            /// - Parameters:
+            ///   - machine: whose node signs in (the tokens work only there); none: the one it's on, of several, the one you're not signed in on yet
+            internal init(machine: Swift.String? = nil) {
+                self.machine = machine
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case machine
             }
         }
         /// Only what's sent changes. board checks each, trimmed (rename, set_description): one it doesn't take is a
