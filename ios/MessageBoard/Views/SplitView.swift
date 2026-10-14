@@ -28,6 +28,13 @@ struct SplitView: View {
                     .navigationDestination(for: Route.self) { RouteView(route: $0) }
             }
             .onChange(of: model.detailRoot, initial: true) { _, root in place(root) }
+            // A terminal shown outside the tiles (a machine's row, an agent's session from its thread or profile, a
+            // question's card, the banner's Show, a terminal's link) goes in a terminal tile, as one opened in a tile
+            // does: the columns have no terminal sheet (James, 5179 [10123]). Initial too: a sheet up as the window
+            // widened into columns becomes a tile.
+            .onChange(of: model.terminalShown, initial: true) { _, shown in
+                if shown { withAnimation(TilesView.spring) { tiles.placeShownTerminal(model) } }
+            }
             .onChange(of: tiles.focused) { _, _ in           // the list marks the focused panel's thread
                 if let t = tiles.focusedPanel?.content?.thread, tiles.focusedPanel?.content?.kind == .thread,
                    model.detailRoot?.threadID != t {

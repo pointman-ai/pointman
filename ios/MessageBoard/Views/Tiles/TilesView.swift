@@ -162,6 +162,10 @@ private struct TilePanel: View {
                 }
             }
             Spacer(minLength: Space.xs)
+            // an agent's session: read-only until its keys are taken, here on its bar (James, 5179 [10123])
+            if let session = TerminalTile.session(panel, in: model), TerminalKeysButton.offered(session) {
+                TerminalKeysButton(session: session, compact: narrow).controlSize(.small)
+            }
             Group {
                 if !narrow {
                     Button { split(.h) } label: { Image(systemName: "rectangle.split.2x1").frame(width: 40, height: 44) }

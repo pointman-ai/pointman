@@ -120,6 +120,20 @@ final class TouchTiles: TileTree {
         return true
     }
 
+    /// A terminal opened outside the tiles (a machine's row, an agent's session from its thread, a question's card),
+    /// placed as the Mac's panels place one (James, 5179 [10123]): an empty terminal tile takes it, else a new tile
+    /// where there's room (PanelPlacement); it takes the focus. The tile holding it already is focused.
+    func placeTerminal(_ session: String, target: TerminalTarget) {
+        if show(terminal: session) { return }
+        if let empty = tree.leaves.first(where: { $0.content?.kind == .terminal && $0.content?.session == nil }) {
+            set(empty.id, content: PanelContent(kind: .terminal, session: session,
+                                                pane: PanelLayoutBridge.terminalSpec(target, keeping: empty.content?.pane)))
+            focus(empty.id)
+            return
+        }
+        open(PanelContent(kind: .terminal, session: session, pane: PanelLayoutBridge.terminalSpec(target)))
+    }
+
     /// A new pane from the "+" menu (James, thread 7235 [7239]): in the focused pane while it's empty, else
     /// by it where there's room, and in front (on the iPhone the stack comes up on it).
     func newPane(_ content: PanelContent) {
@@ -321,6 +335,18 @@ extension TouchTiles {
         if viewing == beside { return true }
         return present.contains { $0.handle == agent && $0.until > now }
     }
+
+    #if os(iOS)
+    /// The iPad's columns, which have no terminal sheet: the terminal the app would show in it goes in a tile
+    /// (placeTerminal), and a profile or file open over the tiles steps aside for it (SplitView).
+    func placeShownTerminal(_ model: AppModel) {
+        guard model.terminalShown else { return }
+        model.terminalShown = false
+        guard let session = model.terminal else { return }
+        if !model.detailPath.isEmpty { model.detailPath = [] }
+        placeTerminal(session.id.uuidString, target: session.target)
+    }
+    #endif
 
     /// Hooks these panels up to the app: who you are, and where you are.
     func connect(_ model: AppModel) {

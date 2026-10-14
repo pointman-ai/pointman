@@ -225,17 +225,26 @@ struct PaneTile: View {
     }
 }
 
-/// A terminal in a panel: the app's one terminal when it's this panel's, else what opens one. A phone
-/// has one terminal at a time, so another opened elsewhere takes over and this one offers to open again.
+/// A terminal in a panel: its own session, so each terminal tile shows its own (James, 1018 [10056]), else what
+/// opens one. An agent's session is read-only until Take the keys, on the tile's bar.
 struct TerminalTile: View {
     @Environment(AppModel.self) private var model
     @Environment(TouchTiles.self) private var tiles
     let panel: Panel
     @State private var screen = TerminalScreenBox()
 
-    private var session: TerminalSession? {
-        guard let id = panel.content?.session, let t = model.terminal, t.id.uuidString == id else { return nil }
-        return t
+    private var session: TerminalSession? { Self.session(panel, in: model) }
+
+    /// The session a panel holds, among every terminal open here (not only the newest).
+    static func session(_ panel: Panel, in model: AppModel) -> TerminalSession? {
+        guard panel.content?.kind == .terminal, let id = panel.content?.session else { return nil }
+        return model.terminals.first { $0.id.uuidString == id }
+    }
+
+    /// Several tiles with no bars (`app.panes.bar` hidden): Take the keys stays under the terminal. Otherwise it's on
+    /// the tile's bar: its strip with several tiles (TilePanel), the column's bar with one, the stack's on the iPhone.
+    private var keysBelow: Bool {
+        !tiles.stacked && tiles.count > 1 && (model.config ?? AppConfig()).panesBar == .hidden
     }
 
     var body: some View {
@@ -243,6 +252,12 @@ struct TerminalTile: View {
             if let session { live(session) } else { opener }
         }
         .onChange(of: session?.ended ?? false, initial: true) { _, ended in if ended { exited() } }
+        // the keys taken, here or on the tile's bar: the keyboard comes up on this terminal; given back, it goes
+        .onChange(of: session?.keysOn ?? false) { _, on in
+            guard let view = screen.view else { return }
+            view.acceptsKeys = on
+            if on { _ = view.becomeFirstResponder() }
+        }
         // an agent's pane with a shell for it to type in opens by itself, once (thread 7347 [7365])
         .task(id: saved?.paneRef) { if session == nil { await model.openForAgent(saved) { take($0) } } }
     }
@@ -253,20 +268,19 @@ struct TerminalTile: View {
                 .overlay(alignment: .topTrailing) { TerminalDriverLine(session: session) }
                 .clipShape(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
                 .padding(.horizontal, Space.s)
-            if session.isLive && session.target.kind == .session && TerminalTyping.allowed {
+            if keysBelow && TerminalKeysButton.offered(session) {
                 HStack {
                     Spacer()
-                    Button(session.keysOn ? "Give back the keys" : "Take the keys") {
-                        session.takeKeys(!session.keysOn)
-                        if session.keysOn { screen.view?.becomeFirstResponder() } else { screen.view?.resignFirstResponder() }
-                    }
-                    .buttonStyle(.bordered)
+                    TerminalKeysButton(session: session)
                 }
                 .padding(Space.s)
             }
         }
         .background { SkyBackground() }
         .toolbar {
+            if TerminalKeysButton.offered(session) {
+                ToolbarItem(placement: .topBarTrailing) { TerminalKeysButton(session: session) }
+            }
             if session.driver != nil || session.canHandOver {
                 ToolbarItem(placement: .topBarTrailing) {
                     Menu { TerminalHandOverItems(session: session, agents: model.handOverAgents()) } label: { Image(systemName: "person.badge.key") }
@@ -321,7 +335,8 @@ struct TerminalTile: View {
                     .accessibilityIdentifier("terminal-reopen")
                 }
                 TerminalMachines { take($0) }
-                Text("An agent's session, opened from its thread, shows in the terminal sheet.")
+                Text(model.columns ? "An agent's session, opened from its thread, opens in a terminal panel like this one."
+                                   : "An agent's session, opened from its thread, shows in the terminal sheet.")
                     .font(.caption).foregroundStyle(.tertiary)
             }
             .frame(maxWidth: 520, alignment: .leading)
@@ -330,6 +345,30 @@ struct TerminalTile: View {
         }
         .background { SkyBackground() }
         .task { await model.refreshStatus() }               // which machines take terminals now
+    }
+}
+
+/// Take the keys, and Give back the keys, on an agent's session in a tile's bar (James, 5179 [10123]): it opens
+/// read-only, and the tile brings the keyboard up once the keys are yours.
+struct TerminalKeysButton: View {
+    let session: TerminalSession
+    /// a narrow tile's strip: its symbol only
+    var compact = false
+
+    /// an agent's live session, where this app lets you type
+    static func offered(_ session: TerminalSession) -> Bool {
+        session.isLive && session.target.kind == .session && TerminalTyping.allowed
+    }
+
+    var body: some View {
+        let on = session.keysOn
+        Button { session.takeKeys(!on) } label: {
+            let label = Label(on ? "Give back the keys" : "Take the keys", systemImage: on ? "eye" : "keyboard")
+            if compact { label.labelStyle(.iconOnly) } else { label.labelStyle(.titleAndIcon) }
+        }
+        .buttonStyle(.bordered)
+        .accessibilityHint(on ? "Back to watching the agent's session" : "Lets you type into the agent's session")
+        .accessibilityIdentifier(on ? "terminal-give-back" : "terminal-take-keys")
     }
 }
 

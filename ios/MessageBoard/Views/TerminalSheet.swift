@@ -531,10 +531,11 @@ struct KeyBar: View {
 }
 
 extension View {
-    /// The terminal's sheet while it's shown, and its banner over the tabs while it's put away.
+    /// The terminal's sheet while it's shown, and its banner over the tabs while it's put away. Not over the iPad's
+    /// columns: there a tile shows it (SplitView), with no sheet over it even for a moment (James, 5179 [10123]).
     func terminalPresentation(_ model: AppModel) -> some View {
-        sheet(isPresented: Binding(get: { model.terminalShown && model.terminal != nil },
-                                   set: { model.terminalShown = $0 })) {
+        sheet(isPresented: Binding(get: { model.terminalShown && model.terminal != nil && !model.columns },
+                                   set: { if !model.columns { model.terminalShown = $0 } })) {
             if let session = model.terminal { TerminalSheet(session: session).id(session.id) }   // a new one starts afresh
         }
     }
@@ -592,12 +593,15 @@ struct TerminalAccessoryBar: View {
     }
 }
 
-/// Over the tabs while a terminal is open and its sheet is put away.
+/// Over the tabs while a terminal is open and its sheet is put away. Over the iPad's columns only while no tile holds
+/// it (its tile closed): a tile shows it, and Show puts it in one (SplitView).
 struct TerminalBannerInset: View {
     @Environment(AppModel.self) private var model
+    @Environment(TouchTiles.self) private var tiles
 
     var body: some View {
-        if let session = model.terminal, !model.terminalShown {
+        if let session = model.terminal, !model.terminalShown,
+           !(model.columns && tiles.tree.leaves.contains(where: { $0.content?.session == session.id.uuidString })) {
             TerminalLiveBanner(session: session) { model.terminalShown = true }
                 .padding(.horizontal, Space.m).padding(.vertical, Space.xs)
                 .transition(.move(edge: .top).combined(with: .opacity))

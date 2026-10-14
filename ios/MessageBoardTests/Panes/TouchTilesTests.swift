@@ -76,6 +76,74 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertFalse(t.stackShown, "the iPad's tiles show it where it is")
     }
 
+    /// A terminal opened outside the tiles (an agent's session from its thread, a machine's row), as the Mac's panels
+    /// place one (James, 5179 [10123]): where there's room (on the right while none is known), then into an empty
+    /// terminal tile; it takes the focus, and what it opens is kept with it. One a tile holds already is that tile.
+    func testATerminalOpenedOutsideGoesInATerminalTile() throws {
+        let t = tiles()
+        t.show(thread: 649)
+        let thread = t.focused
+        t.placeTerminal("S-1", target: .session("scene", on: "studio"))
+        XCTAssertEqual(t.tree.shape, "h50(thread,terminal)", "no room known yet: on the right")
+        XCTAssertNotEqual(t.focused, thread, "the new tile takes the focus")
+        XCTAssertEqual(t.focusedPanel?.content?.session, "S-1")
+        XCTAssertEqual(PanelLayoutBridge.terminalTarget(t.focusedPanel?.content?.pane), .session("scene", on: "studio"),
+                       "what it opens is kept, so a closed one opens again")
+        let first = t.focused
+        t.focus(thread)
+        t.split(.v, content: PanelContent(kind: .terminal))
+        let empty = t.focused
+        t.focus(thread)
+        t.placeTerminal("S-2", target: .shell(on: "mac-m4", in: "~/x"))
+        XCTAssertEqual(t.tree.shape, "h50(v50(thread,terminal),terminal)", "the empty terminal tile takes it: no new tile")
+        XCTAssertEqual(t.focused, empty)
+        XCTAssertEqual(t.focusedPanel?.content?.session, "S-2")
+        t.placeTerminal("S-1", target: .session("scene", on: "studio"))
+        XCTAssertEqual(t.count, 3, "held already: no other tile")
+        XCTAssertEqual(t.focused, first)
+
+        let tall = TouchTiles(defaults: defaults, key: "tiles.tall")
+        tall.show(thread: 649)
+        tall.room = CGSize(width: 800, height: 1100)              // the iPad upright, beside the list
+        tall.placeTerminal("S-3", target: .session("scene", on: "studio"))
+        XCTAssertEqual(tall.tree.shape, "v50(thread,terminal)", "where there's room: below a tall tile")
+    }
+
+    #if os(iOS)
+    /// The iPad's columns: a terminal shown with no tile holding it (an agent's session from its profile, the banner's
+    /// Show) goes in a tile, with no sheet, and the profile over the tiles steps aside. Each tile's terminal is its own,
+    /// not only the newest (James, 1018 [10056]).
+    func testTheColumnsShowATerminalInATileAndEachTileItsOwn() throws {
+        let model = AppModel(api: API(baseURL: URL(string: "https://tiles-\(UUID().uuidString).example")!, token: "mb_test"))
+        let t = tiles()
+        t.show(thread: 649)
+        let a = TerminalSession(.session("scene", on: "studio"))
+        let b = TerminalSession(.shell(on: "mac-m4", in: "~/x"))
+        model.terminals = [a]
+        model.terminal = a
+        model.detailPath = [.profile("scene")]
+        t.placeShownTerminal(model)
+        XCTAssertEqual(t.count, 1, "not shown: nothing moves")
+        model.terminalShown = true
+        t.placeShownTerminal(model)
+        XCTAssertFalse(model.terminalShown, "no sheet over the columns")
+        XCTAssertEqual(model.detailPath, [], "the profile steps aside for the tile")
+        XCTAssertEqual(t.tree.shape, "h50(thread,terminal)")
+        let tileA = try XCTUnwrap(t.focusedPanel)
+
+        model.terminals.append(b)
+        model.terminal = b
+        model.terminalShown = true
+        t.placeShownTerminal(model)
+        XCTAssertEqual(t.count, 3)
+        let tileB = try XCTUnwrap(t.focusedPanel)
+        XCTAssertTrue(TerminalTile.session(tileA, in: model) === a, "the older terminal's tile keeps showing it")
+        XCTAssertTrue(TerminalTile.session(tileB, in: model) === b)
+        XCTAssertNil(TerminalTile.session(Panel(content: .thread(649)), in: model))
+        XCTAssertNil(TerminalTile.session(Panel(content: PanelContent(kind: .terminal, session: "gone")), in: model))
+    }
+    #endif
+
     func testTheLastPanelStays() {
         let t = tiles()
         t.close()
