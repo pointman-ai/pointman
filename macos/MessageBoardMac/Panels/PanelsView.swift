@@ -485,11 +485,11 @@ private struct PanelChooser: View {
             + ExtensionPanes.menu.map { KeyPick(id: "menu:\($0.id)", title: $0.title, detail: $0.ext, mark: .symbol(PanelKind.pane.symbol)) }
     }
 
-    /// files and artifacts come from their cards (Open as Panel), or dragged; the app has one terminal
+    /// files and artifacts come from their cards (Open as Panel), or dragged. A terminal can go in as many
+    /// panels as you open, each its own session (James, 1018 [10056])
     private func unavailable(_ kind: PanelKind) -> String? {
         switch kind {
         case .file, .artifact: "from a post's file"
-        case .terminal: nav.panels.hasTerminal ? "in another panel" : nil
         default: nil
         }
     }

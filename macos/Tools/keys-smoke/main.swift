@@ -1005,6 +1005,40 @@ Task { @MainActor in
     window.makeFirstResponder(nil)
     await settle(0.4)
 
+    // 8e. as many terminal panels as you open (James, 1018 [10056]: "I can only open one terminal panel at a time"): with
+    // a terminal panel there, What goes here? still takes 4 for Terminal (it was "in another panel"), and two panels each
+    // draw their own shell
+    window.setFrame(NSRect(x: roomBefore.minX, y: roomBefore.minY, width: roomBefore.width + 1600, height: roomBefore.height),
+                    display: true)
+    nav.panels.focus(east)
+    nav.panels.split(.h, content: PanelContent(kind: .terminal))
+    let firstTerminal = nav.panels.focused
+    nav.panels.split(.h)
+    let secondTerminal = nav.panels.focused
+    nav.panels.even()
+    window.makeFirstResponder(nil)
+    await settle(1.0)
+    await press("4", window: window)
+    await settle(0.6)
+    let fourth = kind(secondTerminal)
+    let shells = [TerminalSession(.shell(on: "mac-m4", in: nil)), TerminalSession(.shell(on: "nixos", in: nil))]
+    model.terminals.append(contentsOf: shells)
+    for (id, shell) in zip([firstTerminal, secondTerminal], shells) {
+        nav.panels.set(id, content: PanelContent(kind: .terminal, session: shell.id.uuidString))
+    }
+    await settle(1.0)
+    let heldShells = [firstTerminal, secondTerminal].compactMap { id in nav.panels.tree.leaves.first { $0.id == id }?.content?.session }
+    let shellsDrawn = shells.map { $0.onScreen }
+    check("as many terminal panels as you open: with one there, What goes here? takes 4 for Terminal, and two panels draw their own shells",
+          fourth == PanelKind.terminal.rawValue && heldShells == shells.map(\.id.uuidString) && shellsDrawn == [true, true],
+          "4 → \(fourth); panels hold \(heldShells.count) of 2 shells, drawn \(shellsDrawn)")
+    for shell in shells { model.dismissTerminal(shell) }
+    nav.panels.close(secondTerminal)
+    nav.panels.close(firstTerminal)
+    window.setFrame(roomBefore, display: true)
+    window.makeFirstResponder(nil)
+    await settle(0.4)
+
     // 9. app.links.open (5404 [7152]): a web link opens in a page panel beside the thread, or is the browser's
     let pages = { nav.panels.tree.leaves.filter { $0.content?.kind == .page }.count }
     let pagesBefore = pages()
