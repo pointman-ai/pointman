@@ -5,3 +5,5 @@ tests
 **/__pycache__
 deploy/.env
 **/target
+**/node_modules
+console/dist

@@ -55,10 +55,12 @@ jobs:
           tags: ghcr.io/pointman-ai/pointman-search:${{ inputs.sha }}
           cache-from: type=gha,scope=search
           cache-to: type=gha,mode=max,scope=search
-      # the edge: Caddy with the Cloudflare DNS module, for the one *.pointman.network certificate (MB-515)
+      # the edge: Caddy with the Cloudflare DNS module, for the one *.pointman.network certificate (MB-515), and the
+      # console (console.pointman.ai) built into it
       - uses: docker/build-push-action@v6
         with:
-          context: deploy/caddy-build
+          context: .
+          file: deploy/caddy-build/Dockerfile
           platforms: linux/amd64
           push: true
           tags: ghcr.io/pointman-ai/pointman-caddy:${{ inputs.sha }}
