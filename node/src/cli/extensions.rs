@@ -26,6 +26,7 @@ use sha2::{Digest, Sha256};
 use ureq::http::{HeaderMap, Method, Request};
 
 use super::api::{self, Core};
+use super::nodes::{self, NodesArg, Pick, Sent};
 use super::setup::{RUST_LABEL, RUST_UNIT};
 use super::Board;
 use crate::config;
@@ -39,18 +40,16 @@ pub struct AddArgs {
     /// Its name, with versions as uv has them: rota, rota==0.3.0, 'rota>=0.4,<1', rota@latest; or its repo
     /// (owner/pointman-rota); or a folder, for development
     pub spec: String,
-    /// Another machine's node [default: this one]
-    #[arg(long)]
-    pub node: Option<String>,
+    #[command(flatten)]
+    pub nodes: NodesArg,
 }
 
 #[derive(clap::Args)]
 pub struct UpgradeArgs {
     /// Which extensions [default: every one installed there, and the node]
     pub names: Vec<String>,
-    /// Another machine's node [default: this one]
-    #[arg(long)]
-    pub node: Option<String>,
+    #[command(flatten)]
+    pub nodes: NodesArg,
     /// Leave agents' sessions as they are. Otherwise, once the node is upgraded, each one an earlier build of
     /// it started restarts when it's next idle, its conversation resumed with this build's settings
     #[arg(long)]
@@ -60,19 +59,18 @@ pub struct UpgradeArgs {
 #[derive(clap::Args)]
 pub struct RemoveArgs {
     pub name: String,
-    /// Another machine's node [default: this one]
-    #[arg(long)]
-    pub node: Option<String>,
+    #[command(flatten)]
+    pub nodes: NodesArg,
 }
 
 #[derive(clap::Args)]
 pub struct ListArgs {
-    /// Another node's, as core last heard them
-    #[arg(long)]
-    pub node: Option<String>,
+    /// Other nodes', as core last heard them
+    #[command(flatten)]
+    pub nodes: NodesArg,
     /// Every extension in the workspace: where it runs, whether it's ready or needs signing in, the nodes
     /// running it
-    #[arg(long)]
+    #[arg(long, conflicts_with = "nodes")]
     pub all: bool,
 }
 
@@ -149,9 +147,9 @@ impl Here {
         })
     }
 
-    /// Whether `--node` names this node (or nothing).
-    fn is_here(&self, node: Option<&str>) -> bool {
-        node.is_none_or(|n| n.is_empty() || n == self.board.name)
+    /// Whether `--nodes` names only this node (or nothing).
+    fn only_here(&self, pick: &Pick) -> bool {
+        pick.only_here(&self.board.name)
     }
 
     fn raw(&self) -> Result<Raw> {
@@ -212,6 +210,21 @@ impl<'a> Owner<'a> {
 
     fn add_extension(&self, what: &str, repo: &str, tag: Option<&str>) -> Result<Value> {
         self.call(what, "POST", "/v1/workspaces/{ws}/extensions", Some(&json!({"repo": repo, "tag": tag})))
+    }
+
+    /// The workspace's nodes (`GET …/nodes`), to pick `--nodes` from.
+    fn nodes(&self, what: &str) -> Result<Vec<Value>> {
+        Ok(items(&self.call(what, "GET", "/v1/workspaces/{ws}/nodes", None)?).to_vec())
+    }
+
+    /// Each job sent, followed until its node says how it went (a line each): how many didn't go well.
+    fn follow(&self, sent: Vec<Sent>) -> Result<usize> {
+        let mut get = |job: &str| {
+            let path = format!("/v1/workspaces/{{ws}}/jobs/{}", super::health::encode(job));
+            self.call("Following its node", "GET", &path, None)
+        };
+        let mut out = std::io::stdout();
+        nodes::follow(sent, &mut get, nodes::WAIT, nodes::TICK, &mut std::thread::sleep, &mut out)
     }
 
     fn install_extension(&self, what: &str, ext: &str, machine: &str, want: Option<&str>) -> Result<Value> {
@@ -1156,35 +1169,39 @@ pub(crate) fn turn_off(state_dir: &Path, id: &str) -> Result<()> {
 /// `pointman add <name>` (James, thread 2255 [3341]): one command where `pointman core ext add` and
 /// `pointman node add` were, and the extension decides where it goes. Not in the workspace's catalogue
 /// yet: an owner's add brings in its pointman-<name> repo through the GitHub App first. One that runs on
-/// nodes is installed on this one, or `--node`'s (a job; that machine's own allowlist decides). One that
-/// runs in core (GitHub) has no node: its sign-in starts, and `--node` is ignored. Versions are uv's
+/// nodes is installed on this one, or on each `--nodes` names (`all`: every one; a job each, that machine's own
+/// allowlist deciding, and each node's line says how it went). One that runs in core (GitHub) has no node: its
+/// sign-in starts, and `--nodes` is ignored. Versions are uv's
 /// ([3342]): `rota==0.3.0`, `rota>=0.4,<1`, `rota@latest`; the node keeps to the range from then on. For
 /// development, a folder you have is copied in as it is.
 pub fn add(a: AddArgs) -> Result<()> {
     let here = Here::load()?;
-    if let Err(e) = add_here(&here, &a) {
-        exit(match e.downcast_ref::<Fail>() {
+    let pick = nodes::pick(&a.nodes.nodes).unwrap_or_else(|e| exit(format!("pointman add: {e}")));
+    match add_here(&here, &a.spec, &pick) {
+        Ok(false) => Ok(()),
+        Ok(true) => std::process::exit(1),
+        Err(e) => exit(match e.downcast_ref::<Fail>() {
             Some(Fail::Said(m)) => m.clone(),
             Some(Fail::Unreachable(m)) => format!("pointman add: couldn't reach core: {m}"),
             _ => format!("pointman add: {e:#}"),
-        })
+        }),
     }
-    Ok(())
 }
 
-fn add_here(here: &Here, a: &AddArgs) -> Result<()> {
-    let this_node = here.is_here(a.node.as_deref());
-    let folder = config::expand(Path::new(&a.spec));
+/// True when a node named didn't take it (each has said why, on its own line).
+fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
+    let this_node = here.only_here(pick);
+    let folder = config::expand(Path::new(spec));
     if folder.is_dir() {
         if !this_node {
             return Err(said("pointman add: a folder is added on this machine only: run it on that one"));
         }
         println!("{}", add_local(here, &folder)?);
         needs_you(&Manifest::load(&folder)?);
-        return Ok(());
+        return Ok(false);
     }
     let owner = Owner::new(&here.board);
-    let (name, mut want) = match github(&a.spec) {
+    let (name, want) = match github(spec) {
         Some((o, r)) => {
             let got = owner.add_extension("Adding a repo", &format!("{o}/{r}"), None)?;
             println!(
@@ -1195,7 +1212,7 @@ fn add_here(here: &Here, a: &AddArgs) -> Result<()> {
             );
             (s(&got["id"]).to_string(), None)
         }
-        None => parse_spec(&a.spec)?,
+        None => parse_spec(spec)?,
     };
     // one version asked for: its release, if core hasn't kept it yet (core keeps what it's given)
     let exact = want.as_deref().filter(|w| w.starts_with("==") && !w.contains(',')).map(|w| format!("v{}", &w[2..]));
@@ -1205,7 +1222,8 @@ fn add_here(here: &Here, a: &AddArgs) -> Result<()> {
         let known = owner.extensions(&what)?;
         let entry = known.iter().find(|e| e["id"] == name.as_str());
         if let Some(e) = entry.filter(|e| e["runs_in"] == "core") {
-            return sign_in_in_core(&owner, e);
+            sign_in_in_core(&owner, e)?;
+            return Ok(false);
         }
         if entry.is_none() {
             let got = owner.add_extension(&what, &name, exact.as_deref())?;
@@ -1217,31 +1235,64 @@ fn add_here(here: &Here, a: &AddArgs) -> Result<()> {
             );
         }
     }
-    if !this_node {
-        let node = a.node.as_deref().unwrap_or_default();
-        let job = owner.install_extension("Adding to another node", &name, node, want.as_deref())?;
-        let w = want.as_deref().filter(|w| !w.is_empty()).map(|w| format!(" {w}")).unwrap_or_default();
-        println!(
-            "{node}'s node is adding {name}{w} ({}), if its own allowlist names it: pointman nodes says when it's running",
-            py(&job["job"])
-        );
-        return Ok(());
+    if this_node {
+        add_on_this_node(here, &raw, &owner, &name, want, exact.as_deref())?;
+        return Ok(false);
     }
+    // each node named, or every one (James, thread 6914 [9855]): a job each, followed to how it went
+    const WHAT: &str = "Adding to other nodes";
+    let (mut bad, mut sent, mut local) = (0, Vec::new(), false);
+    let w = want.as_deref().filter(|w| !w.is_empty()).map(|w| format!(" {w}")).unwrap_or_default();
+    for n in nodes::targets(pick, &here.board.name, &owner.nodes(WHAT)?) {
+        if let Some(line) = n.unreachable() {
+            println!("{line}");
+            bad += 1;
+        } else if n.here {
+            local = true;
+        } else {
+            match owner.install_extension(WHAT, &name, &n.name, want.as_deref()) {
+                Ok(job) => sent.push(Sent { node: n.name, doing: format!("adding {name}{w}"), job: py(&job["job"]) }),
+                Err(e) => {
+                    println!("{}: {e}", n.name);
+                    bad += 1;
+                }
+            }
+        }
+    }
+    if local {
+        if let Err(e) = add_on_this_node(here, &raw, &owner, &name, want, exact.as_deref()) {
+            println!("{}: {e:#}", here.board.name);
+            bad += 1;
+        }
+    }
+    Ok(bad + owner.follow(sent)? > 0)
+}
+
+/// `pointman add <name>` on this machine's node: core's package, the newest within `want`, checked and
+/// unpacked here, and turned on.
+fn add_on_this_node(
+    here: &Here,
+    raw: &Raw,
+    owner: &Owner,
+    name: &str,
+    mut want: Option<String>,
+    exact: Option<&str>,
+) -> Result<()> {
     if want.is_none() {
         // added again: it keeps the range it had
-        want = requirements(&here.state_dir).remove(&name);
+        want = requirements(&here.state_dir).remove(name);
     }
-    let pick = match resolve(&raw, &name, want.as_deref()) {
+    let pick = match resolve(raw, name, want.as_deref()) {
         Ok(p) => p,
         Err(e) if is(&e, |f| matches!(f, Fail::Unreachable(_) | Fail::Said(_))) => return Err(e),
         Err(e) => {
-            let Some(tag) = exact.as_deref().filter(|_| has_person_token(&here.board)) else { return Err(e) };
-            owner.add_extension("Fetching that release", &name, Some(tag))?; // kept from now on
-            resolve(&raw, &name, want.as_deref())?
+            let Some(tag) = exact.filter(|_| has_person_token(&here.board)) else { return Err(e) };
+            owner.add_extension("Fetching that release", name, Some(tag))?; // kept from now on
+            resolve(raw, name, want.as_deref())?
         }
     };
-    let (got, dest) = from_core(&raw, &name, &here.extensions_dir, &here.state_dir, pick.as_deref())?;
-    set_requirement(&here.state_dir, &name, want.as_deref())?;
+    let (got, dest) = from_core(raw, name, &here.extensions_dir, &here.state_dir, pick.as_deref())?;
+    set_requirement(&here.state_dir, name, want.as_deref())?;
     println!("{}", added(here, &got, &dest)?);
     if let Some(w) = want.as_deref().filter(|w| !w.is_empty()) {
         println!("Kept to {name}{w}: pointman upgrade moves it within that, pointman add {name}@latest lets it go");
@@ -1279,7 +1330,8 @@ fn sign_in_in_core(owner: &Owner, ext: &Value) -> Result<()> {
 /// is. With no names it's the node too, after the extensions (James, thread 4555 [4564]): when core runs
 /// another build, it's installed over this one and the node restarts. Then each agent session an earlier build
 /// of the node started restarts when it's next idle, so it has this build's settings (James, thread 7940 [9457];
-/// restarts.rs), unless `--keep-sessions`. With `--node`, that machine's node does the same, by jobs.
+/// restarts.rs), unless `--keep-sessions`. With `--nodes`, each node named (or every one) does the same, by
+/// jobs, and this one last if it's among them.
 pub fn upgrade(a: UpgradeArgs) -> Result<()> {
     for n in &a.names {
         match parse_spec(n) {
@@ -1291,11 +1343,38 @@ pub fn upgrade(a: UpgradeArgs) -> Result<()> {
         }
     }
     let here = Here::load()?;
-    if !here.is_here(a.node.as_deref()) {
+    let pick = nodes::pick(&a.nodes.nodes).unwrap_or_else(|e| exit(format!("pointman upgrade: {e}")));
+    let mut trouble = false;
+    if !here.only_here(&pick) {
+        // the other nodes, by jobs followed to how each went; this one, if named, after them
+        const WHAT: &str = "Upgrading other nodes";
         let owner = Owner::new(&here.board);
-        return upgrade_there(&owner, a.node.as_deref().unwrap_or_default(), &a.names).or_else(|e| exit(e));
+        let (mut bad, mut sent, mut local) = (0, Vec::new(), false);
+        for n in nodes::targets(&pick, &here.board.name, &owner.nodes(WHAT).unwrap_or_else(|e| exit(e))) {
+            if let Some(line) = n.unreachable() {
+                println!("{line}");
+                bad += 1;
+            } else if n.here {
+                local = true;
+            } else {
+                match upgrade_there(&owner, &n.name, &a.names) {
+                    Ok(mut jobs) => sent.append(&mut jobs),
+                    Err(e) => {
+                        println!("{}: {e}", n.name);
+                        bad += 1;
+                    }
+                }
+            }
+        }
+        trouble = bad + owner.follow(sent)? > 0;
+        if !local {
+            if trouble {
+                std::process::exit(1);
+            }
+            return Ok(());
+        }
     }
-    let mut trouble = upgrade_extensions(&here, &a.names)?;
+    trouble = upgrade_extensions(&here, &a.names)? || trouble;
     // the node last: installing it replaces the program this command runs from
     if a.names.is_empty() {
         // a node running now has sessions an earlier build may have started; with none, nothing's asked of it
@@ -1408,11 +1487,11 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
     Ok(trouble)
 }
 
-/// `pointman upgrade --node studio`: a job for each extension that node runs (or those named), and its
-/// node fetches the newest within the range it keeps to. With no names, the node too, last: an update
-/// job (as Machines' Update button) when its health says it's behind core.
-fn upgrade_there(owner: &Owner, node: &str, asked: &[String]) -> Result<()> {
-    const WHAT: &str = "Upgrading another node";
+/// `pointman upgrade --nodes studio`: a job for each extension that node runs (or those named), and its node
+/// fetches the newest within the range it keeps to. With no names, the node too, last: an update job (as
+/// Machines' Update button) when its health says it's behind core. The jobs sent, to follow.
+fn upgrade_there(owner: &Owner, node: &str, asked: &[String]) -> Result<Vec<Sent>> {
+    const WHAT: &str = "Upgrading other nodes";
     let names: Vec<String> = if !asked.is_empty() {
         asked.to_vec()
     } else {
@@ -1425,61 +1504,90 @@ fn upgrade_there(owner: &Owner, node: &str, asked: &[String]) -> Result<()> {
         runs.sort();
         runs
     };
+    let mut sent = Vec::new();
     for name in &names {
         let job = owner.install_extension(WHAT, name, node, None)?;
-        println!("{node}'s node is upgrading {name} ({}): pointman nodes says when it's running", py(&job["job"]));
+        sent.push(Sent { node: node.to_string(), doing: format!("upgrading {name}"), job: py(&job["job"]) });
     }
     if !asked.is_empty() {
-        return Ok(());
+        return Ok(sent);
     }
     let path = format!("/v1/workspaces/{{ws}}/health?machine={}", super::health::encode(node));
     let health: Vec<Value> =
         items(&owner.call(WHAT, "GET", &path, None)?).iter().filter(|n| n["machine"] == node).cloned().collect();
     let part = health.iter().flat_map(|n| items(&n["parts"])).find(|p| p["id"] == "node");
     if health.is_empty() {
-        println!("{node}'s node hasn't reported its health, so it isn't updated from here: pointman upgrade on it");
-        return Ok(());
+        println!("{node}: its node hasn't reported its health, so it isn't updated from here: pointman upgrade on it");
+        return Ok(sent);
     }
     let Some(part) = part.filter(|p| items(&p["needs"]).iter().any(|n| n == "update")) else {
-        println!("{node}'s node: up to date when it last reported");
-        return Ok(());
+        println!("{node}: its node is up to date, as it last reported");
+        return Ok(sent);
     };
     let fix = json!({"items": [{"machine": node, "part": "node", "action": "update", "force": false}]});
     let jobs = owner.call(WHAT, "POST", "/v1/workspaces/{ws}/health/fix", Some(&fix))?;
     let [job] = items(&jobs) else { bail!("core answered {} jobs for one fix", items(&jobs).len()) };
-    println!(
-        "{node}'s node {} → {}: updating ({}), if its node-allow.toml has upkeep = [\"update\"]",
+    let doing = format!(
+        "updating its node {} → {} (if its node-allow.toml has upkeep = [\"update\"])",
         first7(or_q(&part["version"])),
-        first7(or_q(&part["latest"])),
-        py(&job["job"])
+        first7(or_q(&part["latest"]))
     );
-    Ok(())
+    sent.push(Sent { node: node.to_string(), doing, job: py(&job["job"]) });
+    Ok(sent)
 }
 
 // ------------------------------------------------------------------------------- pointman remove
 
-/// `pointman remove <name>` (James, thread 2255 [3341]): off this node, or `--node`'s (a job). It's
-/// turned off and taken off the allowlist; its files and the workspace's catalogue stay, for a quick add
-/// back. An MCP server it had moved goes back to its client's config.
+/// `pointman remove <name>` (James, thread 2255 [3341]): off this node, or each `--nodes` names (`all`: every
+/// one; a job each, followed to how it went). It's turned off and taken off the allowlist; its files and the
+/// workspace's catalogue stay, for a quick add back. An MCP server it had moved goes back to its client's config.
 pub fn remove(a: RemoveArgs) -> Result<()> {
     let here = Here::load()?;
     let name = &a.name;
-    if !here.is_here(a.node.as_deref()) {
-        let node = a.node.as_deref().unwrap_or_default();
-        let owner = Owner::new(&here.board);
-        let path = format!("/v1/workspaces/{{ws}}/extensions/{}/uninstall", super::health::encode(name));
-        let job = owner
-            .call("Removing from another node", "POST", &path, Some(&json!({"machine": node})))
-            .unwrap_or_else(|e| exit(e));
-        println!("{node}'s node is turning {name} off ({})", py(&job["job"]));
-        return Ok(());
+    let pick = nodes::pick(&a.nodes.nodes).unwrap_or_else(|e| exit(format!("pointman remove: {e}")));
+    if here.only_here(&pick) {
+        return remove_on_this_node(&here, name);
     }
+    const WHAT: &str = "Removing from other nodes";
+    let owner = Owner::new(&here.board);
+    let path = format!("/v1/workspaces/{{ws}}/extensions/{}/uninstall", super::health::encode(name));
+    let (mut bad, mut sent, mut local) = (0, Vec::new(), false);
+    for n in nodes::targets(&pick, &here.board.name, &owner.nodes(WHAT).unwrap_or_else(|e| exit(e))) {
+        if let Some(line) = n.unreachable() {
+            println!("{line}");
+            bad += 1;
+        } else if n.here {
+            local = true;
+        } else {
+            match owner.call(WHAT, "POST", &path, Some(&json!({"machine": n.name}))) {
+                Ok(job) => sent.push(Sent { node: n.name, doing: format!("turning {name} off"), job: py(&job["job"]) }),
+                Err(e) => {
+                    println!("{}: {e}", n.name);
+                    bad += 1;
+                }
+            }
+        }
+    }
+    if local {
+        if let Err(e) = remove_on_this_node(&here, name) {
+            println!("{}: {e:#}", here.board.name);
+            bad += 1;
+        }
+    }
+    if bad + owner.follow(sent)? > 0 {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
+/// `pointman remove <name>` on this machine's node.
+fn remove_on_this_node(here: &Here, name: &str) -> Result<()> {
     let claude = crate::wakes::find_claude().unwrap_or_else(|| PathBuf::from("claude"));
     let back = put_back(&here.state_dir, name, &claude, &|argv: &[String], cwd: &Path| {
         run(argv, Some(cwd), Duration::from_secs(60))
     })
     .unwrap_or_else(|e| exit(format!("couldn't put {name}'s server back in its client's config: {e:#}")));
-    let line = remove_local(&here, name)?;
+    let line = remove_local(here, name)?;
     println!("{line}{}", back.map(|b| format!("\n{b}")).unwrap_or_default());
     set_requirement(&here.state_dir, name, None)
 }
@@ -1505,12 +1613,13 @@ fn remove_local(here: &Here, id: &str) -> Result<String> {
 
 // ------------------------------------------------------------------------------- pointman list
 
-/// `pointman list`: this node's extensions, with core's newest beside each; `--node X`: X's, as core last
-/// heard them; `--all`: every extension in the workspace, where it runs, whether it's ready or needs
-/// signing in, and the nodes running it (MB-238). Read with the node's own token.
+/// `pointman list`: this node's extensions, with core's newest beside each; `--nodes a,b|all`: each node's, as
+/// core last heard them (this one's as above); `--all`: every extension in the workspace, where it runs, whether
+/// it's ready or needs signing in, and the nodes running it (MB-238). Read with the node's own token.
 pub fn list(a: ListArgs) -> Result<()> {
     let here = Here::load()?;
-    if !a.all && here.is_here(a.node.as_deref()) {
+    let pick = nodes::pick(&a.nodes.nodes).unwrap_or_else(|e| exit(format!("pointman list: {e}")));
+    if !a.all && here.only_here(&pick) {
         return list_here(&here);
     }
     let core = here.board.core(None)?;
@@ -1521,15 +1630,40 @@ pub fn list(a: ListArgs) -> Result<()> {
         println!("{}", if lines.is_empty() { "no extensions yet".to_string() } else { lines.join("\n") });
         return Ok(());
     }
-    let node = a.node.as_deref().unwrap_or_default();
+    let listed = core.get(&format!("/v1/workspaces/{ws}/nodes"))?;
+    for n in nodes::targets(&pick, &here.board.name, items(&listed)) {
+        if n.here {
+            println!("{}:", n.name);
+            list_here(&here)?;
+            continue;
+        }
+        match n.reach {
+            nodes::Reach::Unknown => {
+                println!("{}", n.unreachable().unwrap_or_default());
+                continue;
+            }
+            nodes::Reach::Offline => println!("{}: offline; as it last reported", n.name),
+            nodes::Reach::Online => println!("{}:", n.name),
+        }
+        for line in node_rows(items(&every), &n.name) {
+            println!("{line}");
+        }
+    }
+    Ok(())
+}
+
+/// A node's extensions, as core last heard them: a row each.
+fn node_rows(every: &[Value], node: &str) -> Vec<String> {
     let mut rows = vec![];
-    for e in items(&every) {
+    for e in every {
         for n in items(&e["nodes"]).iter().filter(|n| n["machine"] == node || n["node"] == node) {
             rows.push(format!("  {:<14} {:<10} {}", s(&e["id"]), or_q(&n["version"]), or_q(&n["state"])));
         }
     }
-    println!("{}", if rows.is_empty() { format!("  nothing core knows of on {node}") } else { rows.join("\n") });
-    Ok(())
+    if rows.is_empty() {
+        rows.push(format!("  nothing core knows of on {node}"));
+    }
+    rows
 }
 
 /// One extension installed here, as `pointman list` shows it (extensions.py's installed_list).

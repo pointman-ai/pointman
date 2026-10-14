@@ -19,6 +19,7 @@ use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Map, Value};
 
 use super::api::{self, Core};
+use super::nodes::Pick;
 use crate::{behaviors, config, connectors, wakes};
 
 // ------------------------------------------------------------------------------- the machine
@@ -125,7 +126,7 @@ pub fn argv(mut args: Vec<OsString>, here: &dyn Fn() -> Result<String>) -> Resul
             None => (rest.get(i + 1).cloned().unwrap_or_default(), 2),
         };
         if !node.is_empty() {
-            here_only(&here()?, &node, "run")?;
+            here_only(&here()?, &node, "run --node")?;
         }
         args.drain(2 + i..(2 + i + n).min(args.len()));
     }
@@ -136,12 +137,13 @@ fn lossy(args: &[OsString]) -> Vec<String> {
     args.iter().map(|a| a.to_string_lossy().into_owned()).collect()
 }
 
-/// `--node` on a command that can only act on this machine's node so far.
+/// A node named on a command that can only act on this machine's node so far (`what`: the command and its flag).
 fn here_only(here: &str, node: &str, what: &str) -> Result<()> {
     if node != here {
+        let command = what.split(' ').next().unwrap_or(what);
         bail!(
-            "pointman {what} --node {node}: this machine's node is {here}, and {what} can't reach another node \
-             from here yet"
+            "pointman {what} {node}: this machine's node is {here}, and {command} can't reach another node from \
+             here yet"
         );
     }
     Ok(())
@@ -164,7 +166,7 @@ fn agent_toml(path: &Path) -> Result<AgentToml> {
     toml::from_str(&text).with_context(|| format!("reading {}", path.display()))
 }
 
-/// This machine's node, as `--node` names it: agent.toml's `name`, else the computer's name.
+/// This machine's node, as `--nodes` names it: agent.toml's `name`, else the computer's name.
 pub fn node_here(path: &Path) -> Result<String> {
     Ok(agent_toml(path)?.name.unwrap_or_else(|| config::short_hostname().unwrap_or_default()))
 }
@@ -204,10 +206,14 @@ fn resolve(p: &Path) -> PathBuf {
 
 // ------------------------------------------------------------------------------- init
 
-/// A node's name: letters, digits, - and _ (James, thread 2255 [3306]), so `--node` never needs quotes.
+/// A node's name: letters, digits, - and _ (James, thread 2255 [3306]), so `--nodes` never needs quotes.
+/// `all` is taken: `--nodes all` is every node (James, thread 6914 [9881]).
 fn node_name(name: &str) -> Result<String> {
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         bail!("a node's name is letters, digits, - and _ only, like mac or render-2: not {}", py_repr(name));
+    }
+    if name.eq_ignore_ascii_case(super::nodes::ALL) {
+        bail!("a node can't be called {name}: --nodes all means every node");
     }
     Ok(name.to_string())
 }
@@ -365,7 +371,7 @@ fn set_name(path: &Path, name: &str) -> Result<()> {
     lines = lines.into_iter().enumerate().filter(|(i, l)| *i >= at || !named(l)).map(|(_, l)| l).collect();
     let at = first_table(&lines);
     let line = format!("name = \"{name}\"\n");
-    lines.splice(at..at, ["# this node, as `--node` names it\n", line.as_str(), "\n"]);
+    lines.splice(at..at, ["# this node, as `--nodes` names it\n", line.as_str(), "\n"]);
     std::fs::write(path, lines.concat()).with_context(|| format!("writing {}", path.display()))
 }
 
@@ -849,11 +855,20 @@ fn restart_command(p: &Places) -> Vec<String> {
     strings(&[&"systemctl", &"--user", &"restart", &RUST_UNIT])
 }
 
-/// `pointman restart [--node NAME]` (cmd_restart): this machine's node, restarted by launchd or systemd;
-/// woken runs carry on through it.
-pub fn restart(node: Option<&str>, p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> Result<()> {
-    if let Some(node) = node.filter(|n| !n.is_empty()) {
-        here_only(&node_here(&p.agent_toml)?, node, "restart")?;
+/// `pointman restart [--nodes NAME]` (cmd_restart): this machine's node, restarted by launchd or systemd;
+/// woken runs carry on through it. It can't reach another node yet, so `--nodes` names this one or nothing.
+pub fn restart(pick: &Pick, p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> Result<()> {
+    match pick {
+        Pick::Here => {}
+        Pick::All => {
+            bail!("pointman restart --nodes all: restart can't reach other nodes from here yet: run it on each")
+        }
+        Pick::Named(names) => {
+            let here = node_here(&p.agent_toml)?;
+            for node in names {
+                here_only(&here, node, "restart --nodes")?;
+            }
+        }
     }
     let r = m.run(&restart_command(p)).map_err(|e| anyhow!("pointman restart: {e}"))?;
     if !r.ok {
@@ -865,25 +880,34 @@ pub fn restart(node: Option<&str>, p: &Places, m: &mut dyn Machine, out: &mut dy
     Ok(())
 }
 
-/// `pointman status [--node NAME|all]` (cmd_status): core, and this machine's node unless `--node`
-/// names another (or `all`). One that hasn't reported under its name: every one, as before.
-pub fn status_lines(s: &Value, server: &str, here: &str, node: Option<&str>, now: f64) -> Result<Vec<String>> {
-    let node = node.filter(|n| !n.is_empty());
-    let want = node.unwrap_or(here);
+/// `pointman status [--nodes a,b|all]` (cmd_status): core, and this machine's node unless `--nodes` names
+/// others (or `all`). One that hasn't reported under its name: every one, as before. A name core doesn't know
+/// gets a line of its own after the rest.
+pub fn status_lines(s: &Value, server: &str, here: &str, pick: &Pick, now: f64) -> Result<Vec<String>> {
     let every: Vec<Value> = s["agents"].as_array().cloned().unwrap_or_default();
-    let mut agents: Vec<Value> =
-        if want == "all" { every.clone() } else { every.iter().filter(|a| a["name"] == want).cloned().collect() };
-    if agents.is_empty() && node.is_some() {
+    let named = |n: &str| every.iter().filter(|a| a["name"] == n).cloned().collect::<Vec<_>>();
+    let (agents, unknown) = match pick {
+        Pick::All => (every.clone(), vec![]),
+        Pick::Here => {
+            let mine = named(here);
+            (if mine.is_empty() { every.clone() } else { mine }, vec![])
+        }
+        Pick::Named(names) => {
+            let unknown: Vec<&String> = names.iter().filter(|n| named(n).is_empty()).collect();
+            (names.iter().flat_map(|n| named(n)).collect(), unknown)
+        }
+    };
+    if agents.is_empty() {
         let names: Vec<&str> = every.iter().filter_map(|a| a["name"].as_str()).collect();
         let names = if names.is_empty() { "none".to_string() } else { names.join(", ") };
-        bail!("core has no node called {want} (it knows {names})");
-    }
-    if agents.is_empty() {
-        agents = every;
+        let asked: Vec<&str> = unknown.iter().map(|n| n.as_str()).collect();
+        bail!("core has no node called {} (it knows {names})", asked.join(" or "));
     }
     let mut s = s.clone();
     s["agents"] = Value::Array(agents);
-    Ok(super::node::lines(&s, server, now))
+    let mut lines = super::node::lines(&s, server, now);
+    lines.extend(unknown.iter().map(|n| format!("{n}: core knows no node called that")));
+    Ok(lines)
 }
 
 // ------------------------------------------------------------------------------- wake.toml
@@ -1601,17 +1625,18 @@ pub fn service_here(action: &str) -> Result<()> {
     service(action, &Places::here(), &mut Real, &mut std::io::stdout())
 }
 
-pub fn restart_here(node: Option<&str>) -> Result<()> {
-    restart(node, &Places::here(), &mut Real, &mut std::io::stdout())
+pub fn restart_here(nodes: &[String]) -> Result<()> {
+    restart(&super::nodes::pick(nodes)?, &Places::here(), &mut Real, &mut std::io::stdout())
 }
 
-pub fn status_here(node: Option<&str>) -> Result<()> {
+pub fn status_here(nodes: &[String]) -> Result<()> {
+    let pick = super::nodes::pick(nodes)?;
     let board = super::board()?;
     let s = board.core(None)?.get("/v1/node/status")?;
     let here = node_here(&Places::here().agent_toml).unwrap_or_else(|_| board.name.clone());
     let now =
         std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0);
-    for line in status_lines(&s, &board.server, &here, node, now)? {
+    for line in status_lines(&s, &board.server, &here, &pick, now)? {
         println!("{line}");
     }
     Ok(())
@@ -1981,7 +2006,7 @@ mod tests {
         let toml = std::fs::read_to_string(&p.agent_toml).unwrap();
         let want = template("https://core.example", "mbn_t", &work).replacen(
             "\n[video]\n",
-            "\n# this node, as `--node` names it\nname = \"render-2\"\n\n[video]\n",
+            "\n# this node, as `--nodes` names it\nname = \"render-2\"\n\n[video]\n",
             1,
         );
         assert_eq!(toml, want);
@@ -2409,29 +2434,32 @@ mod tests {
         // the Rust node's job (with none, what init sets up, so its own error says so)
         let mut m = Fake::default();
         let mut out = Vec::new();
-        restart(None, &p, &mut m, &mut out).unwrap();
+        restart(&Pick::Here, &p, &mut m, &mut out).unwrap();
         assert_eq!(m.ran, [s(&["launchctl", "kickstart", "-k", "gui/501/ai.aurelio.messageboard.node"])]);
         assert_eq!(text(out), "The node is restarting: it's back in about 10 s, and woken runs carry on.\n");
         let mut m = Fake {
             fail: vec![("launchctl kickstart".into(), "Could not find service\n".into())],
             ..Default::default()
         };
-        let err = restart(None, &p, &mut m, &mut Vec::new()).unwrap_err().to_string();
+        let err = restart(&Pick::Here, &p, &mut m, &mut Vec::new()).unwrap_err().to_string();
         assert_eq!(err, "pointman restart: Could not find service");
         assert_eq!(m.ran.len(), 1);
 
         p.mac = false;
         let mut m = Fake::default();
-        restart(None, &p, &mut m, &mut Vec::new()).unwrap();
+        restart(&Pick::Here, &p, &mut m, &mut Vec::new()).unwrap();
         assert_eq!(m.ran, [s(&["systemctl", "--user", "restart", "pointman-rust-node"])]);
         // another node: not from here, yet
         std::fs::create_dir_all(p.agent_toml.parent().unwrap()).unwrap();
         std::fs::write(&p.agent_toml, "name = \"mac\"\n").unwrap();
         let mut m = Fake::default();
-        let err = restart(Some("nixos"), &p, &mut m, &mut Vec::new()).unwrap_err().to_string();
-        assert_eq!(err, "pointman restart --node nixos: this machine's node is mac, and restart can't reach another node from here yet");
+        let named = |n: &[&str]| Pick::Named(n.iter().map(|x| x.to_string()).collect());
+        let err = restart(&named(&["mac", "nixos"]), &p, &mut m, &mut Vec::new()).unwrap_err().to_string();
+        assert_eq!(err, "pointman restart --nodes nixos: this machine's node is mac, and restart can't reach another node from here yet");
+        let err = restart(&Pick::All, &p, &mut m, &mut Vec::new()).unwrap_err().to_string();
+        assert_eq!(err, "pointman restart --nodes all: restart can't reach other nodes from here yet: run it on each");
         assert!(m.ran.is_empty());
-        restart(Some("mac"), &p, &mut m, &mut Vec::new()).unwrap();
+        restart(&named(&["mac"]), &p, &mut m, &mut Vec::new()).unwrap();
     }
 
     #[test]
@@ -2450,17 +2478,26 @@ mod tests {
                 .map(|l| l[6..].split(':').next().unwrap().to_string())
                 .collect::<Vec<_>>()
         };
-        assert_eq!(names(status_lines(&s, "https://b", "studio", None, 1000.0).unwrap()), ["studio"]);
-        assert_eq!(names(status_lines(&s, "https://b", "studio", Some("nixos"), 1000.0).unwrap()), ["nixos"]);
-        assert_eq!(names(status_lines(&s, "https://b", "studio", Some("all"), 1000.0).unwrap()), ["studio", "nixos"]);
-        // this one hasn't reported under its name: every one
-        assert_eq!(names(status_lines(&s, "https://b", "laptop", None, 1000.0).unwrap()), ["studio", "nixos"]);
+        let named = |n: &[&str]| Pick::Named(n.iter().map(|x| x.to_string()).collect());
+        assert_eq!(names(status_lines(&s, "https://b", "studio", &Pick::Here, 1000.0).unwrap()), ["studio"]);
+        assert_eq!(names(status_lines(&s, "https://b", "studio", &named(&["nixos"]), 1000.0).unwrap()), ["nixos"]);
         assert_eq!(
-            status_lines(&s, "https://b", "studio", Some("render"), 1000.0).unwrap_err().to_string(),
+            names(status_lines(&s, "https://b", "studio", &named(&["nixos", "studio"]), 1000.0).unwrap()),
+            ["nixos", "studio"]
+        );
+        assert_eq!(names(status_lines(&s, "https://b", "studio", &Pick::All, 1000.0).unwrap()), ["studio", "nixos"]);
+        // this one hasn't reported under its name: every one
+        assert_eq!(names(status_lines(&s, "https://b", "laptop", &Pick::Here, 1000.0).unwrap()), ["studio", "nixos"]);
+        // one core doesn't know: a line of its own, the rest shown
+        let lines = status_lines(&s, "https://b", "studio", &named(&["render", "nixos"]), 1000.0).unwrap();
+        assert_eq!(names(lines.clone()), ["nixos"]);
+        assert_eq!(lines.last().unwrap(), "render: core knows no node called that");
+        assert_eq!(
+            status_lines(&s, "https://b", "studio", &named(&["render"]), 1000.0).unwrap_err().to_string(),
             "core has no node called render (it knows studio, nixos)"
         );
         assert_eq!(
-            status_lines(&s, "https://b", "studio", None, 1000.0).unwrap()[0],
+            status_lines(&s, "https://b", "studio", &Pick::Here, 1000.0).unwrap()[0],
             "server https://b  v0.1.0  storage=s3"
         );
     }

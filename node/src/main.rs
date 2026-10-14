@@ -165,9 +165,8 @@ enum Cmd {
     Run(Box<RunArgs>),
     /// Restart this node (its service starts it again); woken runs carry on
     Restart {
-        /// Which node (this machine's)
-        #[arg(long)]
-        node: Option<String>,
+        #[command(flatten)]
+        nodes: cli::nodes::NodesArg,
     },
     /// Same as /spawn: a new agent, or a despawned one brought back; one on this node opens here (was node open)
     Spawn {
@@ -187,11 +186,10 @@ enum Cmd {
     Despawn { name: String },
     /// Agents: register the ones that post under a name nothing wakes (as you); this node's wake.toml: add, list, remove, grant, revoke
     Agents(AgentsArgs),
-    /// This node: connected?, its agents and runs, the queue (--node: another's)
+    /// This node: connected?, its agents and runs, the queue (--nodes: others', or all)
     Status {
-        /// Another node, or all
-        #[arg(long)]
-        node: Option<String>,
+        #[command(flatten)]
+        nodes: cli::nodes::NodesArg,
     },
     // (end of P2)
     // P3 (MB-332): the board and file verbs (cli/board.rs)
@@ -207,16 +205,16 @@ enum Cmd {
     Channel(cli::board::ChannelArgs),
     // end P3
     // P1 (MB-330): extensions, cli/extensions.rs
-    /// Add an extension: on this node, or --node's; one that runs in core (GitHub) signs in. Not in the
-    /// workspace's catalogue yet: an owner's add brings it in
+    /// Add an extension: on this node, or each --nodes names (all: every one); one that runs in core (GitHub)
+    /// signs in. Not in the workspace's catalogue yet: an owner's add brings it in
     Add(cli::extensions::AddArgs),
     /// Move extensions to the newest version within their range (the old one runs until the new one has
     /// started), then the node to the build core runs, and restart agents' sessions an earlier build of it
     /// started, each when it's next idle
     Upgrade(cli::extensions::UpgradeArgs),
-    /// Stop an extension on a node and take it off its allowlist (the catalogue keeps it)
+    /// Stop an extension on this node, or each --nodes names, and take it off its allowlist (the catalogue keeps it)
     Remove(cli::extensions::RemoveArgs),
-    /// This node's extensions, with core's newest beside each (--node: another's)
+    /// This node's extensions, with core's newest beside each (--nodes: others', or all)
     List(cli::extensions::ListArgs),
     /// agent <name> [add|remove <extension>]: an agent's own extensions (behaviours, MCP servers)
     Agent(cli::extensions::AgentArgs),
@@ -785,8 +783,8 @@ fn main() -> Result<()> {
             })
         }
         Cmd::Node(NodeArgs { cmd: NodeCmd::Service { action } }) => cli::setup::service_here(&action),
-        Cmd::Restart { node } => cli::setup::restart_here(node.as_deref()),
-        Cmd::Status { node } => cli::setup::status_here(node.as_deref()),
+        Cmd::Restart { nodes } => cli::setup::restart_here(&nodes.nodes),
+        Cmd::Status { nodes } => cli::setup::status_here(&nodes.nodes),
         Cmd::Agents(AgentsArgs { cmd: AgentsCmd::Register { handles, machine, folder, yes } }) => {
             cli::agents::register_here(&cli::agents::Register {
                 handles: &handles,

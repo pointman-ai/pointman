@@ -45,8 +45,8 @@ pointman init [--node N] [--trust-device FP]   a new node here: agent.toml, your
 pointman node service install | remove   the Rust node's background service (launchd, systemd)
 pointman agents add | list | remove | grant | revoke   the agents this node wakes (wake.toml)
 pointman spawn | despawn NAME …       /spawn and /despawn, as you; an agent that runs here opens here
-pointman status [--node N|all]        core and this node (or another, or every one)
-pointman restart [--node N]           this machine's node services, Python's and Rust's
+pointman status [--nodes N,…|all]     core and this node (or those named, or every one)
+pointman restart                      this machine's node services, Python's and Rust's
 pointman run                          the node (`node run`); with the Python node's flags, that one
 pointman nodes | integrations         the workspace's nodes and integrations, as you (your token)
 pointman machine list | rename | approve | reject | fingerprint   machines and their keys for secrets

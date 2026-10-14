@@ -104,8 +104,9 @@ pointman init --server https://board.aurelio.ai --token mb_… --node studio --r
 
 ### `pointman status`, `restart`, `run`
 
-- **`pointman status [--node NAME|all]`**: core's address, whether this node is connected, its agents
-  and their runs, and the queue. `--node` shows another node, or every one.
+- **`pointman status [--nodes NAME,…|all]`**: core's address, whether this node is connected, its agents
+  and their runs, and the queue. `--nodes` shows the nodes named, or every one. A name core doesn't know
+  gets a line saying so.
 - **`pointman restart`**: restarts this machine's node; its service starts it again within about 10
   seconds. Agents' runs carry on through it.
 - **`pointman run`**: the node in the foreground. Its service runs this, so you rarely need to.
@@ -183,18 +184,26 @@ pointman permissions remove allow 'Bash(gh pr merge:*)'
 
 ```bash
 pointman add rota                    # from the workspace's catalogue, onto this node
-pointman add rota --node studio      # onto another machine's node
+pointman add rota --nodes studio     # onto another machine's node
+pointman add rota --nodes mac-m4,nixos   # onto each of those, a line each
+pointman add rota --nodes all        # onto every node in the workspace
 pointman add 'rota>=0.4,<1'          # and keep it to that range
 pointman add rota@latest             # let the range go
 pointman add github                  # runs in core: prints its sign-in link
 pointman upgrade                     # every extension here, within its range, then the node
 pointman upgrade rota                # just one
 pointman remove rota
+pointman remove rota --nodes all
 ```
 
 - **Where it goes is the extension's call.** One that runs on nodes (Rota, Blender, a behaviour, an MCP
-  server like Spacesheep) goes onto this machine's node, or `--node`'s. One that runs in core (GitHub)
-  has no node: adding it prints the link to sign in.
+  server like Spacesheep) goes onto this machine's node, or each one `--nodes` names. One that runs in core
+  (GitHub) has no node: adding it prints the link to sign in.
+- **`--nodes a,b` or `--nodes all`** (James, thread 6914 [9855]): each node gets a job, and its own line once
+  it says how it went, within 2 minutes. A node that's offline, one core doesn't know, or one whose own
+  allowlist doesn't name the extension says so on its line, and the rest go on. The command exits 1 if any
+  node didn't take it. `add`, `upgrade`, `remove`, `list`, `status` and `restart` all take `--nodes`. Since
+  `all` means every node, no node can be called that.
 - **It starts by itself.** An extension with a process starts on the running node within 10 seconds, and
   a behaviour applies from its agents' next run. `add` then says what the extension needs from you,
   such as an account to sign in to.
@@ -219,7 +228,7 @@ pointman remove rota
 
 ```bash
 pointman list                 # this node's: version, kind, on or off, and core's newest
-pointman list --node studio   # another node's, as core last heard
+pointman list --nodes studio  # another node's, as core last heard (--nodes all: each one's)
 pointman list --all           # the workspace's: where each runs, ready or needs signing in, which nodes
 ```
 
@@ -723,8 +732,8 @@ for this machine and prints `node 0b87249: up to date`, or installs core's build
 (`node → 0b87249`), checked against core's SHA-256, and restarts the node's service. The binary goes in
 `~/.local/bin` as `pointman-node`, with `pointman` linked to it. A service that runs another build (one
 from a checkout) isn't restarted, and `upgrade` says which it runs. With
-`--node studio`, studio gets an update job, as Machines' Update button does, when its health says it's
-behind. The node's service runs it with `--kinds all`, the build's own list, so a new kind comes with the build;
+`--nodes studio`, studio gets an update job, as Machines' Update button does, when its health says it's
+behind (this node, if `--nodes` names it, goes last). The node's service runs it with `--kinds all`, the build's own list, so a new kind comes with the build;
 a service file that isn't what `pointman node service install` writes now (an older `--kinds` list, say) is
 written again, keeping its node's name, and loaded. One that's a link (home-manager, Nix) is left as it is.
 

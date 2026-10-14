@@ -14,6 +14,7 @@ pub mod health;
 pub mod machine;
 pub mod member;
 pub mod node;
+pub mod nodes; // James, thread 6914 [9855]: `--nodes a,b|all`
 pub mod permissions; // MB-335
 pub mod post;
 pub mod secrets; // P4

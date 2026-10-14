@@ -435,32 +435,79 @@ fn add_goes_where_the_extension_runs() {
         "POST /v1/workspaces/ws_1/extensions/github/sign-in",
         answer(201, json!({"url": "https://github.com/login/x"})),
     );
-    // runs in core: no node, and --node is ignored
+    // runs in core: no node, and --nodes is ignored
     assert_eq!(
-        m.ok(&["add", "github", "--node", "studio"]),
+        m.ok(&["add", "github", "--nodes", "studio"]),
         "GitHub runs in core, for the whole workspace. Sign it in: https://github.com/login/x\n"
     );
-    core.set("POST /v1/workspaces/ws_1/extensions/rota/install", answer(202, json!({"job": "job_7"})));
-    assert_eq!(
-        m.ok(&["add", "rota==0.6.0", "--node", "mac"]),
-        "mac's node is adding rota ==0.6.0 (job_7), if its own allowlist names it: pointman nodes says when it's running\n"
+    // each node named gets a job, followed to its own line (James, thread 6914 [9855])
+    core.set(
+        "GET /v1/workspaces/ws_1/nodes",
+        answer(
+            200,
+            json!([{"name": "studio", "machine": "studio", "online": true},
+                   {"name": "mac", "machine": "mac", "online": true},
+                   {"name": "nixos", "machine": "nixos", "online": false}]),
+        ),
     );
+    core.set("POST /v1/workspaces/ws_1/extensions/rota/install", answer(202, json!({"job": "job_7"})));
+    core.set(
+        "GET /v1/workspaces/ws_1/jobs/job_7",
+        answer(200, json!({"status": "done", "message": "Rota 0.6.0 is running on mac"})),
+    );
+    assert_eq!(m.ok(&["add", "rota==0.6.0", "--nodes", "mac"]), "mac: Rota 0.6.0 is running on mac\n");
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/extensions/rota/install").body,
         json!({"machine": "mac", "want": "==0.6.0"})
     );
+    // one offline and one core doesn't know say so; the rest go on, and it exits 1
+    let (code, out, _) = m.pointman(&["add", "rota==0.6.0", "--nodes", "mac,nixos,laptop"]);
+    assert_eq!(code, 1);
+    assert_eq!(
+        out,
+        "nixos: offline, so nothing was sent\nlaptop: core knows no node called that (pointman status --nodes all)\n\
+         mac: Rota 0.6.0 is running on mac\n"
+    );
+    // a node whose own allowlist doesn't name it
+    core.set(
+        "GET /v1/workspaces/ws_1/jobs/job_7",
+        answer(200, json!({"status": "failed", "message": "not allowed on this machine: add rota to extensions in node-allow.toml"})),
+    );
+    let (code, out, _) = m.pointman(&["add", "rota", "--nodes", "mac"]);
+    assert_eq!(
+        (code, out.as_str()),
+        (1, "mac: adding rota failed: not allowed on this machine: add rota to extensions in node-allow.toml\n")
+    );
+    let (code, _, err) = m.pointman(&["add", "rota", "--nodes", "all,mac"]);
+    assert_eq!((code, err.as_str()), (1, "pointman add: --nodes all is every node: give it on its own\n"));
+
+    // every node: this one here, the others by jobs
     core.set("POST /v1/workspaces/ws_1/extensions/rota/uninstall", answer(202, json!({"job": "job_8"})));
-    assert_eq!(m.ok(&["remove", "rota", "--node", "mac"]), "mac's node is turning rota off (job_8)\n");
+    core.set(
+        "GET /v1/workspaces/ws_1/jobs/job_8",
+        answer(200, json!({"status": "done", "message": "rota is off on mac"})),
+    );
+    let (code, out, _) = m.pointman(&["remove", "rota", "--nodes", "all"]);
+    assert_eq!(code, 1);
+    assert_eq!(out, "nixos: offline, so nothing was sent\nrota isn't on studio's node\nmac: rota is off on mac\n");
+    assert_eq!(core.last("POST /v1/workspaces/ws_1/extensions/rota/uninstall").body, json!({"machine": "mac"}));
 
     core.set(
         "GET /v1/workspaces/ws_1/health",
         answer(200, json!([{"machine": "mac", "parts": [{"id": "node", "needs": ["update"], "version": "aaaaaaaaa", "latest": "bbbbbbbbb"}]}])),
     );
     core.set("POST /v1/workspaces/ws_1/health/fix", answer(201, json!([{"job": "job_10"}])));
+    core.set(
+        "GET /v1/workspaces/ws_1/jobs/job_7",
+        answer(200, json!({"status": "done", "message": "Rota 0.7.0 is running on mac"})),
+    );
+    core.set(
+        "GET /v1/workspaces/ws_1/jobs/job_10",
+        answer(200, json!({"status": "done", "message": "node bbbbbbb installed"})),
+    );
     assert_eq!(
-        m.ok(&["upgrade", "--node", "mac"]),
-        "mac's node is upgrading rota (job_7): pointman nodes says when it's running\nmac's node aaaaaaa → bbbbbbb: updating \
-         (job_10), if its node-allow.toml has upkeep = [\"update\"]\n"
+        m.ok(&["upgrade", "--nodes", "mac"]),
+        "mac: Rota 0.7.0 is running on mac\nmac: node bbbbbbb installed\n"
     );
     assert_eq!(core.last("POST /v1/workspaces/ws_1/extensions/rota/install").body, json!({"machine": "mac"}));
     assert_eq!(
@@ -489,11 +536,29 @@ fn lists_the_workspace_and_another_node_and_an_agents_own() {
         every.contains(&format!("{:<20} {:<10} ready", "Blender", "node"))
             && every.contains("on laptop: running (0.1.0)")
     );
-    assert_eq!(
-        m.ok(&["list", "--node", "laptop"]).split_whitespace().collect::<Vec<_>>(),
-        ["blender", "0.1.0", "running"]
+    core.set(
+        "GET /v1/workspaces/ws_1/nodes",
+        answer(
+            200,
+            json!([{"name": "studio", "machine": "studio", "online": true},
+                   {"name": "laptop", "machine": "laptop", "online": false}]),
+        ),
     );
-    assert_eq!(m.ok(&["list", "--node", "mac"]), "  nothing core knows of on mac\n");
+    assert_eq!(
+        m.ok(&["list", "--nodes", "laptop"]).split_whitespace().collect::<Vec<_>>(),
+        ["laptop:", "offline;", "as", "it", "last", "reported", "blender", "0.1.0", "running"]
+    );
+    assert_eq!(
+        m.ok(&["list", "--nodes", "mac"]),
+        "mac: core knows no node called that (pointman status --nodes all)\n"
+    );
+    let every_node = m.ok(&["list", "--nodes", "all"]);
+    assert!(
+        every_node.starts_with("studio:\n  nothing added yet: pointman add <name>\nlaptop: offline"),
+        "{every_node}"
+    );
+    let (code, _, err) = m.pointman(&["list", "--all", "--nodes", "laptop"]);
+    assert!(code == 2 && err.contains("cannot be used with"), "{err}");
     assert!(core.got.lock().unwrap().iter().all(|g| g.auth == format!("Bearer {TOKEN}"))); // the node's own token
     assert_eq!(m.ok(&["list"]), "  nothing added yet: pointman add <name>\n");
 

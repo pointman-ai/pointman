@@ -871,7 +871,7 @@ pub const CLI_COMMANDS: [&str; 11] = [
     "machine fingerprint",
     // not `allow` or `devices` (an agent would widen what its own node lets run, or pin a device; pm-cli,
     // 4555 [4714]), `node service`, `spawn` (a session as another agent), `run` (whose allowlist file an
-    // agent could choose), nor init, add, upgrade or remove (with --node they act as the owner)
+    // agent could choose), nor init, add, upgrade or remove (with --nodes they act as the owner)
     "restart",
     // not `agents register`, which acts as the person (#board-eng [7940])
     "agents list",
