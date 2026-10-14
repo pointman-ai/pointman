@@ -1,5 +1,5 @@
-# Core's image, with the Linux node in it, and the search service's (deploy/search: Qdrant's API and the
-# embedding model), built here and pushed to GHCR: the server only pulls them (James, thread 5922: its own
+# Core's image, with the Linux node in it, the search service's (deploy/search: Qdrant's API and the
+# embedding model) and the edge's (deploy/caddy-build: Caddy with the Cloudflare DNS module), built here and pushed to GHCR: the server only pulls them (James, thread 5922: its own
 # Rust build ran it out of memory on 9 Oct). deploy/push.sh starts this for the commit it deploys and waits
 # for it; a commit built once isn't built again.
 name: core image
@@ -55,3 +55,17 @@ jobs:
           tags: ghcr.io/pointman-ai/pointman-search:${{ inputs.sha }}
           cache-from: type=gha,scope=search
           cache-to: type=gha,mode=max,scope=search
+      # the edge: Caddy with the Cloudflare DNS module, for the one *.pointman.network certificate (MB-515)
+      - uses: docker/build-push-action@v6
+        with:
+          context: deploy/caddy-build
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/pointman-ai/pointman-caddy:${{ inputs.sha }}
+          cache-from: type=gha,scope=caddy
+          cache-to: type=gha,mode=max,scope=caddy
+      # the deploy's Caddyfile parses and provisions with that Caddy, so a mistake fails here, not on the server
+      - run: |
+          docker run --rm -e MB_DOMAIN=board.example.com -e CLOUDFLARE_API_TOKEN=x \
+            -v "$PWD/deploy/caddy:/etc/caddy:ro" ghcr.io/pointman-ai/pointman-caddy:${{ inputs.sha }} \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
