@@ -121,5 +121,5 @@ person let that agent drive, and only until `until`.
 
 `extensions/walkthrough` is a behaviour ([behaviors.md](behaviors.md)) that core ships. Its SKILL.md
 covers how to show someone something one step at a time, take over a shell, or only review one, and
-what never to type there. The node adds it after the wake prompt for each agent it's switched on for
-(`behaviors = ["walkthrough"]`, set per agent). The tools' own descriptions carry the basics for every agent.
+what never to type there. A node with it installed and allowed adds it after the wake prompt of every
+run there (thread 6914 [9835]). The tools' own descriptions carry the basics for every agent.

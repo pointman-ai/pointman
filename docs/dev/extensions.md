@@ -19,13 +19,19 @@ is a step some have, like a VS Code extension asking you to log in (MB-237, shap
 
 | `runs_in` | What it is | Signed in by | Day one |
 |---|---|---|---|
-| `node` | Its own process on a node: commands, agent tools, events, settings, outputs. Or an MCP server the node serves to its sessions ([below](#mcp-servers-through-the-node)). Or a behaviour: guidance, a `SKILL.md` the node adds to its agents' prompts ([behaviors.md](behaviors.md)) | Nothing, a vault secret it's granted, its accounts (MB-216), or OAuth once per person for an MCP server | Resolve, Blender, Open Design, Rota, Spacesheep, Karpathy rules (`jamescalam/pointman-karpathy`) |
+| `node` | Its own process on a node: commands, agent tools, events, settings, outputs. Or an MCP server the node serves to its sessions ([below](#mcp-servers-through-the-node)). Or a behaviour: guidance, a `SKILL.md` the node adds to every run's prompt ([behaviors.md](behaviors.md)) | Nothing, a vault secret it's granted, its accounts (MB-216), or OAuth once per person for an MCP server | Resolve, Blender, Open Design, Rota, Spacesheep, Karpathy rules (`jamescalam/pointman-karpathy`) |
 | `core` | A service connected to the workspace once. GitHub's events (a PR opened, CI failed) arrive at core whether or not any node is on, so they can't belong to a node | The workspace's App install | GitHub |
 
 The manifest says which: `[run]` or `[behavior]` is `node` (a behaviour is installed on a node, which
 puts its text into each run's prompt; James, [3295]), and neither is `core`. The old
 kinds (`extension`, `mcp`, `service`, and `login`, which went with Claude Design) are only in the
 old `…/integrations` paths, deprecated: neither the apps (MB-239) nor the CLI (MB-238) call them.
+
+**A node's extensions are every agent's** (James, thread 6914 [9835]): one installed and allowed on a node
+applies to every agent that runs there, whatever the agent's own settings. Every run on it gets each
+behaviour's guidance ([behaviors.md](behaviors.md)), each MCP server the node serves
+([below](#mcp-servers-through-the-node)), and each extension's `[permissions] rules` in its `--allowedTools`.
+Agents keep their own project MCP servers (a project's `.mcp.json`) beside them.
 
 **The rule** (James, thread 649 [3979], [3980]): extensions run on nodes and in the desktop apps,
 never in core, and an extension never needs a change to core. Core passes what they have to say through
@@ -64,6 +70,7 @@ drives_apps = ["DaVinci Resolve"]
 network = false
 gpu = true
 secrets = []                        # vault secrets it may use, by name
+rules = []                          # Claude Code permission rules every run on its node gets: Bash(spacesheep:*)
 
 [settings]                          # JSON Schema; the apps draw it as a form, per machine
 type = "object"
@@ -109,7 +116,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | `run` | `command` | for anything with a process | argv, run from the package's folder. A `service` (GitHub) has no `run`: it runs in core, so core's registry keeps it apart (`registry.services`), nothing installs it, and it may only have `links` and `settings` |
 | | `runtime` | yes | `python3.12` etc. or `binary`, whose `command` is `["bin/<id>", …]`: see [Compiled extensions](#compiled-extensions). A Python extension that ships `pyproject.toml` and `uv.lock` gets an environment of its own, synced from the lockfile (`uv sync --frozen`) into its state folder when the lockfile changes, so extensions never share packages; one without them runs on uv's Python of that version (`uv python find`, installed by uv if missing). Either way the node needs uv, never another Python package |
 | `detect` | per platform | no | Paths whose presence means the machine could use it. Only for suggestions; never installs anything |
-| `permissions` | `drives_apps`, `network`, `gpu`, `secrets`, `folders` | no | Shown when someone adds it. `secrets` are vault names, or every name under a prefix (`rota.*`: rota.work, rota.spare). The node opens only those for this extension, with the machine's key, from the seal core keeps for that machine (`GET /v1/node/vault/{name}`), and lists only those (`secret.list`) |
+| `permissions` | `drives_apps`, `network`, `gpu`, `secrets`, `folders`, `rules` | no | Shown when someone adds it. `secrets` are vault names, or every name under a prefix (`rota.*`: rota.work, rota.spare). The node opens only those for this extension, with the machine's key, from the seal core keeps for that machine (`GET /v1/node/vault/{name}`), and lists only those (`secret.list`). `rules` are Claude Code permission rules (`Bash(spacesheep:*)`) every run on a node with it installed gets in its `--allowedTools`, so agents use a CLI its guidance names without a prompt (thread 6914). The manifest checks each as `request_permission` checks a grant (`agent_registry.rule_problem`: never every command or file, Pointman's own commands or another user's), and the node again (`granted_rule_ok`), logging and leaving out one it refuses. A behaviour may have them too |
 | `settings` | | no | A JSON Schema object. Per machine, in a folder of the extension's own: `~/.config/pointman/extensions/<id>/config.toml` ([config.md](config.md#extension-settings-a-folder-each), MB-383), which the node writes with every key (commented out at its default, with its title and description) and checks against this schema when the extension starts. A value it refuses or an unknown key keeps the extension stopped, and node health says which key and why; an edit starts it again. On the command line: `pointman config set node.extensions.<id>.<key> <value>`. Nothing secret is ever a setting's value: a setting names a vault secret (one of `permissions.secrets`), and the extension asks the node for it with `secret.get` |
 | `commands[]` | `kind` | yes | `<id>.<verb>`. What core's request log and the stream's `command` carry |
 | | `title` | yes | What the apps show on the job |

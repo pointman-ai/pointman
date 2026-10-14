@@ -519,8 +519,6 @@ pub struct Wake {
     pub session_id: String,
     pub resume: bool,
     pub prompt: String,
-    /// The behaviours core has switched on for the agent (MB-93), added to the prompt by the node.
-    pub behaviors: Vec<String>,
     /// Folders the session may read: behaviours' files (`--add-dir`).
     pub add_dirs: Vec<PathBuf>,
     /// MCP servers granted to the agent (mcp_access.py): here, the claude.ai connectors it may load.
@@ -603,11 +601,6 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         other => return Err(format!("session how {other:?}: new or resume")),
     };
     let prompt = str_field(p, "prompt").filter(|t| !t.trim().is_empty()).ok_or("no prompt")?.to_string();
-    let behaviors: Vec<String> = match p.get("behaviors") {
-        None | Some(Value::Null) => Vec::new(),
-        Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
-        Some(_) => return Err("behaviors: a list of extension ids".into()),
-    };
     let mcp_servers: Vec<String> = match p.get("mcp_servers") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
@@ -632,7 +625,6 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         session_id,
         resume,
         prompt,
-        behaviors,
         add_dirs: Vec::new(),
         mcp_servers,
         permissions,
@@ -1062,13 +1054,12 @@ impl Launched {
 }
 
 /// A session as [`Waker::configure`] makes it: the wake as the node takes it, its folder resolved, its
-/// command line and env, the behaviours it asked for that this node lacks, and its MCP servers by name.
+/// command line and env, and its MCP servers by name.
 struct Configured {
     wake: Wake,
     folder: PathBuf,
     argv: Vec<String>,
     env: Vec<(String, String)>,
-    missing: Vec<String>,
     servers: Vec<String>,
 }
 
@@ -1123,7 +1114,6 @@ impl MoveSpec {
             resume: !self.fresh,
             // argv's first argument, which resume_argv drops: a moved session starts with no prompt
             prompt: "(moved)".into(),
-            behaviors: Vec::new(),
             add_dirs: Vec::new(),
             mcp_servers: self.mcp_servers.clone(),
             permissions: self.permissions.clone(),
@@ -1276,8 +1266,6 @@ pub struct Waker {
     known: Mutex<HashMap<String, String>>,
     /// The MCP servers this node serves sessions itself ([`Waker::set_served`]).
     served: Mutex<Option<Served>>,
-    /// By handle: the behaviours its last wake asked for that this node lacks (node health says so).
-    pub missing_behaviors: Arc<Mutex<BTreeMap<String, Vec<String>>>>,
     /// How each resident session was started ([`Launched`]), by handle.
     launched: Mutex<HashMap<String, Launched>>,
     /// Held while a resident session moves to another account, so a prompt for it waits.
@@ -1363,7 +1351,6 @@ impl Waker {
             live: Mutex::default(),
             known: Mutex::default(),
             served: Mutex::default(),
-            missing_behaviors: Arc::default(),
             starting: Arc::default(),
             waking: Mutex::default(),
             held: Mutex::default(),
@@ -1552,17 +1539,6 @@ impl Waker {
                 wake.resident = false;
             }
             let c = self.configure(wake, true, false)?;
-            if !c.missing.is_empty() {
-                warn!("agent.wake: @{} asked for behaviours this node lacks: {}", c.wake.handle, c.missing.join(", "));
-            }
-            {
-                let mut missing = self.missing_behaviors.lock().unwrap();
-                if c.missing.is_empty() {
-                    missing.remove(&c.wake.handle);
-                } else {
-                    missing.insert(c.wake.handle.clone(), c.missing.clone());
-                }
-            }
             Ok((c.wake, c.folder, c.argv, c.env))
         })?;
         let configured = configuring.elapsed();
@@ -1726,14 +1702,15 @@ impl Waker {
         let folder = allow.check_folder(&wake.folder)?;
         allow.check_client(&wake.client)?;
         allow.apply_to(&mut wake)?;
-        // behaviours (MB-93): core says which, the node adds those it has and allows
-        let added = crate::behaviors::add(
-            &wake.prompt,
-            &wake.behaviors,
-            &wake.client,
-            &self.opts.extensions_dir,
-            &allow.extensions,
-        );
+        // the extensions installed here are every agent's (James, thread 6914 [9835]): each behaviour's guidance
+        // (MB-93) and each one's permission rules, whatever the agent's own settings
+        let exts = crate::behaviors::installed(&self.opts.extensions_dir, &allow.extensions);
+        for r in crate::behaviors::rules(&exts) {
+            if !wake.allowed_tools.contains(&r) {
+                wake.allowed_tools.push(r);
+            }
+        }
+        let added = crate::behaviors::add(&wake.prompt, &wake.client, &exts);
         wake.prompt = added.prompt;
         wake.add_dirs = added.folders;
         let cli = if wake.client == "codex" {
@@ -1775,7 +1752,7 @@ impl Waker {
             config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
         if wake.client == "codex" {
             let (argv, env) = crate::codex::setup(&self.opts.state_dir, &wake, &config["mcpServers"])?;
-            return Ok(Configured { wake, folder, argv, env, missing: added.missing, servers });
+            return Ok(Configured { wake, folder, argv, env, servers });
         }
         let file = if write {
             write_mcp_config(&mcp_dir(&self.opts.state_dir), &wake.handle, &config)?
@@ -1793,7 +1770,7 @@ impl Waker {
         });
         let settings = self.session_settings(settings);
         let argv = argv(&cli, &wake, &file, Some(&settings), wake.resident);
-        Ok(Configured { wake, folder, argv, env: Vec::new(), missing: added.missing, servers })
+        Ok(Configured { wake, folder, argv, env: Vec::new(), servers })
     }
 
     /// Whether the session that just exited in this pane said Claude Code has no conversation to resume.
@@ -2017,8 +1994,7 @@ impl Waker {
     async fn start_moved_with(&self, spec: &MoveSpec, first: Option<&Wake>) -> Result<(String, String), String> {
         let mut wake = spec.wake()?;
         if let Some(w) = first {
-            (wake.prompt, wake.run_id, wake.thread, wake.behaviors) =
-                (w.prompt.clone(), w.run_id, w.thread, w.behaviors.clone());
+            (wake.prompt, wake.run_id, wake.thread) = (w.prompt.clone(), w.run_id, w.thread);
         }
         let c = crate::runs::off_runtime(|| self.configure(wake, true, false))?;
         // with no prompt, unless a wake waited for it; a new one starts under its id, and resumes as any other
@@ -2878,11 +2854,9 @@ mod tests {
     }
 
     #[test]
-    fn a_wake_carries_its_behaviours() {
-        assert!(parse_wake(&wake_params()).unwrap().behaviors.is_empty());
-        let w = parse_wake(&with("behaviors", json!(["karpathy", 3, "youtube"]))).unwrap();
-        assert_eq!(w.behaviors, vec!["karpathy", "youtube"]);
-        assert!(parse_wake(&with("behaviors", json!("karpathy"))).unwrap_err().contains("behaviors"));
+    fn the_nodes_extensions_not_the_agents_behaviours() {
+        // core's list of an agent's behaviours goes unread: the node's own are every run's (thread 6914 [9835])
+        assert!(parse_wake(&with("behaviors", json!(["karpathy", 3]))).is_ok());
         // the allowlist's extensions are read beside its folders and clients
         let d = scratch("ext");
         let file = d.join("allow.toml");

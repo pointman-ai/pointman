@@ -1165,7 +1165,6 @@ async fn run(a: RunArgs) -> Result<()> {
             sessions: sessions.clone(),
             extensions: extensions.clone(),
             runs: waker.runs.clone(),
-            missing_behaviors: waker.missing_behaviors.clone(),
             allow_file: allow_file.clone(),
             extensions_dir: extensions_dir.clone(),
             state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),

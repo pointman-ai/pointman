@@ -369,13 +369,6 @@ doc = "The agent program it runs. Only Claude Code agents open through the node 
 source = "node/src/cli/setup.rs"
 
 [[group.setting]]
-key = "agents[].behaviors"
-type = "list"
-default = []
-doc = "Installed extensions whose guidance it gets, when core can't say."
-source = "node/src/cli/setup.rs"
-
-[[group.setting]]
 key = "agents[].mcp_servers"
 type = "list"
 default = []

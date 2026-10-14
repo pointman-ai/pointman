@@ -117,6 +117,19 @@ class Permissions(_Strict):
     secrets: list[str] = Field(default=[], description="vault secrets it may use, by name, or every name under "
                                                        "a prefix: `rota.*` (rota.work, rota.spare)")
     folders: list[str] = Field(default=[], description="folders it reads or writes beyond its own work folder")
+    # what every agent on a node with it installed may do without asking (James, thread 6914 [9835]): the node
+    # adds them to each run's --allowedTools, so a behaviour that says "use the spacesheep CLI" can
+    rules: list[str] = Field(default=[], description="Claude Code permission rules every run on its node gets, "
+                                                     "like Bash(spacesheep:*)")
+
+    @field_validator("rules")
+    @classmethod
+    def _rules(cls, v: list[str]) -> list[str]:
+        from ..server.agent_registry import rule_problem    # (as request_permission checks one)
+        for rule in v:
+            if why := rule_problem(rule):
+                raise ValueError(f"permissions.rules: {rule!r}: {why}")
+        return [rule.strip() for rule in v]
 
     @field_validator("secrets")
     @classmethod
