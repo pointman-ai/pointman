@@ -1155,9 +1155,64 @@ pub struct Agents<'a> {
     pub model: Option<&'a str>,
 }
 
+/// Core's agent registry as you, for `grant` and `revoke` on an agent that lives in the node (MB-418) and so
+/// isn't in wake.toml (James, thread 9927 [10437]): the same change as allowing its `request_access`.
+pub trait AgentRegistry {
+    /// Its MCP servers there; None when core has no agent by that name.
+    fn servers(&mut self, handle: &str) -> Result<Option<Vec<String>>>;
+    /// Its MCP servers, the whole list.
+    fn set_servers(&mut self, handle: &str, servers: &[String]) -> Result<()>;
+}
+
+/// [`AgentRegistry`] on this machine's core, made at its first use: it may ask you (the Keychain) to allow it.
+struct CoreAgents(Option<(Core, String)>);
+
+impl CoreAgents {
+    fn core(&mut self) -> Result<&(Core, String)> {
+        if self.0.is_none() {
+            let c = super::board()?.as_person()?;
+            let ws = api::workspace(&c)?;
+            self.0 = Some((c, ws));
+        }
+        Ok(self.0.as_ref().expect("made above"))
+    }
+}
+
+impl AgentRegistry for CoreAgents {
+    fn servers(&mut self, handle: &str) -> Result<Option<Vec<String>>> {
+        let (c, ws) = self.core()?;
+        let path = format!("/v1/workspaces/{ws}/agents/{}", super::health::encode(handle));
+        match c.request("GET", &path, None, &[])? {
+            (404, _) => Ok(None),
+            (s, e) if s >= 400 => bail!("GET {path}: {s} {}", e["message"].as_str().unwrap_or_default()),
+            (_, v) => Ok(Some(
+                v["mcp_servers"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|s| s.as_str().map(str::to_string))
+                    .collect(),
+            )),
+        }
+    }
+
+    fn set_servers(&mut self, handle: &str, servers: &[String]) -> Result<()> {
+        let (c, ws) = self.core()?;
+        let path = format!("/v1/workspaces/{ws}/agents/{}", super::health::encode(handle));
+        c.call("PATCH", &path, Some(&json!({"mcp_servers": servers})))?;
+        Ok(())
+    }
+}
+
 /// `pointman agents add|list|remove|grant|revoke` (cmd_wake): which agents this machine starts a session
-/// for when they're mentioned, in wake.toml.
-pub fn agents(a: &Agents, path: &Path, home: &Path, out: &mut dyn Write) -> Result<()> {
+/// for when they're mentioned, in wake.toml; `grant` and `revoke` also reach those in core's registry only.
+pub fn agents(
+    a: &Agents,
+    path: &Path,
+    home: &Path,
+    registry: &mut dyn AgentRegistry,
+    out: &mut dyn Write,
+) -> Result<()> {
     let mut cfg = load_wake(path, home)?;
     if a.action == "list" {
         for line in cfg.list_lines(path) {
@@ -1173,13 +1228,27 @@ pub fn agents(a: &Agents, path: &Path, home: &Path, out: &mut dyn Write) -> Resu
     if matches!(a.action, "grant" | "revoke") {
         // an MCP server from this machine's Claude Code config for its runs too (thread 2255 [2780]); this
         // file seeds core's registry, unless someone has edited it in the apps since (then change it there)
-        if old.is_none() {
-            bail!("@{handle} isn't in the wake list: pointman agents add {handle} --dir <folder> first");
-        }
         let Some(server) = a.server.filter(|s| !s.is_empty()) else {
             bail!("which server? e.g. pointman agents {} {handle} spacesheep", a.action)
         };
         let grant = a.action == "grant";
+        let said = format!(
+            "@{handle}'s runs {} {server}, from their next wake, resuming where they were.",
+            if grant { "now get" } else { "no longer get" }
+        );
+        if old.is_none() {
+            // one that lives in the node is only in core's registry
+            let Some(mut servers) = registry.servers(&handle)? else {
+                bail!("@{handle} isn't in the wake list or core's agents: pointman agents add {handle} --dir <folder> first");
+            };
+            servers.retain(|s| s != server);
+            if grant {
+                servers.push(server.to_string());
+            }
+            registry.set_servers(&handle, &servers)?;
+            writeln!(out, "{said}")?;
+            return Ok(());
+        }
         if let Some(agent) = cfg.agents.iter_mut().find(|x| x.handle == handle) {
             agent.mcp_servers.retain(|s| s != server);
             if grant {
@@ -1187,11 +1256,7 @@ pub fn agents(a: &Agents, path: &Path, home: &Path, out: &mut dyn Write) -> Resu
             }
         }
         save_wake(&cfg, path)?;
-        writeln!(
-            out,
-            "@{handle}'s runs {} {server}, from their next wake, resuming where they were.",
-            if grant { "now get" } else { "no longer get" }
-        )?;
+        writeln!(out, "{said}")?;
         return Ok(());
     }
     cfg.agents.retain(|x| x.handle != handle);
@@ -1619,7 +1684,7 @@ pub fn status_here(nodes: &[String]) -> Result<()> {
 
 pub fn agents_here(a: &Agents) -> Result<()> {
     let p = Places::here();
-    agents(a, &p.wake_toml, &p.home, &mut std::io::stdout())
+    agents(a, &p.wake_toml, &p.home, &mut CoreAgents(None), &mut std::io::stdout())
 }
 
 pub fn spawn_here(a: &Spawn) -> Result<()> {
@@ -1673,6 +1738,7 @@ fn open_here(handle: &str, p: &Places, machine: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashMap;
 
     fn scratch(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("pointman-setup-{tag}-{}", std::process::id()));
@@ -1777,6 +1843,20 @@ mod tests {
         assert_eq!(py_repr("it's"), "\"it's\"");
     }
 
+    /// Core's registry in memory: handle → its MCP servers.
+    struct Registry(HashMap<String, Vec<String>>);
+
+    impl AgentRegistry for Registry {
+        fn servers(&mut self, handle: &str) -> Result<Option<Vec<String>>> {
+            Ok(self.0.get(handle).cloned())
+        }
+
+        fn set_servers(&mut self, handle: &str, servers: &[String]) -> Result<()> {
+            self.0.insert(handle.to_string(), servers.to_vec());
+            Ok(())
+        }
+    }
+
     #[test]
     fn agents_are_added_moved_granted_and_removed() {
         let home = scratch("agents");
@@ -1784,9 +1864,13 @@ mod tests {
         let (old, new) = (home.join("old"), home.join("new"));
         std::fs::create_dir_all(&old).unwrap();
         std::fs::create_dir_all(&new).unwrap();
+        // core's registry: @shipwright lives in the node, so it isn't in wake.toml
+        let registry =
+            std::cell::RefCell::new(Registry(HashMap::from([("shipwright".to_string(), vec!["linear".to_string()])])));
         let run = |action: &str, handle: Option<&str>, server: Option<&str>, dir: Option<&str>, model: Option<&str>| {
             let mut out = Vec::new();
-            agents(&Agents { action, handle, server, dir, model }, &path, &home, &mut out).map(|_| text(out))
+            agents(&Agents { action, handle, server, dir, model }, &path, &home, &mut *registry.borrow_mut(), &mut out)
+                .map(|_| text(out))
         };
         let said = run("add", Some("@Thumbs"), None, Some(old.to_str().unwrap()), Some("opus")).unwrap();
         assert_eq!(
@@ -1827,8 +1911,17 @@ mod tests {
         let err = |r: Result<String>| r.unwrap_err().to_string();
         assert_eq!(
             err(run("grant", Some("nobody"), Some("x"), None, None)),
-            "@nobody isn't in the wake list: pointman agents add nobody --dir <folder> first"
+            "@nobody isn't in the wake list or core's agents: pointman agents add nobody --dir <folder> first"
         );
+        // one that's only in core's registry: changed there, wake.toml untouched
+        let before = std::fs::read_to_string(&path).unwrap();
+        assert_eq!(
+            run("grant", Some("@shipwright"), Some("workos"), None, None).unwrap(),
+            "@shipwright's runs now get workos, from their next wake, resuming where they were.\n"
+        );
+        run("revoke", Some("shipwright"), Some("linear"), None, None).unwrap();
+        assert_eq!(registry.borrow().0["shipwright"], ["workos"]);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         assert_eq!(
             err(run("revoke", Some("scene"), None, None, None)),
             "which server? e.g. pointman agents revoke scene spacesheep"
