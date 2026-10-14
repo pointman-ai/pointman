@@ -37,6 +37,10 @@ clients = ["claude", "codex", "gemini"]
 No `[run]` and no `platforms`. `SKILL.md` keeps the standard format, so the same file works as an
 ordinary skill outside the board. Keep the body short: it goes into every wake.
 
+A behaviour may also say how the apps draw its service's links, `[[links]]`, as Spacesheep's draws its
+pages as pills ([`extensions/spacesheep`](../../extensions/spacesheep), 0.2.0: its CLI's guidance; James,
+thread 6914 [9834]).
+
 **Files beside it** (thumbs, [2558]): `files = ["references"]` under `[behavior]` names files or
 folders in the package that agents read only when a task needs them. `SKILL.md` refers to them by
 relative path, as skills do (`references/thumbnails.md`), and says when to read each. The node then

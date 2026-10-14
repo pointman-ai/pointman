@@ -1,14 +1,38 @@
 """A workspace's extensions in one list (v1/extensions.py, MB-237), as Settings › Extensions shows them,
 and the old integrations list (v1/integrations.py), which answers as it did until the apps move."""
 
+from messageboard.extensions.manifest import parse
 from tests.fake_waker import on_node
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 from tests.test_v1 import app_token
 
+# An MCP server's extension, beside the built-in ones: Spacesheep was one until its CLI took over (0.2.0,
+# a behaviour; James, thread 6914 [9834])
+SHEEP = """[extension]
+id = "sheep"
+name = "Sheep"
+version = "0.1.0"
+publisher = "aurelio"
+summary = "A stand-in MCP server, signed in once per person."
+platforms = ["macos-arm64"]
+
+[run]
+command = ["python", "-m", "sheep"]
+runtime = "python3.12"
+
+[mcp]
+url = "https://mcp.example/mcp"
+"""
+
+
+def with_sheep(env):  # noqa: F811
+    env["app"].state.ctx.registry.manifests["sheep"] = parse(SHEEP)
+
 
 def test_the_list(env, monkeypatch):  # noqa: F811
     c, mac = env["client"], env["mac"]
+    with_sheep(env)
     james = app_token(env["data"], "james", "iPhone")
 
     def listed():
@@ -17,7 +41,7 @@ def test_the_list(env, monkeypatch):  # noqa: F811
         return {i["id"]: i for i in r.json()}
 
     first = listed()
-    assert {"resolve", "blender", "github", "spacesheep"} <= set(first)
+    assert {"resolve", "blender", "github", "spacesheep", "sheep"} <= set(first)
     assert "claude_design" not in first          # dropped for Open Design (James, 649 [2034])
     blender = first["blender"]
     assert blender["runs_in"] == "node" and blender["state"] == "available" and blender["sign_in"] is None
@@ -27,19 +51,21 @@ def test_the_list(env, monkeypatch):  # noqa: F811
     gh = first["github"]
     assert gh["runs_in"] == "core" and gh["state"] == "needs_sign_in"
     assert gh["sign_in"] == {"per": "workspace", "signed_in": False, "machines": []} and gh["adds"] == ["links"]
-    sheep = first["spacesheep"]
-    # its page links, for the apps' pills (649 [3299])
-    assert sheep["runs_in"] == "node" and sheep["detail"] == {
-        "server": "https://mcp.spacesheep.dev/mcp",
+    spacesheep = first["spacesheep"]
+    # guidance for agents and its CLI, and its page links, for the apps' pills (649 [3299])
+    assert spacesheep["runs_in"] == "node" and spacesheep["detail"] == {
         "links": [{"kind": "page", "match": "https://spacesheep.dev/@{owner}/{space}", "show": ["title"]}]}
-    assert sheep["sign_in"] == {"per": "person", "signed_in": False, "machines": []} and sheep["adds"] == ["mcp", "links"]
+    assert spacesheep["sign_in"] is None and spacesheep["adds"] == ["guidance", "links"]
+    sheep = first["sheep"]
+    assert sheep["runs_in"] == "node" and sheep["detail"] == {"server": "https://mcp.example/mcp"}
+    assert sheep["sign_in"] == {"per": "person", "signed_in": False, "machines": []} and sheep["adds"] == ["mcp"]
     assert "links" not in blender["detail"]
 
-    # a Python node: Blender, Spacesheep with nobody signed in, and Resolve through its built-in bridge
+    # a Python node: Blender, Sheep with nobody signed in, and Resolve through its built-in bridge
     info = {"hostname": "studio", "resolve": {"connected": True, "project": "Loft Video"},
             "extensions": [{"id": "blender", "version": "0.1.0", "state": "running",
                             "events": {"blender.status": {"installed": True, "gpu_users": [{"name": "DaVinci Resolve"}]}}},
-                           {"id": "spacesheep", "version": "0.1.0", "state": "running"}]}
+                           {"id": "sheep", "version": "0.1.0", "state": "running"}]}
     c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
     now = listed()
     node = now["blender"]["nodes"][0]["node"]
@@ -49,7 +75,7 @@ def test_the_list(env, monkeypatch):  # noqa: F811
     assert now["blender"]["nodes"] == [{"node": node, "machine": "studio", "via": "heartbeat", "version": "0.1.0",
                                         "state": "running", "status": status, "events": {"blender.status": status}}]
     assert now["resolve"]["state"] == "ready" and now["resolve"]["nodes"][0]["status"]["project"] == "Loft Video"
-    assert now["spacesheep"]["state"] == "needs_sign_in"
+    assert now["sheep"]["state"] == "needs_sign_in"
 
     monkeypatch.setenv("MB_GITHUB_WEBHOOK_SECRET", "s")
     ch = channel_id(c, env["james"], "general")
@@ -88,6 +114,7 @@ def test_behaviours_run_on_nodes_for_the_agents_they_are_on_for(env, tmp_path): 
 
 def test_the_old_list_answers_as_before(env, monkeypatch):  # noqa: F811
     c, mac = env["client"], env["mac"]
+    with_sheep(env)
     james = app_token(env["data"], "james", "iPhone")
 
     def listed():
@@ -99,17 +126,19 @@ def test_the_old_list_answers_as_before(env, monkeypatch):  # noqa: F811
     assert first["blender"]["kind"] == "extension" and first["blender"]["state"] == "available"
     assert first["blender"]["detail"]["commands"][0].startswith("blender.")
     assert first["github"]["kind"] == "service" and first["github"]["state"] == "not_connected"
-    sheep = first["spacesheep"]
-    assert sheep["kind"] == "mcp" and sheep["detail"]["server"] == "https://mcp.spacesheep.dev/mcp"
-    assert sheep["detail"]["sign_in"] == "/v1/workspaces/ws_1/integrations/spacesheep/sign-in"
-    assert sheep["detail"]["links"][0]["match"] == "https://spacesheep.dev/@{owner}/{space}"     # today's apps' pills
+    sheep = first["sheep"]
+    assert sheep["kind"] == "mcp" and sheep["detail"]["server"] == "https://mcp.example/mcp"
+    assert sheep["detail"]["sign_in"] == "/v1/workspaces/ws_1/integrations/sheep/sign-in"
+    spacesheep = first["spacesheep"]
+    assert spacesheep["kind"] == "extension" and "sign_in" not in spacesheep["detail"]
+    assert spacesheep["detail"]["links"][0]["match"] == "https://spacesheep.dev/@{owner}/{space}"  # today's apps' pills
 
     info = {"hostname": "studio", "extensions": [{"id": "blender", "version": "0.1.0", "state": "running"},
-                                                 {"id": "spacesheep", "version": "0.1.0", "state": "running"}]}
+                                                 {"id": "sheep", "version": "0.1.0", "state": "running"}]}
     c.post("/api/agent/heartbeat", json={"info": info}, headers=mac)
     now = listed()
     assert now["blender"]["state"] == "ready" and now["blender"]["nodes"][0]["machine"] == "studio"
-    assert now["spacesheep"]["state"] == "ready"          # the old list never said who'd signed in
+    assert now["sheep"]["state"] == "ready"               # the old list never said who'd signed in
 
     monkeypatch.setenv("MB_GITHUB_WEBHOOK_SECRET", "s")
     assert listed()["github"]["state"] == "available"     # connected, but no channel follows a repo
@@ -121,18 +150,20 @@ def test_the_old_list_answers_as_before(env, monkeypatch):  # noqa: F811
 
 def test_an_extension_without_a_sign_in_of_its_own(env):  # noqa: F811
     c = env["client"]
+    with_sheep(env)
     james = app_token(env["data"], "james", "iPhone")
-    r = c.post("/v1/workspaces/ws_1/extensions/blender/sign-in", json={"machine": "studio"}, headers=james)
-    assert r.status_code == 400 and "no sign-in of its own" in r.text
-    r = c.post("/v1/workspaces/ws_1/extensions/spacesheep/sign-in", json={}, headers=james)
-    assert r.status_code == 409 and "no machine runs spacesheep" in r.text
+    for ext in ("blender", "spacesheep"):     # Spacesheep's CLI signs in on the machine itself
+        r = c.post(f"/v1/workspaces/ws_1/extensions/{ext}/sign-in", json={"machine": "studio"}, headers=james)
+        assert r.status_code == 400 and "no sign-in of its own" in r.text
+    r = c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", json={}, headers=james)
+    assert r.status_code == 409 and "no machine runs sheep" in r.text
     # two machines run it and you've signed in on neither: say which
     laptop = make_token(env["data"], "laptop", "daemon", "agent")
     for name, node in (("studio", env["mac"]), ("laptop", laptop)):
         c.post("/api/agent/heartbeat", json={"info": {"hostname": name, "extensions": [
-            {"id": "spacesheep", "version": "0.1.0", "state": "running"}]}}, headers=node)
-    r = c.post("/v1/workspaces/ws_1/extensions/spacesheep/sign-in", json={}, headers=james)
+            {"id": "sheep", "version": "0.1.0", "state": "running"}]}}, headers=node)
+    r = c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", json={}, headers=james)
     assert r.status_code == 400 and "runs on laptop, studio; say which" in r.text
     # agents don't sign in for a person
-    assert c.post("/v1/workspaces/ws_1/extensions/spacesheep/sign-in", json={"machine": "studio"},
+    assert c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", json={"machine": "studio"},
                   headers=env["scene"]).status_code == 403

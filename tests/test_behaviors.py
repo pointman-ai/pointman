@@ -34,6 +34,24 @@ def test_a_behaviour_is_an_extension_with_guidance_and_no_process():
         parse(MANIFEST.format(clients='clients = ["cursor"]'))
 
 
+def test_spacesheep_is_a_behaviour_with_its_cli():
+    """Spacesheep's CLI rather than its MCP server (James, thread 6914 [9834]): guidance, the rules each run
+    on its node is allowed, and its page links for the apps' pills."""
+    from pathlib import Path
+
+    from messageboard.extensions.manifest import load
+
+    folder = Path(__file__).resolve().parents[1] / "extensions" / "spacesheep"
+    m = load(folder)
+    assert m.behavior.skill == "SKILL.md" and m.run is None and m.mcp is None and not m.service
+    assert m.permissions.rules == ["Bash(spacesheep:*)", "Bash(npx -y spacesheep@latest:*)"]
+    assert m.links[0].match == "https://spacesheep.dev/@{owner}/{space}"
+    skill = (folder / "SKILL.md").read_text()
+    assert skill.startswith("---\nname: spacesheep\n") and "open_pane(page=" in skill
+    assert "npx -y spacesheep@latest" in skill and "request_access" not in skill
+    assert sorted(p.name for p in folder.iterdir()) == ["SKILL.md", "extension.toml"]     # no Python left
+
+
 def test_a_woken_agent_gets_its_behaviours(world):
     """The behaviours switched on for an agent (core's registry) go with each wake; the node adds those it has."""
     http, james, node = world["http"], world["james"], world["node"]

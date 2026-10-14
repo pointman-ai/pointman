@@ -26,8 +26,9 @@
 //!   each pane is fed from its extension ([`panes`]).
 //! - **Added and removed from the apps** (`extension.install`, `extension.remove`), when the node's own
 //!   allowlist names the extension ([`install`]).
-//! - **MCP servers for sessions** (`[mcp]`, Spacesheep): their sign-ins, tokens and sessions, and
-//!   core's `docs.publish` ([`mcp`]).
+//! - **MCP servers for sessions** (`[mcp]`): their sign-ins, tokens and sessions ([`mcp`]).
+//! - **The docs:** core's `docs.publish`, while agent.toml's `docs_repo` says this node publishes them
+//!   with the Spacesheep CLI ([`crate::docs_publish`]).
 
 pub mod host;
 pub mod install;
@@ -53,6 +54,7 @@ use serde_json::{json, value::to_raw_value, Map, Value};
 use tokio::sync::{mpsc, watch};
 use tracing::{info, warn};
 
+use crate::docs_publish;
 use crate::jobs::Outcome;
 use crate::proto::{Command, Extension, Offer, OfferChange};
 use crate::secrets::Vault;
@@ -983,6 +985,9 @@ impl Extensions {
         self.managing.store(manages, Ordering::Relaxed);
         kinds.extend(Self::kinds_of(&running));
         kinds.extend(self.mcp_kinds(&running));
+        if self.docs().is_some() {
+            kinds.push(docs_publish::KIND.into());
+        }
         self.stream.change_offer(OfferChange { kinds: Some(kinds), extensions: Some(extensions) })
     }
 
@@ -1014,6 +1019,7 @@ impl Extensions {
             || install::KINDS.contains(&kind)
             || kind == panes::OPEN_KIND
             || mcp::KINDS.contains(&kind)
+            || kind == docs_publish::KIND
             || (kind == splits::JOIN && self.hosts.lock().unwrap().values().any(|h| Self::splittable(h)))
             || self.host_for(kind).is_some()
     }
@@ -1238,6 +1244,33 @@ impl Extensions {
 
     // ------------------------------------------------------------ jobs
 
+    /// The docs' publisher, when this node publishes them: agent.toml's `docs_repo` names a checkout
+    /// (off unless set, since it runs the repo's build.py here), and uv and the Spacesheep CLI are here.
+    fn docs(&self) -> Option<docs_publish::Publisher> {
+        let repo = self.agent_toml().get("docs_repo").and_then(|r| r.as_str()).map(str::to_string)?;
+        if repo.trim().is_empty() {
+            return None;
+        }
+        let publisher = docs_publish::Publisher::new(expand(repo.trim()));
+        publisher.available().then_some(publisher)
+    }
+
+    /// Core's `docs.publish`.
+    async fn publish_docs(&self, cmd: &Command) -> Outcome {
+        let Some(publisher) = self.docs() else {
+            let why = "docs_repo in agent.toml, uv, and spacesheep or npx";
+            return Outcome {
+                status: "failed",
+                message: format!("publishing the docs: {} doesn't publish them ({why})", self.opts.machine),
+                result: None,
+            };
+        };
+        match publisher.publish(&cmd.params).await {
+            Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
+            Err(e) => Outcome { status: "failed", message: format!("publishing the docs: {e}"), result: None },
+        }
+    }
+
     /// One job of an extension's kind: run in it, its progress PATCHed as it goes, its answer the
     /// job's result.
     pub async fn perform(self: &Arc<Self>, cmd: &Command) -> Outcome {
@@ -1246,6 +1279,9 @@ impl Extensions {
         }
         if mcp::KINDS.contains(&cmd.kind.as_str()) {
             return self.perform_mcp(cmd).await;
+        }
+        if cmd.kind == docs_publish::KIND {
+            return self.publish_docs(cmd).await;
         }
         if cmd.kind == panes::OPEN_KIND {
             let ext = cmd.params["extension"].as_str().unwrap_or_default();

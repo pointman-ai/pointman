@@ -1,4 +1,4 @@
-"""An `mcp` extension (pointman_mcp_remote, Spacesheep's shape) against a stand-in OAuth MCP server: signing
+"""An `mcp` extension (pointman_mcp_remote; Spacesheep's shape before its CLI) against a stand-in OAuth MCP server: signing
 in with PKCE through a callback, tokens kept by the node, calls for one person, and refreshing."""
 
 import textwrap
@@ -9,11 +9,9 @@ import httpx
 import pytest
 
 from messageboard.extensions.host import ExtensionError, ExtensionHost
-from messageboard.extensions.manifest import load
 
 from .oauth_upstream import Upstream
 
-ROOT = Path(__file__).resolve().parents[1]
 CALLBACK = "https://board.example/oauth/callback"
 
 
@@ -86,12 +84,6 @@ def sign_in(ext, person="james"):
     q = parse_qs(back.query)
     assert q["state"][0] == started["state"]
     return ext.call("oauth.callback", {"state": q["state"][0], "code": q["code"][0]}, timeout=90)
-
-
-def test_the_manifest_brings_an_mcp_server():
-    m = load(ROOT / "extensions" / "spacesheep")
-    assert m.mcp is not None and m.mcp.url == "https://mcp.spacesheep.dev/mcp"
-    assert not m.commands and "offline_access" in m.mcp.scopes
 
 
 def test_sign_in_then_call(ext, upstream):

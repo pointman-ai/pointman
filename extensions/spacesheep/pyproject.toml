@@ -1,8 +1,0 @@
-# Spacesheep's own packages: the SDK's pointman_mcp_remote, which it runs on, needs mcp and httpx2. The node
-# makes the extension an environment of its own from uv.lock (docs/dev/extensions.md); no other extension
-# shares it.
-[project]
-name = "pointman-spacesheep"
-version = "0.1.0"
-requires-python = ">=3.12"
-dependencies = ["mcp>=2.2,<3", "httpx2>=2.13,<3"]

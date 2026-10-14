@@ -586,7 +586,7 @@ reach the board.
 the Python node's `agent/integrations.py` and `agent/mcp_bridge.py` (MB-352) on the same wire, files
 and job kinds, so either `pointman` reaches either node.
 
-- **A session's config** says `pointman mcp --server spacesheep`. It gives the node the session's own
+- **A session's config** says `pointman mcp --server <id>`. It gives the node the session's own
   board token once (`MB_TOKEN` in a woken run's entry, else the board's entry in Claude Code's config
   for its folder), and core says whose session it is. The extension only ever hears the person's
   handle; the session never sees an OAuth token.
@@ -605,7 +605,7 @@ and job kinds, so either `pointman` reaches either node.
   and no form, which answers `open` with the link within 20 seconds, else `starting` with the `job`
   to follow; with no machine, core picks the one running it, or of several the one you haven't
   signed in on; GitHub's answers with its App's install link) or from a session: until its person has signed in, its only tool is
-  `spacesheep_sign_in`, which gives a link to post to them. The extension makes the link with PKCE,
+  `<id>_sign_in`, which gives a link to post to them. The extension makes the link with PKCE,
   and the verifier never leaves it. The provider sends the browser back to core's
   `/oauth/callback`. Core keeps the code in memory for five minutes, never in the database or a
   log line, and queues `oauth_code` (the state only) for that machine. The node takes the code once
@@ -614,7 +614,8 @@ and job kinds, so either `pointman` reaches either node.
   sign-in from the phone serves them all.
 
 What an `mcp` extension answers, beyond the protocol above (`pointman_mcp_remote` does all of it from the
-manifest's `[mcp]` table; Spacesheep's package is only that and two lines):
+manifest's `[mcp]` table, so a package can be only that and two lines, as Spacesheep's was until its CLI
+took over in 0.2.0):
 
 | Method | Direction | Params | Answer |
 |---|---|---|---|
@@ -627,10 +628,10 @@ manifest's `[mcp]` table; Spacesheep's package is only that and two lines):
 | `oauth.load` | ext → node | `person` | `{data}`: the person's tokens, unsealed from the vault (null: not signed in) |
 | `oauth.save` | ext → node | `person`, `data` | `{}`, once sealed as a new version |
 
-**Turning it on:** link `extensions/spacesheep` into the extensions folder, add `"spacesheep"` to
+**Turning it on:** link the extension into the extensions folder, add its id to
 `extensions` in `agent.toml` (and in `moved` while a Python node runs
 beside the Rust one), then give sessions the server:
-`claude mcp add --scope user spacesheep -- pointman mcp --server spacesheep`.
+`claude mcp add --scope user <id> -- pointman mcp --server <id>`.
 
 **Tests** run the whole loop against a stand-in OAuth MCP server (`tests/oauth_upstream.py`):
 signing in from a session and from the app, calls, refreshing an expired token, the code taken
@@ -638,27 +639,31 @@ once by the right machine, another person's session refused, and no token or cod
 database, its log or anything a session sees. The Rust node's
 ([`node/tests/mcp.rs`](../../node/tests/mcp.rs)) run it against the mock core and a stand-in
 extension: signing in from core and from a session, the tokens sealed and opened again, calls over
-`mcp.sock` and through `pointman mcp --server` (told when the list changes), refusals, node health's
-people, and `docs.publish` end to end.
+`mcp.sock` and through `pointman mcp --server` (told when the list changes), refusals, and node health's
+people.
 
-### Publishing the docs through Spacesheep
+### Publishing the docs to Spacesheep
 
 The developer docs are pages on Spacesheep, so the apps open a doc link as its rendered page
 rather than Markdown on GitHub (James, thread 868 [1922]; the apps' side is loupe's, [1923])
 ([`server/docs.py`](../../src/messageboard/server/docs.py),
 [`node/src/docs_publish.rs`](../../node/src/docs_publish.rs), the Python node's
-`agent/docs_publish.py` moved).
+`agent/docs_publish.py` moved; tested end to end in [`node/tests/docs.rs`](../../node/tests/docs.rs)).
 
 - **When:** each push to main that changes `docs/dev` (the GitHub App's `push` event), or
   `POST /v1/workspaces/{ws}/docs/publish`. Core queues one `docs.publish` job; a newer push while it
   waits moves it to the newer commit.
-- **Where:** a node running the Spacesheep extension that has chosen to publish: `docs_repo` in
-  its `agent.toml` names a checkout of the repo (off unless set, since publishing runs the repo's
-  `build.py` there: the node has the last word). It clones the checkout at that commit
-  (sharing its objects; the working tree people edit is never touched), runs
-  `docs/dev/tools/build.py`, and stages, uploads and deploys only the pages whose HTML changed, as
-  the owner, through the extension that holds their sign-in. A page's footer dates it by its
-  file's last commit, so an unchanged page is the same bytes.
+- **Where:** a node that has chosen to publish: `docs_repo` in its `agent.toml` names a checkout
+  of the repo (off unless set, since publishing runs the repo's `build.py` there: the node has the
+  last word), and uv and the Spacesheep CLI are there (`spacesheep`, else `npx -y
+  spacesheep@latest`). It clones the checkout at that commit (sharing its objects; the working tree
+  people edit is never touched), runs `docs/dev/tools/build.py`, and deploys only the pages whose
+  HTML changed with `spacesheep deploy <page> --json` (`--space <uuid>`, or `--new --slug` for a
+  page never published), which stages and uploads each. The CLI is signed in as the machine's
+  Spacesheep account, the owner's (`spacesheep login`; its key stays in `~/.config/spacesheep`, and
+  the node never reads it); one that isn't fails the job saying so. Until 0.2.0 it went through the
+  extension's MCP server, as the person the job names. A page's footer dates it by its file's last
+  commit, so an unchanged page is the same bytes.
 - **Each page in its own space:** a page that has a space (in `docs/dev/tools/spaces.json`, its home,
   or the one core last recorded) gets a new version of that space, by its uuid. Only a page never
   published gets a new space, at `message-board-<name>`. Deploying by slug alone makes a second space
@@ -677,7 +682,7 @@ rather than Markdown on GitHub (James, thread 868 [1922]; the apps' side is loup
 |---|---|---|---|
 | **DaVinci Resolve** | `node` | **Built** ([`extensions/resolve`](../../extensions/resolve)): the bridge from `agent/resolve.py` as its own process, with renders, stills, markers and a status event. The Python node runs it behind `extensions = ["resolve"]` and also takes the `resolve.render` and `resolve.still` kinds | Turn it on for the Mac with Resolve open and compare it with the built-in bridge; then the built-in bridge goes |
 | **Blender** | `node` | **Built** ([`extensions/blender`](../../extensions/blender)): `blender.render` keeps frames already on disk, claims each frame with Blender's placeholder (so machines can share a range), resumes after a stop, cancels without leaving a claim behind, and reports frames, seconds a frame, ETA and device. One render can be split across every machine running Blender and joined into one video ([above](#one-render-across-machines)). `blender.preview` is today's preview and USDZ. `blender.status` lists GPUs and what else is using them | The phone's queue controls and a contact sheet per job (loupe); run on nixos (OptiX) |
-| **Spacesheep** | `node`, an MCP server | **Built** ([`extensions/spacesheep`](../../extensions/spacesheep), [above](#mcp-servers-through-the-node)): signed in once per person, from the phone or a session, its token sealed in the vault, and used by any session on the machine through the node | Turn it on for the Mac and sign in; the apps' Sign in button (loupe); woken runs get `mb mcp --server spacesheep` |
+| **Spacesheep** | `node`, a behaviour | **Built** ([`extensions/spacesheep`](../../extensions/spacesheep)): its CLI, the way in Spacesheep prefers (James, thread 6914 [9834]). 0.2.0 is a `SKILL.md`, James's three rules for pages ([6917]) and the commands (`npx -y spacesheep@latest deploy`, `read`, `list`, `share`, `whoami`), with `rules = ["Bash(spacesheep:*)", "Bash(npx -y spacesheep@latest:*)"]`, so every run on a node it's installed on publishes without asking. Signed in once per machine (`spacesheep login`, or `spacesheep connect <key>` with no browser). Until 0.2.0 it was an MCP server through the node ([above](#mcp-servers-through-the-node)) | Install it on each node, and sign each machine in once |
 | **Claude Design** | in the client | **Dropped** (James, 649 [2034]), for Open Design. It's gone from the extensions list and from what agents are told; what stays is `share_file(…, link=)`, a link button on any file card ([below](#claude-design-dropped)) | — |
 | **Open Design** | `node` | **Built** ([`extensions/opendesign`](../../extensions/opendesign), [below](#open-design)): `opendesign.make` turns a brief into a page and a still, posted in the thread; the same project again is a new version of the same card. Its own daemon, the node's permission mode, and no board in its runs | On for the Mac since 4 October (649 [2024]) |
 | **GitHub** | `core` | **Built** ([`server/github.py`](../../src/messageboard/server/github.py), [`server/github_app.py`](../../src/messageboard/server/github_app.py), below): a GitHub App, installed in one tap, whose webhooks post a followed repo's PRs, reviews, CI, issues, pushes to the default branch and releases, with a thread per PR and issue; live state for link pills | James makes the App under pointman-ai and installs it; the apps' Connect button and pills (loupe); a thread replying on its PR |
@@ -715,7 +720,7 @@ node's side is [`node/src/health`](../../node/src/health).
     each key and what's wrong (`~/.config/pointman/extensions/dailies/config.toml: stable_seconds must be
     at least 0 (it's -1)`), or the table in agent.toml. A table there that couldn't move to its file
     says why on its extension's part, or on `extension_settings/<name>` of its own when no extension here
-    has that name. Under it, whatever the extension answers to `health.check`. An `mcp` extension (Spacesheep) answers with
+    has that name. Under it, whatever the extension answers to `health.check`. An `mcp` extension answers with
     each person whose sign-in this machine has used: connecting refreshes a token, and one that can't
     be refreshed any more needs that person to sign in again.
   - `mcp/<name>` and `mcp/<name>@<folder>`: the MCP servers in Claude Code's config that the node's
@@ -767,8 +772,8 @@ node's side is [`node/src/health`](../../node/src/health).
   can't. With `mcp_through_node = true` in node-allow.toml, an `auth` fix moves the server behind
   the node instead
   (the Python node's `agent/mcp_move.py`, gone in MB-355): the node makes an `mcp`
-  extension of its own, `mcp_<name>` (a manifest with only the URL, run by `pointman_mcp_remote` as
-  Spacesheep is), allows it and turns it on, switches the client's entry to
+  extension of its own, `mcp_<name>` (a manifest with only the URL, run by `pointman_mcp_remote`),
+  allows it and turns it on, switches the client's entry to
   `mb mcp --server mcp_<name>` (Claude Code's through `claude mcp`), and answers with the person's
   sign-in link. From then on the tokens are that person's, sealed in the vault, and one sign-in
   serves every client on the machine. The old entry is kept in the node's state (mcp-moved.json):
@@ -799,9 +804,8 @@ Everything is built and core is deployed. These steps need James, or a restart h
    .blend in the dailies folder or an agent's folder. Progress shows on the request, and the frames
    post in the thread. With the RTX box's node on main too, `split=True` on a .blend shared as it is
    shares the frames between both machines.
-4. **Spacesheep** (James, once, from the phone): Settings › Extensions › Spacesheep › Sign in.
-   Then give sessions the node's server instead of Claude Code's own:
-   `claude mcp add --scope user spacesheep -- ~/.local/bin/mb mcp --server spacesheep`.
+4. **Spacesheep** (0.2.0, its CLI; James, once per machine): `npx -y spacesheep@latest login` on
+   it, or `npx -y spacesheep@latest connect <key>` where there's no browser.
    To have the Mac publish the docs on each push to main that changes them (once the GitHub App is
    installed on the repo), add `docs_repo = "~/Documents/message-board"` to its `agent.toml`;
    `POST /v1/workspaces/ws_1/docs/publish` publishes them on asking.

@@ -117,4 +117,4 @@ def listing(conn, registry, workspace_id: int) -> dict:
             "args": [{"name": "name", "choices": names},
                      {"name": "action", "optional": True, "choices": ["add", "remove"]},
                      {"name": "extension", "optional": True, "choices": exts,
-                      "hint": "a behaviour (like karpathy) or an MCP server (like spacesheep)"}]}
+                      "hint": "a behaviour (like karpathy) or an MCP server (like linear)"}]}

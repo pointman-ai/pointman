@@ -36,7 +36,7 @@ The pages are also published as a website on Spacesheep, with a contents sidebar
 diagrams: **[spacesheep.dev/@james/message-board-docs](https://spacesheep.dev/@james/message-board-docs)**
 (the index; one space per page). **They publish themselves:** on each push to main that changes
 `docs/dev`, the Mac's node rebuilds them at that commit and redeploys the pages that changed,
-through the Spacesheep extension ([extensions.md](extensions.md#publishing-the-docs-through-spacesheep));
+with the Spacesheep CLI ([extensions.md](extensions.md#publishing-the-docs-to-spacesheep));
 `POST /v1/workspaces/ws_1/docs/publish` does it on asking. `tools/spaces.json` maps the first pages
 to their URL and space; core keeps the rest. To redraw the diagrams, or preview the pages locally:
 

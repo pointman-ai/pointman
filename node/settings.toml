@@ -108,7 +108,7 @@ source = "node/src/extensions/settings.rs"
 [[group.setting]]
 key = "docs_repo"
 type = "path"
-doc = "A checkout of the Pointman repo: this node then publishes its docs to Spacesheep (when Spacesheep's extension runs and uv is installed). Off unless set."
+doc = "A checkout of the Pointman repo: this node then publishes its docs to Spacesheep (when uv and the Spacesheep CLI, or npx, are installed). Off unless set."
 source = "node/src/extensions/mcp.rs"
 
 [[group.setting]]

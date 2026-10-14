@@ -117,6 +117,19 @@ class Permissions(_Strict):
     secrets: list[str] = Field(default=[], description="vault secrets it may use, by name, or every name under "
                                                        "a prefix: `rota.*` (rota.work, rota.spare)")
     folders: list[str] = Field(default=[], description="folders it reads or writes beyond its own work folder")
+    # what every agent on a node with it installed may do without asking (James, thread 6914 [9835]): the node
+    # adds them to each run's --allowedTools, so a behaviour that says "use the spacesheep CLI" can
+    rules: list[str] = Field(default=[], description="Claude Code permission rules every run on its node gets, "
+                                                     "like Bash(spacesheep:*)")
+
+    @field_validator("rules")
+    @classmethod
+    def _rules(cls, v: list[str]) -> list[str]:
+        from ..server.agent_registry import rule_problem    # (as request_permission checks one)
+        for rule in v:
+            if why := rule_problem(rule):
+                raise ValueError(f"permissions.rules: {rule!r}: {why}")
+        return [rule.strip() for rule in v]
 
     @field_validator("secrets")
     @classmethod
@@ -388,8 +401,9 @@ class Manifest(_Strict):
                 raise ValueError(f"credentials {c.id}: its item must be {ext}.<name>")
             if not self.permissions.allows_secret(c.item.replace("{label}", "x")):
                 raise ValueError(f"credentials {c.id}: permissions.secrets must cover {c.item}")
-        if self.behavior is not None and (self.run or self.links or self.files):
-            raise ValueError("a behaviour is guidance only: no [run], links or files")
+        # links are only how the apps draw its service's links (Spacesheep's pages), so a behaviour may have them
+        if self.behavior is not None and (self.run or self.files):
+            raise ValueError("a behaviour is guidance only: no [run] or files")
         if self.run is not None and not self.extension.platforms:
             raise ValueError("extension.platforms: say where it runs")
         if self.binary and self.run.command[0] != f"bin/{ext}":
