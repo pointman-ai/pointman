@@ -71,6 +71,8 @@ final class TodayStore {
     @ObservationIgnored private var slots: [String: UUID] = [:]
     /// where Today is read and inputs go: the board signed in to
     @ObservationIgnored var core: (AppModel) -> TodayCore? = { $0.api }
+    /// the launch's answer (GET …/launch), which the first read takes Today from where it can
+    @ObservationIgnored var launch: (AppModel) async -> API.Launch? = { await $0.launchAnswer() }
 
     /// The page as shown: core's, with each input not yet answered done to it, and on another day than
     /// the one it was read for, only what isn't that day's own.
@@ -101,7 +103,7 @@ final class TodayStore {
         showKept(model)
         if !loaded { Perf.start("today") }
         let first = !loaded && sections == nil
-        if first, let launch = await model.launchAnswer(), let page = launch.today, page.day == TodayDay.name(.now) {
+        if first, let launched = await launch(model), let page = launched.today, page.day == TodayDay.name(.now) {
             return take(page, model: model)
         }
         do {
