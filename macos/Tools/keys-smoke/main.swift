@@ -866,6 +866,27 @@ Task { @MainActor in
     check("in the header, a click in each panel's thread title selects it, as in a panel below; a drag there doesn't move the window",
           reached.filter { $0.contains("click: its title, then its title") }.count == 3 && !reached.contains { $0.contains("moved the window") }
           && nav.panels.tree.leaves.map(\.id).suffix(2) == [west, east], "\(reached), tops \(tops2)")
+    // 8c. the title bar over raised panels isn't the window's to drag (James, 1018 [9820]: a drag on a panel's bar
+    // moved the whole window); over the list it still is. AppKit's own drag region for the window (its title bar,
+    // less the views that don't move it), read as it hands it to the window server: a posted drag can't show it
+    @MainActor func dragRegion() -> [NSRect]? {
+        let sel = NSSelectorFromString("_lastDragRegionDataDescription")
+        guard window.responds(to: sel), let text = window.perform(sel)?.takeUnretainedValue() as? String else { return nil }
+        return text.split(separator: "\n").compactMap { line in
+            let t = line.trimmingCharacters(in: .whitespaces)
+            return t.hasPrefix("{{") ? NSRectFromString(t) : nil
+        }
+    }
+    await settle(0.3)
+    let region = dragRegion()
+    func draggable(_ p: CGPoint) -> Bool { region?.contains { $0.contains(inWindow(p)) } == true }
+    let overPanels = [west, east].flatMap { id in [10.0, 30, 46].map { dy in
+        CGPoint(x: (PanelKeys.frames[id]?.midX ?? 0), y: (PanelKeys.frames[id]?.minY ?? 0) + dy) } }
+    let overList = CGPoint(x: (PanelKeys.frames.values.map(\.minX).min() ?? 0) - 60, y: 20)   // the list's own header
+    check("the title bar over raised panels doesn't drag the window, over the list it does",
+          region != nil && !overPanels.contains(where: draggable) && draggable(overList),
+          "region \(region.map { "\($0.count) rects" } ?? "unknown"), over panels \(overPanels.filter(draggable).map { "\(Int($0.x)),\(Int($0.y))" }), over the list \(draggable(overList)); held \(window.standardWindowButton(.closeButton)?.superview?.subviews.filter { "\(type(of: $0))".contains("Held") }.map { NSStringFromRect($0.frame) } ?? []), panels \([west, east].map { NSStringFromRect(PanelKeys.frames[$0] ?? .zero) })")
+
     // 8d. full screen (James, 1018 [9764]: the top turned grey over the panels' tops a while after going in): the
     // panels stay under the toolbar there, and go up again after; and the toolbar's own window keeps its backgrounds
     // hidden, one AppKit shows again and one it adds as the bar moves. A stand-in bar, as full screen itself would

@@ -13,7 +13,9 @@ import SwiftUI
 @MainActor
 enum PanelKeys {
     /// each panel's room in the window's content (top-left origin), from PanelsView
-    static var frames: [UUID: CGRect] = [:]
+    static var frames: [UUID: CGRect] = [:] {
+        didSet { if frames != oldValue { PanelTopsHeld.update(window) } }
+    }
     private static var installed = false
     private static var holding: Task<Void, Never>?
     private static var navigator: (() -> Navigator?)?
@@ -150,6 +152,84 @@ enum HeaderPassThrough {
         }
         // the viewer's own hitTest (added if it only inherits NSView's), never NSView's for every view
         class_replaceMethod(viewer, sel, imp_implementationWithBlock(passing), method_getTypeEncoding(method))
+    }
+}
+
+/// Panels up in the window's header have their tops in its title bar, which is the window's to drag: a drag on a
+/// panel's bar moved the whole window, not the panel (James, thread 1018 [9820]). AppKit makes a window's drag region
+/// from its title bar, less the views in it that say they don't move the window; SwiftUI's own content there says it
+/// does. So each panel's part of the title bar is held by a view of ours that says it doesn't, and takes no click
+/// (the panel under it does). The rest of the title bar (over the sidebar and the list) still moves the window.
+@MainActor
+enum PanelTopsHeld {
+    private final class Held: NSView {
+        override var mouseDownCanMoveWindow: Bool { false }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        /// AppKit counts only the views that ask to be counted (a plain view doesn't)
+        @objc func _shouldDetermineOpaqueRegionForMoves() -> Bool { true }
+    }
+
+    /// AppKit's drag region made again, as it does when a view in it is hidden or shown
+    private static func redo(_ view: NSView) {
+        let sel = NSSelectorFromString("_updateDragRegionForHiddenStateChange")
+        if view.responds(to: sel) { view.perform(sel) }
+    }
+
+    private static var held: [Held] = []
+    private static var installed = false
+
+    /// The other half: a press the window server leaves to the app is AppKit's to start a window drag with when
+    /// the view under it says it moves the window, and SwiftUI's content says so. Over a held part it doesn't.
+    private static func install() {
+        guard !installed, let cls = NSClassFromString("NSThemeFrame") else { return }
+        installed = true
+        let sel = NSSelectorFromString("shouldStartWindowDragForEvent:")
+        guard let method = class_getInstanceMethod(cls, sel) else { return }
+        typealias Should = @convention(c) (NSView, Selector, NSEvent) -> Bool
+        let original = unsafeBitCast(class_getMethodImplementation(cls, sel), to: Should.self)
+        let holding: @convention(block) (NSView, NSEvent) -> Bool = { frame, event in
+            guard original(frame, sel, event) else { return false }
+            guard Thread.isMainThread, let window = event.window else { return true }
+            return !MainActor.assumeIsolated { holds(event.locationInWindow, in: window) }
+        }
+        class_replaceMethod(cls, sel, imp_implementationWithBlock(holding), method_getTypeEncoding(method))
+    }
+
+    /// Whether a point in the window (its own coordinates) is over a held part of its title bar.
+    static func holds(_ point: NSPoint, in window: NSWindow) -> Bool {
+        held.contains { $0.window === window && $0.convert($0.bounds, to: nil).contains(point) }
+    }
+
+    /// Over each panel's part of the window's title bar, from the panels' frames (PanelKeys). In the title bar's own
+    /// view: AppKit asks the views there, as it does its buttons, not the content under it.
+    static func update(_ window: NSWindow?) {
+        install()
+        guard let window, let bar = window.standardWindowButton(.closeButton)?.superview,
+              let content = AppZoom.content(in: window) ?? window.contentView else { return }
+        var rects: [NSRect] = []
+        for f in PanelKeys.frames.values {
+            var r = f                                                                   // the content's top-left points
+            if !content.isFlipped { r.origin.y = content.bounds.height - f.maxY }
+            let over = bar.convert(content.convert(r, to: nil), from: nil).intersection(bar.bounds)
+            if !over.isNull, over.width > 0, over.height > 0 { rects.append(over) }
+        }
+        var changed = false
+        while held.count > rects.count {
+            held.removeLast().removeFromSuperview()
+            changed = true
+        }
+        for (i, r) in rects.enumerated() {
+            if i == held.count { held.append(Held(frame: r)) }
+            if held[i].superview !== bar {
+                bar.addSubview(held[i], positioned: .below, relativeTo: nil)               // under the toolbar's buttons
+                changed = true
+            }
+            if held[i].frame != r {
+                held[i].frame = r
+                changed = true
+            }
+        }
+        if changed { redo(bar) }
     }
 }
 
