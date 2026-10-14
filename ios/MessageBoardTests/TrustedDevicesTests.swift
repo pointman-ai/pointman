@@ -107,6 +107,25 @@ final class TrustedDevicesTests: XCTestCase {
         XCTAssertEqual(DeviceNetwork(devices: [Self.mac, left]).waitingForMe, [left], "left: a card, for a person to let it back in")
     }
 
+    /// A device whose sign-in was paired as one is in with nothing to tap (James, thread 1018 [10387]: "once it's in
+    /// it's in"): one that's in lets it in by itself. One signed in some other way waits for a person's Let in, and
+    /// one that isn't in lets nobody in.
+    func testAPairedDeviceIsInWithNothingToTap() {
+        var ipad = Self.ipad, phone = Self.phone
+        ipad.state = .waiting
+        ipad.app = "app_19"
+        phone.app = "app_7"
+        let net = DeviceNetwork(devices: [Self.mac, ipad, phone])
+        XCTAssertEqual(net.pairedWaiting(["app_19"]), [ipad], "the paired iPad; the phone's sign-in isn't a paired device")
+        XCTAssertEqual(net.pairedWaiting([]), [], "no paired sign-in: a person's Let in")
+        var machine = phone
+        machine.kind = "machine"
+        XCTAssertEqual(DeviceNetwork(devices: [Self.mac, machine]).pairedWaiting(["app_7"]), [], "never a machine's key")
+        var out = Self.mac
+        out.state = .waiting
+        XCTAssertEqual(DeviceNetwork(devices: [out, ipad]).pairedWaiting(["app_19"]), [], "only a device that's in lets one in")
+    }
+
     /// Remove says what happens to a device's sign-in to the board, and signs it out when it has its own
     /// (loupe, thread 9175 [9208]): James's removed iPhone could still read the board, on the Mac's sign-in.
     func testRemoveSaysWhatHappensToItsSignIn() {

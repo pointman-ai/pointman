@@ -109,8 +109,8 @@ enum DeviceJoin {
 }
 
 /// What this device can do about your others, from your devices as core has them: Let in a waiting one
-/// and Remove any, while this one is in itself. Nothing is let in without a person's Let in (the one-time
-/// migration of hand-pinned devices ran on 12 Oct and is gone: shipwright, 8284 [8850]).
+/// and Remove any, while this one is in itself. A waiting device whose sign-in was paired as a device is let in
+/// with nothing to tap (pairedWaiting); any other waits for a person's Let in.
 struct DeviceNetwork: Equatable {
     static let log = Logger(subsystem: "ai.aurelio.messageboard", category: "devices")
     let devices: [MyDevice]
@@ -123,6 +123,13 @@ struct DeviceNetwork: Equatable {
 
     /// The ones waiting that this device can let in: none while it isn't in itself.
     var waitingForMe: [MyDevice] { thisIsIn ? devices.filter { $0.state == .waiting && !$0.current } : [] }
+
+    /// The waiting ones whose sign-in was paired as a device (`device` on `GET /v1/apps`: from another device's QR,
+    /// or marked where core runs), which this device lets in itself as soon as it sees them (James, thread 1018 [10384],
+    /// [10387]: "once it's in it's in - nothing more should be required"). Not machines: a node's key joins at init.
+    func pairedWaiting(_ pairedApps: Set<String>) -> [MyDevice] {
+        waitingForMe.filter { d in !d.isMachine && d.app.map(pairedApps.contains) == true }
+    }
 
     /// Let in: a waiting device, from one that's in (shipwright, 8284 [8585])
     func canLetIn(_ d: MyDevice) -> Bool { thisIsIn && d.state == .waiting && !d.current }
@@ -312,7 +319,35 @@ extension AppModel {
         }
         if all != myDevices { myDevices = all }
         DeviceNetwork.log.notice("DEVICES \(DeviceNetwork(devices: all).summary, privacy: .public)")
+        await letInPaired(all, api: api)
     }
+
+    /// A device paired as one is in: this one, if it's in, signs the join of each that's waiting with a paired
+    /// sign-in, with no owner's check (pairing was that), then reads your devices again.
+    private func letInPaired(_ all: [MyDevice], api: API) async {
+        let network = DeviceNetwork(devices: all)
+        guard !network.waitingForMe.isEmpty, let apps = try? await BoardV1(api).apps() else { return }
+        let waiting = network.pairedWaiting(Set(apps.filter { $0.device == true }.map(\.id)))
+            .filter { !Self.joining.contains($0.id) }
+        guard !waiting.isEmpty, let ws = try? await workspaceID(BoardV1(api)) else { return }
+        var joined = false
+        for d in waiting {
+            Self.joining.insert(d.id)
+            defer { Self.joining.remove(d.id) }
+            do {
+                try await DeviceRegistration.letIn(d, ws: ws, api: api)
+                joined = true
+                DeviceNetwork.log.notice("DEVICES let in \(DeviceJoin.plain(d.fingerprint), privacy: .public) (\(d.name, privacy: .public)): paired")
+            } catch {
+                DeviceNetwork.log.notice("DEVICES couldn't let \(DeviceJoin.plain(d.fingerprint), privacy: .public) in: \(LoadFailure(error).message, privacy: .public)")
+            }
+        }
+        guard joined, let again = try? await DeviceRegistration.mine(api: api) else { return }
+        if again != myDevices { myDevices = again }
+    }
+
+    /// devices whose join is on its way, so two reads at once don't both sign it
+    private static var joining: Set<String> = []
 
     /// Your devices waiting to be let in, when this one can let them in.
     var waitingDevices: [MyDevice] { DeviceNetwork(devices: myDevices ?? []).waitingForMe }
