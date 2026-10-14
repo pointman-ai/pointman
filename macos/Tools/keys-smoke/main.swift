@@ -81,6 +81,9 @@ struct InFrontProbe: View {
     var body: some View { Color.clear.onChange(of: inFront, initial: true) { _, now in swiftUIInFront = now } }
 }
 
+/// A stand-in for AppKit's backgrounds behind the toolbar in full screen (FullScreenToolbar hides what's named so).
+final class SmokeTitlebarBackgroundView: NSView {}
+
 /// What reached the terminal: the bytes it would send its shell (Ghostty writes them on its own thread).
 final class SentBytes: @unchecked Sendable {
     private let lock = NSLock()
@@ -863,6 +866,43 @@ Task { @MainActor in
     check("in the header, a click in each panel's thread title selects it, as in a panel below; a drag there doesn't move the window",
           reached.filter { $0.contains("click: its title, then its title") }.count == 3 && !reached.contains { $0.contains("moved the window") }
           && nav.panels.tree.leaves.map(\.id).suffix(2) == [west, east], "\(reached), tops \(tops2)")
+    // 8d. full screen (James, 1018 [9764]: the top turned grey over the panels' tops a while after going in): the
+    // panels stay under the toolbar there, and go up again after; and the toolbar's own window keeps its backgrounds
+    // hidden, one AppKit shows again and one it adds as the bar moves. A stand-in bar, as full screen itself would
+    // take over a screen of yours; the state set as the window's notifications set it (FullScreenToolbar), as
+    // posting AppKit's own left the app half in full screen, and every key check after it failed
+    FullScreenState.shared.on = true                                         // as the window starts to go in
+    await settle(0.8)
+    let fullTops = [west, east].map { PanelKeys.frames[$0]?.minY ?? -1 }
+    FullScreenState.shared.on = false                                        // and to come out
+    await settle(0.8)
+    let afterTops = [west, east].map { PanelKeys.frames[$0]?.minY ?? -1 }
+    check("in full screen the panels stay under the toolbar, and go up into the header again after",
+          fullTops.allSatisfy { $0 >= header + PanelsView.gap - 1 } && afterTops.allSatisfy { abs($0 - PanelsView.gap) < 1 },
+          "tops in full screen \(fullTops.map { Int($0) }), after \(afterTops.map { Int($0) }), header \(Int(header))")
+    let bar = NSWindow(contentRect: NSRect(x: -9000, y: 1300, width: 600, height: 52), styleMask: [.borderless], backing: .buffered, defer: false)
+    bar.isReleasedWhenClosed = false
+    let material = NSVisualEffectView(frame: NSRect(x: 0, y: 0, width: 600, height: 52))
+    let backing = SmokeTitlebarBackgroundView(frame: material.frame)
+    bar.contentView?.addSubview(material)
+    bar.contentView?.addSubview(backing)
+    FullScreenToolbar.keepClear(bar, of: window)
+    let hidAtOnce = material.isHidden && backing.isHidden
+    material.isHidden = false                                                // AppKit showing it again
+    await settle(0.2)
+    let hidAgain = material.isHidden
+    let added = SmokeTitlebarBackgroundView(frame: material.frame)           // and adding one, as the bar moves
+    bar.contentView?.addSubview(added)
+    bar.setFrameOrigin(NSPoint(x: -9000, y: 1280))
+    await settle(0.3)
+    let hidAdded = added.isHidden
+    FullScreenToolbar.stopKeeping()
+    material.isHidden = false
+    await settle(0.2)
+    check("full screen's toolbar window: its backgrounds hidden, one shown again hidden again, one added as it moves hidden",
+          hidAtOnce && hidAgain && hidAdded && !material.isHidden && bar.backgroundColor == .clear,
+          "at once \(hidAtOnce), shown again \(hidAgain), added \(hidAdded), let go \(!material.isHidden)")
+    bar.orderOut(nil)
     if let kept { model.adoptConfig(AppConfig(version: kept.version + 2, values: kept.values)) }
     window.makeFirstResponder(nil)
     await settle(0.4)

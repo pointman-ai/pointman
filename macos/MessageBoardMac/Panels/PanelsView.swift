@@ -72,16 +72,17 @@ struct PanelsView: View {
                 .onDrop(of: [.pointmanThread], delegate: PanelDropDelegate(frames: frames, target: $dropTarget) { content, id, zone in
                     panels.drop(content, on: id, zone)
                 })
-                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { global in
-                    PanelKeys.frames = frames.mapValues { $0.offsetBy(dx: global.minX, dy: global.minY) }
-                }
-                .onChange(of: frames) { _, now in PanelKeys.frames = now.mapValues { $0.offsetBy(dx: PanelKeys.origin.x, dy: PanelKeys.origin.y) } }
+                // the panels in the window's content, from this layout's frames and place together: the frames
+                // and the place set apart left them a change behind as the panels went up into the header and down
+                .onGeometryChange(for: [UUID: CGRect].self) { g in
+                    let global = g.frame(in: .global)
+                    return frames.mapValues { $0.offsetBy(dx: global.minX, dy: global.minY) }
+                } action: { PanelKeys.frames = $0 }
                 .onChange(of: frames, initial: true) { _, now in
                     panels.moving.frames = now
                     // the held panel went mid-drag (a layout from core): its gesture never ends, so the drag does
                     if let held = panels.moving.panel, now[held] == nil { panels.moving.end() }
                 }
-                .onGeometryChange(for: CGPoint.self) { $0.frame(in: .global).origin } action: { PanelKeys.origin = $0 }
             }
             // several panels go up into the window's header, empty over them (James, 5827 [6509])
             .ignoresSafeArea(.container, edges: multi && reachTop ? .top : [])

@@ -263,9 +263,10 @@ struct BoardSplitView: View {
 
     /// Several panels go up into the window's header, 52 pt of sky over them (James, 5827 [6509]), when the
     /// sidebar or the list is beside them with the traffic lights and the window's buttons, and no terminal
-    /// banner is under the header.
+    /// banner is under the header. Not in full screen: there the toolbar is a window of its own over the content,
+    /// and the grey AppKit put behind it at times covered the panels' tops (James, 1018 [9764]).
     private var panelsReachTop: Bool {
-        nav.panels.count > 1 && nav.detailPath.isEmpty && columns != .detailOnly
+        nav.panels.count > 1 && nav.detailPath.isEmpty && columns != .detailOnly && !FullScreenState.shared.on
             && !(model.terminal != nil && !model.terminalShown && !nav.panels.hasTerminal)
     }
 
@@ -378,29 +379,104 @@ struct BoardSplitView: View {
 /// than grey (5827 [6510]). There AppKit moves the title bar into a window of its own over the top of the
 /// screen, which draws a backdrop of its own; its backgrounds go, so the panes' sky under it shows, as it
 /// does windowed. Its views are named in the log (MARK FULLSCREEN), to see what a macOS draws there.
+///
+/// AppKit showed that backdrop again a while later, grey over the top of the screen until full screen was left
+/// and entered again (James, 1018 [9764]): they're kept hidden now, each one AppKit shows again hidden at once,
+/// and the bar looked over again for new ones as it moves or resizes (the menu bar coming down), as its toolbar
+/// changes, and as the window or the app comes back to the front.
 @MainActor
 enum FullScreenToolbar {
     private static var watching = Set<ObjectIdentifier>()
+    /// the bar being kept clear while its window's in full screen
+    private static var keeper: Keeper?
+
+    private final class Keeper {
+        weak var bar: NSWindow?
+        /// the backdrops hidden, each watched for AppKit showing it again
+        var hidden: [ObjectIdentifier: NSKeyValueObservation] = [:]
+        var observers: [NSObjectProtocol] = []
+        var soon = false
+
+        init(bar: NSWindow) { self.bar = bar }
+    }
 
     static func watch(_ window: NSWindow) {
         guard watching.insert(ObjectIdentifier(window)).inserted else { return }
-        NotificationCenter.default.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak window] _ in
+        FullScreenState.shared.on = window.styleMask.contains(.fullScreen)
+        let center = NotificationCenter.default
+        center.addObserver(forName: NSWindow.willEnterFullScreenNotification, object: window, queue: .main) { _ in
+            MainActor.assumeIsolated { FullScreenState.shared.on = true }
+        }
+        center.addObserver(forName: NSWindow.willExitFullScreenNotification, object: window, queue: .main) { _ in
+            MainActor.assumeIsolated {
+                FullScreenState.shared.on = false
+                stopKeeping()
+            }
+        }
+        center.addObserver(forName: NSWindow.didEnterFullScreenNotification, object: window, queue: .main) { [weak window] _ in
             MainActor.assumeIsolated {
                 guard let window else { return }
-                clear(window)
+                keep(window)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {                    // its views can come a moment later
-                    MainActor.assumeIsolated { clear(window) }
+                    MainActor.assumeIsolated { keep(window) }
                 }
             }
         }
+        if window.styleMask.contains(.fullScreen) { keep(window) }
     }
 
-    /// The window holding this window's toolbar in full screen: its backgrounds hidden, its own cleared.
-    static func clear(_ window: NSWindow) {
+    /// The window holding this window's toolbar in full screen, kept clear.
+    static func keep(_ window: NSWindow) {
         guard let bar = window.toolbar?.items.compactMap({ $0.view?.window }).first(where: { $0 !== window }) else {
             Perf.mark("FULLSCREEN no toolbar window")
             return
         }
+        keepClear(bar, of: window)
+    }
+
+    /// `bar`'s backgrounds hidden and kept so, until `stopKeeping`.
+    static func keepClear(_ bar: NSWindow, of window: NSWindow) {
+        if keeper?.bar !== bar {
+            stopKeeping()
+            let kept = Keeper(bar: bar)
+            keeper = kept
+            let again: @Sendable (Notification) -> Void = { _ in
+                MainActor.assumeIsolated {
+                    guard let kept = keeper, !kept.soon else { return }
+                    kept.soon = true
+                    DispatchQueue.main.async {
+                        MainActor.assumeIsolated {
+                            kept.soon = false
+                            if let bar = kept.bar, keeper === kept { clear(bar) }
+                        }
+                    }
+                }
+            }
+            let center = NotificationCenter.default
+            let changes: [(Notification.Name, AnyObject?)] = [
+                (NSWindow.didResizeNotification, bar), (NSWindow.didMoveNotification, bar),
+                (NSWindow.didChangeOcclusionStateNotification, bar),
+                (NSWindow.didBecomeKeyNotification, window), (NSWindow.didResignKeyNotification, window),
+                (NSWindow.didChangeScreenNotification, window),
+                (NSToolbar.willAddItemNotification, window.toolbar), (NSToolbar.didRemoveItemNotification, window.toolbar),
+                (NSApplication.didBecomeActiveNotification, NSApp),
+            ]
+            for (name, object) in changes {
+                kept.observers.append(center.addObserver(forName: name, object: object, queue: .main, using: again))
+            }
+        }
+        clear(bar)
+    }
+
+    static func stopKeeping() {
+        guard let kept = keeper else { return }
+        kept.observers.forEach(NotificationCenter.default.removeObserver)
+        kept.hidden.values.forEach { $0.invalidate() }
+        keeper = nil
+    }
+
+    /// The bar's backgrounds hidden, its own cleared; the ones that weren't hidden yet named in the log.
+    private static func clear(_ bar: NSWindow) {
         bar.backgroundColor = .clear
         bar.isOpaque = false
         var hidden: [String] = []
@@ -408,8 +484,22 @@ enum FullScreenToolbar {
             let name = String(describing: type(of: view))
             tree.append(String(repeating: " ", count: depth) + name)
             if backdrop(view) {
-                view.isHidden = true
-                hidden.append(name)
+                if !view.isHidden {
+                    view.isHidden = true
+                    hidden.append(name)
+                }
+                if let kept = keeper, kept.hidden[ObjectIdentifier(view)] == nil {
+                    kept.hidden[ObjectIdentifier(view)] = view.observe(\.isHidden, options: [.new]) { shown, _ in
+                        guard !shown.isHidden else { return }
+                        DispatchQueue.main.async {                       // after AppKit's own change, not within it
+                            MainActor.assumeIsolated {
+                                guard keeper === kept, !shown.isHidden else { return }
+                                shown.isHidden = true
+                                Perf.mark("FULLSCREEN \(type(of: shown)) shown again: hidden")
+                            }
+                        }
+                    }
+                }
                 return
             }
             if name.contains("ToolbarView") { return }      // the items and their own glass stay as they are
@@ -417,7 +507,9 @@ enum FullScreenToolbar {
         }
         var tree: [String] = []
         if let root = bar.contentView?.superview ?? bar.contentView { walk(root, 0, &tree) }
-        Perf.mark("FULLSCREEN \(type(of: bar)) hid \(hidden.joined(separator: ", ")) in \(tree.prefix(40).joined(separator: " / "))")
+        if !hidden.isEmpty {
+            Perf.mark("FULLSCREEN \(type(of: bar)) hid \(hidden.joined(separator: ", ")) in \(tree.prefix(40).joined(separator: " / "))")
+        }
     }
 
     /// A view that only paints behind the toolbar: a material or a background, holding none of its items.
@@ -429,6 +521,14 @@ enum FullScreenToolbar {
         }
         return !holdsItems(view)
     }
+}
+
+/// Whether the main window is in full screen, from when it starts to go in until it starts to come out
+/// (FullScreenToolbar): panels stay under the toolbar there (BoardSplitView).
+@MainActor @Observable
+final class FullScreenState {
+    static let shared = FullScreenState()
+    var on = false
 }
 
 /// The window's header over a column, as something to drag the window by: with the title gone from the

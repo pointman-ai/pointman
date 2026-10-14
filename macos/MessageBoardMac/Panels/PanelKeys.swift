@@ -14,7 +14,6 @@ import SwiftUI
 enum PanelKeys {
     /// each panel's room in the window's content (top-left origin), from PanelsView
     static var frames: [UUID: CGRect] = [:]
-    static var origin: CGPoint = .zero
     private static var installed = false
     private static var holding: Task<Void, Never>?
     private static var navigator: (() -> Navigator?)?
