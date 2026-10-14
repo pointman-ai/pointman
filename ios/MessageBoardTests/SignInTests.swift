@@ -1,0 +1,434 @@
+import AuthenticationServices
+import CryptoKit
+import XCTest
+#if os(macOS)
+@testable import Message_Board
+#else
+@testable import MessageBoard
+#endif
+
+/// Sign in with Pointman (Support/SignIn.swift) against a stand-in for AuthKit, api.pointman.ai and a core's grant,
+/// all in memory: no network, no Keychain (the session is kept in a MemoryAccountStore). Compiled into the Mac's tests too.
+@MainActor
+final class SignInTests: XCTestCase {
+    /// AuthKit, api.pointman.ai and the cores, as shipwright's shape has them (thread 9927 [10443], [10452]).
+    final class StandIn: @unchecked Sendable {
+        let config = AccountsConfig(clientID: "client_apps", accounts: URL(string: "https://api.accounts.test")!,
+                                    auth: URL(string: "https://auth.accounts.test")!)
+        var workspaces: [AccountWorkspace]
+        var canCreate = false
+        /// how many grants, from the first, have run out by the time the core sees them
+        var expiredGrants = 0
+        /// the access token api.pointman.ai answers 401 to once (it ran out)
+        var staleAccess: String?
+        /// what was asked, in order: "POST /user_management/authenticate authorization_code", "GET /v1/me", …
+        private(set) var asked: [String] = []
+        private(set) var webOpened: [URL] = []
+        /// the devices the grants were for
+        private(set) var devices: [[String: String]] = []
+
+        private var challenges: [String: String] = [:]   // code → the challenge it was asked with
+        private var refreshes: Set<String> = []
+        private var accesses: Set<String> = []
+        private var grants: [String: URL] = [:]
+        private var grantsMade = 0
+        private var n = 0
+        private let lock = NSLock()
+
+        init(workspaces: [AccountWorkspace]) { self.workspaces = workspaces }
+
+        static func workspace(_ name: String, state: String = "ready", role: String = "owner") -> AccountWorkspace {
+            AccountWorkspace(name: name, url: URL(string: "https://\(name).cores.test")!, role: role, state: state)
+        }
+
+        /// A refresh token WorkOS would take, as a device that signed in before kept it.
+        func keptRefresh() -> String { lock.withLock { next("rt", into: &refreshes) } }
+
+        var accounts: Accounts {
+            var accounts = Accounts(config: config)
+            accounts.send = { [self] in try answer($0) }
+            return accounts
+        }
+
+        /// AuthKit's page: you sign in, and it sends you back with a code for this challenge.
+        func web(_ url: URL) async throws -> URL {
+            webOpened.append(url)
+            let q = Dictionary(uniqueKeysWithValues: (URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+            let code = lock.withLock { () -> String in
+                n += 1
+                challenges["code\(n)"] = q["code_challenge"]
+                return "code\(n)"
+            }
+            return URL(string: "\(q["redirect_uri"]!)?code=\(code)&state=\(q["state"]!)")!
+        }
+
+        private func next(_ prefix: String, into set: inout Set<String>) -> String {
+            n += 1
+            set.insert("\(prefix)\(n)")
+            return "\(prefix)\(n)"
+        }
+
+        private func answer(_ req: URLRequest) throws -> (Data, URLResponse) {
+            try lock.withLock {
+                let url = req.url!
+                let body = req.httpBody.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+                let bearer = req.value(forHTTPHeaderField: "Authorization")?.replacingOccurrences(of: "Bearer ", with: "")
+                let line = "\(req.httpMethod ?? "GET") \(url.path)"
+                func reply(_ status: Int, _ json: Any) throws -> (Data, URLResponse) {
+                    (try JSONSerialization.data(withJSONObject: json), HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/2", headerFields: nil)!)
+                }
+                func fail(_ status: Int, _ code: String) throws -> (Data, URLResponse) {
+                    try reply(status, ["error": ["code": code, "message": "stand-in: \(code)"]])
+                }
+                func tokens() throws -> (Data, URLResponse) {
+                    try reply(200, ["access_token": next("at", into: &accesses), "refresh_token": next("rt", into: &refreshes),
+                                    "user": ["id": "user_01", "email": "james@example.com", "first_name": "James", "last_name": "Briggs"]])
+                }
+
+                if url.host() == config.auth.host() {
+                    let grant = body["grant_type"] as? String ?? ""
+                    asked.append("\(line) \(grant)")
+                    guard url.path == "/user_management/authenticate", body["client_id"] as? String == config.clientID else { return try fail(404, "not_found") }
+                    switch grant {
+                    case "authorization_code":
+                        guard let code = body["code"] as? String, let challenge = challenges.removeValue(forKey: code),
+                              let verifier = body["code_verifier"] as? String,
+                              PKCE(verifier: verifier).challenge == challenge else {
+                            return try reply(400, ["error": "invalid_grant", "error_description": "stand-in: that code or verifier"])
+                        }
+                        return try tokens()
+                    case "refresh_token":
+                        guard let old = body["refresh_token"] as? String, refreshes.remove(old) != nil else {
+                            return try reply(400, ["error": "invalid_grant", "error_description": "stand-in: refresh token not valid"])
+                        }
+                        return try tokens()
+                    default:
+                        return try fail(400, "unsupported_grant_type")
+                    }
+                }
+                asked.append(line)
+                if url.host() == config.accounts.host() {
+                    guard let bearer, accesses.contains(bearer) else { return try fail(401, "unauthorized") }
+                    if bearer == staleAccess {
+                        staleAccess = nil
+                        accesses.remove(bearer)
+                        return try fail(401, "unauthorized")
+                    }
+                    if url.path == "/v1/me" {
+                        let list = try workspaces.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }
+                        return try reply(200, ["user": ["id": "user_01", "email": "james@example.com", "name": "James Briggs"],
+                                               "workspaces": list, "can_create": canCreate])
+                    }
+                    let parts = url.path.split(separator: "/")
+                    if req.httpMethod == "POST", parts.count == 4, parts[1] == "workspaces", parts[3] == "grant" {
+                        guard let ws = workspaces.first(where: { $0.name == parts[2] }) else { return try fail(404, "not_found") }
+                        devices.append(body["device"] as? [String: String] ?? [:])
+                        grantsMade += 1
+                        let grant = "grant\(grantsMade)"
+                        grants[grant] = grantsMade <= expiredGrants ? nil : ws.url
+                        return try reply(200, ["grant": grant, "url": ws.url.absoluteString])
+                    }
+                    return try fail(404, "not_found")
+                }
+                // a workspace's core
+                guard url.path == "/v1/auth/grant", bearer == nil, let grant = body["grant"] as? String else { return try fail(404, "not_found") }
+                guard let aud = grants.removeValue(forKey: grant), aud.host() == url.host() else { return try fail(401, "grant_expired") }
+                return try reply(200, ["token": "mb_app_\(url.host()!.split(separator: ".")[0])", "member": ["id": "mem_1", "handle": "james"],
+                                       "workspace": "ws_1"])
+            }
+        }
+    }
+
+    /// What signing in to a core did: as AppModel.pair(url:token:name:) would have been called.
+    final class Paired {
+        var calls: [(url: URL, token: String, name: String)] = []
+    }
+
+    private func flow(_ standIn: StandIn, store: MemoryAccountStore = MemoryAccountStore()) -> (SignInFlow, Paired) {
+        let paired = Paired()
+        let flow = SignInFlow(accounts: standIn.accounts, store: store, device: .init(name: "James's iPhone", kind: "mobile")) { url, token, name in
+            paired.calls.append((url, token, name))
+        }
+        return (flow, paired)
+    }
+
+    // MARK: the flow
+
+    func testOneWorkspaceSignsStraightIn() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james")])
+        let store = MemoryAccountStore()
+        let (flow, paired) = flow(standIn, store: store)
+        await flow.start(web: standIn.web)
+
+        XCTAssertEqual(flow.step, .signedIn(StandIn.workspace("james")), "one workspace: no picker")
+        XCTAssertNil(flow.problem)
+        XCTAssertEqual(paired.calls.count, 1)
+        XCTAssertEqual(paired.calls.first?.url, URL(string: "https://james.cores.test"))
+        XCTAssertEqual(paired.calls.first?.token, "mb_app_james")
+        XCTAssertEqual(paired.calls.first?.name, "James's iPhone")
+        XCTAssertEqual(standIn.asked, ["POST /user_management/authenticate authorization_code", "GET /v1/me",
+                                       "POST /v1/workspaces/james/grant", "POST /v1/auth/grant"])
+        XCTAssertEqual(standIn.devices, [["name": "James's iPhone", "kind": "mobile"]])
+        XCTAssertEqual(store.session?.email, "james@example.com", "the session is kept, so switching later doesn't ask again")
+        XCTAssertEqual(store.session?.name, "James Briggs")
+        XCTAssertNotNil(store.session?.refresh)
+    }
+
+    func testSeveralWorkspacesAskWhichOne() async throws {
+        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio", role: "member"), StandIn.workspace("lab", state: "creating")]
+        let standIn = StandIn(workspaces: all)
+        let (flow, paired) = flow(standIn)
+        await flow.start(web: standIn.web)
+
+        XCTAssertEqual(flow.step, .picking(all))
+        XCTAssertTrue(flow.picking)
+        XCTAssertEqual(flow.user?.email, "james@example.com")
+        XCTAssertTrue(paired.calls.isEmpty, "nothing joined until you pick")
+        XCTAssertFalse(all[2].ready, "one still being made can't be picked yet")
+
+        await flow.join(all[1])
+        XCTAssertEqual(flow.step, .signedIn(all[1]))
+        XCTAssertEqual(paired.calls.map(\.url), [URL(string: "https://aurelio.cores.test")!])
+        XCTAssertEqual(paired.calls.map(\.token), ["mb_app_aurelio"])
+    }
+
+    func testOneWorkspaceStillBeingMadeIsShownNotJoined() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james", state: "creating")])
+        let (flow, paired) = flow(standIn)
+        await flow.start(web: standIn.web)
+        XCTAssertEqual(flow.step, .picking([StandIn.workspace("james", state: "creating")]))
+        XCTAssertTrue(paired.calls.isEmpty)
+    }
+
+    func testAGrantThatRanOutIsAskedForOnceMore() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james")])
+        standIn.expiredGrants = 1
+        let (flow, paired) = flow(standIn)
+        await flow.start(web: standIn.web)
+
+        XCTAssertEqual(flow.step, .signedIn(StandIn.workspace("james")))
+        XCTAssertNil(flow.problem)
+        XCTAssertEqual(paired.calls.count, 1)
+        XCTAssertEqual(standIn.asked.filter { $0 == "POST /v1/workspaces/james/grant" }.count, 2, "a new grant for the one that ran out")
+    }
+
+    func testGrantsThatKeepRunningOutSaySo() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james")])
+        standIn.expiredGrants = 5
+        let (flow, paired) = flow(standIn)
+        await flow.start(web: standIn.web)
+
+        XCTAssertEqual(flow.problem, .expired)
+        XCTAssertEqual(flow.step, .start)
+        XCTAssertTrue(paired.calls.isEmpty)
+        XCTAssertEqual(standIn.asked.filter { $0 == "POST /v1/workspaces/james/grant" }.count, 2, "asked twice, not forever")
+    }
+
+    func testAGrantThatRanOutFromThePickerGoesBackToIt() async throws {
+        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio")]
+        let standIn = StandIn(workspaces: all)
+        standIn.expiredGrants = 5
+        let (flow, _) = flow(standIn)
+        await flow.start(web: standIn.web)
+        await flow.join(all[0])
+        XCTAssertEqual(flow.problem, .expired)
+        XCTAssertEqual(flow.step, .picking(all), "the picker stays up to try again or pick another")
+    }
+
+    func testNotInvited() async throws {
+        let standIn = StandIn(workspaces: [])
+        let store = MemoryAccountStore()
+        let (flow, paired) = flow(standIn, store: store)
+        await flow.start(web: standIn.web)
+
+        XCTAssertEqual(flow.problem, .notInvited(email: "james@example.com"))
+        XCTAssertEqual(flow.step, .start)
+        XCTAssertTrue(paired.calls.isEmpty)
+        XCTAssertFalse(standIn.asked.contains { $0.hasSuffix("/grant") })
+
+        flow.forget()                                     // Use Another Account
+        XCTAssertNil(store.session)
+        XCTAssertNil(flow.problem)
+        XCTAssertNil(flow.user)
+    }
+
+    func testInNoWorkspaceButAllowedToMakeOne() async throws {
+        let standIn = StandIn(workspaces: [])
+        standIn.canCreate = true
+        let (flow, _) = flow(standIn)
+        await flow.start(web: standIn.web)
+        XCTAssertEqual(flow.problem, .noWorkspaces(email: "james@example.com"))
+    }
+
+    func testANotInvitedErrorFromTheServerToo() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james")])
+        var accounts = standIn.accounts
+        let send = accounts.send
+        accounts.send = { req in
+            guard req.url?.path.hasSuffix("/grant") == true, req.url?.host() == "api.accounts.test" else { return try await send(req) }
+            let body = try JSONSerialization.data(withJSONObject: ["error": ["code": "not_invited", "message": "Invite-only"]])
+            return (body, HTTPURLResponse(url: req.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!)
+        }
+        let flow = SignInFlow(accounts: accounts, store: MemoryAccountStore(), device: .init(name: "Mac", kind: "desktop")) { _, _, _ in
+            XCTFail("never paired")
+        }
+        await flow.start(web: standIn.web)
+        XCTAssertEqual(flow.problem, .notInvited(email: "james@example.com"))
+        XCTAssertEqual(flow.step, .start)
+    }
+
+    func testCancelLeavesNoProblemAndNothingKept() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james")])
+        let store = MemoryAccountStore()
+        let (flow, paired) = flow(standIn, store: store)
+        await flow.start { _ in throw ASWebAuthenticationSessionError(.canceledLogin) }
+
+        XCTAssertEqual(flow.step, .start)
+        XCTAssertNil(flow.problem, "closing the web sheet isn't an error")
+        XCTAssertNil(store.session)
+        XCTAssertTrue(standIn.asked.isEmpty)
+        XCTAssertTrue(paired.calls.isEmpty)
+    }
+
+    func testCancellingThePickerGoesBack() async throws {
+        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio")]
+        let standIn = StandIn(workspaces: all)
+        let store = MemoryAccountStore()
+        let (flow, paired) = flow(standIn, store: store)
+        await flow.start(web: standIn.web)
+        flow.cancel()
+        XCTAssertEqual(flow.step, .start)
+        XCTAssertFalse(flow.picking)
+        XCTAssertNotNil(store.session, "still signed in to the account: the next Sign in skips the web page")
+        XCTAssertTrue(paired.calls.isEmpty)
+    }
+
+    func testAKeptSessionSkipsTheWebPage() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james"), StandIn.workspace("aurelio")])
+        let kept = standIn.keptRefresh()
+        let store = MemoryAccountStore(AccountSession(refresh: kept, email: "james@example.com"))
+        let (flow, _) = flow(standIn, store: store)
+        await flow.start { _ in
+            XCTFail("the web page opened with a session kept")
+            throw CancellationError()
+        }
+        XCTAssertEqual(flow.step, .picking(standIn.workspaces))
+        XCTAssertEqual(standIn.asked.first, "POST /user_management/authenticate refresh_token")
+        XCTAssertNotEqual(store.session?.refresh, kept, "WorkOS turns refresh tokens over: the new one is kept")
+    }
+
+    func testSwitchingWorkspaceUsesTheKeptSession() async throws {
+        let all = [StandIn.workspace("james")]
+        let standIn = StandIn(workspaces: all)
+        let store = MemoryAccountStore(AccountSession(refresh: standIn.keptRefresh(), email: "james@example.com"))
+        let (flow, paired) = flow(standIn, store: store)
+        await flow.reload { _ in
+            XCTFail("no web page")
+            throw CancellationError()
+        }
+        XCTAssertEqual(flow.step, .picking(all), "Settings shows even one workspace, the current one ticked")
+        XCTAssertTrue(paired.calls.isEmpty)
+    }
+
+    func testARefreshTokenNoLongerTakenOpensTheWebPage() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james")])
+        let store = MemoryAccountStore(AccountSession(refresh: "rt_revoked", email: "old@aurelio.ai"))
+        let (flow, paired) = flow(standIn, store: store)
+        await flow.start(web: standIn.web)
+        XCTAssertEqual(standIn.webOpened.count, 1)
+        XCTAssertEqual(flow.step, .signedIn(StandIn.workspace("james")))
+        XCTAssertEqual(store.session?.email, "james@example.com")
+        XCTAssertEqual(paired.calls.count, 1)
+    }
+
+    func testAnAccessTokenThatRanOutIsRefreshedOnce() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james"), StandIn.workspace("aurelio")])
+        // the flow's step as each request goes out
+        final class Seen { var steps: [(String, SignInFlow.Step)] = [] }
+        let seen = Seen()
+        var accounts = standIn.accounts
+        let send = accounts.send
+        var flowRef: SignInFlow?
+        accounts.send = { req in
+            await MainActor.run { if let step = flowRef?.step { seen.steps.append((req.url?.path ?? "", step)) } }
+            return try await send(req)
+        }
+        let flow = SignInFlow(accounts: accounts, store: MemoryAccountStore(), device: .init(name: "Mac", kind: "desktop")) { _, _, _ in }
+        flowRef = flow
+        await flow.start(web: standIn.web)
+        XCTAssertTrue(flow.picking)
+        standIn.staleAccess = "at2"                       // the access token the sign-in got (code1, then at2, rt3)
+        await flow.join(standIn.workspaces[1])
+        XCTAssertEqual(flow.step, .signedIn(standIn.workspaces[1]))
+        XCTAssertEqual(Array(standIn.asked.suffix(4)), ["POST /v1/workspaces/aurelio/grant", "POST /user_management/authenticate refresh_token",
+                                                         "POST /v1/workspaces/aurelio/grant", "POST /v1/auth/grant"])
+        let refresh = seen.steps.last { $0.0 == "/user_management/authenticate" }
+        XCTAssertEqual(refresh?.1, .joining(standIn.workspaces[1]), "a refresh mid-join is still joining: the picker stays up")
+    }
+
+    func testAFailedPairingSaysWhy() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james")])
+        let flow = SignInFlow(accounts: standIn.accounts, store: MemoryAccountStore(), device: .init(name: "Mac", kind: "desktop")) { _, _, _ in
+            throw BoardV1.Failure(status: 403, code: "forbidden", message: "Core didn't take that token.")
+        }
+        await flow.start(web: standIn.web)
+        XCTAssertEqual(flow.problem, .failed("Core didn't take that token."))
+        XCTAssertEqual(flow.step, .start)
+    }
+
+    // MARK: the parts
+
+    /// RFC 7636's own example (appendix B).
+    func testPKCEChallengeIsTheVerifiersSHA256() {
+        let pkce = PKCE(verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", state: "s")
+        XCTAssertEqual(pkce.challenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+        let made = PKCE()
+        XCTAssertEqual(made.verifier.count, 43, "32 bytes, base64url without padding")
+        XCTAssertNil(made.verifier.rangeOfCharacter(from: CharacterSet(charactersIn: "+/=")))
+        XCTAssertNotEqual(made.verifier, PKCE().verifier)
+    }
+
+    func testTheSignInLinkAsksAuthKitForACode() throws {
+        let standIn = StandIn(workspaces: [])
+        let pkce = PKCE(verifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk", state: "st4te")
+        let url = standIn.accounts.authorizeURL(pkce)
+        let comps = try XCTUnwrap(URLComponents(url: url, resolvingAgainstBaseURL: false))
+        XCTAssertEqual(comps.host, "auth.accounts.test")
+        XCTAssertEqual(comps.path, "/user_management/authorize")
+        let q = Dictionary(uniqueKeysWithValues: (comps.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(q, ["client_id": "client_apps", "redirect_uri": "pointman://auth/callback", "response_type": "code",
+                           "provider": "authkit", "code_challenge": "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+                           "code_challenge_method": "S256", "state": "st4te"])
+    }
+
+    func testOnlyTheCallbackThisSignInAskedForIsTaken() throws {
+        XCTAssertEqual(try Accounts.code(in: URL(string: "pointman://auth/callback?code=abc&state=s1")!, state: "s1"), "abc")
+        XCTAssertThrowsError(try Accounts.code(in: URL(string: "pointman://auth/callback?code=abc&state=other")!, state: "s1"))
+        XCTAssertThrowsError(try Accounts.code(in: URL(string: "pointman://auth/callback?state=s1")!, state: "s1"))
+        XCTAssertThrowsError(try Accounts.code(in: URL(string: "pointman://auth/callback?error=access_denied&error_description=No&state=s1")!,
+                                               state: "s1")) { error in
+            XCTAssertEqual((error as? BoardV1.Failure)?.code, "access_denied")
+            XCTAssertEqual((error as? BoardV1.Failure)?.message, "No")
+        }
+    }
+
+    func testBothErrorShapesAreRead() {
+        let ours = Accounts.failure(401, Data(#"{"error":{"code":"grant_expired","message":"That grant ran out."}}"#.utf8))
+        XCTAssertEqual(ours, BoardV1.Failure(status: 401, code: "grant_expired", message: "That grant ran out."))
+        let workos = Accounts.failure(400, Data(#"{"error":"invalid_grant","error_description":"Refresh token revoked."}"#.utf8))
+        XCTAssertEqual(workos, BoardV1.Failure(status: 400, code: "invalid_grant", message: "Refresh token revoked."))
+        XCTAssertEqual(Accounts.failure(401, Data("nope".utf8)).code, "unauthorized")
+    }
+
+    func testCancelledIsOnlyTheSheetClosingOrTheTaskStopping() {
+        XCTAssertTrue(SignInFlow.cancelled(ASWebAuthenticationSessionError(.canceledLogin)))
+        XCTAssertTrue(SignInFlow.cancelled(CancellationError()))
+        XCTAssertFalse(SignInFlow.cancelled(ASWebAuthenticationSessionError(.presentationContextInvalid)))
+        XCTAssertFalse(SignInFlow.cancelled(URLError(.timedOut)))
+    }
+
+    func testNoButtonUntilTheAppHasAClient() {
+        // the test host's Info.plist has both empty, and no launch arguments set them
+        XCTAssertNil(AccountsConfig.current)
+    }
+}

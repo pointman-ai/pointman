@@ -37,6 +37,10 @@
 	<string>public.app-category.social-networking</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
+	<key>MBAccountsURL</key>
+	<string></string>
+	<key>MBAuthClientID</key>
+	<string></string>
 	<key>MBFallbackServer</key>
 	<string>https://james.pointman.network</string>
 	<key>NSAppTransportSecurity</key>

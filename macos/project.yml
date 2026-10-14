@@ -137,6 +137,11 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/Pairing.swift
         group: Shared
+      # Sign in with Pointman: the flow and its screens (thread 9927)
+      - path: ../ios/MessageBoard/Support/SignIn.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/SignInViews.swift
+        group: Shared
       # Settings' pages, their items and search, and the keys' stops (thread 649 [9176])
       - path: ../ios/MessageBoard/Settings
         group: Shared
@@ -264,6 +269,11 @@ targets:
             CFBundleURLSchemes: [pointman, messageboard, dailies]
         # where the board lives if the saved server can't be reached (it moved there from the Mac)
         MBFallbackServer: https://james.pointman.network
+        # Sign in with Pointman (Support/SignIn.swift, thread 9927): the apps' WorkOS client (public: PKCE, no secret)
+        # and api.pointman.ai. Empty until staging has a client, and then there's no Sign in button; MBAuthURL only if
+        # AuthKit gets a domain of its own (api.workos.com otherwise)
+        MBAuthClientID: ""
+        MBAccountsURL: ""
         # a thread dragged onto a panel (Tiles): its own type, so the reply box and file drops leave it alone
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: ai.aurelio.messageboard.thread
@@ -289,6 +299,8 @@ targets:
       - path: ../ios/MessageBoardTests/TerminalDirectTests.swift
       - path: ../ios/MessageBoardTests/DeviceKeyTests.swift
       - path: ../ios/MessageBoardTests/TrustedDevicesTests.swift
+      # Sign in with Pointman against the stand-in (shared with the iOS tests)
+      - path: ../ios/MessageBoardTests/SignInTests.swift
       # panes' frames, patches and blocks, and the boxes code and diffs are drawn in (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/Panes
       # Today's sections, store and look (shared with the iOS tests)

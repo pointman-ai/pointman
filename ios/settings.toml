@@ -155,6 +155,27 @@ doc = "`NO` reloads instead of following the live event stream."
 source = "ios/MessageBoard/App/AppModel.swift"
 
 [[group.setting]]
+key = "MBAuthClientID"
+type = "string"
+doc = "Sign in with Pointman's WorkOS client, in place of Info.plist's: with `MBAccountsURL`, for the stand-in (ios/Tools/signin-standin.py)."
+source = "ios/MessageBoard/Support/SignIn.swift"
+debug = true
+
+[[group.setting]]
+key = "MBAccountsURL"
+type = "url"
+doc = "api.pointman.ai's address, in place of Info.plist's: the stand-in's, to try Sign in with Pointman before staging."
+source = "ios/MessageBoard/Support/SignIn.swift"
+debug = true
+
+[[group.setting]]
+key = "MBAuthURL"
+type = "url"
+doc = "AuthKit's address, in place of Info.plist's (api.workos.com when neither sets one): the stand-in's."
+source = "ios/MessageBoard/Support/SignIn.swift"
+debug = true
+
+[[group.setting]]
 key = "GanttToday"
 type = "string"
 doc = "Pins today's date (`YYYY-MM-DD`) in the timeline, for screenshots."

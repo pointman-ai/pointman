@@ -546,6 +546,35 @@ meta.chart (chart/v1, every field filled in by src/messageboard/server/charts.py
 
 ## 8. Pairing, moving boards and notifications
 
+**Sign in with Pointman** (thread 9927; shipwright's API shape [10443], [10452]) is the first screen's main button for a
+workspace on pointman.ai. It shows only when the build has an accounts client: `MBAuthClientID` and `MBAccountsURL` in
+Info.plist (empty until staging has one; `MBAuthURL` only if AuthKit gets a domain of its own, api.workos.com otherwise).
+`Support/SignIn.swift` has the flow, `Support/SignInViews.swift` its screens, both shared with the Mac:
+
+1. **AuthKit** in the system's web sheet (`ASWebAuthenticationSession`, SwiftUI's `webAuthenticationSession`):
+   `{auth}/user_management/authorize` with PKCE (S256) and a state, back at `pointman://auth/callback?code&state`.
+   Closing the sheet is Cancel, with nothing to say.
+2. **The code** goes to `POST {auth}/user_management/authenticate` as a public client (`client_id`, `code`,
+   `code_verifier`; no secret). The refresh token goes in the Keychain (`pointman-account`, with your email); the
+   access token stays in memory. A device that kept one skips the web page: it trades it for a new pair (WorkOS turns
+   them over) and only opens AuthKit if that's refused.
+3. **`GET {accounts}/v1/me`**: no workspaces says invite-only (`can_create` false) or "make one in the console"; one
+   ready workspace goes straight in; more opens Choose a Workspace (one still being made is greyed out).
+4. **`POST {accounts}/v1/workspaces/{name}/grant`** `{device:{name, kind: mobile|desktop}}` → `{grant, url}` (2 minutes),
+   then **`POST {url}/v1/auth/grant`** `{grant, device}` → `{token, …}`. A 401 `grant_expired` asks for one more
+   grant, once. A 401 from api.pointman.ai refreshes the access token once.
+5. **`AppModel.pair(url:token:name:)`** with that token: the same storage and server as a QR pairing, and the token is
+   already a paired device, so no Let in.
+
+Settings › Account & devices › **Switch Workspace** (where a session is kept) lists them again with the kept session,
+the current one ticked. Sign Out forgets the session too. QR pairing stays for adding your own devices, and **Use a
+self-hosted core** keeps today's address-and-token form for cores not on pointman.ai.
+
+**Until staging:** `ios/Tools/signin-standin.py` stands in for AuthKit, api.pointman.ai and each workspace's grant, in
+front of a real local core (Debug builds take `-MBAuthClientID x -MBAuthURL <stand-in> -MBAccountsURL <stand-in>`).
+`SignInTests` (shared with the Mac) run the flow against an in-memory stand-in, and `SignInUITests` walk it on a
+simulator against the script, a screenshot a step.
+
 1. **Get a link,** either way:
    - **From another of your devices** (James, thread 649 [1990]): Settings › **Pair a device** (`PairDeviceView`, `Support/Pairing.swift`) asks core for a one-time code (`POST /v1/me/pairings`, 10 minutes, works once) and shows its link, `dailies://pair?url=<board>&code=<code>`, as a QR with a countdown and Copy link. The QR never holds a token, and no node is involved.
    - **`mb pair`** (`cmd_pair` in `src/messageboard/cli.py`) creates a `member` token and prints `dailies://pair?url=<board>&token=<token>&name=<name>`, with a QR code. For the Mac: `mb pair --url https://james.pointman.network --name mac`.

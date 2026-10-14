@@ -1,0 +1,471 @@
+import AuthenticationServices
+import CryptoKit
+import Foundation
+import Observation
+
+// Sign in with Pointman (thread 9927, shipwright's API shape [10443]): one WorkOS session per device, from
+// AuthKit's hosted pages, and a short grant from api.pointman.ai for the workspace you pick, which its core
+// trades for the same app token a QR pairing gets. So cores trust only Pointman's grants and never see a
+// WorkOS secret. The session's refresh token stays in the Keychain, so switching workspace later doesn't
+// ask again. A self-hosted core skips all of this and pairs as before (Support/Pairing.swift). Shared with the Mac.
+//
+//   Sign in → AuthKit (web, PKCE) → pointman://auth/callback?code → POST {auth}/user_management/authenticate
+//   → GET {accounts}/v1/me → the workspace (a picker if there's more than one)
+//   → POST {accounts}/v1/workspaces/{name}/grant {device} → {grant, url}, 2 minutes
+//   → POST {url}/v1/auth/grant {grant, device} → {token, member, workspace} → AppModel.pair(url:token:name:)
+
+/// Where Sign in with Pointman goes. From Info.plist: `MBAuthClientID` (the apps' WorkOS client, a public
+/// one: PKCE, no secret) and `MBAccountsURL` (api.pointman.ai); `MBAuthURL` only if AuthKit has a domain of
+/// its own. With either of the first two empty there's no Sign in button, and the apps pair as before.
+struct AccountsConfig: Equatable {
+    let clientID: String
+    /// api.pointman.ai
+    let accounts: URL
+    /// AuthKit's API: WorkOS's own unless a custom auth domain stands in for it
+    var auth = URL(string: "https://api.workos.com")!
+
+    /// where AuthKit sends you back, caught by the web sheet (the apps' own scheme)
+    static let redirect = URL(string: "pointman://auth/callback")!
+    static let callbackScheme = "pointman"
+    /// where you make a workspace, or invite people to one
+    static let console = URL(string: "https://console.pointman.ai")!
+
+    static var current: AccountsConfig? {
+        #if DEBUG
+        // simulator runs and screenshots against the stand-in (ios/Tools/signin-standin.py): -MBAuthClientID … launch arguments
+        let given = [UserDefaults.standard.string(forKey: "MBAuthClientID"), UserDefaults.standard.string(forKey: "MBAccountsURL"),
+                     UserDefaults.standard.string(forKey: "MBAuthURL")]
+        #else
+        let given: [String?] = [nil, nil, nil]
+        #endif
+        func value(_ key: String, _ given: String?) -> String? {
+            if let given, !given.isEmpty { return given }
+            let set = (Bundle.main.object(forInfoDictionaryKey: key) as? String)?.trimmingCharacters(in: .whitespaces)
+            return set?.isEmpty == false ? set : nil
+        }
+        guard let id = value("MBAuthClientID", given[0]), let accounts = value("MBAccountsURL", given[1]).flatMap(URL.init(string:))
+        else { return nil }
+        var config = AccountsConfig(clientID: id, accounts: accounts)
+        if let auth = value("MBAuthURL", given[2]).flatMap(URL.init(string:)) { config.auth = auth }
+        return config
+    }
+}
+
+/// PKCE (RFC 7636): a secret the app keeps (the verifier), its hash in the sign-in link (the challenge), and a
+/// state the callback has to bring back.
+struct PKCE {
+    let verifier: String
+    let state: String
+    var challenge: String { Self.base64URL(Data(SHA256.hash(data: Data(verifier.utf8)))) }
+
+    init(verifier: String = PKCE.random(32), state: String = PKCE.random(16)) {
+        self.verifier = verifier
+        self.state = state
+    }
+
+    static func random(_ bytes: Int) -> String {
+        var gen = SystemRandomNumberGenerator()
+        return base64URL(Data((0..<bytes).map { _ in UInt8.random(in: .min ... .max, using: &gen) }))
+    }
+
+    static func base64URL(_ data: Data) -> String {
+        data.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_")
+            .replacingOccurrences(of: "=", with: "")
+    }
+}
+
+/// You, as api.pointman.ai has you.
+struct AccountUser: Codable, Equatable {
+    let id: String
+    let email: String
+    var name: String?
+}
+
+/// A workspace you're in: its core's address, your role there, and whether it's ready yet.
+struct AccountWorkspace: Codable, Equatable, Hashable, Identifiable {
+    let name: String
+    let url: URL
+    var role: String?
+    /// "creating" while its core is being made, then "ready"
+    var state: String?
+    var id: String { name }
+    var ready: Bool { state == nil || state == "ready" }
+}
+
+/// What this device keeps of its sign-in, in the Keychain: the refresh token, and whose it is.
+struct AccountSession: Codable, Equatable {
+    var refresh: String
+    var email: String
+    var name: String?
+}
+
+/// Where the session is kept: the Keychain in the apps, memory in tests (which never touch the Keychain).
+protocol AccountStore: AnyObject {
+    func load() -> AccountSession?
+    func save(_ session: AccountSession)
+    func clear()
+}
+
+final class KeychainAccountStore: AccountStore {
+    static let shared = KeychainAccountStore()
+    private let key = "pointman-account"
+
+    func load() -> AccountSession? {
+        Keychain.get(key).flatMap { try? JSONDecoder().decode(AccountSession.self, from: Data($0.utf8)) }
+    }
+
+    func save(_ session: AccountSession) {
+        guard let data = try? JSONEncoder().encode(session) else { return }
+        Keychain.set(String(decoding: data, as: UTF8.self), for: key)
+    }
+
+    func clear() { Keychain.delete(key) }
+}
+
+final class MemoryAccountStore: AccountStore {
+    var session: AccountSession?
+    init(_ session: AccountSession? = nil) { self.session = session }
+    func load() -> AccountSession? { session }
+    func save(_ session: AccountSession) { self.session = session }
+    func clear() { session = nil }
+}
+
+/// The calls: AuthKit's code and refresh trades, api.pointman.ai, and a core's grant. Errors are
+/// `BoardV1.Failure`s with the server's code: a core's 401 `grant_expired` (used, or past its 2 minutes), 404
+/// `not_found` (a workspace you're not in), 409 `not_ready` (one still being made), WorkOS's 400 `invalid_grant` (a
+/// refresh token it no longer takes); shipwright, 9927 [10452], [10458].
+struct Accounts {
+    let config: AccountsConfig
+    /// one request out (tests: the stand-in, in memory)
+    var send: @Sendable (URLRequest) async throws -> (Data, URLResponse) = { try await Wire.shared.data(for: $0) }
+
+    /// This device, as the grant names it: the name Settings › Apps shows, and its kind (as /v1/me/devices has it).
+    struct Device: Equatable {
+        let name: String
+        let kind: String
+        static var this: Device { Device(name: Pairing.deviceName, kind: DeviceRegistration.kind) }
+        var json: [String: Any] { ["name": name, "kind": kind] }
+    }
+
+    /// An access token (minutes) and the refresh token that gets the next one.
+    struct Tokens: Equatable {
+        let access: String
+        let refresh: String
+        let user: AccountUser
+    }
+
+    struct Me: Codable, Equatable {
+        let user: AccountUser
+        let workspaces: [AccountWorkspace]
+        /// may make a workspace: invite-only says no until you're invited (`POST /v1/workspaces` is 403 `not_invited`)
+        var canCreate: Bool?
+
+        enum CodingKeys: String, CodingKey {
+            case user, workspaces
+            case canCreate = "can_create"
+        }
+    }
+
+    struct Grant: Codable, Equatable {
+        let grant: String
+        let url: URL
+    }
+
+    /// AuthKit's page, asking for a code for this client, with the PKCE challenge.
+    func authorizeURL(_ pkce: PKCE) -> URL {
+        var comps = URLComponents(url: config.auth.appending(path: "user_management/authorize"), resolvingAgainstBaseURL: false)!
+        comps.queryItems = [
+            .init(name: "client_id", value: config.clientID),
+            .init(name: "redirect_uri", value: AccountsConfig.redirect.absoluteString),
+            .init(name: "response_type", value: "code"),
+            .init(name: "provider", value: "authkit"),
+            .init(name: "code_challenge", value: pkce.challenge),
+            .init(name: "code_challenge_method", value: "S256"),
+            .init(name: "state", value: pkce.state),
+        ]
+        return comps.url!
+    }
+
+    /// The code AuthKit sent back, if the callback is the one this sign-in asked for.
+    static func code(in callback: URL, state: String) throws -> String {
+        let q = Dictionary((URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? [])
+            .map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
+        if let error = q["error"] {
+            throw BoardV1.Failure(status: 0, code: error, message: q["error_description"] ?? "The sign-in page said: \(error).")
+        }
+        guard q["state"] == state else {
+            throw BoardV1.Failure(status: 0, code: "state", message: "That sign-in was for another request. Try again.")
+        }
+        guard let code = q["code"], !code.isEmpty else {
+            throw BoardV1.Failure(status: 0, code: "no_code", message: "The sign-in page didn't send a code back. Try again.")
+        }
+        return code
+    }
+
+    func exchange(code: String, verifier: String) async throws -> Tokens {
+        try await authenticate(["grant_type": "authorization_code", "code": code, "code_verifier": verifier])
+    }
+
+    /// A new access token for a kept refresh token, and the next refresh token (WorkOS turns them over).
+    func refresh(_ token: String) async throws -> Tokens {
+        try await authenticate(["grant_type": "refresh_token", "refresh_token": token])
+    }
+
+    private func authenticate(_ body: [String: Any]) async throws -> Tokens {
+        struct Out: Decodable {
+            struct User: Decodable { let id: String; let email: String; let first_name: String?; let last_name: String? }
+            let access_token: String
+            let refresh_token: String
+            let user: User
+        }
+        var body = body
+        body["client_id"] = config.clientID
+        let out: Out = try await call("POST", config.auth.appending(path: "user_management/authenticate"), body)
+        let name = [out.user.first_name, out.user.last_name].compactMap { $0 }.joined(separator: " ")
+        return Tokens(access: out.access_token, refresh: out.refresh_token,
+                      user: AccountUser(id: out.user.id, email: out.user.email, name: name.isEmpty ? nil : name))
+    }
+
+    func me(access: String) async throws -> Me {
+        try await call("GET", config.accounts.appending(path: "v1/me"), nil, bearer: access)
+    }
+
+    func grant(_ workspace: String, device: Device, access: String) async throws -> Grant {
+        try await call("POST", config.accounts.appending(path: "v1/workspaces/\(workspace)/grant"), ["device": device.json], bearer: access)
+    }
+
+    /// The grant traded at the workspace's core for this device's app token, already paired (no Let in).
+    func redeem(_ grant: Grant, device: Device) async throws -> String {
+        struct Out: Decodable { let token: String }
+        let out: Out = try await call("POST", grant.url.appending(path: "v1/auth/grant"), ["grant": grant.grant, "device": device.json])
+        return out.token
+    }
+
+    private func call<T: Decodable>(_ method: String, _ url: URL, _ body: [String: Any]?, bearer: String? = nil) async throws -> T {
+        var req = URLRequest(url: url)
+        req.httpMethod = method
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        if let bearer { req.setValue("Bearer \(bearer)", forHTTPHeaderField: "Authorization") }
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        }
+        let (data, response) = try await send(req)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard (200..<300).contains(status) else { throw Self.failure(status, data) }
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
+    /// Ours say `{"error": {"code", "message"}}` (as core does); WorkOS says `{"error", "error_description"}`.
+    static func failure(_ status: Int, _ data: Data) -> BoardV1.Failure {
+        let json = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any]
+        if let error = json?["error"] as? [String: Any] {
+            return BoardV1.Failure(status: status, code: error["code"] as? String ?? "\(status)",
+                                   message: error["message"] as? String ?? "The server said \(status).")
+        }
+        let code = json?["error"] as? String ?? json?["code"] as? String ?? (status == 401 ? "unauthorized" : "\(status)")
+        let message = json?["error_description"] as? String ?? json?["message"] as? String ?? "The server said \(status)."
+        return BoardV1.Failure(status: status, code: code, message: message)
+    }
+}
+
+/// Sign in with Pointman, step by step, for the screens to draw (Support/SignInViews.swift). The last step signs
+/// the app in to the workspace's core with `signIn`, which is AppModel.pair(url:token:name:): the same token
+/// storage and server as a QR pairing.
+@MainActor @Observable
+final class SignInFlow {
+    enum Step: Equatable {
+        case start
+        /// AuthKit's page is open, or its code is being traded
+        case signingIn
+        /// your workspaces, from api.pointman.ai
+        case loading
+        case picking([AccountWorkspace])
+        case joining(AccountWorkspace)
+        case signedIn(AccountWorkspace)
+    }
+
+    enum Problem: Equatable {
+        /// in no workspace, and invite-only for now: this account isn't invited
+        case notInvited(email: String?)
+        /// in no workspace yet, but may make one
+        case noWorkspaces(email: String)
+        /// the grant ran out before the core took it, twice
+        case expired
+        case failed(String)
+    }
+
+    /// AuthKit's page in a web sheet: the sign-in link in, the callback it ended on out (ASWebAuthenticationSession)
+    typealias Web = @MainActor (URL) async throws -> URL
+    /// signs the app in to a core with its token, as a QR pairing does
+    typealias Pair = @MainActor (URL, String, String) async throws -> Void
+
+    private(set) var step: Step = .start
+    private(set) var problem: Problem?
+    /// who you're signed in as, once api.pointman.ai has said
+    private(set) var user: AccountUser?
+    private(set) var workspaces: [AccountWorkspace] = []
+
+    let accounts: Accounts
+    let store: AccountStore
+    let device: Accounts.Device
+    private let pair: Pair
+    /// the WorkOS access token: in memory only, for minutes
+    private var access: String?
+
+    init(accounts: Accounts, store: AccountStore = KeychainAccountStore.shared, device: Accounts.Device = .this, pair: @escaping Pair) {
+        self.accounts = accounts
+        self.store = store
+        self.device = device
+        self.pair = pair
+    }
+
+    /// This device kept a session: switching workspace won't open the web page.
+    var kept: AccountSession? { store.load() }
+    var busy: Bool {
+        switch step {
+        case .signingIn, .loading, .joining: true
+        default: false
+        }
+    }
+
+    /// Sign in: AuthKit's page unless this device kept a session that still works, then your workspaces, then
+    /// straight into the one you have, or the picker.
+    func start(web: Web) async {
+        problem = nil
+        do {
+            if kept != nil { step = .loading }
+            if !(try await refreshKept()) {
+                step = .signingIn
+                let pkce = PKCE()
+                let callback = try await web(accounts.authorizeURL(pkce))
+                let code = try Accounts.code(in: callback, state: pkce.state)
+                keep(try await accounts.exchange(code: code, verifier: pkce.verifier))
+            }
+            try await loadWorkspaces()
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// Your workspaces again, with the kept session (Settings › Switch Workspace); the web page only if it's gone.
+    func reload(web: Web) async {
+        problem = nil
+        do {
+            if access == nil {
+                step = .loading
+                if !(try await refreshKept()) { return await start(web: web) }
+            }
+            try await loadWorkspaces(pickAlone: false)
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// Into a workspace: a grant from api.pointman.ai, traded at its core for this device's token. A grant that
+    /// ran out on the way (they last 2 minutes) is asked for once more.
+    func join(_ workspace: AccountWorkspace) async {
+        problem = nil
+        step = .joining(workspace)
+        do {
+            var asked = 0
+            while true {
+                asked += 1
+                let grant = try await withAccess { [accounts, device] in try await accounts.grant(workspace.name, device: device, access: $0) }
+                do {
+                    let token = try await accounts.redeem(grant, device: device)
+                    try await pair(grant.url, token, device.name)
+                    step = .signedIn(workspace)
+                    return
+                } catch let failure as BoardV1.Failure where failure.code == "grant_expired" && asked < 2 {
+                    continue
+                }
+            }
+        } catch {
+            fail(error)
+        }
+    }
+
+    /// Back to the start, signed out of the account too (Use Another Account, Sign Out): the next sign-in opens
+    /// AuthKit's page.
+    func forget() {
+        store.clear()
+        access = nil
+        user = nil
+        workspaces = []
+        problem = nil
+        step = .start
+    }
+
+    /// Dismissed the picker without picking.
+    func cancel() {
+        guard !busy else { return }
+        step = .start
+    }
+
+    private func loadWorkspaces(pickAlone: Bool = true) async throws {
+        step = .loading
+        let me = try await withAccess { [accounts] in try await accounts.me(access: $0) }
+        user = me.user
+        workspaces = me.workspaces
+        if me.workspaces.isEmpty {
+            // in none: invite-only keeps you out unless you may make one (shipwright, 9927 [10452])
+            problem = me.canCreate == true ? .noWorkspaces(email: me.user.email) : .notInvited(email: me.user.email)
+            step = .start
+        } else if pickAlone, me.workspaces.count == 1, me.workspaces[0].ready {
+            await join(me.workspaces[0])                 // one workspace: no picker
+        } else {
+            step = .picking(me.workspaces)
+        }
+    }
+
+    /// True once a kept session gave a new access token; false (and the session forgotten) if WorkOS no longer
+    /// takes it. Network failures throw, keeping it. The step stays as it was: a refresh while joining is still joining.
+    private func refreshKept() async throws -> Bool {
+        guard let kept = store.load() else { return false }
+        do {
+            keep(try await accounts.refresh(kept.refresh))
+            return true
+        } catch let failure as BoardV1.Failure where (400..<500).contains(failure.status) {
+            store.clear()
+            return false
+        }
+    }
+
+    /// A call to api.pointman.ai with the access token, refreshed once if it had run out.
+    private func withAccess<T>(_ call: (String) async throws -> T) async throws -> T {
+        guard let token = access else { throw BoardV1.Failure(status: 401, code: "unauthorized", message: "Sign in again.") }
+        do {
+            return try await call(token)
+        } catch let failure as BoardV1.Failure where failure.status == 401 {
+            guard try await refreshKept(), let again = access else { throw failure }
+            return try await call(again)
+        }
+    }
+
+    private func keep(_ tokens: Accounts.Tokens) {
+        access = tokens.access
+        user = user ?? tokens.user
+        store.save(AccountSession(refresh: tokens.refresh, email: tokens.user.email, name: tokens.user.name))
+    }
+
+    private func fail(_ error: Error) {
+        if Self.cancelled(error) {
+            step = workspaces.isEmpty || access == nil ? .start : .picking(workspaces)
+            return
+        }
+        let failure = error as? BoardV1.Failure
+        switch failure?.code {
+        case "not_invited": problem = .notInvited(email: user?.email)
+        case "grant_expired": problem = .expired
+        case "not_ready": problem = .failed("That workspace is still being set up. Try again in a minute.")
+        default: problem = .failed(failure?.message ?? error.localizedDescription)
+        }
+        step = workspaces.count > 1 && access != nil && failure?.code != "not_invited" ? .picking(workspaces) : .start
+    }
+
+    /// The web sheet closed without signing in (Cancel), or the task was stopped: no problem to show.
+    static func cancelled(_ error: Error) -> Bool {
+        error is CancellationError || (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
+    }
+}

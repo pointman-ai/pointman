@@ -67,6 +67,7 @@ struct BoardSection: View {
                 }
             }
             .settingStop(SettingsItem.board.id)
+            SwitchWorkspaceRow()
             PairDeviceRow()
         }
     }
@@ -133,10 +134,13 @@ struct SignOutSection: View {
                     .confirmationDialog("Sign out of this board?", isPresented: $confirming, titleVisibility: .visible) {
                         Button("Sign Out", role: .destructive) {
                             SettingsNav.shared.shown = false
+                            KeychainAccountStore.shared.clear()      // your Pointman account too: the next sign-in asks again
                             model.unpair()
                         }
                     } message: {
-                        Text("To connect again, pair from another of your devices (Settings › Account & devices › Pair a Device) or with `pointman pair`.")
+                        Text(AccountsConfig.current != nil
+                             ? "To connect again, sign in with Pointman, or pair from another of your devices (Settings › Account & devices › Pair a Device)."
+                             : "To connect again, pair from another of your devices (Settings › Account & devices › Pair a Device) or with `pointman pair`.")
                     }
             }
         }

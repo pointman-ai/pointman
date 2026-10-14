@@ -1,14 +1,15 @@
 import SwiftUI
 import VisionKit
 
+/// The first screen: Sign in with Pointman (where this build has an accounts client: Support/SignIn.swift), a
+/// pairing code from another of your devices, or a self-hosted core by its address and a token.
 struct PairingView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @State private var server = ""
-    @State private var token = ""
     @State private var scanning = false
     @State private var busy = false
     @State private var error: String?
+    @State private var flow: SignInFlow?
 
     var body: some View {
         NavigationStack {
@@ -21,12 +22,21 @@ struct PairingView: View {
                 Section {
                     VStack(alignment: .leading, spacing: 10) {
                         Text("Your board, with your agents").font(.title2.bold())
-                        Text("On a device that's already signed in, open Settings › Account & devices › Pair a Device, or run `pointman pair`. It shows a QR code: scan it here, or with the Camera app.")
+                        Text(flow != nil
+                             ? "Sign in with your Pointman account, or scan the code from a device that's already signed in: Settings › Account & devices › Pair a Device."
+                             : "On a device that's already signed in, open Settings › Account & devices › Pair a Device, or run `pointman pair`. It shows a QR code: scan it here, or with the Camera app.")
                             .foregroundStyle(.secondary)
                     }
                     .padding(.vertical, 8)
                 }
-                Section {
+                if let flow {
+                    Section {
+                        SignInWithPointman(flow: flow)
+                            .listRowInsets(EdgeInsets())
+                            .listRowBackground(Color.clear)
+                    }
+                }
+                Section(flow != nil ? "Signed in on another device?" : "") {
                     Button {
                         scanning = true
                     } label: {
@@ -38,19 +48,20 @@ struct PairingView: View {
                         Label("Paste pairing link", systemImage: "doc.on.clipboard")
                     }
                 }
-                Section("Or enter it by hand") {
-                    TextField("Board address (https://…)", text: $server)
-                        .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
-                    SecureField("Token", text: $token)
-                    Button {
-                        Task { await connect(server, token, nil) }
-                    } label: {
-                        HStack {
-                            Text("Connect")
-                            if busy { Spacer(); MarkLoader() }
+                if flow != nil {
+                    Section {
+                        NavigationLink {
+                            Form { SelfHostedSection(header: nil) }
+                                .navigationTitle("Self-Hosted Core")
+                        } label: {
+                            Label("Use a self-hosted core", systemImage: "server.rack")
                         }
+                        .accessibilityIdentifier("self-hosted")
+                    } footer: {
+                        Text("For a core you run yourself, not on pointman.ai.")
                     }
-                    .disabled(URL(string: server) == nil || token.isEmpty || busy)
+                } else {
+                    SelfHostedSection(header: "Or enter it by hand")
                 }
                 if let error {
                     Section { Text(error).foregroundStyle(Tone.needsYou) }
@@ -64,7 +75,17 @@ struct PairingView: View {
                     use(link: link)
                 }
             }
+            .sheet(isPresented: Binding(get: { flow?.picking ?? false }, set: { if !$0 { flow?.cancel() } })) {
+                if let flow {
+                    NavigationStack {
+                        WorkspacePicker(flow: flow)
+                            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { flow.cancel() } } }
+                    }
+                    .interactiveDismissDisabled(flow.busy)
+                }
+            }
         }
+        .onAppear { if flow == nil { flow = SignInFlow.make(model) } }
     }
 
     private func use(link: String) {
@@ -72,7 +93,6 @@ struct PairingView: View {
             error = "That isn't a Pointman pairing link."
             return
         }
-        server = pairing.url.absoluteString
         Task {
             busy = true
             defer { busy = false }
@@ -85,13 +105,45 @@ struct PairingView: View {
             }
         }
     }
+}
 
-    private func connect(_ server: String, _ token: String, _ name: String?) async {
+/// A core by its address and a token (`pointman pair` prints both in its link): for one you run yourself.
+struct SelfHostedSection: View {
+    let header: String?
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    @State private var server = ""
+    @State private var token = ""
+    @State private var busy = false
+    @State private var error: String?
+
+    var body: some View {
+        Section {
+            TextField("Board address (https://…)", text: $server)
+                .keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled()
+            SecureField("Token", text: $token)
+            Button {
+                Task { await connect() }
+            } label: {
+                HStack {
+                    Text("Connect")
+                    if busy { Spacer(); MarkLoader() }
+                }
+            }
+            .disabled(URL(string: server) == nil || token.isEmpty || busy)
+        } header: {
+            if let header { Text(header) }
+        } footer: {
+            if let error { Text(error).foregroundStyle(Tone.needsYou) }
+        }
+    }
+
+    private func connect() async {
         guard let url = URL(string: server.trimmingCharacters(in: .whitespaces)) else { return }
         busy = true
         defer { busy = false }
         do {
-            try await model.pair(url: url, token: token.trimmingCharacters(in: .whitespaces), name: name)
+            try await model.pair(url: url, token: token.trimmingCharacters(in: .whitespaces), name: nil)
             error = nil
             dismiss()
         } catch {

@@ -73,6 +73,8 @@ targets:
     info:
       path: MessageBoard/Info.plist
       properties:
+        # the system's own words use it too: "“Pointman” Wants to Use … to Sign In" (Sign in with Pointman)
+        CFBundleName: Pointman
         CFBundleDisplayName: Pointman
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
@@ -103,6 +105,11 @@ targets:
         ITSAppUsesNonExemptEncryption: false
         # where the board lives if the saved server can't be reached (it moved there from the Mac)
         MBFallbackServer: https://james.pointman.network
+        # Sign in with Pointman (Support/SignIn.swift, thread 9927): the apps' WorkOS client (public: PKCE, no secret)
+        # and api.pointman.ai. Empty until staging has a client, and then there's no Sign in button; MBAuthURL only if
+        # AuthKit gets a domain of its own (api.workos.com otherwise)
+        MBAuthClientID: ""
+        MBAccountsURL: ""
   MessageBoardUITests:
     type: bundle.ui-testing
     platform: iOS
