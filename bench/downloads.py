@@ -13,7 +13,7 @@ from pathlib import Path
 
 import httpx
 
-BASE = "https://board.aurelio.ai"
+BASE = "https://james.pointman.network"
 
 
 def main():

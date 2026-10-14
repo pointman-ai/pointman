@@ -102,7 +102,7 @@ targets:
         BGTaskSchedulerPermittedIdentifiers: [ai.pointman.ios.refresh]
         ITSAppUsesNonExemptEncryption: false
         # where the board lives if the saved server can't be reached (it moved there from the Mac)
-        MBFallbackServer: https://board.aurelio.ai
+        MBFallbackServer: https://james.pointman.network
   MessageBoardUITests:
     type: bundle.ui-testing
     platform: iOS

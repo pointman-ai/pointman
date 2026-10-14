@@ -263,7 +263,7 @@ targets:
           - CFBundleURLName: ai.aurelio.messageboard.mac
             CFBundleURLSchemes: [pointman, messageboard, dailies]
         # where the board lives if the saved server can't be reached (it moved there from the Mac)
-        MBFallbackServer: https://board.aurelio.ai
+        MBFallbackServer: https://james.pointman.network
         # a thread dragged onto a panel (Tiles): its own type, so the reply box and file drops leave it alone
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: ai.aurelio.messageboard.thread

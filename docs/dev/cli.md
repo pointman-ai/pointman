@@ -100,7 +100,7 @@ Sets this machine up as a node, in three steps:
    nobody at the terminal, init says to run it). The machine then waits to be let in, like a new device.
 
 ```bash
-pointman init --server https://board.aurelio.ai --token mb_… --node studio --root ~/Documents/youtube
+pointman init --server https://james.pointman.network --token mb_… --node studio --root ~/Documents/youtube
 ```
 
 ### `pointman status`, `restart`, `run`
@@ -621,7 +621,7 @@ Makes an app token and shows it as a QR code and a `pointman://pair?…` link. S
 camera, or paste the link into the Mac app (Settings › Pair).
 
 ```bash
-pointman pair --url https://board.aurelio.ai --name mac
+pointman pair --url https://james.pointman.network --name mac
 ```
 
 ### `pointman machine`

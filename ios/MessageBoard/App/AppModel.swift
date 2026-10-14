@@ -143,7 +143,7 @@ final class AppModel {
     /// core sends Needs you itself (needs_you.changed, and its count with each post's): it isn't asked for
     @ObservationIgnored private(set) var needsYouInEvents = false
 
-    /// "Moved to board.aurelio.ai" after following the board to its new address.
+    /// "Moved to james.pointman.network" after following the board to its new address.
     var notice: String?
     /// The terminal open now (Support/Terminals.swift): one at a time, in a sheet on the iPhone and
     /// iPad, a pane on the Mac. It stays open with the sheet put away, under a live banner.

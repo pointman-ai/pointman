@@ -29,7 +29,7 @@ from pathlib import Path
 
 import httpx
 
-SERVER = os.environ.get("POINTMAN_SERVER", "https://board.aurelio.ai")
+SERVER = os.environ.get("POINTMAN_SERVER", "https://james.pointman.network")
 RESULTS = Path(__file__).parent / "results" / "latency.jsonl"
 SIZES = (10, 150, 500)        # posts in the threads `open` times
 

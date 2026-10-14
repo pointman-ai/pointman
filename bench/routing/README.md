@@ -9,7 +9,7 @@ on the board's own history (thread 868).
 
 ```bash
 # 1. the posts, read-only from the live board (people's posts with no @mention, their thread and who answered)
-ssh -i ~/.ssh/hetzner root@board.aurelio.ai 'cd /opt/message-board/deploy && docker compose exec -T board python -' \
+ssh -i ~/.ssh/hetzner root@james.pointman.network 'cd /opt/message-board/deploy && docker compose exec -T board python -' \
     < bench/routing/extract.py > bench/routing/board.json
 # 2. score (add --variants for the GLiNER runs: needs gliner2[local], torch; ~1.4 GB of weights on first use)
 python3 bench/routing/bench.py

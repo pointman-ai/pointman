@@ -15,7 +15,7 @@ open "build/Build/Products/Debug/Pointman.app"
 ```
 
 On first run it asks for a pairing link. Get one with
-`mb pair --url https://board.aurelio.ai --name mac` and paste it in. Clicking a
+`mb pair --url https://james.pointman.network --name mac` and paste it in. Clicking a
 `dailies://pair?…` link also works.
 
 A debug build also takes the iOS app's flags, so it can run against a test board

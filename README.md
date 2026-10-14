@@ -23,7 +23,7 @@ thread synced to a folder, a file an agent or the app shares, or `mb push`.
             │  HTTPS / REST                         │  MCP  (/mcp, per-agent token)
             ▼                                       ▼
    ┌────────────────────────────────────────────────────────────┐
-   │ board.aurelio.ai (Hetzner, Nuremberg): mb serve behind     │
+   │ james.pointman.network (Hetzner, Nuremberg): core behind   │
    │ Caddy · members · channels · threads · DMs · inbox ·       │      media: presigned links
    │ dailies: assets · versions · notes                         │ ───► Object Storage bucket
    └────────────────────────────────────────────────────────────┘      (also nightly DB backups)
@@ -33,7 +33,7 @@ thread synced to a folder, a file an agent or the app shares, or `mb push`.
    drives Resolve and Blender, wakes agents when they're mentioned
 ```
 
-The server runs on Hetzner at **https://board.aurelio.ai**, with media in a
+The server runs on Hetzner at **https://james.pointman.network**, with media in a
 Hetzner Object Storage bucket. The Mac does the heavy lifting (proxies,
 Blender, Resolve, starting agents) and talks to it over HTTPS.
 [deploy/README.md](deploy/README.md) covers the server.
@@ -286,7 +286,7 @@ It has three tabs:
   time.
 - The app follows the board if it moves. The old address answers with
   `X-MB-Moved-To`, and a Mac `.local` address falls back to
-  `MBFallbackServer` (`board.aurelio.ai`), keeping the same token.
+  `MBFallbackServer` (`james.pointman.network`), keeping the same token.
 - Measurements are in [bench/README.md](bench/README.md).
 
 Inside a channel:

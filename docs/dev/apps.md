@@ -53,7 +53,7 @@ macos/MessageBoardMac/
 |---|---|---|
 | `CFBundleURLSchemes` | `messageboard`, `dailies` | links to files, threads and profiles, and pairing links |
 | `NSAppTransportSecurity` | arbitrary loads and local networking allowed | a board on the Mac speaks plain HTTP; the Hetzner board speaks HTTPS |
-| `MBFallbackServer` | `https://board.aurelio.ai` | where to go when a saved `.local` address can't be reached (section 8) |
+| `MBFallbackServer` | `https://james.pointman.network` | where to go when a saved `.local` address can't be reached (section 8) |
 | `UIBackgroundModes` (iOS) | `fetch`, `audio` | background inbox checks; review audio keeps playing |
 | `BGTaskSchedulerPermittedIdentifiers` (iOS) | `ai.aurelio.dailies.refresh` | the background refresh task |
 | `NSCameraUsageDescription` (iOS) | scanning the pairing QR code | |
@@ -71,7 +71,7 @@ macos/MessageBoardMac/
 | `status`, `statusError`, `agent`, `macOnline` | `GET /api/status`, refreshed by `refreshStatus()` |
 | `threadMedia: [Int: [ThreadMedia]]` | each thread's files in order, for paging between them |
 | `tab`, `paths: [Tab: [Route]]` | iPhone navigation (the Mac uses `Navigator`) |
-| `notice` | a banner such as "Moved to board.aurelio.ai" |
+| `notice` | a banner such as "Moved to james.pointman.network" |
 | `pair`, `unpair`, `follow(to:)`, `preferFallback`, `tryFallback` | pairing and moving boards (section 8) |
 | `open(_:in:)`, `handle(url:)`, `route(for:)`, `link(asset:version:time:)` | navigation and links (section 4) |
 
@@ -548,7 +548,7 @@ meta.chart (chart/v1, every field filled in by src/messageboard/server/charts.py
 
 1. **Get a link,** either way:
    - **From another of your devices** (James, thread 649 [1990]): Settings › **Pair a device** (`PairDeviceView`, `Support/Pairing.swift`) asks core for a one-time code (`POST /v1/me/pairings`, 10 minutes, works once) and shows its link, `dailies://pair?url=<board>&code=<code>`, as a QR with a countdown and Copy link. The QR never holds a token, and no node is involved.
-   - **`mb pair`** (`cmd_pair` in `src/messageboard/cli.py`) creates a `member` token and prints `dailies://pair?url=<board>&token=<token>&name=<name>`, with a QR code. For the Mac: `mb pair --url https://board.aurelio.ai --name mac`.
+   - **`mb pair`** (`cmd_pair` in `src/messageboard/cli.py`) creates a `member` token and prints `dailies://pair?url=<board>&token=<token>&name=<name>`, with a QR code. For the Mac: `mb pair --url https://james.pointman.network --name mac`.
 2. **Give it to the app.**
    - iPhone `PairingView`: scan the QR code (VisionKit `DataScannerViewController`, which accepts payloads starting `dailies://`), Paste pairing link, or enter a server and token.
    - Mac `PairingView`: paste the link (it fills in by itself if one is on the clipboard), or expand "Enter a server and token instead".

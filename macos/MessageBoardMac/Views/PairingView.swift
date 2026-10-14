@@ -6,13 +6,13 @@ import SwiftUI
 struct PairingView: View {
     @Environment(AppModel.self) private var model
     @State private var link = ""
-    @State private var server = "https://board.aurelio.ai"
+    @State private var server = "https://james.pointman.network"
     @State private var token = ""
     @State private var busy = false
     @State private var error: String?
     @State private var byHand = false
 
-    private let command = "pointman pair --url https://board.aurelio.ai --name mac"
+    private let command = "pointman pair --url https://james.pointman.network --name mac"
 
     var body: some View {
         VStack(spacing: 22) {
