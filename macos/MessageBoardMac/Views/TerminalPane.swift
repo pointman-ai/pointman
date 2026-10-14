@@ -177,9 +177,11 @@ struct MacTerminalCanvas: View {
 
     private func fontSize(_ space: CGSize, _ bytes: TerminalBytes) -> CGFloat {
         guard session.target.kind == .session, let pane = session.paneSize else { return Self.font }
-        let cell = bytes.cell(at: Float(Self.font))
+        // by the cell at its own font, never the one it has now: from that, each font it picked moved the fit, and two
+        // took turns for ever, the main thread busy (thread 1018 [10195])
+        let cell = bytes.fitCell
         let fit = min(space.width / (CGFloat(pane.cols) * cell.width), space.height / (CGFloat(pane.rows) * cell.height))
-        return max(7, min(Self.font, (Self.font * fit * 2).rounded(.down) / 2))     // half points, so it settles
+        return max(7, min(Self.font, (Self.font * fit * 2).rounded(.down) / 2))     // half points
     }
 }
 

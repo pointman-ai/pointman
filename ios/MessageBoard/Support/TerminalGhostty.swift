@@ -115,6 +115,10 @@ final class TerminalBytes {
     /// one cell, in points, as the surface last measured it at `cellFont`
     private(set) var cell: CGSize = .zero
     private(set) var cellFont: Float = TerminalEngine.fontSize
+    /// one cell at the terminal's own font (TerminalEngine.fontSize), as measured there: what a session's pane fits its
+    /// font by (`fitCell`). Scaled from the cell at another font, the fit moved with the font it had picked, and two
+    /// sizes took turns for ever with the main thread busy (termfix, thread 1018 [10195])
+    private(set) var ownCell: CGSize?
 
     @ObservationIgnored let memory: InMemoryTerminalSession
 
@@ -135,20 +139,30 @@ final class TerminalBytes {
         let measured = CGSize(width: CGFloat(grid.cellWidthPixels) / scale, height: CGFloat(grid.cellHeightPixels) / scale)
         if measured != cell { cell = measured }
         if font != cellFont { cellFont = font }
+        if font == TerminalEngine.fontSize, measured != ownCell { ownCell = measured }
     }
+
+    /// One cell at the terminal's own font, for fitting a font to a space: as measured there, or as JetBrains Mono's
+    /// em says before then. Never from the font the surface has now, so a fit doesn't move with the font it picks.
+    var fitCell: CGSize { ownCell ?? Self.estimate(at: TerminalEngine.fontSize) }
 
     /// One cell at a font size: as measured there, or scaled from what was (JetBrains Mono's 0.6 by 1.32 em
     /// before any, in Ghostty's points: 96 dpi on iOS).
     func cell(at size: Float) -> CGSize {
+        guard cell.width > 0 else { return Self.estimate(at: size) }
+        if size == cellFont { return cell }
+        let k = CGFloat(size / cellFont)
+        return CGSize(width: cell.width * k, height: cell.height * k)
+    }
+
+    /// JetBrains Mono's cell, 0.6 by 1.32 em, in Ghostty's points (96 dpi on iOS)
+    nonisolated static func estimate(at size: Float) -> CGSize {
         #if os(macOS)
         let em = CGFloat(size)
         #else
         let em = CGFloat(size) * 4 / 3
         #endif
-        guard cell.width > 0 else { return CGSize(width: 0.6 * em, height: 1.32 * em) }
-        if size == cellFont { return cell }
-        let k = CGFloat(size / cellFont)
-        return CGSize(width: cell.width * k, height: cell.height * k)
+        return CGSize(width: 0.6 * em, height: 1.32 * em)
     }
 
     /// the session, for Ghostty's writing thread to reach on the main actor
