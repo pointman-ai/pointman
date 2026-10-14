@@ -11,6 +11,74 @@ final class SmokeWindow: NSWindow {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    /// How it looks to AppKit's drawing and SwiftUI's (the glass, the traffic lights, `appearsActive`): in front, behind
+    /// others, or nil for AppKit's own answer. Set only while no keys are pressed: it's what `isKeyWindow` says too.
+    var looksInFront: Bool? {
+        didSet {
+            perform(NSSelectorFromString("_sendForcedWindowChangedKeyState"))
+            for name in [NSWindow.didResignKeyNotification, NSWindow.didResignMainNotification] where looksInFront == false {
+                NotificationCenter.default.post(name: name, object: self)
+            }
+            for name in [NSWindow.didBecomeKeyNotification, NSWindow.didBecomeMainNotification] where looksInFront != false {
+                NotificationCenter.default.post(name: name, object: self)
+            }
+        }
+    }
+    private func appKit(_ name: String) -> Bool {
+        let sel = NSSelectorFromString(name)
+        typealias Getter = @convention(c) (NSWindow, Selector) -> Bool
+        return unsafeBitCast(class_getMethodImplementation(NSWindow.self, sel), to: Getter.self)(self, sel)
+    }
+    override var isKeyWindow: Bool { looksInFront ?? super.isKeyWindow }
+    override var isMainWindow: Bool { looksInFront ?? super.isMainWindow }
+    @objc func hasKeyAppearance() -> Bool { looksInFront ?? appKit("hasKeyAppearance") }
+    @objc func hasMainAppearance() -> Bool { looksInFront ?? appKit("hasMainAppearance") }
+    @objc func _hasKeyAppearance() -> Bool { looksInFront ?? appKit("_hasKeyAppearance") }
+    @objc func _hasMainAppearance() -> Bool { looksInFront ?? appKit("_hasMainAppearance") }
+    @objc func _hasActiveAppearance() -> Bool { looksInFront ?? appKit("_hasActiveAppearance") }
+    @objc func _hasActiveAppearanceIgnoringKeyFocus() -> Bool { looksInFront ?? appKit("_hasActiveAppearanceIgnoringKeyFocus") }
+}
+
+/// The window as the window server draws it, glass and all (an app may capture its own windows without asking).
+@MainActor func capture(_ window: NSWindow) -> CGImage? {
+    typealias Create = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+    guard let sym = dlsym(dlopen(nil, RTLD_NOW), "CGWindowListCreateImage") else { return nil }
+    // just this window, its own bounds, at its backing's resolution
+    return unsafeBitCast(sym, to: Create.self)(.null, 1 << 3, UInt32(window.windowNumber), 1 | 8)?.takeRetainedValue()
+}
+
+/// The sidebar's look in `image` of `window`: its backdrop's lightness low in its empty part, and its brightest text
+/// (Today to Machines), each 0 to 1.
+@MainActor func sidebarLook(_ image: CGImage, _ window: NSWindow) -> (backdrop: Double, text: Double)? {
+    func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+    func named(_ v: NSView, _ part: String) -> Bool { String(describing: type(of: v)).contains(part) }
+    // the glass the sidebar's column is in (the toolbar's buttons are glass too)
+    guard let root = window.contentView?.superview,
+          let glass = all(root).first(where: { named($0, "ConcentricGlassEffectView") && all($0).contains { named($0, "SidebarStyleContext") } })
+    else { return nil }
+    let rep = NSBitmapImageRep(cgImage: image)
+    let frame = glass.convert(glass.bounds, to: nil), scale = Double(image.width) / root.bounds.width
+    func color(_ x: Double, _ y: Double) -> NSColor? {                             // window points, from the bottom
+        rep.colorAt(x: Int(x * scale), y: Int((root.bounds.height - y) * scale))?.usingColorSpace(.sRGB)
+    }
+    func lightness(_ x: Double, _ y: Double) -> Double {
+        guard let c = color(x, y) else { return 0 }
+        return 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent
+    }
+    var text = 0.0
+    for y in stride(from: frame.maxY - 95, to: frame.maxY - 250, by: -0.5) {      // under the search field
+        for x in stride(from: frame.minX + 40, to: frame.minX + 140, by: 0.5) { text = max(text, lightness(x, y)) }
+    }
+    return (lightness(frame.midX, frame.minY + frame.height * 0.25), text)
+}
+
+/// Whether SwiftUI in the window takes it to be in front (`appearsActive`), from a view of its own beside the app's
+/// content: the check waits for it to follow `looksInFront`.
+@MainActor var swiftUIInFront: Bool?
+struct InFrontProbe: View {
+    @Environment(\.appearsActive) private var inFront
+    var body: some View { Color.clear.onChange(of: inFront, initial: true) { _, now in swiftUIInFront = now } }
 }
 
 /// What reached the terminal: the bytes it would send its shell (Ghostty writes them on its own thread).
@@ -256,6 +324,7 @@ Task { @MainActor in
     terminal.controller = TerminalEngine.controller
     terminal.configuration = TerminalSurfaceOptions(backend: .inMemory(InMemoryTerminalSession(write: { bytes.add($0) }, resize: { _ in })))
     box.addSubview(terminal, positioned: .below, relativeTo: host)
+    box.addSubview(NSHostingView(rootView: InFrontProbe()), positioned: .below, relativeTo: terminal)
     window.contentView = box
     window.setFrame(rect, display: true)
     window.orderFrontRegardless()
@@ -1329,6 +1398,28 @@ Task { @MainActor in
           model.notice?.hasPrefix("Couldn't dismiss it") == true && model.needsRecords.map(\.id).contains("mac-m4/health/build")
           && model.needsYou == 3, "notice \(model.notice ?? "-"), records \(model.needsRecords.map(\.id)), badge \(model.needsYou)")
     model.notice = nil
+
+    // with the window behind others, the sidebar looks as it does in front (James, thread 1018 [9115]): macOS 26 drew
+    // its glass a flat grey and faded its text to a quarter
+    nav.sidebar = .channel(3)
+    var looks: [Bool: (backdrop: Double, text: Double)] = [:], followed: [Bool: Bool] = [:]
+    for inFront in [true, false] {
+        window.looksInFront = inFront
+        for _ in 0..<20 where swiftUIInFront != inFront { await settle(0.25) }   // under load it takes a while to follow
+        await settle(1.2)
+        followed[inFront] = swiftUIInFront == inFront
+        looks[inFront] = capture(window).flatMap { sidebarLook($0, window) }
+    }
+    window.looksInFront = nil
+    if let front = looks[true], let behind = looks[false] {
+        check("behind other windows, the sidebar keeps its backdrop and its text as in front",
+              followed[true] == true && followed[false] == true && abs(behind.backdrop - front.backdrop) < 0.08
+              && behind.text > front.text * 0.85,
+              String(format: "backdrop %.2f in front, %.2f behind; text %.2f in front, %.2f behind; SwiftUI followed in front %@, behind %@",
+                     front.backdrop, behind.backdrop, front.text, behind.text, "\(followed[true] == true)", "\(followed[false] == true)"))
+    } else {
+        check("behind other windows, the sidebar keeps its backdrop and its text as in front", false, "no capture of the window")
+    }
 
     let failed = results.filter { !$0.1 }
     print("\(results.count - failed.count) of \(results.count) passed")

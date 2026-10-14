@@ -15,6 +15,29 @@ extension View {
     }
 }
 
+// The sidebar with the window not in front (James, 1018 [9115]): macOS 26 turns its glass a flat grey
+// (Night's #0c1526 went #333a47) and fades the text on it to a quarter, washed out on a dark theme. The
+// glass takes that from the window, past anything set on it, so what's on it is told it's in front, and
+// the theme's sky covers the grey: the sky is what the glass shows in front. Only the picked row goes
+// quieter, as a Mac's selection does.
+
+extension EnvironmentValues {
+    /// Whether the window is in front, kept for what `inFrontLook` tells it is.
+    @Entry var windowInFront = true
+}
+
+extension View {
+    /// Looks as it does in front with the window behind others (`inFront`, the window's `appearsActive`):
+    /// its text, and with `backdrop` the theme's sky behind it while the window isn't in front.
+    func inFrontLook(_ inFront: Bool, backdrop: Bool = true) -> some View {
+        background {
+            if backdrop && !inFront { PaneBackdrop(style: .sky).ignoresSafeArea() }
+        }
+        .environment(\.appearsActive, true)
+        .environment(\.windowInFront, inFront)
+    }
+}
+
 // A list's picked row on the theme (MB-193; James, 649 [2949], [2951]): AppKit drew it as an opaque
 // grey slab over the sky whenever the list didn't have the keys (and in the accent when it did). The
 // list keeps its selection, its keys and VoiceOver's "selected"; only the drawing is ours: a tint of
@@ -35,12 +58,16 @@ extension EnvironmentValues {
 private struct PickedRowBackground: View {
     let picked: Bool
     @Environment(\.listHasKeys) private var keys
+    @Environment(\.appearsActive) private var appearsActive
+    @Environment(\.windowInFront) private var windowInFront
 
     var body: some View {
         // the accent while the list has the keys, the highlight's grey while it doesn't: with the same chip either way,
-        // ⌥⌘1 and ⌥⌘2 moved the keys between the sidebar and the list with nothing to show where they'd gone
+        // ⌥⌘1 and ⌥⌘2 moved the keys between the sidebar and the list with nothing to show where they'd gone. With
+        // the window behind others, the grey and quieter
+        let inFront = appearsActive && windowInFront
         RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-            .fill(picked ? (keys ? Tone.new : Tone.highlight).opacity(Fill.chip) : .clear)
+            .fill(picked ? (keys && inFront ? Tone.new : Tone.highlight).opacity(inFront ? Fill.chip : Fill.chip / 2) : .clear)
             .padding(.horizontal, 10)            // where AppKit drew its own
             .background(SystemSelectionOff())
     }

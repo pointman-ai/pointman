@@ -525,6 +525,7 @@ struct DetailToolbarSection: ViewModifier {
 struct Sidebar: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
+    @Environment(\.appearsActive) private var inFront
     @FocusState private var focused: Bool
     /// New (+) over the sidebar, while it shows: folded away, its item went into the toolbar's overflow, a lone »
     /// at the window's right edge (⌘N, ⌥⌘N and ⇧⌘N, and the list's own New Thread, stay)
@@ -593,6 +594,7 @@ struct Sidebar: View {
             }
         }
         .listStyle(.sidebar)
+        .inFrontLook(inFront)
         .focused($focused)
         .environment(\.listHasKeys, focused)
         .onChange(of: nav.sidebarFocus, initial: true) { _, now in   // ⌥⌘1: ↑↓ open what they move to
@@ -607,7 +609,7 @@ struct Sidebar: View {
             guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
             await model.projects.loadProjects(api, ws: ws)
         }
-        .safeAreaInset(edge: .bottom) { MacStatusFooter() }
+        .safeAreaInset(edge: .bottom) { MacStatusFooter().inFrontLook(inFront, backdrop: false) }
         .toolbar {
             if showsNew { ToolbarItem {
                 Menu {
@@ -694,6 +696,9 @@ struct MacStatusFooter: View {
             }
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
+        // the channels scrolled under it showed through (James, 1018 [9170]): the foot of the sky, as under a thread
+        .skyEdgeBackground(top: false)
+        .overlay(alignment: .top) { Divider() }
     }
 }
 
