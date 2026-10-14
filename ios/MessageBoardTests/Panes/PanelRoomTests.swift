@@ -1,11 +1,15 @@
 import XCTest
+#if os(macOS)
+@testable import Message_Board
+#else
 @testable import MessageBoard
+#endif
 
 /// Where a panel opened with no side named goes (PanelPlacement; James, thread 5179 [10027], [10042]): the
 /// longer side of the panel it's opened from, else the roomiest panel's, else a shorter side, as tiling window
 /// managers do.
 @MainActor
-final class PanelPlacementTests: XCTestCase {
+final class PanelRoomTests: XCTestCase {
     private let thread = Panel(content: .thread(1))
     private let inbox = Panel(content: PanelContent(kind: .inbox))
 
