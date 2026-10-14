@@ -270,11 +270,11 @@ class FakeAnthropic:
 TOKENS = {"input_tokens": 1000, "output_tokens": 120, "cache_read_input_tokens": 1290, "cache_creation_input_tokens": 0}
 
 
-def reply(changes, stop="end_turn"):
+def reply(changes, stop="end_turn", **tokens):
     """A reply that succeeded: the changes as the API's JSON, or a text as it is (a malformed one)."""
     text = changes if isinstance(changes, str) else json.dumps({"changes": changes})
     return SimpleNamespace(type="succeeded", message=SimpleNamespace(
-        stop_reason=stop, content=[SimpleNamespace(type="text", text=text)], usage=SimpleNamespace(**TOKENS)))
+        stop_reason=stop, content=[SimpleNamespace(type="text", text=text)], usage=SimpleNamespace(**TOKENS | tokens)))
 
 
 def errored(message):
@@ -287,7 +287,7 @@ def test_notes_start_where_the_writer_first_ran(t):
     api = FakeAnthropic()
     # the thread's posts before the writer's first pass are never noted: no backlog (morpheus, thread 7286 [10157])
     assert notes.due(conn, now) == [root]
-    assert notes.tick(conn, api, now=now) == {"ended": None, "sent": None} and api.server == {}
+    assert notes.tick(conn, api, now=now) == {"ended": None, "sent": None, "capped": False} and api.server == {}
     assert notes.started(conn) >= ps[-1] and notes.due(conn, now) == [] and notes.span_input(conn, root, now) is None
     first = notes.started(conn)
     new = post(conn, i, "Qdrant moved to its own box, with 1 GB", root, at=now - 3 * HOUR)
@@ -309,7 +309,7 @@ def test_the_writer_sends_due_spans_as_a_batch_and_applies_the_replies(t):
     assert req == notes.request(notes.span_input(conn, root, now)) and f"[{new[0]}] " in req["messages"][0]["content"]
     # in flight: nothing else goes, and the threads aren't sent again
     router = post(conn, i, "Unrelated: the router is down", at=now - 3 * HOUR, title="Router")
-    assert notes.tick(conn, api, now=now + 60) == {"ended": None, "sent": None} and len(api.server) == 1
+    assert notes.tick(conn, api, now=now + 60) == {"ended": None, "sent": None, "capped": False} and len(api.server) == 1
     api.end(bid, {f"t{root}-{new[-1]}": reply([{"action": "add", "kind": "status", "about": "vector store",
                                                 "note": "Qdrant moved to its own box, with 1 GB",
                                                 "post_ids": [new[0]]}]),
@@ -399,10 +399,53 @@ def test_a_restart_mid_batch_carries_on_with_its_id(t, monkeypatch):
     assert "lost" in db.loads(conn.execute("SELECT result FROM note_batches WHERE id = ?", (lost,)).fetchone()[0])
 
 
+def test_a_day_s_spend_is_capped(t, monkeypatch, caplog):
+    """No more than POINTMAN_NOTES_DAILY_USD a UTC day (shipwright, thread 7286 [10258]): a batch takes only the spans
+    whose worst cost fits in what's left of today's, and once none fits nothing goes until the next UTC day."""
+    conn, i, root, ps, now = t
+    monkeypatch.setattr(notes, "_capped_on", None)
+    noon = now - now % 86400 + 12 * HOUR
+    api = FakeAnthropic()
+    notes.tick(conn, api, now=noon)
+    a = post(conn, i, "Qdrant moved to its own box", root, at=noon - 3 * HOUR)
+    b = post(conn, i, "The loft lights are warmer at 3200 K", at=noon - 3 * HOUR + 1, title="Loft")
+    span_a, span_b = notes.span_input(conn, root, noon), notes.span_input(conn, b, noon)
+    cap = notes.worst(span_a) + notes.worst(span_b) / 2           # room for one span's worst, not two
+    out = notes.tick(conn, api, now=noon, daily_usd=cap)
+    assert api.ids(out["sent"]) == [f"t{root}-{a}"] and out["capped"]      # the loft waits
+    # that batch costs more than the cap: nothing more goes out today, and the cap is logged once
+    api.end(out["sent"], {f"t{root}-{a}": reply([], output_tokens=int(cap * 2 / 10 * 1e6))})
+    with caplog.at_level("WARNING", logger="messageboard.notes"):
+        out = notes.tick(conn, api, now=noon + 60, daily_usd=cap)
+        assert out["ended"]["usd"] > cap and (out["sent"], out["capped"]) == (None, True)
+        assert notes.tick(conn, api, now=noon + 120, daily_usd=cap) == {"ended": None, "sent": None, "capped": True}
+    assert sum("of the $" in r.getMessage() for r in caplog.records) == 1
+    assert notes.due(conn, noon + 120) == [b]                       # waiting, not dropped
+    # in the admin usage: the cap and today's spend
+    spent = notes.spend(conn, noon - 12 * HOUR, lambda t: "d", now=noon + 120)
+    assert spent["today_usd"] == pytest.approx(out_usd := spent["total"]["usd"]) and out_usd > cap
+    assert spent["daily_usd"] == 3.0 and usage.summary(conn, days=1)["notes"]["daily_usd"] == 3.0
+    # the next UTC day, it goes; and a cap of 0 sends nothing
+    assert notes.tick(conn, api, now=noon + 86400, daily_usd=0)["capped"]
+    out = notes.tick(conn, api, now=noon + 86400, daily_usd=cap)
+    assert api.ids(out["sent"]) == [f"t{b}-{b}"] and not out["capped"]
+
+
 def test_no_key_no_notes(monkeypatch, env):
     assert env["app"].state.ctx.notes is None             # the writer doesn't run; recall works as it did
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
-    assert notes.configured() == {"key": "sk-test", "model": "claude-sonnet-5-5", "thinking": "between_tools"}
+    assert notes.configured() == {"key": "sk-test", "model": "claude-sonnet-5-5", "thinking": "between_tools",
+                                  "daily_usd": 3.0}
+    monkeypatch.setenv("MB_NOTES_DAILY_USD", "0.5")
+    assert notes.configured()["daily_usd"] == 0.5
+    for bad in ("-1", "lots", "nan"):
+        monkeypatch.setenv("MB_NOTES_DAILY_USD", bad)
+        with pytest.raises(settings.SettingError, match="MB_NOTES_DAILY_USD"):
+            notes.configured()
+    monkeypatch.delenv("MB_NOTES_DAILY_USD")
+    monkeypatch.setenv("MB_NOTES_MODEL", "claude-unpriced-1")          # its spend couldn't be counted
+    with pytest.raises(settings.SettingError, match="no price"):
+        notes.configured()
     monkeypatch.setenv("MB_NOTES_MODEL", "claude-haiku-4-5-20251001")
     monkeypatch.setenv("MB_NOTES_THINKING", "default")
     assert notes.configured()["model"] == "claude-haiku-4-5-20251001" and notes.configured()["thinking"] == "default"

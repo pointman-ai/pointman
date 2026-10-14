@@ -125,6 +125,9 @@ SETTINGS: tuple[Setting, ...] = (
     S("NOTES_THINKING", "enum", "between_tools", "How much the notes writer's model thinks: `between_tools`, Sonnet "
       "5.5's least, `adaptive`, or `default` to send nothing (Haiku 4.5 thinks only when asked).", "search",
       values=("between_tools", "adaptive", "default")),
+    S("NOTES_DAILY_USD", "number", "3", "The most the notes writer spends a UTC day, in dollars, at the Batches "
+      "API's price. A batch takes only the threads whose worst cost fits in what's left of today's; the rest wait "
+      "for the next UTC day. 0 sends none. MorpheusBench's day was about $0.52.", "search"),
     S("RECALL_K", "number", "10", "The fusion's k: a result at rank r in a lane scores weight / (k + r + 1).",
       "search"),
     S("RECALL_RECENCY", "number", "0", "How much newer results count: each score is multiplied by "

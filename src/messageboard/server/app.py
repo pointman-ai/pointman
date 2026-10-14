@@ -762,12 +762,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             import anthropic
 
             client = anthropic.Anthropic(api_key=ctx.notes["key"])
-            log.info("notes: written by %s (thinking %s)", ctx.notes["model"], ctx.notes["thinking"])
+            log.info("notes: written by %s (thinking %s), at most $%.2f a UTC day", ctx.notes["model"],
+                     ctx.notes["thinking"], ctx.notes["daily_usd"])
             while not changes.closing:
                 def once():
                     conn = db.connect(db_path)
                     try:
-                        return notes.tick(conn, client, ctx.notes["model"], ctx.notes["thinking"])
+                        return notes.tick(conn, client, ctx.notes["model"], ctx.notes["thinking"],
+                                          daily_usd=ctx.notes["daily_usd"])
                     finally:
                         conn.close()
                 try:

@@ -38,6 +38,7 @@ from ..env import env
 from . import board, db, prices, settings, thread_status
 
 log = logging.getLogger("messageboard.notes")
+_capped_on: str | None = None   # the UTC day the cap was last logged: it's said once a day
 
 KINDS = ("decision", "cause", "fact", "status", "owner")
 QUIET = 2 * 3600            # seconds without a post that end a span
@@ -52,9 +53,10 @@ EVERY = 300                 # seconds between the writer's passes (app.py)
 BATCH = 200                 # spans at most in a batch
 THINKING = "between_tools"  # Sonnet 5.5's least thinking (it thinks by default); "default" sends none (Haiku 4.5)
 THINKINGS = ("between_tools", "adaptive", "default")
-MAX_TOKENS = 16000          # a reply's, thinking included
+MAX_TOKENS = 8000           # a reply's, thinking included (the bench's; replies run ~100 tokens)
 TRIES = 3                   # failed replies for a span before it's noted without notes
 BATCH_PRICE = 0.5           # the Batches API's price, of the list price, for every token
+DAILY_USD = 3.0             # what the writer may spend a UTC day (POINTMAN_NOTES_DAILY_USD); the bench's day: ~$0.52
 TOKENS = ("input", "output", "cache_read", "cache_write")
 
 # MorpheusBench's prompt and schema as its API replay has them (src/notes_api.py), which measured the writer as core
@@ -325,7 +327,8 @@ def apply(conn, thread: int, span: dict, changes: list[dict], now: float | None 
 
 def configured() -> dict | None:
     """The writer's settings ({"key", "model", "thinking"}), or None with no ANTHROPIC_API_KEY: notes are off. Read
-    when core starts (app.py), so a thinking it doesn't know stops core with the variable's name."""
+    when core starts (app.py), so a value it can't use stops core with the variable's name."""
+    cap = daily_usd()
     key = os.environ.get("ANTHROPIC_API_KEY")
     if not key:
         return None
@@ -336,7 +339,33 @@ def configured() -> dict | None:
     if thinking not in THINKINGS:
         raise settings.SettingError(f"{settings.given('NOTES_THINKING')}={thinking!r}: it's one of "
                                     f"{', '.join(THINKINGS)}")
-    return {"key": key, "model": model, "thinking": thinking}
+    if usd(model, dict.fromkeys(TOKENS, 0)) is None:
+        raise settings.SettingError(f"{settings.given('NOTES_MODEL')}={model!r} has no price in prices.py, so "
+                                    "POINTMAN_NOTES_DAILY_USD couldn't count what it spends")
+    return {"key": key, "model": model, "thinking": thinking, "daily_usd": cap}
+
+
+def daily_usd() -> float:
+    """What the writer may spend a UTC day, in dollars, at the Batches API's price (NOTES_DAILY_USD); 0 sends nothing."""
+    value = env("NOTES_DAILY_USD", "3").strip()
+    try:
+        cap = float(value)
+    except ValueError:
+        cap = -1.0
+    if not cap >= 0:
+        raise settings.SettingError(f"{settings.given('NOTES_DAILY_USD')}={value!r}: dollars a day, 0 or more")
+    return cap
+
+
+def _utc_day(t: float) -> str:
+    return datetime.fromtimestamp(t, timezone.utc).strftime("%Y-%m-%d")
+
+
+def worst(span: dict, model: str = MODEL) -> float:
+    """The most a span's request could cost (a batch's spans are paid for only once it has ended): its words at
+    three characters a token, uncached, and a reply of MAX_TOKENS."""
+    return usd(model, {"input": len(SYSTEM + prompt(span)) // 3, "output": MAX_TOKENS, "cache_read": 0,
+                       "cache_write": 0}) or 0.0
 
 
 def request(span: dict, model: str = MODEL, thinking: str = THINKING) -> dict:
@@ -372,15 +401,20 @@ def changes_in(result) -> tuple[list | None, str | None]:
 
 
 def tick(conn, client, model: str = MODEL, thinking: str = THINKING, now: float | None = None,
-         limit: int = BATCH) -> dict:
+         limit: int = BATCH, daily_usd: float = DAILY_USD) -> dict:
     """One pass of the writer (app.py, every EVERY seconds with ANTHROPIC_API_KEY set; `client` is an
     anthropic.Anthropic). The batch in flight, once it has ended, is applied (finish); then, with none in flight, the
     spans due go out as a new batch, one a thread (a thread's next span waits for this one's notes). The batch's id is
-    kept as soon as it's made, so a restart carries on with it. Returns {"ended": what finish did, or None, "sent":
-    the new batch's id, or None}."""
+    kept as soon as it's made, so a restart carries on with it.
+
+    The day's spend is capped (shipwright, thread 7286 [10258]): a batch takes only the spans whose worst cost
+    (worst()) the rest of today's `daily_usd` covers, so what ended batches cost a UTC day stays under it. Once no
+    span fits, nothing goes out until the next UTC day, said once in the log; the spans due wait. Returns {"ended":
+    what finish did, or None, "sent": the new batch's id, or None, "capped": whether the cap held spans back}."""
+    global _capped_on
     now = db.now() if now is None else now
     start(conn, now)
-    out = {"ended": None, "sent": None}
+    out = {"ended": None, "sent": None, "capped": False}
     row = conn.execute("SELECT * FROM note_batches WHERE ended_at IS NULL ORDER BY created_at LIMIT 1").fetchone()
     if row is not None:
         try:
@@ -397,10 +431,20 @@ def tick(conn, client, model: str = MODEL, thinking: str = THINKING, now: float 
             return out
         if batch is not None:
             out["ended"] = finish(conn, client, row, now)
+    spent = spend(conn, now - now % 86400, _utc_day, now)["today_usd"]
+    left = daily_usd - spent
     spans = {}
     for thread in due(conn, now, limit):
         if span := span_input(conn, thread, now):
+            if (cost := worst(span, model)) > left:
+                out["capped"] = True
+                continue                            # waits for tomorrow, or room in today's cap
+            left -= cost
             spans[f"t{thread}-{span['end']}"] = span
+    if out["capped"] and _capped_on != _utc_day(now):
+        _capped_on = _utc_day(now)
+        log.warning("notes: $%.2f spent today (UTC) of the $%.2f cap (POINTMAN_NOTES_DAILY_USD): threads due wait for "
+                    "room, or tomorrow", spent, daily_usd)
     if not spans:
         return out
     batch = client.messages.batches.create(requests=[{"custom_id": cid, "params": request(span, model, thinking)}
@@ -481,18 +525,25 @@ def usd(model: str, tokens) -> float | None:
     return None if full is None else full * BATCH_PRICE
 
 
-def spend(conn, since: float, day) -> dict:
+def spend(conn, since: float, day, now: float | None = None) -> dict:
     """The writer's batches that ended since `since`, by day (`day(t)` names a time's day): batches, spans, tokens and
-    their cost. For usage.summary, so the day's total is in the admin usage."""
+    their cost; and the cap (`daily_usd`) with what today's batches, by the UTC day, have cost (`today_usd`). For
+    usage.summary, so they're in the admin usage, and tick()."""
+    now = db.now() if now is None else now
+    midnight = now - now % 86400                    # the cap's day: UTC
     blank = lambda: {"batches": 0, "spans": 0, **dict.fromkeys(TOKENS, 0), "usd": 0.0}
-    total, by = blank(), {}
-    for r in conn.execute("SELECT * FROM note_batches WHERE ended_at >= ? ORDER BY ended_at", (since,)):
+    total, by, today = blank(), {}, 0.0
+    for r in conn.execute("SELECT * FROM note_batches WHERE ended_at >= ? ORDER BY ended_at", (min(since, midnight),)):
         cost = usd(r["model"], r) or 0.0
+        if r["ended_at"] >= midnight:
+            today += cost
+        if r["ended_at"] < since:
+            continue
         for bucket in (total, by.setdefault(day(r["ended_at"]), blank())):
             bucket["batches"] += 1
             bucket["spans"] += len(db.loads(r["spans"], {}))
             for k in TOKENS:
                 bucket[k] += r[k]
             bucket["usd"] += cost
-    return {"total": total, "by_day": [{"day": d, **v} for d, v in sorted(by.items())], "batch_price": BATCH_PRICE}
-
+    return {"total": total, "by_day": [{"day": d, **v} for d, v in sorted(by.items())], "batch_price": BATCH_PRICE,
+            "today_usd": today, "daily_usd": daily_usd()}

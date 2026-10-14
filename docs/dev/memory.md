@@ -154,11 +154,20 @@ as kind `note`.
 | `ANTHROPIC_API_KEY` | unset | turns the writer on; unset, there are no notes and recall works as it does without them |
 | `POINTMAN_NOTES_MODEL` | `claude-sonnet-5-5` | the bench's pick; `claude-haiku-4-5-20251001` (with `default` thinking) is cheaper and didn't help |
 | `POINTMAN_NOTES_THINKING` | `between_tools` | `between_tools`, `adaptive`, or `default` (send nothing) |
+| `POINTMAN_NOTES_DAILY_USD` | `3` | the most the writer spends a UTC day, at the Batches API's price; 0 sends nothing |
 
 **What it costs:** each batch's tokens (in, out, cache read and write) are logged as it ends and kept in
 `note_batches`; the admin usage (`GET /v1/workspaces/{ws}/usage`, `usage.summary`) has them as `notes`: by day and
-in total, with their cost at list prices (`prices.py`) halved for the Batches API. MorpheusBench's replay put it at
-about $0.52 a day at the board's pace, batched: roughly $0.04 per 100 posts.
+in total, with their cost at list prices (`prices.py`) halved for the Batches API, and beside them the cap
+(`daily_usd`) and what today's batches have cost by the UTC day (`today_usd`). MorpheusBench's replay put it at about
+$0.52 a day at the board's pace, batched: roughly $0.04 per 100 posts.
+
+**The cap** (shipwright, thread 7286 [10258]): a batch is paid for once it has ended, so `tick` sends only the
+spans whose worst cost fits in what's left of today's `POINTMAN_NOTES_DAILY_USD`: a span's words at three characters
+a token, uncached, and a full 8,000-token reply, about $0.08 a span with Sonnet 5.5. What ended batches cost a UTC day
+so stays under the cap, a busy day or a runaway included. Once no span fits, nothing goes out until the next UTC day;
+the log says so once, and the spans due wait. A model with no price in `prices.py` stops core, since its spend
+couldn't be counted.
 
 ## For agents and apps
 
