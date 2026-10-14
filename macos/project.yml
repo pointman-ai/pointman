@@ -270,10 +270,11 @@ targets:
         # where the board lives if the saved server can't be reached (it moved there from the Mac)
         MBFallbackServer: https://james.pointman.network
         # Sign in with Pointman (Support/SignIn.swift, thread 9927): the apps' WorkOS client (public: PKCE, no secret)
-        # and api.pointman.ai. Empty until staging has a client, and then there's no Sign in button; MBAuthURL only if
-        # AuthKit gets a domain of its own (api.workos.com otherwise)
-        MBAuthClientID: ""
-        MBAccountsURL: ""
+        # and api.pointman.ai: WorkOS's Production client (shipwright, 9927 [10574]; Staging's is
+        # client_01M4XFK6X9VXYWMQ9A4H45Y9XV), and AuthKit on its own domain, auth.pointman.ai
+        MBAuthClientID: client_01M4XFK7TH6WPVVSE4MWJM2TZX
+        MBAccountsURL: https://api.pointman.ai
+        MBAuthURL: https://auth.pointman.ai
         # a thread dragged onto a panel (Tiles): its own type, so the reply box and file drops leave it alone
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: ai.aurelio.messageboard.thread

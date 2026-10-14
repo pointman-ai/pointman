@@ -38,9 +38,15 @@ struct AccountsConfig: Equatable {
         #else
         let given: [String?] = [nil, nil, nil]
         #endif
+        return from(given: given) { Bundle.main.object(forInfoDictionaryKey: $0) as? String }
+    }
+
+    /// The config from launch arguments first, then the app's Info.plist (`info`): none, so no Sign in button, until
+    /// both a client ID and api.pointman.ai's URL are set.
+    static func from(given: [String?], info: (String) -> String?) -> AccountsConfig? {
         func value(_ key: String, _ given: String?) -> String? {
             if let given, !given.isEmpty { return given }
-            let set = (Bundle.main.object(forInfoDictionaryKey: key) as? String)?.trimmingCharacters(in: .whitespaces)
+            let set = info(key)?.trimmingCharacters(in: .whitespaces)
             return set?.isEmpty == false ? set : nil
         }
         guard let id = value("MBAuthClientID", given[0]), let accounts = value("MBAccountsURL", given[1]).flatMap(URL.init(string:))

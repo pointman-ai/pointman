@@ -427,8 +427,19 @@ final class SignInTests: XCTestCase {
         XCTAssertFalse(SignInFlow.cancelled(URLError(.timedOut)))
     }
 
-    func testNoButtonUntilTheAppHasAClient() {
-        // the test host's Info.plist has both empty, and no launch arguments set them
-        XCTAssertNil(AccountsConfig.current)
+    /// No Sign in button until both a client ID and api.pointman.ai's URL are set; AuthKit's own domain is optional.
+    func testNoButtonUntilTheAppHasAClient() throws {
+        let none: [String?] = [nil, nil, nil]
+        XCTAssertNil(AccountsConfig.from(given: none) { _ in nil })
+        XCTAssertNil(AccountsConfig.from(given: none) { ["MBAuthClientID": "client_1", "MBAccountsURL": " "][$0] }, "a blank URL")
+        XCTAssertNil(AccountsConfig.from(given: none) { ["MBAccountsURL": "https://api.pointman.ai"][$0] }, "no client")
+        let set = try XCTUnwrap(AccountsConfig.from(given: none) {
+            ["MBAuthClientID": "client_1", "MBAccountsURL": "https://api.pointman.ai", "MBAuthURL": "https://auth.pointman.ai"][$0]
+        })
+        XCTAssertEqual(set.clientID, "client_1")
+        XCTAssertEqual(set.accounts.absoluteString, "https://api.pointman.ai")
+        XCTAssertEqual(set.auth.absoluteString, "https://auth.pointman.ai")
+        let launched = try XCTUnwrap(AccountsConfig.from(given: ["client_2", "http://127.0.0.1:9", nil]) { _ in nil })
+        XCTAssertEqual(launched.clientID, "client_2", "launch arguments first, for the stand-in")
     }
 }

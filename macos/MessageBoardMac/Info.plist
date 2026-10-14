@@ -38,9 +38,11 @@
 	<key>LSMinimumSystemVersion</key>
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>MBAccountsURL</key>
-	<string></string>
+	<string>https://api.pointman.ai</string>
 	<key>MBAuthClientID</key>
-	<string></string>
+	<string>client_01M4XFK7TH6WPVVSE4MWJM2TZX</string>
+	<key>MBAuthURL</key>
+	<string>https://auth.pointman.ai</string>
 	<key>MBFallbackServer</key>
 	<string>https://james.pointman.network</string>
 	<key>NSAppTransportSecurity</key>
