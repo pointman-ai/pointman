@@ -12,7 +12,7 @@ from contextlib import contextmanager
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import board, db, mcp_tools, sessions
+from messageboard.server import agent_moves, board, db, mcp_tools, sessions
 from messageboard.server.admin import hash_token
 from messageboard.server.app import create_app
 from tests.fake_waker import open_run
@@ -819,6 +819,8 @@ def test_a_failed_second_job_resumes_the_agent_where_it_was(core):
         ("spark-triage", "S-spark", "/Users/j/spark", j2, False)
     assert "to" not in p and "conversation" not in p                   # a move within studio
     finish(c, nixos, j2, "failed")                                      # told again: no second job 3
+    job = conn.execute("SELECT * FROM requests WHERE id = ?", (j2,)).fetchone()
+    agent_moves._back(conn, job, db.loads(job["params"], {}))           # nor when it's asked for again
     assert len([j for j in jobs(conn) if j["params"].get("back_from") == j2]) == 1
 
     j2 = second_job()                                                   # cancelled from the apps: the same

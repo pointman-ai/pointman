@@ -97,8 +97,8 @@ def _back(conn, job, params: dict) -> None:
         return
     back = {**{k: params.get(k) for k in SETTINGS}, "dry_run": False, "folder": params.get("from_folder"),
             "back_from": job["id"]}
-    if conn.execute("SELECT 1 FROM requests WHERE kind = ? AND params LIKE ?",
-                    (KIND, f'%"back_from": {job["id"]}%')).fetchone():
+    if conn.execute("SELECT 1 FROM requests WHERE kind = ? AND params::jsonb ->> 'back_from' = ?",
+                    (KIND, str(job["id"]))).fetchone():
         return
     t = db.now()
     conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id, created_at,
