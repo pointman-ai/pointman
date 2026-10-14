@@ -176,7 +176,7 @@ struct BoardCommands: Commands {
     /// Its title in the View menu.
     static func title(_ id: String, _ model: AppModel) -> String {
         switch id {
-        case "view.terminal": model.terminalShown ? "Hide Terminal" : "Show Terminal"
+        case "view.terminal": "Show Terminal"
         // the focused terminal handed to an agent, or taken back, by its keys (thread 7347)
         case "terminal.let_agent": "Let an Agent into the Terminal…"
         case "terminal.take_back": "Take Back the Terminal"

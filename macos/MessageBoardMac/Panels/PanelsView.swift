@@ -97,12 +97,12 @@ struct PanelsView: View {
         .onChange(of: nav.thread, initial: true) { _, thread in
             if let thread { panels.show(thread: thread) } else { panels.clearThread() }
         }
-        // a terminal opened elsewhere: into a terminal panel where the window has them; without any, the
-        // window's right holds one, as before, so the ones before it end
-        .onChange(of: model.terminal?.id) { _, id in
+        // a terminal opened elsewhere (a machine's row, an agent's session from its thread) goes in a terminal panel, as
+        // one opened in a panel does: there's no pane for it on the window's right (James, 5179 [10123]). Initial too: one
+        // opened while a project's board had the window gets its panel once the panels are back
+        .onChange(of: model.terminal?.id, initial: true) { _, id in
             guard let id = id?.uuidString else { return }
-            if panels.hasTerminal { withAnimation(.snappy(duration: 0.2)) { panels.placeTerminal(id) } }
-            else { for s in model.terminals where s.id.uuidString != id { model.dismissTerminal(s) } }
+            withAnimation(.snappy(duration: 0.2)) { panels.placeTerminal(id) }
         }
         // a sign-in's page goes once its value is stored: its panel, or the page open over the thread
         .onReceive(NotificationCenter.default.publisher(for: .signInDone)) { note in
@@ -313,6 +313,11 @@ private struct PanelFrame: View {
             }
             Spacer(minLength: Space.s)
             Group {
+                // an agent's session: Take over and Give back (James, 5179 [10123])
+                if panel.content?.kind == .terminal,
+                   let s = panel.content?.session.flatMap({ id in model.terminals.first { $0.id.uuidString == id } }), s.outsideApp == nil {
+                    TerminalKeysButton(session: s).foregroundStyle(.tint)
+                }
                 Button { panels.focus(panel.id); panels.split(.h) } label: { Image(systemName: "rectangle.split.2x1") }
                     .help(Keys.shared.hint("Split right", "panels.split_right"))
                 Button { panels.focus(panel.id); panels.split(.v) } label: { Image(systemName: "rectangle.split.1x2") }

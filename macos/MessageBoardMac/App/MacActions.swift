@@ -97,7 +97,7 @@ struct MacActions {
         case "view.actual_size": zoom(0)
         case "view.zoom_in": zoom(1)
         case "view.zoom_out": zoom(-1)
-        case "view.terminal": model.terminalShown.toggle()
+        case "view.terminal": if let s = model.terminal { nav.show(terminal: s) }
         case "terminal.take_back": focusedTerminal?.takeBack()
         case "terminal.let_agent": if let s = focusedTerminal { post(.letAgent, s.id.uuidString) }
         case "view.shortcuts": post(.keyMap)

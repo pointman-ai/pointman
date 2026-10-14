@@ -2,43 +2,28 @@ import AppKit
 import GhosttyTerminal
 import SwiftUI
 
-// The terminal on the Mac (MB-265): a pane on the right of the thread column (an inspector, as a
-// project card is), with the live banner on top and Ghostty's terminal under it. A session opens read-only:
-// the agent's pane at its own size, the font made small enough to fit, until "Take the keys". Hide
-// (⌥⌘T) puts it away and leaves it open under a banner. The logic is Support/Terminals.swift (shared).
+// The terminal on the Mac (MB-265): a panel, as every terminal is one (James, 5179 [10123]: an agent's session opened
+// from its thread had a pane of its own on the window's right), with Ghostty's terminal under its bar. A session
+// opens read-only: the agent's pane at its own size, the font made small enough to fit, until Take over. The logic is
+// Support/Terminals.swift (shared).
 
 struct TerminalPane: View {
     @Environment(AppModel.self) private var model
     @Environment(\.panelBar) private var bar
     let session: TerminalSession
-    /// in a Tiles panel (TerminalPanel): the panel's own strip closes it, so no Hide
-    var inPanel = false
-    /// in a panel: Open again puts the new session there, and Done gives the panel back its opener
+    /// Open again puts the new session in its panel, and Done gives the panel back its opener
     var reopened: ((TerminalSession) -> Void)? = nil
     var done: (() -> Void)? = nil
 
     var body: some View {
-        if inPanel {
-            // the panel is the terminal, under its bar (James, 4841 [5719]: no live box); a session's keys
-            // are a button over it, and the bar's close ends it
-            screen(UnevenRoundedRectangle(cornerRadii: .init(topLeading: bar == .always ? 0 : Radius.card, bottomLeading: Radius.card,
-                                                             bottomTrailing: Radius.card, topTrailing: bar == .always ? 0 : Radius.card),
-                                          style: .continuous))
-                .overlay(alignment: .bottomTrailing) { if session.outsideApp == nil { keysButton.padding(Space.m) } }
-        } else {
-            VStack(spacing: Space.s) {
-                HStack(spacing: Space.s) {
-                    TerminalLiveBanner(session: session)
-                    Button { model.terminalShown = false } label: { Image(systemName: "sidebar.trailing") }
-                        .buttonStyle(.plain).hoverTarget()
-                        .help(Keys.shared.hint("Hide the terminal; it stays open", "view.terminal"))
-                        .accessibilityLabel("Hide the terminal")
-                }
-                screen(MacTerminalCanvas.card)
-                if session.outsideApp == nil { keysBar }
+        // the panel is the terminal, under its bar (James, 4841 [5719]: no live box), and the bar's close ends it; a
+        // session's Take over and Give back are on the bar, and over the terminal's corner when there's no bar
+        screen(UnevenRoundedRectangle(cornerRadii: .init(topLeading: bar == .always ? 0 : Radius.card, bottomLeading: Radius.card,
+                                                         bottomTrailing: Radius.card, topTrailing: bar == .always ? 0 : Radius.card),
+                                      style: .continuous))
+            .overlay(alignment: .bottomTrailing) {
+                if session.outsideApp == nil && bar == .hidden { TerminalKeysButton(session: session).buttonStyle(.bordered).padding(Space.m) }
             }
-            .padding(Space.m)
-        }
     }
 
     private func screen(_ shape: UnevenRoundedRectangle) -> some View {
@@ -86,41 +71,6 @@ struct TerminalPane: View {
             MarkLoader().controlSize(.small)
             Text(session.phase == .connecting ? "Connecting to the board…" : "Opening on \(session.target.machine)…")
                 .font(.callout).foregroundStyle(.white.opacity(0.8))
-        }
-    }
-
-    /// In a panel, a session's keys over its corner: take them to type, give them back to watch.
-    @ViewBuilder private var keysButton: some View {
-        if session.isLive && session.target.kind == .session {
-            if session.keysOn {
-                Button { session.takeKeys(false) } label: { Label("Give back the keys", systemImage: "eye") }
-                    .buttonStyle(.bordered)
-                    .help("Watch again; the agent's session stops taking your typing")
-            } else if TerminalTyping.allowed {
-                Button { session.takeKeys() } label: { Label("Take the keys", systemImage: "keyboard") }
-                    .inkButton()
-                    .help("Type into the agent's session")
-                    .accessibilityIdentifier("terminal-take-keys")
-            }
-        }
-    }
-
-    /// A session: read-only until you take the keys, and back. A shell has them from the start.
-    @ViewBuilder private var keysBar: some View {
-        if session.isLive && session.target.kind == .session {
-            HStack(spacing: Space.m) {
-                Label(session.keysOn ? "You have the keys" : "Watching", systemImage: session.keysOn ? "keyboard" : "eye")
-                    .font(.callout).foregroundStyle(.secondary)
-                Spacer(minLength: Space.s)
-                if session.keysOn {
-                    Button("Give back the keys") { session.takeKeys(false) }
-                } else if TerminalTyping.allowed {
-                    Button { session.takeKeys() } label: { Label("Take the keys", systemImage: "keyboard") }
-                        .inkButton()
-                        .help("Type into the agent's session")
-                        .accessibilityIdentifier("terminal-take-keys")
-                }
-            }
         }
     }
 }
@@ -334,34 +284,36 @@ struct MacTerminalScreen: NSViewRepresentable {
     }
 }
 
-extension View {
-    /// The terminal's pane on the right of the thread, while one is open and shown, and no panel has it.
-    func terminalPane(_ model: AppModel, inPanel: Bool = false) -> some View {
-        inspector(isPresented: Binding(get: { model.terminalShown && model.terminal != nil && !inPanel },
-                                       set: { model.terminalShown = $0 })) {
-            Group {
-                if let session = model.terminal { TerminalPane(session: session) }
-            }
-            .paneBackdrop(.sky)
-            .inspectorColumnWidth(min: 420, ideal: 640, max: 1200)
+/// Over a project's board while a terminal is open: its panel isn't on screen there (TerminalBannerInset).
+struct MacTerminalBanner: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        if let session = model.terminal {
+            TerminalLiveBanner(session: session)
+                .frame(maxWidth: 640)
+                .padding(.horizontal, Space.m).padding(.vertical, Space.xs)
+                .transition(.move(edge: .top).combined(with: .opacity))
         }
     }
 }
 
-/// Over the window's columns while a terminal is open and its pane is hidden.
-struct MacTerminalBanner: View {
-    @Environment(AppModel.self) private var model
-    /// a project's board has the window: there's no pane, so the banner stays
-    var always = false
-    /// a Tiles panel shows the terminal: no banner over it
-    var inPanel = false
+/// An agent's session's keys (James, 5179 [10123]): Take over to type in it, Give back to watch again. On its panel's
+/// bar, or over the terminal's corner when the panel has no bar.
+struct TerminalKeysButton: View {
+    let session: TerminalSession
 
     var body: some View {
-        if let session = model.terminal, always || (!model.terminalShown && !inPanel) {
-            TerminalLiveBanner(session: session, show: always ? nil : { model.terminalShown = true })
-                .frame(maxWidth: 640)
-                .padding(.horizontal, Space.m).padding(.vertical, Space.xs)
-                .transition(.move(edge: .top).combined(with: .opacity))
+        if session.isLive && session.target.kind == .session {
+            if session.keysOn {
+                Button { session.takeKeys(false) } label: { Label("Give back", systemImage: "eye") }
+                    .help("Watch again; the agent's session stops taking your typing")
+                    .accessibilityIdentifier("terminal-give-back")
+            } else if TerminalTyping.allowed {
+                Button { session.takeKeys() } label: { Label("Take over", systemImage: "keyboard") }
+                    .help("Type into the agent's session")
+                    .accessibilityIdentifier("terminal-take-keys")
+            }
         }
     }
 }

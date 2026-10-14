@@ -95,6 +95,21 @@ final class SentBytes: @unchecked Sendable {
     func add(_ data: Data) { lock.withLock { chunks.append(Array(data)) } }
 }
 
+/// Core's stream for one terminal, as its opener sees it: the node's `opened` for term_1, a pane bigger than any panel
+/// (an agent's session, 200 × 60), then nothing, and what's sent goes nowhere. A terminal that's live without a core (8f).
+final class OpenedSocket: TermSocket {
+    private var said = false
+    func send(_ frame: [String: Any]) {}
+    func receive() async throws -> [String: Any] {
+        if !said {
+            said = true
+            return ["t": "term_ctl", "id": "term_1", "op": "opened", "cols": 200, "rows": 60]
+        }
+        while true { try await Task.sleep(for: .seconds(3600)) }
+    }
+    func close() {}
+}
+
 /// Ends the run as a failure, never a crash: a trap in an app shows macOS's "quit unexpectedly" dialog on the
 /// screen of whoever's at the Mac, who took it for Pointman (loupe, thread 5827 [6990]).
 func stop(_ why: String) -> Never {
@@ -1039,6 +1054,55 @@ Task { @MainActor in
     window.makeFirstResponder(nil)
     await settle(0.4)
 
+    // 8f. an agent's terminal, opened from its thread, is a terminal panel like any other (James, 5179 [10123]: it had a
+    // pane of its own on the window's right): it gets a panel beside the focused one, focused, read-only to start, and
+    // Take over and Give back are on its bar. As openTerminal does before its stream, then a stream that says it's open.
+    // Its pane is bigger than the panel, so its font is fitted smaller, and settles (it flipped between two for ever)
+    var barShown = kept?.values ?? [:]
+    barShown[AppConfig.barKey] = .string("always")
+    model.adoptConfig(AppConfig(version: (kept?.version ?? 0) + 5, values: barShown))
+    window.setFrame(NSRect(x: roomBefore.minX, y: roomBefore.minY, width: roomBefore.width + 1600, height: roomBefore.height),
+                    display: true)
+    nav.panels.focus(east)
+    await settle(0.4)
+    let panelsBefore = nav.panels.tree.leaves.count
+    let agentTerminal = TerminalSession(.session("scene", on: "mac-m4"))
+    model.terminals.append(agentTerminal)
+    model.terminal = agentTerminal
+    Task { await agentTerminal.start(socket: { OpenedSocket() }, open: { _ in "term_1" }, sealedKey: "") }
+    await settle(2.5)
+    let holder = nav.panels.tree.leaves.first { $0.content?.session == agentTerminal.id.uuidString }
+    let agentOpened = (agentTerminal.isLive, agentTerminal.keysOn, PanelTitles.subtitle(holder?.content, model: model) ?? "-")
+    var agentFonts: [Float] = []
+    for _ in 0..<4 {
+        agentFonts.append(MacTerminalViewCache.view(for: agentTerminal).fontSize ?? 0)
+        await settle(0.3)
+    }
+    let fitted = agentFonts[0] >= 7 && agentFonts[0] < Float(TerminalEngine.fontSize) && Set(agentFonts).count == 1
+    var tookOver = false, gaveBack = false
+    if let id = holder?.id, let f = PanelKeys.frames[id] {
+        let at = CGPoint(x: f.maxX - 150, y: f.minY + 15)                   // Take over, left of the bar's four buttons
+        mouse(.leftMouseDown, at)
+        mouse(.leftMouseUp, at)
+        await settle(0.6)
+        tookOver = agentTerminal.keysOn
+        mouse(.leftMouseDown, at)                                             // Give back, in its place
+        mouse(.leftMouseUp, at)
+        await settle(0.6)
+        gaveBack = tookOver && !agentTerminal.keysOn
+    }
+    check("an agent's terminal opened from its thread gets a terminal panel, focused and read-only, its font fitted and still, with Take over and Give back on its bar",
+          holder != nil && nav.panels.focused == holder?.id && nav.panels.tree.leaves.count == panelsBefore + 1
+          && agentOpened.0 && !agentOpened.1 && agentOpened.2.contains("read-only") && fitted && tookOver && gaveBack,
+          "panel \(holder != nil), focused \(nav.panels.focused == holder?.id), panels \(panelsBefore) → \(nav.panels.tree.leaves.count), "
+          + "live \(agentOpened.0), keys \(agentOpened.1), bar says \"\(agentOpened.2)\", fonts \(agentFonts), took over \(tookOver), gave back \(gaveBack)")
+    model.dismissTerminal(agentTerminal)
+    if let id = holder?.id { nav.panels.close(id) }
+    window.setFrame(roomBefore, display: true)
+    if let kept { model.adoptConfig(AppConfig(version: kept.version + 6, values: kept.values)) }
+    window.makeFirstResponder(nil)
+    await settle(0.4)
+
     // 9. app.links.open (5404 [7152]): a web link opens in a page panel beside the thread, or is the browser's
     let pages = { nav.panels.tree.leaves.filter { $0.content?.kind == .page }.count }
     let pagesBefore = pages()
@@ -1259,7 +1323,8 @@ Task { @MainActor in
 
     // zoomed in, a window narrower than its content needs grows to it and keeps it as its least, so nothing is cut
     // off and resizing moves the content (thread 649 [8228]: it held the content at its least, still and cut off).
-    // A window of its own, its content the window's as in the app, with the terminal's pane open: 150% needs ~1600.
+    // A window of its own, its content the window's as in the app, with a project's card open beside its board: an
+    // inspector, as the terminal's pane on the right was, which this had open until terminals became panels (5179 [10123]).
     let roomy = SmokeWindow(contentRect: NSRect(x: -9000, y: 200, width: 1200, height: 800),
                             styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
     roomy.identifier = NSUserInterfaceItemIdentifier("resize-smoke")       // not "main": PanelKeys leaves it alone
@@ -1268,20 +1333,18 @@ Task { @MainActor in
         MainWindow().environment(model).environment(nav).lookScheme()
     })
     roomy.orderFrontRegardless()
-    let pane = TerminalSession(.shell(on: "mac-m4", in: nil))
-    model.terminals.append(pane)
-    model.terminal = pane
-    model.terminalShown = true
+    let sidebarBefore = nav.sidebar
+    nav.sidebar = .roadmap
+    nav.item = "MB-1"
     UserDefaults.standard.set(1.5, forKey: AppZoom.key)
     await settle(2)
     let roomyBox = zoomBox(roomy.contentView!), held = roomy.contentMinSize.width
     let content = roomyBox.flatMap { splitItems($0).first }?.frame.width ?? .infinity
-    check("at 150% with the terminal's pane open, the window grows to its content's least size and holds it there, nothing cut off",
+    check("at 150% with a card open beside the board, the window grows to its content's least size and holds it there, nothing cut off",
           held > 1200 && roomy.contentRect(forFrameRect: roomy.frame).width >= held - 1 && content <= (roomyBox?.bounds.width ?? 0) + 1,
           "least \(Int(held)), window \(Int(roomy.frame.width)), content \(Int(content)) in \(Int(roomyBox?.bounds.width ?? -1))")
-    model.terminalShown = false
-    model.terminal = nil
-    model.terminals.removeAll { $0 === pane }
+    nav.item = nil
+    nav.sidebar = sidebarBefore
     roomy.orderOut(nil)
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
     await settle(0.8)

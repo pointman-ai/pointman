@@ -172,9 +172,9 @@ on = ["mac"]
 
 [[action]]
 id = "view.terminal"
-name = "Show or Hide Terminal"
+name = "Show Terminal"
 keys = ["ctrl+`", "opt+cmd+t"]
-doc = "Show or hide the open terminal beside the thread"
+doc = "Go to the open terminal's panel, with its keys"
 on = ["mac"]
 
 [[action]]

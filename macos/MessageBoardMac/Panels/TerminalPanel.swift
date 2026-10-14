@@ -19,7 +19,7 @@ struct TerminalPanel: View {
     var body: some View {
         Group {
             if let session {
-                TerminalPane(session: session, inPanel: true, reopened: take, done: { take(nil) })
+                TerminalPane(session: session, reopened: take, done: { take(nil) })
             } else {
                 opener
             }
