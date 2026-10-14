@@ -78,3 +78,34 @@ def sweep(conn) -> list[int]:
                             ON CONFLICT (thread_id, handle, reason) DO UPDATE SET at = excluded.at""",
                          (f["root"], m["handle"], why, now))
     return made
+
+
+BLOCKED = "is asking a question (blocked)"
+
+
+def refused(conn, request, message: str | None) -> int | None:
+    """A wake or prompt its node refused because the agent's session is stuck on a question (thread 7940 [9786]:
+    shipwright, loupe and nodemove sat on Claude Code's start-up question for up to 31 hours, every mention
+    refused, and the board said nothing): told in the thread of the post it carried, once a day per thread and
+    agent, as the other can't-answer notices are. The post made, if one was."""
+    if BLOCKED not in (message or "") or not request["post_id"] or not request["member_id"]:
+        return None
+    m = conn.execute("SELECT handle, machine FROM members WHERE id = ?", (request["member_id"],)).fetchone()
+    post = conn.execute("SELECT COALESCE(thread_id, id) AS root, channel_id FROM messages WHERE id = ?",
+                        (request["post_id"],)).fetchone()
+    me = thread_status.board_member(conn)
+    if m is None or post is None or me is None:
+        return None
+    now = db.now()
+    told = conn.execute("SELECT at FROM unheard WHERE thread_id = ? AND handle = ? AND reason = 'blocked'",
+                        (post["root"], m["handle"])).fetchone()
+    if told is not None and now - told["at"] < AGAIN:
+        return None
+    where = request["machine"] or m["machine"] or "its machine"
+    text = (f"🔇 `@{m['handle']}`'s session on {where} is stuck on a question, so it can't take this. Answer it in "
+            f"its terminal (the apps' Needs you, or its pane on {where}), and it hears this next.")
+    made = board.post(conn, post["channel_id"], me, text, thread_id=post["root"])
+    conn.execute("""INSERT INTO unheard (thread_id, handle, reason, at) VALUES (?, ?, 'blocked', ?)
+                    ON CONFLICT (thread_id, handle, reason) DO UPDATE SET at = excluded.at""",
+                 (post["root"], m["handle"], now))
+    return made

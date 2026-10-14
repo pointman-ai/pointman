@@ -861,6 +861,20 @@ async fn core_wakes_resident_agents_through_the_node() {
     send(33, "agent.stop", json!({"handle": "scout"}), "studio");
     patched(&mut core, "/v1/node/requests/33").await;
 
+    // herdr says working before the dialog is drawn (thread 7940 [9786]): the node still answers it, and the
+    // session takes a prompt rather than refusing every one as blocked
+    let answered = || node.log_text().matches("session @scout: answered \"loading development channels\"").count();
+    let before = answered();
+    std::fs::write(scout.join(".standin-late"), "").unwrap();
+    send(34, "agent.wake", wake(134, 46, &scout, "resume", prompt), "studio");
+    let r = patched(&mut core, "/v1/node/requests/34").await;
+    assert_eq!(r["status"], "done", "{r}");
+    assert_eq!(patched(&mut core, "/v1/node/runs/134").await["status"], "done");
+    assert_eq!(answered(), before + 1);
+    std::fs::remove_file(scout.join(".standin-late")).unwrap();
+    send(35, "agent.stop", json!({"handle": "scout"}), "studio");
+    patched(&mut core, "/v1/node/requests/35").await;
+
     // a folder where Claude Code asks whether to trust it: the node answers nothing, the wake fails
     // saying why, and the session is put away
     let asker = root.join("asker");

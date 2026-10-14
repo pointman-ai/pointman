@@ -788,6 +788,48 @@ def test_no_second_job_unless_the_first_sent_the_conversation(core):
     assert jobs(conn)[-2]["result"]["next"] == f"job_{second['id']}"
 
 
+def test_a_failed_second_job_resumes_the_agent_where_it_was(core):
+    """Job 2 fails or is cancelled (James, #board-eng [9753]: a failed move leaves the agent running where it was):
+    core queues job 3 for the machine it came from, a move within that machine, which resumes it in its node from
+    its own copy of the conversation (its node ended it for job 1). Once per job 2; never after a dry run."""
+    c, conn, james, mac, cid = core["c"], core["conn"], core["james"], core["mac"], core["claude_id"]
+    nixos = make_token(core["data"], "nixos", "agent")
+    named_session(conn, cid)
+    approved_key(conn)
+
+    def second_job(dry_run: bool = False) -> int:
+        with node(c, mac, MOVER), node(c, nixos, NIXOS) as there:
+            r = c.post("/v1/workspaces/ws_1/agents/spark-triage/move", headers=james,
+                       json={"to": "nixos", "dry_run": dry_run})
+            assert r.status_code == 201, r.text
+            sealed = f"the conversation {dry_run}".encode()
+            sha = hashlib.sha256(sealed).hexdigest()
+            c.put(f"/api/blobs/{sha}", content=sealed, headers=mac)
+            finish(c, mac, int(r.json()["id"].split("_")[1]), sealed=sha, folder="/Users/j/spark", home="/Users/j",
+                   session_id="S-spark")
+            return command(there)["id"]
+
+    j2 = second_job()
+    c.patch(f"/api/requests/{j2}", headers=nixos, json={"status": "running"})
+    finish(c, nixos, j2, "failed")
+    back = jobs(conn)[-1]
+    assert (back["machine"], back["status"], back["created_by"]) == ("studio", "queued", "james")
+    p = back["params"]
+    assert (p["handle"], p["session_id"], p["folder"], p["back_from"], p["dry_run"]) == \
+        ("spark-triage", "S-spark", "/Users/j/spark", j2, False)
+    assert "to" not in p and "conversation" not in p                   # a move within studio
+    finish(c, nixos, j2, "failed")                                      # told again: no second job 3
+    assert len([j for j in jobs(conn) if j["params"].get("back_from") == j2]) == 1
+
+    j2 = second_job()                                                   # cancelled from the apps: the same
+    assert c.post(f"/v1/workspaces/ws_1/jobs/job_{j2}/cancel", headers=james).status_code == 200
+    assert jobs(conn)[-1]["params"].get("back_from") == j2
+
+    j2 = second_job(dry_run=True)                                       # a dry run moved nothing: none
+    finish(c, nixos, j2, "failed")
+    assert jobs(conn)[-1]["id"] == j2
+
+
 def test_an_agent_with_its_own_token_gets_a_fresh_one_there(core):
     """scene has a token of its own: nixos's node takes a fresh one while job 2 runs (once), and scene's old
     tokens are revoked only once job 2 is done with scene registered there. If job 2 fails, is cancelled or ends

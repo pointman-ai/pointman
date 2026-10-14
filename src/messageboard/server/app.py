@@ -1925,6 +1925,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if r["kind"] in ("agent.wake", "agent.prompt") and body.status == "failed" and r["status"] != "failed":
             with db.transaction(conn):
                 waking.give_back(conn, r)         # refused: its posts aren't lost (waking.py)
+                unheard.refused(conn, r, body.message)   # and if it's stuck on a question, the thread is told
         if r["kind"] == docs.KIND and body.status == "done" and r["status"] != "done":
             with db.transaction(conn):
                 docs.on_done(conn, conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone())

@@ -238,6 +238,10 @@ pub const QUESTIONS: &[Question] = &[
     },
 ];
 
+/// How long a starting session's screen is watched for a start-up question even once herdr calls it working
+/// (at most the node's settle time).
+const STARTUP_LOOK: Duration = Duration::from_secs(8);
+
 /// The key that chooses `yes` in a dialog on screen: `enter` when its cursor (`❯`) is on that line,
 /// else `up` or `down` toward it. None when the screen shows no cursor or no such line.
 pub fn key_toward(screen: &str, yes: &str) -> Option<&'static str> {
@@ -822,9 +826,14 @@ impl Sessions {
     /// session's hooks report (Claude Code is past its questions at start then, and says what it's doing:
     /// `true`); else, for a session without them, once herdr says working, idle or done, or has seen the agent
     /// with no question for two seconds (a first turn under way); or it's blocked on a question the node
-    /// doesn't answer.
+    /// doesn't answer. herdr's word alone ends it only after [`STARTUP_LOOK`]: herdr can call the pane working
+    /// before the question is on screen, or still from the session before it in a reused pane, and a question
+    /// nobody answers leaves the session refusing every prompt (thread 7940 [9786]: shipwright, loupe and
+    /// nodemove, for up to 31 hours).
     async fn settle(&self, herdr: &Client, handle: &str, pane: &str) -> (State, Option<&'static str>, bool) {
-        let deadline = Instant::now() + self.opts.settle;
+        let began = Instant::now();
+        let look = STARTUP_LOOK.min(self.opts.settle);
+        let deadline = began + self.opts.settle;
         let mut named = false;
         let mut pressed = 0;
         let mut entered: Option<Instant> = None;
@@ -888,9 +897,10 @@ impl Sessions {
             }
             match info.agent_status {
                 _ if hooked_since.is_some() => {}
-                AgentStatus::Working | AgentStatus::Idle | AgentStatus::Done => {
+                AgentStatus::Working | AgentStatus::Idle | AgentStatus::Done if began.elapsed() >= look => {
                     return (map_status(info.agent_status), None, false)
                 }
+                AgentStatus::Working | AgentStatus::Idle | AgentStatus::Done => {}
                 AgentStatus::Blocked => {
                     if blocked_since.get_or_insert_with(Instant::now).elapsed() > Duration::from_secs(2) {
                         warn!("session @{handle}: blocked at start on a question the node doesn't answer");
@@ -899,7 +909,7 @@ impl Sessions {
                 }
                 _ if info.agent.is_some() => {
                     let quiet = quiet_since.get_or_insert_with(Instant::now).elapsed();
-                    if quiet > Duration::from_secs(2) {
+                    if quiet > Duration::from_secs(2) && began.elapsed() >= look {
                         return (State::Working, None, false);
                     }
                 }
@@ -907,6 +917,34 @@ impl Sessions {
             }
             if Instant::now() > deadline {
                 return (state, None, false);
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    /// A session blocked on a start-up question the node answers (one `settle` missed): answered now, as
+    /// `settle` would have, within a few seconds. Whether it's past it.
+    async fn answer_startup(&self, herdr: &Client, handle: &str, pane: &str) -> bool {
+        let until = Instant::now() + Duration::from_secs(6);
+        let mut entered: Option<Instant> = None;
+        loop {
+            let screen =
+                herdr.pane_read(&PaneRead::new(pane, ReadSource::Visible)).await.map(|r| r.text).unwrap_or_default();
+            let Some(q) = startup_question(&screen) else { return entered.is_some() };
+            if !q.answered || Instant::now() > until {
+                return false;
+            }
+            if !entered.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
+                if let Some(key) = key_toward(&screen, q.yes) {
+                    if key == "enter" {
+                        entered = Some(Instant::now());
+                        warn!("session @{handle}: was still asked \"{}\" at start; answered it now", q.name);
+                    }
+                    if let Err(e) = herdr.pane_send_keys(pane, &[key]).await {
+                        warn!("session @{handle}: answering \"{}\": {}", q.name, herr(&e));
+                        return false;
+                    }
+                }
             }
             tokio::time::sleep(Duration::from_millis(200)).await;
         }
@@ -931,7 +969,9 @@ impl Sessions {
         let pane = found.pane.pane_id.clone();
         match self.state_of(&herdr, &found.pane).await {
             State::Exited => return Err(format!("@{handle}'s session has exited")),
-            State::Blocked => return Err(format!("@{handle}'s session is asking a question (blocked)")),
+            State::Blocked if !self.answer_startup(&herdr, handle, &pane).await => {
+                return Err(format!("@{handle}'s session is asking a question (blocked)"))
+            }
             _ => {}
         }
         // right before it goes in: the pane's foreground is still the agent, not its shell

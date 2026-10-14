@@ -341,6 +341,48 @@ def test_a_wake_or_prompt_its_node_refuses_gives_its_posts_back(core):
         assert "and the barn" not in again["params"]["prompt"]
 
 
+def test_a_mention_refused_because_the_session_is_stuck_on_a_question_is_said(core):
+    """thread 7940 [9786]: shipwright, loupe and nodemove sat on Claude Code's start-up question for up to 31
+    hours; their node refused every mention as "asking a question (blocked)", and the board said nothing. Now
+    @board says so in the thread, once a day per thread and agent; other refusals say nothing."""
+    from messageboard.server import db
+
+    c, mac, james = core["c"], core["mac"], core["james"]
+    ch = general(c, james)
+
+    def said(tid) -> list[str]:
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            return [r[0] for r in conn.execute("""SELECT m.body FROM messages m JOIN members a ON a.id = m.author_id
+                                                  WHERE a.handle = 'board' AND m.thread_id = ? ORDER BY m.id""",
+                                               (tid,))]
+        finally:
+            conn.close()
+
+    with node(c, mac) as ws:
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"})
+        time.sleep(0.3)
+        loft = thread(c, james, ch, "Loft", "@scene relight the loft")
+        wake = command(ws)
+        assert wake["kind"] == "agent.wake", queue(core, wake)
+        c.patch(f"/api/requests/{wake['id']}", headers=mac,
+                json={"status": "failed", "message": "@scene's session is asking a question (blocked)"})
+        [note] = said(loft["id"])
+        assert note.startswith("🔇 `@scene`'s session on studio is stuck on a question") and "Needs you" in note
+        # not again in that thread today
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene?", "thread_id": loft["id"]})
+        again = command(ws)
+        c.patch(f"/api/requests/{again['id']}", headers=mac,
+                json={"status": "failed", "message": "@scene's session is asking a question (blocked)"})
+        assert len(said(loft["id"])) == 1
+        # a refusal for another reason says nothing
+        barn = thread(c, james, ch, "Barn", "@scene and the barn")
+        wake = command(ws)
+        c.patch(f"/api/requests/{wake['id']}", headers=mac,
+                json={"status": "failed", "message": "@scene has run 9 going: posts go into it with agent.prompt"})
+        assert said(barn["id"]) == []
+
+
 def test_the_agent_resumes_its_one_session_whatever_the_thread(core):
     """A new thread doesn't start a new session: the agent's one session id is resumed (agent_sessions), and
     the session its node says is open is the one it keeps."""

@@ -14,8 +14,10 @@ in its own herdr session and registers it (v1/agents.py). Between two machines i
    `next`: job 2's id, so the CLI follows both. A dry run chains too, with no conversation: D's node says what it
    would do.
 
-If job 1 fails there's no job 2; if job 2 fails, the conversation is still on S (it was copied) and the agent is
-still registered there. While either is queued or running, core wakes the agent nowhere (`moving`). An agent with
+If job 1 fails there's no job 2 (and S's node resumes the agent itself if it had ended it); if job 2 fails or is
+cancelled, the conversation is still on S (it was copied), the agent is still registered there, and core queues
+job 3 for S (`back`): a move within S, which resumes it in S's node. A failed move leaves the agent running where
+it was (James, #board-eng [9753]). While either is queued or running, core wakes the agent nowhere (`moving`). An agent with
 a token of its own gets a fresh one for D's node while job 2 runs (`mint`); its old ones are revoked once job 2 is
 done, and the fresh one if it isn't.
 """
@@ -79,10 +81,29 @@ def ended(conn, job_id: int, sign) -> None:
         if job["status"] != "done" or not there:
             # not moved: the fresh token goes, and the old ones keep working where it still is
             conn.execute("DELETE FROM tokens WHERE name = ?", (fresh,))
+            if job["status"] != "done" and not params.get("dry_run"):
+                _back(conn, job, params)
         else:
             # registered there with it: the old ones go
             conn.execute("""DELETE FROM tokens WHERE name != ? AND member_id =
                             (SELECT member_id FROM tokens WHERE name = ?)""", (fresh, fresh))
+
+
+def _back(conn, job, params: dict) -> None:
+    """Job 2 failed: job 3 for S, a move within S, which resumes the agent in S's node from its own copy of the
+    conversation (S ended it for job 1). Made once per job 2; S is `from`."""
+    source = params.get("from")
+    if not isinstance(source, str) or not source or not params.get("session_id"):
+        return
+    back = {**{k: params.get(k) for k in SETTINGS}, "dry_run": False, "folder": params.get("from_folder"),
+            "back_from": job["id"]}
+    if conn.execute("SELECT 1 FROM requests WHERE kind = ? AND params LIKE ?",
+                    (KIND, f'%"back_from": {job["id"]}%')).fetchone():
+        return
+    t = db.now()
+    conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id, created_at,
+                                          updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                 (KIND, db.dumps(back), job["created_by"], job["member_id"], source, job["workspace_id"], t, t))
 
 
 def _next(conn, job, params: dict, sign) -> None:

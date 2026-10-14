@@ -11,6 +11,8 @@
 //!   word for word and waits; any line answers it (the node never should).
 //! - With `--resume` and a `.standin-unsaved` file in its folder: says Claude Code has no such
 //!   conversation and exits, as for a session that was never saved.
+//! - With a `.standin-late` file in its folder: says "working" to herdr, then shows the dialog below 1.5 s
+//!   later, as Claude Code can when herdr still has a reused pane's last state.
 //! - With `--dangerously-load-development-channels`: shows Claude Code 2.1.284's dialog about it as it
 //!   draws it (its cursor on "I am using this for local development") and waits; Enter goes on (the
 //!   node answers it), anything else is "Exit".
@@ -109,6 +111,11 @@ fn main() {
     }
     if let Some(at) = all.iter().position(|a| a == "--dangerously-load-development-channels") {
         let channels = all.get(at + 1).cloned().unwrap_or_default();
+        if std::path::Path::new(".standin-late").exists() {
+            // herdr hears "working" first, the dialog a moment later (thread 7940 [9786])
+            report("working");
+            std::thread::sleep(Duration::from_millis(1500));
+        }
         say(&format!(
             " WARNING: Loading development channels\n\n --dangerously-load-development-channels is for local channel development only. Do not use this option to run\n channels you have downloaded off the internet.\n\n Please use --channels to run a list of approved channels.\n\n Channels: {channels}\n\n ❯ 1. I am using this for local development\n   2. Exit\n\n Enter to confirm · Esc to cancel"
         ));
