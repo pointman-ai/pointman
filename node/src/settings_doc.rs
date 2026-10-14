@@ -407,7 +407,6 @@ mod tests {
         ("agent-toml", "node/src/cli/setup.rs", What::Struct("AgentToml"), ""),
         ("agent-toml", "node/src/cli/extensions.rs", What::Gets(Some("load"), r#"\btable\.get\("(\w+)"\)"#), ""),
         ("agent-toml", "node/src/extensions/mod.rs", What::Gets(None, r#"agent_toml\(\)\s*\.get\("(\w+)"\)"#), ""),
-        ("agent-toml", "node/src/extensions/mcp.rs", What::Gets(None, r#"agent_toml\(\)\s*\.get\("(\w+)"\)"#), ""),
         // read only to move it to its extension's config.toml, then to refuse it (MB-383)
         ("agent-toml", "node/src/extensions/settings.rs", What::Gets(None, r#"\bagent_toml\.get\("(\w+)"\)"#), ""),
         ("node-allow", "node/src/wakes.rs", What::Struct("Allow"), ""),
