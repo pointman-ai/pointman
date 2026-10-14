@@ -226,7 +226,7 @@ struct PaneTile: View {
 }
 
 /// A terminal in a panel: its own session, so each terminal tile shows its own (James, 1018 [10056]), else what
-/// opens one. An agent's session is read-only until Take the keys, on the tile's bar.
+/// opens one. An agent's session is read-only until Take over, on the tile's bar.
 struct TerminalTile: View {
     @Environment(AppModel.self) private var model
     @Environment(TouchTiles.self) private var tiles
@@ -241,7 +241,7 @@ struct TerminalTile: View {
         return model.terminals.first { $0.id.uuidString == id }
     }
 
-    /// Several tiles with no bars (`app.panes.bar` hidden): Take the keys stays under the terminal. Otherwise it's on
+    /// Several tiles with no bars (`app.panes.bar` hidden): Take over stays under the terminal. Otherwise it's on
     /// the tile's bar: its strip with several tiles (TilePanel), the column's bar with one, the stack's on the iPhone.
     private var keysBelow: Bool {
         !tiles.stacked && tiles.count > 1 && (model.config ?? AppConfig()).panesBar == .hidden
@@ -348,7 +348,7 @@ struct TerminalTile: View {
     }
 }
 
-/// Take the keys, and Give back the keys, on an agent's session in a tile's bar (James, 5179 [10123]): it opens
+/// Take over, and Give back, on an agent's session in a tile's bar (James, 5179 [10123]; the Mac's words): it opens
 /// read-only, and the tile brings the keyboard up once the keys are yours.
 struct TerminalKeysButton: View {
     let session: TerminalSession
@@ -363,7 +363,7 @@ struct TerminalKeysButton: View {
     var body: some View {
         let on = session.keysOn
         Button { session.takeKeys(!on) } label: {
-            let label = Label(on ? "Give back the keys" : "Take the keys", systemImage: on ? "eye" : "keyboard")
+            let label = Label(on ? "Give back" : "Take over", systemImage: on ? "eye" : "keyboard")
             if compact { label.labelStyle(.iconOnly) } else { label.labelStyle(.titleAndIcon) }
         }
         .buttonStyle(.bordered)
