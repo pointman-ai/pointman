@@ -18,6 +18,8 @@
 //!   a connection with no attached stream after [`direct::ATTACH_WITHIN`] is closed. iroh's streams have
 //!   their own budget ([`STREAMS`]), so they never crowd out the listener's (the home network's path); an
 //!   attached one is still one of its terminal's 8 paths. No port is opened on the router (no portmapper).
+//! - **A move's conversation** comes off the same endpoint under its own ALPN, `pointman/move/1`
+//!   (moveoffer.rs): a connection that asks for it is that protocol's, still one of the [`CONNECTIONS`].
 //! - **The node stopping** closes the endpoint, so apps see the drop at once.
 
 use std::net::SocketAddr;
@@ -26,7 +28,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 
-use iroh::endpoint::{presets, PortmapperConfig, QuicTransportConfig, VarInt};
+use iroh::endpoint::{presets, Connection, PortmapperConfig, QuicTransportConfig, VarInt};
 use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey, Watcher};
 use tracing::{debug, info, warn};
 
@@ -113,6 +115,11 @@ fn transport() -> QuicTransportConfig {
         .build()
 }
 
+/// Another protocol on the same endpoint (a move's offered conversation, moveoffer.rs): its ALPN, and what
+/// serves a connection that asks for it, each holding one of the [`CONNECTIONS`] while it's served.
+pub type Also = (&'static [u8], Arc<dyn Fn(Connection) -> BoxFuture + Send + Sync>);
+pub type BoxFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+
 /// The endpoint while it's up: each stream it's given goes to `on` as a path, and `moved` is called when its
 /// relay changes.
 pub struct Iroh {
@@ -157,7 +164,10 @@ impl Iroh {
         live: Arc<AtomicUsize>,
         on: Arc<dyn Fn(Wire, String, Conn) + Send + Sync>,
         moved: Arc<dyn Fn() + Send + Sync>,
+        also: Option<Also>,
     ) -> Result<Iroh, String> {
+        let mut alpns = vec![ALPN.to_vec()];
+        alpns.extend(also.as_ref().map(|(alpn, _)| alpn.to_vec()));
         let builder = match mode {
             Mode::Off => return Err("iroh is off".into()),
             Mode::N0 => Endpoint::builder(presets::N0),
@@ -172,7 +182,7 @@ impl Iroh {
             .portmapper_config(PortmapperConfig::Disabled)
             .transport_config(transport())
             .secret_key(key)
-            .alpns(vec![ALPN.to_vec()])
+            .alpns(alpns)
             .bind()
             .await
             .map_err(|e| format!("iroh: {e}"))?;
@@ -192,7 +202,7 @@ impl Iroh {
                     debug!("iroh: a connection turned away, {CONNECTIONS} open");
                     continue;
                 };
-                let (live, on) = (live.clone(), on.clone());
+                let (live, on, also) = (live.clone(), on.clone(), also.clone());
                 tokio::spawn(async move {
                     let _slot = slot;
                     let conn = match incoming.await {
@@ -200,6 +210,10 @@ impl Iroh {
                         Err(e) => return debug!("iroh: a connection that didn't come: {e}"),
                     };
                     let peer = format!("iroh {}", conn.remote_id().fmt_short());
+                    if let Some((alpn, serve)) = also.filter(|(alpn, _)| conn.alpn() == *alpn) {
+                        debug!("{peer}: {}", String::from_utf8_lossy(alpn));
+                        return serve(conn).await;
+                    }
                     if conn.alpn() != ALPN {
                         return conn.close(VarInt::from_u32(0), b"");
                     }
@@ -266,12 +280,13 @@ pub async fn try_start(
     live: Arc<AtomicUsize>,
     on: Arc<dyn Fn(Wire, String, Conn) + Send + Sync>,
     moved: Arc<dyn Fn() + Send + Sync>,
+    also: Option<Also>,
 ) -> Option<Iroh> {
     if *mode == Mode::Off {
         return None;
     }
     let result = match key(key_path) {
-        Ok(k) => Iroh::start(mode, k, live, on, moved).await,
+        Ok(k) => Iroh::start(mode, k, live, on, moved, also).await,
         Err(e) => Err(e),
     };
     match result {

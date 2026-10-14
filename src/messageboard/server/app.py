@@ -1917,7 +1917,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                           body.message if body.message is not None else r["message"],
                           db.dumps(body.result) if body.result is not None else r["result"], db.now(), rid))
             if move_ended:
-                agent_moves.ended(conn, rid, media_url)
+                agent_moves.ended(conn, rid)
         if r["kind"].startswith("agent.") and body.status in ("done", "failed", "cancelled"):
             # a finished wake keeps no prompt (it can quote posts and DMs): only what it was for
             kept = {k: v for k, v in (db.loads(r["params"], {}) or {}).items() if k in ("run_id", "handle", "thread")}

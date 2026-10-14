@@ -390,17 +390,20 @@ admin who asked, in the folder it found (its allowlist checks it). The CLI follo
 (400 on its own machine, where a conversation stays in its folder).
 
 1. **Job 1, the source's:** the params above plus `to`, `to_key` (`to`'s approved X25519 key, the one secrets are
-   sealed to) and `to_folder` (`folder`, or null). Its node ends the session and uploads the conversation sealed
-   to `to_key` (`POST /v1/node/uploads` or `PUT /v1/node/blobs/{sha256}`): core only holds ciphertext. It reports
-   done with `{sealed: <sha256>, size, folder, home, session_id}`: where it ran there. It never registers.
+   sealed to) and `to_folder` (`folder`, or null). Its node ends the session, compresses the conversation (zstd)
+   and seals it to `to_key`, and offers it on its own iroh endpoint (ALPN `pointman/move/1`, node/src/moveoffer.rs)
+   for an hour or until it's fetched: it never goes through core (thread 7940 [9772]). It reports done with
+   `{sealed: <sha256>, size, offer: {iroh, relay, addrs}, folder, home, session_id}`: the sealed file, where it's
+   offered, and where it ran there. It never registers.
 2. **Job 2, the destination's,** is made in the transaction that takes job 1's done, as the same person, and
    job 1's result gets `next: <job 2's id>` so the CLI follows both. Params: the settings again, `session_id`
-   (job 1's), `folder` (job 1's `to_folder`), `from`, `from_folder`, `from_home` and `conversation: {url,
-   sha256}`, a signed link (`/media/…`, 24 hours, no token) to the sealed file. Its node opens it into its Claude
-   folder, resumes the conversation in its herdr and registers the agent with job 2. A dry run chains too, with
+   (job 1's), `folder` (job 1's `to_folder`), `from`, `from_folder`, `from_home` and `conversation: {sha256,
+   size, iroh, relay, addrs}` (job 1's offer). Its node fetches it from the source's over iroh (one line,
+   `{"sha256": …}`; the bytes come back only if that's on offer), checks its size and sha256, opens it into its
+   Claude folder, resumes the conversation in its herdr and registers the agent with job 2. A dry run chains too, with
    `conversation: null`: the destination's node says what it would do.
 
-Job 1 failed, or done without a sealed conversation it uploaded (core fails it then, saying why), makes no job 2:
+Job 1 failed, or done without a sealed conversation it offers (core fails it then, saying why), makes no job 2:
 the agent stays where it was. Job 2 failing leaves it registered at the source, whose copy of the conversation is
 still there. While any `agents.move` job for an agent is queued or running, on any machine, core neither wakes it
 (`waking.tick`) nor puts its session away: its posts wait, and wake it once the move's over. A move that never ends

@@ -115,7 +115,7 @@ def cancel_job(job: str, request: Request, w: Workspace = Depends(workspace), p=
     with core_db.transaction(c):
         if c.execute("UPDATE requests SET status = 'cancelled', updated_at = ? WHERE id = ? AND status IN "
                      "('queued', 'running')", (core_db.now(), row["id"])).rowcount and row["kind"] == agent_moves.KIND:
-            agent_moves.ended(c, row["id"], request.app.state.ctx.media_url)  # a move's fresh token goes too
+            agent_moves.ended(c, row["id"])  # a move's fresh token goes too
     with core_db.transaction(c):
         splits.after_update(c, row["id"], request.app.state.ctx.media_url)     # a split render's parts stop too
     return job_out(job_row(c, w, job))

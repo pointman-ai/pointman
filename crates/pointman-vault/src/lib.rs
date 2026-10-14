@@ -270,31 +270,52 @@ pub fn unseal(sealed: &str, key: &MachineKey, secret_id: i64) -> Result<Vec<u8>>
     open_v1(&raw, key, INFO, secret_id.to_string().as_bytes()).ok_or_else(cant)
 }
 
-/// What a sealed conversation starts with, before its bytes: its domain, agent and conversation, so nothing
-/// sealed as something else (a secret, another agent's conversation) opens as this one.
-fn conversation_bound(handle: &str, session_id: &str) -> Vec<u8> {
-    format!("pointman conversation v1\n{handle}\n{session_id}\n").into_bytes()
+/// A sealed conversation's format: v1 held the file as it was, v2 holds it zstd-compressed (thread 7940
+/// [9784]: a transcript is a small part of itself compressed). What's sealed now is v2, and only v2 opens.
+pub const CONVERSATION_FORMAT: u32 = 2;
+/// At most what a sealed conversation opens to, so a small sealed file can't fill the disk.
+pub const CONVERSATION_MAX: u64 = 2 << 30;
+const CONVERSATION_LEVEL: i32 = 3;
+
+/// What a sealed conversation starts with, before its bytes: its domain, format, agent and conversation, so
+/// nothing sealed as something else (a secret, another agent's conversation) opens as this one.
+fn conversation_bound(format: u32, handle: &str, session_id: &str) -> Vec<u8> {
+    format!("pointman conversation v{format}\n{handle}\n{session_id}\n").into_bytes()
 }
 
-/// A Claude Code conversation's file (an agent moved to another machine, MB-418), sealed with age to that
-/// machine's key (`recipient`, its public key in base64): the raw age file, bound to the agent and its
-/// conversation. The machine opens it with [`unseal_conversation`]; whoever carries it in between can't.
+/// A Claude Code conversation's file (an agent moved to another machine, MB-418), compressed (zstd) and
+/// sealed with age to that machine's key (`recipient`, its public key in base64): the raw age file, bound to
+/// the agent and its conversation. The machine opens it with [`unseal_conversation`]; whoever carries it in
+/// between can't.
 pub fn seal_conversation(payload: &[u8], recipient: &str, handle: &str, session_id: &str) -> Result<Vec<u8>> {
     let r = age::x25519::Recipient::from_str(&age_recipient(recipient)?)
         .map_err(|_| SecretError("not an X25519 public key".into()))?;
-    age::encrypt(&r, &[conversation_bound(handle, session_id), payload.to_vec()].concat())
-        .map_err(|_| SecretError("couldn't seal it".into()))
+    let mut plain = conversation_bound(CONVERSATION_FORMAT, handle, session_id);
+    zstd::stream::copy_encode(payload, &mut plain, CONVERSATION_LEVEL)
+        .map_err(|e| SecretError(format!("couldn't compress it: {e}")))?;
+    age::encrypt(&r, &plain).map_err(|_| SecretError("couldn't seal it".into()))
 }
 
-/// A conversation's file, if this machine's key opens it and it's this agent's conversation.
+/// A conversation's file, if this machine's key opens it, it's this agent's conversation, and it's in this
+/// format ([`CONVERSATION_FORMAT`]).
 pub fn unseal_conversation(sealed: &[u8], key: &MachineKey, handle: &str, session_id: &str) -> Result<Vec<u8>> {
     let opened = age::decrypt(&key.age_identity()?, sealed)
         .map_err(|_| SecretError("this machine's key can't open it: it was sealed for another".into()))?;
-    let b = conversation_bound(handle, session_id);
+    let b = conversation_bound(CONVERSATION_FORMAT, handle, session_id);
     if !opened.starts_with(&b) {
+        if (1..CONVERSATION_FORMAT).any(|v| opened.starts_with(&conversation_bound(v, handle, session_id))) {
+            return err(format!("it was sealed by an older node (not format v{CONVERSATION_FORMAT}): update that node"));
+        }
         return err("that sealed copy is another agent's, or another conversation");
     }
-    Ok(opened[b.len()..].to_vec())
+    let cant = |e: std::io::Error| SecretError(format!("couldn't decompress it: {e}"));
+    let decoder = zstd::stream::Decoder::new(&opened[b.len()..]).map_err(cant)?;
+    let mut bytes = Vec::new();
+    std::io::copy(&mut std::io::Read::take(decoder, CONVERSATION_MAX + 1), &mut bytes).map_err(cant)?;
+    if bytes.len() as u64 > CONVERSATION_MAX {
+        return err(format!("it opens to more than {} GB", CONVERSATION_MAX >> 30));
+    }
+    Ok(bytes)
 }
 
 // ------------------------------------------------------------------ files
@@ -699,6 +720,21 @@ mod tests {
         let secret = B64.decode(seal(b"x", &key.public_key(), 1, true).unwrap()).unwrap();
         assert!(unseal_conversation(&secret, &key, "rtx-render", "fe64a1ca").is_err());
         assert!(unseal(&B64.encode(&sealed), &key, 1).is_err());
+        // compressed: a transcript's repeated lines come to a small part of it
+        assert!(sealed.len() < text.len() / 10, "{} sealed of {}", sealed.len(), text.len());
+    }
+
+    /// thread 7940 [9784]: a conversation sealed in the old format (v1, uncompressed) says so, rather than
+    /// that it's another agent's.
+    #[test]
+    fn a_conversation_in_the_old_format_says_so() {
+        let key = MachineKey::from_bytes([7u8; 32]);
+        let r = age::x25519::Recipient::from_str(&age_recipient(&key.public_key()).unwrap()).unwrap();
+        let v1 = age::encrypt(&r, &[conversation_bound(1, "rtx-render", "fe64a1ca"), b"{}\n".to_vec()].concat());
+        let e = unseal_conversation(&v1.unwrap(), &key, "rtx-render", "fe64a1ca").unwrap_err();
+        assert!(e.0.contains("older node"), "{}", e.0);
+        let empty = seal_conversation(b"", &key.public_key(), "a", "b").unwrap();
+        assert_eq!(unseal_conversation(&empty, &key, "a", "b").unwrap(), b"");
     }
 
     #[test]

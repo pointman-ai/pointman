@@ -296,10 +296,10 @@ pub struct MovesOptions {
     pub waker: Arc<Waker>,
     pub sessions: Arc<Sessions>,
     pub stream: Arc<crate::stream::Stream>,
-    pub files: Arc<crate::files::Files>,
+    pub offers: Arc<crate::moveoffer::Offers>,
+    pub terminals: Arc<crate::terminals::Terminals>,
     pub vault: Arc<crate::secrets::Vault>,
     pub agents_dir: PathBuf,
-    pub state_dir: PathBuf,
     pub machine: String,
     pub claude_dir: PathBuf,
 }
@@ -309,13 +309,15 @@ pub struct Moves {
     sessions: Arc<Sessions>,
     /// Core: an `agents.move` job's progress, and the agent's registration through it.
     stream: Arc<crate::stream::Stream>,
-    /// A conversation carried to another machine's node, sealed to its key: uploaded and downloaded.
-    files: Arc<crate::files::Files>,
+    /// A conversation carried to another machine's node, sealed to its key: offered here over iroh, or
+    /// fetched from there (moveoffer.rs).
+    offers: Arc<crate::moveoffer::Offers>,
+    /// The node's iroh endpoint is the terminals' (irohpaths.rs).
+    terminals: Arc<crate::terminals::Terminals>,
     /// This machine's key, which opens a conversation sealed to it.
     vault: Arc<crate::secrets::Vault>,
-    /// Agents' token files (the waker's `agents_dir`) and the node's state folder (a sealed copy, briefly).
+    /// Agents' token files (the waker's `agents_dir`).
     agents_dir: PathBuf,
-    state_dir: PathBuf,
     machine: String,
     /// Claude Code's own folder (`~/.claude`), where its conversations are.
     claude_dir: PathBuf,
@@ -333,15 +335,15 @@ fn herr(e: &pointman_herdr::Error) -> String {
 
 impl Moves {
     pub fn new(opts: MovesOptions) -> Arc<Moves> {
-        let MovesOptions { waker, sessions, stream, files, vault, agents_dir, state_dir, machine, claude_dir } = opts;
+        let MovesOptions { waker, sessions, stream, offers, terminals, vault, agents_dir, machine, claude_dir } = opts;
         Arc::new(Moves {
             waker,
             sessions,
             stream,
-            files,
+            offers,
+            terminals,
             vault,
             agents_dir,
-            state_dir,
             machine,
             claude_dir,
             moves: Mutex::default(),
@@ -841,7 +843,7 @@ impl Moves {
     /// `from_folder` and `from_home` (this node is where it goes, [`Moves::move_in`]). Otherwise it does what
     /// the socket's `agent.move` does. Where it found it is the job's message; it registers it through the job
     /// as the person who asked, and follows the move to its end. Its result: `{state, machine, herdr_session,
-    /// pane, pid, lives}` (a move out's: `{sealed, size, folder, home, session_id}`).
+    /// pane, pid, lives}` (a move out's: `{sealed, size, offer, folder, home, session_id}`).
     pub async fn perform(self: &Arc<Self>, cmd: &Command) -> Outcome {
         let p = &cmd.params;
         let text = |k: &str| p.get(k).and_then(Value::as_str).filter(|s| !s.is_empty()).map(str::to_string);
@@ -1008,8 +1010,9 @@ impl Moves {
     }
 
     /// A move to another machine's node, from here: once it's idle it's ended here (put away, if it's in this
-    /// node), and its conversation's file goes to core sealed to that machine's key, for core to hand to that
-    /// node (job 2). Its session here isn't started again; registration is the other node's.
+    /// node), and its conversation's file is offered on this node's iroh endpoint, compressed and sealed to
+    /// that machine's key, for that node to fetch (job 2, moveoffer.rs). Its session here isn't started again;
+    /// registration is the other node's.
     async fn move_out(
         self: &Arc<Self>,
         cmd: &Command,
@@ -1024,6 +1027,13 @@ impl Moves {
             return not("core knows no conversation of it to carry".into());
         };
         let Some(to_key) = to_key else { return not(format!("core gave no key of {to}'s to seal it to")) };
+        // the other node fetches it over iroh, so it's up before anything's ended
+        let Some(endpoint) = self.terminals.iroh_endpoint().await else {
+            return not(format!(
+                "iroh is off on {} (agent.toml's [terminals] iroh), and its conversation goes to {to} over it",
+                self.machine
+            ));
+        };
         let here = self.in_node(handle).await.is_some();
         let found = if here {
             None
@@ -1094,39 +1104,31 @@ impl Moves {
                 return not(e);
             }
         };
-        // its conversation, sealed to the machine it goes to
+        // its conversation, compressed and sealed to the machine it goes to, offered here for that one to fetch
         let (dir, sid, h, key) = (self.claude_dir.clone(), id.clone(), handle.to_string(), to_key.clone());
-        let staged = self.state_dir.join("moves").join(format!("{handle}-{id}.sealed"));
-        let (place, there) = (staged.clone(), folder.clone());
-        let size = crate::runs::off_runtime(move || -> Result<usize, String> {
+        let (offers, there) = (self.offers.clone(), folder.clone());
+        let sealed = crate::runs::off_runtime(move || -> Result<(String, usize), String> {
             let t = transcript(&dir, Some(&there), &sid).ok_or("its conversation's file isn't here any more")?;
             let bytes = std::fs::read(&t).map_err(|e| format!("reading its conversation: {e}"))?;
             let sealed = pointman_vault::seal_conversation(&bytes, &key, &h, &sid).map_err(|e| e.0)?;
-            write_private(&place, &sealed)?;
-            Ok(sealed.len())
+            let sha = crate::moveoffer::sha256_hex(&sealed);
+            write_private(&offers.file(&sha), &sealed)?;
+            Ok((sha, sealed.len()))
         });
-        let size = match size {
-            Ok(n) => n,
+        let (sha, size) = match sealed {
+            Ok(s) => s,
             Err(e) => {
                 let back = self.resume_here(&ask, &folder).await;
                 self.end(handle, "failed", Some(e.clone()));
                 return not(format!("{e}; {back}"));
             }
         };
-        let sha = self.files.upload(&staged, Some("application/octet-stream"), &|_| {}).await;
-        let _ = std::fs::remove_file(&staged);
-        let sha = match sha {
-            Ok(s) => s,
-            Err(e) => {
-                let back = self.resume_here(&ask, &folder).await;
-                self.end(handle, "failed", Some(format!("{e:#}")));
-                return not(format!("handing its conversation to core: {e:#}; {back}"));
-            }
-        };
-        self.step(handle, format!("ended here, its conversation sealed for {to}"));
+        self.offers.offer(&sha, self.offers.file(&sha), crate::moveoffer::KEPT);
+        self.step(handle, format!("ended here, its conversation sealed for {to} and offered over iroh"));
         self.end(handle, "done", None);
-        let result = json!({"sealed": sha, "size": size, "folder": folder, "home": crate::config::home(),
-                            "session_id": id, "machine": self.machine});
+        let result = json!({"sealed": sha, "size": size, "offer": crate::moveoffer::offer_of(&endpoint),
+                            "folder": folder, "home": crate::config::home(), "session_id": id,
+                            "machine": self.machine});
         done(said, result)
     }
 
@@ -1209,7 +1211,13 @@ impl Moves {
     ) -> Result<(Found, Value, Option<PathBuf>), String> {
         let handle = ask.handle.as_str();
         let id = ask.session_id.clone().unwrap_or_default();
-        conversation["url"].as_str().ok_or("conversation: where to fetch it")?;
+        // fetched from that node over iroh (moveoffer.rs)
+        let endpoint = self.terminals.iroh_endpoint().await.ok_or_else(|| {
+            format!(
+                "iroh is off on {} (agent.toml's [terminals] iroh), and its conversation comes over it",
+                self.machine
+            )
+        })?;
         let home = crate::config::home().to_string_lossy().into_owned();
         let folder = ask.folder.clone().unwrap_or_else(|| here_folder(&from_folder, &from_home, &home));
         let found = Found {
@@ -1247,7 +1255,7 @@ impl Moves {
         }
         // a token it got for this goes again if the move doesn't end here (core revokes it then)
         let fetched = wrote_token.then(|| token_file.clone());
-        match self.take_in(ask, conversation, from_folder, found).await {
+        match self.take_in(&endpoint, ask, conversation, from_folder, found).await {
             Ok((found, checked)) => Ok((found, checked, fetched)),
             Err(e) => {
                 if let Some(f) = &fetched {
@@ -1262,6 +1270,7 @@ impl Moves {
     /// conversation, fetched and opened, written where Claude Code keeps it.
     async fn take_in(
         &self,
+        endpoint: &iroh::Endpoint,
         ask: &Ask,
         conversation: &Value,
         from_folder: String,
@@ -1270,21 +1279,14 @@ impl Moves {
         let handle = ask.handle.as_str();
         let id = found.session_id.clone();
         let folder = found.folder.clone();
-        let url = conversation["url"].as_str().ok_or("conversation: where to fetch it")?;
-        let sha = conversation["sha256"].as_str();
         let plan = self.waker.plan_move(&Self::spec(ask, &found)).await?;
-        let staged = self.state_dir.join("moves").join(format!("{handle}-{id}.in"));
-        if let Some(parent) = staged.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        }
-        self.files.download(url, &staged, sha).await.map_err(|e| format!("fetching its conversation: {e:#}"))?;
+        let sealed = crate::moveoffer::fetch(endpoint, conversation)
+            .await
+            .map_err(|e| format!("fetching its conversation from its node over iroh: {e}"))?;
         let key = self.vault.key()?;
-        let (dir, h, sid, f, place) =
-            (self.claude_dir.clone(), handle.to_string(), id.clone(), folder.clone(), staged.clone());
+        let (dir, h, sid, f) = (self.claude_dir.clone(), handle.to_string(), id.clone(), folder.clone());
         crate::runs::off_runtime(move || -> Result<(), String> {
-            let sealed = std::fs::read(&place).map_err(|e| e.to_string());
-            let _ = std::fs::remove_file(&place);
-            let bytes = pointman_vault::unseal_conversation(&sealed?, &key, &h, &sid).map_err(|e| e.0)?;
+            let bytes = pointman_vault::unseal_conversation(&sealed, &key, &h, &sid).map_err(|e| e.0)?;
             let bytes = moved_cwd(&bytes, &from_folder, &f);
             let file = dir.join("projects").join(project_dir_name(&f)).join(format!("{sid}.jsonl"));
             if file.exists() {
