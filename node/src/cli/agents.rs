@@ -415,8 +415,11 @@ pub fn move_agent(
     // can't start its conversation a second time while it's open where it is (thread 8162 [8297])
     let settings = registered.unwrap_or_default();
     ask["op"] = json!("agent.move");
+    // what the registry gives; an agent that isn't registered gives nothing, and the node's own defaults apply
     for k in ["model", "mcp", "mcp_servers", "permissions"] {
-        ask[k] = settings[k].clone();
+        if !settings[k].is_null() {
+            ask[k] = settings[k].clone();
+        }
     }
     node.ask(&ask).map_err(|e| anyhow!("@{h} not moved: {e:#}"))?;
     let body = json!({"machine": machine, "folder": folder, "client": "claude", "resident": true,
@@ -941,6 +944,9 @@ mod tests {
                               "servers": ["pointman", "pointman-agent-channel"], "left_out": ["google-workspace"]}))
                 }
                 "agent.move" => {
+                    // read as the node reads it, so what the CLI sends is what a node takes
+                    let ask: crate::moves::Ask = serde_json::from_value(line.clone())?;
+                    assert!(!ask.handle.is_empty());
                     Ok(json!({"ok": true, "state": "waiting", "steps": [step("found it"), step("it can start")]}))
                 }
                 "agent.move.status" => {
@@ -1094,6 +1100,9 @@ mod tests {
         let (r, said) = run_move(&moving("spark-triage"), &Here::default(), &n, &mut p);
         assert!(r.is_ok(), "{said}");
         assert_eq!(said, "@spark-triage is in herdr session nvim, pane w9:p5.\n@spark-triage lives in the node now.\n");
+        // one that isn't registered has no settings to send: none is sent as null (James, 1018 [9775])
+        let sent = moves_asked(&n).into_iter().find(|l| l["op"] == "agent.move").unwrap();
+        assert!(sent.as_object().unwrap().values().all(|v| !v.is_null()), "{sent}");
         // closed: it starts in the node
         let n = node(None, None, "done");
         let mut p = person(json!({"session_id": SID, "folder": "/w/spark"}));

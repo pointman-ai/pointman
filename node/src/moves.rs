@@ -76,6 +76,12 @@ fn now() -> f64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
 }
 
+/// A list given as `null` is none, as one left out is: an agent that isn't registered has no settings to give
+/// (James, thread 1018 [9775]: "invalid type: null, expected a sequence").
+fn none_as_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    Option::<Vec<String>>::deserialize(d).map(Option::unwrap_or_default)
+}
+
 /// A move as the CLI asks for it: the agent, the pane its session is in, and the registry's settings for it.
 #[derive(Deserialize, Debug, Default, Clone)]
 pub struct Ask {
@@ -93,9 +99,9 @@ pub struct Ask {
     pub model: Option<String>,
     #[serde(default)]
     pub mcp: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "none_as_empty")]
     pub mcp_servers: Vec<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "none_as_empty")]
     pub permissions: Vec<String>,
     /// How long to wait for it to be idle, in seconds [default: 4 hours].
     #[serde(default)]
@@ -1571,5 +1577,12 @@ mod tests {
             (Some("board"), vec!["linear".into()], None)
         );
         assert_eq!(a.wait_secs, None);
+        // an agent that isn't registered has no settings: nulls are none, as left-out ones are (1018 [9775])
+        let a: Ask = serde_json::from_str(
+            r#"{"op":"agent.move","handle":"boardsmith","herdr_session":"nvim","pane":"wH:p1","model":null,
+                "mcp":null,"mcp_servers":null,"permissions":null}"#,
+        )
+        .unwrap();
+        assert!(a.mcp.is_none() && a.mcp_servers.is_empty() && a.permissions.is_empty());
     }
 }
