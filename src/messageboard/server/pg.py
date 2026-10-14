@@ -413,8 +413,10 @@ def words_search(kind: str, select: str, join: str, cond: str, typing: bool = Fa
     typed = ("""SELECT mb_stem(r.m[1]) AS w FROM input, regexp_matches(lower(input.t), '[a-z0-9]+', 'g')
                     WITH ORDINALITY AS r(m, n) ORDER BY r.n DESC LIMIT 1""" if typing
              else "SELECT NULL::text AS w WHERE false")
-    # each term's postings through its own index lookup (LATERAL ... OFFSET 0): a join here scanned every posting
-    # of the kind on each search (memreview, thread 7286: 104 ms against 6.5 ms on 10.5k posts)
+    # each term's postings through its own index lookup (LATERAL ... OFFSET 0), and each step materialised, so the
+    # plan doesn't hang on statistics (a fresh rebuild, a few hundred new memories): a join here scanned every
+    # posting of the kind on each search (memreview, thread 7286: 104 ms against 6.5 ms on 10.5k posts), an inlined
+    # df ran once a posting (1.1 s), and the hits were looped against every post (2.8 s)
     return f"""WITH input AS (SELECT CAST(? AS text) AS t),
                asked AS (SELECT DISTINCT w FROM input, mb_words(input.t) AS w),
                known AS (SELECT a.w AS term FROM asked a
@@ -430,12 +432,13 @@ def words_search(kind: str, select: str, join: str, cond: str, typing: bool = Fa
                                   WHERE kind = '{kind}'),
                t AS MATERIALIZED (SELECT q.term, (SELECT count(*) FROM words_terms x
                                                   WHERE x.kind = '{kind}' AND x.term = q.term)::float8 AS df FROM q),
-               hit AS MATERIALIZED (SELECT wt.doc_id, sum(ln(1 + (s.n - t.df + 0.5) / (t.df + 0.5)) * wt.tf * {K1 + 1}
-                                             / (wt.tf + {K1} * ({1 - B} + {B} * d.len / s.avgdl))) AS relevance
-                       FROM t CROSS JOIN LATERAL (SELECT x.doc_id, x.tf FROM words_terms x
-                                                  WHERE x.kind = '{kind}' AND x.term = t.term OFFSET 0) wt
-                       JOIN words_docs d ON d.kind = '{kind}' AND d.doc_id = wt.doc_id CROSS JOIN s
-                       GROUP BY wt.doc_id)
+               p AS MATERIALIZED (SELECT t.df, wt.doc_id, wt.tf FROM t CROSS JOIN LATERAL (
+                                      SELECT x.doc_id, x.tf FROM words_terms x
+                                      WHERE x.kind = '{kind}' AND x.term = t.term OFFSET 0) wt),
+               hit AS MATERIALIZED (SELECT p.doc_id, sum(ln(1 + (s.n - p.df + 0.5) / (p.df + 0.5)) * p.tf * {K1 + 1}
+                                             / (p.tf + {K1} * ({1 - B} + {B} * d.len / s.avgdl))) AS relevance
+                       FROM p JOIN words_docs d ON d.kind = '{kind}' AND d.doc_id = p.doc_id CROSS JOIN s
+                       GROUP BY p.doc_id)
                SELECT {select}, hit.relevance FROM hit {join}
                WHERE {cond}
                ORDER BY hit.relevance DESC, hit.doc_id DESC LIMIT ?"""
@@ -1782,7 +1785,10 @@ CREATE TABLE IF NOT EXISTS words_terms (
     tf integer NOT NULL,
     PRIMARY KEY (kind, term, doc_id)
 );
-CREATE INDEX IF NOT EXISTS words_terms_doc ON words_terms(kind, doc_id);
+-- a document's postings, for the triggers that replace them: doc_id first, so a search by kind alone can't take it
+-- for a term lookup (with stale statistics it did: 475 ms for two words over 400 memories)
+DROP INDEX IF EXISTS words_terms_doc;
+CREATE INDEX IF NOT EXISTS words_terms_by_doc ON words_terms(doc_id, kind);
 CREATE OR REPLACE FUNCTION mb_words_index(p_kind text, p_id bigint, p_text text) RETURNS void LANGUAGE plpgsql AS $$
 BEGIN
     DELETE FROM words_terms WHERE kind = p_kind AND doc_id = p_id;
