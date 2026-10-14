@@ -39,6 +39,8 @@ pub struct Ctx {
     pub restarts: Option<Arc<crate::restarts::Restarts>>,
     /// What sessions' hooks say (`session.report`).
     pub status: Arc<crate::status::Status>,
+    /// The node's reports, whose garbage collection `node.gc` runs now (`pointman gc`).
+    pub reports: Option<Arc<crate::reports::Reports>>,
 }
 
 /// Binds the socket: its directory made if needed (0700), a stale file from an earlier run removed,
@@ -175,6 +177,17 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
                 Some(r) => r.answer(op, line).await,
                 None => Err("this node doesn't restart sessions".into()),
             },
+            // garbage collection now, as the 6-hourly one (`pointman gc`): only from this socket
+            "node.gc" => match &ctx.reports {
+                Some(r) => {
+                    let dry_run =
+                        serde_json::from_str::<serde_json::Value>(line).ok().and_then(|v| v["dry_run"].as_bool())
+                            == Some(true);
+                    let r = r.clone();
+                    tokio::task::spawn_blocking(move || r.gc(dry_run)).await.map_err(|e| e.to_string())
+                }
+                None => Err("this node doesn't collect what agents leave (it runs without --reports)".into()),
+            },
             // a Claude Code session's hook: what it's doing now (status.rs)
             "session.report" => {
                 #[derive(serde::Deserialize)]
@@ -294,6 +307,7 @@ mod tests {
             moves: None,
             restarts: None,
             status,
+            reports: None,
         };
         let v: Value = serde_json::from_str(&answer("nope", &ctx).await).unwrap();
         assert_eq!((v["status"].as_u64(), v["id"].is_null()), (Some(400), true));

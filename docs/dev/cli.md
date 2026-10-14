@@ -28,6 +28,7 @@ and manage people, tokens and machines. `pointman --help` lists the commands, an
 Your machine
   pointman init                         set this machine up as a node
   pointman status | restart | run       how it is, restart it, run it in the foreground
+  pointman gc [--dry-run]               collect what agents left behind now, as the node does every 6 h
   pointman node service install|remove  its background service
   pointman allow                        what it lets agents and the apps do here
   pointman devices list|add|remove      your devices and machines, in or waiting; sudo … add lets one in

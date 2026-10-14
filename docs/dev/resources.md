@@ -57,11 +57,18 @@ What it collects:
   not one of the node's agents', whose sessions resume with the same id): TERM, then KILL after 10 s, and
   only while it's still that process (same pid, name and parent);
 - a gone session's scratch folder, untouched for 3 days;
-- build output (`CACHEDIR.TAG`: Cargo's `target`, uv's `.venv`) untouched for a day, in the scratch folders
-  and /tmp, unless a process works in it.
+- build output (`CACHEDIR.TAG`: Cargo's `target`, uv's `.venv`; and Xcode's DerivedData, by its info.plist
+  beside `Build/Intermediates.noindex`) untouched for a day, unless a process works in it: in the scratch
+  folders, /tmp, agents' git worktrees and the `.noindex` folders beside them (James, thread 4555 [10025]:
+  on 14 October those held about 130 GB, and mac-m4's disk ran out). Agents' worktrees are the linked
+  worktrees of the git repositories among the folders node-allow.toml lets agents work in. A repository's
+  own checkout is never one, so its builds stay.
 
-A folder goes only while it's a real one (never a link) inside the scratch folders or /tmp, and never one of
-those itself. Source, git folders and live worktrees aren't touched.
+A folder goes only while it's a real one (never a link) inside one of those places, and never one of them
+itself. Source, git folders and the worktrees themselves aren't touched: only the builds in them.
+
+**`pointman gc [--dry-run]`** runs it now, through the node's socket (`node.gc`): with `--dry-run` it lists
+what it would stop and remove, each with its size and why, and changes nothing.
 
 Still to come:
 
@@ -70,8 +77,7 @@ Still to come:
 - **A session's leftover processes:** a process attributed to a session that has gone, or one with no
   terminal whose parent is launchd or init and that has used no CPU for an hour, is stopped. An agent can
   keep one for longer (`pointman keep <pid> 2h`).
-- **Xcode's DerivedData** (it has no `CACHEDIR.TAG`) untouched for a day, as build output is. A worktree goes
-  only with its agent.
+- **A worktree itself** goes only with its agent.
 - **Simulators** not booted for a day are erased (they keep their names), and booted ones with no
   `xcodebuild` or `simctl` using them for 30 minutes are shut down.
 - **Disk low** (under 10% or 50 GB free): the oldest build output goes first, then caches untouched for a
