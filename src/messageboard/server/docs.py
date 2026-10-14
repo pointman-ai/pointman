@@ -1,12 +1,13 @@
-"""The developer docs as pages, published through the Spacesheep integration (James, thread 868
-[1922]; loupe, [1923]): the apps open a doc link as its rendered page, not a Markdown file on GitHub.
+"""The developer docs as pages, published to Spacesheep (James, thread 868 [1922]; loupe, [1923]): the
+apps open a doc link as its rendered page, not a Markdown file on GitHub.
 
 - **When:** a push to main that changes `docs/dev` (the GitHub App's push event), or someone asking
   (`POST /v1/workspaces/{ws}/docs/publish`). Core queues one `docs.publish` job; a newer push while
   it waits only moves it to the newer commit.
-- **Where:** a node with the Spacesheep extension and a checkout of the repo
-  (agent/docs_publish.py). It builds the docs at that commit with `docs/dev/tools/build.py` and
-  redeploys only the pages that changed, as the owner, whose Spacesheep sign-in it uses.
+- **Where:** a node with a checkout of the repo (`docs_repo`) and the Spacesheep CLI
+  (node/src/docs_publish.rs). It builds the docs at that commit with `docs/dev/tools/build.py` and
+  redeploys only the pages that changed with `spacesheep deploy`, signed in as that machine's
+  Spacesheep account (the owner's).
 - **What core keeps:** each page's name, source file, title, URL, space and hash (`docs_pages`), so
   `GET /v1/workspaces/{ws}/docs` lists them and the apps turn a GitHub doc link into its page, and
   the next build knows what's changed.

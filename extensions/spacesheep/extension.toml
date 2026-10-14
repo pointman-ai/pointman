@@ -1,22 +1,20 @@
-# Spacesheep's MCP server, signed in once per person and used by any of their sessions through the
-# node (`mb mcp --server spacesheep`). The OAuth token is sealed in the vault, never in a file.
-# Format: docs/dev/extensions.md.
+# Spacesheep: a behaviour (docs/dev/behaviors.md). Its CLI is how Spacesheep prefers to be installed
+# (James, thread 6914 [9834]), so agents publish with `npx -y spacesheep@latest`, signed in once per
+# machine (~/.config/spacesheep), not through an MCP server. Installed on a node, it goes into every run
+# there, with its rules in each run's allowed tools. Format: docs/dev/extensions.md.
 
 [extension]
 id = "spacesheep"
 name = "Spacesheep"
-version = "0.1.1"
+version = "0.2.0"
 publisher = "aurelio"
-summary = "Publish pages and sites to Spacesheep from any agent, signed in once from the phone."
-node = ">=0.1,<1"
-platforms = ["macos-arm64", "macos-x86_64", "linux-x86_64", "linux-arm64"]
+summary = "Publish pages and sites to Spacesheep from any agent, with its CLI."
 
-[run]
-command = ["python", "-m", "pointman_spacesheep"]
-runtime = "python3.12"
+[behavior]
+skill = "SKILL.md"
 
 [permissions]
-network = true
+rules = ["Bash(spacesheep:*)", "Bash(npx -y spacesheep@latest:*)"]
 
 # A page's link in a post is a pill in the apps while the workspace runs Spacesheep (James, thread
 # 649 [3299]). Core doesn't look pages up, so its title is the page's name in the link.
@@ -24,15 +22,3 @@ network = true
 kind = "page"
 match = "https://spacesheep.dev/@{owner}/{space}"
 show = ["title"]
-
-[mcp]
-url = "https://mcp.spacesheep.dev/mcp"
-scopes = ["spacesheep:read", "spacesheep:write", "offline_access"]
-# What every session with Spacesheep is told about using it (James, thread 6914 [6917]); the node gives
-# it as this server's instructions.
-instructions = """
-Spacesheep publishes pages and sites at a URL people open on any device. While you have it:
-- Write documents, reports and explainers as Spacesheep pages, not Markdown files or long posts, unless the person asks for another format.
-- Make technical explainers visual and interactive: show rather than tell (diagrams, live examples, toggles, tables), with few and short words. When code changes are involved, include interactive diffs that show each change and explain it beside the code.
-- When you create or update a page, open it beside the thread for the person you're working for: the board's open_pane tool, with page set to the page's https:// link. Then post the link in the thread.
-"""

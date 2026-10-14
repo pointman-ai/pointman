@@ -63,7 +63,7 @@ def request(conn, agent_id: int, server: str, reason: str, thread_id: int) -> in
     server = connector_name(server, known)
     if not agent_registry.SERVER.match(server) or server in ("message-board", "pointman"):
         raise board.BoardError("server: an MCP server's name, as in the machine's Claude Code config (like "
-                               "spacesheep), or a claude.ai connector (like \"claude.ai Google Drive\")")
+                               "linear), or a claude.ai connector (like \"claude.ai Google Drive\")")
     if server in agent_registry.mcp_servers_of(conn, agent_id):
         raise board.BoardError(f"you have {server} already: it's in your next run")
     connector = server.startswith(CONNECTOR)

@@ -401,8 +401,9 @@ class Manifest(_Strict):
                 raise ValueError(f"credentials {c.id}: its item must be {ext}.<name>")
             if not self.permissions.allows_secret(c.item.replace("{label}", "x")):
                 raise ValueError(f"credentials {c.id}: permissions.secrets must cover {c.item}")
-        if self.behavior is not None and (self.run or self.links or self.files):
-            raise ValueError("a behaviour is guidance only: no [run], links or files")
+        # links are only how the apps draw its service's links (Spacesheep's pages), so a behaviour may have them
+        if self.behavior is not None and (self.run or self.files):
+            raise ValueError("a behaviour is guidance only: no [run] or files")
         if self.run is not None and not self.extension.platforms:
             raise ValueError("extension.platforms: say where it runs")
         if self.binary and self.run.command[0] != f"bin/{ext}":

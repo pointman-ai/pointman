@@ -1,11 +1,11 @@
-//! `pointman mcp --server <id>`: an MCP server this machine's node runs for one of its extensions
-//! (Spacesheep), served to one session over the node's `mcp.sock` (extensions/mcp.rs). The Python
+//! `pointman mcp --server <id>`: an MCP server this machine's node runs for one of its extensions,
+//! served to one session over the node's `mcp.sock` (extensions/mcp.rs). The Python
 //! `mb mcp --server` (agent/mcp_bridge.py), moved (MB-352). The session never sees an OAuth token,
 //! and the extension never sees the session's board token: the node checks whose the session is and
 //! calls upstream for that person.
 //!
 //! ```text
-//! claude mcp add --scope user spacesheep -- pointman mcp --server spacesheep
+//! claude mcp add --scope user <id> -- pointman mcp --server <id>
 //! ```
 //!
 //! Until the person has signed in, the only tool is `<id>_sign_in`, which gives a link to open; once

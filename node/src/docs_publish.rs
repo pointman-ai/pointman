@@ -1,49 +1,35 @@
-//! Publishing the developer docs through Spacesheep (docs/dev/extensions.md, "Publishing the docs
-//! through Spacesheep"; James, thread 868 [1922]): core's `docs.publish` job, on a node that runs the
-//! Spacesheep extension and has chosen to publish (agent.toml's `docs_repo`, a checkout of the repo; off
-//! unless set, since it runs the repo's build.py here). The Python node's agent/docs_publish.py, moved
-//! (MB-352).
+//! Publishing the developer docs to Spacesheep (docs/dev/extensions.md, "Publishing the docs to
+//! Spacesheep"; James, thread 868 [1922]) with its CLI, the way in Spacesheep prefers (James, thread 6914
+//! [9834]): core's `docs.publish` job, on a node that has chosen to publish (agent.toml's `docs_repo`, a
+//! checkout of the repo; off unless set, since it runs the repo's build.py here) and has uv and the CLI.
+//! The Python node's agent/docs_publish.py, moved (MB-352).
 //!
 //! 1. A clone of the checkout (sharing its objects; the working tree others edit is never touched) at
 //!    the commit the job names, or main.
 //! 2. `docs/dev/tools/build.py` builds every page, linking each to its published URL (the ones core
 //!    knows, then spaces.json, then where a new one will be published), and lists them (pages.json).
-//! 3. Only pages whose HTML changed since core's last record are staged, uploaded and deployed to
-//!    their spaces, as the person the job names (the owner), with their Spacesheep sign-in: the
-//!    extension holds it, and this never sees a token.
+//! 3. Only pages whose HTML changed since core's last record are deployed to their spaces with
+//!    `spacesheep deploy`, which stages and uploads each. It's signed in as this machine's Spacesheep
+//!    account (`spacesheep login`: its key in ~/.config/spacesheep, or SPACESHEEP_KEY), which the node
+//!    never reads.
 //! 4. The job's result lists every page, changed or not, for core to keep.
 
-use std::collections::{HashMap, HashSet};
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::process::Stdio;
-use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 pub const KIND: &str = "docs.publish";
-/// A Spacesheep tool call's longest wait (CALL_SECONDS).
-pub const CALL_WAIT: Duration = Duration::from_secs(300);
-type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-
-/// Spacesheep's MCP tools, called as a person (its extension, through the node).
-pub trait Tools: Send + Sync {
-    fn call_tool<'a>(
-        &'a self,
-        person: &'a str,
-        name: &'a str,
-        arguments: Value,
-    ) -> BoxFuture<'a, Result<Value, String>>;
-}
+/// One page's deploy's longest wait: staged, uploaded and deployed (and npx fetching the CLI first).
+const DEPLOY_WAIT: Duration = Duration::from_secs(300);
 
 pub struct Publisher {
     repo: PathBuf,
     uv: Option<PathBuf>,
-    /// uploads to `http://` too (tests' stand-in for Spacesheep); else only `https://`
-    plain_http: bool,
+    /// The Spacesheep CLI's command: `spacesheep` where it's installed, else `npx -y spacesheep@latest`.
+    cli: Option<Vec<String>>,
 }
 
 /// One built page: pages.json's entry, and what the publish adds to it.
@@ -51,7 +37,6 @@ struct Page {
     entry: Map<String, Value>,
     name: String,
     path: PathBuf,
-    size: u64,
     sha: String,
     url: Option<String>,
     space: Option<String>,
@@ -74,20 +59,16 @@ impl Drop for Work {
 
 impl Publisher {
     pub fn new(repo: PathBuf) -> Publisher {
-        Publisher { repo, uv: crate::config::find_uv(), plain_http: false }
+        Publisher { repo, uv: crate::config::find_uv(), cli: find_cli() }
     }
 
-    /// Whether this node can publish them: the checkout is there and uv is installed.
+    /// Whether this node can publish them: the checkout is there, and uv and the CLI are installed.
     pub fn available(&self) -> bool {
-        self.repo.join(".git").exists() && self.uv.is_some()
+        self.repo.join(".git").exists() && self.uv.is_some() && self.cli.is_some()
     }
 
     /// The job: (its message, its result: `{commit, pages, changed}`).
-    pub async fn publish(&self, params: &Value, tools: &dyn Tools) -> Result<(String, Value), String> {
-        let person = params.get("person").and_then(Value::as_str).unwrap_or("");
-        if person.is_empty() {
-            return Err("no one to publish as".into());
-        }
+    pub async fn publish(&self, params: &Value) -> Result<(String, Value), String> {
         let known = params.get("pages").and_then(Value::as_object).cloned().unwrap_or_default();
         let work = Work(scratch().map_err(|e| format!("a folder to build in: {e}"))?);
         let asked = params.get("commit").and_then(Value::as_str).filter(|c| !c.is_empty()).unwrap_or("main");
@@ -107,18 +88,17 @@ impl Publisher {
             .map(|(i, _)| i)
             .collect();
         let short = &commit[..7.min(commit.len())];
-        if !changed.is_empty() {
-            let pages: Vec<&Page> = changed.iter().map(|i| &built[*i]).collect();
-            let staged = self.stage(tools, person, &pages, &format!("Message Board docs at {short}")).await?;
-            for i in &changed {
-                let got = deploy(tools, person, &built[*i], &staged[&built[*i].sha], short).await?;
-                let b = &mut built[*i];
-                if let Some(url) = got.get("url").and_then(Value::as_str).filter(|u| !u.is_empty()) {
-                    b.url = Some(url.to_string());
-                }
-                if let Some(uuid) = got.get("uuid").and_then(Value::as_str).filter(|u| !u.is_empty()) {
-                    b.space = Some(uuid.to_string());
-                }
+        for i in &changed {
+            let got = self.deploy(&built[*i], short).await?;
+            let b = &mut built[*i];
+            if let Some(url) = got.get("url").and_then(Value::as_str).filter(|u| !u.is_empty()) {
+                b.url = Some(url.to_string());
+            }
+            let uuid = ["uuid", "id", "space_id"]
+                .iter()
+                .find_map(|k| got.get(*k).and_then(Value::as_str).filter(|u| !u.is_empty()));
+            if let Some(uuid) = uuid {
+                b.space = Some(uuid.to_string());
             }
         }
         let pages: Vec<Value> = built
@@ -231,118 +211,93 @@ impl Publisher {
                 .map(str::to_string)
                 .or_else(|| (!prefix.is_empty()).then(|| format!("{prefix}{name}")));
             let space = home.and_then(|h| h.get("space")).and_then(Value::as_str).map(str::to_string);
-            built.push(Page {
-                entry,
-                name,
-                path,
-                size: data.len() as u64,
-                sha: format!("{:x}", Sha256::digest(&data)),
-                url,
-                space,
-            });
+            built.push(Page { entry, name, path, sha: format!("{:x}", Sha256::digest(&data)), url, space });
         }
         Ok(built)
     }
 
-    /// Each page's HTML staged on Spacesheep: {its sha256: the staged sha deploy takes}.
-    async fn stage(
-        &self,
-        tools: &dyn Tools,
-        person: &str,
-        pages: &[&Page],
-        title: &str,
-    ) -> Result<HashMap<String, String>, String> {
-        let files: Vec<Value> =
-            pages.iter().map(|b| json!({"path": "index.html", "sha": &b.sha[..12], "size": b.size})).collect();
-        let got = tool(tools, person, "stage_begin", json!({"title": title, "files": files})).await?;
-        let upload = got.get("upload_url").and_then(Value::as_str).unwrap_or("");
-        if !(upload.starts_with("https://") || self.plain_http && upload.starts_with("http://")) {
-            return Err("Spacesheep gave nowhere to upload the pages".into());
+    /// A new version of the page's own space (its uuid; a deploy without one makes another space, with
+    /// a suffixed slug), or a new space at the slug a page not published yet will have. Its title,
+    /// emoji and line go with it either way, and the CLI leaves no `.spacesheep.json` beside it.
+    async fn deploy(&self, page: &Page, short: &str) -> Result<Value, String> {
+        let mut args: Vec<String> = vec![
+            "deploy".into(),
+            page.path.to_string_lossy().into_owned(),
+            "--title".into(),
+            page.text("title").unwrap_or(&page.name).into(),
+            "--emoji".into(),
+            page.text("emoji").filter(|e| !e.is_empty()).unwrap_or("📄").into(),
+        ];
+        if let Some(line) = page.text("description").filter(|d| !d.is_empty()) {
+            args.extend(["--description".into(), line.into()]);
         }
-        let already: HashSet<&str> = got
-            .get("already_staged")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_str)
-            .collect();
-        let mut staged = HashMap::new();
-        let mut client = None;
-        for b in pages {
-            let short = &b.sha[..12];
-            if already.contains(short) {
-                staged.insert(b.sha.clone(), short.to_string());
-                continue;
+        match &page.space {
+            Some(space) => args.extend(["--space".into(), space.clone()]),
+            None => {
+                let slug = match page.url.as_deref().filter(|u| !u.is_empty()) {
+                    Some(url) => url.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string(),
+                    None => format!("message-board-{}", page.name),
+                };
+                args.extend(["--new".into(), "--slug".into(), slug]);
             }
-            let client = match &client {
-                Some(c) => c,
-                None => client.insert(http_client()?),
-            };
-            let data = std::fs::read(&b.path).map_err(|e| format!("{}'s page: {e}", b.name))?;
-            let r = client
-                .put(upload)
-                .query(&[("path", "index.html")])
-                .body(data)
-                .timeout(Duration::from_secs(120))
-                .send()
-                .await
-                .map_err(|e| format!("uploading {}'s page: {e}", b.name))?;
-            if r.status().as_u16() >= 300 {
-                return Err(format!("Spacesheep didn't take {}'s page ({})", b.name, r.status().as_u16()));
-            }
-            let answer: Value =
-                r.bytes().await.ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or(Value::Null);
-            let sha = answer.get("sha").and_then(Value::as_str).filter(|s| !s.is_empty()).unwrap_or(short);
-            staged.insert(b.sha.clone(), sha.to_string());
         }
-        Ok(staged)
+        args.extend(["-m".into(), short.into(), "--no-manifest".into(), "--json".into()]);
+        self.cli(&args, DEPLOY_WAIT).await
+    }
+
+    /// One CLI command's JSON answer (`--json`), or why it failed. The CLI isn't the repo's code, but it
+    /// comes from npm, so it gets no token from the node's environment either; SPACESHEEP_KEY, where
+    /// that's how this machine is signed in, stays. Its own folder goes first on the PATH, for npx's
+    /// `node` beside it.
+    async fn cli(&self, args: &[String], wait: Duration) -> Result<Value, String> {
+        let cli = self.cli.as_ref().ok_or("the Spacesheep CLI isn't on this machine (spacesheep, or npx)")?;
+        let verb = args.first().map(String::as_str).unwrap_or("");
+        let mut c = tokio::process::Command::new(&cli[0]);
+        c.args(&cli[1..]).args(args).env("SPACESHEEP_QUIET", "1").stdin(Stdio::null()).kill_on_drop(true);
+        for (k, _) in std::env::vars_os() {
+            if k.to_string_lossy().ends_with("TOKEN") {
+                c.env_remove(k);
+            }
+        }
+        if let Some(dir) = Path::new(&cli[0]).parent().filter(|d| !d.as_os_str().is_empty()) {
+            let rest = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect::<Vec<_>>());
+            if let Ok(path) = std::env::join_paths(std::iter::once(dir.to_path_buf()).chain(rest.unwrap_or_default())) {
+                c.env("PATH", path);
+            }
+        }
+        let out = match tokio::time::timeout(wait, c.output()).await {
+            Err(_) => return Err(format!("spacesheep {verb} took over {} s", wait.as_secs())),
+            Ok(Err(e)) => return Err(format!("spacesheep {verb}: {e}")),
+            Ok(Ok(o)) => o,
+        };
+        if out.status.code() == Some(3) {
+            return Err("this machine isn't signed in to Spacesheep: run `npx -y spacesheep@latest login` on it".into());
+        }
+        if !out.status.success() {
+            let text =
+                String::from_utf8_lossy(if out.stderr.is_empty() { &out.stdout } else { &out.stderr }).into_owned();
+            let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
+            let tail = lines[lines.len().saturating_sub(3)..].join(" | ");
+            return Err(format!("spacesheep {verb} failed: {}", tail.trim_start_matches("✗ ")));
+        }
+        let text = String::from_utf8_lossy(&out.stdout);
+        serde_json::from_str(text.trim()).map_err(|_| {
+            format!(
+                "spacesheep {verb} answered something unexpected: {}",
+                text.trim().chars().take(200).collect::<String>()
+            )
+        })
     }
 }
 
-/// A new version of the page's own space (its uuid; deploy without one makes another space, with a
-/// suffixed slug), or a new space at the slug a page not published yet will have.
-async fn deploy(tools: &dyn Tools, person: &str, page: &Page, staged: &str, short: &str) -> Result<Value, String> {
-    let mut args = json!({
-        "title": page.text("title").unwrap_or(&page.name),
-        "emoji": page.text("emoji").filter(|e| !e.is_empty()).unwrap_or("📄"),
-        "description": page.text("description").unwrap_or(""),
-        "files": [{"path": "index.html", "staged_sha": staged}],
-        "version_name": short,
-    });
-    match &page.space {
-        Some(space) => args["uuid"] = json!(space),
-        None => {
-            let slug = match page.url.as_deref().filter(|u| !u.is_empty()) {
-                Some(url) => url.trim_end_matches('/').rsplit('/').next().unwrap_or("").to_string(),
-                None => format!("message-board-{}", page.name),
-            };
-            args["slug"] = json!(slug);
-        }
+/// The Spacesheep CLI: `spacesheep` where it's installed, else npx fetches it.
+fn find_cli() -> Option<Vec<String>> {
+    let home = crate::config::home();
+    let find = |name| crate::health::common::find_cli(name, &home).map(|p| p.to_string_lossy().into_owned());
+    match find("spacesheep") {
+        Some(own) => Some(vec![own]),
+        None => find("npx").map(|npx| vec![npx, "-y".into(), "spacesheep@latest".into()]),
     }
-    tool(tools, person, "deploy", args).await
-}
-
-/// One of Spacesheep's tools: its text answer, as JSON.
-async fn tool(tools: &dyn Tools, person: &str, name: &str, arguments: Value) -> Result<Value, String> {
-    let result = tools.call_tool(person, name, arguments).await?;
-    let text: String = result
-        .get("content")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|c| c.get("type").and_then(Value::as_str) == Some("text"))
-        .filter_map(|c| c.get("text").and_then(Value::as_str))
-        .collect();
-    if result.get("isError").and_then(Value::as_bool) == Some(true) {
-        let shown: String = text.chars().take(300).collect();
-        return Err(format!("Spacesheep's {name}: {}", if shown.is_empty() { "failed".into() } else { shown }));
-    }
-    if text.is_empty() {
-        return Ok(json!({}));
-    }
-    serde_json::from_str(&text).map_err(|_| {
-        format!("Spacesheep's {name} answered something unexpected: {}", text.chars().take(200).collect::<String>())
-    })
 }
 
 /// Where a page not published yet will be: the index's URL with the page's name for `docs`
@@ -390,167 +345,134 @@ async fn run(argv: &[&str], cwd: Option<&Path>, timeout: Duration) -> Result<Str
     Ok(String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-/// HTTPS on the node's TLS config (the system's roots), as files.rs's uploads.
-fn http_client() -> Result<reqwest::Client, String> {
-    let tls = crate::stream::tls_config().map_err(|e| format!("{e:#}"))?;
-    reqwest::Client::builder()
-        .use_preconfigured_tls(Arc::unwrap_or_clone(tls))
-        .connect_timeout(Duration::from_secs(30))
-        .build()
-        .map_err(|e| format!("an HTTPS client: {e}"))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::Mutex;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    /// Spacesheep's tools as the docs use them, each call kept.
-    struct Sheep {
-        upload: String,
-        calls: Mutex<Vec<(String, String, Value)>>,
-        signed_in: bool,
+    /// The CLI, stood in for (tests/fixtures/spacesheep.py).
+    const SHEEP: &str = include_str!("../tests/fixtures/spacesheep.py");
+
+    /// A folder with the stand-in CLI in it, as `spacesheep`.
+    fn sheep(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("mbn-docs-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("spacesheep"), SHEEP).unwrap();
+        std::fs::set_permissions(dir.join("spacesheep"), std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        dir
     }
 
-    impl Tools for Sheep {
-        fn call_tool<'a>(
-            &'a self,
-            person: &'a str,
-            name: &'a str,
-            args: Value,
-        ) -> BoxFuture<'a, Result<Value, String>> {
-            Box::pin(async move {
-                self.calls.lock().unwrap().push((person.into(), name.into(), args.clone()));
-                if !self.signed_in {
-                    return Ok(json!({"content": [{"type": "text", "text": "james hasn't signed in to Spacesheep"}],
-                                     "isError": true}));
-                }
-                let out = match name {
-                    "stage_begin" => json!({"upload_url": self.upload, "already_staged": []}),
-                    _ => {
-                        json!({"uuid": args.get("uuid").cloned().unwrap_or_else(|| json!(format!("u-{}", args["slug"].as_str().unwrap()))),
-                                "url": "https://spacesheep.dev/@james/x"})
-                    }
-                };
-                Ok(json!({"content": [{"type": "text", "text": out.to_string()}]}))
-            })
-        }
-    }
-
-    /// What the upload server got: each PUT's target and body.
-    type Uploads = Arc<Mutex<Vec<(String, Vec<u8>)>>>;
-
-    /// A plain HTTP server that takes PUTs and answers each with its body's sha, keeping what it got.
-    async fn upload_server() -> (String, Uploads) {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap();
-        let got: Uploads = Arc::default();
-        let kept = got.clone();
-        tokio::spawn(async move {
-            loop {
-                let (mut s, _) = listener.accept().await.unwrap();
-                let kept = kept.clone();
-                tokio::spawn(async move {
-                    let mut buf = Vec::new();
-                    let mut chunk = [0u8; 8192];
-                    let (head_end, length) = loop {
-                        let n = s.read(&mut chunk).await.unwrap();
-                        buf.extend_from_slice(&chunk[..n]);
-                        if let Some(i) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
-                            let head = String::from_utf8_lossy(&buf[..i]).to_lowercase();
-                            let len = head
-                                .lines()
-                                .find_map(|l| l.strip_prefix("content-length:").map(|v| v.trim().parse().unwrap()))
-                                .unwrap_or(0usize);
-                            break (i + 4, len);
-                        }
-                    };
-                    while buf.len() < head_end + length {
-                        let n = s.read(&mut chunk).await.unwrap();
-                        buf.extend_from_slice(&chunk[..n]);
-                    }
-                    let target = String::from_utf8_lossy(&buf[..head_end]).split(' ').nth(1).unwrap().to_string();
-                    let body = buf[head_end..head_end + length].to_vec();
-                    let sha = format!("{:x}", Sha256::digest(&body))[..12].to_string();
-                    kept.lock().unwrap().push((target, body));
-                    let answer = json!({"path": "index.html", "sha": sha}).to_string();
-                    let reply = format!(
-                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{answer}",
-                        answer.len()
-                    );
-                    s.write_all(reply.as_bytes()).await.unwrap();
-                });
-            }
-        });
-        (format!("http://{addr}/stage/private/tok"), got)
+    fn calls(dir: &Path) -> Vec<Vec<String>> {
+        std::fs::read_to_string(dir.join("calls.jsonl"))
+            .unwrap_or_default()
+            .lines()
+            .map(|l| serde_json::from_str::<Value>(l).unwrap())
+            .map(|c| c["args"].as_array().unwrap().iter().map(|a| a.as_str().unwrap().to_string()).collect())
+            .collect()
     }
 
     fn page(dir: &Path, name: &str, html: &str, url: Option<&str>, space: Option<&str>) -> Page {
-        let path = dir.join(format!("{name}.html"));
+        let path = dir.join(name).join("index.html");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, html).unwrap();
         Page {
-            entry: json!({"name": name, "title": format!("{name} page"), "emoji": "📋"}).as_object().cloned().unwrap(),
+            entry: json!({"name": name, "title": format!("{name} page"), "emoji": "📋", "description": ""})
+                .as_object()
+                .cloned()
+                .unwrap(),
             name: name.into(),
             path,
-            size: html.len() as u64,
             sha: format!("{:x}", Sha256::digest(html.as_bytes())),
             url: url.map(str::to_string),
             space: space.map(str::to_string),
         }
     }
 
+    fn publisher(dir: &Path) -> Publisher {
+        Publisher { repo: dir.into(), uv: None, cli: Some(vec![dir.join("spacesheep").to_string_lossy().into()]) }
+    }
+
     #[tokio::test]
-    async fn pages_are_uploaded_staged_and_deployed_into_their_own_spaces() {
-        let dir = std::env::temp_dir().join(format!("mbn-docs-unit-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let (upload, got) = upload_server().await;
-        let sheep = Sheep { upload: upload.clone(), calls: Mutex::default(), signed_in: true };
+    async fn pages_are_deployed_into_their_own_spaces_with_the_cli() {
+        let dir = sheep("deploy");
+        let p = publisher(&dir);
         let index =
             page(&dir, "index", "<h1>Docs</h1>", Some("https://spacesheep.dev/@james/message-board-docs"), Some("u-1"));
         let cli = page(&dir, "cli", "<h1>CLI</h1>", Some("https://spacesheep.dev/@james/message-board-cli"), None);
-        let p = Publisher { repo: dir.clone(), uv: None, plain_http: true };
-        let staged = p.stage(&sheep, "james", &[&index, &cli], "Message Board docs at abc1234").await.unwrap();
-        let uploads = got.lock().unwrap().clone();
-        assert_eq!(uploads.len(), 2);
-        assert_eq!(uploads[0].0, "/stage/private/tok?path=index.html");
-        assert_eq!(uploads[0].1, b"<h1>Docs</h1>");
-        assert_eq!(staged[&index.sha], index.sha[..12]);
-        let calls = sheep.calls.lock().unwrap().clone();
-        assert_eq!(calls[0].1, "stage_begin");
-        assert_eq!(calls[0].2["files"][1], json!({"path": "index.html", "sha": &cli.sha[..12], "size": 12}));
+        let new = page(&dir, "new", "<h1>New</h1>", None, None);
 
         // a page with a space gets a new version of it; one without, a new space at its slug
-        deploy(&sheep, "james", &index, "s1", "abc1234").await.unwrap();
-        deploy(&sheep, "james", &cli, "s2", "abc1234").await.unwrap();
-        let calls = sheep.calls.lock().unwrap().clone();
-        let (a, b) = (&calls[1].2, &calls[2].2);
-        assert_eq!((a["uuid"].as_str(), a.get("slug")), (Some("u-1"), None));
-        assert_eq!((a["emoji"].as_str(), a["version_name"].as_str()), (Some("📋"), Some("abc1234")));
-        assert_eq!(a["files"], json!([{"path": "index.html", "staged_sha": "s1"}]));
-        assert_eq!((b["slug"].as_str(), b.get("uuid")), (Some("message-board-cli"), None));
-
-        // only https, but for tests
-        let strict = Publisher { repo: dir.clone(), uv: None, plain_http: false };
-        let e = strict.stage(&sheep, "james", &[&index], "t").await.unwrap_err();
-        assert!(e.contains("nowhere to upload"), "{e}");
+        let got = p.deploy(&index, "abc1234").await.unwrap();
+        assert_eq!(got["uuid"], "u-1");
+        let got = p.deploy(&cli, "abc1234").await.unwrap();
+        assert_eq!(
+            (got["uuid"].as_str(), got["url"].as_str()),
+            (Some("u-message-board-cli"), Some("https://spacesheep.dev/@james/message-board-cli"))
+        );
+        p.deploy(&new, "abc1234").await.unwrap();
+        let made = calls(&dir);
+        let file = |pg: &Page| pg.path.to_string_lossy().into_owned();
+        assert_eq!(
+            made[0],
+            [
+                "deploy",
+                &file(&index),
+                "--title",
+                "index page",
+                "--emoji",
+                "📋",
+                "--space",
+                "u-1",
+                "-m",
+                "abc1234",
+                "--no-manifest",
+                "--json"
+            ]
+        );
+        assert_eq!(
+            made[1],
+            [
+                "deploy",
+                &file(&cli),
+                "--title",
+                "cli page",
+                "--emoji",
+                "📋",
+                "--new",
+                "--slug",
+                "message-board-cli",
+                "-m",
+                "abc1234",
+                "--no-manifest",
+                "--json"
+            ]
+        );
+        assert_eq!(made[2][7..9], ["--slug", "message-board-new"]);
+        // no .spacesheep.json left beside a page, and its logging off
+        assert!(!dir.join("cli/.spacesheep.json").exists());
+        let raw = std::fs::read_to_string(dir.join("calls.jsonl")).unwrap();
+        assert!(raw.lines().all(|l| serde_json::from_str::<Value>(l).unwrap()["quiet"] == "1"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
-    async fn a_person_not_signed_in_stops_it_saying_so() {
-        let sheep = Sheep { upload: String::new(), calls: Mutex::default(), signed_in: false };
-        let e = tool(&sheep, "james", "stage_begin", json!({})).await.unwrap_err();
-        assert_eq!(e, "Spacesheep's stage_begin: james hasn't signed in to Spacesheep");
-    }
-
-    #[tokio::test]
-    async fn no_one_to_publish_as() {
-        let sheep = Sheep { upload: String::new(), calls: Mutex::default(), signed_in: true };
-        let p = Publisher { repo: PathBuf::from("/nope"), uv: None, plain_http: false };
-        assert!(!p.available());
-        let e = p.publish(&json!({"commit": "main"}), &sheep).await.unwrap_err();
-        assert_eq!(e, "no one to publish as");
+    async fn a_machine_not_signed_in_or_a_refusal_stops_it_saying_so() {
+        let dir = sheep("refused");
+        let p = publisher(&dir);
+        let index = page(&dir, "index", "<h1>Docs</h1>", None, Some("u-1"));
+        std::fs::write(dir.join("signed_out"), "").unwrap();
+        let e = p.deploy(&index, "abc1234").await.unwrap_err();
+        assert_eq!(e, "this machine isn't signed in to Spacesheep: run `npx -y spacesheep@latest login` on it");
+        std::fs::remove_file(dir.join("signed_out")).unwrap();
+        std::fs::write(dir.join("refuse"), "").unwrap();
+        let e = p.deploy(&index, "abc1234").await.unwrap_err();
+        assert_eq!(e, "spacesheep deploy failed: deploy refused — rate_limited: too many deploys today");
+        // no CLI here at all
+        let none = Publisher { repo: dir.clone(), uv: None, cli: None };
+        let e = none.deploy(&index, "abc1234").await.unwrap_err();
+        assert!(e.starts_with("the Spacesheep CLI isn't on this machine"), "{e}");
+        assert!(!none.available());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -9,6 +9,7 @@ import pytest
 
 from messageboard.server.registry import Registry
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
+from tests.test_integrations import SHEEP
 from tests.test_server import make_token
 from tests.test_v1 import app_token
 
@@ -17,10 +18,11 @@ BUILT_IN = Path(__file__).resolve().parents[1] / "extensions"
 
 @pytest.fixture
 def catalogue(env, tmp_path):  # noqa: F811
-    """Core's Spacesheep and Blender, and a behaviour, terse."""
+    """Core's Blender, an MCP server's extension (sheep), and a behaviour, terse."""
     folder = tmp_path / "extensions"
-    for i in ("spacesheep", "blender"):
-        shutil.copytree(BUILT_IN / i, folder / i)
+    shutil.copytree(BUILT_IN / "blender", folder / "blender")
+    (folder / "sheep").mkdir(parents=True)
+    (folder / "sheep" / "extension.toml").write_text(SHEEP)
     (folder / "terse").mkdir(parents=True)
     (folder / "terse" / "SKILL.md").write_text("Say less.\n")
     (folder / "terse" / "extension.toml").write_text(
@@ -50,14 +52,14 @@ def test_in_a_thread(catalogue):
     assert r.status_code == 201, r.text
     assert r.json()["text"].startswith("🧩 **scene** has terse now")
     assert "@scene" not in r.json()["text"]                       # a note, not a mention: nothing wakes
-    r = post("/agent scene add spacesheep")
+    r = post("/agent scene add sheep")
     assert "MCP server" in r.json()["text"]
-    assert settings(c, james, "scene") == (["terse"], ["spacesheep"])
+    assert settings(c, james, "scene") == (["terse"], ["sheep"])
     assert "already has" in post("/agent scene add terse").json()["text"]
     assert post("/agent scene remove terse").json()["text"].startswith("🧩 **scene** no longer has terse")
-    assert settings(c, james, "scene") == ([], ["spacesheep"])
+    assert settings(c, james, "scene") == ([], ["sheep"])
     listed = post("/agent scene").json()["text"]
-    assert "behaviours: none" in listed and "MCP servers: spacesheep" in listed
+    assert "behaviours: none" in listed and "MCP servers: sheep" in listed
     # for a whole node, not one agent; unknown; bad usage; nobody's agent
     assert "pointman add blender" in post("/agent scene add blender").json()["error"]["message"]
     assert post("/agent scene add nope").status_code == 400
@@ -76,5 +78,5 @@ def test_the_menu(catalogue):
     menu = {x["name"]: x for x in c.get("/v1/workspaces/ws_1/commands", headers=james).json()}
     agent = menu["agent"]
     assert not agent["private"] and "scene" in agent["args"][0]["choices"]
-    assert agent["args"][2]["choices"] == ["spacesheep", "terse"]                    # an agent's own only
+    assert agent["args"][2]["choices"] == ["sheep", "terse"]                    # an agent's own only
     assert "agent" not in {x["name"] for x in c.get("/v1/workspaces/ws_1/commands", headers=catalogue["scene"]).json()}

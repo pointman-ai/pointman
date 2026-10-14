@@ -1,5 +1,5 @@
 //! MCP servers through the node (docs/dev/extensions.md, "MCP servers through the node"; MB-352): an
-//! extension with `[mcp]` in its manifest (Spacesheep) runs here like any other, and the node does the
+//! extension with `[mcp]` in its manifest runs here like any other, and the node does the
 //! rest as the Python node's agent/integrations.py did, on the same wire, files and job kinds.
 //!
 //! - **Signing in:** core's `oauth_start` (from the apps) or a session's `sign_in` asks the extension
@@ -13,7 +13,6 @@
 //!   is. Then `{"id", "method", "params"}` lines (tools/list, tools/call, status, sign_in) are answered
 //!   for that person. The extension only hears the person's handle, and a session never sees an OAuth
 //!   token.
-//! - **The docs:** core's `docs.publish`, through Spacesheep (docs_publish.rs).
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -29,13 +28,12 @@ use tracing::{debug, info, warn};
 
 use super::host::Host;
 use super::manifest::Manifest;
-use super::{read_json, write_json, BoxFuture, Extensions};
-use crate::docs_publish;
+use super::{read_json, write_json, Extensions};
 use crate::jobs::Outcome;
 use crate::proto::Command;
 
-/// Core's jobs for these: signing in, and publishing the docs.
-pub const KINDS: &[&str] = &["oauth_start", "oauth_code", docs_publish::KIND];
+/// Core's jobs for these: signing in.
+pub const KINDS: &[&str] = &["oauth_start", "oauth_code"];
 
 /// How long a session's person is remembered (WHO_SECONDS).
 const WHO_FOR: Duration = Duration::from_secs(600);
@@ -104,23 +102,6 @@ fn failed(message: String) -> Outcome {
     Outcome { status: "failed", message, result: None }
 }
 
-/// Spacesheep's tools, for the docs: called through its extension as the person the job names.
-struct Through(Arc<Host>);
-
-impl docs_publish::Tools for Through {
-    fn call_tool<'a>(
-        &'a self,
-        person: &'a str,
-        name: &'a str,
-        arguments: Value,
-    ) -> BoxFuture<'a, Result<Value, String>> {
-        Box::pin(async move {
-            let p = json!({"person": person, "name": name, "arguments": arguments});
-            self.0.call("mcp.call_tool", p, docs_publish::CALL_WAIT, START_WAIT).await.map_err(|e| e.message)
-        })
-    }
-}
-
 impl Extensions {
     /// Core's address: sign-in links send the browser back to its `/oauth/callback`.
     pub fn set_core_url(&self, server: &str) {
@@ -144,30 +125,12 @@ impl Extensions {
         (running.map(|h| h.id.clone()).collect(), self.mcp.socket.clone())
     }
 
-    /// What core may send for them: the sign-in kinds while one runs, and `docs.publish` while this node
-    /// publishes the docs.
+    /// What core may send for them: the sign-in kinds while one runs.
     pub(super) fn mcp_kinds(&self, running: &[Arc<Host>]) -> Vec<String> {
         if !running.iter().any(|h| h.manifest.mcp.is_some()) {
             return vec![];
         }
-        let mut out = vec!["oauth_start".to_string(), "oauth_code".to_string()];
-        if self.docs().is_some() {
-            out.push(docs_publish::KIND.into());
-        }
-        out
-    }
-
-    /// The docs' publisher and Spacesheep's extension, when this node publishes them: agent.toml's
-    /// `docs_repo` names a checkout (off unless set, since it runs the repo's build.py here), Spacesheep
-    /// runs, and uv is installed.
-    fn docs(&self) -> Option<(docs_publish::Publisher, Arc<Host>)> {
-        let repo = self.agent_toml().get("docs_repo").and_then(|r| r.as_str()).map(str::to_string)?;
-        if repo.trim().is_empty() {
-            return None;
-        }
-        let host = self.mcp_host("spacesheep").filter(|h| h.state() == "running")?;
-        let publisher = docs_publish::Publisher::new(super::expand(repo.trim()));
-        publisher.available().then_some((publisher, host))
+        KINDS.iter().map(|k| k.to_string()).collect()
     }
 
     /// What `health.check` gets: an MCP server's people, whose sign-ins this machine has used, so it
@@ -182,20 +145,8 @@ impl Extensions {
 
     // ------------------------------------------------------------ jobs from core
 
-    /// `oauth_start`, `oauth_code` and `docs.publish`.
+    /// `oauth_start` and `oauth_code`.
     pub(super) async fn perform_mcp(&self, cmd: &Command) -> Outcome {
-        if cmd.kind == docs_publish::KIND {
-            let Some((publisher, host)) = self.docs() else {
-                return failed(format!(
-                    "publishing the docs: {} doesn't publish them (docs_repo in agent.toml, Spacesheep running, uv)",
-                    self.opts.machine
-                ));
-            };
-            return match publisher.publish(&cmd.params, &Through(host)).await {
-                Ok((message, result)) => done(message, result),
-                Err(e) => failed(format!("publishing the docs: {e}")),
-            };
-        }
         let ext = str_of(&cmd.params, "extension");
         let Some(host) = self.mcp_host(ext) else {
             let what = if ext.is_empty() { "that extension" } else { ext };

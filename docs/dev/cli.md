@@ -350,8 +350,8 @@ pointman agents list
 pointman agents add scene --dir ~/Documents/youtube/scene
 pointman agents add editor --dir ~/Documents/youtube/automation --model claude-sonnet-5-5
 pointman agents remove scene
-pointman agents grant cairn spacesheep    # an MCP server from your Claude Code config, for its runs too
-pointman agents revoke cairn spacesheep
+pointman agents grant cairn linear    # an MCP server from your Claude Code config, for its runs too
+pointman agents revoke cairn linear
 ```
 
 The running node picks up a change within a few seconds. Agents ask for an MCP server themselves with
