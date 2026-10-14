@@ -62,6 +62,15 @@ enum KeyPicks {
     }
 }
 
+/// Each numbered picker's numbers, by the panel it's in, for the Mac's key monitor (PanelKeys): a digit pressed while
+/// that panel has the keys picks its row, whether or not the picker's field has the caret. Left to the field, a digit
+/// did nothing: with the caret elsewhere in the panel nothing heard it, and in the field it wasn't a key SwiftUI's
+/// onKeyPress hears (James, thread 1018 [6652], [9944]).
+@MainActor
+enum KeyPickerNumbers {
+    static var pickers: [UUID: (Int) -> Bool] = [:]
+}
+
 struct KeyPicker: View {
     let title: String?
     /// the field's words while it's empty
@@ -78,6 +87,8 @@ struct KeyPicker: View {
     let pick: (KeyPick, String) -> Void
     /// Esc with nothing typed
     var back: (() -> Void)? = nil
+    /// the panel it's in, whose keys its numbers take (KeyPickerNumbers)
+    var numbersIn: UUID? = nil
 
     @State private var query = ""
     @State private var highlighted: String?
@@ -131,6 +142,19 @@ struct KeyPicker: View {
         .onAppear { if focusWhen { focused = true } }
         .onChange(of: focusWhen) { _, now in if now { focused = true } }
         .onChange(of: query) { _, _ in highlighted = nil }
+        // again as its rows change (a terminal's machines come in later): what's kept is this picker as it was then
+        .onChange(of: rows.map { "\($0.id) \($0.unavailable ?? "")" }, initial: true) { _, _ in
+            if let numbersIn { KeyPickerNumbers.pickers[numbersIn] = pickNumber }
+        }
+        .onDisappear { if let numbersIn { KeyPickerNumbers.pickers[numbersIn] = nil } }
+    }
+
+    /// Row n (1 to 9, as its badge shows) picked, while nothing's typed: false if there's no such row to pick.
+    private func pickNumber(_ n: Int) -> Bool {
+        let list = shown
+        guard numbered, query.isEmpty, n >= 1, n <= min(9, list.count), list[n - 1].unavailable == nil else { return false }
+        pick(list[n - 1], "")
+        return true
     }
 
     private var field: some View {
@@ -154,9 +178,7 @@ struct KeyPicker: View {
                 }
                 .onKeyPress(characters: .decimalDigits, phases: .down) { press in
                     // the rows' numbers, while nothing's typed (a number typed after a letter is typed)
-                    guard numbered, query.isEmpty, press.modifiers.isEmpty, let n = Int(press.characters), n >= 1,
-                          n <= min(9, shown.count), shown[n - 1].unavailable == nil else { return .ignored }
-                    pick(shown[n - 1], "")
+                    guard press.modifiers.isEmpty, let n = Int(press.characters), pickNumber(n) else { return .ignored }
                     return .handled
                 }
                 .accessibilityIdentifier("key-picker-field")

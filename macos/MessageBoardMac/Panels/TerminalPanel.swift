@@ -74,7 +74,8 @@ struct TerminalPanel: View {
                 KeyPicker(title: "Open a terminal", prompt: "Find a machine, or type a folder (~/…)", rows: rows,
                           numbered: true, focusWhen: panelFocused, typed: folderRows, preferred: saved == nil ? nil : "again",
                           pick: { r, typed in open(r, typed: typed) },
-                          back: { [panels = nav.panels, id = panel.id] in panels.set(id, content: nil) })
+                          back: { [panels = nav.panels, id = panel.id] in panels.set(id, content: nil) },
+                          numbersIn: panel.id)
                 Text("A shell is sealed between this Mac and its machine. An agent's session, opened from its thread, shows here too.")
                     .font(.caption).foregroundStyle(.tertiary).multilineTextAlignment(.center).frame(maxWidth: 320)
             }

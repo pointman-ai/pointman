@@ -874,7 +874,7 @@ Task { @MainActor in
     noBar[AppConfig.barKey] = .string("hover")
     model.adoptConfig(AppConfig(version: (kept?.version ?? 0) + 3, values: noBar))
     let roomBefore = window.frame
-    window.setFrame(NSRect(x: roomBefore.minX, y: roomBefore.minY, width: roomBefore.width + 900, height: roomBefore.height),
+    window.setFrame(NSRect(x: roomBefore.minX, y: roomBefore.minY, width: roomBefore.width + 1600, height: roomBefore.height),
                     display: true)                                            // three panels, each with room for its bar
     nav.panels.focus(east)
     nav.panels.split(.h)
@@ -902,6 +902,43 @@ Task { @MainActor in
           picking && movedLeft == 1 && closedByBar,
           "picker had the keys \(picking), moved \(movedLeft) to the left, closed by its bar's × \(closedByBar) (hit \(hitThere))")
     if !closedByBar { nav.panels.close(blank) }
+
+    // 8d. a picker's numbers pick its rows (James, 1018 [6652], [9944]: 1 and 2 did nothing on What goes here? and on
+    // Open a terminal, both KeyPicker): with its field's caret, and with the panel focused but no caret in the field, as
+    // in James's screenshots
+    nav.panels.focus(east)
+    nav.panels.split(.h)
+    let numbered = nav.panels.focused
+    nav.panels.even()
+    await settle(1.0)
+    @MainActor func kind(_ id: UUID) -> String { nav.panels.tree.leaves.first { $0.id == id }?.content?.kind.rawValue ?? "nothing" }
+    // the caret in the panel's own field (its placeholder, inside its frame)
+    @MainActor func pickerField(_ id: UUID) -> NSTextField? {
+        func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+        guard let f = PanelKeys.frames[id], let root = window.contentView else { return nil }
+        return all(root).compactMap { $0 as? NSTextField }.first { field in
+            let r = field.convert(field.bounds, to: nil)
+            return field.placeholderString == "Find what goes here" && f.contains(CGPoint(x: r.midX, y: root.bounds.height - r.midY))
+        }
+    }
+    if let field = pickerField(numbered) { window.makeFirstResponder(field) }
+    await settle(0.4)
+    let caret = (window.firstResponder as? NSTextView)?.isFieldEditor == true
+    await press("2", window: window)
+    await settle(0.6)
+    let withCaret = kind(numbered)
+    nav.panels.set(numbered, content: nil)
+    await settle(0.8)
+    nav.panels.focus(numbered)
+    window.makeFirstResponder(nil)
+    await settle(0.4)
+    await press("1", window: window)
+    await settle(0.6)
+    let withoutCaret = kind(numbered)
+    check("a picker's numbers pick its rows: 2 is Project with its field's caret, 1 is Thread with the panel focused and no caret",
+          withCaret == PanelKind.project.rawValue && withoutCaret == PanelKind.thread.rawValue,
+          "caret \(caret): 2 → \(withCaret); no caret: 1 → \(withoutCaret)")
+    nav.panels.close(numbered)
     window.setFrame(roomBefore, display: true)
     if let kept { model.adoptConfig(AppConfig(version: kept.version + 4, values: kept.values)) }
     window.makeFirstResponder(nil)

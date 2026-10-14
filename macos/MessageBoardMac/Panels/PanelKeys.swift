@@ -84,6 +84,7 @@ enum PanelKeys {
         let keys = Keys.shared
         let waiting = keys.waiting(in: "window")
         let flags = event.modifierFlags
+        if !waiting, flags.isDisjoint(with: [.command, .option, .control]), pickNumber(event, panels.focused) { return true }
         // what you type goes on unasked, unless it's a sequence's next press or an F key
         if flags.isDisjoint(with: [.command, .option, .control]), !waiting, !isFunctionKey(event.keyCode) { return false }
         guard let stroke = KeyStroke(event: event) else { return false }
@@ -104,6 +105,19 @@ enum PanelKeys {
             Perf.mark("KEYS \(id): \(done ? "done" : "nothing to do")")
             return done || waiting
         }
+    }
+
+    /// A digit for the focused panel's numbered picker (What goes here?, Open a terminal; KeyPickerNumbers): its row,
+    /// while the keys are in that panel, in its field or nowhere in particular, never in a field elsewhere (the
+    /// sidebar's search, another panel's reply box).
+    private static func pickNumber(_ event: NSEvent, _ focused: UUID) -> Bool {
+        guard let n = Int(event.charactersIgnoringModifiers ?? ""), (1...9).contains(n),
+              let picker = KeyPickerNumbers.pickers[focused] else { return false }
+        if let typing = event.window?.firstResponder as? NSText {
+            let r = typing.convert(typing.bounds, to: nil)
+            guard panel(at: NSPoint(x: r.midX, y: r.midY), in: event.window) == focused else { return false }
+        }
+        return picker(n)
     }
 
     private static func isFunctionKey(_ code: UInt16) -> Bool {

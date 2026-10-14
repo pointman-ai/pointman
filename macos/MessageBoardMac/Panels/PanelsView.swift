@@ -471,7 +471,8 @@ private struct PanelChooser: View {
                   pick: { r, _ in choose(r) },
                   back: { [panels = nav.panels, id = panel.id] in
                       withAnimation(.snappy(duration: 0.2)) { panels.close(id) }
-                  })
+                  },
+                  numbersIn: panel.id)
             .padding(Space.xl)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
