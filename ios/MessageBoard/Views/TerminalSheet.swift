@@ -100,36 +100,10 @@ struct TerminalSheet: View {
 
     // MARK: - over the terminal: connecting, closed
 
-    @ViewBuilder private var phaseOverlay: some View {
-        switch session.phase {
-        case .connecting, .opening:
-            VStack(spacing: Space.s) {
-                MarkLoader(scheme: .dark)
-                Text(session.phase == .connecting ? "Connecting to the board…" : "Opening on \(session.target.machine)…")
-                    .font(.subheadline).foregroundStyle(.white.opacity(0.8))
-            }
-        case .closed(let why):
-            VStack(spacing: Space.m) {
-                Image(systemName: "terminal").font(.largeTitle).foregroundStyle(.white.opacity(0.6))
-                TerminalClosedReason(why: why).font(.subheadline)
-                HStack(spacing: Space.m) {
-                    Button("Open again") { Task { await model.openTerminal(session.target) } }
-                        .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)   // on the terminal's dark, in any theme
-                        .accessibilityIdentifier("terminal-reopen")
-                    Button("Done") {
-                        model.dismissTerminal(session)          // the others stay open
-                        dismiss()
-                    }
-                    .buttonStyle(.bordered).tint(.white)
-                }
-            }
-            .padding(Space.xl)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(.black.opacity(0.55))
-        case .away:
-            VStack { Spacer(); TerminalAwayLine(machine: session.target.machine) }
-        case .live:
-            EmptyView()
+    private var phaseOverlay: some View {
+        TerminalPhaseOverlay(session: session, reopen: { Task { await model.openTerminal(session.target) } }) {
+            model.dismissTerminal(session)          // the others stay open
+            dismiss()
         }
     }
 
@@ -646,5 +620,44 @@ struct TerminalSwitchItems: View {
     static func title(_ session: TerminalSession, among all: [TerminalSession]) -> String {
         let more = all.filter { $0 !== session && $0.isOpen }.count
         return more == 0 ? session.target.title : "\(session.target.title)  +\(more)"
+    }
+}
+
+/// Over a terminal while it isn't live: connecting and opening, why it closed with Open again and Done, or the
+/// machine away. The phone's sheet and the iPad's terminal tiles both: a tile showed only the empty terminal, so a
+/// shell core refused (an app not paired as a device, James, 1018 [10359]) sat there with its cursor and nothing else.
+struct TerminalPhaseOverlay: View {
+    let session: TerminalSession
+    var reopen: () -> Void
+    var done: () -> Void
+
+    var body: some View {
+        switch session.phase {
+        case .connecting, .opening:
+            VStack(spacing: Space.s) {
+                MarkLoader(scheme: .dark)
+                Text(session.phase == .connecting ? "Connecting to the board…" : "Opening on \(session.target.machine)…")
+                    .font(.subheadline).foregroundStyle(.white.opacity(0.8))
+            }
+        case .closed(let why):
+            VStack(spacing: Space.m) {
+                Image(systemName: "terminal").font(.largeTitle).foregroundStyle(.white.opacity(0.6))
+                TerminalClosedReason(why: why).font(.subheadline)
+                HStack(spacing: Space.m) {
+                    Button("Open again", action: reopen)
+                        .buttonStyle(.borderedProminent).tint(.white).foregroundStyle(.black)   // on the terminal's dark, in any theme
+                        .accessibilityIdentifier("terminal-reopen")
+                    Button("Done", action: done)
+                        .buttonStyle(.bordered).tint(.white)
+                }
+            }
+            .padding(Space.xl)
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.black.opacity(0.55))
+        case .away:
+            VStack { Spacer(); TerminalAwayLine(machine: session.target.machine) }
+        case .live:
+            EmptyView()
+        }
     }
 }

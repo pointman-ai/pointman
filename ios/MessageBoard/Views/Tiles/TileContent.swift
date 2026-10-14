@@ -264,8 +264,15 @@ struct TerminalTile: View {
 
     private func live(_ session: TerminalSession) -> some View {
         VStack(spacing: 0) {
-            TerminalCanvas(session: session, box: screen)            // no live box over it (James, 4841 [5719])
-                .overlay(alignment: .topTrailing) { TerminalDriverLine(session: session) }
+            ZStack(alignment: .top) {
+                TerminalCanvas(session: session, box: screen)        // no live box over it (James, 4841 [5719])
+                // connecting, and why it closed: a shell core refused showed only an empty terminal (1018 [10359])
+                TerminalPhaseOverlay(session: session, reopen: { Task { await model.openTerminal(session.target) { take($0) } } }) {
+                    model.dismissTerminal(session)
+                    tiles.set(panel.id, content: PanelContent(kind: .terminal))   // back to Open a terminal
+                }
+            }
+            .overlay(alignment: .topTrailing) { TerminalDriverLine(session: session) }
                 .clipShape(RoundedRectangle(cornerRadius: Radius.chip, style: .continuous))
                 .padding(.horizontal, Space.s)
             if keysBelow && TerminalKeysButton.offered(session) {
