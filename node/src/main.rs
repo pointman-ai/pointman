@@ -164,6 +164,13 @@ enum Cmd {
     Init(InitArgs),
     /// The node, in the foreground (its background service runs this)
     Run(Box<RunArgs>),
+    /// Collect what agents left behind now, as the node does every 6 hours: a gone session's processes and
+    /// scratch folder, and builds untouched for a day (in scratch folders, /tmp and agents' worktrees)
+    Gc {
+        /// Say what would be stopped and removed, and how big each is, changing nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
     /// Restart this node (its service starts it again); woken runs carry on
     Restart {
         #[command(flatten)]
@@ -784,6 +791,7 @@ fn main() -> Result<()> {
             })
         }
         Cmd::Node(NodeArgs { cmd: NodeCmd::Service { action } }) => cli::setup::service_here(&action),
+        Cmd::Gc { dry_run } => cli::agents::gc_here(dry_run),
         Cmd::Restart { nodes } => cli::setup::restart_here(&nodes.nodes),
         Cmd::Status { nodes } => cli::setup::status_here(&nodes.nodes),
         Cmd::Agents(AgentsArgs { cmd: AgentsCmd::Register { handles, machine, folder, yes } }) => {
@@ -1116,6 +1124,8 @@ async fn run(a: RunArgs) -> Result<()> {
     });
     // beside the Python node, which sends the heartbeat with these extensions' status in it (`node.extensions`
     // on the socket): two heartbeats on one token would each replace the other's
+    // the reports, whose garbage collection the socket's `node.gc` runs too (`pointman gc`)
+    let mut gc_reports = None;
     if a.reports {
         let reports = reports::Reports {
             stream: stream.clone(),
@@ -1143,7 +1153,7 @@ async fn run(a: RunArgs) -> Result<()> {
                 agents
             }),
         };
-        reports.start();
+        gc_reports = Some(reports.start());
         // the machine's token use and working time, and which session made a board call (MB-350)
         let claude = config::home().join(".claude");
         usage::Usage { stream: stream.clone(), machine: machine_name.clone(), projects: claude.join("projects") }
@@ -1298,6 +1308,7 @@ async fn run(a: RunArgs) -> Result<()> {
         moves: Some(moves),
         restarts: Some(restarts),
         status,
+        reports: gc_reports,
     });
     tokio::spawn(socket::serve(listener, socket_path.clone(), ctx));
 

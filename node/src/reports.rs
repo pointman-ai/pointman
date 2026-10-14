@@ -396,14 +396,16 @@ impl Reports {
         ]
     }
 
-    pub fn start(self) {
+    /// The loops, and the reports for whoever else asks (the socket's `node.gc`).
+    pub fn start(self) -> Arc<Reports> {
         let me = Arc::new(self);
-        let (a, b, c, d, e) = (me.clone(), me.clone(), me.clone(), me.clone(), me);
+        let (a, b, c, d, e) = (me.clone(), me.clone(), me.clone(), me.clone(), me.clone());
         tokio::spawn(async move { a.heartbeat().await });
         tokio::spawn(async move { b.sessions().await });
         tokio::spawn(async move { c.metrics().await });
         tokio::spawn(async move { d.scratch().await });
         tokio::spawn(async move { e.collect().await });
+        me
     }
 
     /// What the heartbeat says (the Python node's `info()`, less what moved: Resolve is an extension now).
@@ -506,29 +508,60 @@ impl Reports {
     async fn collect(self: Arc<Self>) {
         tokio::time::sleep(Duration::from_secs(300)).await;
         loop {
-            let (registry, claude_json, skip) = (self.registry.clone(), self.claude_json.clone(), self.skip.clone());
-            let agents = self.agents.as_ref().map(|a| a()).unwrap_or_default();
-            let _ = tokio::task::spawn_blocking(move || {
-                let mut keep: std::collections::HashSet<String> = agents.into_keys().collect();
-                keep.extend(
-                    live_sessions(&registry, &claude_json, &skip).iter().filter_map(|s| s["session_id"].as_str().map(String::from)),
-                );
-                let tmp = PathBuf::from("/tmp").canonicalize().unwrap_or_else(|_| PathBuf::from("/tmp"));
-                let scratch = crate::footprint::claude_tmp();
-                let plan =
-                    crate::gc::plan(&crate::footprint::processes(), &scratch, std::slice::from_ref(&tmp), &keep, SystemTime::now());
-                let done = crate::gc::act(&plan, &crate::footprint::processes(), &[scratch, tmp]);
-                info!(
-                    "gc: stopped {} process(es) ({:.0} MB) and removed {} folder(s) ({:.1} GB)",
-                    done.stopped,
-                    done.stopped_mb,
-                    done.removed,
-                    done.removed_mb / 1024.0
-                );
-            })
-            .await;
+            let me = self.clone();
+            let _ = tokio::task::spawn_blocking(move || me.gc(false)).await;
             tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
         }
+    }
+
+    /// One garbage collection now, as the 6-hourly one (`pointman gc`): what it stopped and removed, or with
+    /// `dry_run` what it would, each with its size and why. Blocks: it reads the disk and the processes.
+    pub fn gc(&self, dry_run: bool) -> Value {
+        let mut keep: std::collections::HashSet<String> =
+            self.agents.as_ref().map(|a| a()).unwrap_or_default().into_keys().collect();
+        keep.extend(
+            live_sessions(&self.registry, &self.claude_json, &self.skip)
+                .iter()
+                .filter_map(|s| s["session_id"].as_str().map(String::from)),
+        );
+        let tmp = PathBuf::from("/tmp").canonicalize().unwrap_or_else(|_| PathBuf::from("/tmp"));
+        let scratch = crate::footprint::claude_tmp();
+        // and agents' worktrees: in the folders they may work in (node-allow.toml)
+        let folders: Vec<PathBuf> = crate::wakes::Allow::load(&self.allow_file)
+            .map(|a| a.folders.iter().map(|f| crate::config::expand(Path::new(f))).collect())
+            .unwrap_or_default();
+        let roots: Vec<PathBuf> = std::iter::once(tmp).chain(crate::gc::worktree_roots(&folders)).collect();
+        let plan = crate::gc::plan(&crate::footprint::processes(), &scratch, &roots, &keep, SystemTime::now());
+        let items: Vec<Value> = plan
+            .iter()
+            .map(|c| match c {
+                crate::gc::Collect::Stop { pid, name, mb, why } => {
+                    json!({"stop": name, "pid": pid, "mb": mb, "why": why})
+                }
+                crate::gc::Collect::Remove { path, why } => {
+                    // its size when it's only said (removing measures it)
+                    let mb = if dry_run { crate::footprint::size_mb(path, crate::footprint::SIZE_CAP).0 } else { 0.0 };
+                    json!({"remove": path, "mb": mb, "why": why})
+                }
+            })
+            .collect();
+        if dry_run {
+            return json!({"ok": true, "dry_run": true, "plan": items});
+        }
+        let done = crate::gc::act(
+            &plan,
+            &crate::footprint::processes(),
+            &[std::iter::once(scratch).collect(), roots].concat(),
+        );
+        info!(
+            "gc: stopped {} process(es) ({:.0} MB) and removed {} folder(s) ({:.1} GB)",
+            done.stopped,
+            done.stopped_mb,
+            done.removed,
+            done.removed_mb / 1024.0
+        );
+        json!({"ok": true, "dry_run": false, "plan": items, "stopped": done.stopped, "stopped_mb": done.stopped_mb,
+               "removed": done.removed, "removed_mb": done.removed_mb})
     }
 
     async fn metrics(self: Arc<Self>) {

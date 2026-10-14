@@ -6,8 +6,10 @@
 //!   session that isn't open and isn't one of the node's agents' (an agent's session is resumed with the
 //!   same id, and its folder with it).
 //! - **A gone session's scratch folder,** untouched for [`GONE_DAYS`].
-//! - **Build output** (a folder with `CACHEDIR.TAG`, as Cargo's `target` and uv's `.venv` have) untouched
-//!   for [`BUILD_DAYS`], in the scratch folders and /tmp, unless a process works in it.
+//! - **Build output** (a folder with `CACHEDIR.TAG`, as Cargo's `target` and uv's `.venv` have, or Xcode's
+//!   DerivedData) untouched for [`BUILD_DAYS`], unless a process works in it: in the scratch folders and /tmp,
+//!   and in agents' git worktrees and the `.noindex` folders beside them (James, thread 4555 [10025]: they
+//!   held about 130 GB of mac-m4's disk when it ran out), never in a repository's own checkout.
 //!
 //! "Untouched" is the newest change to the folder, its entries and theirs: a build writes there.
 
@@ -57,13 +59,20 @@ fn untouched_for(dir: &Path, days: u64, now: SystemTime) -> bool {
     touched(dir).is_some_and(|t| now.duration_since(t).unwrap_or_default() >= Duration::from_secs(days * 86_400))
 }
 
-/// The folders with `CACHEDIR.TAG` under `root`, at most [`BUILD_DEPTH`] down, not looking inside one
-/// found, through a link, or into a git folder.
+/// Whether a folder is build output: it says so (`CACHEDIR.TAG`), or it's Xcode's DerivedData (its own
+/// info.plist beside the build's intermediates, as `xcodebuild -derivedDataPath` makes it).
+fn is_build(d: &Path) -> bool {
+    d.join("CACHEDIR.TAG").is_file()
+        || (d.join("info.plist").is_file() && d.join("Build/Intermediates.noindex").is_dir())
+}
+
+/// The build output under `root` ([`is_build`]), at most [`BUILD_DEPTH`] down, not looking inside one found,
+/// through a link, or into a git folder.
 pub fn build_output(root: &Path) -> Vec<PathBuf> {
     let mut out = vec![];
     let mut stack = vec![(root.to_path_buf(), 0)];
     while let Some((d, depth)) = stack.pop() {
-        if d.join("CACHEDIR.TAG").is_file() && d != root {
+        if d != root && is_build(&d) {
             out.push(d);
             continue;
         }
@@ -81,8 +90,51 @@ pub fn build_output(root: &Path) -> Vec<PathBuf> {
     out
 }
 
+/// The linked worktrees in `git worktree list --porcelain`'s answer: every one but the first, which is the
+/// repository's own checkout.
+pub fn linked_worktrees(porcelain: &str) -> Vec<PathBuf> {
+    porcelain.lines().filter_map(|l| l.strip_prefix("worktree ")).skip(1).map(PathBuf::from).collect()
+}
+
+/// Where agents' builds are kept outside the scratch folders: the linked worktrees of the git repositories
+/// among `folders` (those agents may work in; a repository's own checkout is never one), and the `.noindex`
+/// folders beside those worktrees, where agents keep Xcode's builds for one.
+pub fn worktree_roots(folders: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = vec![];
+    for f in folders {
+        if !f.join(".git").is_dir() {
+            continue; // not a repository's own checkout
+        }
+        let Ok(o) = std::process::Command::new("git")
+            .args(["-C", &f.to_string_lossy(), "worktree", "list", "--porcelain"])
+            .stderr(std::process::Stdio::null())
+            .output()
+        else {
+            continue;
+        };
+        for w in linked_worktrees(&String::from_utf8_lossy(&o.stdout)) {
+            if w.is_dir() && !out.contains(&w) {
+                out.push(w);
+            }
+        }
+    }
+    let beside: HashSet<PathBuf> = out.iter().filter_map(|w| w.parent().map(Path::to_path_buf)).collect();
+    for dir in beside {
+        for e in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+            let p = e.path();
+            let real_dir = e.file_type().is_ok_and(|t| t.is_dir());
+            if real_dir && p.extension().is_some_and(|x| x == "noindex") && !out.contains(&p) {
+                out.push(p);
+            }
+        }
+    }
+    out.sort();
+    out
+}
+
 /// What would be collected now. `scratch_root` is Claude Code's (`/tmp/claude-<uid>`), `tmp` the other
-/// places build output is looked for, `keep` the sessions that are open or are the node's agents'.
+/// places build output is looked for (/tmp, agents' worktrees: [`worktree_roots`]), `keep` the sessions that
+/// are open or are the node's agents'.
 pub fn plan(procs: &[Proc], scratch_root: &Path, tmp: &[PathBuf], keep: &HashSet<String>, now: SystemTime) -> Vec<Collect> {
     let mut out = vec![];
     // the scratch folders: <root>/<project>/<session id>
@@ -286,6 +338,50 @@ mod tests {
         let got = plan(&procs[2..], &root, std::slice::from_ref(&tmp), &keep, SystemTime::now());
         assert!(got.contains(&Collect::Remove { path: gone.clone(), why: "a gone session's, untouched 3 days".into() }), "{got:?}");
         assert!(!got.iter().any(|c| matches!(c, Collect::Remove { path, .. } if path.starts_with(&gone) && path != &gone)));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    /// James, thread 4555 [10025]: agents' worktrees and the `.noindex` folders beside them, where their
+    /// builds held about 130 GB, are collected from too; a repository's own checkout never is.
+    #[test]
+    fn builds_in_agents_worktrees_and_beside_them_go_and_the_checkouts_own_stay() {
+        let d = std::env::temp_dir().join(format!("mbn-gc-wt-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        let (repo, wt) = (d.join("docs/repo"), d.join("docs/mb-feature"));
+        std::fs::create_dir_all(&repo).unwrap();
+        let git = |dir: &Path, args: &[&str]| {
+            let ok = std::process::Command::new("git").arg("-C").arg(dir).args(args).output().unwrap().status.success();
+            assert!(ok, "git {args:?}");
+        };
+        git(&repo, &["init", "-q", "-b", "main"]);
+        git(&repo, &["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "x"]);
+        git(&repo, &["worktree", "add", "-q", "-b", "feature", wt.to_str().unwrap()]);
+        // the worktree's cargo build, the checkout's own, and Xcode's build for the worktree beside it
+        for t in [wt.join("node/target"), repo.join("node/target")] {
+            std::fs::create_dir_all(t.join("debug")).unwrap();
+            std::fs::write(t.join("CACHEDIR.TAG"), "Signature: 8a477f597d28d172789f06886806bc55").unwrap();
+        }
+        let xcode = d.join("docs/mb-feature-dd.noindex/dd");
+        std::fs::create_dir_all(xcode.join("Build/Intermediates.noindex")).unwrap();
+        std::fs::write(xcode.join("info.plist"), "<plist/>").unwrap();
+        std::fs::create_dir_all(d.join("docs/notes.noindex/keep")).unwrap(); // beside, but no build in it
+        for dir in [wt.join("node/target"), repo.join("node/target"), d.join("docs/mb-feature-dd.noindex")] {
+            age_tree(&dir, OLD);
+        }
+
+        let porcelain =
+            "worktree /r/repo\nHEAD 1\nbranch refs/heads/main\n\nworktree /r/mb-x\nHEAD 2\nbranch refs/heads/x\n";
+        assert_eq!(linked_worktrees(porcelain), vec![PathBuf::from("/r/mb-x")], "never the checkout itself");
+        let wt = wt.canonicalize().unwrap();
+        let docs = wt.parent().unwrap().to_path_buf();
+        let roots = worktree_roots(&[repo.clone(), d.join("docs"), d.join("missing")]);
+        assert_eq!(roots, vec![wt.clone(), docs.join("mb-feature-dd.noindex"), docs.join("notes.noindex")]);
+        let got = plan(&[], &d.join("no-scratch"), &roots, &HashSet::new(), SystemTime::now());
+        let removes: Vec<&Path> = got
+            .iter()
+            .filter_map(|c| if let Collect::Remove { path, .. } = c { Some(path.as_path()) } else { None })
+            .collect();
+        assert_eq!(removes, vec![wt.join("node/target").as_path(), docs.join("mb-feature-dd.noindex/dd").as_path()]);
         std::fs::remove_dir_all(&d).unwrap();
     }
 

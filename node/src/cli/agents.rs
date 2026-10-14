@@ -197,10 +197,17 @@ pub struct Socket(pub PathBuf);
 
 impl Node for Socket {
     fn ask(&self, line: &Value) -> Result<Value> {
+        self.ask_within(line, Duration::from_secs(120))
+    }
+}
+
+impl Socket {
+    /// One line asked, its answer waited for at most `wait`.
+    pub fn ask_within(&self, line: &Value, wait: Duration) -> Result<Value> {
         use std::io::{BufRead, BufReader};
         let mut s = std::os::unix::net::UnixStream::connect(&self.0)
             .with_context(|| format!("this machine's node isn't running (nothing on {})", self.0.display()))?;
-        s.set_read_timeout(Some(Duration::from_secs(120)))?;
+        s.set_read_timeout(Some(wait))?;
         let mut l = line.clone();
         l["id"] = json!(1);
         writeln!(s, "{l}")?;
@@ -212,6 +219,77 @@ impl Node for Socket {
         }
         Ok(v)
     }
+}
+
+// ---------------------------------------------------------------- `gc`
+
+/// A size in MB as a person reads it.
+fn size(mb: f64) -> String {
+    if mb >= 1024.0 {
+        format!("{:.1} GB", mb / 1024.0)
+    } else {
+        format!("{mb:.0} MB")
+    }
+}
+
+/// `pointman gc [--dry-run]` (James, thread 4555 [10021]): the node's garbage collection now, as it runs every
+/// 6 hours (gc.rs): what agents left behind, and builds in their worktrees untouched for a day. With
+/// `dry_run`, what it would stop and remove, with sizes.
+pub fn gc(dry_run: bool, node: &dyn Node, out: &mut dyn Write) -> Result<()> {
+    let v = node.ask(&json!({"op": "node.gc", "dry_run": dry_run})).map_err(|e| match e.to_string() {
+        s if s.contains("no op \"node.gc") => {
+            anyhow!("this machine's node is older than this command (`pointman upgrade`, then try again)")
+        }
+        _ => e,
+    })?;
+    let plan = v["plan"].as_array().cloned().unwrap_or_default();
+    let (stops, removes): (Vec<&Value>, Vec<&Value>) = plan.iter().partition(|c| c.get("stop").is_some());
+    if dry_run {
+        if plan.is_empty() {
+            writeln!(out, "Nothing to collect.")?;
+            return Ok(());
+        }
+        let mb: f64 = plan.iter().filter_map(|c| c["mb"].as_f64()).sum();
+        let (n, m) = (stops.len(), removes.len());
+        writeln!(out, "Would stop {n} process(es) and remove {m} folder(s), {} in all:", size(mb))?;
+        for c in &stops {
+            let (name, pid) = (c["stop"].as_str().unwrap_or("?"), c["pid"].as_i64().unwrap_or(0));
+            writeln!(out, "  stop {name} ({pid}, {}): {}", size(c["mb"].as_f64().unwrap_or(0.0)), field(c, "why"))?;
+        }
+        for c in &removes {
+            let path = c["remove"].as_str().unwrap_or("?");
+            writeln!(out, "  remove {path} ({}): {}", size(c["mb"].as_f64().unwrap_or(0.0)), field(c, "why"))?;
+        }
+        writeln!(out, "Dry run: nothing changed.")?;
+        return Ok(());
+    }
+    let (stopped, removed) = (v["stopped"].as_u64().unwrap_or(0), v["removed"].as_u64().unwrap_or(0));
+    if plan.is_empty() {
+        writeln!(out, "Nothing to collect.")?;
+        return Ok(());
+    }
+    writeln!(
+        out,
+        "Stopped {stopped} process(es) ({}) and removed {removed} folder(s) ({}).",
+        size(v["stopped_mb"].as_f64().unwrap_or(0.0)),
+        size(v["removed_mb"].as_f64().unwrap_or(0.0))
+    )?;
+    let left = plan.len() as u64 - stopped - removed;
+    if left > 0 {
+        writeln!(out, "{left} left: in use or changed since it looked. The node's log says why.")?;
+    }
+    Ok(())
+}
+
+/// [`gc`] on this machine's node, waiting as long as removing takes.
+pub fn gc_here(dry_run: bool) -> Result<()> {
+    struct Waiting(Socket);
+    impl Node for Waiting {
+        fn ask(&self, line: &Value) -> Result<Value> {
+            self.0.ask_within(line, Duration::from_secs(1800))
+        }
+    }
+    gc(dry_run, &Waiting(Socket(crate::config::default_socket())), &mut std::io::stdout())
 }
 
 /// What `agents move` was given.
@@ -1345,6 +1423,49 @@ mod tests {
             [json!("agent.move.status"), json!("agent.move.cancel")]
         );
         assert_eq!(p.asked, 0);
+    }
+
+    // ------------------------------------------------------------ gc
+
+    struct Collector(Value);
+    impl Node for Collector {
+        fn ask(&self, line: &Value) -> Result<Value> {
+            assert_eq!(line["op"], "node.gc");
+            let mut v = self.0.clone();
+            v["dry_run"] = line["dry_run"].clone();
+            Ok(v)
+        }
+    }
+
+    #[test]
+    fn gc_says_what_it_would_collect_and_what_it_did() {
+        let plan = json!([
+            {"stop": "postgres", "pid": 50, "mb": 2.0, "why": "left running by a session that has gone"},
+            {"remove": "/Users/j/Documents/mb-x/node/target", "mb": 9216.0, "why": "build output untouched 1 day"},
+            {"remove": "/tmp/claude-501/p/aaaa", "mb": 3.0, "why": "a gone session's, untouched 3 days"},
+        ]);
+        let n = Collector(json!({"ok": true, "plan": plan, "stopped": 1, "stopped_mb": 2.0, "removed": 1,
+                                 "removed_mb": 9216.0}));
+        let run = |dry: bool, n: &Collector| {
+            let mut out = Vec::new();
+            gc(dry, n, &mut out).unwrap();
+            String::from_utf8(out).unwrap()
+        };
+        assert_eq!(
+            run(true, &n),
+            "Would stop 1 process(es) and remove 2 folder(s), 9.0 GB in all:\n  stop postgres (50, 2 MB): left running by a \
+             session that has gone\n  remove /Users/j/Documents/mb-x/node/target (9.0 GB): build output untouched 1 day\n  \
+             remove /tmp/claude-501/p/aaaa (3 MB): a gone session's, untouched 3 days\nDry run: nothing changed.\n"
+        );
+        // one of the three was in use by the time it was removed: said, with where to look
+        assert_eq!(
+            run(false, &n),
+            "Stopped 1 process(es) (2 MB) and removed 1 folder(s) (9.0 GB).\n1 left: in use or changed since it looked. \
+             The node's log says why.\n"
+        );
+        let none = Collector(json!({"ok": true, "plan": [], "stopped": 0, "removed": 0}));
+        assert_eq!(run(true, &none), "Nothing to collect.\n");
+        assert_eq!(run(false, &none), "Nothing to collect.\n");
     }
 
     // ------------------------------------------------------------ agents restart
