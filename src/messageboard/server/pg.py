@@ -35,7 +35,7 @@ CHANNEL = "mb_changes"     # what every commit that changed a table NOTIFYs (db.
 EVENTS = "mb_events"       # an event added, with its workspace's id (MB-164: app streams wake for their own)
 JOBS = "mb_jobs"           # the job list (requests) changed: node streams wake for that alone
 INBOX = "mb_inbox"         # a post, a mention or a DM's members changed: what an inbox can gain from
-BOOKKEEPING = ("events_head", "messages_fts", "items_fts")      # tables of its own, filled by Postgres itself
+BOOKKEEPING = ("events_head", "words_docs", "words_terms")      # tables of its own, filled by Postgres itself
 # a /v1 request's time in the database and its statements, for its Server-Timing header (app.py,
 # MB-198, MB-204): [seconds, statements], a list so statements in worker threads (which get a copy
 # of the context) add to it
@@ -396,53 +396,38 @@ async def feed(url: str, channels: tuple[str, ...] = (CHANNEL, EVENTS, JOBS, INB
             await asyncio.sleep(1)
 
 
-# ---------------------------------------------------------------- full-text search
+# ---------------------------------------------------------------- words (BM25)
 
-# FTS5's 'porter unicode61 remove_diacritics 2' on Postgres: English stems (Snowball), no stopwords
-# dropped (FTS5 keeps them: "the" finds posts with "the"), diacritics folded by mb_unaccent
-TS_CONFIG = "mb_search"
-
-
-_PARTS = re.compile(r"[^\W_]+")
+WORDS_KINDS = ("post", "item", "memory")
+K1, B = 1.2, 0.75       # MorpheusBench's retrievers.BM25
 
 
-def fts_query(terms: list[tuple[str, str]], any_word: bool) -> str | None:
-    """The words as a tsquery for to_tsquery(): every word a prefix ('word':*), every phrase whole,
-    joined by & (every word) or | (any). Text is split into words where FTS5's unicode61 splits it
-    (at anything but a letter or digit), as mb_search_doc splits the posts: "x.toml" is the phrase
-    x toml, its last word a prefix."""
-    out = []
-    for kind, text in terms:
-        parts = ["'" + p.replace("\\", "\\\\").replace("'", "''") + "'" for p in _PARTS.findall(text)]
-        if not parts:
-            continue
-        if kind == "word":
-            parts[-1] += ":*"
-        out.append(parts[0] if len(parts) == 1 else "(" + " <-> ".join(parts) + ")")
-    return (" | " if any_word else " & ").join(out) or None
-
-
-def fts_search(cond: str) -> str:
-    """Posts matching a tsquery (the first parameter) and `cond`, best first, with their relevance:
-    a thread's title counts double (weight A against the body's B), longer posts a little less."""
-    return f"""SELECT m.*, ts_rank('{{0, 0, 0.5, 1.0}}', f.doc, q.q, 1) AS relevance
-               FROM to_tsquery('{TS_CONFIG}', mb_unaccent(?)) AS q(q)
-               JOIN messages_fts f ON f.doc @@ q.q
-               JOIN messages m ON m.id = f.message_id
-               JOIN channels c ON c.id = m.channel_id
+def words_search(kind: str, select: str, join: str, cond: str) -> str:
+    """SQL: documents of a kind (post, item, memory) that share words with the text (the first parameter), best
+    first, with their BM25 relevance (`relevance`), over `join` (from `hit`, the scored doc ids) and `cond`, whose
+    parameters follow the text, then the limit. BM25 as the bench scores it: k1 1.2, b 0.75, idf
+    ln(1 + (n - df + 0.5) / (df + 0.5)) over every document of the kind. A word the index doesn't have is taken
+    as the start of one (typing as you go): up to 20 words that begin with it, if it's 3 letters or more."""
+    assert kind in WORDS_KINDS
+    return f"""WITH asked AS (SELECT DISTINCT w FROM mb_words(?) AS w),
+               known AS (SELECT a.w AS term FROM asked a
+                         WHERE EXISTS (SELECT 1 FROM words_terms WHERE kind = '{kind}' AND term = a.w)),
+               q AS (SELECT term FROM known
+                     UNION SELECT e.term FROM asked a, LATERAL (
+                         SELECT DISTINCT term FROM words_terms WHERE kind = '{kind}' AND term > a.w
+                         AND term < a.w || '~' ORDER BY term LIMIT 20) e
+                     WHERE length(a.w) >= 3 AND a.w NOT IN (SELECT term FROM known)),
+               s AS (SELECT count(*)::float8 AS n, avg(len)::float8 AS avgdl FROM words_docs WHERE kind = '{kind}'),
+               t AS (SELECT q.term, count(*)::float8 AS df FROM q
+                     JOIN words_terms wt ON wt.kind = '{kind}' AND wt.term = q.term GROUP BY q.term),
+               hit AS (SELECT wt.doc_id, sum(ln(1 + (s.n - t.df + 0.5) / (t.df + 0.5)) * wt.tf * {K1 + 1}
+                                             / (wt.tf + {K1} * ({1 - B} + {B} * d.len / s.avgdl))) AS relevance
+                       FROM t JOIN words_terms wt ON wt.kind = '{kind}' AND wt.term = t.term
+                       JOIN words_docs d ON d.kind = '{kind}' AND d.doc_id = wt.doc_id CROSS JOIN s
+                       GROUP BY wt.doc_id)
+               SELECT {select}, hit.relevance FROM hit {join}
                WHERE {cond}
-               ORDER BY relevance DESC LIMIT ?"""
-
-
-def fts_search_items(cond: str) -> str:
-    """Items matching a tsquery (the first parameter) and `cond` (over items i), best first, with their
-    relevance, as fts_search: the title counts double."""
-    return f"""SELECT i.id, ts_rank('{{0, 0, 0.5, 1.0}}', f.doc, q.q, 1) AS relevance
-               FROM to_tsquery('{TS_CONFIG}', mb_unaccent(?)) AS q(q)
-               JOIN items_fts f ON f.doc @@ q.q
-               JOIN items i ON i.id = f.item_id
-               WHERE {cond}
-               ORDER BY relevance DESC LIMIT ?"""
+               ORDER BY hit.relevance DESC, hit.doc_id DESC LIMIT ?"""
 
 
 # ---------------------------------------------------------------- the schema
@@ -1753,54 +1738,88 @@ CREATE OR REPLACE TRIGGER events_project_created AFTER INSERT ON items
 CREATE OR REPLACE TRIGGER events_project_deleted AFTER DELETE ON items
     FOR EACH ROW WHEN (old.level = 'project') EXECUTE FUNCTION events_project();
 
--- full-text search (board.search): each post's title and body as a tsvector, kept by a trigger
--- (FTS5's external-content table on SQLite). Its own table, so SELECT m.* doesn't carry it.
-CREATE OR REPLACE FUNCTION mb_unaccent(t text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-    SELECT translate(t,
-        'ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖØÙÚÛÜÝàáâãäåçèéêëìíîïñòóôõöøùúûüýÿĀāĂăĄąĆćĈĉĊċČčĎďĐđĒēĔĕĖėĘęĚěĜĝĞğĠġĢģĤĥĦħĨĩĪīĬĭĮįİıĴĵĶķĹĺĻļĽľĿŀŁłŃńŅņŇňŌōŎŏŐőŔŕŖŗŘřŚśŜŝŞşŠšŢţŤťŦŧŨũŪūŬŭŮůŰűŲųŴŵŶŷŸŹźŻżŽžſƠơƯưǍǎǏǐǑǒǓǔǕǖǗǘǙǚǛǜǞǟǠǡǦǧǨǩǪǫǬǭǰǴǵǸǹǺǻȀȁȂȃȄȅȆȇȈȉȊȋȌȍȎȏȐȑȒȓȔȕȖȗȘșȚțȞȟȦȧȨȩȪȫȬȭȮȯȰȱȲȳ',
-        'AAAAAACEEEEIIIINOOOOOOUUUUYaaaaaaceeeeiiiinoooooouuuuyyAaAaAaCcCcCcCcDdDdEeEeEeEeEeGgGgGgGgHhHhIiIiIiIiIiJjKkLlLlLlLlLlNnNnNnOoOoOoRrRrRrSsSsSsSsTtTtTtUuUuUuUuUuUuWwYyYZzZzZzsOoUuAaIiOoUuUuUuUuUuAaAaGgKkOoOojGgNnAaAaAaEeEeIiIiOoOoRrRrUuUuSsTtHhAaEeOoOoOoOoYy')
+-- words for search (words.py: BM25 over posts, items and memories), as MorpheusBench's retrievers.words makes
+-- them: lower case, each run of letters and digits joined by - _ or . kept whole and split into its parts,
+-- stopwords out, a light stem. Tested word for word against it (tests/test_words.py).
+CREATE OR REPLACE FUNCTION mb_stem(w text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT CASE
+        WHEN length(w) > 7 AND right(w, 5) = 'ingly' THEN left(w, -5)
+        WHEN length(w) > 6 AND right(w, 4) = 'edly' THEN left(w, -4)
+        WHEN length(w) > 5 AND right(w, 3) = 'ing' THEN left(w, -3)
+        WHEN length(w) > 5 AND right(w, 3) IN ('ied', 'ies') THEN left(w, -3) || 'y'
+        WHEN length(w) > 4 AND right(w, 2) IN ('ed', 'es', 'ly') THEN left(w, -2)
+        WHEN length(w) > 3 AND right(w, 1) = 's' THEN left(w, -1)
+        ELSE w END
 $$;
-DO $$ BEGIN
-    IF NOT EXISTS (SELECT 1 FROM pg_ts_dict WHERE dictname = 'mb_english_stem') THEN
-        CREATE TEXT SEARCH DICTIONARY mb_english_stem (TEMPLATE = snowball, Language = english);
-    END IF;
-    IF NOT EXISTS (SELECT 1 FROM pg_ts_config WHERE cfgname = 'mb_search') THEN
-        CREATE TEXT SEARCH CONFIGURATION mb_search (COPY = english);
-        ALTER TEXT SEARCH CONFIGURATION mb_search ALTER MAPPING
-            FOR asciiword, asciihword, hword_asciipart, word, hword, hword_part WITH mb_english_stem;
+CREATE OR REPLACE FUNCTION mb_words(t text) RETURNS SETOF text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
+    SELECT mb_stem(x.p)
+    FROM regexp_matches(lower(coalesce(t, '')), '[a-z0-9]+(?:[-_.][a-z0-9]+)*', 'g') AS m(w),
+         LATERAL (SELECT m.w[1] UNION ALL SELECT regexp_split_to_table(m.w[1], '[-_.]') WHERE m.w[1] ~ '[-_.]') AS x(p)
+    WHERE x.p <> ALL ('{a,an,and,are,as,at,be,been,but,by,can,could,did,do,does,for,from,had,has,have,how,i,if,in,into,is,it,its,me,my,no,not,of,on,or,our,so,that,the,their,them,then,there,these,they,this,to,was,we,were,what,when,where,which,who,why,will,with,would,you,your,about,after,all,also,any,just,more,than,up,out}'::text[])
+$$;
+-- the index: each document's length in words, and each word's count in it (term in C order, so a prefix is a range)
+CREATE TABLE IF NOT EXISTS words_docs (
+    kind text NOT NULL,
+    doc_id bigint NOT NULL,
+    len integer NOT NULL,
+    PRIMARY KEY (kind, doc_id)
+);
+CREATE TABLE IF NOT EXISTS words_terms (
+    kind text NOT NULL,
+    term text COLLATE "C" NOT NULL,
+    doc_id bigint NOT NULL,
+    tf integer NOT NULL,
+    PRIMARY KEY (kind, term, doc_id)
+);
+CREATE INDEX IF NOT EXISTS words_terms_doc ON words_terms(kind, doc_id);
+CREATE OR REPLACE FUNCTION mb_words_index(p_kind text, p_id bigint, p_text text) RETURNS void LANGUAGE plpgsql AS $$
+BEGIN
+    DELETE FROM words_terms WHERE kind = p_kind AND doc_id = p_id;
+    DELETE FROM words_docs WHERE kind = p_kind AND doc_id = p_id;
+    IF p_text IS NOT NULL THEN
+        WITH counted AS (SELECT w AS term, count(*) AS tf FROM mb_words(p_text) AS w GROUP BY w),
+             doc AS (INSERT INTO words_docs (kind, doc_id, len) SELECT p_kind, p_id, coalesce(sum(tf), 0) FROM counted)
+        INSERT INTO words_terms (kind, term, doc_id, tf) SELECT p_kind, term, p_id, tf FROM counted;
     END IF;
 END $$;
--- words are split where FTS5's unicode61 splits them, at punctuation ("mb_x" is mb x, a path its parts),
--- rather than by Postgres's parser (which keeps "~/.config/x.toml" whole)
-CREATE OR REPLACE FUNCTION mb_search_text(t text) RETURNS text LANGUAGE sql IMMUTABLE PARALLEL SAFE AS $$
-    SELECT regexp_replace(mb_unaccent(coalesce(t, '')), '[[:punct:]]+', ' ', 'g')
+-- a post is its thread's title and its own words (the bench's thread_title + text); deleted, it's out
+CREATE OR REPLACE FUNCTION mb_post_words(p_id bigint) RETURNS text LANGUAGE sql STABLE AS $$
+    SELECT coalesce(CASE WHEN m.thread_id IS NULL THEN m.title ELSE r.title END, '') || ' ' || coalesce(m.body, '')
+    FROM messages m LEFT JOIN messages r ON r.id = m.thread_id WHERE m.id = p_id AND m.deleted = 0
 $$;
-CREATE OR REPLACE FUNCTION mb_search_doc(title text, body text) RETURNS tsvector LANGUAGE sql IMMUTABLE AS $$
-    SELECT setweight(to_tsvector('mb_search', mb_search_text(title)), 'A')
-        || setweight(to_tsvector('mb_search', mb_search_text(body)), 'B')
-$$;
-CREATE TABLE IF NOT EXISTS messages_fts (
-    message_id bigint PRIMARY KEY,
-    doc tsvector NOT NULL
-);
-CREATE INDEX IF NOT EXISTS messages_fts_doc ON messages_fts USING gin (doc);
-CREATE OR REPLACE FUNCTION messages_fts_keep() RETURNS trigger LANGUAGE plpgsql AS $$
+CREATE OR REPLACE FUNCTION mb_words_post() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
-        DELETE FROM messages_fts WHERE message_id = old.id;
-    ELSE
-        INSERT INTO messages_fts (message_id, doc) VALUES (new.id, mb_search_doc(new.title, new.body))
-            ON CONFLICT (message_id) DO UPDATE SET doc = excluded.doc;
+        PERFORM mb_words_index('post', old.id, NULL);
+        RETURN NULL;
+    END IF;
+    PERFORM mb_words_index('post', new.id, mb_post_words(new.id));
+    IF TG_OP = 'UPDATE' AND new.thread_id IS NULL AND old.title IS DISTINCT FROM new.title THEN
+        -- a thread's new title is in every reply's words
+        PERFORM mb_words_index('post', m.id, mb_post_words(m.id)) FROM messages m WHERE m.thread_id = new.id;
     END IF;
     RETURN NULL;
 END $$;
-CREATE OR REPLACE TRIGGER messages_fts_insert AFTER INSERT ON messages
-    FOR EACH ROW EXECUTE FUNCTION messages_fts_keep();
-CREATE OR REPLACE TRIGGER messages_fts_update AFTER UPDATE OF title, body ON messages
-    FOR EACH ROW WHEN (old.title IS DISTINCT FROM new.title OR old.body IS DISTINCT FROM new.body)
-    EXECUTE FUNCTION messages_fts_keep();
-CREATE OR REPLACE TRIGGER messages_fts_delete AFTER DELETE ON messages
-    FOR EACH ROW EXECUTE FUNCTION messages_fts_keep();
+CREATE OR REPLACE TRIGGER words_post_insert AFTER INSERT ON messages FOR EACH ROW EXECUTE FUNCTION mb_words_post();
+CREATE OR REPLACE TRIGGER words_post_update AFTER UPDATE OF title, body, deleted, thread_id ON messages
+    FOR EACH ROW EXECUTE FUNCTION mb_words_post();
+CREATE OR REPLACE TRIGGER words_post_delete AFTER DELETE ON messages FOR EACH ROW EXECUTE FUNCTION mb_words_post();
+-- the tsvector index it replaced (ts_rank, thread 9495's and before): gone
+DROP TRIGGER IF EXISTS messages_fts_insert ON messages;
+DROP TRIGGER IF EXISTS messages_fts_update ON messages;
+DROP TRIGGER IF EXISTS messages_fts_delete ON messages;
+DROP TRIGGER IF EXISTS items_fts_insert ON items;
+DROP TRIGGER IF EXISTS items_fts_update ON items;
+DROP TRIGGER IF EXISTS items_fts_delete ON items;
+DROP TABLE IF EXISTS messages_fts;
+DROP TABLE IF EXISTS items_fts;
+DROP FUNCTION IF EXISTS messages_fts_keep();
+DROP FUNCTION IF EXISTS items_fts_keep();
+DROP FUNCTION IF EXISTS mb_search_doc(text, text);
+DROP FUNCTION IF EXISTS mb_search_text(text);
+DROP FUNCTION IF EXISTS mb_unaccent(text);
+DROP TEXT SEARCH CONFIGURATION IF EXISTS mb_search;
+DROP TEXT SEARCH DICTIONARY IF EXISTS mb_english_stem;
 
 -- the search service's outbox (search.py): every post that's new, edited, deleted or renamed
 CREATE OR REPLACE FUNCTION search_outbox_queue() RETURNS trigger LANGUAGE plpgsql AS $$
@@ -1828,32 +1847,69 @@ CREATE OR REPLACE TRIGGER search_outbox_update AFTER UPDATE OF title, body, dele
 CREATE OR REPLACE TRIGGER search_outbox_delete AFTER DELETE ON messages
     FOR EACH ROW EXECUTE FUNCTION search_outbox_queue();
 
--- full-text search over items (search.ranked): title and body, as messages_fts, kept by a trigger;
--- filled from the items there are the first time (a board from before it)
-CREATE TABLE IF NOT EXISTS items_fts (
-    item_id bigint PRIMARY KEY,
-    doc tsvector NOT NULL
-);
-CREATE INDEX IF NOT EXISTS items_fts_doc ON items_fts USING gin (doc);
-CREATE OR REPLACE FUNCTION items_fts_keep() RETURNS trigger LANGUAGE plpgsql AS $$
+-- items' words (search.ranked): title and body
+CREATE OR REPLACE FUNCTION mb_words_item() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
-        DELETE FROM items_fts WHERE item_id = old.id;
+        PERFORM mb_words_index('item', old.id, NULL);
     ELSE
-        INSERT INTO items_fts (item_id, doc) VALUES (new.id, mb_search_doc(new.title, new.body))
-            ON CONFLICT (item_id) DO UPDATE SET doc = excluded.doc;
+        PERFORM mb_words_index('item', new.id, new.title || ' ' || coalesce(new.body, ''));
     END IF;
     RETURN NULL;
 END $$;
-CREATE OR REPLACE TRIGGER items_fts_insert AFTER INSERT ON items
-    FOR EACH ROW EXECUTE FUNCTION items_fts_keep();
-CREATE OR REPLACE TRIGGER items_fts_update AFTER UPDATE OF title, body ON items
+CREATE OR REPLACE TRIGGER words_item_insert AFTER INSERT ON items FOR EACH ROW EXECUTE FUNCTION mb_words_item();
+CREATE OR REPLACE TRIGGER words_item_update AFTER UPDATE OF title, body ON items
     FOR EACH ROW WHEN (old.title IS DISTINCT FROM new.title OR old.body IS DISTINCT FROM new.body)
-    EXECUTE FUNCTION items_fts_keep();
-CREATE OR REPLACE TRIGGER items_fts_delete AFTER DELETE ON items
-    FOR EACH ROW EXECUTE FUNCTION items_fts_keep();
-INSERT INTO items_fts (item_id, doc) SELECT id, mb_search_doc(title, body) FROM items
-    WHERE NOT EXISTS (SELECT 1 FROM items_fts) ON CONFLICT (item_id) DO NOTHING;
+    EXECUTE FUNCTION mb_words_item();
+CREATE OR REPLACE TRIGGER words_item_delete AFTER DELETE ON items FOR EACH ROW EXECUTE FUNCTION mb_words_item();
+
+-- agents' memories (memory.py, thread 7286): what a member keeps for itself, seen by it alone. Words through
+-- the words index (kind 'memory'); meaning through memory_outbox, which search.drain sends to the search
+-- service as kind 'memory' (its owner the doc's author). refs: the post ids it came from (JSON).
+CREATE TABLE IF NOT EXISTS memories (
+    id bigint GENERATED BY DEFAULT AS IDENTITY PRIMARY KEY,
+    workspace_id bigint NOT NULL REFERENCES workspaces(id),
+    member_id bigint NOT NULL REFERENCES members(id),
+    kind text NOT NULL DEFAULT 'note',
+    body text NOT NULL,
+    refs text NOT NULL DEFAULT '[]',
+    created_at double precision NOT NULL,
+    updated_at double precision NOT NULL,
+    deleted integer NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS memories_member ON memories(member_id, workspace_id, updated_at) WHERE deleted = 0;
+CREATE TABLE IF NOT EXISTS memory_outbox (
+    memory_id bigint PRIMARY KEY,
+    queued_at double precision NOT NULL
+);
+CREATE OR REPLACE FUNCTION memory_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    mid bigint := CASE WHEN TG_OP = 'DELETE' THEN old.id ELSE new.id END;
+BEGIN
+    PERFORM mb_words_index('memory', mid, CASE WHEN TG_OP <> 'DELETE' AND new.deleted = 0 THEN new.body END);
+    INSERT INTO memory_outbox (memory_id, queued_at) VALUES (mid, extract(epoch FROM clock_timestamp()))
+        ON CONFLICT (memory_id) DO UPDATE SET queued_at = excluded.queued_at;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER memory_insert AFTER INSERT ON memories FOR EACH ROW EXECUTE FUNCTION memory_changed();
+CREATE OR REPLACE TRIGGER memory_update AFTER UPDATE OF body, kind, deleted, workspace_id ON memories
+    FOR EACH ROW EXECUTE FUNCTION memory_changed();
+CREATE OR REPLACE TRIGGER memory_delete AFTER DELETE ON memories FOR EACH ROW EXECUTE FUNCTION memory_changed();
+
+-- every post, item and memory into the words index again (a board from before it, or a copy: pgcopy)
+CREATE OR REPLACE FUNCTION mb_words_rebuild() RETURNS bigint LANGUAGE plpgsql AS $$
+BEGIN
+    TRUNCATE words_terms, words_docs;
+    PERFORM mb_words_index('post', id, mb_post_words(id)) FROM messages WHERE deleted = 0;
+    PERFORM mb_words_index('item', id, title || ' ' || coalesce(body, '')) FROM items;
+    PERFORM mb_words_index('memory', id, body) FROM memories WHERE deleted = 0;
+    RETURN (SELECT count(*) FROM words_docs);
+END $$;
+DO $$ BEGIN
+    IF NOT EXISTS (SELECT 1 FROM words_docs) THEN
+        PERFORM mb_words_rebuild();
+    END IF;
+END $$;
 
 -- what a person's ranked search showed (search.shown): the first 10, by position, kept 90 days, for
 -- click-through by position with engagement's source=search opens

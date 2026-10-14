@@ -1,4 +1,5 @@
-"""Search (board.search): ranked full-text search over posts and thread titles, with filters."""
+"""Search (board.search): BM25 over posts and their threads' titles (the words index), with filters; and
+search.search, which adds meaning for a question."""
 
 import httpx
 import pytest
@@ -28,13 +29,15 @@ def test_word_forms_titles_and_ranking(b):
     pg = board.post(conn, i["eng"], i["james"], "for the DBs can we use it everywhere?", title="Postgres everywhere")
     deployed = board.post(conn, i["eng"], i["scene"], "The router was deployed to the server", thread_id=pg)
     board.post(conn, i["spark"], i["editor"], "Unrelated: the loft lights are too blue")
-    # word forms: "deploys" finds "deployed"; a thread's title is searched too, and counts double
+    # word forms: "deploys" finds "deployed"; a thread's title is in every post of it (as the bench has it)
     assert ids(board.search(conn, i["james"], "deploys")) == [deployed]
-    assert ids(board.search(conn, i["james"], "postgres"))[0] == pg
-    # typing as you go: the last word is a prefix
-    assert ids(board.search(conn, i["james"], "postgr")) == [pg]
-    # a question in a sentence: when every word can't match, any word that isn't a stopword does
-    assert ids(board.search(conn, i["james"], "where did we land on postgres?"))[0] == pg
+    assert set(ids(board.search(conn, i["james"], "postgres"))) == {pg, deployed}
+    # BM25: the post with the rarer word, and more of it, first
+    assert ids(board.search(conn, i["james"], "postgres everywhere DBs"))[0] == pg
+    # typing as you go: a word the index doesn't have is the start of one
+    assert set(ids(board.search(conn, i["james"], "postgr"))) == {pg, deployed}
+    # a question in a sentence: stopwords don't count
+    assert ids(board.search(conn, i["james"], "where did we land on the router?")) == [deployed]
     # nothing matches: nothing found
     assert board.search(conn, i["james"], "kubernetes") == []
 
@@ -113,30 +116,43 @@ class FakeService:
         self.deletes.extend(ids)
 
 
-def test_meaning_and_words_fused_and_checked_again(b):
+def test_meaning_only_for_a_question_fused_and_checked_again(b, monkeypatch):
+    monkeypatch.setenv("MB_SEARCH_RECENCY", "0")
     conn, i = b
     words = board.post(conn, i["eng"], i["scene"], "the upload stalled on HTTP/2")
     meaning = board.post(conn, i["eng"], i["editor"], "pasted screenshots hung before sending")
     dm = board.dm(conn, [i["scene"], i["editor"]])
     private = board.post(conn, dm, i["scene"], "a private note about uploads")
     svc = FakeService(ranking=[meaning, private])
+    # typed words: words alone, and the service isn't asked (MorpheusBench's board searches)
+    assert ids(search.search(conn, i["james"], "uploads hang", 10, svc)) == [words] and svc.asked == []
+    # a question: meaning too, fused alike; the DM the service returned is dropped
     found = ids(search.search(conn, i["james"], "why did uploads hang", 10, svc))
-    # meaning counts double: its first beats the words' first; the DM the service returned is dropped
-    assert found == [meaning, words]
+    assert set(found) == {meaning, words} and private not in found
+    assert svc.asked[0]["channels"] == search.visible_channels(conn, i["james"])
     # found both ways beats either alone
     svc.ranking = [meaning, private, words]
     assert ids(search.search(conn, i["james"], "why did uploads hang", 10, svc)) == [words, meaning]
-    assert private not in found and svc.asked[0]["channels"] == search.visible_channels(conn, i["james"])
     # filters go to the service, and come back checked: from: an author, before:/after: dates
-    search.search(conn, i["james"], "uploads from:@editor after:2000-01-01", 10, svc)
+    search.search(conn, i["james"], "why uploads from:@editor after:2000-01-01", 10, svc)
     assert svc.asked[-1]["author"] == i["editor"] and svc.asked[-1]["after"] is not None
-    assert ids(search.search(conn, i["james"], "uploads from:@editor", 10, svc)) == [meaning]
-    # a number, or filters alone: words only
+    assert ids(search.search(conn, i["james"], "why uploads from:@editor", 10, svc)) == [meaning]
+    # a number: words only
     assert ids(search.search(conn, i["james"], str(words), 10, svc))[0] == words
-    # the service down: words alone, no error
-    assert ids(search.search(conn, i["james"], "upload", 10, FakeService(fail=True))) == [words]
-    # without a service: words alone
-    assert ids(search.search(conn, i["james"], "upload", 10, None)) == [words]
+    # the service down: words alone, no error; without a service: words alone
+    assert ids(search.search(conn, i["james"], "why upload", 10, FakeService(fail=True))) == [words]
+    assert ids(search.search(conn, i["james"], "why upload", 10, None)) == [words]
+
+
+def test_newer_posts_a_little_higher(b, monkeypatch):
+    conn, i = b
+    old = board.post(conn, i["eng"], i["scene"], "the router is off")
+    new = board.post(conn, i["eng"], i["scene"], "the router is off")
+    conn.execute("UPDATE messages SET created_at = created_at - 30 * 86400 WHERE id = ?", (new,))
+    monkeypatch.setenv("MB_SEARCH_RECENCY", "0")
+    assert ids(search.search(conn, i["james"], "router", 10)) == [new, old]       # a tie: the higher id
+    monkeypatch.setenv("MB_SEARCH_RECENCY", "0.05")
+    assert ids(search.search(conn, i["james"], "router", 10)) == [old, new]       # 30 days older: lower
 
 
 def test_the_outbox_keeps_the_service_current(b):

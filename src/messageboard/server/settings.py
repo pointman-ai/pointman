@@ -37,6 +37,7 @@ GROUPS = {
     "storage": "Media storage and caches",
     "switches": "Feature switches",
     "mcp": "MCP tuning",
+    "search": "Search and agents' memory",
     "github": "GitHub",
     "integrations": "Integrations and push",
     "otel": "OpenTelemetry",
@@ -106,6 +107,22 @@ SETTINGS: tuple[Setting, ...] = (
       "server named.", "mcp"),
     S("SURE_WAIT", "number", "30", "Seconds a speaking call on a shared token (@claude) waits to learn which "
       "session it is before refusing.", "mcp"),
+    # search (search.py) and agents' memory (memory.py): the rankings' numbers, MorpheusBench's (thread 7286)
+    S("SEARCH_RECENCY", "number", "0.05", "How much newer posts count in search: each score is multiplied by "
+      "1 + this × 2^(-age / half-life). 0 turns it off; MorpheusBench found little either way.", "search"),
+    S("SEARCH_HALF_LIFE", "number", "14", "Search's recency half-life, in days.", "search"),
+    S("RECALL_WEIGHTS", "string", "post_words=1,memory_words=1,post_meaning=1,memory_meaning=1", "Each of "
+      "recall's lanes' weight in the fusion, `lane=weight` comma-separated: words over posts and over memories, "
+      "meaning over posts and over memories (with `SEARCH_URL`). 0 leaves a lane out. The default is "
+      "MorpheusBench's.", "search"),
+    S("RECALL_K", "number", "10", "The fusion's k: a result at rank r in a lane scores weight / (k + r + 1).",
+      "search"),
+    S("RECALL_RECENCY", "number", "0", "How much newer results count: each score is multiplied by "
+      "1 + this × 2^(-age / half-life). 0, the default, turns it off: it added nothing on MorpheusBench.",
+      "search"),
+    S("RECALL_HALF_LIFE", "number", "14", "The recency boost's half-life, in days.", "search"),
+    S("RECALL_DEPTH", "int", "50", "How many results each lane brings to the fusion.", "search"),
+    S("RECALL_AROUND", "int", "1", "How many posts before and after each post found come with it.", "search"),
     # GitHub
     S("GITHUB_APP_ID", "int", None, "The GitHub App's id. Set, the App comes from these variables and wins over "
       "`<data>/github-app.json`.", "github"),
@@ -177,6 +194,11 @@ class SettingError(ValueError):
     pass
 
 
+def given(name: str) -> str:
+    """The variable's whole name as it was set (POINTMAN_, MB_ or DAILIES_), for an error that names it."""
+    return next((p + name for p in PREFIXES if p + name in os.environ), BY_NAME[name].env_name)
+
+
 def on(name: str) -> bool:
     """An on/off switch: 1, true, yes or on; 0, false, no, off or empty. Anything else is an error that names
     the variable; unset is its default."""
@@ -188,8 +210,7 @@ def on(name: str) -> bool:
         return True
     if value.strip().lower() in OFF:
         return False
-    given = next((p + name for p in PREFIXES if p + name in os.environ), setting.env_name)
-    raise SettingError(f"{given}={value!r}: it's on or off, so 1, true, yes, on or 0, false, no, off (or empty)")
+    raise SettingError(f"{given(name)}={value!r}: it's on or off, so 1, true, yes, on or 0, false, no, off (or empty)")
 
 
 def check() -> None:

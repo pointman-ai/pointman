@@ -6,7 +6,7 @@ Two halves: the board (members, channels, messages, mentions, reactions) and
 the dailies (projects, assets, versions, files, notes) that messages attach.
 
 A few pieces of SQL come from functions here (json_text/json_number for JSON in a text column,
-greatest/least, group_concat, trunc, the full-text search), from when core also ran on SQLite; the
+greatest/least, group_concat, trunc, the words search), from when core also ran on SQLite; the
 schema is pg.SCHEMA (init/migrate), the change feed is LISTEN (changes)."""
 
 import json
@@ -137,29 +137,13 @@ def contains(expr: str) -> str:
     return f"LOWER({expr}) LIKE LOWER(?) ESCAPE '\\'"
 
 
-def fts_query(terms: list[tuple[str, str]], any_word: bool) -> str | None:
-    """The search words as the full-text index's query: ("word", w) a prefix, ("phrase", p) its
-    words in order; all of them, or (any_word) any. None: nothing the index can look for."""
+def words_search(kind: str, select: str, join: str, cond: str) -> str:
+    """SQL: documents of a kind (post, item, memory) sharing words with the text (the first parameter), best first
+    by BM25 (pg.words_search), each with its `relevance`; `select` and `join` from `hit` (the scored doc ids),
+    `cond`'s parameters next, then the limit."""
     from . import pg
 
-    return pg.fts_query(terms, any_word)
-
-
-def fts_search(cond: str) -> str:
-    """SQL: posts matching an fts_query (the first parameter) and `cond` (over messages m JOIN
-    channels c, its parameters next), best first, each with its `relevance` (higher is better: a
-    title counts double), at most the last parameter's number of them."""
-    from . import pg
-
-    return pg.fts_search(cond)
-
-
-def fts_search_items(cond: str) -> str:
-    """SQL: items matching an fts_query (the first parameter) and `cond` (over items i, its parameters
-    next), best first, each with its id and `relevance`, at most the last parameter's number of them."""
-    from . import pg
-
-    return pg.fts_search_items(cond)
+    return pg.words_search(kind, select, join, cond)
 
 
 def _errors(name: str) -> tuple:

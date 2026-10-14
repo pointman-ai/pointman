@@ -853,30 +853,13 @@ def unread_inbox(conn, member_id: int) -> int:
 
 
 SEARCH_FILTER = re.compile(r'(?<!\S)(from|in|has|is|before|after):("[^"]*"|\S+)', re.IGNORECASE)
-SEARCH_WORD = re.compile(r'"([^"]+)"|([\w][\w.\'-]*)', re.UNICODE)
-STOPWORDS = frozenset("""a an and are as at be been but by can could did do does for from had has have how i if in
-    into is it its me my no not of on or our so than that the their them then there these they this to was we
-    were what when where which who why will with would you your""".split())
-RECENT_DAYS = 14          # a post this many days old gets half the recency boost of one posted now
+SEARCH_PHRASE = re.compile(r'"([^"]+)"')
 
 
 def search_filters(query: str) -> tuple[str, dict[str, str]]:
     """'deploy from:@boardsmith in:#board-eng' -> ('deploy', {'from': 'boardsmith', 'in': 'board-eng'})."""
     filters = {k.lower(): v.strip('"').lstrip("@#") for k, v in SEARCH_FILTER.findall(query)}
     return SEARCH_FILTER.sub(" ", query), filters
-
-
-def _fts_query(text: str, any_word: bool) -> str | None:
-    """The words as the full-text index's query (db.fts_query): every word (each a prefix, for typing
-    as you go), or any of the words that aren't stopwords (for a question asked in a sentence).
-    "Phrases" stay whole."""
-    terms = []
-    for phrase, word in SEARCH_WORD.findall(text):
-        if phrase:
-            terms.append(("phrase", phrase))
-        elif not (any_word and word.lower() in STOPWORDS):
-            terms.append(("word", word))
-    return db.fts_query(terms, any_word) if terms else None
 
 
 def search_where(member_id: int, filters: dict[str, str], workspace_id: int | None = None) -> tuple[str, list]:
@@ -917,35 +900,34 @@ def search_dates(filters: dict[str, str]) -> dict[str, float]:
     return out
 
 
+POST_WORDS = "JOIN messages m ON m.id = hit.doc_id JOIN channels c ON c.id = m.channel_id"
+POST_TEXT = "COALESCE(m.title, '') || ' ' || COALESCE(m.body, '')"
+
+
 def search(conn, member_id: int, query: str, limit: int = 20, per_thread: int | None = None,
            workspace_id: int | None = None) -> list[sqlite3.Row]:
-    """Posts that match the query, best first: ranked by relevance (word forms count, a thread's title
-    counts double), with a boost for recent posts (at most `per_thread` from one thread, if given). Every word
-    must match; if that finds too little, any of them. Filters: from:@handle, in:#channel, has:file,
-    is:decision, before:/after:YYYY-MM-DD. A number ("217", "#217", "thread 217") also finds that
-    post itself, first: agents name threads and posts by number. Text the index can't take (a path, a
-    token's prefix) is matched as it's written."""
+    """Posts that match the query, best first by BM25 over their words and their thread's title (the words index:
+    db.words_search, as MorpheusBench scores it): word forms count, stopwords don't, a word the index doesn't have
+    is the start of one (typing as you go), and a "phrase" must be there whole. At most `per_thread` from one
+    thread, if given. Filters: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD. A number
+    ("217", "#217", "thread 217") also finds that post itself, first: agents name threads and posts by number.
+    Text the index can't take (a path, a token's prefix) is matched as it's written. No recency here:
+    search.search adds it (SEARCH_RECENCY)."""
     text, filters = search_filters(query)
     cond, args = search_where(member_id, filters, workspace_id)
     found: dict[int, tuple[float, sqlite3.Row]] = {}
-    now = db.now()
     number = NUMBER_QUERY.match(text)
     if number:
         for r in conn.execute(f"SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id "
                               f"WHERE m.id = ? AND {cond}", (int(number[1]), *args)):
             found[r["id"]] = (float("inf"), r)
-    for any_word in (False, True):
-        fts = _fts_query(text, any_word)
-        if fts is None or len(found) >= limit * 3:
-            break
-        try:
-            rows = conn.execute(db.fts_search(cond), (fts, *args, limit * 10)).fetchall()
-        except db.OperationalError:          # something FTS5 can't parse: match it as written below
-            rows = []
-        for r in rows:
-            if r["id"] not in found:
-                age = max(0.0, now - r["created_at"]) / 86400
-                found[r["id"]] = (r["relevance"] * (1 + 0.5 * 0.5 ** (age / RECENT_DAYS)), r)
+    if text.strip():
+        whole, whole_args = cond, list(args)
+        for phrase in SEARCH_PHRASE.findall(text):
+            whole += f" AND {db.contains(POST_TEXT)}"
+            whole_args.append(f"%{db.like_escape(phrase)}%")
+        for r in conn.execute(db.words_search("post", "m.*", POST_WORDS, whole), (text, *whole_args, limit * 10)):
+            found.setdefault(r["id"], (r["relevance"], r))
     if not found and text.strip():
         for r in conn.execute(f"""SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
                                   WHERE {db.contains('m.body')} AND {cond} ORDER BY m.id DESC LIMIT ?""",

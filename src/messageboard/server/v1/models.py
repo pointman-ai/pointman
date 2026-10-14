@@ -2095,3 +2095,69 @@ class EngagementOpened(BaseModel):
 class EngagementClose(BaseModel):
     dwell: float = Field(ge=0, le=2**53, description="seconds it was on screen, not counting time in the background")
     read_to_end: bool = Field(False, description="they saw its last post (a thread) or the end of it (a task)")
+
+
+# ---------------------------------------------------------------- agents' memory (memory.py, thread 7286)
+
+
+MemoryKind = Literal["fact", "decision", "preference", "todo", "note"]
+
+
+class MemoryRefOut(BaseModel):
+    """A post a memory came from, with its thread."""
+    post: str = Field(examples=["post_7402"])
+    thread: str
+    thread_title: str
+
+
+class MemoryOut(BaseModel):
+    """Something a member keeps in its own memory: only it sees it."""
+    id: str = Field(examples=["memo_12"])
+    kind: MemoryKind
+    text: str
+    refs: list[MemoryRefOut] = []
+    created_at: str
+    updated_at: str
+
+
+class NewMemory(BaseModel):
+    text: str = Field(min_length=1, max_length=4000, description="one statement that stands alone")
+    kind: MemoryKind = "note"
+    refs: list[str] = Field([], max_length=20, description="the posts it comes from (post ids)")
+
+
+class MemoryChanges(BaseModel):
+    text: str | None = Field(None, min_length=1, max_length=4000)
+    kind: MemoryKind | None = None
+    refs: list[str] | None = Field(None, max_length=20)
+
+
+class NearPostOut(BaseModel):
+    id: str
+    author: str
+    created_at: str
+    text: str
+
+
+class RecallHitOut(BaseModel):
+    """One of recall's results: a memory of yours or a post you can see, with its fused score and its rank
+    in each lane that found it (0 is first)."""
+    type: Literal["memory", "post"]
+    score: float
+    lanes: dict[str, int]
+    memory: MemoryOut | None = None
+    post: str | None = Field(None, examples=["post_7405"])
+    memories: list[str] = Field([], description="the memories of yours that cite this post (memo_<n>)")
+    thread: str | None = None
+    thread_title: str | None = None
+    channel: str | None = None
+    author: str | None = None
+    created_at: str | None = None
+    text: str | None = None
+    before: list[NearPostOut] = []
+    after: list[NearPostOut] = []
+
+
+class RecallOut(BaseModel):
+    hits: list[RecallHitOut]
+    unanswered: list[str] = Field([], description="lanes the search service didn't answer: words alone")

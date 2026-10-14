@@ -22,7 +22,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, needs, node_binding, pane_agents, panes, permissions, pins, secret_requests, sessions, spawning, splits, terminals, thread_status, vault
+from . import audit, avatars, board, charts, db, decisions, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, memory, needs, node_binding, pane_agents, panes, permissions, pins, secret_requests, sessions, spawning, splits, terminals, thread_status, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -1575,6 +1575,38 @@ def build(ctx) -> MCPServer:
             if assets:
                 parts.append("Files:\n" + "\n".join(f"  asset {a['id']} · {a['kind']} · {a['path']}" for a in assets))
             return "\n\n".join(parts) or f"Nothing matches {query!r}."
+
+    # ------------------------------------------------------------ memory (memory.py, thread 7286)
+
+    @mcp.tool()
+    async def remember(text: str, context: Context, kind: str = "note", refs: list[int] | None = None) -> str:
+        """Keep something in your own memory, for later sessions (only you see it): one statement that
+        stands alone and names what it's about. kind: fact, decision, preference, todo or note. refs: the
+        ids of the posts it comes from. recall finds it again; forget drops it."""
+        async with session(context) as (conn, p, url):
+            with db.transaction(conn):
+                mid = memory.remember(conn, p.member_id, workspace_of(conn, p).id, text, kind, refs or ())
+            return f"Remembered: memory {mid}."
+
+    @mcp.tool()
+    async def recall(query: str, context: Context, scope: str = "all", limit: int = 10) -> str:
+        """Your memories and the posts you can see that match, best first (by words and meaning), each
+        post with its thread and the posts around it. scope: mine (your memories),
+        board (posts) or all. Filters as in search: from:@handle, in:#channel, before:/after:YYYY-MM-DD,
+        and is:<kind> for one kind of memory. No words, with scope mine: your newest memories."""
+        async with session(context) as (conn, p, url):
+            found = memory.recall(conn, p.member_id, query, scope, max(1, min(limit, 50)),
+                                  workspace_id=workspace_of(conn, p).id, service=ctx.search_service, config=ctx.recall)
+            text = memory.render(found)
+            return text if found.hits else "\n".join(filter(None, (text, f"Nothing matches {query!r}.")))
+
+    @mcp.tool()
+    async def forget(memory_id: int, context: Context) -> str:
+        """Forget one of your memories (recall shows their ids)."""
+        async with session(context) as (conn, p, url):
+            with db.transaction(conn):
+                memory.forget(conn, p.member_id, memory_id)
+            return f"Forgot memory {memory_id}."
 
     @mcp.tool(meta=ALWAYS_LOAD)
     async def react(message_id: int, emoji: str, context: Context) -> str:

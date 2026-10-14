@@ -20,7 +20,7 @@ def sqlite_board(path, monkeypatch=None, fill=None):
     path.parent.mkdir(parents=True, exist_ok=True)
     out = sqlite3.connect(path)
     for t in pg.tables(conn):
-        if t in pg.BOOKKEEPING or t in ("messages_fts", "events_head"):
+        if t in pg.BOOKKEEPING:
             continue
         cols = pg.columns(conn, t)
         out.execute(f"CREATE TABLE {t} ({', '.join(cols)})")

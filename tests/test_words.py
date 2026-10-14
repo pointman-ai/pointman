@@ -1,0 +1,169 @@
+"""The words index (pg.SCHEMA's mb_words, db.words_search): the same words and the same BM25 scores as
+MorpheusBench's retrievers.BM25, which picked it (thread 7286). The reference below is the bench's code as it is
+(pointman-ai/MorpheusBench, src/retrievers.py), so a change on either side shows here."""
+
+import math
+import re
+from collections import Counter, defaultdict
+
+import pytest
+
+from messageboard.server import board, db, memory
+
+# ---------------------------------------------------------------- MorpheusBench's src/retrievers.py, verbatim
+
+STOP = set("""a an and are as at be been but by can could did do does for from had has have how i if in into is it its
+me my no not of on or our so that the their them then there these they this to was we were what when where which
+who why will with would you your about after all also any did just more than up out""".split())
+WORD = re.compile(r"[a-z0-9]+(?:[-_.][a-z0-9]+)*")
+
+
+def stem(w: str) -> str:
+    for suffix in ("ingly", "edly", "ing", "ied", "ies", "ed", "es", "ly", "s"):
+        if len(w) > len(suffix) + 2 and w.endswith(suffix):
+            return w[: -len(suffix)] + ("y" if suffix in ("ied", "ies") else "")
+    return w
+
+
+def words(text: str) -> list[str]:
+    out = []
+    for w in WORD.findall(text.lower()):
+        parts = [w] + (re.split(r"[-_.]", w) if re.search(r"[-_.]", w) else [])
+        out += [stem(x) for x in parts if x not in STOP]
+    return out
+
+
+class BM25:
+    name = "bm25"
+
+    def __init__(self, records, k1=1.2, b=0.75):
+        self.ids = [r["id"] for r in records]
+        self.k1, self.b = k1, b
+        self.postings = defaultdict(list)
+        self.lengths = []
+        for i, r in enumerate(records):
+            tf = Counter(words(r["thread_title"] + " " + r["text"]))
+            self.lengths.append(sum(tf.values()))
+            for w, n in tf.items():
+                self.postings[w].append((i, n))
+        self.avg = sum(self.lengths) / max(len(self.lengths), 1)
+        n = len(records)
+        self.idf = {w: math.log(1 + (n - len(ps) + 0.5) / (len(ps) + 0.5)) for w, ps in self.postings.items()}
+
+    def scores(self, query: str) -> dict[int, float]:
+        acc = defaultdict(float)
+        for w in set(words(query)):
+            idf = self.idf.get(w)
+            if idf is None:
+                continue
+            for i, n in self.postings[w]:
+                norm = n + self.k1 * (1 - self.b + self.b * self.lengths[i] / self.avg)
+                acc[i] += idf * n * (self.k1 + 1) / norm
+        return acc
+
+# ---------------------------------------------------------------- the fixture
+
+
+THREADS = [
+    ("Postgres everywhere", ["Shall we move the board to Postgres? @scene", "Deployed the router to the new server",
+                             "pgcopy copied 79 tables, 43,974 rows in 5.3 s", "The router's mem_limit is 2600m."]),
+    ("Search and recsys", ["BM25 beats ts_rank on typed searches (0.571 against 0.443)",
+                           "Searches that start with why, how or did lean on meaning",
+                           "navboost counts good and bad visits, decaying every 30 days",
+                           "x.toml and ~/.config/pointman/agent.toml hold the token"]),
+    ("Loft lights", ["The loft lights are too blue, again", "Re-rendered the loft at 4K: lights warmer",
+                     "Rendering takes 52 s a frame on the M4", "Lighting is happily done"]),
+    ("Memory", ["Agents keep memories: facts, decisions, preferences and todos",
+                "modernbert-embed-base int8 ONNX, 371 MB, ~21 ms a query",
+                "Studies showed notes lift posts from 76% to 83% answered", "🚀"]),
+]
+TEXTS = ["Running, runs and ran: the runner's running", "e-mail EMAIL e.mail mb_x a-b-c", "Crème brûlée, naïve café",
+         "The quickest edly-ingly test: tidied, studies, ties, tied, lies, boxes, uses", "x.toml AND ~/.config/x.toml",
+         "IDs 217, #217 and thread 217; v1.2.3 and 1,043 tests", "agents' memory — why it's \"fused\"",
+         "UPPER lower MiXeD 42nd", "", "   ", "a an the and of", "Kubernetes isn't here"]
+QUERIES = ["postgres router", "why did the router deploy", "loft lights rendering", "BM25 ts_rank", "x.toml",
+           "memories notes answered", "mem_limit 2600m", "how many tables did pgcopy copy", "token config",
+           "decisions and preferences", "the", "lighting rendered"]
+
+
+@pytest.fixture
+def board_(tmp_path):
+    path = tmp_path / "board.db"
+    db.init(path)
+    c = db.connect(path)
+    who = {h: db.ensure_member(c, h, h.title(), kind, None)
+           for h, kind in (("james", "human"), ("scene", "agent"))}
+    ch = board.create_channel(c, "board-eng", None, who["james"])
+    for title, posts in THREADS:
+        root = board.post(c, ch, who["james"], posts[0], title=title)
+        for text in posts[1:]:
+            board.post(c, ch, who["scene"], text, thread_id=root)
+    return c, who
+
+
+def reference(conn) -> tuple[BM25, list[dict]]:
+    """The bench's BM25 over every post core has, as the bench exports them (its thread's title, its text)."""
+    records = [dict(r) for r in conn.execute(
+        """SELECT m.id, COALESCE(r.title, m.title, '') AS thread_title, COALESCE(m.body, '') AS text
+           FROM messages m LEFT JOIN messages r ON r.id = m.thread_id WHERE m.deleted = 0 ORDER BY m.id""")]
+    return BM25(records), records
+
+
+def core_scores(conn, query: str) -> dict[int, float]:
+    return {r["id"]: r["relevance"] for r in conn.execute(
+        db.words_search("post", "hit.doc_id AS id", "", "true"), (query, 10_000))}
+
+
+@pytest.mark.parametrize("text", TEXTS + [p for _, posts in THREADS for p in posts] + [t for t, _ in THREADS])
+def test_the_same_words_as_the_bench(board_, text):
+    conn, _ = board_
+    got = [r[0] for r in conn.execute("SELECT w FROM mb_words(?) AS w", (text,))]
+    assert Counter(got) == Counter(words(text)), text
+
+
+def test_the_same_bm25_scores_as_the_bench(board_):
+    conn, _ = board_
+    bench, records = reference(conn)
+    for query in QUERIES:
+        theirs = {records[i]["id"]: s for i, s in bench.scores(query).items()}
+        ours = core_scores(conn, query)
+        assert ours.keys() == theirs.keys(), query
+        for pid, s in theirs.items():
+            assert ours[pid] == pytest.approx(s, rel=1e-9), (query, pid)
+        # and so the same order
+        assert sorted(ours, key=lambda p: (-ours[p], -p)) == sorted(theirs, key=lambda p: (-theirs[p], -p)), query
+
+
+def test_the_index_follows_the_posts(board_):
+    conn, who = board_
+    root = conn.execute("SELECT id FROM messages WHERE title = 'Loft lights'").fetchone()[0]
+    reply = conn.execute("SELECT id FROM messages WHERE thread_id = ? ORDER BY id LIMIT 1", (root,)).fetchone()[0]
+    board.edit(conn, reply, who["scene"], "The garden lamps are too blue")
+    conn.execute("UPDATE messages SET title = 'Garden lamps' WHERE id = ?", (root,))   # every reply's words change
+    board.delete(conn, root, who["james"])
+    bench, records = reference(conn)
+    for query in ("loft", "garden lamps", "blue"):
+        theirs = {records[i]["id"]: s for i, s in bench.scores(query).items()}
+        assert core_scores(conn, query) == pytest.approx(theirs), query
+    # rebuilt from scratch, the same index
+    before = conn.execute("SELECT kind, term, doc_id, tf FROM words_terms ORDER BY 1, 2, 3").fetchall()
+    conn.execute("SELECT mb_words_rebuild()")
+    assert conn.execute("SELECT kind, term, doc_id, tf FROM words_terms ORDER BY 1, 2, 3").fetchall() == before
+
+
+def test_a_word_the_index_lacks_is_the_start_of_one(board_):
+    conn, who = board_
+    ids = lambda q: [r["id"] for r in board.search(conn, who["james"], q)]
+    pg_root = conn.execute("SELECT id FROM messages WHERE title = 'Postgres everywhere'").fetchone()[0]
+    assert pg_root in ids("postgr")            # typing as you go
+    assert ids("navbo") and ids("navboost") == ids("navbo")
+    assert ids("zz") == [] and ids("kubernetes") == []      # two letters aren't expanded; nothing has it
+
+
+def test_items_and_memories_are_in_it_too(board_):
+    conn, who = board_
+    ws = conn.execute("SELECT workspace_id FROM channels LIMIT 1").fetchone()[0]
+    m = memory.remember(conn, who["scene"], ws, "Routers stay off on the cx23", "decision")
+    assert conn.execute("SELECT len FROM words_docs WHERE kind = 'memory' AND doc_id = ?", (m,)).fetchone()[0] == 4
+    memory.forget(conn, who["scene"], m)
+    assert conn.execute("SELECT 1 FROM words_docs WHERE kind = 'memory' AND doc_id = ?", (m,)).fetchone() is None

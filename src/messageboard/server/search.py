@@ -1,20 +1,22 @@
 """Search by words and meaning (thread 868; PRD: "Search and file indexing").
 
-Words: board.search, the full-text index in core. Meaning: the search service (deploy/search:
-Qdrant and an embedding model in TEI), when MB_SEARCH_URL is set. The two rankings are fused,
-meaning counted double (bench/search: the answer came first for 16 of 30 questions, against 8 for
-words alone), and every result is checked again against what the viewer may see and the query's
-filters, so the service never decides who sees what. If the service is down or slow, it's words
-alone.
+Words: board.search, BM25 over core's words index (db.words_search). Meaning: the search service
+(deploy/search: Qdrant and an embedding model in TEI), when MB_SEARCH_URL is set. search() finds posts
+by words alone unless the search asks a question (why, how, did...): then words and meaning, fused
+alike (MorpheusBench's 435 typed board searches, thread 7286: words alone 0.571 nDCG@10 against 0.546
+for meaning ×2; meaning for questions only, 0.591). Every result is checked again against what the
+viewer may see and the query's filters, so the service never decides who sees what. If the service is
+down or slow, it's words alone.
 
 ranked() finds threads and items (tasks, projects...) rather than posts (thread 9495): a thread
 scores as its best post plus a little of its others, on each side before fusing, and the fused
 relevance is raised by navboost (how often people who opened it went on to use it, engage.py's
 nav_counters) and by recent activity.
 
-Core is the source of truth: triggers put every new, edited or deleted post in search_outbox (and
-item in search_outbox_items), and drain() sends them to the service, so a restart of either side
-loses nothing. rebuild() queues every post and item (a new model, an empty index).
+Core is the source of truth: triggers put every new, edited or deleted post in search_outbox (an
+item in search_outbox_items, an agent's memory in memory_outbox: memory.py), and drain() sends them to
+the service, so a restart of either side loses nothing. rebuild() queues every post, item and memory
+(a new model, an empty index).
 """
 
 from __future__ import annotations
@@ -25,11 +27,16 @@ import re
 import httpx
 
 from . import board, db, rank
+from ..env import env
 
 log = logging.getLogger("messageboard.search")
 
 RRF_K = 60
-WEIGHTS = {"words": 1.0, "meaning": 2.0}
+WEIGHTS = {"words": 1.0, "meaning": 2.0}          # ranked()'s (bench/search)
+SEARCH_WEIGHTS = {"words": 1.0, "meaning": 1.0}   # search()'s, for a question (MorpheusBench)
+# a search that asks a question leans on meaning (MorpheusBench's navboost.QUESTION)
+QUESTION = re.compile(r"^(why|how|what|when|who|whom|which|where|did|does|do|is|are|was|were|should|can|could|"
+                      r"will|has|have)\b", re.I)
 CANDIDATES = 50          # from each side, before fusing
 BATCH = 64               # posts a drain sends at once
 # ranked(): threads and items (bench/search's grid on 80 questions, checked on 50 held out: README)
@@ -84,6 +91,9 @@ class Service:
     def delete(self, ids: list[int]) -> None:
         self._post("/delete", {"ids": ids})
 
+    def delete_memories(self, ids: list[int]) -> None:
+        self._post("/delete", {"ids": ids, "kind": "memory"})
+
 
 def query_key(q: str | None) -> str:
     """A query as navboost keys it (engage.py's nav_counters): its filters (from:, in:, ...) taken out, lower case,
@@ -91,13 +101,16 @@ def query_key(q: str | None) -> str:
     return " ".join(re.findall(r"\w+", board.search_filters(q or "")[0].lower()))
 
 
-def fuse(rankings: dict[str, list[int]]) -> list[int]:
-    """Reciprocal rank fusion, each side weighted (WEIGHTS)."""
-    score: dict[int, float] = {}
+def fuse(rankings: dict[str, list], weights: dict[str, float] = WEIGHTS, k: float = RRF_K) -> dict:
+    """Reciprocal rank fusion, each side weighted: {id: score}, best first. A side without a weight counts
+    once; one weighted 0 doesn't count."""
+    score: dict = {}
     for side, ids in rankings.items():
-        for i, pid in enumerate(ids):
-            score[pid] = score.get(pid, 0.0) + WEIGHTS.get(side, 1.0) / (RRF_K + i + 1)
-    return sorted(score, key=lambda p: -score[p])
+        w = weights.get(side, 1.0)
+        if w:
+            for i, pid in enumerate(ids):
+                score[pid] = score.get(pid, 0.0) + w / (k + i + 1)
+    return dict(sorted(score.items(), key=lambda s: -s[1]))
 
 
 def visible_channels(conn, member_id: int, workspace_id: int | None = None) -> list[int]:
@@ -108,13 +121,33 @@ def visible_channels(conn, member_id: int, workspace_id: int | None = None) -> l
 
 
 def search(conn, member_id: int, query: str, limit: int = 20, service: Service | None = None,
-           workspace_id: int | None = None) -> list:
-    """Posts that match by words and, with the service, by meaning, best first (see the module), in
-    the workspace if one is given."""
+           workspace_id: int | None = None, now: float | None = None) -> list:
+    """Posts that match, best first (see the module), in the workspace if one is given: by words alone, or, for
+    a question, by words and (with the service) meaning, fused alike; each score then raised a little for
+    newer posts, × (1 + SEARCH_RECENCY · 2^(−age / SEARCH_HALF_LIFE days))."""
     words = board.search(conn, member_id, query, max(limit, CANDIDATES), workspace_id=workspace_id)
+    rows = {r["id"]: r for r in words}
+    rankings = {"words": list(rows)}
     text, filters = board.search_filters(query)
-    if service is None or not text.strip() or board.NUMBER_QUERY.match(text):
-        return words[:limit]
+    if service is not None and QUESTION.match(text.strip()) and not board.NUMBER_QUERY.match(text):
+        found = meaning(conn, member_id, text.strip(), filters, service, CANDIDATES, workspace_id)
+        if found is not None:
+            rankings["meaning"] = [r["id"] for r in found]
+            rows.update({r["id"]: r for r in found})
+    score = fuse(rankings, SEARCH_WEIGHTS)
+    w, half = float(env("SEARCH_RECENCY", "0.05")), float(env("SEARCH_HALF_LIFE", "14"))
+    if w:
+        now = db.now() if now is None else now
+        for i in score:
+            score[i] *= 1 + w * 2 ** (-max(0.0, now - rows[i]["created_at"]) / 86400 / half)
+    return [rows[i] for i in sorted(score, key=lambda i: -score[i])][:limit]
+
+
+def meaning(conn, member_id: int, text: str, filters: dict[str, str], service: Service, limit: int,
+            workspace_id: int | None = None) -> list | None:
+    """Posts that match by meaning, best first: the service asked about the channels the member sees (in:), by
+    the author (from:) and dates, and each post checked again here, visible, not deleted and meeting every
+    filter. None when the service doesn't answer (search() goes on with words; recall() says so)."""
     channels = visible_channels(conn, member_id, workspace_id)
     if "in" in filters:
         channels = [c for c in channels if c in {r[0] for r in conn.execute(
@@ -127,31 +160,22 @@ def search(conn, member_id: int, query: str, limit: int = 20, service: Service |
         author = m["id"]
     dates = board.search_dates(filters)
     try:
-        meaning = service.search(text.strip(), channels, CANDIDATES, author, dates.get("after"), dates.get("before"))
+        ids = service.search(text, channels, limit, author, dates.get("after"), dates.get("before"))
     except (httpx.HTTPError, ValueError, KeyError) as e:
         log.warning("search: the service didn't answer (%s); words alone", e)
-        return words[:limit]
-    order = fuse({"words": [r["id"] for r in words], "meaning": meaning})
-    # every result checked again here: visible to this member, not deleted, every filter met
+        return None
+    if not ids:
+        return []
     cond, args = board.search_where(member_id, filters, workspace_id)
     ok = {r["id"]: r for r in conn.execute(
         f"""SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
-            WHERE m.id IN ({','.join('?' * len(order))}) AND {cond}""", (*order, *args))} if order else {}
-    return [ok[i] for i in order if i in ok][:limit]
+            WHERE m.id IN ({','.join('?' * len(ids))}) AND {cond}""", (*ids, *args))}
+    return [ok[i] for i in ids if i in ok]
 
 
 # ---------------------------------------------------------------- threads and items, ranked
 
 Key = tuple[str, int]          # ("thread", root post id) or ("item", item id)
-
-
-def fused(rankings: dict[str, list[Key]]) -> dict[Key, float]:
-    """Reciprocal rank fusion's scores, each side weighted (WEIGHTS)."""
-    score: dict[Key, float] = {}
-    for side, keys in rankings.items():
-        for i, k in enumerate(keys):
-            score[k] = score.get(k, 0.0) + WEIGHTS.get(side, 1.0) / (RRF_K + i + 1)
-    return score
 
 
 def thread_score(scores: list[float]) -> float:
@@ -196,21 +220,10 @@ def _item_where(member_id: int, filters: dict[str, str], workspace_id: int | Non
     return " AND ".join(where), args
 
 
-def _words(conn, sql: str, text: str, args: list, n: int) -> dict[int, float]:
-    """id -> relevance from a full-text query (db.fts_search's shape): every word, then (if that finds
-    fewer than n) any word that isn't a stopword."""
-    found: dict[int, float] = {}
-    for any_word in (False, True):
-        fts = board._fts_query(text, any_word)
-        if fts is None or len(found) >= n:
-            break
-        try:
-            rows = conn.execute(sql, (fts, *args, n)).fetchall()
-        except db.OperationalError:
-            rows = []
-        for r in rows:
-            found.setdefault(r["id"], r["relevance"])
-    return found
+def _words(conn, kind: str, join: str, cond: str, text: str, args: list, n: int) -> dict[int, float]:
+    """id -> BM25 relevance (db.words_search) of the first n documents of a kind that meet `cond`."""
+    return {r["id"]: r["relevance"] for r in conn.execute(db.words_search(kind, "hit.doc_id AS id", join, cond),
+                                                          (text, *args, n))}
 
 
 def nav_scores(conn, keys: list[Key], key: str, now: float) -> dict[Key, float]:
@@ -267,10 +280,10 @@ def ranked(conn, member_id: int, query: str, limit: int = 20, service: Service |
     words: dict[Key, float] = {}
     meaning: dict[Key, float] = {}
     if "thread" in kinds:
-        words.update(_threads(conn, _words(conn, db.fts_search(cond), text, args, POSTS), cond, args))
+        words.update(_threads(conn, _words(conn, "post", board.POST_WORDS, cond, text, args, POSTS), cond, args))
     if items:
-        words.update({("item", i): s for i, s in _words(conn, db.fts_search_items(items[0]), text, items[1],
-                                                        CANDIDATES).items()})
+        words.update({("item", i): s for i, s in _words(conn, "item", "JOIN items i ON i.id = hit.doc_id", items[0],
+                                                        text, items[1], CANDIDATES).items()})
     number = board.NUMBER_QUERY.match(text)
     if service is not None and not number and ("thread" in kinds or items is not None):
         channels = visible_channels(conn, member_id, workspace_id) if "thread" in kinds else []
@@ -297,7 +310,7 @@ def ranked(conn, member_id: int, query: str, limit: int = 20, service: Service |
             meaning.update({("item", i): s for k, i, s in hits if k == "item" and i in ok})
     relevance: dict[Key, float] = {}
     for kind in kinds:
-        relevance.update(fused({side: sorted((k for k in got if k[0] == kind), key=lambda k: -got[k])
+        relevance.update(fuse({side: sorted((k for k in got if k[0] == kind), key=lambda k: -got[k])
                                 for side, got in (("words", words), ("meaning", meaning))}))
     if number and "thread" in kinds:        # that post's thread, first
         for r in conn.execute(f"SELECT COALESCE(m.thread_id, m.id) AS t FROM messages m JOIN channels c "
@@ -379,10 +392,31 @@ def item_doc(r) -> dict:
             "title": r["title"], "text": r["body"] or ""}
 
 
+def memory_doc(r) -> dict:
+    """An agent's memory (memory.py): its owner is the doc's author, so the service finds it for them alone."""
+    return {"id": r["id"], "kind": "memory", "workspace_id": r["workspace_id"], "author_id": r["member_id"],
+            "created_at": r["created_at"], "title": r["kind"], "text": r["body"]}
+
+
 def drain(conn, service: Service, batch: int = BATCH) -> int:
-    """Send queued posts and items to the service: new and edited ones indexed, deleted or emptied
+    """Send queued posts, items and memories to the service: new and edited ones indexed, deleted or emptied
     ones taken out. Returns how many were sent; on a failure, they stay queued for the next try."""
-    return drain_posts(conn, service, batch) or drain_items(conn, service, batch)
+    return drain_posts(conn, service, batch) or drain_items(conn, service, batch) or drain_memories(conn, service, batch)
+
+
+def drain_memories(conn, service: Service, batch: int = BATCH) -> int:
+    queued = [r[0] for r in conn.execute("SELECT memory_id FROM memory_outbox ORDER BY queued_at LIMIT ?", (batch,))]
+    if not queued:
+        return 0
+    marks = ",".join("?" * len(queued))
+    keep = [r for r in conn.execute(f"SELECT * FROM memories WHERE id IN ({marks}) AND deleted = 0", queued)]
+    gone = [i for i in queued if i not in {r["id"] for r in keep}]
+    if keep:
+        service.upsert([memory_doc(r) for r in keep])
+    if gone:
+        service.delete_memories(gone)
+    conn.execute(f"DELETE FROM memory_outbox WHERE memory_id IN ({marks})", queued)
+    return len(queued)
 
 
 def drain_items(conn, service: Service, batch: int = BATCH) -> int:
@@ -418,10 +452,11 @@ def drain_posts(conn, service: Service, batch: int = BATCH) -> int:
 
 
 def rebuild(conn) -> int:
-    """Queue every post and item, for an empty index or a new model."""
-    conn.execute("INSERT INTO search_outbox (message_id, queued_at) SELECT id, ? FROM messages WHERE true "
-                 "ON CONFLICT (message_id) DO UPDATE SET queued_at = excluded.queued_at", (db.now(),))
-    conn.execute("INSERT INTO search_outbox_items (item_id, queued_at) SELECT id, ? FROM items WHERE true "
-                 "ON CONFLICT (item_id) DO UPDATE SET queued_at = excluded.queued_at", (db.now(),))
-    return (conn.execute("SELECT COUNT(*) FROM search_outbox").fetchone()[0]
-            + conn.execute("SELECT COUNT(*) FROM search_outbox_items").fetchone()[0])
+    """Queue every post, item and memory, for an empty index or a new model."""
+    queued = 0
+    for outbox, key, table in (("search_outbox", "message_id", "messages"), ("search_outbox_items", "item_id", "items"),
+                               ("memory_outbox", "memory_id", "memories")):
+        conn.execute(f"INSERT INTO {outbox} ({key}, queued_at) SELECT id, ? FROM {table} WHERE true "
+                     f"ON CONFLICT ({key}) DO UPDATE SET queued_at = excluded.queued_at", (db.now(),))
+        queued += conn.execute(f"SELECT COUNT(*) FROM {outbox}").fetchone()[0]
+    return queued

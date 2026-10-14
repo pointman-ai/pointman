@@ -26,7 +26,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from .. import board, db as core_db, numbers, timings
 
 PREFIXES = {"workspace": "ws", "member": "mem", "channel": "ch", "thread": "thr", "post": "post",
-            "file": "file", "version": "ver", "app": "app", "node": "node", "event": "evt", "run": "run", "note": "note", "job": "job", "sync": "sync", "item": "item", "move": "move", "sprint": "sprint",
+            "file": "file", "version": "ver", "app": "app", "node": "node", "event": "evt", "run": "run", "note": "note", "job": "job", "sync": "sync", "memory": "memo", "item": "item", "move": "move", "sprint": "sprint",
             "milestone": "milestone", "secret": "sec", "sign_in": "sgn", "timing": "tim",
             "question": "q", "terminal": "term", "device": "dev",
             "permission": "perm", "pane": "pane",

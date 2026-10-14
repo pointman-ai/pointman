@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, engage, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, needs, node_binding, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, engage, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, memory, needs, node_binding, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -633,6 +633,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     ctx.request_kinds = REQUEST_KINDS
     # meaning as well as words, when the search service is set (search.py, deploy/search)
     ctx.search_service = search.Service(env("SEARCH_URL")) if env("SEARCH_URL") else None
+    # agents' recall (memory.py): its fusion's settings, read now so a bad one stops core with its name
+    ctx.recall = memory.Config.from_env()
 
     @asynccontextmanager
     async def lifespan(app):
@@ -719,8 +721,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     await changes.wait(seen, 30)
 
         async def search_indexing():
-            """Keep the search service's index current (search.py): send what search_outbox holds
-            whenever posts change, and retry what fails."""
+            """Keep the search service's index current (search.py): send what search_outbox, search_outbox_items
+            and memory_outbox hold whenever posts, items or memories change, and retry what fails."""
             if ctx.search_service is None:
                 return
             log.info("search: indexing into %s", ctx.search_service.url)
@@ -732,7 +734,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         conn = db.connect(db_path)
                         try:
                             if empty and ctx.search_service.count() == 0:
-                                log.info("search: the index is empty; queued %d posts and items", search.rebuild(conn))
+                                log.info("search: the index is empty; queued %d posts, items and memories",
+                                         search.rebuild(conn))
                             sent = 0
                             while (n := search.drain(conn, ctx.search_service)):
                                 sent += n
@@ -742,7 +745,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     sent = await asyncio.to_thread(drain_all)
                     empty = False
                     if sent:
-                        log.info("search: indexed %d posts and items", sent)
+                        log.info("search: indexed %d posts, items and memories", sent)
                     await changes.wait(seen, 30)
                 except Exception as e:  # noqa: BLE001 - the service is down: try again in a while
                     log.warning("search: indexing failed (%s); retrying in 30 s", e)

@@ -125,8 +125,7 @@ def copy_board(sqlite_path: Path, url: str, *, replace: bool = False,
                 log(f"  {t}: {n}")
             for t in pg_tables:
                 conn.execute(f"ALTER TABLE {t} ENABLE TRIGGER USER")
-            conn.execute("INSERT INTO messages_fts (message_id, doc) SELECT id, mb_search_doc(title, body) FROM messages")
-            conn.execute("INSERT INTO items_fts (item_id, doc) SELECT id, mb_search_doc(title, body) FROM items")
+            conn.execute("SELECT mb_words_rebuild()")      # the words index (search), from what came across
             seq = src.execute("SELECT seq FROM sqlite_sequence WHERE name = 'events'").fetchone() \
                 if src.execute("SELECT 1 FROM sqlite_master WHERE name = 'sqlite_sequence'").fetchone() else None
             pg.after_copy(conn, last_event_id=seq[0] if seq else 0)
@@ -161,8 +160,8 @@ def check(src: sqlite3.Connection, conn, tables: list[str]) -> None:
             for c, u, v in zip(cols, x, y):
                 if not _same(u, v):
                     raise RuntimeError(f"{t} {tuple(x[k] for k in key)}, {c}: {u!r} in SQLite, {v!r} in Postgres")
-    n = conn.execute("SELECT COUNT(*) FROM messages_fts").fetchone()[0]
-    m = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+    n = conn.execute("SELECT COUNT(*) FROM words_docs WHERE kind = 'post'").fetchone()[0]
+    m = conn.execute("SELECT COUNT(*) FROM messages WHERE deleted = 0").fetchone()[0]
     if n != m:
         raise RuntimeError(f"the search index has {n} posts of {m}")
 
