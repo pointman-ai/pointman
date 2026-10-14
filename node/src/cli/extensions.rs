@@ -1112,8 +1112,7 @@ pub(crate) fn installed_ids() -> Vec<String> {
 /// the Python node went, MB-283).
 pub(crate) fn when_it_runs(got: &Manifest, upgrade: bool) -> &'static str {
     if got.behavior.is_some() {
-        "wakes add it for the agents it's switched on for: pointman agent <name> add <extension>, or /agent in a \
-         thread"
+        "every agent on this node gets it from its next wake"
     } else if upgrade {
         "the node starts it within 10 s, and stops the old version once it's running"
     } else {
@@ -2407,8 +2406,8 @@ mod tests {
         assert_eq!(
             said,
             format!(
-                "MINE 0.3.0 added on studio, in {}\nmine is now in extensions in {}\nwakes add it for the agents it's \
-                 switched on for: pointman agent <name> add <extension>, or /agent in a thread",
+                "MINE 0.3.0 added on studio, in {}\nmine is now in extensions in {}\nevery agent on this node gets it \
+                 from its next wake",
                 dest.display(),
                 h.allow_file.display()
             )
