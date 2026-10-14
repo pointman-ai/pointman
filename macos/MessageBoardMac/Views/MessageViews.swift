@@ -101,6 +101,7 @@ struct MessageText: View {
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         var out = (try? AttributedString(markdown: PostBlocks.inline(bolded), options: opts)) ?? AttributedString(text)
         PostBlocks.quiet(&out)                  // a heading bold and a quote behind a bar, not "## …" and "> …"
+        InlineCode.mark(&out)
         if let me { MentionsOfYou.highlight(&out, me: me) }
         return out
     }

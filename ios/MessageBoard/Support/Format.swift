@@ -497,6 +497,18 @@ enum MentionsOfYou {
     }
 }
 
+/// `code` in a post reads as code (James, thread 649 [9749]): SwiftUI only gives it a monospaced font, and in a
+/// post's text a command barely stood apart from the words around it. A soft fill behind it, as GitHub and Slack
+/// draw it, in the text's own colour so it suits every theme, light and dark, a step smaller as theirs is.
+enum InlineCode {
+    static func mark(_ text: inout AttributedString) {
+        for run in text.runs where run.inlinePresentationIntent?.contains(.code) == true {
+            text[run.range].backgroundColor = Color.primary.opacity(0.12)
+            text[run.range].font = .callout.monospaced()     // a step down: monospaced letters read bigger than the words
+        }
+    }
+}
+
 enum PillText {
     struct Pill: TextAttribute { let id: Int; let kind: String }
 

@@ -156,6 +156,21 @@ final class RenderTests: XCTestCase {
         }.padding(.vertical, 8))
     }
 
+    /// Code in a post reads as code (James, thread 649 [9749]): irohnix's post with commands inline, and a block.
+    func testRenderInlineCode() throws {
+        let text = """
+        @james you don't need a rebuild for herdr 0.9; it's nearly done.
+        - **Left for you:** the node's `board` herdr server is still the old 0.8.2 process, and `agent list` is empty. On nixos run `kill 940708`.
+        - **Then:** your `pm agents move nodemove --node nixos` from the Mac should work.
+
+        ```
+        herdr --session board agent list
+        ```
+        """
+        let post = try decode(Message.self, message(9741, by: shipwright, text, ago: 300))
+        try render("inline-code", MessageRow(message: post, inThread: true))
+    }
+
     /// Tables in posts: shipwright's router and Postgres results ([1262], [1106] in thread 868).
     func testRenderTables() throws {
         let router = """

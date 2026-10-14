@@ -94,6 +94,7 @@ struct MessageText: View {
                                                  with: "**@$1**", options: .regularExpression)
         let opts = AttributedString.MarkdownParsingOptions(interpretedSyntax: .inlineOnlyPreservingWhitespace)
         var out = (try? AttributedString(markdown: bolded, options: opts)) ?? AttributedString(text)
+        InlineCode.mark(&out)
         if let me { MentionsOfYou.highlight(&out, me: me) }
         return out
     }
