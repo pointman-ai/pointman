@@ -64,8 +64,9 @@ jobs:
           tags: ghcr.io/pointman-ai/pointman-caddy:${{ inputs.sha }}
           cache-from: type=gha,scope=caddy
           cache-to: type=gha,mode=max,scope=caddy
-      # the deploy's Caddyfile parses and provisions with that Caddy, so a mistake fails here, not on the server
+      # the deploy's Caddyfile parses and provisions with that Caddy, so a mistake fails here, not on the server; the
+      # Cloudflare module checks a token's shape as it provisions, so a stand-in has a real one's (40 characters)
       - run: |
-          docker run --rm -e MB_DOMAIN=board.example.com -e CLOUDFLARE_API_TOKEN=x \
+          docker run --rm -e MB_DOMAIN=board.example.com -e CLOUDFLARE_API_TOKEN=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa \
             -v "$PWD/deploy/caddy:/etc/caddy:ro" ghcr.io/pointman-ai/pointman-caddy:${{ inputs.sha }} \
             caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
