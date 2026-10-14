@@ -295,9 +295,11 @@ fn no_conversation(said: &str) -> bool {
     said.contains("No conversation found with session ID")
 }
 
-/// What a run was started with, kept in memory (never on disk: its environment can hold tokens) so it can
-/// carry on on another account. A run a previous node started has none, and fails at a limit as before.
-#[derive(Clone)]
+/// What a run was started with, so it can carry on on another account. A Claude Code run's is kept in its
+/// meta.json too, so a node started later can move it as well: four runs picked up after restarts failed at
+/// the Mac's limit with another account free (James, thread 8028 [10107]). Its environment there is the
+/// node's own (MB_RUN_ID, PATH): the hooks' (an account's token) is never in it, and a Codex run's isn't kept.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 struct Launch {
     argv: Vec<String>,
     env: Vec<(String, String)>,
@@ -515,6 +517,12 @@ struct Meta {
     /// what it cost holds when a node started later reports it.
     #[serde(default)]
     cost_before: Option<f64>,
+    /// How often it has moved to another account, so MAX_MOVES holds across a node restart.
+    #[serde(default)]
+    moves: u32,
+    /// What it was started with, for a node started later to move it (a Claude Code run's only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    launch: Option<Launch>,
 }
 
 fn claude_client() -> String {
@@ -613,7 +621,8 @@ impl Runs {
             let Some(pid) = meta.keeper else { continue };
             let stopped = file(&self.logs, meta.run_id, "stopped").exists();
             info!("picking up run {} (@{}), which the node started before it restarted", meta.run_id, meta.handle);
-            self.follow(meta, Keeper::Pid(pid as i32), stopped, None);
+            let launch = meta.launch.clone();
+            self.follow(meta, Keeper::Pid(pid as i32), stopped, launch);
         }
     }
 
@@ -659,6 +668,8 @@ impl Runs {
             account: prepared.account.clone(),
             keeper: pid,
             cost_before: self.cost_before(&s.argv),
+            moves: 0,
+            launch: (s.client == "claude").then(|| launch.clone()),
         };
         let _ = std::fs::write(p("meta.json"), serde_json::to_vec(&meta).unwrap_or_default());
         self.follow(meta, Keeper::Child(child), false, Some(launch));
@@ -728,7 +739,7 @@ impl Runs {
         let me = self.clone();
         tokio::spawn(async move {
             let p = |ext: &str| file(&me.logs, run_id, ext);
-            let mut moves = 0u32;
+            let mut moves = meta.moves;
             // the session's running cost as its last part said, and the session (for what the run cost)
             let (mut total, mut session): (Option<f64>, Option<String>) = (None, None);
             let mut retried = false;
@@ -985,6 +996,7 @@ impl Runs {
         );
         meta.account = got.account;
         meta.keeper = child.id();
+        meta.moves = n;
         let _ = std::fs::write(p("meta.json"), serde_json::to_vec(&*meta).unwrap_or_default());
         self.new_keeper(run_id, child.id());
         Some(child)

@@ -552,7 +552,8 @@ esac
 while IFS= read -r l; do :; done
 "#;
 
-/// A stand-in rota: each run's account, `a` first and `b` after, and what it heard of each run's end.
+/// A stand-in rota: each run's account, `a` first and `b` after (across its restarts), and what it heard of
+/// each run's end.
 const ROTA_MANIFEST: &str = r#"
 [extension]
 id = "fakerota"
@@ -579,7 +580,11 @@ for line in sys.stdin:
     if meth == "initialize":
         out({"protocol": 1, "version": "0.1.0"})
     elif meth == "session.prepare":
-        acct = picks.pop(0) if picks else "b"
+        # its picks kept in a file: a rota the next node starts goes on from there
+        made = os.path.join(here, "prepared")
+        n = len(open(made).readlines()) if os.path.exists(made) else 0
+        acct = picks[n] if n < len(picks) else "b"
+        open(made, "a").write(acct + "\n")
         out({"env": {"FAKE_ACCOUNT": acct}, "account": acct})
     elif meth == "session.ended":
         open(os.path.join(here, "ended"), "a").write(json.dumps({"status": p.get("status"), "account": p.get("account")}) + "\n")
@@ -593,54 +598,56 @@ for line in sys.stdin:
         sys.stdout.flush()
 "#;
 
-#[tokio::test]
-async fn a_run_that_hits_its_accounts_limit_carries_on_on_the_next_one() {
-    let dir = Scratch::new("runs-move");
-    let folder = dir.path("scene");
-    std::fs::create_dir_all(&folder).unwrap();
-    let claude = dir.path("bin/claude");
-    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
-    std::fs::write(&claude, STANDIN_LIMIT).unwrap();
-    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
-    let rota = dir.path("ext/fakerota/0.1.0");
-    std::fs::create_dir_all(&rota).unwrap();
-    std::fs::write(rota.join("extension.toml"), ROTA_MANIFEST).unwrap();
-    std::fs::write(rota.join("rota.py"), ROTA_SCRIPT).unwrap();
-    let config = dir.path("agent.toml");
-    std::fs::write(
-        &config,
-        format!("extensions = [\"fakerota\"]\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
-    )
-    .unwrap();
-    let allow = dir.path("node-allow.toml");
-    std::fs::write(
-        &allow,
-        format!(
-            "folders = [{:?}]\nclients = [\"claude\"]\nextensions = []\n",
-            folder.canonicalize().unwrap().to_string_lossy()
-        ),
-    )
-    .unwrap();
-    let agents = dir.path("agents");
-    std::fs::create_dir_all(&agents).unwrap();
-    std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
-    let claude_json = dir.path("claude.json");
-    std::fs::write(&claude_json, "{}").unwrap();
-    let (state, sdk) = (dir.path("state"), dir.path("sdk"));
-    std::fs::create_dir_all(&state).unwrap();
-    std::fs::create_dir_all(&sdk).unwrap();
-    let python = ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
-        .into_iter()
-        .map(std::path::Path::new)
-        .find(|p| p.exists())
-        .expect("a python3 for the stand-in rota");
+/// A node with the stand-in rota, its `claude` the script given.
+struct WithRota {
+    folder: PathBuf,
+    claude: PathBuf,
+    rota: PathBuf,
+    args: Vec<String>,
+    env: Vec<(&'static str, PathBuf)>,
+}
 
-    let mut core = Mock::start(Opts::default()).await;
-    let node = Node::start_with_env(
-        &dir,
-        &core.url(),
-        TOKEN,
-        &[
+impl WithRota {
+    fn new(dir: &Scratch, standin: &str) -> WithRota {
+        let folder = dir.path("scene");
+        std::fs::create_dir_all(&folder).unwrap();
+        let claude = dir.path("bin/claude");
+        std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+        std::fs::write(&claude, standin).unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let rota = dir.path("ext/fakerota/0.1.0");
+        std::fs::create_dir_all(&rota).unwrap();
+        std::fs::write(rota.join("extension.toml"), ROTA_MANIFEST).unwrap();
+        std::fs::write(rota.join("rota.py"), ROTA_SCRIPT).unwrap();
+        let config = dir.path("agent.toml");
+        std::fs::write(
+            &config,
+            format!("extensions = [\"fakerota\"]\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
+        )
+        .unwrap();
+        let allow = dir.path("node-allow.toml");
+        std::fs::write(
+            &allow,
+            format!(
+                "folders = [{:?}]\nclients = [\"claude\"]\nextensions = []\n",
+                folder.canonicalize().unwrap().to_string_lossy()
+            ),
+        )
+        .unwrap();
+        let agents = dir.path("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
+        let claude_json = dir.path("claude.json");
+        std::fs::write(&claude_json, "{}").unwrap();
+        let (state, sdk) = (dir.path("state"), dir.path("sdk"));
+        std::fs::create_dir_all(&state).unwrap();
+        std::fs::create_dir_all(&sdk).unwrap();
+        let python = ["/usr/bin/python3", "/opt/homebrew/bin/python3", "/usr/local/bin/python3"]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|p| p.exists())
+            .expect("a python3 for the stand-in rota");
+        let args = [
             "--kinds",
             "agent.wake,agent.prompt,agent.stop,agent.run",
             "--allow-file",
@@ -654,18 +661,44 @@ async fn a_run_that_hits_its_accounts_limit_carries_on_on_the_next_one() {
             "--extensions",
             "--config",
             config.to_str().unwrap(),
-        ],
-        &[("POINTMAN_AGENT_STATE", &state), ("POINTMAN_EXTENSIONS_PYTHON", python), ("POINTMAN_EXTENSIONS_SDK", &sdk)],
-    );
-    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
-    core.wait(15.0, |e| match e {
-        mock::Event::Frame { frame, .. } if frame["t"] == "update" && frame["extensions"][0]["state"] == "running" => {
-            Some(())
-        }
-        _ => None,
-    })
-    .await
-    .unwrap_or_else(|| panic!("the stand-in rota never ran:\n{}", node.log_text()));
+        ]
+        .map(String::from)
+        .to_vec();
+        let env = vec![
+            ("POINTMAN_AGENT_STATE", state),
+            ("POINTMAN_EXTENSIONS_PYTHON", python),
+            ("POINTMAN_EXTENSIONS_SDK", sdk),
+        ];
+        WithRota { folder, claude, rota, args, env }
+    }
+
+    /// A node started with it, once its rota runs.
+    async fn start(&self, dir: &Scratch, core: &mut Mock) -> (Node, tokio::sync::mpsc::UnboundedSender<Ctl>) {
+        let args: Vec<&str> = self.args.iter().map(String::as_str).collect();
+        let env: Vec<(&str, &std::path::Path)> = self.env.iter().map(|(k, v)| (*k, v.as_path())).collect();
+        let node = Node::start_with_env(dir, &core.url(), TOKEN, &args, &env);
+        let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+        core.wait(15.0, |e| match e {
+            mock::Event::Frame { frame, .. }
+                if frame["t"] == "update" && frame["extensions"][0]["state"] == "running" =>
+            {
+                Some(())
+            }
+            _ => None,
+        })
+        .await
+        .unwrap_or_else(|| panic!("the stand-in rota never ran:\n{}", node.log_text()));
+        (node, ctl)
+    }
+}
+
+#[tokio::test]
+async fn a_run_that_hits_its_accounts_limit_carries_on_on_the_next_one() {
+    let dir = Scratch::new("runs-move");
+    let setup = WithRota::new(&dir, STANDIN_LIMIT);
+    let (folder, claude, rota) = (&setup.folder, &setup.claude, &setup.rota);
+    let mut core = Mock::start(Opts::default()).await;
+    let (node, ctl) = setup.start(&dir, &mut core).await;
 
     let wake = json!({"run_id": 8, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
                       "client": "claude", "mcp": "board", "permission_mode": "auto",
@@ -695,6 +728,71 @@ async fn a_run_that_hits_its_accounts_limit_carries_on_on_the_next_one() {
     let ended: Vec<Value> = ended.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
     assert_eq!(ended, [json!({"status": "limited", "account": "a"}), json!({"status": "done", "account": "b"})]);
     assert!(dir.path("runs/run-8-1.json").exists(), "the first part's log is kept");
+}
+
+/// As STANDIN_LIMIT, but a fresh session works until `go` is there before it hits the limit: time for the
+/// node to restart under it.
+const STANDIN_LIMIT_LATER: &str = r#"#!/bin/sh
+here="$(dirname "$0")"
+printf '%s\n' "$*" >> "$here/args"
+printf '%s\n' "$FAKE_ACCOUNT" >> "$here/accounts"
+IFS= read -r line
+printf '%s\n' "$line" >> "$here/input"
+case " $* " in
+  *" --resume "*) echo '{"type":"result","is_error":false,"result":"Carried on.","total_cost_usd":0.2}' ;;
+  *) echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/x/notes.md"}}]}}'
+     while [ ! -e "$here/go" ]; do sleep 0.1; done
+     echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","rateLimitType":"five_hour"}}'
+     echo '{"type":"result","is_error":true,"result":"You have hit your session limit"}' ;;
+esac
+while IFS= read -r l; do :; done
+"#;
+
+/// A run the node picks up after a restart moves at a limit too: its launch is kept with it (James, thread
+/// 8028 [10107]: four runs picked up after the node restarted failed at the Mac's limit, another account free).
+#[tokio::test]
+async fn a_run_picked_up_after_a_restart_still_carries_on_on_the_next_account() {
+    let dir = Scratch::new("runs-move-adopted");
+    let setup = WithRota::new(&dir, STANDIN_LIMIT_LATER);
+    let (folder, claude, rota) = (&setup.folder, &setup.claude, &setup.rota);
+    let mut core = Mock::start(Opts::default()).await;
+    let (first, ctl) = setup.start(&dir, &mut core).await;
+
+    let wake = json!({"run_id": 12, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+                      "client": "claude", "mcp": "board", "permission_mode": "auto",
+                      "session": {"id": "7f08e5a6-4b8c-4d9e-8f1a-1b2c3d4e5f60", "how": "new"},
+                      "prompt": "You are @scene. Relight the loft.", "resident": false});
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 121, "kind": "agent.wake", "params": wake, "machine": null})))
+        .unwrap();
+    core.call(10.0, |f| f["path"] == "/v1/node/runs/12" && body_of(f)["activity"].is_string())
+        .await
+        .unwrap_or_else(|| panic!("it never got to work:\n{}", first.log_text()));
+    let meta = std::fs::read_to_string(dir.path("runs/run-12.meta.json")).unwrap();
+    assert!(!meta.contains("FAKE_ACCOUNT"), "the hooks' env (an account's token) never goes on disk: {meta}");
+
+    // the node goes and the next one picks the run up; then the run hits its account's limit
+    drop(first);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let (second, _ctl) = setup.start(&dir, &mut core).await;
+    let bin = claude.parent().unwrap();
+    std::fs::write(bin.join("go"), "").unwrap();
+
+    let end = core
+        .call(20.0, |f| f["path"] == "/v1/node/runs/12" && body_of(f)["status"].is_string())
+        .await
+        .unwrap_or_else(|| panic!("no end:\n{}", second.log_text()));
+    assert_eq!(body_of(&end)["status"], "done", "{end}\n{}", second.log_text());
+    assert_eq!(body_of(&end)["summary"], "Carried on.");
+    let accounts = std::fs::read_to_string(bin.join("accounts")).unwrap();
+    assert_eq!(accounts.lines().collect::<Vec<_>>(), ["a", "b"], "the second part ran on the next account");
+    let args = std::fs::read_to_string(bin.join("args")).unwrap();
+    let parts: Vec<&str> = args.lines().collect();
+    assert!(parts[1].contains("--resume 7f08e5a6") && parts[1].contains("--mcp-config"), "{args}");
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let ended = std::fs::read_to_string(rota.join("ended")).unwrap();
+    let ended: Vec<Value> = ended.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert_eq!(ended, [json!({"status": "limited", "account": "a"}), json!({"status": "done", "account": "b"})]);
+    assert!(dir.path("runs/run-12-1.json").exists(), "the first part's log is kept");
 }
 
 /// Hangs without a word the first time (as two runs did on 8 Oct, in macOS's getcwd before main), then
