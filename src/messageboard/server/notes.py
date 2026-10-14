@@ -1,7 +1,8 @@
 """The board's notes (MB-443, thread 7286): short, dated notes a model writes about each thread as it goes quiet, kept
-by the board and cited by recall. MorpheusBench measured them written per thread as core writes them: with the top
-notes leading the context (2k characters of notes, then 6k of posts) agents answered 82% of its questions, against 76%
-for posts found by words and meaning (morpheus, thread 7286 [10156]).
+by the board and cited by recall. MorpheusBench measured them written as core writes them, through the API with Sonnet
+5.5 and the least thinking: with the top notes leading the context (2k characters of notes, then 6k of posts) agents
+answered 80% of its questions, against 76% for posts found by words and meaning, for about $0.52 a day batched
+(morpheus, thread 7286 [10211]).
 
 A note is a memory @board owns (memories.board = 1): a kind (decision, cause, fact, status, owner), what it's
 about, one or two sentences, the posts it comes from (refs) and its thread. Whoever reads one must be able to see
@@ -11,7 +12,7 @@ Core keeps the ledger and the rules; the writer only proposes changes:
 
     due(conn)                       threads with a span ready to note
     span_input(conn, thread)        that span: its new posts, the 10 before them, the thread's kept notes
-    prompt(span)                    the thread's part of MorpheusBench's prompt (src/notes_online.py); SYSTEM the rest
+    prompt(span)                    the thread's part of MorpheusBench's prompt (src/notes_api.py); SYSTEM the rest
     apply(conn, thread, span, changes)   checks each change and writes it; the thread is noted to the span's end
 
 A span is a thread's posts after its notes so far, cut where the bench cuts them: at the first gap of 2 hours, or
@@ -56,14 +57,15 @@ TRIES = 3                   # failed replies for a span before it's noted withou
 BATCH_PRICE = 0.5           # the Batches API's price, of the list price, for every token
 TOKENS = ("input", "output", "cache_read", "cache_write")
 
-# MorpheusBench's prompt (src/notes_online.py), in two: what never changes, as the system block the API caches, and the
-# thread's part as the user's turn. The bench names "a person (James)"; core says people.
+# MorpheusBench's prompt and schema as its API replay has them (src/notes_api.py), which measured the writer as core
+# calls it: Sonnet 5.5 with the least thinking, 80% of questions answered with the top notes leading, against 76%
+# without notes (morpheus, thread 7286 [10211]). What never changes is the system block the API caches; the thread is
+# the user's turn. The bench names "a person (James)"; core says people.
 SYSTEM = """You are an AI agent's long-term memory. The agent works on a team message board (Pointman), where people
-and many AI agents build software together in channels and threads. Each message gives you one thread: the notes
-already kept for it (id, date, kind: note, cited posts), earlier posts for context (the notes already cover them)
-and the new posts since the notes were last updated.
+and many AI agents build software together in channels and threads. Each time a thread goes quiet,
+you get its kept notes, a few earlier posts for context and the new posts, and you update the notes from the new
+posts, so the agent can find and use them weeks from now without the posts.
 
-Update the notes from the new posts, so the agent can find and use them weeks from now without the posts.
 Kinds:
 - decision: what was chosen, agreed or asked for, and who made the call.
 - cause: why something broke or behaved as it did, or why a choice was made.
@@ -85,16 +87,14 @@ Rules:
 - Keep the specifics that make a note useful: numbers, names, paths, versions, ids like MB-12.
 - Only what the posts state, not guesses.
 - Skip chatter: greetings, "On it", thanks, progress pings with nothing new. New posts with nothing worth
-  remembering make no changes.
+  remembering make no changes (an empty list).
 - One note per point: don't add what a kept note already says; revise it instead.
-- post_ids: the ids of the posts the note comes from, from the thread's new or earlier posts.
+- Fields: `about` is 2 to 6 words naming the subject; `note` is the note itself, the full statement. `id` is
+  empty for an add.
+- post_ids: the ids of the posts the note comes from, from the new or earlier posts given. For a close, give
+  the kept note's id and leave the other fields empty."""
 
-Reply with only JSON:
-{"changes": [{"action": "add", "kind": "fact", "about": "short subject", "note": "...", "post_ids": [123]},
-             {"action": "revise", "id": "n4", "kind": "status", "about": "...", "note": "...", "post_ids": [98, 130]},
-             {"action": "close", "id": "n2"}]}"""
-
-USER = """This is the thread "{title}" in {channel}.
+USER = """The thread "{title}" in {channel}.
 
 Notes already kept for this thread (id, date, kind: note, cited posts):
 <notes>
@@ -112,15 +112,21 @@ New posts since the notes were last updated:
 </new>"""
 
 # the reply's shape (structured outputs: the API holds the reply to it); apply checks each change all the same
-CHANGES = {"type": "object", "additionalProperties": False, "required": ["changes"], "properties": {
-    "changes": {"type": "array", "items": {
-        "type": "object", "additionalProperties": False, "required": ["action"], "properties": {
-            "action": {"type": "string", "enum": ["add", "revise", "close"]},
-            "id": {"type": "string", "description": "the kept note's id, to revise or close it"},
-            "kind": {"type": "string", "enum": list(KINDS)},
-            "about": {"type": "string", "description": "a short subject"},
-            "note": {"type": "string", "description": "the whole note: one or two sentences, at most 60 words"},
-            "post_ids": {"type": "array", "items": {"type": "integer"}, "description": "the posts it comes from"}}}}}}
+CHANGES = {
+    "type": "object",
+    "properties": {"changes": {"type": "array", "items": {
+        "type": "object",
+        "properties": {"action": {"type": "string", "enum": ["add", "revise", "close"]},
+                       "id": {"type": "string", "description": "the kept note's id for revise or close; empty for add"},
+                       "kind": {"type": "string", "enum": [*KINDS, ""]},
+                       "about": {"type": "string", "description": "2 to 6 words naming the subject"},
+                       "note": {"type": "string", "description": "the note itself, one or two sentences"},
+                       "post_ids": {"type": "array", "items": {"type": "integer"}}},
+        "required": ["action", "id", "kind", "about", "note", "post_ids"],
+        "additionalProperties": False}}},
+    "required": ["changes"],
+    "additionalProperties": False,
+}
 
 # chatter (the cheap rules): a post that's only an ack, thanks or a few words, @mentions and emoji aside
 _CHATTER = re.compile(r"^(on it|thanks|thank you|thx|ty|ok|okay|done|ack|got it|sounds good|great|nice|perfect|"
@@ -236,7 +242,7 @@ def _line(p: dict) -> str:
 
 
 def prompt(span: dict) -> str:
-    """The writer's message for a span (span_input), as MorpheusBench's notes_online.py writes the thread's part:
+    """The writer's message for a span (span_input), as MorpheusBench's notes_api.py writes the thread's part:
     each kept note dated by the latest post it cites."""
     notes = [f"{n['id']} {datetime.fromtimestamp(n['cited_at'], timezone.utc):%Y-%m-%d} {n['kind']}: {n['note']} "
              f"(posts {', '.join(map(str, n['post_ids']))})" for n in reversed(span["notes"])]
@@ -255,10 +261,11 @@ def _note_id(value) -> int | None:
 
 def apply(conn, thread: int, span: dict, changes: list[dict], now: float | None = None) -> dict:
     """The writer's changes for a span, checked and written, then the thread noted to the span's end (no longer
-    due), all in the caller's transaction. A change is written only if its kind is a note's, its note isn't
-    empty, every post it cites is one of the thread's up to the span's end, and a revise or close names a kept
-    note of this thread; any other is skipped, and said so. Returns {"added", "revised", "closed": [ids],
-    "skipped": [(change, why)]}."""
+    due), all in the caller's transaction, as MorpheusBench's replay applies them (src/notes_api.py). A change cites
+    only posts of the thread up to the span's end (others it names are dropped) and needs one at least; an add needs
+    a note's kind, a revise or close a kept note of this thread (a revise with no kind keeps the note's); a note
+    needs words. Any other change is skipped, and said so. Returns {"added", "revised", "closed": [ids], "skipped":
+    [(change, why)]}."""
     now = db.now() if now is None else now
     owner = thread_status.board_member(conn)
     if owner is None:
@@ -267,48 +274,48 @@ def apply(conn, thread: int, span: dict, changes: list[dict], now: float | None 
     ws = conn.execute("SELECT workspace_id FROM channels WHERE id = ?", (root["channel_id"],)).fetchone()[0]
     posts = {r[0] for r in conn.execute("SELECT id FROM messages WHERE (id = ? OR thread_id = ?) AND id <= ? "
                                         "AND deleted = 0", (thread, thread, span["end"]))}
-    mine = {r["id"]: r for r in conn.execute("SELECT * FROM memories WHERE board = 1 AND thread_id = ? AND deleted = 0",
-                                             (thread,))}
+    mine = {r["id"]: r["kind"] for r in conn.execute(
+        "SELECT id, kind FROM memories WHERE board = 1 AND thread_id = ? AND deleted = 0", (thread,))}
     out: dict = {"added": [], "revised": [], "closed": [], "skipped": []}
     for c in changes:
         action = c.get("action")
+        nid = _note_id(c.get("id")) if action in ("revise", "close") else None
+        if action in ("revise", "close") and nid not in mine:
+            out["skipped"].append((c, "no kept note of this thread by that id"))
+            continue
         if action == "close":
-            nid = _note_id(c.get("id"))
-            if nid not in mine:
-                out["skipped"].append((c, "no kept note of this thread by that id"))
-                continue
             conn.execute("UPDATE memories SET deleted = 1, updated_at = ? WHERE id = ?", (now, nid))
             del mine[nid]
             out["closed"].append(nid)
             continue
         text = " ".join(str(c.get("note") or "").split())
-        refs = list(dict.fromkeys(int(p) for p in c.get("post_ids") or [] if str(p).strip().isdigit()))
+        about = " ".join(str(c.get("about") or "").split())
+        if not text and len(about.split()) > 6:        # the note put in `about` (Haiku, now and then)
+            text, about = about, ""
+        refs = [p for p in dict.fromkeys(int(p) for p in c.get("post_ids") or [] if str(p).strip().isdigit())
+                if p in posts]
+        kind = c.get("kind") or (mine[nid] if action == "revise" else None)
         why = ("an action of add, revise or close" if action not in ("add", "revise") else
-               f"a kind of {', '.join(KINDS)}" if c.get("kind") not in KINDS else
+               f"a kind of {', '.join(KINDS)}" if kind not in KINDS else
                "a note's words" if not text else
                f"a note of at most {MAX_NOTE} characters" if len(text) > MAX_NOTE else
-               "posts it comes from" if not refs else
-               f"at most {MAX_REFS} posts" if len(refs) > MAX_REFS else
-               "posts of this thread up to the span's end" if any(p not in posts for p in refs) else None)
+               "posts of this thread up to the span's end" if not refs else
+               f"at most {MAX_REFS} posts" if len(refs) > MAX_REFS else None)
         if why:
             out["skipped"].append((c, f"it needs {why}"))
             continue
-        about = " ".join(str(c.get("about") or "").split())[:200] or None
+        about = about[:200] or None
         if action == "revise":
-            nid = _note_id(c.get("id"))
-            if nid not in mine:
-                out["skipped"].append((c, "no kept note of this thread by that id"))
-                continue
             conn.execute("UPDATE memories SET kind = ?, about = ?, body = ?, refs = ?, updated_at = ? WHERE id = ?",
-                         (c["kind"], about, text, db.dumps(refs), now, nid))
+                         (kind, about, text, db.dumps(refs), now, nid))
             out["revised"].append(nid)
         else:
             nid = conn.execute("""INSERT INTO memories (workspace_id, member_id, kind, body, refs, created_at,
                                                         updated_at, board, about, thread_id)
                                   VALUES (?, ?, ?, ?, ?, ?, ?, 1, ?, ?) RETURNING id""",
-                               (ws, owner, c["kind"], text, db.dumps(refs), now, now, about, thread)).fetchone()[0]
-            mine[nid] = None
+                               (ws, owner, kind, text, db.dumps(refs), now, now, about, thread)).fetchone()[0]
             out["added"].append(nid)
+        mine[nid] = kind
     _noted(conn, thread, span["end"], now)
     return out
 

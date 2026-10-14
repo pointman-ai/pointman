@@ -80,10 +80,10 @@ and meaning alike, note lanes light (words 0.25, meaning 0.5: "posts, online not
 that lead ranked by note words 2, note meaning 3 and post words and meaning 2 each ("online notes"). An agent's
 memories weigh as posts do (the bench has no set of them yet). With modernbert-embed-base, posts ranked with the
 light note lanes scored nDCG@10 0.596 and recall within 8k characters 0.705 on test (the bench's
-`results/final/post-onlinenotes.log`). Graded by whether the context answers the question (235 dev questions, 8k characters): posts by words and
-meaning 76%; the same with the light note lanes 77%, which is noise; 2k of the top notes, then 6k of those posts,
-82% (+6.0 points, 95% CI +2.1 to +10.2). Notes pay as the context's lead more than as a ranking signal. The bench can
-also call `recall` with a `Config` of its own.
+`results/final/post-onlinenotes.log`). Graded by whether the context answers the question (235 dev questions, 8k
+characters): posts by words and meaning 76%; the same with the light note lanes 77%, which is noise; 2k of the top
+notes, then 6k of those posts, 82% (+6.0 points, 95% CI +2.1 to +10.2). Notes pay as the context's lead more than as
+a ranking signal. The bench can also call `recall` with a `Config` of its own.
 
 ## The board's notes
 
@@ -110,7 +110,7 @@ one call at a time, since notes can wait:
 | Step | |
 |---|---|
 | `notes.span_input(conn, thread)` | the ready span: its new posts, the 10 before them and the thread's 40 newest kept notes |
-| `notes.request(span)` | MorpheusBench's prompt (`src/notes_online.py`): the fixed instructions as a cached system block, the thread as the user's turn, the reply held to `notes.CHANGES` (structured outputs) |
+| `notes.request(span)` | MorpheusBench's prompt and schema (`src/notes_api.py`): the fixed instructions as a cached system block, the thread as the user's turn, the reply held to `notes.CHANGES` (structured outputs) |
 | `notes.tick(conn, client)` | every 5 minutes (`app.py`): the batch in flight applied once it has ended, then the spans due sent as the next |
 | `notes.apply(conn, thread, span, changes)` | each change checked, then written; the thread is noted to the span's end |
 
@@ -122,13 +122,25 @@ its span due; at the third failure (`notes.TRIES`) it's noted without notes, so 
 up. A batch the API no longer has (made with another key) is closed, and its spans go out again.
 
 Sonnet 5.5 refuses a forced tool call, hence structured outputs (`output_config`); it thinks by default, so the
-writer asks for its least (`thinking: between_tools`). The system block is ~1,300 tokens with the schema: Sonnet
-5.5 caches it (512 at least), Haiku 4.5 doesn't (4,096). One live call on 14 Oct: 242 tokens in, 1,290 from the
+writer asks for its least (`thinking: between_tools`). The system block is ~1,240 tokens with the schema: Sonnet
+5.5 caches it (512 at least), Haiku 4.5 doesn't (4,096). One live call on 14 Oct: 240 tokens in, 1,235 from the
 cache, ~110 out, no thinking.
 
-A change is written only if its kind is a note's, its note isn't empty (600 characters at most), it cites 1–20
-posts, every one of them the thread's, up to the span's end, and a revise or close names a kept note of the thread
-(`n<id>`, as the prompt shows them). Anything else is skipped, and `apply` says which and why.
+**The writer, measured** (morpheus, thread 7286 [10211]): the board's 12 days replayed through the API as core calls
+it (`src/notes_api.py`: this prompt, schema and way of applying changes), then graded on the 235 dev questions with
+the top notes leading the context:
+
+| Writer | Answered | 12 days, batched | A day |
+|---|---|---|---|
+| no notes | 76% | | |
+| Haiku 4.5 | 74%, no help | $2.51 | ~$0.21 |
+| **Sonnet 5.5, `between_tools`** (the default) | **80%** (+4.3) | $6.27 | ~$0.52 |
+
+A change is applied as the bench's replay applies it. What it cites is kept to the thread's posts up to the span's
+end (any other it names is dropped), and it needs one at least, 20 at most; an add needs a note's kind; a revise or
+close names a kept note of the thread (`n<id>`, as the prompt shows them), and a revise with an empty kind keeps the
+note's; a note needs words, 600 characters at most (one left in `about`, which Haiku now and then does, is taken as
+the note). Anything else is skipped, and `apply` says which and why.
 
 **In recall:** words and meaning over the notes are two lanes; a note lifts the posts it cites, and they come back
 in its place. The notes themselves are ranked apart (their own words and meaning, and the posts found lifting the
@@ -140,13 +152,13 @@ as kind `note`.
 | Variable | Default | |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | unset | turns the writer on; unset, there are no notes and recall works as it does without them |
-| `POINTMAN_NOTES_MODEL` | `claude-sonnet-5-5` | the model the bench measured; `claude-haiku-4-5-20251001` with `default` thinking to try it |
+| `POINTMAN_NOTES_MODEL` | `claude-sonnet-5-5` | the bench's pick; `claude-haiku-4-5-20251001` (with `default` thinking) is cheaper and didn't help |
 | `POINTMAN_NOTES_THINKING` | `between_tools` | `between_tools`, `adaptive`, or `default` (send nothing) |
 
 **What it costs:** each batch's tokens (in, out, cache read and write) are logged as it ends and kept in
 `note_batches`; the admin usage (`GET /v1/workspaces/{ws}/usage`, `usage.summary`) has them as `notes`: by day and
-in total, with their cost at list prices (`prices.py`) halved for the Batches API. MorpheusBench's run put it at
-about $2 a day at the board's pace, before batching.
+in total, with their cost at list prices (`prices.py`) halved for the Batches API. MorpheusBench's replay put it at
+about $0.52 a day at the board's pace, batched: roughly $0.04 per 100 posts.
 
 ## For agents and apps
 

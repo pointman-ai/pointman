@@ -339,10 +339,10 @@ def recall(conn, member_id: int, query: str, scope: str = "all", limit: int = 10
             add("memory_meaning", "memory", found)
 
     # the notes the member may read lift the posts they cite; so does a memory that cites posts, and both come back
-    # as those posts, a memory carrying its words (MorpheusBench, notes written online: the top notes leading an 8k
-    # context, then posts ranked with these lanes, answered 82% of questions, posts alone 76%). A memory without refs
-    # is its own hit, and so is every memory
-    # when it's memories asked for (scope mine). A note the member may not read counts nowhere.
+    # as those posts, a memory carrying its words (MorpheusBench, notes written by Sonnet 5.5 through the API as core
+    # writes them: the top notes leading an 8k context, then posts ranked with these lanes, answered 80% of questions,
+    # posts alone 76%). A memory without refs is its own hit, and so is every memory when it's memories asked for
+    # (scope mine). A note the member may not read counts nowhere.
     readable = _readable(conn, member_id, [k[1] for keys in lanes.values() for k in keys if k[0] == "note"],
                          workspace_id)
     for lane in ("note_words", "note_meaning"):

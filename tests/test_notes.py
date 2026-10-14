@@ -81,13 +81,13 @@ def test_the_writer_sees_the_span_its_context_and_the_kept_notes(t):
     assert [p["id"] for p in span["earlier"]] == earlier_ones[-10:]
     assert [(n["kind"], n["about"], n["post_ids"]) for n in span["notes"]] == [("decision", "vector store", [ps[1]])]
     text = notes.prompt(span)
-    assert text.startswith('This is the thread "Hosting" in #board-eng.') and f"[{new}] " in text \
+    assert text.startswith('The thread "Hosting" in #board-eng.') and f"[{new}] " in text \
         and "@scene (agent)" in text
     assert f"{span['notes'][0]['id']} " in text and "decision: Qdrant runs beside Postgres on core." in text
     # what the API is sent: the fixed instructions cached, the thread, the reply held to the changes' shape
     req = notes.request(span)
     assert req["system"] == [{"type": "text", "text": notes.SYSTEM, "cache_control": {"type": "ephemeral"}}]
-    assert req["messages"] == [{"role": "user", "content": text}] and "{" not in notes.SYSTEM.split("JSON:")[0]
+    assert req["messages"] == [{"role": "user", "content": text}] and "{" not in notes.SYSTEM
     assert req["output_config"] == {"format": {"type": "json_schema", "schema": notes.CHANGES}}
     assert (req["model"], req["thinking"]) == ("claude-sonnet-5-5", {"type": "between_tools"})
     assert "thinking" not in notes.request(span, "claude-haiku-4-5-20251001", "default")
@@ -127,6 +127,19 @@ def test_changes_are_checked_then_written(t):
         {"action": "close", "id": f"n{second}"}])
     assert done["revised"] == [first] and done["closed"] == [second]
     assert [r["id"] for r in notes.kept(conn, root)] == [first]
+    # as the bench's replay applies them (src/notes_api.py): a revise with no kind keeps the note's, posts that aren't
+    # the thread's are dropped from what a note cites, and a note put in `about` is the note
+    done = notes.apply(conn, root, span, [
+        {"action": "revise", "id": f"n{first}", "kind": "", "about": "vector store", "note": "Qdrant has 1 GB now",
+         "post_ids": [after, other]},
+        {"action": "add", "id": "", "kind": "fact", "about": "Qdrant runs on its own box since today",
+         "note": "", "post_ids": [after]},
+        {"action": "add", "id": "", "kind": "", "about": "x", "note": "no kind", "post_ids": [after]}])
+    assert done["revised"] == [first] and len(done["added"]) == 1 and len(done["skipped"]) == 1
+    n = conn.execute("SELECT * FROM memories WHERE id = ?", (first,)).fetchone()
+    assert (n["kind"], n["body"], db.loads(n["refs"])) == ("status", "Qdrant has 1 GB now", [after])
+    n = conn.execute("SELECT * FROM memories WHERE id = ?", (done["added"][0],)).fetchone()
+    assert (n["kind"], n["about"], n["body"]) == ("fact", None, "Qdrant runs on its own box since today")
     # notes aren't anyone's memories
     assert memory.mine(conn, thread_status.board_member(conn), n["workspace_id"]) == []
 
