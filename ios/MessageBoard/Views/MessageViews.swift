@@ -88,7 +88,7 @@ struct MessageText: View {
                            tasks: Set<String> = TaskRefs.keys,
                            channel: (Int) -> String? = BoardLinks.channelName) -> AttributedString {
         let board = BoardLinks.linkify(linkify(text, titles: titles), thread: thread, here: here, channel: channel)
-        let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(board, rules: links))),
+        let linked = TaskRefs.linkify(ThreadRefs.linkify(GitHubLinks.linkify(ExtensionLinks.linkify(BareLinks.linkify(board), rules: links))),
                                       keys: tasks)
         let bolded = linked.replacingOccurrences(of: #"(?<![\w@/.`*\[])@([A-Za-z0-9][A-Za-z0-9_-]*)"#,
                                                  with: "**@$1**", options: .regularExpression)
