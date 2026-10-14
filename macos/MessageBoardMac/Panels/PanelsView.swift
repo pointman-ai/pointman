@@ -810,7 +810,7 @@ private struct PanelStatusLine: View {
                 KeyHint(keys: keys.keys("panels.save_layout").first?.symbol, what: "save them")
             }
             if all {
-                KeyHint(keys: keys.keys("panels.split_right").first?.symbol, what: "split")
+                KeyHint(keys: keys.keys("panels.new").first?.symbol, what: "new panel")
                 KeyHint(keys: Keys.runs["panels.focus_left"].flatMap(keys.modifiers), what: "arrows move")
                 KeyHint(keys: keys.keys("panels.close").first?.symbol, what: "close")
             }
@@ -951,11 +951,13 @@ private struct PanelKeysCard: View {
         let around = ["panels.focus_previous", "panels.focus_next"].compactMap { keys.keys($0).first?.symbol }
         let sidebar = one("Sidebar", "view.sidebar")
         if single {
-            return [[one("Split right", "panels.split_right"), one("Split down", "panels.split_down"), sidebar].compactMap { $0 },
+            return [[one("New panel", "panels.new"), one("Split right", "panels.split_right"), one("Split down", "panels.split_down"),
+                     sidebar].compactMap { $0 },
                     [one("Reopen", "panels.reopen"), layouts].compactMap { $0 }]
         }
         return [
-            [one("Split right", "panels.split_right"), one("Split down", "panels.split_down"), one("Zoom panel", "panels.zoom"),
+            [one("New panel", "panels.new"), one("Split right", "panels.split_right"), one("Split down", "panels.split_down"),
+             one("Zoom panel", "panels.zoom"),
              one("Close panel", "panels.close"), one("Reopen", "panels.reopen")].compactMap { $0 },
             [arrows("Move focus", "panels.focus_left"), around.isEmpty ? nil : ("Previous, next", around.joined(separator: " ")),
              arrows("Resize", "panels.resize_left"), one("Even out", "panels.even"), arrows("Swap panel", "panels.swap_left")].compactMap { $0 },

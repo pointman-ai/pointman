@@ -163,7 +163,7 @@ In app.toml:
 
 ```toml
 [keys.panels]
-split_right = ["cmd+e"]                     # ⌘D and ctrl+w then v by default
+new = ["cmd+e"]                             # ⌘D by default: a panel where there's room
 focus_left = ["ctrl+h", "opt+cmd+left"]     # LazyVim's, if you'd rather
 [keys.post]
 copy_text = ["y", "c"]                      # an action can have up to 4
@@ -172,10 +172,10 @@ stop_agent = []                             # none: nothing does it from the key
 ```
 
 ```
-pointman config set app.keys.panels.split_right cmd+e
+pointman config set app.keys.panels.new cmd+e
 pointman config set app.keys.panels.focus_left "ctrl+h,opt+cmd+left"
 pointman config set app.keys.thread.stop_agent none
-pointman config unset app.keys.panels.split_right     # the default again
+pointman config unset app.keys.panels.new             # the default again
 ```
 
 - **A key** is its modifiers, then the key, joined by `+`: `ctrl`, `opt`, `shift`, `cmd`, and a lowercase

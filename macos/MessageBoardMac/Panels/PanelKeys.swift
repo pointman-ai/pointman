@@ -243,6 +243,7 @@ struct PanelCommands: Commands {
         let keys = Keys.shared
         CommandMenu("Panels") {
             let panels = nav.panels
+            item("New Panel", "panels.new", act)
             item("Split Right", "panels.split_right", act)
             item("Split Down", "panels.split_down", act)
             // its keys are the monitor's alone: with one panel ⌘W is the window's Close

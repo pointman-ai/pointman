@@ -600,9 +600,16 @@ on = ["mac"]
 # Panels: Ghostty's keys and Neovim's ctrl+w ones
 
 [[action]]
+id = "panels.new"
+name = "New Panel"
+keys = ["cmd+d"]
+doc = "Open a panel where there's room: on the right of a wide panel, below a tall one (James, thread 5179 [10150])"
+on = ["mac", "ipad"]
+
+[[action]]
 id = "panels.split_right"
 name = "Split Right"
-keys = ["cmd+d", "ctrl+w>v"]
+keys = ["ctrl+w>v"]
 doc = "Open a panel to the right of the focused one"
 on = ["mac", "ipad"]
 

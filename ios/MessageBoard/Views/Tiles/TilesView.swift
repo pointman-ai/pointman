@@ -383,6 +383,7 @@ struct PanelCommands: Commands {
 
     var body: some Commands {
         CommandMenu("Panels") {
+            item("New Panel", "panels.new")
             item("Split Right", "panels.split_right")
             item("Split Down", "panels.split_down")
             item("Close Panel", "panels.close").disabled(!model.columns || tiles.isSingle)
@@ -439,6 +440,7 @@ struct TileKeys: View {
         guard model.columns else { return }
         withAnimation(TilesView.spring) {
             switch id {
+            case "panels.new": tiles.open(nil)
             case "panels.split_right": tiles.split(.h)
             case "panels.split_down": tiles.split(.v)
             case "panels.close": tiles.close()

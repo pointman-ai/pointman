@@ -45,7 +45,7 @@ async fn app_toml_follows_core_and_sends_what_is_saved() {
     // connected: the file is written from the list built in, every key commented out at its default
     until("app.toml", 10.0, || read(&file).contains("# on_exit = \"close\""));
     assert!(dir.path("app.toml.synced").exists());
-    assert!(read(&file).contains("# split_right = [\"cmd+d\", \"ctrl+w>v\"]"), "keys.toml's too");
+    assert!(read(&file).contains("# split_right = [\"ctrl+w>v\"]"), "keys.toml's too");
 
     // changed in the app: core says so, and the file follows
     *config.lock().unwrap() =

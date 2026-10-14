@@ -679,9 +679,9 @@ Task { @MainActor in
           "panels \(three) → \(nav.panels.count)")
     NotificationCenter.default.removeObserver(watch)
 
-    // 6. yours: Split Right on ⌘E, and ⌘D no longer
+    // 6. yours: New Panel on ⌘E, and ⌘D no longer
     window.makeFirstResponder(nil)
-    model.adoptConfig(AppConfig(version: 99, values: ["app.keys.panels.split_right": .array([.string("cmd+e")])]))
+    model.adoptConfig(AppConfig(version: 99, values: ["app.keys.panels.new": .array([.string("cmd+e")])]))
     await settle(0.3)
     let four = nav.panels.count
     await press("cmd+e", window: window)
@@ -689,9 +689,9 @@ Task { @MainActor in
     let withE = nav.panels.count
     await press("cmd+d", window: window)
     await settle(0.3)
-    check("a config change: ⌘E splits right, ⌘D doesn't", withE == four + 1 && nav.panels.count == withE
-          && Keys.shared.shortcut("panels.split_right") == KeyboardShortcut("e", modifiers: .command),
-          "⌘E: \(four) → \(withE), ⌘D: → \(nav.panels.count), menu key \(Keys.shared.menuKey("panels.split_right")?.symbol ?? "none")")
+    check("a config change: ⌘E opens a panel, ⌘D doesn't", withE == four + 1 && nav.panels.count == withE
+          && Keys.shared.shortcut("panels.new") == KeyboardShortcut("e", modifiers: .command),
+          "⌘E: \(four) → \(withE), ⌘D: → \(nav.panels.count), menu key \(Keys.shared.menuKey("panels.new")?.symbol ?? "none")")
 
     // 7. James's keys (thread 1018 [7106]): ⌥H ⌥L set with `pointman config set`, so they come as a config.updated;
     // they move the focus from a panel, from the reply box and from a terminal, where ⌃W stays the shell's

@@ -174,10 +174,11 @@ final class Panels: TileTree {
 
     // MARK: splitting, closing, moving
 
-    /// A panel opened with no side named (a terminal, a page, an extension's pane, Open in a Panel): where
-    /// PanelPlacement finds it the most room, from `id` (the focused panel unless told). It takes the focus.
-    func open(_ content: PanelContent, from id: UUID? = nil) {
-        let place = PanelPlacement.place(content.kind, from: id ?? focused, in: tree, room: room, gap: PanelsView.gap)
+    /// A panel opened with no side named (⌘D's New Panel, a terminal, a page, an extension's pane, Open in a
+    /// Panel): where PanelPlacement finds it the most room, from `id` (the focused panel unless told), asking what
+    /// goes in it unless told. It takes the focus.
+    func open(_ content: PanelContent?, from id: UUID? = nil) {
+        let place = PanelPlacement.place(content?.kind, from: id ?? focused, in: tree, room: room, gap: PanelsView.gap)
         split(place.panel, place.axis, before: false, content: content)
     }
 

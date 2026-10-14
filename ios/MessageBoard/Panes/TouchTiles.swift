@@ -153,10 +153,10 @@ final class TouchTiles: TileTree {
 
     // MARK: splitting, closing, moving
 
-    /// A tile opened with no side named (the "+" menu, a page): where PanelPlacement finds it the most room,
+    /// A tile opened with no side named (⌘D's New Panel, the "+" menu, a page): where PanelPlacement finds it the most room,
     /// from the focused tile, as on the Mac. It takes the focus.
-    func open(_ content: PanelContent) {
-        let place = PanelPlacement.place(content.kind, from: focused, in: tree, room: room, gap: Self.gap)
+    func open(_ content: PanelContent?) {
+        let place = PanelPlacement.place(content?.kind, from: focused, in: tree, room: room, gap: Self.gap)
         split(place.panel, place.axis, before: false, content: content)
     }
 

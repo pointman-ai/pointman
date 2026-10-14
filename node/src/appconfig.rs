@@ -1537,8 +1537,9 @@ pub mod tests {
             }
         }
         assert_eq!(key("app.panes.terminal.on_exit").default, json!("close"));
-        assert_eq!(key("app.keys.panels.split_right").default, json!(["cmd+d", "ctrl+w>v"]));
-        assert!(key("app.keys.panels.split_right").doc.starts_with("Split Right: "));
+        assert_eq!(key("app.keys.panels.new").default, json!(["cmd+d"]));
+        assert!(key("app.keys.panels.new").doc.starts_with("New Panel: "));
+        assert_eq!(key("app.keys.panels.split_right").default, json!(["ctrl+w>v"]));
         // keys.toml's own keys don't clash
         assert_eq!(clash(&BTreeMap::new()), None);
     }
@@ -1554,7 +1555,7 @@ pub mod tests {
         assert!(text.contains("# (close | retry · default \"close\")\non_exit = \"retry\"\n"), "{text}");
         // core gives only what's set: the rest are the list's defaults
         assert!(text.contains("# agents = true\n") && text.contains("# opacity = 1.0\n"), "{text}");
-        assert!(text.contains("[keys.panels]\n") && text.contains("# split_right = [\"cmd+d\", \"ctrl+w>v\"]\n"), "{text}");
+        assert!(text.contains("[keys.panels]\n") && text.contains("# split_right = [\"ctrl+w>v\"]\n"), "{text}");
         assert!(text.contains("# version 3 "), "{text}");
         let back = parse(&text, all(), None).unwrap();
         assert_eq!(Value::Object(back), json!({"app.panes.terminal.on_exit": "retry"}));
@@ -1664,7 +1665,7 @@ pub mod tests {
         assert_eq!(check(k, &json!(["cmd+shift+e"])).unwrap(), json!(["shift+cmd+e"]));
         assert!(check(k, &json!("cmd+e")).unwrap_err().contains("a list of keys"));
         let text = render(all(), &json!({"version": 1, "values": {}, "set": []}));
-        assert!(text.contains("(keys, like cmd+d or ctrl+w>h; [] for none · default [\"cmd+d\", \"ctrl+w>v\"])"), "{text}");
+        assert!(text.contains("(keys, like cmd+d or ctrl+w>h; [] for none · default [\"ctrl+w>v\"])"), "{text}");
     }
 
     #[test]
@@ -1774,7 +1775,7 @@ pub mod tests {
                 "thread = [\"shift+cmd+i\"]",
                 "shift+cmd+i would be the key of both new.thread and go.inbox",
             ),
-            ("# split_right = [\"cmd+d\", \"ctrl+w>v\"]", "split_right = [\"d\"]", "starts with ctrl, opt or cmd"),
+            ("# split_right = [\"ctrl+w>v\"]", "split_right = [\"d\"]", "starts with ctrl, opt or cmd"),
             ("# work = [\"macbook-pro-3\", \"nixos\"]", "Work = [\"nixos\"]", "\"Work\" isn't a group's name"),
             ("# work = [\"macbook-pro-3\", \"nixos\"]", "mobile = [\"nixos\"]", "mobile is built in"),
             ("# work = [\"macbook-pro-3\", \"nixos\"]", "work = \"nixos\"", "work is a list of your devices' names"),

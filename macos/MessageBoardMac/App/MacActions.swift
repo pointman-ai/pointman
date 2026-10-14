@@ -115,6 +115,7 @@ struct MacActions {
         case "view.sidebar", "focus.sidebar", "focus.threads",
              "go.next_thread", "go.previous_thread", "go.next_channel", "go.previous_channel":
             post(.keyAction, id)
+        case "panels.new": withAnimation(snappy) { panels.open(nil) }
         case "panels.split_right": withAnimation(snappy) { panels.split(.h) }
         case "panels.split_down": withAnimation(snappy) { panels.split(.v) }
         case "panels.close": withAnimation(snappy) { panels.close() }

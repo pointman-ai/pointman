@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 107)
+        XCTAssertEqual(keys.actions.count, 108)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -93,8 +93,8 @@ final class KeysTests: XCTestCase {
             "post.delete": ["d>d", "delete"], "post.reply": ["o", "enter"], "post.copy_text": ["y"], "post.copy_link": ["shift+y"],
             "post.to_reply": ["i", "escape"], "post.to_list": ["h", "left"], "post.search": ["/"], "post.shortcuts": ["shift+/"],
             "files.next": ["l", "right"], "files.previous": ["h", "left"],
-            // Neovim's ⌃W window keys beside Ghostty's
-            "panels.split_right": ["cmd+d", "ctrl+w>v"], "panels.split_down": ["shift+cmd+d", "ctrl+w>s"],
+            // Neovim's ⌃W window keys beside Ghostty's; ⌘D a new panel where there's room (James, thread 5179 [10150])
+            "panels.new": ["cmd+d"], "panels.split_right": ["ctrl+w>v"], "panels.split_down": ["shift+cmd+d", "ctrl+w>s"],
             "panels.close": ["cmd+w", "ctrl+w>q"], "panels.zoom": ["shift+cmd+enter", "ctrl+w>o"], "panels.even": ["ctrl+cmd+=", "ctrl+w>="],
             "panels.focus_previous": ["cmd+[", "ctrl+w>shift+w"], "panels.focus_next": ["cmd+]", "ctrl+w>w"],
             "panels.focus_left": ["opt+cmd+left", "ctrl+w>h"], "panels.focus_right": ["opt+cmd+right", "ctrl+w>l"],
@@ -121,7 +121,8 @@ final class KeysTests: XCTestCase {
                        Set(["panels.close", "panels.zoom", "panels.even", "panels.focus_previous", "panels.focus_next",
                             "panels.save_layout"] + arrows).subtracting(["panels.focus_left", "panels.focus_right"]))
         XCTAssertEqual(Set(Keys.shared.actions(on: "ipad").map(\.id)),
-                       Set(["panels.split_right", "panels.split_down", "panels.close", "panels.reopen", "panels.even"] + arrows))
+                       Set(["panels.new", "panels.split_right", "panels.split_down", "panels.close", "panels.reopen", "panels.even"]
+                           + arrows))
     }
 
     /// No key does two things, nor starts another's, but for the two kinds of sharing the header allows.
@@ -225,7 +226,7 @@ final class KeysTests: XCTestCase {
 
     func testYoursLieOverTheDefaults() throws {
         let keys = Keys(text: try String(contentsOf: XCTUnwrap(Keys.folder).appending(path: "keys.toml"), encoding: .utf8))
-        XCTAssertEqual(keys.symbols("panels.split_right"), "⌘D ⌃W v")
+        XCTAssertEqual(keys.symbols("panels.split_right"), "⌃W v")
         XCTAssertTrue(keys.isDefault("panels.split_right"))
 
         keys.adopt(config(["app.keys.panels.split_right": .array([.string("cmd+e")]),
@@ -251,7 +252,7 @@ final class KeysTests: XCTestCase {
         XCTAssertNil(keys.shortcut("panels.split_right"), "a menu can't take a sequence")
 
         keys.adopt(nil)
-        XCTAssertEqual(keys.symbols("panels.split_right"), "⌘D ⌃W v")
+        XCTAssertEqual(keys.symbols("panels.split_right"), "⌃W v")
         XCTAssertEqual(keys.symbols("panels.even"), "⌃⌘= ⌃W =")
     }
 
@@ -316,13 +317,13 @@ final class KeysTests: XCTestCase {
         XCTAssertEqual(try press(keys, "escape", at: t + 6.1), .hold)
         XCTAssertNil(keys.pending)
         XCTAssertEqual(try press(keys, "ctrl+w", at: t + 6.5), .hold)
-        XCTAssertEqual(try press(keys, "cmd+d", at: t + 6.6), .act("panels.split_right"), "dropped, then a key of its own")
+        XCTAssertEqual(try press(keys, "cmd+d", at: t + 6.6), .act("panels.new"), "dropped, then a key of its own")
         XCTAssertEqual(try press(keys, "ctrl+w", at: t + 6.8), .hold)
         XCTAssertEqual(try press(keys, "ctrl+w", at: t + 6.9), .hold, "⌃W again starts over")
         XCTAssertEqual(try press(keys, "v", at: t + 7.0), .act("panels.split_right"))
 
         // one press keys act at once, a place's sequences wait in their place
-        XCTAssertEqual(try press(keys, "cmd+d", at: t + 7.5), .act("panels.split_right"))
+        XCTAssertEqual(try press(keys, "cmd+d", at: t + 7.5), .act("panels.new"))
         XCTAssertEqual(try press(keys, "g", "list", at: t + 8), .hold)
         XCTAssertEqual(try press(keys, "g", at: t + 8.1), .pass, "the window's own look doesn't drop the list's")
         XCTAssertEqual(try press(keys, "g", "list", at: t + 8.2), .act("list.first"))
@@ -338,7 +339,7 @@ final class KeysTests: XCTestCase {
         XCTAssertEqual(try press(keys, "ctrl+c", at: t), .act("thread.stop_agent"))
         XCTAssertEqual(try press(keys, "ctrl+c", terminal: true, at: t + 1), .pass)
         XCTAssertEqual(try press(keys, "ctrl+w", terminal: true, at: t + 2), .pass)
-        XCTAssertEqual(try press(keys, "cmd+d", terminal: true, at: t + 3), .act("panels.split_right"))
+        XCTAssertEqual(try press(keys, "cmd+d", terminal: true, at: t + 3), .act("panels.new"))
         XCTAssertEqual(try press(keys, "f2", at: t + 4), .act("thread.rename"))
         XCTAssertEqual(try press(keys, "f2", terminal: true, at: t + 5), .pass)
     }
@@ -413,21 +414,23 @@ final class KeysTests: XCTestCase {
     // MARK: Settings › Keys on the iPad
 
     /// The iPad's page lists the actions its Panels menu has, in keys.toml's order, each with a key of one
-    /// press by default (the iPad runs no sequences; ⌃W then v is the Mac's).
+    /// press by default (the iPad runs no sequences; ⌃W then v is the Mac's), but Split Right: ⌘D is New Panel's,
+    /// where there's room, and a set side is ⌃W v's (James, thread 5179 [10150]).
     func testTheIPadsKeysPage() throws {
         let groups = Keys.shared.groups()
         XCTAssertEqual(groups.map(\.name), ["Panels"])
         XCTAssertEqual(groups[0].actions.map(\.id), [
-            "panels.split_right", "panels.split_down", "panels.close", "panels.reopen", "panels.even",
+            "panels.new", "panels.split_right", "panels.split_down", "panels.close", "panels.reopen", "panels.even",
             "panels.focus_left", "panels.focus_right", "panels.focus_up", "panels.focus_down",
             "panels.resize_left", "panels.resize_right", "panels.resize_up", "panels.resize_down",
             "panels.swap_left", "panels.swap_right", "panels.swap_up", "panels.swap_down",
         ])
-        for a in groups[0].actions {
+        for a in groups[0].actions where a.id != "panels.split_right" {
             XCTAssertNotNil(Keys.shared.menuKey(a.id), "\(a.id): a key the iPad runs")
             XCTAssertTrue(a.defaults.filter { $0.single == nil }.allSatisfy { $0.first.description == "ctrl+w" }, "\(a.id): the Mac's ⌃W ones")
         }
-        XCTAssertEqual(Keys.shared.keys("panels.split_right").map(\.symbol), ["⌘D", "⌃W v"])
+        XCTAssertEqual(Keys.shared.keys("panels.new").map(\.symbol), ["⌘D"])
+        XCTAssertEqual(Keys.shared.keys("panels.split_right").map(\.symbol), ["⌃W v"])
     }
 
     /// A key the page's responder sees is a key as keys.toml writes it: modifiers in their order, a letter in
@@ -559,18 +562,18 @@ final class KeysTests: XCTestCase {
     /// A menu item's key is read from Keys.shared, which follows the app's settings as they come in.
     func testAMenuKeyFollowsAConfigChange() throws {
         let model = AppModel(api: API(baseURL: URL(string: "http://127.0.0.1:9")!, token: ""))
-        XCTAssertEqual(Keys.shared.shortcut("panels.split_right")?.key, KeyEquivalent("d"))
-        model.adoptConfig(config(["app.keys.panels.split_right": .array([.string("ctrl+cmd+e")])], version: 7))
-        let changed = try XCTUnwrap(Keys.shared.shortcut("panels.split_right"))
+        XCTAssertEqual(Keys.shared.shortcut("panels.new")?.key, KeyEquivalent("d"))
+        model.adoptConfig(config(["app.keys.panels.new": .array([.string("ctrl+cmd+e")])], version: 7))
+        let changed = try XCTUnwrap(Keys.shared.shortcut("panels.new"))
         XCTAssertEqual(changed.key, KeyEquivalent("e"))
         XCTAssertEqual(changed.modifiers, [.control, .command])
         // config.updated from another device that put it back: core fills in no defaults, so the key's gone
         model.adoptConfig(config([:], version: 8))
-        XCTAssertEqual(Keys.shared.shortcut("panels.split_right")?.key, KeyEquivalent("d"))
-        XCTAssertTrue(Keys.shared.isDefault("panels.split_right"))
+        XCTAssertEqual(Keys.shared.shortcut("panels.new")?.key, KeyEquivalent("d"))
+        XCTAssertTrue(Keys.shared.isDefault("panels.new"))
         // and a list that's its defaults is its defaults too
-        model.adoptConfig(config(["app.keys.panels.split_right": .array([.string("cmd+d"), .string("ctrl+w>v")])], version: 9))
-        XCTAssertTrue(Keys.shared.isDefault("panels.split_right"))
+        model.adoptConfig(config(["app.keys.panels.new": .array([.string("cmd+d")])], version: 9))
+        XCTAssertTrue(Keys.shared.isDefault("panels.new"))
         #if os(iOS)
         XCTAssertEqual(TileKeys.extra(Keys.shared).map { "\($0.id) \($0.key)" }, [],
                        "by default each one-press key is a menu item's; the iPad has no sequences")
@@ -642,7 +645,7 @@ final class KeysTests: XCTestCase {
         let back = await model.setKeys("panels.split_right", nil)
         XCTAssertNil(back)
         XCTAssertTrue((core.sent.last?["values"] as? [String: Any])?["app.keys.panels.split_right"] is NSNull)
-        XCTAssertEqual(Keys.shared.symbols("panels.split_right"), "⌘D ⌃W v")
+        XCTAssertEqual(Keys.shared.symbols("panels.split_right"), "⌃W v")
     }
 
     /// A core here with an iPhone's files (docs/dev/config.md, "Per device and per group"): app.toml, then
