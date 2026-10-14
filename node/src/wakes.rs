@@ -2089,8 +2089,9 @@ impl Waker {
     }
 
     /// An idle resident session the node started, on the account the hooks (rota) pick now: if that's
-    /// another, it's stopped and resumed there, its conversation kept (`--resume`). Ok(None) when it stays.
-    /// The caller holds the handle's move lock.
+    /// another, it's stopped and resumed there, its conversation kept (`--resume`), unless it runs something
+    /// in the background ([`Waker::in_background`]). Ok(None) when it stays. The caller holds the handle's move
+    /// lock.
     async fn follow(&self, handle: &str) -> Result<Option<String>, String> {
         let Some(mut l) = self.launched.lock().unwrap().get(handle).cloned() else { return Ok(None) };
         if now() - l.moved_at < MOVED_STAYS {
@@ -2106,6 +2107,12 @@ impl Waker {
             .await?;
         if status["state"] != "idle" {
             return Ok(None); // mid-turn or asking something: it moves once it's idle
+        }
+        // a command or subagent it left running in the background would end with it: it moves once there's
+        // none, as a restart waits (thread 7940: shipwright's deploy ended with its session at 04:45 on 14 Oct)
+        if let Some(on) = self.in_background(status["pane"].as_str().unwrap_or_default()).await {
+            debug!("session @{handle} stays on its account for now: {on}");
+            return Ok(None);
         }
         let Some(prepared) = self.runs.prepare(l.info()).await else { return Ok(None) };
         let Some(to) = move_to(l.account.as_deref(), prepared.account.as_deref()) else { return Ok(None) };
@@ -2172,6 +2179,10 @@ impl Waker {
             let info = json!({"handle": v.handle, "client": "claude"});
             let Some(prepared) = self.runs.prepare(info).await else { return };
             if let Some(to) = move_to(None, prepared.account.as_deref()) {
+                if let Some(on) = self.in_background(&v.pane).await {
+                    debug!("session @{} isn't put away for now: {on}", v.handle);
+                    continue;
+                }
                 let stopped = self
                     .sessions
                     .handle(sessions::Request {
