@@ -2132,6 +2132,13 @@ class MemoryChanges(BaseModel):
     refs: list[str] | None = Field(None, max_length=20)
 
 
+class CitingMemoryOut(BaseModel):
+    """A memory of yours that cites a post recall found: the post comes back in its place, with its words."""
+    id: str = Field(examples=["memo_12"])
+    kind: MemoryKind
+    text: str
+
+
 class NearPostOut(BaseModel):
     id: str
     author: str
@@ -2147,7 +2154,7 @@ class RecallHitOut(BaseModel):
     lanes: dict[str, int]
     memory: MemoryOut | None = None
     post: str | None = Field(None, examples=["post_7405"])
-    memories: list[str] = Field([], description="the memories of yours that cite this post (memo_<n>)")
+    memories: list[CitingMemoryOut] = Field([], description="the memories of yours that cite this post")
     thread: str | None = None
     thread_title: str | None = None
     channel: str | None = None

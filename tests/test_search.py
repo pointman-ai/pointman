@@ -146,6 +146,25 @@ def test_meaning_only_for_a_question_fused_and_checked_again(b, monkeypatch):
     assert ids(search.search(conn, i["james"], "why upload", 10, None)) == [words]
 
 
+def test_a_number_brings_its_post_first_whatever_its_age(b, monkeypatch):
+    monkeypatch.setenv("MB_SEARCH_RECENCY", "0.05")
+    conn, i = b
+    old = board.post(conn, i["eng"], i["james"], "The memory plan", title="Memory")
+    conn.execute("UPDATE messages SET created_at = created_at - 30 * 86400 WHERE id = ?", (old,))
+    newer = board.post(conn, i["eng"], i["scene"], f"see thread {old} for the plan")
+    assert ids(search.search(conn, i["james"], f"thread {old}", 10))[:2] == [old, newer]
+
+
+def test_a_rebuild_sends_the_newest_first(b):
+    conn, i = b
+    posts = [board.post(conn, i["eng"], i["james"], f"post {n}", title=f"T{n}") for n in range(5)]
+    conn.execute("DELETE FROM search_outbox")
+    search.rebuild(conn)                  # every post queued at the same time
+    svc = FakeService()
+    search.drain(conn, svc, batch=2)
+    assert [d["id"] for d in svc.upserts] == sorted(posts, reverse=True)[:2]
+
+
 def test_newer_posts_a_little_higher(b, monkeypatch):
     conn, i = b
     old = board.post(conn, i["eng"], i["scene"], "the router is off")

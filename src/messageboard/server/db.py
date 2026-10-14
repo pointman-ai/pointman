@@ -137,13 +137,13 @@ def contains(expr: str) -> str:
     return f"LOWER({expr}) LIKE LOWER(?) ESCAPE '\\'"
 
 
-def words_search(kind: str, select: str, join: str, cond: str) -> str:
+def words_search(kind: str, select: str, join: str, cond: str, typing: bool = False) -> str:
     """SQL: documents of a kind (post, item, memory) sharing words with the text (the first parameter), best first
     by BM25 (pg.words_search), each with its `relevance`; `select` and `join` from `hit` (the scored doc ids),
-    `cond`'s parameters next, then the limit."""
+    `cond`'s parameters next, then the limit. typing: the last word is the start of one too (a search box)."""
     from . import pg
 
-    return pg.words_search(kind, select, join, cond)
+    return pg.words_search(kind, select, join, cond, typing)
 
 
 def _errors(name: str) -> tuple:

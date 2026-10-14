@@ -259,7 +259,8 @@ def recall(conn, member_id: int, query: str, scope: str = "all", limit: int = 10
 
     if posts and on("post_words"):
         words_q = " ".join([text] + [f'{k}:"{v}"' for k, v in filters.items() if k in POST_FILTERS])
-        add("post_words", "post", board.search(conn, member_id, words_q, cfg.depth, workspace_id=workspace_id))
+        add("post_words", "post", board.search(conn, member_id, words_q, cfg.depth, workspace_id=workspace_id,
+                                               typing=False))
     if posts and meaning and on("post_meaning"):
         post_filters = {k: v for k, v in filters.items() if k in POST_FILTERS}
         if (found := search.meaning(conn, member_id, text, post_filters, service, cfg.depth, workspace_id)) is None:
@@ -283,10 +284,11 @@ def recall(conn, member_id: int, query: str, scope: str = "all", limit: int = 10
                 add("memory_meaning", "memory", _checked_memories(conn, [i for k, i, _ in hits if k == "memory"],
                                                                   cond, args))
 
-    # a memory that cites posts lifts them, and they come back in its place (MorpheusBench: an 8k context of
-    # posts ranked with notes answered 83% of questions, the notes themselves 57%); one without refs is its own hit
-    cited = _cited(conn, member_id, [rows[key] for keys in lanes.values() for key in keys if key[0] == "memory"],
-                   workspace_id)
+    # a memory that cites posts lifts them, and they come back in its place, carrying its words (MorpheusBench: an
+    # 8k context of posts ranked with notes answered 83% of questions, the notes themselves 57%); one without refs
+    # is its own hit, and so is every memory when it's memories asked for (scope mine)
+    cited = {} if scope == "mine" else _cited(
+        conn, member_id, [rows[key] for keys in lanes.values() for key in keys if key[0] == "memory"], workspace_id)
     for post_rows in cited.values():
         for r in post_rows:
             rows.setdefault(("post", r["id"]), r)
@@ -317,7 +319,8 @@ def recall(conn, member_id: int, query: str, scope: str = "all", limit: int = 10
                else memory_hit(conn, member_id, rows[key]))
         hit.update(score=round(score[key], 6), lanes={lane: got[key] for lane, got in ranks.items() if key in got})
         if key[0] == "post":
-            hit["memories"] = by.get(key, [])
+            hit["memories"] = [{"id": m, "kind": rows[("memory", m)]["kind"], "text": rows[("memory", m)]["body"]}
+                               for m in by.get(key, [])]
         out.append(hit)
     return Recall(out, unanswered)
 
@@ -393,9 +396,9 @@ def render(found: Recall, chars: int = 600) -> str:
                          + (f"\n  from {refs}" if refs else ""))
         else:
             where = f"#{h['channel']}" if h["channel"] else "a DM"          # a DM has no name
-            via = f" · from memory {', '.join(map(str, h['memories']))}" if h.get("memories") else ""
             lines.append(f"[{h['id']}] @{h['author']} in {where} › “{h['thread_title']}” (thread "
-                         f"{h['thread_id']}) · {_when(h['created_at'])}{via}\n  {_cut(h['text'], chars)}")
+                         f"{h['thread_id']}) · {_when(h['created_at'])}\n  {_cut(h['text'], chars)}")
+            lines += [f"  · cited by memory {m['id']} · {m['kind']}: {_cut(m['text'], 200)}" for m in h.get("memories", ())]
             lines += [f"  · before: [{p['id']}] @{p['author']}: {_cut(p['text'], 200)}" for p in h["before"]]
             lines += [f"  · after: [{p['id']}] @{p['author']}: {_cut(p['text'], 200)}" for p in h["after"]]
     return "\n".join(lines)

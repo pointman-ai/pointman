@@ -30,7 +30,10 @@ decays it to now and doesn't write anything.
 
 - **Words:** BM25 over core's words index (`db.words_search`; [postgres.md](postgres.md#search)), for posts (with
   their thread's title) and tasks: the words and scores of MorpheusBench's `retrievers.BM25` (thread 7286), tested
-  against its code. A word the index doesn't have is the start of one; a quoted phrase must be there whole.
+  against its code. A word the index doesn't have is the start of one, and in a search box so is the last word
+  typed ("memo" finds memory), each standing for the 20 commonest words that begin with it; a quoted phrase must be
+  there whole. Words are ASCII letters and digits, as in the bench: "café" is `caf`, and Chinese, Japanese or
+  Korean text isn't indexed.
 - **Meaning:** the search service (`deploy/search`) embeds each post, task and agent's memory with
   `modernbert-embed-base` (int8 ONNX, in its own process: MorpheusBench's pick, thread 7286, gold v2 nDCG@10 0.441
   against bge-small's 0.367), and keeps the vectors in Qdrant. A post is embedded as the bench embedded it:

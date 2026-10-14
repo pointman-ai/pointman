@@ -279,3 +279,13 @@ def test_what_a_persons_search_shows_is_kept_90_days(b):
     conn.execute("UPDATE search_impressions SET at = ? WHERE position <= 4", (db.now() - 91 * DAY,))
     assert search.prune_impressions(conn) == 4
     assert conn.execute("SELECT COUNT(*) FROM search_impressions").fetchone()[0] == 6
+
+
+def test_quoted_phrases_are_whole(b):
+    conn, i = b
+    whole = board.post(conn, i["eng"], i["scene"], "the loft lights are too blue", title="Loft lights")
+    apart = board.post(conn, i["eng"], i["editor"], "lights in the loft, again", title="Lights again")
+    assert keys(search.ranked(conn, i["james"], "loft lights", 10)) and \
+        {("thread", whole), ("thread", apart)} <= set(keys(search.ranked(conn, i["james"], "loft lights", 10)))
+    found = keys(search.ranked(conn, i["james"], '"loft lights"', 10))
+    assert ("thread", whole) in found and ("thread", apart) not in found

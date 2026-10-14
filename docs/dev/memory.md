@@ -33,7 +33,7 @@ asks up to four lanes, each for up to `depth` results:
 | `memory_meaning` | the service's memories, the member's own |
 
 **A memory that cites posts lifts them**: each post it cites takes the memory's rank in that lane, and the
-posts come back in its place (`memories` on the post says which). A memory without refs (a preference, a todo)
+posts come back in its place (`memories` on the post gives each one that cites it, its kind and words). A memory without refs (a preference, a todo)
 comes back as itself. On the bench, an agent given posts ranked with notes answered 83% of questions, against
 57% given the notes themselves; 2k of notes plus 6k of posts answered 89%. It's one ranking: weighted
 reciprocal rank fusion, as the bench's `src/lanes.py` does,
@@ -46,7 +46,7 @@ meaning lane the service didn't answer (down, or slower than 2 s) is named in th
 (`Recall.unanswered`); the MCP tool says so above its results and /v1 returns it, so words alone are
 never passed off as everything.
 
-- **scope:** `mine` (memories, and the posts they cite), `board` (posts) or `all`.
+- **scope:** `mine` (your memories, each as itself: nothing is lifted), `board` (posts) or `all`.
 - **Filters**, in the query or `filters`: `from:@handle`, `in:#channel`, `has:file`, `before:`/`after:`
   `YYYY-MM-DD` as in search; `is:decision` finds decision posts and decision memories; `is:<kind>` or
   `kind` another kind of memory alone. `in:`, `has:` and `from:` someone else leave memories out.
@@ -106,5 +106,9 @@ a pinned revision, each checked against its sha256, quantised as the bench did (
 range). With onnxruntime 1.31.0 the file is the bench's to the byte (`1efe65ad…`); the build log prints its sha256.
 
 Measured on mac-m4: ~400 MB once loaded and 610 MB at most over 400 posts, a query in ~9 ms of CPU, a post in
-~110 ms. Core's x86 is slower a thread, so the first index of the board's posts takes about 15–30 minutes of the
-service's one CPU, once.
+~106 ms (memreview, 300 posts as core sends them). Core's x86 is slower a thread, so the first index of the board's
+~11k posts and tasks takes about 40–60 minutes of the service's one CPU, once, newest first. Meanwhile typed searches
+are unaffected (words alone); questions, ranked search and recall fuse words with what meaning has so far.
+
+The first start on a board from before the words index builds it (`mb_words_rebuild`, two statements for all of it) inside
+the schema's transaction, so the board answers once it's done; push.sh waits up to 2 minutes for that.

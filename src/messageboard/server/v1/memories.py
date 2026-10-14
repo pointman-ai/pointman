@@ -11,7 +11,8 @@ from .. import board, memory
 from .. import db as core_db
 from .common import Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor
-from .models import MemoryChanges, MemoryOut, MemoryRefOut, NearPostOut, NewMemory, Page, RecallHitOut, RecallOut
+from .models import (CitingMemoryOut, MemoryChanges, MemoryOut, MemoryRefOut, NearPostOut, NewMemory, Page,
+                     RecallHitOut, RecallOut)
 
 router = APIRouter()
 
@@ -95,7 +96,8 @@ def recall(request: Request, q: str = Query("", max_length=500), scope: memory.S
                                     memory=out_of(h)))
         else:
             out.append(RecallHitOut(type="post", score=h["score"], lanes=h["lanes"], post=encode("post", h["id"]),
-                                    memories=[encode("memory", i) for i in h["memories"]],
+                                    memories=[CitingMemoryOut(id=encode("memory", m["id"]), kind=m["kind"],
+                                                              text=m["text"]) for m in h["memories"]],
                                     thread=encode("thread", h["thread_id"]), thread_title=h["thread_title"],
                                     channel=encode("channel", h["channel_id"]), author=h["author"],
                                     created_at=iso(h["created_at"]), text=h["text"], before=near(h["before"]),

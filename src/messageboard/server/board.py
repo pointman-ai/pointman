@@ -904,11 +904,18 @@ POST_WORDS = "JOIN messages m ON m.id = hit.doc_id JOIN channels c ON c.id = m.c
 POST_TEXT = "COALESCE(m.title, '') || ' ' || COALESCE(m.body, '')"
 
 
+def phrases(text: str, expr: str) -> tuple[str, list]:
+    """SQL that `expr` holds each "quoted phrase" of the text whole (any case), and its parameters: '' for none."""
+    found = SEARCH_PHRASE.findall(text)
+    return "".join(f" AND {db.contains(expr)}" for _ in found), [f"%{db.like_escape(p)}%" for p in found]
+
+
 def search(conn, member_id: int, query: str, limit: int = 20, per_thread: int | None = None,
-           workspace_id: int | None = None) -> list[sqlite3.Row]:
+           workspace_id: int | None = None, typing: bool = True) -> list[sqlite3.Row]:
     """Posts that match the query, best first by BM25 over their words and their thread's title (the words index:
     db.words_search, as MorpheusBench scores it): word forms count, stopwords don't, a word the index doesn't have
-    is the start of one (typing as you go), and a "phrase" must be there whole. At most `per_thread` from one
+    is the start of one, and so is the last word while `typing` (a search box; recall turns it off, to score as the
+    bench does), and a "phrase" must be there whole. At most `per_thread` from one
     thread, if given. Filters: from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD. A number
     ("217", "#217", "thread 217") also finds that post itself, first: agents name threads and posts by number.
     Text the index can't take (a path, a token's prefix) is matched as it's written. No recency here:
@@ -922,11 +929,9 @@ def search(conn, member_id: int, query: str, limit: int = 20, per_thread: int | 
                               f"WHERE m.id = ? AND {cond}", (int(number[1]), *args)):
             found[r["id"]] = (float("inf"), r)
     if text.strip():
-        whole, whole_args = cond, list(args)
-        for phrase in SEARCH_PHRASE.findall(text):
-            whole += f" AND {db.contains(POST_TEXT)}"
-            whole_args.append(f"%{db.like_escape(phrase)}%")
-        for r in conn.execute(db.words_search("post", "m.*", POST_WORDS, whole), (text, *whole_args, limit * 10)):
+        whole, whole_args = phrases(text, POST_TEXT)
+        for r in conn.execute(db.words_search("post", "m.*", POST_WORDS, cond + whole, typing),
+                              (text, *args, *whole_args, limit * 10)):
             found.setdefault(r["id"], (r["relevance"], r))
     if not found and text.strip():
         for r in conn.execute(f"""SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id

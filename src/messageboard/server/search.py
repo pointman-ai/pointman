@@ -130,10 +130,12 @@ def search(conn, member_id: int, query: str, limit: int = 20, service: Service |
     a question, by words and (with the service) meaning, fused alike; each score then raised a little for
     newer posts, × (1 + SEARCH_RECENCY · 2^(−age / SEARCH_HALF_LIFE days))."""
     words = board.search(conn, member_id, query, max(limit, CANDIDATES), workspace_id=workspace_id)
+    text, filters = board.search_filters(query)
+    if board.NUMBER_QUERY.match(text):          # that post first, as board.search put it, whatever its age
+        return words[:limit]
     rows = {r["id"]: r for r in words}
     rankings = {"words": list(rows)}
-    text, filters = board.search_filters(query)
-    if service is not None and QUESTION.match(text.strip()) and not board.NUMBER_QUERY.match(text):
+    if service is not None and QUESTION.match(text.strip()):
         found = meaning(conn, member_id, text.strip(), filters, service, CANDIDATES, workspace_id)
         if found is not None:
             rankings["meaning"] = [r["id"] for r in found]
@@ -225,9 +227,10 @@ def _item_where(member_id: int, filters: dict[str, str], workspace_id: int | Non
 
 
 def _words(conn, kind: str, join: str, cond: str, text: str, args: list, n: int) -> dict[int, float]:
-    """id -> BM25 relevance (db.words_search) of the first n documents of a kind that meet `cond`."""
-    return {r["id"]: r["relevance"] for r in conn.execute(db.words_search(kind, "hit.doc_id AS id", join, cond),
-                                                          (text, *args, n))}
+    """id -> BM25 relevance (db.words_search, as typed: the last word is the start of one too) of the first n
+    documents of a kind that meet `cond`."""
+    return {r["id"]: r["relevance"] for r in conn.execute(
+        db.words_search(kind, "hit.doc_id AS id", join, cond, typing=True), (text, *args, n))}
 
 
 def nav_scores(conn, keys: list[Key], key: str, now: float) -> dict[Key, float]:
@@ -280,7 +283,12 @@ def ranked(conn, member_id: int, query: str, limit: int = 20, service: Service |
         return []
     now = db.now() if now is None else now
     cond, args = board.search_where(member_id, filters, workspace_id)
+    whole, whole_args = board.phrases(text, board.POST_TEXT)          # "phrases" there whole, as board.search
+    cond, args = cond + whole, [*args, *whole_args]
     items = _item_where(member_id, filters, workspace_id) if "item" in kinds else None
+    if items:
+        whole, whole_args = board.phrases(text, "i.title || ' ' || COALESCE(i.body, '')")
+        items = (items[0] + whole, [*items[1], *whole_args])
     words: dict[Key, float] = {}
     meaning: dict[Key, float] = {}
     if "thread" in kinds:
@@ -417,7 +425,8 @@ def drain(conn, service: Service, batch: int = BATCH) -> int:
 
 
 def drain_memories(conn, service: Service, batch: int = BATCH) -> int:
-    queued = [r[0] for r in conn.execute("SELECT memory_id FROM memory_outbox ORDER BY queued_at LIMIT ?", (batch,))]
+    queued = [r[0] for r in conn.execute("SELECT memory_id FROM memory_outbox ORDER BY queued_at, memory_id DESC LIMIT ?",
+                                         (batch,))]
     if not queued:
         return 0
     marks = ",".join("?" * len(queued))
@@ -432,8 +441,8 @@ def drain_memories(conn, service: Service, batch: int = BATCH) -> int:
 
 
 def drain_items(conn, service: Service, batch: int = BATCH) -> int:
-    queued = [r[0] for r in conn.execute("SELECT item_id FROM search_outbox_items ORDER BY queued_at LIMIT ?",
-                                         (batch,))]
+    queued = [r[0] for r in conn.execute("SELECT item_id FROM search_outbox_items ORDER BY queued_at, item_id DESC "
+                                         "LIMIT ?", (batch,))]
     if not queued:
         return 0
     marks = ",".join("?" * len(queued))
@@ -448,7 +457,9 @@ def drain_items(conn, service: Service, batch: int = BATCH) -> int:
 
 
 def drain_posts(conn, service: Service, batch: int = BATCH) -> int:
-    queued = [r[0] for r in conn.execute("SELECT message_id FROM search_outbox ORDER BY queued_at LIMIT ?", (batch,))]
+    # a rebuild queues everything at one time: the newest go first, as they're the likeliest to be searched for
+    queued = [r[0] for r in conn.execute("SELECT message_id FROM search_outbox ORDER BY queued_at, message_id DESC "
+                                         "LIMIT ?", (batch,))]
     if not queued:
         return 0
     rows = {r["id"]: r for r in conn.execute(

@@ -160,6 +160,23 @@ def test_a_word_the_index_lacks_is_the_start_of_one(board_):
     assert ids("zz") == [] and ids("kubernetes") == []      # two letters aren't expanded; nothing has it
 
 
+def test_typing_extends_the_last_word_by_the_commonest(board_):
+    conn, who = board_
+    ch = conn.execute("SELECT id FROM channels WHERE name = 'board-eng'").fetchone()[0]
+    root = board.post(conn, ch, who["james"], "the project plan", title="Projects")
+    for n in range(3):
+        board.post(conn, ch, who["scene"], f"project status {n}", thread_id=root)
+    # 25 words that begin "pro", each once, all before "project" in order: the 20 commonest win, not the first 20
+    board.post(conn, ch, who["scene"], " ".join(f"proa{chr(97 + n)}" for n in range(25)), thread_id=root)
+    ids = lambda q, typing=True: {r["id"] for r in board.search(conn, who["james"], q, 100, typing=typing)}
+    assert root in ids("pro")
+    # the last word typed is the start of one even when the index has it ("memo" finds memory); not otherwise
+    m = conn.execute("SELECT id FROM messages WHERE body LIKE 'Agents keep memories%'").fetchone()[0]
+    board.post(conn, ch, who["scene"], "a memo about it", thread_id=root)
+    assert m in ids("memo") and m not in ids("memo", typing=False)
+    assert m not in ids("memo plan")           # only the last word
+
+
 def test_items_and_memories_are_in_it_too(board_):
     conn, who = board_
     ws = conn.execute("SELECT workspace_id FROM channels LIMIT 1").fetchone()[0]

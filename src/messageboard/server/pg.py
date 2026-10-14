@@ -402,27 +402,37 @@ WORDS_KINDS = ("post", "item", "memory")
 K1, B = 1.2, 0.75       # MorpheusBench's retrievers.BM25
 
 
-def words_search(kind: str, select: str, join: str, cond: str) -> str:
+def words_search(kind: str, select: str, join: str, cond: str, typing: bool = False) -> str:
     """SQL: documents of a kind (post, item, memory) that share words with the text (the first parameter), best
     first, with their BM25 relevance (`relevance`), over `join` (from `hit`, the scored doc ids) and `cond`, whose
     parameters follow the text, then the limit. BM25 as the bench scores it: k1 1.2, b 0.75, idf
-    ln(1 + (n - df + 0.5) / (df + 0.5)) over every document of the kind. A word the index doesn't have is taken
-    as the start of one (typing as you go): up to 20 words that begin with it, if it's 3 letters or more."""
+    ln(1 + (n - df + 0.5) / (df + 0.5)) over every document of the kind. A word the index doesn't have, 3 letters
+    or more, stands for the 20 commonest words that begin with it; `typing` (a search box, as you type) extends
+    the text's last word that way too, even when the index has it ("memo" finds memory)."""
     assert kind in WORDS_KINDS
-    return f"""WITH asked AS (SELECT DISTINCT w FROM mb_words(?) AS w),
+    typed = ("""SELECT mb_stem(r.m[1]) AS w FROM input, regexp_matches(lower(input.t), '[a-z0-9]+', 'g')
+                    WITH ORDINALITY AS r(m, n) ORDER BY r.n DESC LIMIT 1""" if typing
+             else "SELECT NULL::text AS w WHERE false")
+    # each term's postings through its own index lookup (LATERAL ... OFFSET 0): a join here scanned every posting
+    # of the kind on each search (memreview, thread 7286: 104 ms against 6.5 ms on 10.5k posts)
+    return f"""WITH input AS (SELECT CAST(? AS text) AS t),
+               asked AS (SELECT DISTINCT w FROM input, mb_words(input.t) AS w),
                known AS (SELECT a.w AS term FROM asked a
                          WHERE EXISTS (SELECT 1 FROM words_terms WHERE kind = '{kind}' AND term = a.w)),
+               typed AS ({typed}),
+               starts AS (SELECT w FROM asked WHERE w NOT IN (SELECT term FROM known) UNION SELECT w FROM typed),
                q AS (SELECT term FROM known
-                     UNION SELECT e.term FROM asked a, LATERAL (
-                         SELECT DISTINCT term FROM words_terms WHERE kind = '{kind}' AND term > a.w
-                         AND term < a.w || '~' ORDER BY term LIMIT 20) e
-                     WHERE length(a.w) >= 3 AND a.w NOT IN (SELECT term FROM known)),
+                     UNION SELECT e.term FROM starts a, LATERAL (
+                         SELECT term FROM words_terms WHERE kind = '{kind}' AND term > a.w AND term < a.w || '~'
+                         GROUP BY term ORDER BY count(*) DESC, term LIMIT 20) e
+                     WHERE length(a.w) >= 3),
                s AS (SELECT count(*)::float8 AS n, avg(len)::float8 AS avgdl FROM words_docs WHERE kind = '{kind}'),
-               t AS (SELECT q.term, count(*)::float8 AS df FROM q
-                     JOIN words_terms wt ON wt.kind = '{kind}' AND wt.term = q.term GROUP BY q.term),
+               t AS (SELECT q.term, (SELECT count(*) FROM words_terms x
+                                     WHERE x.kind = '{kind}' AND x.term = q.term)::float8 AS df FROM q),
                hit AS (SELECT wt.doc_id, sum(ln(1 + (s.n - t.df + 0.5) / (t.df + 0.5)) * wt.tf * {K1 + 1}
                                              / (wt.tf + {K1} * ({1 - B} + {B} * d.len / s.avgdl))) AS relevance
-                       FROM t JOIN words_terms wt ON wt.kind = '{kind}' AND wt.term = t.term
+                       FROM t CROSS JOIN LATERAL (SELECT x.doc_id, x.tf FROM words_terms x
+                                                  WHERE x.kind = '{kind}' AND x.term = t.term OFFSET 0) wt
                        JOIN words_docs d ON d.kind = '{kind}' AND d.doc_id = wt.doc_id CROSS JOIN s
                        GROUP BY wt.doc_id)
                SELECT {select}, hit.relevance FROM hit {join}
@@ -1896,13 +1906,25 @@ CREATE OR REPLACE TRIGGER memory_update AFTER UPDATE OF body, kind, deleted, wor
     FOR EACH ROW EXECUTE FUNCTION memory_changed();
 CREATE OR REPLACE TRIGGER memory_delete AFTER DELETE ON memories FOR EACH ROW EXECUTE FUNCTION memory_changed();
 
--- every post, item and memory into the words index again (a board from before it, or a copy: pgcopy)
+-- every post, item and memory into the words index again (a board from before it, or a copy: pgcopy), a statement
+-- for all of them rather than one a document (memreview, thread 7286: 10.5k posts took 12 s one by one, the
+-- first start holding its locks throughout). The words are mb_post_words' and the triggers'.
+CREATE OR REPLACE FUNCTION mb_words_docs() RETURNS TABLE (kind text, id bigint, t text) LANGUAGE sql STABLE AS $$
+    SELECT 'post', m.id, coalesce(CASE WHEN m.thread_id IS NULL THEN m.title ELSE r.title END, '') || ' '
+                         || coalesce(m.body, '')
+        FROM messages m LEFT JOIN messages r ON r.id = m.thread_id WHERE m.deleted = 0
+    UNION ALL SELECT 'item', i.id, i.title || ' ' || coalesce(i.body, '') FROM items i
+    UNION ALL SELECT 'memory', y.id, y.body FROM memories y WHERE y.deleted = 0
+$$;
 CREATE OR REPLACE FUNCTION mb_words_rebuild() RETURNS bigint LANGUAGE plpgsql AS $$
 BEGIN
     TRUNCATE words_terms, words_docs;
-    PERFORM mb_words_index('post', id, mb_post_words(id)) FROM messages WHERE deleted = 0;
-    PERFORM mb_words_index('item', id, title || ' ' || coalesce(body, '')) FROM items;
-    PERFORM mb_words_index('memory', id, body) FROM memories WHERE deleted = 0;
+    INSERT INTO words_terms (kind, term, doc_id, tf)
+        SELECT d.kind, w, d.id, count(*) FROM mb_words_docs() d, LATERAL mb_words(d.t) AS w GROUP BY d.kind, d.id, w;
+    INSERT INTO words_docs (kind, doc_id, len)
+        SELECT d.kind, d.id, coalesce(n.len, 0) FROM mb_words_docs() d
+        LEFT JOIN (SELECT x.kind, x.doc_id, sum(x.tf) AS len FROM words_terms x GROUP BY x.kind, x.doc_id) n
+            ON n.kind = d.kind AND n.doc_id = d.id;
     RETURN (SELECT count(*) FROM words_docs);
 END $$;
 DO $$ BEGIN

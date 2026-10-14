@@ -229,8 +229,9 @@ def test_a_memory_lifts_the_posts_it_cites(b):
     found = memory.recall(conn, i["editor"], "decided qdrant", config=no_recency(), workspace_id=i["ws"])
     assert ("memory", note) not in keys(found) and ("post", answer) in keys(found)
     hit = next(h for h in found.hits if h["id"] == answer)
-    assert hit["memories"] == [note] and hit["lanes"]["memory_words"] == 0
-    assert "· from memory" in memory.render(found)
+    assert hit["memories"] == [{"id": note, "kind": "decision", "text": "decided: Qdrant on core"}]
+    assert hit["lanes"]["memory_words"] == 0
+    assert f"  · cited by memory {note} · decision: decided: Qdrant on core" in memory.render(found)
     # cited and found by words too: one hit, both lanes
     assert keys(found).count(("post", answer)) == 1 and "post_words" in hit["lanes"]
     # a post the member can't see now isn't lifted: the editor sees the DM, so it is; once out of it, no
@@ -239,10 +240,13 @@ def test_a_memory_lifts_the_posts_it_cites(b):
     assert ("post", hidden) not in keys(found)
     # a memory without refs (a preference) is its own hit
     assert ("memory", plain) in keys(memory.recall(conn, i["scene"], "qdrant posts", config=no_recency()))
+    # asked for memories (scope mine), every memory is itself, cites or not; with no words, the newest
+    assert keys(memory.recall(conn, i["editor"], "decided qdrant", "mine", config=no_recency())) == [("memory", note)]
+    assert keys(memory.recall(conn, i["editor"], "", "mine", config=no_recency())) == [("memory", note)]
     # a memory whose posts are all out of sight comes back itself
     lone = memory.remember(conn, i["scene"], i["ws"], "the router plan", "note", [other])
     board.delete(conn, other, i["editor"])
-    assert ("memory", lone) in keys(memory.recall(conn, i["scene"], "router plan", "mine", config=no_recency()))
+    assert ("memory", lone) in keys(memory.recall(conn, i["scene"], "router plan", config=no_recency()))
 
 
 def test_the_outbox_sends_memories_to_the_service(b):
@@ -304,7 +308,7 @@ def test_mcp_tools(env):
     mid = int(text.split("memory ")[1].rstrip("."))
     # the memory cites the post: the post comes back, saying so
     text, err = call(c, scene, "recall", query="qdrant core")
-    assert not err and f"[{post}] @scene in #general › “Memory”" in text and f"· from memory {mid}" in text
+    assert not err and f"[{post}] @scene in #general › “Memory”" in text and f"· cited by memory {mid}" in text
     text, _ = call(c, editor, "recall", query="qdrant", scope="mine")
     assert text == "Nothing matches 'qdrant'."
     text, err = call(c, scene, "remember", text="x", kind="rumour")
@@ -345,7 +349,8 @@ def test_v1_routes(env):
     assert [h["type"] for h in hits] == ["post"]
     p = hits[0]
     assert p["post"] == post and p["thread_title"] == "Memory" and p["author"] == "scene"
-    assert p["memories"] == [m["id"]] and p["lanes"]["memory_words"] == 0
+    assert p["memories"] == [{"id": m["id"], "kind": "decision", "text": "Qdrant stays on core, for now"}]
+    assert p["lanes"]["memory_words"] == 0
     # a memory without posts comes back itself
     hits = c.get(f"{ws}/recall", headers=scene, params={"q": "bench weights", "scope": "mine"}).json()["hits"]
     assert [(h["type"], h["memory"]["id"]) for h in hits] == [("memory", second["id"])]
