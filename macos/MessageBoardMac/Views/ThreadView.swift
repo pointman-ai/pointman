@@ -42,7 +42,7 @@ struct ThreadView: View {
         _firstUnread = State(initialValue: unread)
         if unread != nil { _following = State(initialValue: false) }       // it opens there
         _newCount = State(initialValue: t.thread.unread)
-        let start = PostEntry.start(t.posts, earliest: nil, keeping: [focus])
+        let start = PostEntry.start(t.posts, earliest: nil, keeping: [focus], window: Self.window)
         _earliest = State(initialValue: t.posts[start].id)
     }
     @State private var text = ""
@@ -99,7 +99,13 @@ struct ThreadView: View {
     @State private var endShown = false
 
     private var mine: Bool { thread?.author?.id == model.me?.id }
-    private var start: Int { PostEntry.start(posts, earliest: earliest, keeping: [focus, firstUnread, selected]) }
+    private var start: Int { PostEntry.start(posts, earliest: earliest, keeping: [focus, firstUnread, selected], window: Self.window) }
+
+    /// How many posts are drawn at once: the latest when a thread opens, and while you're at the newest post; the
+    /// earlier ones go in above as you scroll up to them (loadEarlier). Each resize or zoom laid out every row the lazy
+    /// stack held near the view: up to 90 rows a resize in a 150-post window, 40 in one of 40, and the main thread's
+    /// time a resize fell from 1.2-1.3 s to 0.75 s (thread 1018 [10086]). On the iPhone it's still PostEntry.window.
+    private static let window = 40
 
     /// the thread itself; `body` adds what keeps it current (in two parts, so it type-checks in time)
     private var page: some View {
@@ -119,20 +125,13 @@ struct ThreadView: View {
                     // one view per post, dividers inside it (PostEntry): long threads froze the Mac otherwise
                     ForEach(PostEntry.rows(shown, firstUnread: firstUnread)) { row in
                         let m = row.message
-                        VStack(alignment: .leading, spacing: 0) {
-                            if row.newDay { DayDivider(date: m.date) }
-                            if row.firstUnread { NewPostsDivider(count: newCount) }
-                            ForEach(placed.before[m.id] ?? []) { $0.view }
-                            MessageRow(message: m, showHeader: row.showHeader,
-                                       highlighted: m.id == focus,
-                                       selected: postsFocused && m.id == selected,
-                                       onReact: { e in Task { await react(m, e) } },
-                                       onEdit: { editing = m },
-                                       onDelete: { Task { await remove(m) } })
-                                .overlay(alignment: .bottomTrailing) {
-                                    if reacting && postsFocused && m.id == selected { ReactKeysHint().padding(.trailing, 16) }
-                                }
-                        }
+                        ThreadPostRow(row: row, happened: placed.before[m.id] ?? [], newCount: newCount,
+                                      highlighted: m.id == focus, selected: postsFocused && m.id == selected,
+                                      reacting: reacting && postsFocused && m.id == selected,
+                                      onReact: { e in Task { await react(m, e) } },
+                                      onEdit: { editing = m },
+                                      onDelete: { Task { await remove(m) } })
+                        .equatable()
                         .id(m.id)
                         .onDisappear {
                             drawn.ids.remove(m.id)
@@ -208,6 +207,7 @@ struct ThreadView: View {
             .followsNewest($following, newest: posts.last?.id, proxy: proxy)
             .onChange(of: firstUnread) { _, now in if now != nil, focus == nil { following = false } }   // it opens there
             .onChange(of: focus) { _, now in if now != nil { following = false } }
+            .onChange(of: following) { _, now in if now { keepWindow() } }
             .background {                              // takes the keys only when you move to the posts
                 Color.clear.frame(width: 1, height: 1)
                     .focusable()
@@ -334,7 +334,11 @@ struct ThreadView: View {
         }
         .modifier(PageAdditions(thread: threadId, text: $text))      // Add to Chat, from the page above
         // what the app has, drawn before the first frame rather than after it (MB-309); then core's
-        .onAppear { Perf.startIfNeeded("thread-\(threadId)"); opening = model.openingFrom(threadId); showCached(); shown = true }
+        .onAppear {
+            Perf.startIfNeeded("thread-\(threadId)"); opening = model.openingFrom(threadId); showCached(); shown = true
+            checkDrawn(after: .milliseconds(800))
+        }
+        .onChange(of: posts.isEmpty) { _, empty in if !empty { checkDrawn(after: .milliseconds(800)) } }
         .onDisappear { shown = false }
         // a visit for the engagement log, read to the end once its newest post from core was on screen; a task's
         // thread is its item's visit (ProjectItemView)
@@ -390,13 +394,15 @@ struct ThreadView: View {
             }
     }
 
-    /// The last post's row went: in a moment, if none came back while the thread is on screen with posts, the
-    /// lazy stack has stopped drawing them (blank until a send, James, 1018 [9028]), so it starts over. Three
-    /// times at most; a task card's thread can show no post (its card fills the view).
-    private func checkDrawn() {
+    /// The last post's row went, or the thread opened or got its posts: in a moment, if no row is drawn while the
+    /// thread is on screen with posts, the lazy stack has stopped drawing them (blank until a send, James, 1018
+    /// [9028]), so it starts over. Three times at most; a task card's thread can show no post (its card fills the
+    /// view). Not only when a row went: a stack that never drew one came up blank too, 2 opens in 32 on main
+    /// (blankthread's harness, thread 1018 [10086]).
+    private func checkDrawn(after wait: Duration = .milliseconds(250)) {
         guard lead == nil, drawn.rebuilds < 3 else { return }
         Task { @MainActor in
-            try? await Task.sleep(for: .milliseconds(250))
+            try? await Task.sleep(for: wait)
             guard shown, !posts.isEmpty, drawn.ids.isEmpty, drawn.rebuilds < 3 else { return }
             drawn.rebuilds += 1
             stack += 1
@@ -473,10 +479,10 @@ struct ThreadView: View {
     private func showEarlier(_ start: Int, _ proxy: ScrollViewProxy) -> some View {
         Button {
             let top = posts[start].id
-            earliest = posts[max(0, start - PostEntry.window)].id
+            earliest = posts[max(0, start - Self.window)].id
             Task { @MainActor in proxy.scrollTo(top, anchor: .top) }     // the post you were at stays put
         } label: {
-            Label("Show \(min(start, PostEntry.window)) earlier posts", systemImage: "arrow.up")
+            Label("Show \(min(start, Self.window)) earlier posts", systemImage: "arrow.up")
         }
         .font(.footnote.weight(.semibold)).foregroundStyle(.tint)
         .buttonStyle(.plain).clickable()
@@ -488,6 +494,16 @@ struct ThreadView: View {
     /// A long thread opens on its latest posts; from then on, new ones are added below them.
     private func pinStart() {
         if earliest == nil, !posts.isEmpty { earliest = posts[start].id }
+        keepWindow()
+    }
+
+    /// While you're at the newest post, only the latest window stay drawn, once 20 more than it have gone in (posts
+    /// arriving, or ones put in above as you scrolled up); scrolled up, none go.
+    private func keepWindow() {
+        guard following, posts.count - start > Self.window + 20 else { return }
+        let keep = posts[posts.count - Self.window].id
+        if let unread = firstUnread, unread < keep { firstUnread = nil }     // long read: its line goes with it
+        earliest = keep
     }
 
     /// A folder or file the Mac posts into this thread as it changes: at the top of the posts.
@@ -619,11 +635,19 @@ struct ThreadView: View {
     /// The posts before the earliest loaded, put above it, while you're near the top of what's
     /// loaded. The scroll view keeps its place from the bottom, so the posts on screen stay put.
     private func loadEarlier() async {
-        guard !loadingEarlier, let api = model.api, let thread else { return }
+        // only when there's something to put in: each call flipped loadingEarlier twice, and each flip drew the
+        // thread again (as on the iPhone, e907440f)
+        guard !loadingEarlier, scrolled, nearTop, start > 0 || earlier != nil, let api = model.api, let thread else { return }
         loadingEarlier = true
         defer { loadingEarlier = false }
-        while scrolled, nearTop, PostEntry.start(posts, earliest: earliest, keeping: [focus, firstUnread, selected]) == 0,
-              let cursor = earlier {
+        while scrolled, nearTop, start > 0 {          // loaded but not drawn: in above, a window at a time
+            guard await ThreadScroll.wait(until: { !scroll.moving }, while: { shown }) else { return }
+            scroll.prepend()
+            earliest = posts[max(0, start - Self.window)].id
+            guard await ThreadScroll.wait(until: { scroll.prepending == nil }, while: { shown }) else { return }
+            try? await Task.sleep(for: .milliseconds(100))      // moved down by them: still near the top?
+        }
+        while scrolled, nearTop, start == 0, let cursor = earlier {
             do {
                 let page = try await api.earlierPosts(in: thread, before: cursor)
                 guard await ThreadScroll.wait(until: { !scroll.moving }, while: { shown }) else { return }
@@ -930,6 +954,43 @@ struct MessageAttachmentsView: View {
         }
         .navigationTitle("\(message?.attachmentCount ?? 0) files")
         .task { message = try? await model.api?.message(messageId) }
+    }
+}
+
+/// A post in a thread with what goes above it: a day divider, the new-posts line, what happened just before it.
+/// Drawn again only when what it shows changes, as on the iPhone (ThreadPostRow there, e907440f): the lazy stack
+/// asks for its rows again as it lays them out (a resize, a zoom), and each row's actions were new closures every
+/// time, so SwiftUI drew every row it asked for again: 100 to 550 rows a resize (thread 1018 [10086]).
+private struct ThreadPostRow: View, Equatable {
+    let row: PostEntry
+    let happened: [ThreadEvent]
+    let newCount: Int
+    let highlighted: Bool
+    let selected: Bool
+    let reacting: Bool
+    let onReact: (String) -> Void
+    let onEdit: () -> Void
+    let onDelete: () -> Void
+
+    /// The actions call back into the thread's own state, which they reach the same way whichever body made them.
+    static func == (a: Self, b: Self) -> Bool {
+        a.row.message == b.row.message && a.row.newDay == b.row.newDay && a.row.firstUnread == b.row.firstUnread
+            && a.row.showHeader == b.row.showHeader && a.newCount == b.newCount && a.highlighted == b.highlighted
+            && a.selected == b.selected && a.reacting == b.reacting && a.happened.map(\.id) == b.happened.map(\.id)
+    }
+
+    var body: some View {
+        let m = row.message
+        VStack(alignment: .leading, spacing: 0) {
+            if row.newDay { DayDivider(date: m.date) }
+            if row.firstUnread { NewPostsDivider(count: newCount) }
+            ForEach(happened) { $0.view }
+            MessageRow(message: m, showHeader: row.showHeader, highlighted: highlighted, selected: selected,
+                       onReact: onReact, onEdit: onEdit, onDelete: onDelete)
+                .overlay(alignment: .bottomTrailing) {
+                    if reacting { ReactKeysHint().padding(.trailing, 16) }
+                }
+        }
     }
 }
 

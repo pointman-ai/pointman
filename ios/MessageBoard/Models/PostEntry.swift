@@ -23,7 +23,7 @@ struct PostEntry: Identifiable {
 
     /// Where the list starts: at `earliest` once it's set, else the latest `window` posts; earlier
     /// to take in a post that must show (the one you were sent to, the first unread).
-    static func start(_ posts: [Message], earliest: Int?, keeping ids: [Int?]) -> Int {
+    static func start(_ posts: [Message], earliest: Int?, keeping ids: [Int?], window: Int = window) -> Int {
         var start = earliest.flatMap { e in posts.firstIndex { $0.id >= e } } ?? max(0, posts.count - window)
         for case let id? in ids {
             if let i = posts.firstIndex(where: { $0.id == id }) { start = min(start, i) }
