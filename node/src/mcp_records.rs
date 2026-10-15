@@ -729,4 +729,28 @@ mod tests {
         assert_eq!(problems.len(), 1);
         assert!(parse_list(&json!({})).is_err());
     }
+
+    /// Core's own words (tests/fixtures/mcp_servers_contract.json, which core's tests check it sends word for word):
+    /// a wake and the list are taken whole, a secret not sealed here yet as none.
+    #[test]
+    fn what_core_sends_is_taken_whole() {
+        let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/mcp_servers_contract.json");
+        let core: Value = serde_json::from_slice(&std::fs::read(file).unwrap()).unwrap();
+        let mut p = json!({"run_id": 7, "handle": "scene", "thread": 1, "folder": "/tmp", "prompt": "hi",
+                           "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"}});
+        for k in ["mcp_servers", "mcp_records"] {
+            p[k] = core["wake"][k].clone();
+        }
+        let wake = crate::wakes::parse_wake(&p).unwrap();
+        assert_eq!(wake.mcp_servers, ["claude.ai Google Drive"]);
+        let names = |rs: &[Record]| rs.iter().map(|r| r.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&wake.mcp_records), ["linear", "notes", "notion", "sentry"]);
+        assert_eq!(wake.mcp_records[0].secrets["LINEAR_KEY"], Some(Sealed { secret_id: 1, sealed: "sealed-for-studio".into() }));
+        assert_eq!(wake.mcp_records[3].secrets["SENTRY_KEY"], None);
+        assert_eq!((wake.mcp_records[1].auth(), wake.mcp_records[2].auth()), ("none", "oauth"));
+        let (listed, problems) = parse_list(&core["node"]).unwrap();
+        assert!(problems.is_empty(), "{problems:?}");
+        assert_eq!(names(&listed.iter().map(|l| l.record.clone()).collect::<Vec<_>>()), names(&wake.mcp_records));
+        assert!(listed.iter().all(|l| l.agents == ["scene"]));
+    }
 }

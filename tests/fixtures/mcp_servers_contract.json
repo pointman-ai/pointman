@@ -1,0 +1,156 @@
+{
+ "_about": "What core sends a node about the workspace's MCP servers, word for word: an agent.wake's mcp_servers and mcp_records, and GET /v1/node/agent/mcp-servers?machine=studio. tests/test_mcp_servers.py checks core makes exactly this; node/src/mcp_records.rs's tests check the node takes it. Change both together.",
+ "wake": {
+  "mcp_servers": [
+   "claude.ai Google Drive"
+  ],
+  "mcp_records": [
+   {
+    "name": "linear",
+    "transport": "http",
+    "url": "https://mcp.linear.app/mcp",
+    "command": null,
+    "args": [],
+    "headers": {
+     "Authorization": "secret:LINEAR_KEY"
+    },
+    "env": {},
+    "auth": "header",
+    "secrets": {
+     "LINEAR_KEY": {
+      "secret_id": 1,
+      "sealed": "sealed-for-studio"
+     }
+    }
+   },
+   {
+    "name": "notes",
+    "transport": "stdio",
+    "url": null,
+    "command": "npx",
+    "args": [
+     "-y",
+     "notes-mcp"
+    ],
+    "headers": {},
+    "env": {
+     "NOTES_KEY": "secret:LINEAR_KEY"
+    },
+    "auth": "none",
+    "secrets": {
+     "LINEAR_KEY": {
+      "secret_id": 1,
+      "sealed": "sealed-for-studio"
+     }
+    }
+   },
+   {
+    "name": "notion",
+    "transport": "http",
+    "url": "https://mcp.notion.com/mcp",
+    "command": null,
+    "args": [],
+    "headers": {},
+    "env": {},
+    "auth": "oauth",
+    "secrets": {}
+   },
+   {
+    "name": "sentry",
+    "transport": "http",
+    "url": "https://mcp.sentry.dev/mcp",
+    "command": null,
+    "args": [],
+    "headers": {
+     "Authorization": "secret:SENTRY_KEY"
+    },
+    "env": {},
+    "auth": "header",
+    "secrets": {
+     "SENTRY_KEY": null
+    }
+   }
+  ]
+ },
+ "node": {
+  "servers": [
+   {
+    "name": "linear",
+    "transport": "http",
+    "url": "https://mcp.linear.app/mcp",
+    "command": null,
+    "args": [],
+    "headers": {
+     "Authorization": "secret:LINEAR_KEY"
+    },
+    "env": {},
+    "auth": "header",
+    "secrets": {
+     "LINEAR_KEY": {
+      "secret_id": 1,
+      "sealed": "sealed-for-studio"
+     }
+    },
+    "agents": [
+     "scene"
+    ]
+   },
+   {
+    "name": "notes",
+    "transport": "stdio",
+    "url": null,
+    "command": "npx",
+    "args": [
+     "-y",
+     "notes-mcp"
+    ],
+    "headers": {},
+    "env": {
+     "NOTES_KEY": "secret:LINEAR_KEY"
+    },
+    "auth": "none",
+    "secrets": {
+     "LINEAR_KEY": {
+      "secret_id": 1,
+      "sealed": "sealed-for-studio"
+     }
+    },
+    "agents": [
+     "scene"
+    ]
+   },
+   {
+    "name": "notion",
+    "transport": "http",
+    "url": "https://mcp.notion.com/mcp",
+    "command": null,
+    "args": [],
+    "headers": {},
+    "env": {},
+    "auth": "oauth",
+    "secrets": {},
+    "agents": [
+     "scene"
+    ]
+   },
+   {
+    "name": "sentry",
+    "transport": "http",
+    "url": "https://mcp.sentry.dev/mcp",
+    "command": null,
+    "args": [],
+    "headers": {
+     "Authorization": "secret:SENTRY_KEY"
+    },
+    "env": {},
+    "auth": "header",
+    "secrets": {
+     "SENTRY_KEY": null
+    },
+    "agents": [
+     "scene"
+    ]
+   }
+  ]
+ }
+}

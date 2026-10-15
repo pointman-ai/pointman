@@ -3,6 +3,9 @@ and remove them; each agent's wake carries those that apply to it, its secrets a
 change is an mcp.updated event and an mcp.changed job for the nodes with an agent it changes for; the grants
 from before move into a server made under their name."""
 
+import json
+from pathlib import Path
+
 from messageboard.server import db, mcp_servers, vault
 from tests.fake_waker import general, post, world  # noqa: F401  (world is a fixture)
 from tests.test_server import make_token
@@ -269,3 +272,34 @@ def test_a_node_that_asks_gets_its_secrets_sealed(world):
     assert jobs(conn, "secret_reseal") == [("laptop", {"secret_id": sid, "machines": ["studio"]})]
     c.get("/v1/node/agent/mcp-servers", params={"machine": "studio"}, headers=world["mac"])
     assert len(jobs(conn, "secret_reseal")) == 1      # asked once
+
+
+CONTRACT = Path(__file__).parent / "fixtures" / "mcp_servers_contract.json"
+
+
+def test_what_core_sends_a_node_is_the_contract_its_tests_read(world):
+    """tests/fixtures/mcp_servers_contract.json is what a wake and the node's GET carry, word for word: the
+    node's tests parse the same file (node/src/mcp_records.rs), so neither side drifts from the other."""
+    c, conn, node = world["client"], connect(world), world["node"]
+    james = app_token(world["data"], "james", "iPhone")
+    ids = {store(conn, "LINEAR_KEY", {"studio": "sealed-for-studio"}): 1,
+           store(conn, "SENTRY_KEY", {"laptop": "sealed-for-laptop"}): 2}       # not sealed to studio yet
+    conn.execute("""UPDATE agent_settings SET mcp_servers = '["claude.ai Google Drive"]'
+                    WHERE member_id = (SELECT id FROM members WHERE handle = 'scene')""")
+    for body in (LINEAR,
+                 {"name": "sentry", "url": "https://mcp.sentry.dev/mcp", "headers": {"Authorization": "secret:SENTRY_KEY"},
+                  "agents": ["scene"]},
+                 {"name": "notes", "command": "npx", "args": ["-y", "notes-mcp"], "env": {"NOTES_KEY": "secret:LINEAR_KEY"},
+                  "agents": "all", "nodes": ["studio"]},
+                 {"name": "notion", "url": "https://mcp.notion.com/mcp", "auth": "oauth", "agents": ["scene"]}):
+        assert c.post("/v1/workspaces/ws_1/mcp-servers", json=body, headers=james).status_code == 201
+    post(c, world["james"], general(c, world["james"]), "@scene the notes, please")
+    wake = node.take("agent.wake")["params"]
+    got = c.get("/v1/node/agent/mcp-servers", params={"machine": "studio"}, headers=world["mac"]).json()
+    said = {"wake": {k: wake[k] for k in ("mcp_servers", "mcp_records")}, "node": got}
+    for s in said["wake"]["mcp_records"] + said["node"]["servers"]:
+        for sealed in filter(None, s["secrets"].values()):
+            sealed["secret_id"] = ids[sealed["secret_id"]]           # the database's ids, as the file has them
+    want = json.loads(CONTRACT.read_text())
+    want.pop("_about")
+    assert said == want
