@@ -399,11 +399,14 @@ def tell(conn, workspace_id: int, by_machine: dict[str, list[str]]) -> list[int]
 
 
 def machines_for_item(conn, name: str) -> set[str]:
-    """The machines a vault item goes to for the servers that name it (vault.machines adds them)."""
+    """The machines a vault item goes to for the servers that name it, and a person's OAuth tokens to wherever
+    their extension is (oauth.machines_for_item; vault.machines adds them)."""
+    from . import oauth
+
     it = vault.item(conn, name)
     if it is None:
         return set()
-    out = set()
+    out = oauth.machines_for_item(conn, name)
     for s in listing(conn, it["workspace_id"]):
         if name in items_of(s):
             out |= set(nodes_of(conn, s))
@@ -411,27 +414,27 @@ def machines_for_item(conn, name: str) -> set[str]:
 
 
 def seal_where_needed(conn, s: dict) -> list[int]:
-    """Each item the server names, sealed for each of its machines that has an approved key and no seal yet: by
-    a machine that holds it and is online (a `secret_reseal` job). Returns the jobs."""
-    out = []
+    """Each item the server names, sealed for each of its machines that has an approved key and no seal yet (a
+    `secret_reseal` job each). Returns the jobs."""
     machines = nodes_of(conn, s)
-    keyed = set(vault.machine_keys(conn, machines)) if machines else set()
-    for name in items_of(s):
-        it = vault.item(conn, name)
-        cur = vault.current(conn, name) if it is not None and it["revoked_at"] is None else None
-        if cur is None or vault.expired(cur):
-            continue
-        need = sorted(m for m in keyed if vault.seal_for(conn, cur["id"], m) is None)
-        source = vault.reseal_source(conn, cur["id"]) if need else None
-        if source is None or _resealing(conn, cur["id"], need):
-            continue
-        t = db.now()
-        out.append(conn.execute("""INSERT INTO requests (kind, params, created_by, machine, workspace_id, created_at,
-                                                         updated_at) VALUES ('secret_reseal', ?, 'core', ?, ?, ?, ?)
-                                   RETURNING id""",
-                                (db.dumps({"secret_id": cur["id"], "machines": need}), source, s["workspace_id"],
-                                 t, t)).fetchone()[0])
-    return out
+    return [j for name in items_of(s) if (j := reseal(conn, s["workspace_id"], name, machines)) is not None]
+
+
+def reseal(conn, workspace_id: int, name: str, machines: list[str]) -> int | None:
+    """An item's newest version sealed for each of these machines that has an approved key and no seal of it, by a
+    machine that holds it and is online (a `secret_reseal` job), unless one is under way. Returns the job."""
+    it = vault.item(conn, name)
+    cur = vault.current(conn, name) if it is not None and it["revoked_at"] is None else None
+    if cur is None or vault.expired(cur) or not machines:
+        return None
+    need = sorted(m for m in vault.machine_keys(conn, machines) if vault.seal_for(conn, cur["id"], m) is None)
+    source = vault.reseal_source(conn, cur["id"]) if need else None
+    if source is None or _resealing(conn, cur["id"], need):
+        return None
+    t, params = db.now(), db.dumps({"secret_id": cur["id"], "machines": need})
+    return conn.execute("""INSERT INTO requests (kind, params, created_by, machine, workspace_id, created_at,
+                                                 updated_at) VALUES ('secret_reseal', ?, 'core', ?, ?, ?, ?)
+                           RETURNING id""", (params, source, workspace_id, t, t)).fetchone()[0]
 
 
 def _resealing(conn, secret_id: int, machines: list[str]) -> bool:

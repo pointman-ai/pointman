@@ -2517,10 +2517,11 @@ final class ExtensionsSettingsTests: XCTestCase {
         XCTAssertEqual(ExtensionList.addable(comfy, machines: ["nixos", "studio"]), ["nixos", "studio"])
         XCTAssertEqual(ExtensionList.addable(blender, machines: ["nixos", "studio"]), [])
         XCTAssertEqual(ExtensionList.addable(github, machines: ["nixos", "studio"]), [])      // it runs in core
-        XCTAssertFalse(ExtensionList.done(.add("studio"), comfy))         // not running there yet
-        XCTAssertTrue(ExtensionList.done(.add("studio"), blender))
-        XCTAssertTrue(ExtensionList.done(.remove("nixos"), blender))      // failed there: not running
-        XCTAssertFalse(ExtensionList.done(.remove("studio"), blender))
+        XCTAssertFalse(ExtensionList.done(.add(.some(["studio"])), comfy, machines: ["nixos", "studio"]))   // not running there yet
+        XCTAssertTrue(ExtensionList.done(.add(.some(["studio"])), blender, machines: ["nixos", "studio"]))
+        XCTAssertFalse(ExtensionList.done(.add(.all), blender, machines: ["nixos", "studio"]))       // failed on nixos
+        XCTAssertTrue(ExtensionList.done(.remove(.some(["nixos"])), blender, machines: ["nixos", "studio"]))   // failed there: not running
+        XCTAssertFalse(ExtensionList.done(.remove(.all), blender, machines: ["nixos", "studio"]))
     }
 
     func testSigningInIsOfferedWhereYoursDoesntReach() throws {
@@ -2628,9 +2629,9 @@ final class AgentSettingsTests: XCTestCase {
 
     func testSettingsReadAsWords() throws {
         let rows = AgentSettings.rows(try scene)
-        XCTAssertEqual(rows.map(\.0), ["Machine", "Folder", "Runs in", "Tools", "Behaviours", "Session", "Limits"])
+        XCTAssertEqual(rows.map(\.0), ["Machine", "Folder", "Runs in", "Tools", "Session", "Limits"])
         XCTAssertEqual(rows.map(\.1), ["studio", "~/Documents/youtube/scene", "Claude Code · model opus", "Every connector",
-                                       "None", "A new run each time it's woken", "No limits"])
+                                       "A new run each time it's woken", "No limits"])
         XCTAssertEqual(AgentSettings.source(try scene), "As its machine's wake.toml says, until someone edits it here.")
         XCTAssertEqual(AgentSettings.limits(.init(maxBudgetUsd: 5, maxMinutes: 90, maxRunsPerHour: 10)),
                        "Stops after 90 min · 10 runs an hour · $5 a run")
@@ -2647,26 +2648,6 @@ final class AgentSettingsTests: XCTestCase {
         XCTAssertNil(c.folder)                                           // the same folder, give or take spaces
         XCTAssertNil(c.limits)
         XCTAssertNil(c.machine)
-    }
-
-    /// MB-95: the behaviours offered are those its machine has installed (health parts of kind
-    /// `behavior`) and any it has on already; Save sends the whole list, and only when it changed.
-    func testBehavioursOfferedAndSent() throws {
-        let installed = [BoardV1.Part(id: "extension/youtube", kind: "behavior", name: "YouTube", state: "ok"),
-                         BoardV1.Part(id: "extension/karpathy", kind: "behavior", name: "Karpathy", state: "ok"),
-                         BoardV1.Part(id: "extension/blender", kind: "extension", name: "Blender", state: "ok")]
-        let offered = AgentSettings.offered(installed: installed, on: ["karpathy", "old-one"])
-        XCTAssertEqual(offered.map(\.id), ["karpathy", "old-one", "youtube"])     // by name; no Blender, it isn't a behaviour
-        XCTAssertEqual(AgentSettings.behaviors(["karpathy"]), "karpathy")
-        let a = try scene
-        XCTAssertNil(AgentSettings.changes(from: a, machine: "studio", folder: "~/Documents/youtube/scene", client: "claude",
-                                           model: "opus", mcp: "all", resident: false, minutes: 0, runsPerHour: 0, budget: 0,
-                                           behaviors: []))
-        let c = try XCTUnwrap(AgentSettings.changes(from: a, machine: "studio", folder: "~/Documents/youtube/scene",
-                                                    client: "claude", model: "opus", mcp: "all", resident: false,
-                                                    minutes: 0, runsPerHour: 0, budget: 0, behaviors: ["youtube", "karpathy"]))
-        XCTAssertEqual(c.behaviors, ["karpathy", "youtube"])
-        XCTAssertNil(c.resident)
     }
 
     /// Against a real core (TEST_RUNNER_MB_SERVER, TEST_RUNNER_MB_TOKEN: an owner's app token, and an

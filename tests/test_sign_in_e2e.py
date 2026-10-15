@@ -37,7 +37,7 @@ def test_the_node_and_core_sign_an_account_in_together(env):  # noqa: F811
                                                                   "result": result})
 
     # the app starts it; the node's job gives the extension's link back to the app
-    s = c.post(f"{BASE}/extensions/rota/sign-in", json={"machine": "studio", "form": "account", "label": "Work"},
+    s = c.post(f"{BASE}/extensions/rota/sign-in", json={"nodes": ["studio"], "form": "account", "label": "Work"},
                headers=app).json()
     req = take("credential.sign_in")
     assert req["params"]["person"] == "james"

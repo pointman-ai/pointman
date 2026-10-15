@@ -95,6 +95,8 @@ class Streams:
         self.inflight: set[asyncio.Task] = set()      # every stream call running now, for drain()
         self.nodes: dict[str, Node] = {}
         self.apps: dict[str, App] = {}
+        self.started = db.now()
+        self.gone: dict[str, float] = {}                  # machine -> when its last node's stream went
         self.terminals: terminals.Relay | None = None     # set by router(): term frames between apps and nodes
         self.panes: panes.Relay | None = None             # and pane frames (panes.py)
 
@@ -127,6 +129,13 @@ class Streams:
         """The request kinds a stream node on this machine has taken over: core gives those to it alone,
         so the Python node there stops claiming them (one job at a time, PRD step 4)."""
         return {k for n in self.nodes.values() if machine and n.machine == machine for k in n.kinds}
+
+    def off_since(self, machine: str | None) -> float | None:
+        """None while a node on this machine is on the stream; else when its last one went, or core's start for
+        one not seen since (oauth.py: whether another machine takes on refreshing its people's tokens)."""
+        if any(machine and n.machine == machine for n in list(self.nodes.values())):
+            return None
+        return self.gone.get(machine or "", self.started)
 
 
 def _kinds(value) -> list[str]:
@@ -592,6 +601,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             # one mid-query can close its request's database connection while a worker thread still
             # reads it, which crashes the process (seen in tests: a segfault in sqlite)
             streams.nodes.pop(conn_id, None)
+            if node.machine:
+                streams.gone[node.machine] = db.now()
             nodes_changed(node.workspace_id)
             otel.connected("node", -1)
             log.info("stream: %s disconnected", node.name)

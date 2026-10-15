@@ -188,7 +188,7 @@ class McpSignIn:
             "client_id": self.client_id, "code_verifier": self.verifiers.pop(p["state"])})
         if r.status_code != 200:
             raise JobFailed(f"{self.extension} turned the code down ({r.status_code})")
-        self.save(node, p["person"], r.json())
+        self.save(node, p["person"], r.json(), state=p["state"])
         return f"Signed in to {self.extension} for @{p['person']}", {"person": p["person"]}
 
     def start(self, node: Node, person: str, started_by: str | None = None) -> str:
@@ -206,10 +206,11 @@ class McpSignIn:
             "response_type": "code", "client_id": self.client_id, "redirect_uri": self.redirect, "state": state,
             "code_challenge": challenge, "code_challenge_method": "S256"})
 
-    def save(self, node: Node, person: str, data: dict) -> None:
-        """oauth.save: a new version of the person's tokens, sealed to this machine's key."""
+    def save(self, node: Node, person: str, data: dict, state: str | None = None) -> None:
+        """oauth.save: a new version of the person's tokens, sealed to this machine's key. A sign-in's carries its
+        state, which makes this machine their refresher; without one, only the refresher may save."""
         got = node.ask("POST", "/v1/node/agent/oauth/tokens", json={"extension": self.extension, "person": person,
-                                                                    "machine": node.machine})
+                                                                    "machine": node.machine, "state": state})
         key = (got["keys"].get(node.machine) or {}).get("key")
         if not key:
             raise JobFailed(f"{node.machine}'s key for secrets isn't approved yet")

@@ -165,9 +165,10 @@ enum ExtensionSignIn {
 
     private static let missing = "This board can't sign extensions in yet."
 
+    /// On the form's one machine: a sign-in names its nodes, and an account's comes down to one (thread 10562 [10822]).
     static func start(_ f: ExtensionForm, label: String, api: API, ws: String) async throws -> State {
         try await VaultWrite.send("POST", "v1/workspaces/\(ws)/extensions/\(f.ext)/sign-in",
-                                  ["machine": f.machine, "form": f.form.id, "label": label], api: api, missing: missing)
+                                  ["nodes": [f.machine], "form": f.form.id, "label": label], api: api, missing: missing)
     }
 
     static func state(_ id: String, api: API, ws: String) async throws -> State {

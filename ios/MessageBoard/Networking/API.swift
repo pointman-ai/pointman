@@ -819,10 +819,10 @@ struct API {
         return .saved(try JSONDecoder().decode(AppConfig.self, from: try checked(data, response)))
     }
 
-    /// Starts signing in to an extension (Settings › Extensions' Sign In): core picks the machine
-    /// unless one is given; `url` is the page to open once the node has made it.
-    func startSignIn(_ ext: String, machine: String? = nil) async throws -> Components.Schemas.ExtensionSignInOut {
-        try await BoardV1.following(self).signIn(ext, machine: machine, in: try await ws())
+    /// Starts signing in to an extension (Settings › Extensions' Sign In), once for every node it's on;
+    /// `url` is the page to open once core has it.
+    func startSignIn(_ ext: String) async throws -> Components.Schemas.ExtensionSignInOut {
+        try await BoardV1.following(self).signIn(ext, in: try await ws())
     }
 
     // MARK: Today and your todos (docs/dev/today.md)

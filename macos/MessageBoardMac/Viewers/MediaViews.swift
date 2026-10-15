@@ -40,10 +40,16 @@ struct AudioScrubber: View {
             GeometryReader { geo in
                 let frac = player.duration > 0 ? min(1, player.time / player.duration) : 0
                 ZStack(alignment: .leading) {
-                    RemoteImage(file: waveform, maxPixel: 1920, contentMode: .fit)
-                        .opacity(0.35)
-                    RemoteImage(file: waveform, maxPixel: 1920, contentMode: .fit)
-                        .mask(alignment: .leading) { Rectangle().frame(width: geo.size.width * frac) }
+                    if waveform == nil {          // a sound shared as it is has no waveform made: a plain bar
+                        Capsule().fill(.white.opacity(0.2)).frame(height: 6).frame(maxHeight: .infinity)
+                        Capsule().fill(Color.accentColor.opacity(0.7)).frame(width: geo.size.width * frac, height: 6)
+                            .frame(maxHeight: .infinity)
+                    } else {
+                        RemoteImage(file: waveform, maxPixel: 1920, contentMode: .fit)
+                            .opacity(0.35)
+                        RemoteImage(file: waveform, maxPixel: 1920, contentMode: .fit)
+                            .mask(alignment: .leading) { Rectangle().frame(width: geo.size.width * frac) }
+                    }
                     ForEach(Array(marks.enumerated()), id: \.offset) { _, t in
                         if player.duration > 0 {
                             Capsule().fill(Color.yellow).frame(width: 3, height: 14)

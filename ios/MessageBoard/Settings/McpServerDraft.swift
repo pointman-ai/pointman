@@ -1,8 +1,9 @@
 import Foundation
 
-// Settings › MCP servers' form (thread 10562): a server as it's being added or changed, what's wrong with it
-// yet, and what goes to core: the whole server for an Add, only what changed for an Edit (core replaces each
-// field it's given whole). A header's or a variable's value is always a vault secret, by name, never typed here.
+// Settings › Extensions' MCP server form (thread 10562): a server as it's being added or changed, what's wrong
+// with it yet, and what goes to core: the whole server, an Add's and an Edit's alike (PUT …/extensions/{name}
+// replaces it, its grants kept), then a grant for each agent picked and a revoke for each unpicked. A header's or
+// a variable's value is always a vault secret, by name, never typed here.
 
 struct McpServerDraft: Equatable {
     var name = ""
@@ -14,7 +15,7 @@ struct McpServerDraft: Equatable {
     var auth: McpServer.Auth = .none
     /// an http server's headers (auth `header`), or a stdio server's environment: each a name and its secret
     var secrets: [Secret] = []
-    var allAgents = true
+    /// the agents it's for: granted each on its own (…/agents/{handle}), not in the server's body
     var agents: [String] = []
     var allNodes = true
     var nodes: [String] = []
@@ -38,8 +39,7 @@ struct McpServerDraft: Equatable {
         auth = s.auth
         let refs = s.transport == .stdio ? s.env : s.headers
         secrets = refs.sorted { $0.key < $1.key }.map { Secret(key: $0.key, secret: Self.secretName($0.value)) }
-        allAgents = s.agents.isAll
-        agents = s.agents.names
+        agents = s.agents
         allNodes = s.nodes.isAll
         nodes = s.nodes.names
     }
@@ -68,7 +68,7 @@ struct McpServerDraft: Equatable {
 
     // MARK: what's wrong
 
-    /// The board's own servers' names (core refuses them, 409), as `pointman mcp-servers import` skips them.
+    /// The board's own servers' names (core refuses them, 409), as `pointman import-mcp` skips them.
     static func reserved(_ name: String) -> Bool { name == "pointman" || name == "message-board" || name.hasPrefix("pointman-") }
 
     static func validName(_ name: String) -> Bool { name.wholeMatch(of: /[a-z0-9][a-z0-9_-]{0,31}/) != nil }
@@ -120,40 +120,35 @@ struct McpServerDraft: Equatable {
 
     // MARK: what goes to core
 
-    /// The server as core takes it, every field: an Add's body, and what an Edit compares.
+    /// The server as core takes it (PUT …/extensions/{name}), every field: a URL, OAuth or its headers; or a
+    /// command, its arguments and its environment; and where it's meant to be. Never its agents.
     var body: [String: JSONValue] {
         let refs = JSONValue.object(Dictionary((usesSecrets ? secrets : []).map {
             ($0.key.trimmingCharacters(in: .whitespaces), JSONValue.string("secret:\($0.secret)"))
         }, uniquingKeysWith: { first, _ in first }))
-        var b: [String: JSONValue] = [
-            "name": .string(name),
-            "transport": .string(transport.rawValue),
-            "agents": (allAgents ? McpScope.all : .some(agents)).json,
-            "nodes": (allNodes ? McpScope.all : .some(nodes)).json,
-        ]
+        var b: [String: JSONValue] = ["kind": .string("mcp"), "nodes": (allNodes ? McpScope.all : .some(nodes)).json]
         switch transport {
         case .http:
             b["url"] = .string(url.trimmingCharacters(in: .whitespaces))
-            b["auth"] = .string(auth.rawValue)
+            b["oauth"] = .bool(auth == .oauth)
             b["headers"] = refs
         case .stdio:
             b["command"] = .string(command.trimmingCharacters(in: .whitespaces))
             b["args"] = .array(Self.split(args).map(JSONValue.string))
-            b["auth"] = .string(McpServer.Auth.none.rawValue)
             b["env"] = refs
         }
         return b
     }
 
-    /// An Edit's body: each field that's different from `old` (core replaces it whole); nil when nothing changed.
-    /// A server moved to the other transport drops what the old one used in core (mcpcore, thread 10562).
-    func changes(from old: McpServer) -> [String: JSONValue]? {
-        let was = McpServerDraft(old).body
-        var now = body
-        now["name"] = nil
-        var out: [String: JSONValue] = [:]
-        for (k, v) in now where was[k] != v { out[k] = v }
-        return out.isEmpty ? nil : out
+    /// Whether there's anything to save over `old`: the server, or who it's for.
+    func differs(from old: McpServer) -> Bool {
+        body != McpServerDraft(old).body || grants(from: old) != ([], [])
+    }
+
+    /// The agents to grant it and to take it from, by handle, against what `old` had (nil: a new one, which has none).
+    func grants(from old: McpServer?) -> (add: [String], remove: [String]) {
+        let had = Set(old?.agents ?? []), now = Set(agents)
+        return (now.subtracting(had).sorted(), had.subtracting(now).sorted())
     }
 
     // MARK: arguments
@@ -203,12 +198,9 @@ enum McpText {
         }
     }
 
-    /// "Every agent", "@loupe and @cairn", "No agents yet".
-    static func agents(_ scope: McpScope) -> String {
-        switch scope {
-        case .all: return "Every agent"
-        case .some(let names): return names.isEmpty ? "No agents yet" : list(names.map { "@" + $0 })
-        }
+    /// "@loupe and @cairn", "No agents yet".
+    static func agents(_ handles: [String]) -> String {
+        handles.isEmpty ? "No agents yet" : list(handles.sorted().map { "@" + $0 })
     }
 
     /// "Every machine", "mac-m4 and nixos", "No machine yet".
@@ -219,8 +211,9 @@ enum McpText {
         }
     }
 
-    /// How it signs in: "No sign-in", "Authorization from LINEAR_KEY", "OAuth: signed in on mac-m4".
-    static func auth(_ s: McpServer) -> String {
+    /// How it signs in: "No sign-in", "Authorization from LINEAR_KEY", "Signed in on mac-m4 and nixos".
+    /// `machines`: the workspace's, for one that's on every node.
+    static func auth(_ s: McpServer, machines: [String] = []) -> String {
         switch s.auth {
         case .none:
             let env = s.env.sorted { $0.key < $1.key }.map { "\($0.key) from \(McpServerDraft.secretName($0.value))" }
@@ -228,19 +221,28 @@ enum McpText {
         case .header:
             return list(s.headers.sorted { $0.key < $1.key }.map { "\($0.key) from \(McpServerDraft.secretName($0.value))" })
         case .oauth:
-            let on = signedInOn(s), off = needsSignIn(s)
-            if s.signedIn.isEmpty { return "Signs in with OAuth" }
-            if off.isEmpty { return "Signed in on " + list(on) }
-            return on.isEmpty ? "Needs you to sign in" : "Signed in on \(list(on)), not \(list(off))"
+            let on = s.signedIn.sorted(), off = notSignedIn(s, machines: machines)
+            if on.isEmpty { return "Needs you to sign in" }
+            return off.isEmpty ? "Signed in on " + list(on) : "Signed in on \(list(on)), not \(list(off))"
         }
     }
 
-    static func signedInOn(_ s: McpServer) -> [String] { s.signedIn.filter(\.value).map(\.key).sorted() }
+    /// The machines it's meant to be on (every one, for `all`).
+    static func machines(_ s: McpServer, of all: [String]) -> [String] {
+        s.nodes.isAll ? all : s.nodes.names
+    }
 
-    /// The machines an OAuth server runs on where you haven't signed in yet.
-    static func needsSignIn(_ s: McpServer) -> [String] {
+    /// Where an OAuth server is meant to be that your token isn't sealed to yet.
+    static func notSignedIn(_ s: McpServer, machines: [String]) -> [String] {
         guard s.auth == .oauth else { return [] }
-        return s.signedIn.filter { !$0.value }.map(\.key).sorted()
+        let have = Set(s.signedIn.map { $0.lowercased() })
+        return Self.machines(s, of: machines).filter { !have.contains($0.lowercased()) }.sorted()
+    }
+
+    /// Whether to offer Sign In: an OAuth server you haven't signed in to, or one a machine it's for doesn't
+    /// have your token on yet. Signing in again seals it to every node it's for.
+    static func needsSignIn(_ s: McpServer, machines: [String]) -> Bool {
+        s.auth == .oauth && (s.signedIn.isEmpty || !notSignedIn(s, machines: machines).isEmpty)
     }
 
     /// Where a machine's node doesn't give it to its agents, from node health's `mcp-server/<name>` parts (mcpnode,

@@ -1172,8 +1172,10 @@ class Seals(BaseModel):
 class ExtensionSignInStart(BaseModel):
     """Sign in from the app: with `form`, one of an extension's accounts (MB-216), which its node signs in;
     without, the extension's own sign-in (MB-237): GitHub's App, or an MCP server's OAuth on a node."""
-    machine: str | None = Field(None, min_length=1, max_length=64,
-                                description="a machine whose node runs the extension; none for one in core (GitHub)")
+    nodes: Scope = Field("all", examples=["all", ["mac-m4"]],
+                         description="\"all\" (left out) or machines' names: your OAuth sign-in starts on one of "
+                                     "them that the extension is on, and then works on every machine it's on. With "
+                                     "`form`, they must come down to one machine")
     form: str | None = Field(None, min_length=1, max_length=64,
                              description="the credential form's id (the node's `credentials`)")
     label: str = Field("", max_length=32, description="for a form whose item has {label}: which account")

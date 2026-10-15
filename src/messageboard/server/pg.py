@@ -1331,6 +1331,10 @@ CREATE TABLE IF NOT EXISTS oauth_states (
     expires_at double precision NOT NULL,
     used_at double precision
 );
+-- when its machine took the code, and the version of tokens it stored (thread 10562 [10810]): a save that carries
+-- the state, soon after, makes that machine the one that refreshes them (oauth_refreshers)
+ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS taken_at double precision;
+ALTER TABLE oauth_states ADD COLUMN IF NOT EXISTS secret_id bigint;
 
 -- core waking agents (waking.py): what each node says its agents' resident sessions are doing, each
 -- agent's one Claude session (James, thread 1018 [5655]: one agent = one session), how far core has

@@ -652,15 +652,24 @@ and job kinds, so either `pointman` reaches either node.
     machine the refresher. Any other save is a refresh, and from another machine it's a 409
     `not_refresher`, said in the node's log and not tried again.
   - **An older core** doesn't send `refresh`, so every machine refreshes its own, as before.
-- **Signing in,** from the apps (`POST /v1/workspaces/{ws}/extensions/{id}/sign-in` with the machine
-  and no form, which answers `open` with the link within 20 seconds, else `starting` with the `job`
-  to follow; with no machine, core picks the one running it, or of several the one you haven't
-  signed in on; GitHub's answers with its App's install link) or from a session: until its person has signed in, its only tool is
+- **Signing in,** from the apps (`POST /v1/workspaces/{ws}/extensions/{id}/sign-in` with `nodes`,
+  "all" when left out, and no form, which answers `open` with the link within 20 seconds, else
+  `starting` with the `job` to follow; core starts it on one of those machines the server is on,
+  one whose node is there now and you haven't signed in on if it can; GitHub's answers with its
+  App's install link) or from a session: until its person has signed in, its only tool is
   `<id>_sign_in`, which gives a link to post to them. The extension makes the link with PKCE,
   and the verifier never leaves it. The provider sends the browser back to core's
   `/oauth/callback`. Core keeps the code in memory for five minutes, never in the database or a
   log line, and queues `oauth_code` (the state only) for that machine. The node takes the code once
   and hands it to the extension, and the page says whether it worked.
+- **Once, for every node** (thread 10562 [10805]): the signing node seals the tokens to itself, and core
+  has a machine holding them reseal each new version to every other machine the server is on with an
+  approved key (`secret_reseal`), and to one that joins later when it first asks. `GET …/oauth/tokens`
+  answers the newest version sealed to that machine, so one still waiting for a reseal gets the one
+  before. Who refreshes is a lease (`oauth_refreshers`): the machine that signed in last, or, when that
+  one has been off the stream with no heartbeat for 15 minutes or the server isn't on it any more, the
+  next machine to ask that holds the newest version (`GET /v1/node/agent/oauth/refreshes` asks for all
+  of a machine's at once).
 - **Any client:** Claude Code, Codex and Gemini all start the same `pointman mcp --server`, so one
   sign-in from the phone serves them all.
 

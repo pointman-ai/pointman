@@ -37,6 +37,7 @@ struct ProfileView: View {
                 }
                 if p.member.isAgent && !p.member.isSession {
                     AgentSettingsSection(handle: p.member.handle)
+                    AgentExtensionsSection(handle: p.member.handle)
                 }
                 Section {
                     if posts.isEmpty {

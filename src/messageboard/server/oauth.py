@@ -12,19 +12,31 @@ docs/dev/extensions.md, "MCP servers through the node").
   session that uses it goes through the node, so no session ever sees the token.
 - **Whose:** an agent's sign-in is its person's: whoever spawned it, else the workspace's owner,
   so on a shared machine someone else's agents never use your login.
+- **Every node it's on** (thread 10562 [10805]): the version the signing node seals to itself is
+  resealed, by a machine holding it, to each other machine the extension is on (ext_scope.machines),
+  so one sign-in works on all of them, and on one that joins later as soon as it asks.
+- **One refresher:** providers rotate refresh tokens, so two nodes refreshing knock each other out.
+  One machine refreshes each person's tokens (oauth_refreshers): the one that signed in last; or, once
+  that one has been away 15 minutes (off the stream, no heartbeat) or the extension isn't on it any
+  more, the next to ask that holds the newest version. Only it stores a new version without a
+  sign-in's state (409 not_refresher); the others load what it stores.
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import threading
 
-from . import board, db, vault
+from . import board, db, ext_scope, mcp_servers, vault
+
+log = logging.getLogger("messageboard.oauth")
 
 STATE_SECONDS = 900
 CODE_SECONDS = 300
 CALLBACK_WAIT = 25          # the callback page waits this long to say how it went
+AWAY_SECONDS = 900          # a refresher away this long hands refreshing on; a sign-in's save comes this soon after
 # an extension's id, or a workspace MCP server's name (mcp_servers.NAME): its node signs in to one as to an
 # `[mcp]` extension of that name
 EXTENSION = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -33,9 +45,18 @@ EXTENSION = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 _codes: dict[str, tuple[str, str | None, float]] = {}
 _lock = threading.Lock()
 
+# since when a machine's node has been off the stream (app.py sets it to Streams.off_since): None while one is on
+# it, else when its last stream went, or core's start for one not seen since
+_started = db.now()
+off_since = lambda machine: _started  # noqa: E731
+
 
 class OAuthError(Exception):
     pass
+
+
+class NotRefresher(OAuthError):
+    """A new version of tokens from a machine that doesn't refresh them (409 not_refresher)."""
 
 
 def _hash(state: str) -> str:
@@ -114,7 +135,7 @@ def callback(conn, state: str, code: str, iss: str | None = None) -> dict:
 
 
 def take_code(conn, state: str, machine: str) -> tuple[str, str | None]:
-    """The code, once, for the machine whose sign-in it is."""
+    """The code, once, for the machine whose sign-in it is (noted as taken: the tokens' save follows)."""
     h = _hash(state or "")
     row = conn.execute("SELECT machine FROM oauth_states WHERE state_hash = ?", (h,)).fetchone()
     if row is None or row["machine"] != machine:
@@ -123,48 +144,86 @@ def take_code(conn, state: str, machine: str) -> tuple[str, str | None]:
         got = _codes.pop(h, None)
     if got is None or got[2] < db.now():
         raise OAuthError("the code is gone (taken already, or core restarted): sign in again")
+    conn.execute("UPDATE oauth_states SET taken_at = ? WHERE state_hash = ?", (db.now(), h))
     return got[0], got[1]
 
 
 # ---------------------------------------------------------------- tokens, sealed in the vault
 
 
-def new_tokens(conn, *, extension: str, person_id: int, machine: str) -> int:
-    """A new version of a person's tokens, for the node to seal (then PUT /api/agent/secrets/{id})."""
+def parts(name: str) -> tuple[str, str] | None:
+    """A vault item's extension and person's handle, if it's someone's tokens (oauth.<extension>.<handle>)."""
+    kind, _, rest = (name or "").partition(".")
+    extension, _, handle = rest.partition(".")
+    return (extension, handle) if kind == "oauth" and EXTENSION.match(extension) and handle else None
+
+
+def _signing(conn, state: str | None, extension: str, person_id: int, machine: str) -> str | None:
+    """The state's hash, if this machine took its code, for this person and extension, in the last 15 minutes."""
+    if not state:
+        return None
+    r = conn.execute("SELECT * FROM oauth_states WHERE state_hash = ?", (_hash(state),)).fetchone()
+    ok = r is not None and r["machine"] == machine and r["extension"] == extension and \
+        r["person_id"] == person_id and r["taken_at"] is not None and db.now() - r["taken_at"] <= AWAY_SECONDS
+    return r["state_hash"] if ok else None
+
+
+def new_tokens(conn, *, extension: str, person_id: int, machine: str, state: str | None = None) -> int:
+    """A new version of a person's tokens, for the node to seal (then PUT /api/agent/secrets/{id}). A sign-in's
+    (`state`, its code taken here) makes this machine their refresher; otherwise only the refresher stores one (the
+    first to, when there's none), and any other machine is NotRefresher."""
     person = board.member(conn, person_id)
     name = item_name(check_extension(extension), person["handle"])
-    return vault.store(conn, name=name, member_id=person_id, machine=machine, grant=[], hours=None,
-                       note=f"{extension} sign-in for @{person['handle']} (kept by the node; never shown)",
-                       channel_id=None, thread_id=None, title=None, text="")
+    signing = _signing(conn, state, extension, person_id, machine)
+    had = refresher(conn, name)
+    if signing is None and had not in (None, machine):
+        raise NotRefresher(f"{had} refreshes @{person['handle']}'s {extension} sign-in, not {machine}: this machine "
+                           f"uses what {had} stores")
+    if had != machine:
+        _hand_to(conn, name, machine, had)
+    sid = vault.store(conn, name=name, member_id=person_id, machine=machine, grant=[], hours=None,
+                      note=f"{extension} sign-in for @{person['handle']} (kept by the node; never shown)",
+                      channel_id=None, thread_id=None, title=None, text="")
+    if signing is not None:
+        conn.execute("UPDATE oauth_states SET secret_id = ? WHERE state_hash = ?", (sid, signing))
+    return sid
 
 
-def tokens_seal(conn, *, extension: str, person_id: int, machine: str) -> tuple[int, str] | None:
-    """This machine's seal of the person's newest tokens, if they've signed in."""
+def tokens_seal(conn, *, extension: str, person_id: int, machine: str) -> dict | None:
+    """`{secret_id, sealed, refresh}`: the newest version of the person's tokens sealed to this machine (a newer one
+    may be on its way here), and whether this machine refreshes them; None when none is. A machine the extension
+    is on that lacks the newest has it resealed to it."""
     person = board.member(conn, person_id)
     name = item_name(check_extension(extension), person["handle"])
     it = vault.item(conn, name)
     if it is None or it["revoked_at"] is not None:
         return None
+    got = conn.execute("""SELECT s.id, x.sealed FROM secrets s JOIN secret_seals x ON x.secret_id = s.id
+                          WHERE s.item = ? AND s.status = 'ready' AND x.machine = ?
+                          ORDER BY s.version DESC NULLS LAST LIMIT 1""", (name, machine)).fetchone()
     cur = vault.current(conn, name)
-    sealed = vault.seal_for(conn, cur["id"], machine) if cur is not None else None
-    if sealed is None:
+    if cur is not None and (got is None or got["id"] != cur["id"]) and \
+            machine in ext_scope.machines(conn, it["workspace_id"], extension):
+        reseal(conn, name)
+    if got is None:
         return None
-    return cur["id"], sealed
+    return {"secret_id": got["id"], "sealed": got["sealed"], "refresh": refreshes(conn, name, machine)}
 
 
 def signed_in_on(conn, extension: str, person_id: int) -> list[str]:
-    """The machines the person's sign-in to the extension works on: those its newest tokens are sealed
-    to (only the machine that signed in seals them), while the item isn't revoked."""
+    """The machines the person's sign-in to the extension works on: those holding a seal of any version that's
+    kept (forget_old_versions), while the item isn't revoked."""
     person = board.member(conn, person_id)
     if person is None or not EXTENSION.match(extension or ""):
         return []
     name = item_name(extension, person["handle"])
     it = vault.item(conn, name)
-    cur = vault.current(conn, name) if it is not None and it["revoked_at"] is None else None
-    if cur is None:
+    if it is None or it["revoked_at"] is not None:
         return []
-    return [r["machine"] for r in conn.execute("SELECT machine FROM secret_seals WHERE secret_id = ? ORDER BY machine",
-                                               (cur["id"],))]
+    return [r["machine"] for r in conn.execute("""SELECT DISTINCT x.machine FROM secret_seals x
+                                                  JOIN secrets s ON s.id = x.secret_id
+                                                  WHERE s.item = ? AND s.status = 'ready' ORDER BY x.machine""",
+                                               (name,))]
 
 
 def forget_old_versions(conn, extension: str, person_id: int, keep: int = 2) -> None:
@@ -174,3 +233,100 @@ def forget_old_versions(conn, extension: str, person_id: int, keep: int = 2) -> 
                                          "ORDER BY version DESC NULLS LAST", (name,))][keep:]
     if old:
         conn.execute(f"DELETE FROM secret_seals WHERE secret_id IN ({','.join('?' * len(old))})", old)
+
+
+# ---------------------------------------------------------------- sealed where the extension is
+
+
+def machines_for_item(conn, name: str) -> set[str]:
+    """The machines someone's tokens go to: wherever the extension is (vault.machines adds them)."""
+    got, it = parts(name), vault.item(conn, name)
+    return set(ext_scope.machines(conn, it["workspace_id"], got[0])) if got and it is not None else set()
+
+
+def reseal(conn, name: str) -> int | None:
+    """The newest version of someone's tokens, sealed by a machine that holds it for each machine the extension
+    is on that has an approved key and no seal of it (a `secret_reseal` job). Returns the job."""
+    got, it = parts(name), vault.item(conn, name)
+    if got is None or it is None or it["revoked_at"] is not None:
+        return None
+    return mcp_servers.reseal(conn, it["workspace_id"], name, ext_scope.machines(conn, it["workspace_id"], got[0]))
+
+
+def stored(conn, secret: dict) -> None:
+    """A version of someone's tokens is in (vault.ready): resealed to every other machine the extension is on,
+    and a sign-in's tells the apps (extension.updated, signed_in)."""
+    got = parts(secret["item"])
+    if got is None:
+        return
+    reseal(conn, secret["item"])
+    if conn.execute("SELECT 1 FROM oauth_states WHERE secret_id = ?", (secret["id"],)).fetchone():
+        ext_scope.changed(conn, vault.item(conn, secret["item"])["workspace_id"], got[0], "signed_in")
+
+
+def resealed(conn, secret: dict, machines: list[str]) -> None:
+    """A version of someone's tokens was resealed to these machines: if one held none before, they're signed in
+    there now, and the apps are told."""
+    got = parts(secret["item"])
+    if got is None or not machines:
+        return
+    marks = ",".join("?" * len(machines))
+    held = {r[0] for r in conn.execute(f"""SELECT x.machine FROM secret_seals x JOIN secrets s ON s.id = x.secret_id
+                                           WHERE s.item = ? AND s.id <> ? AND x.machine IN ({marks})""",
+                                       (secret["item"], secret["id"], *machines))}
+    if set(machines) - held:
+        ext_scope.changed(conn, vault.item(conn, secret["item"])["workspace_id"], got[0], "signed_in")
+
+
+# ---------------------------------------------------------------- who refreshes them
+
+
+def refresher(conn, name: str) -> str | None:
+    r = conn.execute("SELECT machine FROM oauth_refreshers WHERE item = ?", (name,)).fetchone()
+    return r["machine"] if r else None
+
+
+def _hand_to(conn, name: str, machine: str, had: str | None) -> None:
+    conn.execute("""INSERT INTO oauth_refreshers (item, machine, since) VALUES (?, ?, ?)
+                    ON CONFLICT (item) DO UPDATE SET machine = excluded.machine, since = excluded.since""",
+                 (name, machine, db.now()))
+    log.info("oauth: %s refreshes %s now (was %s)", machine, name, had or "nobody")
+
+
+def away(conn, machine: str) -> bool:
+    """Its node has been off the stream, and sent no heartbeat, for 15 minutes."""
+    t, now = off_since(machine), db.now()
+    if t is None or now - t < AWAY_SECONDS:
+        return False
+    return conn.execute(f"SELECT 1 FROM agents WHERE last_seen > ? AND {db.json_text('info', 'hostname')} = ?",
+                        (now - AWAY_SECONDS, machine)).fetchone() is None
+
+
+def refreshes(conn, name: str, machine: str) -> bool:
+    """Whether this machine refreshes someone's tokens: it does, or takes it on now, being where the extension is
+    and holding a seal of the newest version, from nobody, or from a machine that's away (15 minutes) or that the
+    extension isn't on any more."""
+    had = refresher(conn, name)
+    if had == machine:
+        return True
+    got, it, cur = parts(name), vault.item(conn, name), vault.current(conn, name)
+    if got is None or it is None or cur is None or vault.seal_for(conn, cur["id"], machine) is None:
+        return False
+    on = ext_scope.machines(conn, it["workspace_id"], got[0])
+    if machine not in on or had is not None and had in on and not away(conn, had):
+        return False
+    _hand_to(conn, name, machine, had)
+    return True
+
+
+def refreshed_by(conn, workspace_id: int, machine: str) -> list[dict]:
+    """`[{extension, person}]`: whose tokens this machine refreshes, taking on any it may now (refreshes)."""
+    names = [r[0] for r in conn.execute(
+        """SELECT r.item FROM oauth_refreshers r JOIN vault_items i ON i.name = r.item
+           WHERE r.machine = ? AND i.workspace_id = ? AND i.revoked_at IS NULL
+           UNION SELECT s.item FROM secrets s JOIN secret_seals x ON x.secret_id = s.id
+           JOIN vault_items i ON i.name = s.item
+           WHERE x.machine = ? AND i.workspace_id = ? AND i.revoked_at IS NULL AND s.status = 'ready'
+                 AND s.item LIKE 'oauth.%'""", (machine, workspace_id, machine, workspace_id))]
+    return [{"extension": got[0], "person": got[1]} for name in sorted(names)
+            if (got := parts(name)) and refreshes(conn, name, machine)]

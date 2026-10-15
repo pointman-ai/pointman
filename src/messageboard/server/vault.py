@@ -197,8 +197,10 @@ def ready(conn, secret_id: int, seals: dict[str, str], info: dict) -> int:
     if s["item"]:
         # a new version of an item MCP servers name: their nodes resolve it again (mcp_servers.py)
         from .mcp_servers import sealed
+        from .oauth import stored
 
         sealed(conn, secret_id, sorted(kept))
+        stored(conn, get(conn, secret_id))      # someone's OAuth tokens: resealed wherever the extension is
     if s["channel_id"] is None:               # a vault item stored without announcing it
         return None
     mid = board.post(conn, s["channel_id"], s["shared_by"], announcement(conn, get(conn, secret_id), name),
@@ -443,10 +445,14 @@ def on_request_done(conn, req, result: dict | None) -> None:
     elif req["kind"] == "secret_reseal":
         log(conn, "resealed", secret=s, member_id=req["member_id"], machine=req["machine"],
             detail="for " + ", ".join(params.get("machines") or []))
-        # sealed at last where MCP servers that name it are: their agents there get it (mcp_servers.py)
+        # sealed at last where MCP servers that name it are: their agents there get it (mcp_servers.py); and
+        # someone's OAuth tokens, signed in on those machines now (oauth.py)
         from .mcp_servers import sealed
+        from .oauth import resealed
 
-        sealed(conn, s["id"], [m for m in params.get("machines") or [] if seal_for(conn, s["id"], m) is not None])
+        there = [m for m in params.get("machines") or [] if seal_for(conn, s["id"], m) is not None]
+        sealed(conn, s["id"], there)
+        resealed(conn, s, there)
 
 
 # ---------------------------------------------------------------- what people and agents see

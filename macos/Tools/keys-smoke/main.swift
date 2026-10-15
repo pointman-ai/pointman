@@ -1436,17 +1436,54 @@ Task { @MainActor in
     await press("escape", window: settingsWindow, gap: 0.6)
     await press("escape", window: settingsWindow, gap: 0.6)
     check("Esc from the row found, then Esc again, closes Settings", !settingsWindow.isVisible, "visible \(settingsWindow.isVisible)")
-    // 12b. Settings › MCP servers by keys (thread 10562): → into the page is its first server, ↓ to the next and to Add,
-    // Return opens the form on its Name, Return types in it and Return again goes on to Connects by, → makes it a
-    // command, ↓ is then the Command; Esc cancels back to Add, and Return on a server opens its form, Esc back to it
-    model.mcpServers = [McpServer(name: "linear", url: "https://mcp.linear.app/mcp"),
-                        McpServer(name: "notion", url: "https://mcp.notion.com/mcp", auth: .oauth, signedIn: ["mac-m4": true])]
-    settingsNav.page = .mcp
+    // 12b. MCP servers among Settings › Extensions by keys (thread 10562 [10787]): the list loads once (a Section's
+    // modifier ran once per row on the Mac), → into Agents & Extensions is GitHub, whose Return opens its sheet and
+    // the sheet's Return closes it; ↓ ↓ through the servers and to Add MCP Server…, Return opens the form on its Name,
+    // Return types in it and Return again goes on to Connects by, → makes it a command, ↓ is then the Command; Esc
+    // cancels back to Add, and Return on a server opens its form, Esc back to it. An owner's own model, its core a
+    // stub: GitHub and two servers.
+    let mcpAPI = API(baseURL: URL(string: "http://127.0.0.1:9")!, token: "keys-smoke-mcp")
+    let mcpLoaded = Locked(0)
+    let mcpList = (try? JSONSerialization.data(withJSONObject: [
+        ["id": "github", "name": "GitHub", "version": "1", "settings": [:], "kind": "extension", "runs_in": "core"],
+        ["id": "linear", "name": "linear", "version": "1", "settings": [:], "kind": "mcp", "url": "https://mcp.linear.app/mcp", "scope": "all"],
+        ["id": "notion", "name": "notion", "version": "1", "settings": [:], "kind": "mcp", "url": "https://mcp.notion.com/mcp",
+         "oauth": true, "scope": ["mac-m4"], "signed_in": ["mac-m4"]],
+    ])) ?? Data()
+    BoardV1.answer(mcpAPI, with: StubTransport { _, path, _ in
+        if path.hasSuffix("/me") {
+            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+        }
+        if path.hasSuffix("/workspaces/ws_1/extensions") {
+            mcpLoaded.withLock { $0 += 1 }
+            return (200, mcpList)
+        }
+        return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+    })
+    let mcpModel = AppModel(api: mcpAPI)
+    mcpModel.me = model.me
+    mcpModel.members = model.members
+    settingsWindow.contentView = NSHostingView(rootView: SettingsView().environment(mcpModel).lookScheme())
+    settingsNav.page = .agents
     settingsWindow.orderFrontRegardless()
     settingsWindow.makeKey()
     await settle(1.5)
+    let mcpLoads = mcpModel.mcpServers.map(\.name)
+    let loadedOnce = mcpLoaded.withLock { $0 }
+    await press("right", window: settingsWindow, gap: 0.6)
+    let gitHubAt = settingsNav.keysAt ?? "nowhere"
+    await press("enter", window: settingsWindow, gap: 1.0)
+    let gitHubSheet = settingsWindow.attachedSheet
+    if let gitHubSheet { await press("enter", window: gitHubSheet, gap: 1.0) }
+    let gitHubClosed = settingsWindow.attachedSheet == nil
+    if let left = settingsWindow.attachedSheet { settingsWindow.endSheet(left) }
+    check("Extensions on the Mac: the list loads once, → is GitHub, Return opens its sheet and the sheet's Return closes it",
+          loadedOnce == 1 && gitHubAt == SettingsItem.extensions.id && gitHubSheet != nil && gitHubClosed,
+          "loaded \(loadedOnce) times, keys at \(gitHubAt), sheet \(gitHubSheet != nil), closed \(gitHubClosed)")
+    settingsWindow.makeKey()
+    await settle(0.4)
     var mcpAt: [String] = []
-    for key in ["right", "down", "down"] {
+    for key in ["down", "down", "down"] {
         await press(key, window: settingsWindow, gap: 0.6)
         mcpAt.append(settingsNav.keysAt ?? "nowhere")
     }
@@ -1462,10 +1499,11 @@ Task { @MainActor in
     await press("right", window: settingsWindow, gap: 0.6)
     await press("down", window: settingsWindow, gap: 0.6)
     let afterCommand = settingsNav.keysAt ?? "nowhere"
-    check("MCP servers: → ↓ ↓ through the servers to Add, Return opens the form on Name, Return types \"git\" there, Return goes on, → ↓ is Command",
-          mcpAt == [SettingsItem.mcpServers.id, "mcp.server.notion", SettingsItem.mcpAdd.id] && formAt == "mcp.edit.name" && mcpTyping
+    check("MCP servers among Extensions: ↓ ↓ ↓ through the servers to Add MCP Server…, Return opens the form on Name, Return types \"git\" there, Return goes on, → ↓ is Command",
+          mcpLoads == ["linear", "notion"]
+          && mcpAt == ["agents.extension.linear", "agents.extension.notion", SettingsItem.addMcpServer.id] && formAt == "mcp.edit.name" && mcpTyping
           && typedName == "git" && afterName == "mcp.edit.transport" && afterCommand == "mcp.edit.command",
-          "keys at \(mcpAt), form at \(formAt), typing \(mcpTyping), typed \(typedName.debugDescription), then \(afterName) (\(afterNameAt)), \(afterCommand)")
+          "servers \(mcpLoads), keys at \(mcpAt), form at \(formAt), typing \(mcpTyping), typed \(typedName.debugDescription), then \(afterName) (\(afterNameAt)), \(afterCommand)")
     let beforeEscAt = settingsWindow.firstResponder.map { String(describing: type(of: $0)) } ?? "none"
     await press("escape", window: settingsWindow, gap: 0.8)
     let cancelledTo = settingsNav.keysAt ?? "nowhere"
@@ -1474,10 +1512,10 @@ Task { @MainActor in
     let editAt = settingsNav.keysAt ?? "nowhere"
     await press("escape", window: settingsWindow, gap: 0.8)
     let backTo = settingsNav.keysAt ?? "nowhere"
-    check("MCP servers: Esc cancels the form back to Add; Return on a server opens its form, Esc back to the server",
-          cancelledTo == SettingsItem.mcpAdd.id && editAt == "mcp.edit.transport" && backTo == "mcp.server.notion",
+    check("MCP servers among Extensions: Esc cancels the form back to Add MCP Server…; Return on a server opens its form, Esc back to the server",
+          cancelledTo == SettingsItem.addMcpServer.id && editAt == "mcp.edit.transport" && backTo == "agents.extension.notion",
           "cancelled to \(cancelledTo) (from \(beforeEscAt)), edit at \(editAt), back to \(backTo)")
-    model.mcpServers = nil
+    settingsWindow.contentView = NSHostingView(rootView: SettingsView().environment(model).lookScheme())
     settingsWindow.orderOut(nil)
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
     UserDefaults.standard.removeObject(forKey: SettingsNav.pageKey)
