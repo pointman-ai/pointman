@@ -2786,7 +2786,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.post("/api/channels/{cid}/messages")
     def post_message(cid: int, body: MessageIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        visible_channel(conn, cid, p)           # a deleted channel's a 404 (board.post lets core's own posts in)
+        if board.channel(conn, cid)["deleted_at"] is not None:     # (board.post lets core's own posts in)
+            raise HTTPException(404, "no such channel")
         if (mid := slash_spawn(conn, p, body.body, body.thread_id, cid)) is None and \
                 (mid := slash_pin(conn, p, body.body, body.thread_id)) is None and \
                 (mid := slash_github(conn, p, body.body, body.thread_id)) is None:
