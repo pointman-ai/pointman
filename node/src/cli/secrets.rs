@@ -45,8 +45,22 @@ pub fn add(core: &Core, a: AddArgs) -> Result<()> {
     }
     let ws = api::workspace(core)?;
     let access: Vec<&str> = a.access.iter().map(|h| h.trim_start_matches('@')).collect();
-    let mut body = json!({"name": a.name, "access": access});
-    if let Some(note) = a.note.filter(|n| !n.is_empty()) {
+    println!("{}", store(core, &ws, &a.name, value, &access, a.note.as_deref())?);
+    Ok(())
+}
+
+/// `add`'s work, which `mcp-servers import` does too: a new version of `name` in workspace `ws`, sealed
+/// here, and the line that says so (never the value).
+pub fn store(
+    core: &Core,
+    ws: &str,
+    name: &str,
+    value: Zeroizing<String>,
+    access: &[&str],
+    note: Option<&str>,
+) -> Result<String> {
+    let mut body = json!({"name": name, "access": access});
+    if let Some(note) = note.filter(|n| !n.is_empty()) {
         body["note"] = json!(note);
     }
     let made = core.post(&format!("/v1/workspaces/{ws}/secrets"), &body)?;
@@ -55,7 +69,7 @@ pub fn add(core: &Core, a: AddArgs) -> Result<()> {
         bail!("core's answer has no version id to seal to ({id:?})")
     };
     // the apps' payload: one variable, as a .env line holds it
-    let payload = env_payload(&a.name, &value)?;
+    let payload = env_payload(name, &value)?;
     drop(value);
     let (mut seals, mut machines) = (vec![], vec![]);
     for t in made["seal_to"].as_array().map(Vec::as_slice).unwrap_or_default() {
@@ -67,13 +81,12 @@ pub fn add(core: &Core, a: AddArgs) -> Result<()> {
     }
     drop(payload);
     core.call("PUT", &format!("/v1/workspaces/{ws}/secrets/{}/seals", encode(id)), Some(&json!({"seals": seals})))?;
-    println!(
+    Ok(format!(
         "Stored {} (version {}), sealed to {}. Core never had the value.",
-        made["item"].as_str().unwrap_or(&a.name),
+        made["item"].as_str().unwrap_or(name),
         made["version"].as_i64().map(|v| v.to_string()).unwrap_or_else(|| "?".into()),
         machines.join(", ")
-    );
-    Ok(())
+    ))
 }
 
 pub fn list(core: &Core) -> Result<()> {

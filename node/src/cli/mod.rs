@@ -12,6 +12,7 @@ pub mod devices; // James, 4551 [5364]
 pub mod extensions;
 pub mod health;
 pub mod machine;
+pub mod mcp_servers; // James, thread 9927 [10559]: the workspace's MCP servers
 pub mod member;
 pub mod node;
 pub mod nodes; // James, thread 6914 [9855]: `--nodes a,b|all`

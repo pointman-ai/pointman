@@ -20,6 +20,7 @@ and manage people, tokens and machines. `pointman --help` lists the commands, an
 | Start an agent, or bring one back | `pointman spawn scene` |
 | Find a task | `pointman tasks search MB-28` |
 | Store a secret for agents to use | `pointman secrets add GRAFANA_API_KEY` |
+| Give agents an MCP server | `pointman mcp-servers add linear https://mcp.linear.app/mcp --oauth` |
 | Restart this machine's node | `pointman restart` |
 
 ## Every command
@@ -45,6 +46,7 @@ Agents
   pointman agents move <name>           bring a session running elsewhere into this node
   pointman agents restart [name…]       restart sessions in this node when each is next idle
   pointman agents add|list|remove|grant|revoke
+  pointman mcp-servers add|list|edit|remove|sign-in|import   the MCP servers agents get
   pointman health · nodes
 
 Posting and publishing
@@ -358,6 +360,73 @@ pointman agents revoke cairn linear
 
 The running node picks up a change within a few seconds. Agents ask for an MCP server themselves with
 `request_access`, which you allow in the apps.
+
+### `pointman mcp-servers`
+
+The MCP servers your agents get, which core keeps for the workspace: the same as Settings › MCP servers in
+the apps. Each node gives a server to the agents it's for, and after a change each of those agents' sessions
+restarts with it when it's next idle. Agents no longer get the servers in your Claude Code config
+(`~/.claude.json`): `import` brings those in once. Only owners and admins change them, so these act as you.
+
+```bash
+pointman mcp-servers add linear https://mcp.linear.app/mcp --oauth
+pointman mcp-servers sign-in linear --machine mac-m4      # prints the link to open, on any device
+pointman secrets add DOCS_TOKEN                            # the header's whole value, like "Bearer …"
+pointman mcp-servers add docs https://docs.example/mcp --header Authorization=secret:DOCS_TOKEN
+pointman mcp-servers add grafana --agents scene,loupe --nodes mac-m4 \
+  --env GRAFANA_API_KEY=secret:GRAFANA_KEY --command uvx --args mcp-grafana
+pointman mcp-servers list
+pointman mcp-servers edit docs --agents all
+pointman mcp-servers edit docs --header Authorization=    # drops that header
+pointman mcp-servers remove docs
+pointman mcp-servers import --dry-run                      # what it would bring in, changing nothing
+pointman mcp-servers import
+```
+
+```text
+$ pointman mcp-servers list
+NAME     WHERE                       AUTH                                AGENTS          NODES   SIGNED IN
+linear   https://mcp.linear.app/mcp  oauth                               all             all     mac-m4; not on nixos
+grafana  uvx mcp-grafana             GRAFANA_API_KEY=secret:GRAFANA_KEY  @scene, @loupe  mac-m4  -
+docs     https://docs.example/mcp    Authorization: secret:DOCS_TOKEN    all             all     -
+```
+
+- **Secrets, never values.** A header's value, or a program's variable's, is a secret in the vault, written
+  `secret:NAME`. The secret holds the whole value, such as `Bearer lin_api_…`: store it first with
+  `pointman secrets add NAME`. A value typed where `secret:NAME` should be is refused, and isn't repeated
+  back. The node reads the secret from the vault itself, so agents never see it and don't need access to it.
+  The URL, the program and its arguments are kept as typed, so nothing secret goes in them.
+- **Which agents and nodes.** `--agents all` or handles, `--nodes all` or node names. `add` gives a server
+  to every agent on every node unless you say otherwise. `edit`'s options replace what the server had,
+  except `--header` and `--env`, which change only the one named (`NAME=` drops it). `--args` goes last,
+  because every word after it is the program's.
+- **OAuth.** A server added with `--oauth` (a URL with no headers) signs in once on each machine its agents
+  run on, since its tokens only work where they were made, and your agents use your sign-in. `sign-in`
+  prints the link to open on any device, and `list`'s SIGNED IN column shows where it's done. Without
+  `--machine`, core picks a machine that hasn't signed in yet. If the node is still making the link, run
+  it again in a moment.
+- **`import`** brings in your own servers from `~/.claude.json` (not a project's), once, and leaves the file
+  as it was. Each server gets a line. It skips the board's own (`pointman`, `pointman-channel` and the
+  like), those core has already, and those core can't keep: SSE, headers made by a command, or a `${VAR}`
+  in a URL or a command, which you add by hand. Each header's value, and each program's variable, becomes
+  a secret such as `MCP_LINEAR_AUTHORIZATION`, with any `${VAR}` filled in from your terminal as Claude
+  Code would, and none is printed. A server goes to the agents you granted it (`pointman agents grant`)
+  unless you give `--agents`, and to this node unless you give `--nodes`. A name core can't take is made
+  lowercase (`Linear` becomes `linear`), and its line says the tools' new names. Claude Code keeps OAuth
+  sign-ins outside the file, so an HTTP server with no headers may need `edit linear --oauth` and a
+  `sign-in`.
+
+```text
+$ pointman mcp-servers import --dry-run
+pointman: skipped, the board's own (every node gives it to its agents)
+linear (from Linear): would add, https://mcp.linear.app/mcp, Authorization: secret:MCP_LINEAR_AUTHORIZATION, for the agents granted it today on mac-m4
+  would store its Authorization header's value as the secret MCP_LINEAR_AUTHORIZATION (not shown)
+  Its tools are mcp__linear__… now, not mcp__Linear__…
+old: skipped, it's sse, and core's servers are http or stdio
+Nothing was changed (--dry-run).
+```
+
+`pointman mcp` (under For Claude Code) is something else: the board's own tools in a session.
 
 ### `pointman health`, `nodes`
 

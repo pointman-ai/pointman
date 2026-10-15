@@ -90,6 +90,9 @@ enum Cmd {
     Member(MemberArgs),
     /// A stdio MCP server for one Claude Code session, relaying to the node's socket.
     Mcp(McpArgs),
+    /// The workspace's MCP servers, for its agents: add, list, edit, remove, sign-in, import yours from Claude Code (as you)
+    #[command(name = "mcp-servers")]
+    McpServers(cli::mcp_servers::McpServersArgs),
     /// Claude Code's hooks, which say what each session is doing (blocked, a usage limit …): install | remove |
     /// status in ~/.claude/settings.json for your own sessions (the node's have them). Claude Code runs `hook <Event>`
     Hook {
@@ -872,6 +875,7 @@ fn main() -> Result<()> {
         Cmd::Agent(a) => cli::extensions::agent(a),
         // end P1
         Cmd::Core(a) => cli::core::run(a), // MB-379
+        Cmd::McpServers(a) => cli::mcp_servers::run(a),
         Cmd::Mcp(a) => {
             logging(LevelFilter::WARN);
             if let Some(server) = a.server {

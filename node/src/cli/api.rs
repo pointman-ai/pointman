@@ -100,6 +100,12 @@ pub const PATHS: &[(&str, &str)] = &[
     ("PUT", "/v1/me/config"),
     ("GET", "/v1/node/config"),
     ("PUT", "/v1/node/config"),
+    // James, thread 9927 [10559]: the workspace's MCP servers (`pointman mcp-servers`), as you
+    ("GET", "/v1/workspaces/{ws}/mcp-servers"),
+    ("POST", "/v1/workspaces/{ws}/mcp-servers"),
+    ("PATCH", "/v1/workspaces/{ws}/mcp-servers/{name}"),
+    ("DELETE", "/v1/workspaces/{ws}/mcp-servers/{name}"),
+    ("POST", "/v1/workspaces/{ws}/mcp-servers/{name}/sign-in"),
 ];
 
 /// How many times a call is tried, and the wait before the second try (doubled each time).
