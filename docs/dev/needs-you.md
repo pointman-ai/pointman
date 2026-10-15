@@ -65,7 +65,8 @@ Each source owns the ids under its own prefix, and nothing else can write there.
   `<machine>/sessions/<handle>/permission|question|auth|limit|error`. Core makes them the person's who
   spawned the agent, else the workspace owners'.
 - **Its checks:** account checks, unregistered agents, and extensions' health parts that need a person
-  (MB-414): `<machine>/health/…`, naming their people in `for`.
+  (MB-414), and fseventsd's memory on a Mac (`health/fseventsd.rs`): `<machine>/health/…`. Core makes them the
+  machine's person's (who approved its key, else the workspace's owner) unless they name their people in `for`.
 
 ## OSC 7501 in the node's terminals
 
