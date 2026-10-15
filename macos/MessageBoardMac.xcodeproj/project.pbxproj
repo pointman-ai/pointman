@@ -111,7 +111,7 @@
 		700622E10CCB850C98CE2D9F /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = A4193E3324916943FAA73B9E /* Models.swift */; };
 		70A153279B901BEE044BDF76 /* KeyPickerRenderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE8DF62818F06742EDAD29B6 /* KeyPickerRenderTests.swift */; };
 		712F2ECA37BAB1E832E0FFB8 /* SecretHandlesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F372BEB2963203414F3EAAE /* SecretHandlesTests.swift */; };
-		7188D17DFAE655BFDC75E72F /* McpServersPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1064786FEAB8055D0BA7915A /* McpServersPage.swift */; };
+		7188D17DFAE655BFDC75E72F /* McpServerForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1064786FEAB8055D0BA7915A /* McpServerForm.swift */; };
 		727450DF0ACBA370FF23E92B /* ThemeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6A900ECF1111FE064DABD6B /* ThemeTests.swift */; };
 		72A6137DE3E25FFAACE32F9C /* Sheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A850E9C2236D26398BD83CBC /* Sheets.swift */; };
 		736EB9F78AA792D8C36011DA /* TerminalDirect.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC9DCA68AEA039490169EF07 /* TerminalDirect.swift */; };
@@ -274,7 +274,7 @@
 		0AEC99B85FF7570941A4A293 /* SpeedTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpeedTests.swift; sourceTree = "<group>"; };
 		0C296BD7F11495389ED1D100 /* ScreenCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ScreenCache.swift; path = ../ios/MessageBoard/Support/ScreenCache.swift; sourceTree = "<group>"; };
 		0D09E8237E661F1C04BC4292 /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
-		1064786FEAB8055D0BA7915A /* McpServersPage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpServersPage.swift; sourceTree = "<group>"; };
+		1064786FEAB8055D0BA7915A /* McpServerForm.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpServerForm.swift; sourceTree = "<group>"; };
 		1070F60DFD749377B6A67A0C /* CodeBoxesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CodeBoxesTests.swift; sourceTree = "<group>"; };
 		108AFF9AAEFCA5EF5B7272D1 /* ProfilePicture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ProfilePicture.swift; path = ../ios/MessageBoard/Support/ProfilePicture.swift; sourceTree = "<group>"; };
 		11B2949541CC7B4C98882B84 /* ThreadListView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ThreadListView.swift; sourceTree = "<group>"; };
@@ -891,7 +891,7 @@
 			children = (
 				8AB4C33B32398AA603A00FEF /* KeySettingsTouch.swift */,
 				A8F7BBEC3D7D919E7B38CF74 /* McpServerDraft.swift */,
-				1064786FEAB8055D0BA7915A /* McpServersPage.swift */,
+				1064786FEAB8055D0BA7915A /* McpServerForm.swift */,
 				D4DB1E71C0D6A638ACA182E9 /* SettingsNav.swift */,
 				3713367933ACFB9A710C9D3D /* SettingsPageContent.swift */,
 				FC02C56028A77A94EDA0507C /* SettingsPages.swift */,
@@ -1200,7 +1200,7 @@
 				2C10A4E31FF12099AF4EC692 /* Machines.swift in Sources */,
 				2626F806E2039364629B1108 /* MainWindow.swift in Sources */,
 				78BB9ED1BE18C17FD367C18C /* McpServerDraft.swift in Sources */,
-				7188D17DFAE655BFDC75E72F /* McpServersPage.swift in Sources */,
+				7188D17DFAE655BFDC75E72F /* McpServerForm.swift in Sources */,
 				775CA063333DC3DA31212531 /* MediaCache.swift in Sources */,
 				799AF3B0FE33B16309947BB5 /* MediaViews.swift in Sources */,
 				38E29BA356861BD99DBD55FD /* MessageBoardMacApp.swift in Sources */,

@@ -1,259 +1,141 @@
 import SwiftUI
 
-// Settings › MCP servers (thread 10562; James, 9927 [10559]: set them up from inside the app). These are the
-// workspace's servers from core, now the only place agents get them. Owners and admins add one by its URL
-// (or the command that starts it). It signs in with a header whose value is a vault secret, or with OAuth,
-// and the form says which agents and which machines get it. A change restarts each agent it's for once that
-// agent is idle. On the Mac the form opens in place of the list, every field a stop (SettingStop.swift); on
-// the iPhone and iPad it's pushed. `mcp.updated` keeps the list current. Shared with the Mac.
+// MCP servers in Settings › Extensions (thread 10562; James, [10780]: MCP servers are extensions, on every node by
+// default). Each is an extension of kind `mcp`: owners and admins add one by its URL (or the command that starts
+// it), signing in with a header whose value is a vault secret, or with OAuth, once for every node it's on; it
+// goes on every machine unless they pick some, and the agents picked get it by a grant. A change restarts each
+// agent it's for once that agent is idle. On the Mac the form opens in place of the list, every field a stop
+// (SettingStop.swift); on the iPhone and iPad it's pushed. `extension.updated` keeps the list current. Shared with
+// the Mac.
 
-struct McpServersSections: View {
+/// A server among the extensions: tapped (or Return on the Mac) it opens its form; Sign In on it when yours isn't
+/// on every node it's for; Remove from its menu (⌫ on the Mac), asking first.
+struct McpServerListRow: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.settingStops) private var stops
     @Environment(\.openURL) private var openURL
-    /// the Mac's form, shown in place of the list while it's open
-    @State private var editing: McpEditing?
-    @State private var removing: McpServer?
-    @State private var signingIn: Set<String> = []
+    let server: McpServer
+    var canEdit = false
+    /// its stop on the Mac's page
+    let stop: String
+    /// the Mac: open its form in place of the list
+    var edit: () -> Void = {}
+    @State private var removing = false
+    @State private var signingIn = false
     @State private var problem: String?
-    /// a link's form was opened (once: the list comes back after it)
-    @State private var asked = false
 
-    // (modifiers go on one section or row: on a view of several sections they'd apply to each, and a dialog hung on
-    // a Section never presents)
     var body: some View {
-        #if os(macOS)
-        if let editing {
-            McpServerForm(original: editing.server) { saved in close(saved: saved) }
-        } else {
-            list
-        }
-        #else
-        list
-        #endif
-    }
-
-    // MARK: the list
-
-    @ViewBuilder private var list: some View {
-        Section {
-            if let servers = model.mcpServers {
-                if servers.isEmpty {
-                    Text("None yet").foregroundStyle(.secondary)
-                        .settingStop(SettingsItem.mcpServers.id)
-                }
-                ForEach(servers) { s in
-                    row(s, stop: s.id == servers.first?.id ? SettingsItem.mcpServers.id : "mcp.server.\(s.name)")
-                    ForEach(McpText.needsSignIn(s), id: \.self) { machine in
-                        signInRow(s, on: machine)
-                    }
-                }
-                addRow
-            } else if let failure = model.mcpServersFailure {
-                Label(failure.message, systemImage: failure.status == 403 ? "lock" : "exclamationmark.triangle")
-                    .foregroundStyle(failure.status == 403 ? Color.secondary : Tone.needsYou)
-                    .settingStop(SettingsItem.mcpServers.id, activate: retry(failure))
-                    .accessibilityIdentifier("mcp-failure")
-                if let again = retry(failure) {
-                    Button("Try Again", action: again)
-                }
-            } else {
-                MarkLoader().controlSize(.small)
-                    .settingStop(SettingsItem.mcpServers.id)
-            }
-            if let problem {
-                Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
-            }
-        } header: {
-            // the page's loads on its header: on the Section they'd run once for each row
-            Text("Servers")
-                .task {
-                    #if os(macOS)
-                    openAsked()
-                    #endif
-                    await model.refreshMcpServers()
-                    // where a node doesn't run a server (its health's mcp-server/<name> parts)
-                    if let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) { await model.upkeep.load(api, ws: ws) }
-                }
-        } footer: {
-            Text("Agents get MCP servers from here alone. A change restarts each agent it's for once that agent is idle. Headers and variables take their values from vault secrets; agents never see them.")
-        }
-    }
-
-    /// Try Again, for a failure that might go away: not "you're not an owner", not "this core has none".
-    private func retry(_ failure: BoardV1.Failure) -> (() -> Void)? {
-        guard failure.status != 403, failure.code != "missing" else { return nil }
-        return { Task { await model.refreshMcpServers() } }
-    }
-
-    private func row(_ s: McpServer, stop: String) -> some View {
-        serverRow(s, stop: stop)
-            .confirmationDialog("Remove \(s.name)?", isPresented: Binding(
-                get: { removing?.name == s.name }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
-                Button("Remove", role: .destructive) { Task { await remove(s) } }
+        content
+            .confirmationDialog("Remove \(server.name)?", isPresented: $removing, titleVisibility: .visible) {
+                Button("Remove", role: .destructive) { Task { await remove() } }
             } message: {
-                Text("The agents it's for lose its tools, each once it's next idle. Its secrets stay in the vault.")
+                Text("It goes from every machine, and the agents it's for lose its tools, each once it's next idle. Its secrets stay in the vault.")
             }
+            .accessibilityIdentifier("mcp-server-\(server.name)")
     }
 
-    @ViewBuilder private func serverRow(_ s: McpServer, stop: String) -> some View {
+    private var machines: [String] { model.machines.map(\.machine) }
+
+    @ViewBuilder private var content: some View {
         #if os(macOS)
-        McpServerRow(server: s, notRunning: McpText.notRunning(s, health: model.upkeep.machines))
+        row
             .contentShape(Rectangle())
-            .onTapGesture { edit(s) }
-            .settingStop(stop, activate: { edit(s) }, delete: { removing = s })
-            .contextMenu {
-                Button("Edit…") { edit(s) }
-                ForEach(McpText.needsSignIn(s), id: \.self) { m in
-                    Button("Sign In on \(m)") { Task { await signIn(s, on: m) } }
+            .onTapGesture { if canEdit { edit() } }
+            .settingStop(stop, activate: canEdit ? edit : signInAction, delete: canEdit ? { removing = true } : nil)
+            .contextMenu { menu }
+        #else
+        if canEdit {
+            NavigationLink { McpServerScreen(original: server) } label: { row }
+                .swipeActions { Button("Remove", role: .destructive) { removing = true } }
+                .contextMenu { menu }
+        } else {
+            row.contextMenu { menu }
+        }
+        #endif
+    }
+
+    private var row: some View {
+        HStack(alignment: .top, spacing: Space.m) {
+            VStack(alignment: .leading, spacing: 2) {
+                McpServerRow(server: server, machines: machines, notRunning: McpText.notRunning(server, health: model.upkeep.machines))
+                if let problem {
+                    Text(problem).font(.caption).foregroundStyle(Tone.needsYou).padding(.leading, 24 + Space.m)
                 }
-                Button("Remove…", role: .destructive) { removing = s }
             }
-            .accessibilityIdentifier("mcp-server-\(s.name)")
-        #else
-        NavigationLink {
-            McpServerScreen(original: s)
-        } label: {
-            McpServerRow(server: s, notRunning: McpText.notRunning(s, health: model.upkeep.machines))
-        }
-        .swipeActions {
-            Button("Remove", role: .destructive) { removing = s }
-        }
-        .contextMenu {
-            ForEach(McpText.needsSignIn(s), id: \.self) { m in
-                Button("Sign In on \(m)") { Task { await signIn(s, on: m) } }
+            if McpText.needsSignIn(server, machines: machines) {
+                if signingIn {
+                    MarkLoader().controlSize(.small)
+                } else {
+                    Button("Sign In") { Task { await signIn() } }
+                        .buttonStyle(.borderless)
+                        .accessibilityLabel("Sign in to \(server.name)")
+                        .accessibilityIdentifier("mcp-sign-in-\(server.name)")
+                }
             }
-            Button("Remove…", role: .destructive) { removing = s }
         }
-        .accessibilityIdentifier("mcp-server-\(s.name)")
-        #endif
     }
 
-    /// Under an OAuth server: Sign In, once for each machine it's on that you haven't signed in on yet.
-    private func signInRow(_ s: McpServer, on machine: String) -> some View {
-        let key = "\(s.name)@\(machine)"
-        return HStack(spacing: Space.s) {
-            Image(systemName: "person.badge.key").foregroundStyle(Tone.needsYou).frame(width: 24)
-                .accessibilityHidden(true)
-            Text("Sign in on \(machine) so your agents there can use it")
-                .font(.callout)
-            Spacer(minLength: Space.s)
-            if signingIn.contains(key) {
-                MarkLoader().controlSize(.small)
-            } else {
-                Button("Sign In") { Task { await signIn(s, on: machine) } }
-                    .buttonStyle(.borderless)
-                    .accessibilityLabel("Sign in to \(s.name) on \(machine)")
-            }
-        }
-        .settingStop("mcp.sign-in.\(s.name).\(machine)", activate: { Task { await signIn(s, on: machine) } })
-        .accessibilityIdentifier("mcp-sign-in-\(s.name)-\(machine)")
-    }
-
-    @ViewBuilder private var addRow: some View {
+    @ViewBuilder private var menu: some View {
         #if os(macOS)
-        Button("Add Server…") { add() }
-            .settingStop(SettingsItem.mcpAdd.id, activate: { add() })
-            .accessibilityIdentifier("mcp-add")
-        #else
-        NavigationLink {
-            McpServerScreen(original: nil)
-        } label: {
-            Label("Add Server", systemImage: "plus")
-        }
-        .accessibilityIdentifier("mcp-add")
+        if canEdit { Button("Edit…", action: edit) }
         #endif
-    }
-
-    // MARK: doing
-
-    #if os(macOS)
-    /// A link's form, as the page opens: `pointman://settings/mcp#mcp.add` opens Add, `…#mcp.server.<name>.edit`
-    /// that server's form (the list known by then).
-    private func openAsked() {
-        guard !asked, let target = SettingsNav.shared.target else { return }
-        asked = true
-        if target == SettingsItem.mcpAdd.id {
-            add()
-        } else if target.hasSuffix(".edit"), let s = model.mcpServers?.first(where: { "mcp.server.\($0.name).edit" == target }) {
-            edit(s)
+        if McpText.needsSignIn(server, machines: machines) {
+            Button("Sign In") { Task { await signIn() } }
         }
-    }
-    #endif
-
-    private func add() {
-        SettingsNav.shared.form = true
-        editing = McpEditing(server: nil)
-        stops?.current.wrappedValue = McpServerForm.firstStop(adding: true)
+        if canEdit { Button("Remove…", role: .destructive) { removing = true } }
     }
 
-    private func edit(_ s: McpServer) {
-        SettingsNav.shared.form = true
-        editing = McpEditing(server: s)
-        stops?.current.wrappedValue = McpServerForm.firstStop(adding: false)
+    private var signInAction: (() -> Void)? {
+        McpText.needsSignIn(server, machines: machines) && !signingIn ? { Task { await signIn() } } : nil
     }
 
-    /// The form's done: back to the list, on the server it was about (or Add, for a cancelled one).
-    private func close(saved: McpServer?) {
-        let was = editing?.server
-        editing = nil
-        SettingsNav.shared.form = false
-        SettingsNav.shared.typing = false
-        SettingsNav.shared.formKeys = nil
-        // a field of the form may have had the keys: the page has them again once the list is back
-        if let stops { DispatchQueue.main.async { stops.focusPage() } }
-        let on = saved ?? was
-        let first = model.mcpServers?.first?.name
-        stops?.current.wrappedValue = on.map { $0.name == first ? SettingsItem.mcpServers.id : "mcp.server.\($0.name)" } ?? SettingsItem.mcpAdd.id
+    private func signIn() async {
+        signingIn = true
+        defer { signingIn = false }
+        problem = await McpSignIn.start(server.name, model: model, open: { openURL($0) })
     }
 
-    private func remove(_ s: McpServer) async {
+    private func remove() async {
         guard let api = model.api else { return }
         do {
-            try await api.removeMcpServer(s.name)
+            try await api.removeExtension(server.name)
             problem = nil
-            model.notice = "Removed \(s.name): its agents drop it once they're idle"
+            model.notice = "Removed \(server.name): its agents drop it once they're idle"
         } catch {
-            problem = "Couldn't remove \(s.name): \(LoadFailure(error).message)"
+            problem = "Couldn't remove it: \(LoadFailure(error).message)"
         }
-        await model.refreshMcpServers()
-    }
-
-    private func signIn(_ s: McpServer, on machine: String) async {
-        let key = "\(s.name)@\(machine)"
-        signingIn.insert(key)
-        defer { signingIn.remove(key) }
-        problem = await McpSignIn.start(s.name, on: machine, model: model, open: { openURL($0) })
+        await model.refreshExtensions()
     }
 }
 
-/// Sign In to an OAuth server on a machine: its node makes the link (core waits up to 20 s for it), which opens
-/// here; then the list is read again every 3 s for a minute, until that machine says you're in.
+/// Sign In to an OAuth server, once for every node it's on: core gets the link (waiting up to 20 s for it), which
+/// opens here; then the list is read again every 3 s for a minute, until your token's on a node.
 @MainActor
 enum McpSignIn {
     /// What went wrong, in words, or nil once the page is open.
-    static func start(_ name: String, on machine: String, model: AppModel, open: (URL) -> Void) async -> String? {
+    static func start(_ name: String, model: AppModel, open: (URL) -> Void) async -> String? {
         guard let api = model.api else { return nil }
         do {
-            let started = try await api.signInMcpServer(name, machine: machine)
+            let started = try await api.startSignIn(name)
             if let link = started.url.flatMap(URL.init(string:)) {
                 SignInPages.opened(link, by: name)
                 open(link)
-                Task { await follow(name, on: machine, model: model) }
+                let before = model.mcpServers.first { $0.name == name }?.signedIn ?? []
+                Task { await follow(name, from: before, model: model) }
                 return nil
             }
-            if started.state == "failed" { return started.error ?? "\(machine) didn't make a sign-in link. Is its node running?" }
-            return "Still waiting for \(machine)'s sign-in link: try again in a moment."
+            if started.state == "failed" { return started.error ?? "No sign-in link came back. Is a node that runs it online?" }
+            return "Still waiting for the sign-in link: try again in a moment."
         } catch {
             return "Couldn't start signing in: \(LoadFailure(error).message)"
         }
     }
 
-    private static func follow(_ name: String, on machine: String, model: AppModel) async {
+    private static func follow(_ name: String, from before: [String], model: AppModel) async {
         for _ in 0..<20 {
             try? await Task.sleep(for: .seconds(3))
-            await model.refreshMcpServers()
-            if model.mcpServers?.first(where: { $0.name == name })?.signedIn[machine] == true { return }
+            await model.refreshExtensions()
+            let now = model.mcpServers.first { $0.name == name }?.signedIn ?? []
+            if Set(now) != Set(before) && !now.isEmpty { return }
         }
     }
 }
@@ -267,6 +149,8 @@ struct McpEditing: Identifiable {
 /// One server: its name, where it points, how it signs in, and who and where gets it.
 struct McpServerRow: View {
     let server: McpServer
+    /// the workspace's machines: where a server that's on every node is
+    var machines: [String] = []
     /// machines whose nodes don't give it to their agents, and why: red when it's failing, grey when it's off there
     var notRunning: [(text: String, failing: Bool)] = []
 
@@ -276,12 +160,15 @@ struct McpServerRow: View {
                 .foregroundStyle(.secondary).frame(width: 24)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
-                Text(server.name).fontWeight(.medium)
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Text(server.name)
+                    Text("MCP server").font(.caption).foregroundStyle(.tertiary)
+                }
                 Text(McpText.target(server)).font(.caption.monospaced()).foregroundStyle(.secondary)
                     .lineLimit(1).truncationMode(.middle)
-                Label(McpText.auth(server), systemImage: authSymbol)
+                Label(McpText.auth(server, machines: machines), systemImage: authSymbol)
                     .font(.caption)
-                    .foregroundStyle(McpText.needsSignIn(server).isEmpty ? Color.secondary : Tone.needsYou)
+                    .foregroundStyle(McpText.needsSignIn(server, machines: machines) ? Tone.needsYou : Color.secondary)
                 Text("\(McpText.agents(server.agents)) · \(McpText.nodes(server.nodes))")
                     .font(.caption).foregroundStyle(.secondary)
                 ForEach(notRunning, id: \.text) { Text($0.text).font(.caption).foregroundStyle($0.failing ? Tone.needsYou : Color.secondary) }
@@ -296,7 +183,7 @@ struct McpServerRow: View {
         switch server.auth {
         case .none: server.env.isEmpty ? "lock.open" : "key"
         case .header: "key"
-        case .oauth: McpText.needsSignIn(server).isEmpty ? "person.badge.key.fill" : "person.badge.key"
+        case .oauth: McpText.needsSignIn(server, machines: machines) ? "person.badge.key" : "person.badge.key.fill"
         }
     }
 }
@@ -315,9 +202,9 @@ struct McpServerScreen: View {
 }
 #endif
 
-/// Adding or editing a server: what it is, how it signs in, which agents and which machines get it. Save sends
-/// the whole server for an Add, only what changed for an Edit. A header's or variable's value is picked from the
-/// vault, or made there with the secret form, never typed here.
+/// Adding or editing a server: what it is, how it signs in, which machines it's on and which agents get it. Save
+/// sends the whole server (PUT …/extensions/{name}), then a grant or revoke for each agent picked or unpicked. A
+/// header's or variable's value is picked from the vault, or made there with the secret form, never typed here.
 struct McpServerForm: View {
     @Environment(AppModel.self) private var model
     @Environment(\.settingStops) private var stops
@@ -330,8 +217,8 @@ struct McpServerForm: View {
     @State private var saving = false
     @State private var problem: String?
     @State private var removing = false
-    /// the machine a sign-in is starting on
-    @State private var signingIn: String?
+    /// a sign-in is starting
+    @State private var signingIn = false
     /// the secret being made for a header or variable (its row), with the form it opens
     @State private var newSecretFor: UUID?
     @State private var newSecret: SecretDraft?
@@ -394,7 +281,7 @@ struct McpServerForm: View {
                     .confirmationDialog("Remove \(original?.name ?? "")?", isPresented: $removing, titleVisibility: .visible) {
                         Button("Remove", role: .destructive) { Task { await remove() } }
                     } message: {
-                        Text("The agents it's for lose its tools, each once it's next idle. Its secrets stay in the vault.")
+                        Text("It goes from every machine, and the agents it's for lose its tools, each once it's next idle. Its secrets stay in the vault.")
                     }
                     .accessibilityIdentifier("mcp-remove")
             }
@@ -408,7 +295,7 @@ struct McpServerForm: View {
         if model.nodes == nil { await model.refreshStatus() }
     }
 
-    private var canSave: Bool { !saving && draft.problem == nil && (adding || original.flatMap { draft.changes(from: $0) } != nil) }
+    private var canSave: Bool { !saving && draft.problem == nil && (adding || original.map { draft.differs(from: $0) } == true) }
 
     // MARK: sections
 
@@ -514,25 +401,24 @@ struct McpServerForm: View {
             }
             if draft.auth == .oauth, let original, original.auth == .oauth {
                 // as the list has it now: a sign-in finishing while the form's open shows here
-                let signedIn = model.mcpServers?.first { $0.name == original.name }?.signedIn ?? original.signedIn
-                ForEach(signedIn.keys.sorted(), id: \.self) { m in
-                    // a plain row: a Label as LabeledContent's value made iOS's row tall and empty
-                    HStack(spacing: Space.s) {
-                        Text(m)
-                        Spacer(minLength: Space.s)
-                        if signedIn[m] == true {
-                            Image(systemName: "checkmark.circle.fill").foregroundStyle(Tone.done).accessibilityHidden(true)
-                            Text("Signed in").foregroundStyle(Tone.done)
-                        } else if signingIn == m {
-                            MarkLoader().controlSize(.small)
-                        } else {
-                            Button("Sign In") { Task { await signIn(on: m) } }
-                                .buttonStyle(.borderless)
-                                .accessibilityLabel("Sign in to \(original.name) on \(m)")
-                        }
+                let now = model.mcpServers.first { $0.name == original.name } ?? original
+                let machines = model.machines.map(\.machine)
+                // a plain row: a Label as LabeledContent's value made iOS's row tall and empty
+                HStack(spacing: Space.s) {
+                    Text(McpText.auth(now, machines: machines))
+                        .foregroundStyle(McpText.needsSignIn(now, machines: machines) ? Tone.needsYou : Tone.done)
+                    Spacer(minLength: Space.s)
+                    if signingIn {
+                        MarkLoader().controlSize(.small)
+                    } else if McpText.needsSignIn(now, machines: machines) {
+                        Button("Sign In") { Task { await signIn() } }
+                            .buttonStyle(.borderless)
+                            .accessibilityLabel("Sign in to \(original.name)")
+                    } else {
+                        Image(systemName: "checkmark.circle.fill").foregroundStyle(Tone.done).accessibilityHidden(true)
                     }
-                    .settingStop("mcp.edit.sign-in.\(m)", activate: signedIn[m] == true ? nil : { Task { await signIn(on: m) } }, key: formKeys)
                 }
+                .settingStop("mcp.edit.sign-in", activate: McpText.needsSignIn(now, machines: machines) ? { Task { await signIn() } } : nil, key: formKeys)
             }
         } header: {
             Text("Sign-in")
@@ -542,8 +428,8 @@ struct McpServerForm: View {
             case .header: Text("Each header's whole value comes from its secret, \"Bearer …\" included. Core seals it to the machines that run the server, whose nodes read it; agents never see it.")
             case .oauth:
                 Text(original?.auth == .oauth
-                     ? "Your agents use your sign-in, on each machine you sign in on."
-                     : "Save it, then Sign In from the list: the server's page opens, and your agents use your sign-in on that machine.")
+                     ? "You sign in once: core seals your token to every machine it's on, and your agents there use it."
+                     : "Save it, then Sign In from the list, once: the server's page opens, and your agents use your sign-in on every machine it's on.")
             }
         }
     }
@@ -634,22 +520,17 @@ struct McpServerForm: View {
 
     private var agentsSection: some View {
         Section {
-            Toggle("Every agent", isOn: $draft.allAgents)
-                .settingStop("mcp.edit.agents.all", activate: { draft.allAgents.toggle() }, key: formKeys)
-                .accessibilityIdentifier("mcp-all-agents")
-            if !draft.allAgents {
-                ForEach(agentChoices, id: \.self) { handle in
-                    Toggle("@" + handle, isOn: picked(handle, in: \.agents))
-                        .settingStop("mcp.edit.agent.\(handle)", activate: { flip(handle, in: \.agents) }, key: formKeys)
-                }
-                if agentChoices.isEmpty {
-                    Text("No agents on this board yet.").foregroundStyle(.secondary)
-                }
+            ForEach(agentChoices, id: \.self) { handle in
+                Toggle("@" + handle, isOn: picked(handle, in: \.agents))
+                    .settingStop("mcp.edit.agent.\(handle)", activate: { flip(handle, in: \.agents) }, key: formKeys)
+            }
+            if agentChoices.isEmpty {
+                Text("No agents on this board yet.").foregroundStyle(.secondary)
             }
         } header: {
             Text("Agents")
         } footer: {
-            Text("Each one it's for restarts to pick up a change once it's idle.")
+            Text("The agents it's for, each also on its own page. Each restarts to pick up a change once it's idle.")
         }
     }
 
@@ -670,7 +551,7 @@ struct McpServerForm: View {
         } header: {
             Text("Machines")
         } footer: {
-            Text("Its agents get it from these machines' nodes.")
+            Text(draft.allNodes ? "Every machine's node gives it to its agents, a machine that joins later included." : "Its agents get it from these machines' nodes.")
         }
     }
 
@@ -685,7 +566,7 @@ struct McpServerForm: View {
                         .confirmationDialog("Remove \(original?.name ?? "")?", isPresented: $removing, titleVisibility: .visible) {
                             Button("Remove", role: .destructive) { Task { await remove() } }
                         } message: {
-                            Text("The agents it's for lose its tools, each once it's next idle. Its secrets stay in the vault.")
+                            Text("It goes from every machine, and the agents it's for lose its tools, each once it's next idle. Its secrets stay in the vault.")
                         }
                         .accessibilityIdentifier("mcp-remove")
                 }
@@ -827,36 +708,35 @@ struct McpServerForm: View {
         problem = nil
         defer { saving = false }
         do {
-            let saved: McpServer
-            if let original {
-                guard let changes = draft.changes(from: original) else { close(original); return }
-                saved = try await api.editMcpServer(original.name, changes)
-            } else {
-                saved = try await api.addMcpServer(draft.body)
-            }
-            await model.refreshMcpServers()
+            let saved = try await api.putMcpServer(draft.name, draft.body)
+            let grants = draft.grants(from: original)
+            for handle in grants.add { try await api.grant(saved.id, to: handle) }
+            for handle in grants.remove { try await api.revoke(saved.id, from: handle) }
+            await model.refreshExtensions()
+            let server = model.mcpServers.first { $0.name == saved.id } ?? McpServer(saved)
             model.notice = adding
-                ? "Added \(saved.name)" + (saved.auth == .oauth ? ": sign in to it from the list" : "")
-                : "Saved \(saved.name): its agents pick it up once they're idle"
-            close(saved)
+                ? "Added \(saved.id)" + (draft.auth == .oauth ? ": sign in to it from the list" : "")
+                : "Saved \(saved.id): its agents pick it up once they're idle"
+            close(server)
         } catch {
             problem = LoadFailure(error).message
+            await model.refreshExtensions()               // a save that went through before a grant didn't
         }
     }
 
-    private func signIn(on machine: String) async {
+    private func signIn() async {
         guard let original else { return }
-        signingIn = machine
-        defer { signingIn = nil }
-        problem = await McpSignIn.start(original.name, on: machine, model: model, open: { openURL($0) })
+        signingIn = true
+        defer { signingIn = false }
+        problem = await McpSignIn.start(original.name, model: model, open: { openURL($0) })
     }
 
     private func remove() async {
         guard let original, let api = model.api else { return }
         do {
-            try await api.removeMcpServer(original.name)
+            try await api.removeExtension(original.name)
             model.notice = "Removed \(original.name): its agents drop it once they're idle"
-            await model.refreshMcpServers()
+            await model.refreshExtensions()
             close(nil)
         } catch {
             problem = "Couldn't remove it: \(LoadFailure(error).message)"

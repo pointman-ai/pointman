@@ -186,11 +186,15 @@ final class AppModel {
     var machineProblems: [MachineProblem] = []
     /// core's list of nodes (API v1)
     var nodes: [NodeInfo]?
-    /// the workspace's MCP servers (Settings › MCP servers, each agent's page), nil until something shows them;
-    /// `mcp.updated` loads them again
-    var mcpServers: [McpServer]?
-    /// why they couldn't be loaded: not an owner, a core without them, offline
-    var mcpServersFailure: BoardV1.Failure?
+    /// the workspace's extensions, its MCP servers among them (Settings › Extensions, each agent's page), nil until
+    /// something shows them; `extension.updated` reads them again
+    var extensions: [BoardV1.Extension]?
+    /// why they couldn't be read: offline, or a core from before API v1 (a 404)
+    var extensionsFailure: BoardV1.Failure?
+    /// its MCP servers (extensions of kind `mcp`), by name
+    var mcpServers: [McpServer] {
+        (extensions ?? []).compactMap(McpServer.init).sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
+    }
     /// what the machines' extensions need a person to fill in (`/rota add`, Add in Machines)
     var extensionForms: [ExtensionForm] { ExtensionForms.all(nodes ?? []) }
     /// what GitHub links in posts are now, for their pills (Support/GitHub.swift)
@@ -280,17 +284,20 @@ final class AppModel {
         }
     }
 
-    /// The workspace's MCP servers as core has them now, by name.
-    func refreshMcpServers() async {
+    /// The workspace's extensions as core has them now, MCP servers among them.
+    func refreshExtensions() async {
         guard let api else { return }
+        let v1 = BoardV1(api)
         do {
-            let list = try await api.mcpServers().sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-            if list != mcpServers { mcpServers = list }
-            mcpServersFailure = nil
+            guard let ws = try await workspaceID(v1) else { return }
+            let list = try await v1.extensions(in: ws)
+            if list != extensions { extensions = list }
+            extensionsFailure = nil
+            learn(extensions: list)
         } catch let e as BoardV1.Failure {
-            mcpServersFailure = e
+            extensionsFailure = e
         } catch {
-            mcpServersFailure = BoardV1.Failure(status: 0, code: "offline", message: LoadFailure(error).message)
+            extensionsFailure = BoardV1.Failure(status: 0, code: "offline", message: LoadFailure(error).message)
         }
     }
 
@@ -809,8 +816,8 @@ final class AppModel {
                 if let c = e.config.flatMap(AppConfig.init(core:)) { adoptConfig(c) }
                 continue
             }
-            if e._type == "mcp.updated" {                   // a server added, changed or removed, here or by `pointman mcp-servers`
-                if mcpServers != nil || mcpServersFailure != nil { Task { await refreshMcpServers() } }
+            if e._type == "extension.updated" {             // one added, changed, granted or removed, here or by `pointman add`
+                if extensions != nil || extensionsFailure != nil { Task { await refreshExtensions() } }
                 continue
             }
             if e._type == "themes.updated" {                // your themes, changed on another device or in ~/.config/pointman/themes

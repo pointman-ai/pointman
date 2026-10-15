@@ -554,11 +554,11 @@ extension BoardV1 {
         }
     }
 
-    /// Starts an extension's own sign-in (MB-237): GitHub's App, or an MCP server's on a node, which
-    /// core picks when `machine` is nil (the one running it that yours doesn't cover yet). Core
-    /// waits up to 20 s for the node's link, so call it on `BoardV1.following(_:)`.
-    func signIn(_ ext: String, machine: String? = nil, in ws: String) async throws -> Components.Schemas.ExtensionSignInOut {
-        switch try await client.startSignIn(path: .init(ext: ext, ws: ws), body: .json(.init(machine: machine))) {
+    /// Starts an extension's own sign-in (MB-237): GitHub's App, or an MCP server's, yours, once for every node
+    /// it's on (thread 10562 [10785]): core seals the token to each, and to a node that joins later. Core waits
+    /// up to 20 s for the link, so call it on `BoardV1.following(_:)`.
+    func signIn(_ ext: String, in ws: String) async throws -> Components.Schemas.ExtensionSignInOut {
+        switch try await client.startSignIn(path: .init(ext: ext, ws: ws), body: .json(.init(nodes: .init(value1: .all)))) {
         case .created(let made): return try made.body.json
         case .unprocessableContent: throw Failure.invalid("Core couldn't take that machine.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)

@@ -37,10 +37,12 @@ struct SettingsPageContent: View {
             #endif
             TerminalSettingsSection()
         case .agents:
+            #if os(macOS)
+            if !SettingsNav.shared.form { AgentPanesSection() }     // an MCP server's form has the page to itself
+            #else
             AgentPanesSection()
+            #endif
             ExtensionsSection()
-        case .mcp:
-            McpServersSections()
         case .security:
             MachinesSection()
             VaultSection()
