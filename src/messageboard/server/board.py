@@ -110,11 +110,14 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
     is on something; "live": used the board in the last few minutes; "wakes": core wakes it when
     mentioned, waking.wakeable). Each row is the member plus status, active, last_in_thread,
     last_in_channel, last_active and score, for a working one what it's doing now (activity), and whether
-    an agent is in the registry (registered: one that isn't, nothing wakes, #board-eng [7940])."""
-    from . import waking
+    an agent is in the registry (registered: one that isn't, nothing wakes, #board-eng [7940]). An agent out of
+    usage (unheard.limits: its runs stop at once) answers nothing until it resets: no status unless a run is going,
+    and `limited` says until when."""
+    from . import unheard, waking
 
     now = db.now()
     registered, wakes = waking.wakeable(conn)
+    limited = unheard.limits(conn, now)
     daemons = {r[0] for r in conn.execute("SELECT member_id FROM tokens WHERE role = 'daemon'")}
     working = {r[0]: r[1] for r in conn.execute("SELECT member_id, activity FROM agent_runs WHERE status = 'running'")}
 
@@ -142,6 +145,8 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
             continue
         if m["id"] in working:
             status = "working"
+        elif m["id"] in limited:
+            status = None
         elif m["session_id"]:                    # one agent session (sessions.py)
             # open, as its status last said, and something hears it: a node runs it, its channel's attached, or
             # it's using the board now. A session started by hand keeps "open" long after it's gone (thread 7940
@@ -164,7 +169,7 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
         seen = [t for t in (m["last_seen"], anywhere.get(m["id"])) if t]
         out.append({**dict(m), "status": status, "active": m["kind"] == "agent" and status is not None,
                     "registered": m["kind"] == "agent" and m["handle"] in registered,
-                    "activity": working.get(m["id"]),
+                    "activity": working.get(m["id"]), "limited": limited.get(m["id"]),
                     "last_in_thread": in_thread.get(m["id"]), "last_in_channel": in_channel.get(m["id"]),
                     "last_active": max(seen) if seen else None, "last_post": last_public.get(m["id"])})
     from .audit import workspace_of

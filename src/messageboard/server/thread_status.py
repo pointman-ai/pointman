@@ -240,11 +240,19 @@ def board_member(conn) -> int | None:
 
 def remind(conn) -> list[int]:
     """Once per promise: an agent whose `expect` has passed with nothing from it or its helpers gets a
-    post from @board in the thread, @mentioning it, which wakes it. Returns the posts made."""
+    post from @board in the thread, @mentioning it, which wakes it. One out of usage is left be until its limit
+    resets (unheard.py; thread 11406: sr-nixos's reminders woke runs that failed at once). Returns the posts made."""
+    from . import unheard
+
     made = []
+    held = None
     for tid in _live_threads(conn):
         for line in status(conn, tid):
             if line["state"] != "overdue":
+                continue
+            if held is None:
+                held = unheard.limits(conn, db.now())
+            if line["member_id"] in held:
                 continue
             post = conn.execute("""SELECT id, meta FROM messages WHERE (thread_id = ? OR id = ?) AND author_id = ?
                                    AND deleted = 0 ORDER BY id DESC LIMIT 1""",

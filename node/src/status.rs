@@ -761,6 +761,12 @@ impl Status {
         self.effects(fx);
     }
 
+    /// The usage limit that stopped the agent's last turn, in Claude Code's words (its StopFailure): kept until one
+    /// of its sessions works again. A resident session goes idle at one as if its turn were done (wakes.rs).
+    pub fn limit_of(&self, handle: &str) -> Option<String> {
+        self.inner.lock().unwrap().problems.get(handle).and_then(|p| p.limit.clone())
+    }
+
     /// The node's sessions as it sees them now (the waker's watch): an agent's session that's no longer open
     /// (exited, or gone from herdr) isn't waiting on anyone, whatever its hooks last said.
     pub fn seen(&self, open: &[(String, State)]) {
@@ -1170,6 +1176,9 @@ mod tests {
         let limit = t.needs.held.lock().unwrap()["sessions/patchbay/limit"].clone();
         assert_eq!((limit.state, limit.title.as_str()), ("error", "@patchbay hit a usage limit"));
         assert!(limit.msg.unwrap().contains("reset at 3pm (Europe/London)"));
+        // the waker's word for it, when its turn ends idle (wakes.rs: the run's limited, not done)
+        let said = t.status.limit_of("patchbay");
+        assert_eq!(said.as_deref(), Some("Claude usage limit reached. Your limit will reset at 3pm (Europe/London)."));
         // the run ends: the limit doesn't
         t.hook("run1", "", "", "SessionEnd", json!({"reason": "other"}));
         assert_eq!(t.needs.keys(), vec!["sessions/patchbay/limit"]);
@@ -1180,6 +1189,7 @@ mod tests {
         // it works: gone
         t.hook("run2", "", "", "Stop", json!({}));
         assert!(t.needs.keys().is_empty());
+        assert_eq!(t.status.limit_of("patchbay"), None);
         // a sign-in failure: an error record; a transient one raises nothing
         t.hook("run2", "", "", "StopFailure", json!({"error": "overloaded"}));
         assert!(t.needs.keys().is_empty());

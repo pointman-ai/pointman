@@ -374,6 +374,14 @@ class AttachmentIn(BaseModel):
     meta: dict[str, Any] | None = None
 
 
+class RunLimit(BaseModel):
+    """A run stopped at its account's usage or spend limit, as its node read it (thread 11406): the client, when the
+    limit resets (unix seconds; None when it didn't say) and the client's own words."""
+    client: str = Field(max_length=32)
+    resets_at: float | None = None
+    message: str = Field("", max_length=1000)
+
+
 class RunPatch(BaseModel):
     status: Literal["running", "done", "failed", "cancelled"] | None = None
     session_id: str | None = None
@@ -383,6 +391,7 @@ class RunPatch(BaseModel):
     activity: str | None = Field(None, max_length=300)   # what it's doing now, from its transcript (wake.py)
     steps: int | None = None
     taken: list[int] | None = None   # posts handed to the running session (wake.py deliver): 👀, and out of the inbox
+    limit: RunLimit | None = None    # with failed: it stopped at its account's usage or spend limit (unheard.py)
 
 
 class PushRegisterIn(BaseModel):
@@ -3364,6 +3373,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                 for mid in taken:
                     conn.execute("INSERT INTO reactions (message_id, member_id, emoji, created_at) "
                                  "VALUES (?, ?, '👀', ?) ON CONFLICT DO NOTHING", (mid, r["member_id"], db.now()))
+        limit = fields.pop("limit", None)
+        limit = limit if fields.get("status") == "failed" else None
         if fields.get("status") in ("done", "failed", "cancelled"):
             fields["finished_at"] = db.now()
         if "activity" in fields or "steps" in fields:
@@ -3371,13 +3382,19 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         if fields:
             sets = ", ".join(f"{k} = ?" for k in fields)
             conn.execute(f"UPDATE agent_runs SET {sets} WHERE id = ?", [*fields.values(), rid])
-        if fields.get("status") == "failed" and r["status"] != "failed":
-            # a spawned agent that never got going is dropped, and its spawner told
+        if fields.get("status") == "failed" and r["status"] != "failed" and not limit:
+            # a spawned agent that never got going is dropped, and its spawner told (one out of usage isn't: it
+            # works once the limit resets)
             with db.transaction(conn):
                 spawning.never_started(conn, r["member_id"], fields.get("error"))
         if fields.get("status") in ("done", "failed", "cancelled"):
             with db.transaction(conn):        # what its node refused while it went: the agent's next wake
-                waking.run_ended(conn, conn.execute("SELECT * FROM agent_runs WHERE id = ?", (rid,)).fetchone())
+                run = conn.execute("SELECT * FROM agent_runs WHERE id = ?", (rid,)).fetchone()
+                waking.run_ended(conn, run)
+                if limit:
+                    unheard.limited(conn, run, limit)     # out of usage: kept until it resets, and said in the thread
+                elif fields["status"] == "done":
+                    unheard.worked(conn, r["member_id"])
         return one_run(conn, rid)
 
     @app.get("/api/runs")

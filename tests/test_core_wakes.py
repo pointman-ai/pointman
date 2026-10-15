@@ -423,6 +423,95 @@ def test_a_mention_refused_because_the_session_is_stuck_on_a_question_is_said(co
         assert said(barn["id"]) == []
 
 
+# Claude Code's words as sr-nixos's runs failed (thread 11406), and when that is: Oct 17, 8am in Rome is 06:00 UTC
+# (in 2036, so the limit is still to come whenever this runs)
+LIMIT = {"client": "claude", "resets_at": 2107836000.0,
+         "message": "You've hit your org's monthly spend limit · run /usage-credits to raise it, or visit "
+                    "claude.ai/admin-settings/usage · your weekly limit resets Oct 17, 8am (Europe/Rome)"}
+
+
+def test_an_agent_out_of_usage_says_so_until_a_run_works(core):
+    """thread 11406: sr-nixos was silent for 3.5 h while every run its node started failed at once on Claude's spend
+    limit. A run that ends at its account's limit (its node says so, and when it resets) gets a 🔇 note in its
+    thread, once; a mention of it in another thread meanwhile gets one at once; who_is_available has it out of
+    usage until then. A run that works clears it, and a limit after that is told again."""
+    from messageboard.server import db, unheard
+    from tests.test_board import call
+
+    c, mac, james = core["c"], core["mac"], core["james"]
+    ch = general(c, james)
+
+    def said(tid) -> list[str]:
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            return [r[0] for r in conn.execute("""SELECT m.body FROM messages m JOIN members a ON a.id = m.author_id
+                                                  WHERE a.handle = 'board' AND m.thread_id = ? ORDER BY m.id""",
+                                               (tid,))]
+        finally:
+            conn.close()
+
+    def until(check, secs=5):
+        deadline = time.time() + secs
+        while not check() and time.time() < deadline:
+            time.sleep(0.1)
+        return check()
+
+    def run_of(body, thread_id=None):
+        """A post for @scene, its wake taken by the node: the run it made."""
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": body, "thread_id": thread_id})
+        wake = command(ws)
+        assert wake["kind"] == "agent.wake", queue(core, wake)
+        c.patch(f"/api/requests/{wake['id']}", headers=mac, json={"status": "done", "message": "started"})
+        return wake["params"]["run_id"]
+
+    def limited(run):
+        r = c.patch(f"/api/runs/{run}", headers=mac, json={"status": "failed", "error": LIMIT["message"], "limit": LIMIT})
+        assert r.status_code == 200 and r.json()["status"] == "failed", r.text
+
+    note = ("🔇 `@scene` can't answer: its Claude account on studio is out of usage (it hit its org's monthly spend "
+            "limit) until Fri 17 Oct 06:00 UTC. Sign studio in to another account or raise the limit "
+            "(https://claude.ai/admin-settings/usage).")
+    with node(c, mac) as ws:
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"})
+        time.sleep(0.3)
+        loft = thread(c, james, ch, "Loft", "@scene relight the loft")
+        wake = command(ws)
+        c.patch(f"/api/requests/{wake['id']}", headers=mac, json={"status": "done", "message": "started"})
+        limited(wake["params"]["run_id"])
+        assert said(loft["id"]) == [note]
+        # out of usage: who_is_available and the apps' list have it away, and until when
+        text, _ = call(c, james, "who_is_available")
+        assert "@scene (out of usage until Fri 17 Oct 06:00 UTC · " in text, text
+        assert "@scene · wakes when mentioned" not in text
+        rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
+        assert rows["scene"]["status"] is None
+        # the same thread again: not told twice
+        limited(run_of("@scene are you there?", loft["id"]))
+        assert said(loft["id"]) == [note]
+        # a mention in another thread is told at once, and its run's failure doesn't tell it again
+        barn = thread(c, james, ch, "Barn", "@scene and the barn")
+        assert until(lambda: said(barn["id"])) == [note]
+        wake = command(ws)
+        c.patch(f"/api/requests/{wake['id']}", headers=mac, json={"status": "done", "message": "started"})
+        limited(wake["params"]["run_id"])
+        assert said(barn["id"]) == [note]
+        # its limit reset (another account, or the time came): a run that works clears it
+        assert c.patch(f"/api/runs/{run_of('@scene one more', loft['id'])}", headers=mac,
+                       json={"status": "done"}).status_code == 200
+        conn = db.connect(core["data"] / "board.db")
+        assert unheard.limits(conn, db.now()) == {}
+        conn.close()
+        text, _ = call(c, james, "who_is_available")
+        assert "@scene · wakes when mentioned" in text and "out of usage" not in text, text
+        # and a limit after that is told again
+        limited(run_of("@scene and the attic", loft["id"]))
+        assert said(loft["id"]) == [note, note]
+    # a limit that has reset is over without a run
+    conn = db.connect(core["data"] / "board.db")
+    assert unheard.limits(conn, LIMIT["resets_at"] + 1) == {}
+    conn.close()
+
+
 def test_the_agent_resumes_its_one_session_whatever_the_thread(core):
     """A new thread doesn't start a new session: the agent's one session id is resumed (agent_sessions), and
     the session its node says is open is the one it keeps."""

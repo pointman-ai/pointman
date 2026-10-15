@@ -97,6 +97,19 @@ def test_an_overdue_promise_gets_one_reminder(env):
     assert thread(c, james, root) == []
 
 
+def test_an_agent_out_of_usage_isnt_reminded_until_its_limit_resets(env):
+    """thread 11406: a ⏰ to an agent whose account is out of usage only wakes a run that fails at once (unheard.py
+    has it out of usage until its limit resets): it's reminded once the limit has reset."""
+    c, james, conn, ids, root = setup(env)
+    mid = post(conn, ids["scene"], root, "On it: relighting, about 1h.", expect="1h")
+    age(conn, mid, 75 * 60)
+    conn.execute("INSERT INTO agent_limits (member_id, client, resets_at, message, at) VALUES (?, 'claude', ?, '', ?)",
+                 (ids["scene"], db.now() + 3600, db.now()))
+    assert thread_status.remind(conn) == []
+    conn.execute("UPDATE agent_limits SET resets_at = ?", (db.now() - 1,))
+    assert len(thread_status.remind(conn)) == 1
+
+
 def test_a_run_going_or_a_helper_at_work_isnt_overdue(env):
     c, james, conn, ids, root = setup(env)
     mid = post(conn, ids["scene"], root, "On it, about 30 min.", expect="30m")

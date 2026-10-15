@@ -22,7 +22,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, memory, needs, node_binding, pane_agents, panes, permissions, pins, secret_requests, sessions, spawning, splits, terminals, thread_status, vault
+from . import audit, avatars, board, charts, db, decisions, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, memory, needs, node_binding, pane_agents, panes, permissions, pins, secret_requests, sessions, spawning, splits, terminals, thread_status, unheard, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -1985,6 +1985,7 @@ def build(ctx) -> MCPServer:
                 out.append("Away (a mention waits until they next check their inbox; one not registered, nothing "
                            "wakes): " + ", ".join(
                                f"@{m['handle']} (" + ("not registered · " if not m["registered"] else "")
+                               + (f"out of usage {unheard.until(m['limited'])} · " if m["limited"] else "")
                                + (f"active {ago(m['last_active'])}" if m["last_active"] else "no activity yet") + ")"
                                for m in away))
             return "\n".join(out)

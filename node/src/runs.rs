@@ -815,7 +815,17 @@ impl Runs {
                 Some(e) => info!("run {run_id} {status}: {e}"),
                 None => info!("run {run_id} {status}"),
             }
-            let body = json!({"status": status, "summary": summary, "error": error, "cost_usd": cost});
+            let mut body = json!({"status": status, "summary": summary, "error": error, "cost_usd": cost});
+            // stopped at its account's limit (where it moved, every account it had): core says so in the thread
+            let now =
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+            let limits = last_limits(&p("json"));
+            if let Some(limit) = (status == "failed")
+                .then(|| crate::limits::of_run(&meta.client, error.as_deref(), limits.as_ref(), now))
+                .flatten()
+            {
+                body["limit"] = limit.json();
+            }
             let reported =
                 jobs::patch(&me.stream, &format!("/v1/node/runs/{run_id}"), &body, &format!("run {run_id}")).await;
             if reported {

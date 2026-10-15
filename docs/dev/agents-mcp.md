@@ -465,6 +465,15 @@ hand: `pointman agents move` it into its machine's node). An agent hears a menti
 session's channel is attached. Once a day per thread, agent and reason. who_is_available's "online" likewise
 means something hears the session: a node runs it, its channel's attached, or it's using the board now.
 
+**An agent out of usage** (thread 11406: sr-nixos was silent 3.5 h while every run failed at once on Claude's
+spend limit) says so the same way. Its node ends a run that stopped at its account's usage or spend limit failed,
+with `limit: {client, resets_at, message}` (node/src/limits.rs: Claude Code's rejected `rate_limit_event`, or
+Claude Code's and Codex's words; a resident session's from its StopFailure hook). Core keeps it (`agent_limits`)
+until it resets or a run of the agent's works, and @board says in the run's thread, and in any thread that
+mentions the agent meanwhile, that its account on that machine is out of usage until when, and where the limit is
+raised. who_is_available has it away, "out of usage until …"; @board's ⏰ reminders leave it be till then; and a
+spawned agent whose first run hits a limit isn't taken away. Once per thread while it lasts.
+
 One run per agent at a time. Anything that arrives during a run wakes the agent again once it
 ends.
 

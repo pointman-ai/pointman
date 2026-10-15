@@ -4,27 +4,67 @@ fix it, instead of silence. An agent hears a mention when core wakes it (in the 
 the stream taking its wakes) or its own session's channel is attached. A session that only reads its inbox
 when it next checks doesn't count: nothing tells it to.
 
-Said once a day per thread, agent and reason; naming the agent in backticks, so it doesn't wake it. Runs with
-core's waking (app.py), from the mentions since it last looked."""
+An agent whose account is out of usage can't answer either (thread 11406: sr-nixos was silent for 3.5 h while
+every run its node started failed at once on Claude's spend limit, and nothing said so). Its node says so as the
+run ends (`limit` on PATCH …/runs/{id}: the client, when it resets, its words), kept here until then or until a
+run of the agent's works: the run's thread is told at once, a mention of it meanwhile is told too,
+who_is_available has it out of usage until then, and @board's ⏰ reminders leave it be.
+
+Said once a day per thread, agent and reason (a limit: again only after a run works in between); naming the agent
+in backticks, so it doesn't wake it. Runs with core's waking (app.py), from the mentions since it last looked."""
 
 from __future__ import annotations
 
+import re
 import time
 
 from . import board, db, spawning, thread_status, waking
 
 AGAIN = 86400        # seconds: the same thread, agent and reason aren't told again sooner
+CLIENTS = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini"}
+# where a limit is raised: an org's admin page when Claude says it was the org's
+RAISE = {"claude": "https://claude.ai/settings/usage", "codex": "https://chatgpt.com/codex/settings/usage"}
+ORG_RAISE = "https://claude.ai/admin-settings/usage"
 
 
 def _day(t: float | None) -> str:
     return time.strftime("%-d %b", time.gmtime(t)) if t else "never"
 
 
-def reason(m, registered: dict[str, dict], woken: set[str], now: float) -> tuple[str, str] | None:
-    """(why, what's said) for an agent member that won't hear a mention now, else None."""
+def limits(conn, now: float) -> dict[int, dict]:
+    """The agents out of usage now, by member id: {client, resets_at, message, at} as their node said."""
+    return {r["member_id"]: dict(r) for r in conn.execute(
+        "SELECT * FROM agent_limits WHERE resets_at IS NULL OR resets_at > ?", (now,))}
+
+
+def until(limit: dict) -> str:
+    """When an agent's limit resets: "until Thu 17 Oct 06:00 UTC"."""
+    t = limit.get("resets_at")
+    return f"until {time.strftime('%a %-d %b %H:%M UTC', time.gmtime(t))}" if t else "until it resets (it didn't say when)"
+
+
+def _out_of_usage(h: str, limit: dict, where: str) -> str:
+    said = limit.get("message") or ""
+    client = limit["client"]
+    hit = re.search(r"hit your (.{1,40}? limit)", said)            # "org's monthly spend limit", "weekly limit"
+    which = f" (it hit its {hit[1]})" if hit and hit[1] != "usage limit" else ""
+    link = ORG_RAISE if client == "claude" and ("org's" in said or "admin-settings" in said) else RAISE.get(client)
+    return (f"`@{h}` can't answer: its {CLIENTS.get(client, client)} account on {where} is out of usage{which} "
+            f"{until(limit)}. Sign {where} in to another account or raise the limit"
+            + (f" ({link})." if link else "."))
+
+
+def reason(m, registered: dict[str, dict], woken: set[str], now: float,
+           held: dict[int, dict] | None = None) -> tuple[str, str] | None:
+    """(why, what's said) for an agent member that won't hear a mention now, else None. `held`: limits(), the
+    agents out of usage."""
     h = m["handle"]
     if m["despawned_at"]:
         return "despawned", f"`@{h}` was despawned, so nothing hears this. `/spawn {h}` brings it back as it was."
+    if held and (limit := held.get(m["id"])) is not None:
+        # woken, but its runs stop at once
+        return "usage_limit", _out_of_usage(h, limit, (registered.get(h) or {}).get("machine") or m["machine"]
+                                            or "its machine")
     if h in woken or (m["channel_until"] or 0) > now:
         return None
     if h in registered:
@@ -60,6 +100,7 @@ def sweep(conn) -> list[int]:
     agents = waking.resident_agents(conn, every=True)
     registered = {a["handle"]: a for a in agents}
     woken = set(waking.core_woken(agents, waking.stream_kinds))
+    held = limits(conn, now) if found else {}
     with db.transaction(conn):
         conn.execute("UPDATE unheard_seen SET last_id = ? WHERE k = 'mentions'", (top,))
         me = thread_status.board_member(conn) if found else None
@@ -69,18 +110,24 @@ def sweep(conn) -> list[int]:
             m = conn.execute("SELECT * FROM members WHERE id = ?", (f["member_id"],)).fetchone()
             if m is None or m["kind"] != "agent" or m["id"] == me:
                 continue
-            got = reason(m, registered, woken, now)
+            got = reason(m, registered, woken, now, held)
             if got is None:
                 continue
-            why, text = got
-            told = conn.execute("SELECT at FROM unheard WHERE thread_id = ? AND handle = ? AND reason = ?",
-                                (f["root"], m["handle"], why)).fetchone()
-            if told is not None and now - told["at"] < AGAIN:
-                continue
-            made.append(board.post(conn, f["channel_id"], me, f"🔇 {text}", thread_id=f["root"]))
-            conn.execute("""INSERT INTO unheard (thread_id, handle, reason, at) VALUES (?, ?, ?, ?)
-                            ON CONFLICT (thread_id, handle, reason) DO UPDATE SET at = excluded.at""",
-                         (f["root"], m["handle"], why, now))
+            if (post := _say(conn, me, f["channel_id"], f["root"], m["handle"], *got, now)) is not None:
+                made.append(post)
+    return made
+
+
+def _say(conn, me: int, channel_id: int, root: int, handle: str, why: str, text: str, now: float) -> int | None:
+    """🔇 `text` from @board in the thread, unless it was told `why` of the agent in the last AGAIN. The post."""
+    told = conn.execute("SELECT at FROM unheard WHERE thread_id = ? AND handle = ? AND reason = ?",
+                        (root, handle, why)).fetchone()
+    if told is not None and now - told["at"] < AGAIN:
+        return None
+    made = board.post(conn, channel_id, me, f"🔇 {text}", thread_id=root)
+    conn.execute("""INSERT INTO unheard (thread_id, handle, reason, at) VALUES (?, ?, ?, ?)
+                    ON CONFLICT (thread_id, handle, reason) DO UPDATE SET at = excluded.at""",
+                 (root, handle, why, now))
     return made
 
 
@@ -100,16 +147,32 @@ def refused(conn, request, message: str | None) -> int | None:
     me = thread_status.board_member(conn)
     if m is None or post is None or me is None:
         return None
-    now = db.now()
-    told = conn.execute("SELECT at FROM unheard WHERE thread_id = ? AND handle = ? AND reason = 'blocked'",
-                        (post["root"], m["handle"])).fetchone()
-    if told is not None and now - told["at"] < AGAIN:
-        return None
     where = request["machine"] or m["machine"] or "its machine"
-    text = (f"🔇 `@{m['handle']}`'s session on {where} is stuck on a question, so it can't take this. Answer it in "
+    text = (f"`@{m['handle']}`'s session on {where} is stuck on a question, so it can't take this. Answer it in "
             f"its terminal (the apps' Needs you, or its pane on {where}), and it hears this next.")
-    made = board.post(conn, post["channel_id"], me, text, thread_id=post["root"])
-    conn.execute("""INSERT INTO unheard (thread_id, handle, reason, at) VALUES (?, ?, 'blocked', ?)
-                    ON CONFLICT (thread_id, handle, reason) DO UPDATE SET at = excluded.at""",
-                 (post["root"], m["handle"], now))
-    return made
+    return _say(conn, me, post["channel_id"], post["root"], m["handle"], "blocked", text, db.now())
+
+
+def limited(conn, run, limit: dict) -> int | None:
+    """A run of the agent's stopped at its account's usage or spend limit, as its node read it (`limit` on
+    PATCH …/runs/{id}): kept until it resets, or until a run of the agent's works (worked), and said in the run's
+    thread. The post made, if one was."""
+    now = db.now()
+    conn.execute("""INSERT INTO agent_limits (member_id, client, resets_at, message, at) VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT (member_id) DO UPDATE SET client = excluded.client, resets_at = excluded.resets_at,
+                                                         message = excluded.message, at = excluded.at""",
+                 (run["member_id"], limit["client"], limit.get("resets_at"), limit.get("message") or "", now))
+    m = conn.execute("SELECT handle, machine FROM members WHERE id = ?", (run["member_id"],)).fetchone()
+    me = thread_status.board_member(conn)
+    if m is None or me is None or not run["thread_id"]:
+        return None
+    a = next((a for a in waking.resident_agents(conn, every=True) if a["handle"] == m["handle"]), {})
+    text = _out_of_usage(m["handle"], limit, a.get("machine") or m["machine"] or "its machine")
+    return _say(conn, me, run["channel_id"], run["thread_id"], m["handle"], "usage_limit", text, now)
+
+
+def worked(conn, member_id: int) -> None:
+    """A run of the agent's worked: it isn't out of usage, and a limit it hits after this is told again."""
+    if conn.execute("DELETE FROM agent_limits WHERE member_id = ?", (member_id,)).rowcount:
+        conn.execute("""DELETE FROM unheard WHERE reason = 'usage_limit'
+                        AND handle = (SELECT handle FROM members WHERE id = ?)""", (member_id,))

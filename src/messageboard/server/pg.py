@@ -1393,6 +1393,15 @@ CREATE TABLE IF NOT EXISTS unheard (
     at double precision NOT NULL,
     PRIMARY KEY (thread_id, handle, reason)
 );
+-- agents out of usage (unheard.py; thread 11406): what its node said when a run stopped at its account's usage or
+-- spend limit, kept until the reset it gave (resets_at, unix seconds; NULL: it didn't say) or a run that works
+CREATE TABLE IF NOT EXISTS agent_limits (
+    member_id bigint PRIMARY KEY,
+    client text NOT NULL,
+    resets_at double precision,
+    message text NOT NULL,
+    at double precision NOT NULL
+);
 -- the engagement log (engage.py; thread 9495): each visit of a person's to a thread or task, from where, how long
 -- and whether they read to the end or posted; and the navboost counts it makes, per subject, overall ('') and per
 -- search query (search.query_key), each decayed with rank.HALF_LIFE["nav"] from updated_at

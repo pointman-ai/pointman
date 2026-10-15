@@ -26,6 +26,9 @@ if 'wait' in prompt:
 if 'fail' in prompt:
     emit({'type': 'turn.failed', 'error': {'message': 'subscription expired'}})
     sys.exit(1)
+if 'out of usage' in prompt:
+    emit({'type': 'turn.failed', 'error': {'message': "You've hit your usage limit. Try again in 2 hours 30 minutes."}})
+    sys.exit(1)
 emit({'type': 'item.completed', 'item': {'id': 'i2', 'type': 'agent_message', 'text': 'Answered: ' + prompt}})
 emit({'type': 'turn.completed', 'usage': {'input_tokens': 10, 'output_tokens': 5}})
 "#;
@@ -168,6 +171,19 @@ async fn codex_provider_failure_and_stop_are_reported() {
     let ended = end(&mut core, 600).await;
     assert_eq!(ended["status"], "failed");
     assert_eq!(ended["error"], "subscription expired");
+    assert!(ended["limit"].is_null(), "{ended}");
+    // its account out of usage: when it resets, for core to say in the thread (limits.rs)
+    let before = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    send(&ctl, 33, "agent.wake", wake(&dir, 602, "out of usage"));
+    assert_eq!(report(&mut core, 33).await["status"], "done");
+    let ended = end(&mut core, 602).await;
+    let said = "You've hit your usage limit. Try again in 2 hours 30 minutes.";
+    assert_eq!(
+        (&ended["status"], &ended["limit"]["client"], &ended["limit"]["message"]),
+        (&json!("failed"), &json!("codex"), &json!(said))
+    );
+    let resets = ended["limit"]["resets_at"].as_i64().unwrap() - 9000;
+    assert!(resets >= before && resets <= before + 60, "{ended}");
     send(&ctl, 31, "agent.wake", wake(&dir, 601, "wait until stopped"));
     assert_eq!(report(&mut core, 31).await["status"], "done");
     core.call(10.0, |f| f["path"] == "/v1/node/runs/601" && f["body"]["activity"].is_string()).await.unwrap();

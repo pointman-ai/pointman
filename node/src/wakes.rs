@@ -1498,11 +1498,19 @@ impl Waker {
     }
 
     fn finish_run(&self, run_id: i64, status: &'static str, error: Option<String>) {
+        self.finish(run_id, status, error, None)
+    }
+
+    /// A run's end to core: with `limit` when it stopped at its account's limit (limits.rs).
+    fn finish(&self, run_id: i64, status: &'static str, error: Option<String>, limit: Option<crate::limits::Limit>) {
         self.live.lock().unwrap().remove(&run_id);
         self.keep();
         let mut body = json!({"status": status});
         if let Some(e) = &error {
             body["error"] = json!(e.chars().take(1000).collect::<String>());
+        }
+        if let Some(l) = &limit {
+            body["limit"] = l.json();
         }
         match &error {
             Some(e) => info!("run {run_id} {status}: {e}"),
@@ -2591,6 +2599,14 @@ impl Waker {
             }
             if let Some((mut status, error)) = run_end(state, r.seen_working, now() - r.started) {
                 let mut error = error.map(str::to_string);
+                // a usage limit stopped its turn (its StopFailure): idle as if done, it answered nothing
+                let limit = (status == "done")
+                    .then(|| self.status.get()?.limit_of(&r.handle))
+                    .flatten()
+                    .and_then(|said| crate::limits::of_run("claude", Some(&said), None, now() as i64));
+                if let Some(l) = &limit {
+                    (status, error) = ("failed", Some(l.message.clone()));
+                }
                 if let Some(v) = view.filter(|_| status == "done") {
                     // a model Claude Code can't use: it said so and went idle, as if the turn were done
                     let screen = self.sessions.screen(&v.pane, false).await.unwrap_or_default();
@@ -2601,7 +2617,7 @@ impl Waker {
                         continue; // stopped, or given another turn, while its screen was read
                     }
                 }
-                self.finish_run(r.run_id, status, error);
+                self.finish(r.run_id, status, error, limit);
             }
         }
         if changed {

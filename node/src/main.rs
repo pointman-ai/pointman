@@ -25,6 +25,7 @@ mod hooks;
 mod irohpaths;
 mod joined;
 mod jobs;
+mod limits;
 mod logs;
 mod lookups;
 mod mcp_bridge;

@@ -320,6 +320,9 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
     working, or after 30 s idle without being seen working (`wake.py`'s grace).
   - Failed with the reason when the command is refused, or when the session closes before it
     worked (after 5 s).
+  - Failed with `limit` (`{client, resets_at, message}`, limits.rs) when a usage limit stopped its turn (its
+    StopFailure): it goes idle as if done. A `claude -p` or Codex run that stops at its account's limit ends
+    the same way, so core says the agent is out of usage until then (thread 11406).
   - An `agent.prompt` for a run that's going on gives it another turn, done when that one is.
   - `agent.stop` ends a run still on that session (done if it had worked, else failed).
   - Runs are kept on disk (`<socket dir>/wakes.json`), so a restarted node still finishes them.

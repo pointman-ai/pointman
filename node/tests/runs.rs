@@ -1361,3 +1361,31 @@ async fn the_extensions_preparing_a_run_are_asked_at_once() {
     // and the wake, slow for it, says where its time went
     assert!(log.contains("agent.wake: @scene took 1.") && log.contains("s starting its run"), "{log}");
 }
+
+/// A stand-in claude whose account is out of usage, as sr-nixos's runs were (thread 11406): rejected, and
+/// Claude Code's words.
+const STANDIN_OUT: &str = r#"#!/bin/sh
+IFS= read -r line
+echo '{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":2107836000,"rateLimitType":"seven_day"}}'
+echo "{\"type\":\"result\",\"is_error\":true,\"result\":\"You've hit your org's monthly spend limit · your weekly limit resets Oct 17, 8am (Europe/Rome)\"}"
+while IFS= read -r l; do :; done
+"#;
+
+/// A run that stops at its account's limit (and has nowhere else to go) fails with the limit: the client, when it
+/// resets and its words, for core to say in the thread (limits.rs, unheard.py).
+#[tokio::test]
+async fn a_run_whose_account_is_out_of_usage_says_until_when() {
+    let dir = Scratch::new("runs-out");
+    let (mut core, node, ctl, folder) = run_node(&dir, STANDIN_OUT).await;
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 95, "kind": "agent.wake",
+                              "params": wake_of(14, &folder, "You are @scene. Relight the loft.")})))
+        .unwrap();
+    let end = core
+        .call(20.0, |f| f["path"] == "/v1/node/runs/14" && body_of(f)["status"].is_string())
+        .await
+        .unwrap_or_else(|| panic!("run 14 never ended:\n{}", node.log_text()));
+    let said = "You've hit your org's monthly spend limit · your weekly limit resets Oct 17, 8am (Europe/Rome)";
+    assert_eq!(body_of(&end)["status"], "failed", "{end}");
+    assert_eq!(body_of(&end)["error"], said);
+    assert_eq!(body_of(&end)["limit"], json!({"client": "claude", "resets_at": 2107836000, "message": said}));
+}
