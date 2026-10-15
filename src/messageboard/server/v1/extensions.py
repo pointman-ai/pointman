@@ -114,7 +114,10 @@ def nodes_running(request: Request, c: sqlite3.Connection, w: Workspace) -> dict
         info = pn["info"]
         machine = info.get("hostname")
         for e in info.get("extensions") or []:
-            if isinstance(e, dict) and e.get("id"):      # a heartbeat's odd entry is skipped
+            # a heartbeat's odd entry is skipped, and so is one the machine's node says on the stream already (the
+            # Rust node sends both: one line per node, irohnix, thread 10562 [11115])
+            if isinstance(e, dict) and e.get("id") and not any(n.machine == machine and n.via == "stream"
+                                                                for n in on.get(e["id"], [])):
                 events = e.get("events") if isinstance(e.get("events"), dict) else {}
                 events = {k: v for k, v in events.items() if isinstance(k, str) and isinstance(v, dict)}
                 on.setdefault(e["id"], []).append(ExtensionOnNodeOut(

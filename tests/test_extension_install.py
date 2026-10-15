@@ -117,3 +117,18 @@ def test_every_node_unless_it_says_and_one_that_connects_later_gets_it(env):  # 
     assert r.status_code == 202 and r.json()["scope"] == []
     assert next(i for i in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()
                 if i["id"] == "blender")["scope"] == []
+
+
+def test_a_node_on_the_stream_and_its_heartbeat_list_it_once(env):  # noqa: F811
+    """The Rust node says what runs on the stream and in its heartbeat: one line per node (irohnix, thread 10562
+    [11115])."""
+    c, mac = env["client"], env["mac"]
+    james = app_token(env["data"], "james", "iPhone")
+    running = [{"id": "blender", "version": "0.1.0", "state": "running"}]
+    hb = {"info": {"hostname": "studio", "extensions": running}}
+    assert c.post("/v1/node/agent/heartbeat", json=hb, headers=mac).status_code == 200
+    blender = lambda: next(i for i in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()  # noqa: E731
+                           if i["id"] == "blender")
+    assert [(n["machine"], n["via"]) for n in blender()["nodes"]] == [("studio", "heartbeat")]
+    with stream_node(c, mac, node="studio", machine="studio", kinds=["node_ping"], extensions=running):
+        assert [(n["machine"], n["via"]) for n in blender()["nodes"]] == [("studio", "stream")]
