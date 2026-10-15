@@ -55,6 +55,9 @@ class Node:
     kinds: list[str]
     token_name: str
     extensions: list[dict] = field(default_factory=list)   # [{id, version, state}] (docs/dev/extensions.md)
+    # the coding clients installed there, [{id, version, how}] (node/src/clients.rs): None from a node from before it
+    # said, whose spawns and wakes then go to it to decide
+    clients: list[dict] | None = None
     since: float = field(default_factory=db.now)
     last_seen: float = field(default_factory=db.now)
     send: Callable[[dict], Awaitable[None]] | None = field(default=None, repr=False)   # a frame to it (terminals)
@@ -63,7 +66,8 @@ class Node:
 
     def out(self) -> dict:
         return {"node": self.name, "machine": self.machine, "version": self.version, "via": "stream",
-                "protocol": self.protocol, "kinds": self.kinds, "extensions": self.extensions, "online": True,
+                "protocol": self.protocol, "kinds": self.kinds, "extensions": self.extensions, "clients": self.clients,
+                "online": True,
                 "since": self.since, "last_seen": self.last_seen}
 
 
@@ -113,6 +117,12 @@ class Streams:
         return any(n.machine == machine and n.bound and n.workspace_id == workspace_id and kind in n.kinds
                    for n in list(self.nodes.values()))
 
+    def clients_on(self, machine: str | None) -> set[str] | None:
+        """The coding clients the stream nodes on this machine have installed (node/src/clients.rs), or None when
+        none of them says (a node from before it did, or none on the stream): its node decides then."""
+        said = [n.clients for n in list(self.nodes.values()) if machine and n.machine == machine and n.clients is not None]
+        return {c["id"] for cs in said for c in cs} if said else None
+
     def kinds_on(self, machine: str | None) -> set[str]:
         """The request kinds a stream node on this machine has taken over: core gives those to it alone,
         so the Python node there stops claiming them (one job at a time, PRD step 4)."""
@@ -127,6 +137,14 @@ def _extensions(value) -> list[dict]:
     return [{"id": str(e.get("id"))[:64], "version": str(e.get("version") or "")[:32],
              "state": str(e.get("state") or "")[:16], **({"today": t} if (t := _today(e.get("today"))) else {})}
             for e in (value or []) if isinstance(e, dict) and e.get("id")][:64]
+
+
+def _clients(value) -> list[dict] | None:
+    """A node's clients as it said them, or None when it didn't (a node from before clients were extensions)."""
+    if not isinstance(value, list):
+        return None
+    return [{"id": str(c["id"])[:32], "version": str(c.get("version") or "")[:32], "how": str(c.get("how") or "")[:16]}
+            for c in value if isinstance(c, dict) and c.get("id")][:16]
 
 
 def _today(value) -> list[dict]:
@@ -401,7 +419,7 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                     machine=(str(hello["machine"])[:64] if hello.get("machine") else None),
                     version=str(hello.get("version") or "")[:32], protocol=hello["protocol"],
                     kinds=_kinds(hello.get("kinds")), token_name=p.name, extensions=_extensions(hello.get("extensions")),
-                    send=send, bound=bound, workspace_id=workspace_id)
+                    clients=_clients(hello.get("clients")), send=send, bound=bound, workspace_id=workspace_id)
         streams.nodes[conn_id] = node
         nodes_changed(workspace_id)         # node.updated for the apps
         streams.panes.node_back(node)       # its machine's waiting panes: claimed soon, or closed (panes.py)
@@ -412,7 +430,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
             def missing_installs() -> list[int]:
                 conn = db.connect(db_path)
                 try:
-                    return ext_scope.connected(conn, workspace_id, node.machine, {e["id"] for e in node.extensions})
+                    has = {e["id"] for e in node.extensions} | {c["id"] for c in node.clients or []}
+                    return ext_scope.connected(conn, workspace_id, node.machine, has)
                 finally:
                     conn.close()
             try:
@@ -548,6 +567,8 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                         node.kinds = _kinds(msg.get("kinds"))
                     if "extensions" in msg:
                         node.extensions = _extensions(msg.get("extensions"))
+                    if "clients" in msg:
+                        node.clients = _clients(msg.get("clients"))
                     nodes_changed(node.workspace_id)
                     poke.set()
                     log.info("stream: %s now takes %s", node.name, node.kinds or "nothing")

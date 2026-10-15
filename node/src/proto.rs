@@ -72,6 +72,9 @@ pub struct TodaySection {
 pub struct Offer {
     pub kinds: Vec<String>,
     pub extensions: Vec<Extension>,
+    /// The coding clients installed here (clients.rs), which its agents can run on. Always sent, so core tells a node
+    /// with none from one from before it reported them.
+    pub clients: Vec<crate::clients::Installed>,
 }
 
 #[derive(Serialize)]
@@ -83,6 +86,7 @@ pub struct Hello<'a> {
     pub version: &'a str,
     pub kinds: &'a [String],
     pub extensions: &'a [Extension],
+    pub clients: &'a [crate::clients::Installed],
 }
 
 impl<'a> Hello<'a> {
@@ -95,6 +99,7 @@ impl<'a> Hello<'a> {
             version: VERSION,
             kinds: &offer.kinds,
             extensions: &offer.extensions,
+            clients: &offer.clients,
         }
     }
 }
@@ -105,11 +110,12 @@ pub struct Update<'a> {
     pub t: &'static str,
     pub kinds: &'a [String],
     pub extensions: &'a [Extension],
+    pub clients: &'a [crate::clients::Installed],
 }
 
 impl<'a> Update<'a> {
     pub fn new(offer: &'a Offer) -> Self {
-        Update { t: "update", kinds: &offer.kinds, extensions: &offer.extensions }
+        Update { t: "update", kinds: &offer.kinds, extensions: &offer.extensions, clients: &offer.clients }
     }
 }
 
@@ -210,6 +216,9 @@ pub struct OfferChange {
     pub kinds: Option<Vec<String>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extensions: Option<Vec<Extension>>,
+    /// The node's own look at its clients (clients.rs), never a socket's word.
+    #[serde(skip)]
+    pub clients: Option<Vec<crate::clients::Installed>>,
 }
 
 /// The node's answer to one socket line. `error` is set when the node itself couldn't get an
@@ -243,12 +252,12 @@ mod tests {
 
     #[test]
     fn hello_and_update_match_the_doc() {
-        let offer = Offer { kinds: vec!["node_ping".to_string()], extensions: vec![] };
+        let offer = Offer { kinds: vec!["node_ping".to_string()], ..Default::default() };
         let v: Value = serde_json::to_value(Hello::new("studio", "studio", &offer)).unwrap();
         assert_eq!(
             v,
             serde_json::json!({"t": "hello", "protocol": 1, "node": "studio", "machine": "studio",
-                               "version": VERSION, "kinds": ["node_ping"], "extensions": []})
+                               "version": VERSION, "kinds": ["node_ping"], "extensions": [], "clients": []})
         );
         let offer = Offer {
             kinds: vec!["node_ping".into(), "resolve_render".into()],
@@ -258,12 +267,18 @@ mod tests {
                 state: "running".into(),
                 today: vec![],
             }],
+            clients: vec![crate::clients::Installed {
+                id: "codex".into(),
+                version: "0.154.0".into(),
+                how: "pointman".into(),
+            }],
         };
         let v: Value = serde_json::to_value(Update::new(&offer)).unwrap();
         assert_eq!(
             v,
             serde_json::json!({"t": "update", "kinds": ["node_ping", "resolve_render"],
-                               "extensions": [{"id": "resolve", "version": "1.0.0", "state": "running"}]})
+                               "extensions": [{"id": "resolve", "version": "1.0.0", "state": "running"}],
+                               "clients": [{"id": "codex", "version": "0.154.0", "how": "pointman"}]})
         );
         let section = TodaySection {
             id: "accounts".into(),
@@ -279,6 +294,7 @@ mod tests {
                 state: "running".into(),
                 today: vec![section],
             }],
+            ..Default::default()
         };
         let v: Value = serde_json::to_value(Update::new(&offer)).unwrap();
         assert_eq!(

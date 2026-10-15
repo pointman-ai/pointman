@@ -144,11 +144,7 @@ async fn report(core: &mut Mock, job: i64) -> Value {
 
 fn allow_with(dir: &Scratch, terminals: &str, questions: bool) -> String {
     let file = dir.path("allow.toml");
-    std::fs::write(
-        &file,
-        format!("folders = []\nclients = [\"claude\"]\nterminals = {terminals}\nquestions = {questions}\n"),
-    )
-    .unwrap();
+    std::fs::write(&file, format!("folders = []\nterminals = {terminals}\nquestions = {questions}\n")).unwrap();
     file.to_string_lossy().into_owned()
 }
 

@@ -5,7 +5,8 @@ have a sign-in of their own. Here:
 
 - **The workspace's list,** what Settings › Extensions shows: core's catalogue (registry.py, and the
   workspace's from their own repos, extension_releases.py), the workspace's MCP servers (kind `mcp`,
-  mcp_servers.py; James, thread 10562 [10780]), the nodes that run each, from the stream and from the Python
+  mcp_servers.py; James, thread 10562 [10780]), the coding clients agents run on (kind `client`: James, thread 10399
+  [10869]; each node installs one from npm itself), the nodes that run each, from the stream and from the Python
   nodes' heartbeats, where each is meant to be (`scope`, ext_scope.py), whether it's signed in, and what
   tells an app how to show a file (loupe, thread 868 [1763]).
 - **An MCP server** made, replaced or removed (PUT and DELETE …/extensions/{name}), and **grants**: an
@@ -105,6 +106,10 @@ def nodes_running(request: Request, c: sqlite3.Connection, w: Workspace) -> dict
             on.setdefault(e["id"], []).append(ExtensionOnNodeOut(node=encode("node", tokens[n.token_name]),
                                                                  machine=n.machine, via="stream",
                                                                  version=e.get("version"), state=e.get("state")))
+        for cl in n.clients or []:          # a client: installed there, by `pm add` (how: pointman) or its person
+            on.setdefault(cl["id"], []).append(ExtensionOnNodeOut(
+                node=encode("node", tokens[n.token_name]), machine=n.machine, via="stream",
+                version=cl.get("version") or None, state="installed", status={"how": cl.get("how") or ""}))
     for pn in python_nodes(c, w):
         info = pn["info"]
         machine = info.get("hostname")
@@ -187,14 +192,19 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
             sign_in = ExtensionSignInStateOut(per="person", signed_in=bool(on_machines), machines=on_machines)
         if m.behavior is not None:          # on once it's on for an agent; its node adds it to their runs
             state = "ready" if agents.get(i) else "available"
+        elif m.client is not None:          # agents run on it on each node that has it
+            state = "ready" if nodes else "available"
         else:
             state = "available" if not running else \
                 "needs_sign_in" if sign_in and not running & set(sign_in.machines) else "ready"
-        detail = {"server": m.mcp.url} if m.mcp else {}
+        detail = {"server": m.mcp.url} if m.mcp else {"npm": m.client.npm} if m.client else {}
         if m.links:                         # its links in posts, drawn as pills where it runs (649 [3299])
             detail["links"] = [x.model_dump() for x in m.links]
+        base = extension_out(m, source).model_dump()
+        if m.client is not None:
+            base["version"] = ""            # npm's, on each node (`nodes`): the entry's own isn't one anybody runs
         out.append(WorkspaceExtensionOut(
-            **extension_out(m, source).model_dump(), kind="behaviour" if m.behavior is not None else "extension",
+            **base, kind="behaviour" if m.behavior is not None else "client" if m.client is not None else "extension",
             scope=ext_scope.scope(c, w.id, i), runs_in=runs_in(m), adds=adds(m), state=state, sign_in=sign_in,
             nodes=nodes,
             could_add=sorted({h for h, ids in detected.items() if i in ids} - running - {None}),
@@ -278,6 +288,8 @@ def extension_package(ext: str, request: Request, version: str | None = None,
     the hash."""
     registry = getattr(request.app.state.ctx, "registry", None)
     build = ""
+    if registry is not None and ext in registry.manifests and registry.manifests[ext].client is not None:
+        raise ApiError(400, "invalid_request", f"{ext} is a client: each node installs it from npm (`pm add {ext}`)")
     if registry is not None and ext in registry.manifests:
         m, folder = _folder(request, ext)
         if version and version != m.extension.version:
@@ -376,8 +388,9 @@ def install_extension(ext: str, body: ExtensionInstallIn, request: Request, w: W
                       p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """Add an extension to nodes (owners and admins): every node unless `nodes` names some. Each node there now is
     sent a job: it fetches the package from core (the newest within `want`, which it keeps to from then on),
-    checks it, installs it in its own folder and starts it, if its own allowlist names it. A node that's off, or
-    joins later, is sent one when it connects. Follow each job."""
+    checks it, installs it in its own folder and starts it, if its own allowlist names it. A client (kind `client`)
+    it installs from npm instead, with no allowlist, unless its person installed one already (no `want`: npm's
+    newest). A node that's off, or joins later, is sent one when it connects. Follow each job."""
     m = _packaged(request, c, w, ext)
     if body.want:
         try:
@@ -392,7 +405,7 @@ def install_extension(ext: str, body: ExtensionInstallIn, request: Request, w: W
     with core_db.transaction(c):
         ext_scope.put(c, w.id, ext, scope, body.want, p.member_id)
         jobs = _jobs(c, w, p, ext, "extension.install", online_machines(request, c, w) if every else named,
-                     body.want, m.extension.version)
+                     body.want, None if m.client is not None else m.extension.version)
         ext_scope.changed(c, w.id, ext, "installed")
         audit.by(c, p, "extension.install", ext, {"nodes": body.nodes or ext_scope.ALL, "scope": scope,
                                                   "jobs": [j.job for j in jobs]}, w.id)
@@ -404,7 +417,8 @@ def install_extension(ext: str, body: ExtensionInstallIn, request: Request, w: W
 def uninstall_extension(ext: str, body: ExtensionNodesIn, request: Request, w: Workspace = Depends(workspace),
                         p=Depends(person), c: sqlite3.Connection = Depends(conn)):
     """Stop an extension on nodes and turn it off there (owners and admins): every node unless `nodes` names some.
-    It stays in the workspace's catalogue."""
+    It stays in the workspace's catalogue. A client goes from where `pm add` installed it; one its person installed
+    stays."""
     _packaged(request, c, w, ext)
     every = body.nodes is None or body.nodes == ext_scope.ALL
     named = [] if every else _named(request, c, w, body.nodes)

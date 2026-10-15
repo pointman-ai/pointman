@@ -23,28 +23,19 @@ use std::sync::Arc;
 use serde_json::{Map, Value};
 use tracing::info;
 
+use crate::clients::{self, label};
 use crate::jobs::{Outcome, FINISHED_IN_CORE};
 use crate::proto::Command;
 use crate::runs::off_runtime;
 use crate::sessions;
 use crate::stream::Stream;
-use crate::wakes::{find_claude, Allow, Waker, CLIENTS};
+use crate::wakes::{Allow, Waker};
 
 /// The job kinds this module answers.
 pub const KINDS: [&str; 3] = ["spawn", "despawn", "rename_agent"];
 
 pub fn is_spawn_kind(kind: &str) -> bool {
     KINDS.contains(&kind)
-}
-
-/// What the agent types are called (wake.py's AGENT_TYPES).
-fn label(kind: &str) -> &str {
-    match kind {
-        "claude" => "Claude Code",
-        "codex" => "Codex CLI",
-        "gemini" => "Gemini CLI",
-        other => other,
-    }
 }
 
 /// A handle as core makes them (board.py's rename, spawning.py's HANDLE): `[a-z0-9][a-z0-9_-]{0,31}`.
@@ -57,10 +48,12 @@ fn board_handle(h: &str) -> bool {
 }
 
 pub struct Options {
-    /// node-allow.toml: the roots a spawned agent's folder must be inside, and the clients.
+    /// node-allow.toml: the roots a spawned agent's folder must be inside.
     pub allow_file: PathBuf,
-    /// `claude`, if not the one on PATH.
-    pub claude: Option<PathBuf>,
+    /// Where a spawn's client is found (clients.rs), as wakes find it.
+    pub clients: clients::Search,
+    /// This machine, as `pm add <client> --nodes` names it when its client isn't installed.
+    pub machine: String,
     /// Where agents' token files are (the waker's `agents_dir`).
     pub agents_dir: PathBuf,
     /// Where wakes write each agent's MCP config, `<handle>.json`.
@@ -103,8 +96,12 @@ impl Spawns {
             return failed(format!("{handle:?} isn't a handle this node runs"));
         }
         let kind = kind.unwrap_or("claude");
-        if !CLIENTS.contains(&kind) {
-            return failed(format!("{} agents don't run on this node: it runs {}", label(kind), CLIENTS.join(", ")));
+        if !clients::RUNS.contains(&kind) {
+            return failed(format!(
+                "{} agents don't run on nodes yet: they run {}",
+                label(kind),
+                clients::RUNS.join(", ")
+            ));
         }
         let folder = match off_runtime(|| self.make_folder(kind, dir)) {
             Ok(f) => f,
@@ -140,14 +137,11 @@ impl Spawns {
         Outcome { status: FINISHED_IN_CORE, message: format!("@{handle} is ready"), result: None }
     }
 
-    /// The agent's folder, made where this node allows one, once the node can run its kind here.
+    /// The agent's folder, made where this node allows one, once the node can run its kind here: its client
+    /// installed (clients.rs).
     fn make_folder(&self, kind: &str, dir: &str) -> Result<PathBuf, String> {
         let allow = Allow::load(&self.opts.allow_file)?;
-        allow.check_client(kind)?;
-        let cli = if kind == "codex" { crate::codex::find() } else { self.opts.claude.clone().or_else(find_claude) };
-        if !cli.is_some_and(|c| c.is_file()) {
-            return Err(format!("{} isn't installed on this machine", label(kind)));
-        }
+        clients::check(&self.opts.clients, kind, &self.opts.machine)?;
         if dir.trim().is_empty() {
             return Err("the spawn doesn't say which folder".into());
         }
@@ -311,7 +305,7 @@ mod tests {
     fn allow(d: &Path, roots: &[&Path]) -> Allow {
         let file = d.join("node-allow.toml");
         let folders: Vec<String> = roots.iter().map(|r| format!("{:?}", r.to_string_lossy())).collect();
-        std::fs::write(&file, format!("folders = [{}]\nclients = [\"claude\"]\n", folders.join(", "))).unwrap();
+        std::fs::write(&file, format!("folders = [{}]\n", folders.join(", "))).unwrap();
         Allow::load(&file).unwrap()
     }
 
@@ -384,7 +378,8 @@ mod tests {
         let s = Spawns::new(
             Options {
                 allow_file: d.join("node-allow.toml"),
-                claude: None,
+                clients: clients::Search::here(None),
+                machine: "studio".into(),
                 agents_dir: d.join("agents"),
                 mcp_dir: mcp.clone(),
             },

@@ -22,8 +22,23 @@ is a step some have, like a VS Code extension asking you to log in (MB-237, shap
 | `node` | Its own process on a node: commands, agent tools, events, settings, outputs. Or an MCP server the node serves to its sessions ([below](#mcp-servers-through-the-node)). Or a behaviour: guidance, a `SKILL.md` the node adds to every run's prompt ([behaviors.md](behaviors.md)) | Nothing, a vault secret it's granted, its accounts (MB-216), or OAuth once per person for an MCP server | Resolve, Blender, Open Design, Rota, Spacesheep, Karpathy rules (`jamescalam/pointman-karpathy`) |
 | `core` | A service connected to the workspace once. GitHub's events (a PR opened, CI failed) arrive at core whether or not any node is on, so they can't belong to a node | The workspace's App install | GitHub |
 
-The manifest says which: `[run]` or `[behavior]` is `node` (a behaviour is installed on a node, which
-puts its text into each run's prompt; James, [3295]), and neither is `core`. The old
+The manifest says which: `[run]`, `[behavior]` or `[client]` is `node` (a behaviour is installed on a node, which
+puts its text into each run's prompt; James, [3295]), and none of them is `core`.
+
+**Clients are extensions** (James, thread 10399 [10869]: "the clients should be treated as extensions, so `pm add
+codex` should be all we need"). Claude Code, Codex CLI and Gemini CLI are catalogue entries of kind `client`
+(`extensions/claude`, `codex`, `gemini`), each only its npm package (`[client] npm`). There's no allow list: a node
+runs agents on any client it has installed, and says which in its hello (`clients`, [stream.md](stream.md#hello-and-welcome)),
+so core refuses a spawn or wake for one it hasn't got with `pm add <client> --nodes <machine>`.
+
+- `pm add codex` installs it on every node (or those `--nodes` names), and on a node that joins later: npm's newest,
+  with `npm install -g --prefix` into the node's own `~/.local/share/message-board/clients/codex`, from the node's
+  own table of packages (`node/src/clients.rs`), never core's word. Not npm's global folder: on a Mac a Homebrew
+  cask's link is there already, it can need root, and NixOS's is the read-only store.
+- A client its person installed (Homebrew, Claude's own installer, npm, nix) shows as installed, comes first, and is
+  never updated or removed from here: `pm add` leaves it as it is.
+- `pm upgrade` moves the node's copy to npm's newest; `pm remove codex` takes that folder away and nothing else.
+- node-allow.toml's old `clients = [...]` does nothing now, and the node says so when it starts. The old
 kinds (`extension`, `mcp`, `service`, and `login`, which went with Claude Design) are only in the
 old `…/integrations` paths, deprecated: neither the apps (MB-239) nor the CLI (MB-238) call them.
 
@@ -132,6 +147,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | `files[]` | `extensions` | yes | File types it understands, as `.blend` |
 | | `open_with` | no | The app a Mac opens them in ("Open in Blender") |
 | | `preview` | no | The command that turns such a file into something every app can show (`blender.preview`) |
+| `client` | `npm` | for the `client` kind | npm's package for a coding client agents run on (`@openai/codex`). Nothing else: no `run`, behaviour, files, links, rules or settings. The node installs from its own table, which must agree (a test checks) |
 | `mcp` | `url` | for the `mcp` kind | The MCP server's Streamable HTTP endpoint. The extension is its client, and sessions reach it with `mb mcp --server <id>` |
 | | `scopes`, `instructions` | no | The OAuth scopes to ask for; what sessions are told about it if the server says nothing |
 | `sessions` | `env` | for runs' hooks | The environment variables it may set on the agent runs its node starts (`CLAUDE_CODE_OAUTH_TOKEN`); the node drops any other, and never sets `MB_*`, `PATH` or `HOME` from one. With it, the node asks the extension before each run (`session.prepare`) and tells it how the run ended (`session.ended`). Rota picks each run's Claude account this way (thread 2255, MB-39) |

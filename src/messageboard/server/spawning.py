@@ -13,6 +13,10 @@ its type and machine, and its state: spawning, ready, failed or despawned), whic
 Who may despawn: a person, any spawned agent; an agent, only those it spawned itself (so agents a
 person spawned are theirs to remove). Its posts stay; its token and wake entry go.
 
+A machine runs a type when its node has the client installed (James, thread 10399 [10869]: no allow list, clients
+are extensions): its node says which on the stream, and a /spawn for one it hasn't got is refused here, saying
+`pm add <client> --nodes <machine>`. A node that hasn't said decides itself.
+
 A type can name its model (`claude:haiku`), and the "/" menu suggests the ones its client knows
 (models). A spawned agent whose run fails before it has said a word (a model Claude Code doesn't know)
 is despawned, its card says why, and @board tells whoever spawned it (never_started).
@@ -35,6 +39,23 @@ RUN_MODEL = re.compile(r"^[a-z0-9][a-z0-9.-]{0,99}$")     # as clients report th
 
 class SpawnError(board.BoardError):
     pass
+
+
+# the coding clients the stream nodes on a machine have installed, or None when its node hasn't said (app.py sets it
+# to Streams.clients_on)
+stream_clients = lambda machine: None  # noqa: E731
+
+
+def missing_client(machine: str | None, client: str | None) -> str | None:
+    """The client (as TYPES calls it) an agent of this type needs and its machine's node says it hasn't got; None
+    when it has, or hasn't said."""
+    have, client = stream_clients(machine), client or "claude"
+    return None if have is None or client in have else TYPES.get(client, client)
+
+
+def add_hint(client: str | None, machine: str | None) -> str:
+    """How to install a client there: `pm add codex --nodes nixos`."""
+    return f"`pm add {client or 'claude'} --nodes {machine}`"
 
 
 def machines(conn) -> list[str]:
@@ -214,6 +235,8 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
         machine = existing["spawned_machine"]       # brought back: where its files are (editor, 1018 [2452])
     else:
         machine = known[0]
+    if missing := missing_client(machine, kind):
+        raise SpawnError(f"{machine} doesn't have {missing}: {add_hint(kind, machine)} installs it, then spawn again")
     folder = (folder or "").strip() or prev.get("dir") or f"~/agents/{handle}"
     if thread_id is not None:
         root = board.message(conn, thread_id)

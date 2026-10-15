@@ -22,11 +22,7 @@ fn home(tag: &str) -> Scratch {
     let conf = dir.path("xdg/pointman");
     std::fs::create_dir_all(&conf).unwrap();
     let root = dir.path("agents").canonicalize().unwrap();
-    std::fs::write(
-        conf.join("node-allow.toml"),
-        format!("folders = [{:?}]\nclients = [\"claude\"]\n", root.to_string_lossy()),
-    )
-    .unwrap();
+    std::fs::write(conf.join("node-allow.toml"), format!("folders = [{:?}]\n", root.to_string_lossy())).unwrap();
     std::fs::create_dir_all(dir.path("bin")).unwrap();
     std::fs::write(dir.path("bin/claude"), "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(dir.path("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -40,7 +36,8 @@ async fn start(dir: &Scratch, claude: &Path) -> (Mock, Node, UnboundedSender<Ctl
         &core.url(),
         TOKEN,
         &["--kinds", KINDS, "--claude-bin", claude.to_str().unwrap()],
-        &[("HOME", dir.0.as_path())],
+        // clients only from bin/ (clients.rs), never this computer's own
+        &[("HOME", dir.0.as_path()), ("POINTMAN_CLIENTS_IN", &dir.path("bin"))],
     );
     let (_, hello, _, ctl) = core.hello(5.0).await.expect("hello");
     for k in KINDS.split(',') {
@@ -130,10 +127,20 @@ async fn a_spawn_outside_the_allowed_folders_or_of_another_type_is_refused() {
     assert!(message.contains("climbs out"), "{message}");
     assert!(!dir.path("outside/y").exists() && !dir.path("agents/new").exists());
 
+    // a client that isn't installed here: what installs it
     send(&ctl, 45, "spawn", json!({"handle": "scout", "type": "codex", "dir": "~/agents/scout"}));
     let (status, message) = ended(&core, 45, &node).await;
     assert_eq!(status, "failed");
-    assert!(message.contains("isn't allowed"), "{message}");
+    assert!(
+        message.starts_with("Codex CLI isn't installed on ") && message.contains("`pm add codex --nodes "),
+        "{message}"
+    );
+    send(&ctl, 48, "spawn", json!({"handle": "scout", "type": "gemini", "dir": "~/agents/scout"}));
+    let (status, message) = ended(&core, 48, &node).await;
+    assert_eq!(
+        (status.as_str(), message.as_str()),
+        ("failed", "Gemini CLI agents don't run on nodes yet: they run claude, codex")
+    );
 
     send(&ctl, 46, "spawn", json!({"handle": "../evil", "type": "claude", "dir": "~/agents/evil"}));
     let (status, message) = ended(&core, 46, &node).await;
@@ -171,11 +178,14 @@ async fn a_spawn_core_turns_down_fails_saying_why() {
 #[tokio::test]
 async fn a_spawn_where_claude_isnt_installed_is_refused() {
     let dir = home("noclaude");
+    std::fs::remove_file(dir.path("bin/claude")).unwrap();
     let (core, node, ctl) = start(&dir, &dir.path("bin/no-claude-here")).await;
     send(&ctl, 47, "spawn", json!({"handle": "scout", "type": "claude", "dir": "~/agents/scout"}));
-    assert_eq!(
-        ended(&core, 47, &node).await,
-        ("failed".to_string(), "Claude Code isn't installed on this machine".to_string())
+    let (status, message) = ended(&core, 47, &node).await;
+    assert_eq!(status, "failed");
+    assert!(
+        message.starts_with("Claude Code isn't installed on ") && message.contains("`pm add claude --nodes "),
+        "{message}"
     );
     assert!(!dir.path("agents/scout").exists());
 }

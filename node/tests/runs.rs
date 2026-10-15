@@ -46,11 +46,7 @@ async fn a_run_that_isnt_resident_is_claude_p_with_live_posts_and_its_end() {
     std::fs::write(&claude, STANDIN).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(
-        &allow,
-        format!("folders = [{:?}]\nclients = [\"claude\"]\n", folder.canonicalize().unwrap().to_string_lossy()),
-    )
-    .unwrap();
+    std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -165,7 +161,7 @@ async fn every_run_gets_the_behaviours_and_rules_of_the_nodes_extensions() {
     std::fs::write(
         &allow,
         format!(
-            "folders = [{:?}]\nclients = [\"claude\"]\nextensions = [\"sheep\", \"careful\"]\n",
+            "folders = [{:?}]\nextensions = [\"sheep\", \"careful\"]\n",
             folder.canonicalize().unwrap().to_string_lossy()
         ),
     )
@@ -233,11 +229,7 @@ async fn a_stopped_run_is_cancelled() {
     std::fs::write(&claude, "#!/bin/sh\nwhile IFS= read -r l; do sleep 30; done\n").unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(
-        &allow,
-        format!("folders = [{:?}]\nclients = [\"claude\"]\n", folder.canonicalize().unwrap().to_string_lossy()),
-    )
-    .unwrap();
+    std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -418,11 +410,7 @@ async fn a_run_carries_on_while_the_node_restarts_and_the_next_node_picks_it_up(
     std::fs::write(&claude, STANDIN).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(
-        &allow,
-        format!("folders = [{:?}]\nclients = [\"claude\"]\n", folder.canonicalize().unwrap().to_string_lossy()),
-    )
-    .unwrap();
+    std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -492,11 +480,7 @@ async fn a_run_that_ends_while_the_node_is_down_is_reported_by_the_next_node() {
     .unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(
-        &allow,
-        format!("folders = [{:?}]\nclients = [\"claude\"]\n", folder.canonicalize().unwrap().to_string_lossy()),
-    )
-    .unwrap();
+    std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -628,10 +612,7 @@ impl WithRota {
         let allow = dir.path("node-allow.toml");
         std::fs::write(
             &allow,
-            format!(
-                "folders = [{:?}]\nclients = [\"claude\"]\nextensions = []\n",
-                folder.canonicalize().unwrap().to_string_lossy()
-            ),
+            format!("folders = [{:?}]\nextensions = []\n", folder.canonicalize().unwrap().to_string_lossy()),
         )
         .unwrap();
         let agents = dir.path("agents");
@@ -820,11 +801,7 @@ async fn a_run_that_never_starts_is_stopped_and_started_again() {
     std::fs::write(&claude, STANDIN_STUCK_ONCE).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(
-        &allow,
-        format!("folders = [{:?}]\nclients = [\"claude\"]\n", folder.canonicalize().unwrap().to_string_lossy()),
-    )
-    .unwrap();
+    std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -894,11 +871,7 @@ async fn a_resume_of_a_session_never_saved_starts_it_afresh() {
     std::fs::write(&claude, STANDIN_NOTHING_TO_RESUME).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(
-        &allow,
-        format!("folders = [{:?}]\nclients = [\"claude\"]\n", folder.canonicalize().unwrap().to_string_lossy()),
-    )
-    .unwrap();
+    std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -962,11 +935,7 @@ async fn run_node(dir: &Scratch, script: &str) -> (Mock, Node, tokio::sync::mpsc
     std::fs::write(&claude, script).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(
-        &allow,
-        format!("folders = [{:?}]\nclients = [\"claude\"]\n", folder.canonicalize().unwrap().to_string_lossy()),
-    )
-    .unwrap();
+    std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -1305,10 +1274,7 @@ async fn run_node_with_prepare(
     let allow = dir.path("node-allow.toml");
     std::fs::write(
         &allow,
-        format!(
-            "folders = [{:?}]\nclients = [\"claude\"]\nextensions = []\n",
-            folder.canonicalize().unwrap().to_string_lossy()
-        ),
+        format!("folders = [{:?}]\nextensions = []\n", folder.canonicalize().unwrap().to_string_lossy()),
     )
     .unwrap();
     let agents = dir.path("agents");

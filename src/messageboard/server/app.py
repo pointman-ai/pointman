@@ -3434,9 +3434,11 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     # and its Needs you records show (needs.py): the machines whose nodes are on the stream, bound to them
     needs.streaming = lambda: {n.machine for n in streams.nodes.values() if n.bound and n.machine}
     waking.stream_kinds = streams.kinds_on  # and who a mention wakes (who_is_available)
+    spawning.stream_clients = streams.clients_on  # and the clients each machine's node has (spawns and wakes need theirs)
     # and the machines running each extension now, for one installed before it had a scope (ext_scope.py)
     ext_scope.running_on = lambda ws, ext: {n.machine for n in streams.nodes.values() if n.workspace_id == ws
-                                            and n.machine and any(e.get("id") == ext for e in n.extensions)}
+                                            and n.machine and any(e.get("id") == ext
+                                                                  for e in [*n.extensions, *(n.clients or [])])}
 
     @app.get("/api/nodes")
     def nodes(p: Principal = Depends(viewer), conn=Depends(get_db)):

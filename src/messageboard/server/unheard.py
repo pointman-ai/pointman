@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import time
 
-from . import board, db, thread_status, waking
+from . import board, db, spawning, thread_status, waking
 
 AGAIN = 86400        # seconds: the same thread, agent and reason aren't told again sooner
 
@@ -28,7 +28,11 @@ def reason(m, registered: dict[str, dict], woken: set[str], now: float) -> tuple
     if h in woken or (m["channel_until"] or 0) > now:
         return None
     if h in registered:
-        where = registered[h].get("machine") or "its machine"
+        a = registered[h]
+        where = a.get("machine") or "its machine"
+        if missing := spawning.missing_client(a.get("machine"), a.get("client")):
+            return "no_client", (f"`@{h}` runs on {missing}, which {where} doesn't have: "
+                                 f"{spawning.add_hint(a.get('client'), where)} installs it, and it hears this then.")
         return "offline", f"`@{h}` runs on {where}, whose node isn't on the stream now: it hears this once that's back."
     where = m["machine"] or "a machine"
     return "unrun", (f"`@{h}` isn't run by any node (a session on {where}, last seen {_day(m['last_seen'])}), so "

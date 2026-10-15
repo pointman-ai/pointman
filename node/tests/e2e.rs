@@ -198,7 +198,8 @@ async fn a_cancelled_job_is_stopped_and_reported() {
 async fn update_changes_kinds_without_reconnecting() {
     let dir = Scratch::new("update");
     let mut core = Mock::start(Opts::default()).await;
-    let node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    // clients only from an empty folder, so the update says none whatever this computer has
+    let node = Node::start_with_env(&dir, &core.url(), TOKEN, &[], &[("POINTMAN_CLIENTS_IN", &dir.path("none"))]);
     let (c1, hello, _, ctl) = core.hello(5.0).await.unwrap();
     assert_eq!(hello["kinds"], json!(["node_ping"]));
     node.socket_ready().await;
@@ -220,7 +221,7 @@ async fn update_changes_kinds_without_reconnecting() {
         })
         .await
         .expect("an update frame");
-    assert_eq!(frame, (c1, json!({"t": "update", "kinds": ["node_ping", "rescan"], "extensions": []})));
+    assert_eq!(frame, (c1, json!({"t": "update", "kinds": ["node_ping", "rescan"], "extensions": [], "clients": []})));
 
     // the next hello says the new kinds
     ctl.send(Ctl::Close).unwrap();

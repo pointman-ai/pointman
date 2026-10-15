@@ -278,6 +278,11 @@ impl Stream {
         self.state.lock().unwrap().offer.kinds.iter().any(|k| k == kind)
     }
 
+    /// The coding clients core last heard this node has (clients.rs).
+    pub fn clients(&self) -> Vec<crate::clients::Installed> {
+        self.state.lock().unwrap().offer.clients.clone()
+    }
+
     /// Changes what the node takes. Core hears at once (`update`) when the stream is up, else in the
     /// next `hello`. Returns the new offer, and whether it went to core now.
     pub fn change_offer(&self, change: OfferChange) -> (Offer, bool) {
@@ -287,6 +292,9 @@ impl Stream {
         }
         if let Some(e) = change.extensions {
             st.offer.extensions = e;
+        }
+        if let Some(c) = change.clients {
+            st.offer.clients = c;
         }
         st.offered += 1;
         let frame = serde_json::to_string(&Update::new(&st.offer)).expect("an update always encodes");
@@ -847,20 +855,23 @@ mod tests {
     #[test]
     fn offer_changes_go_to_core_now_or_at_the_next_hello() {
         let s =
-            Stream::with_wait(Duration::from_secs(1), Offer { kinds: vec!["node_ping".into()], extensions: vec![] });
+            Stream::with_wait(Duration::from_secs(1), Offer { kinds: vec!["node_ping".into()], ..Default::default() });
         // not connected: kept for the next hello
         let (offer, sent) = s.change_offer(OfferChange {
             kinds: Some(vec![" node_ping".into(), "rescan".into(), "".into(), "rescan".into()]),
-            extensions: None,
+            ..Default::default()
         });
         assert_eq!((offer.kinds.as_slice(), sent), (&["node_ping".to_string(), "rescan".to_string()][..], false));
         // a connection whose hello said the old offer hears the new one first thing
         let (tx, mut rx) = mpsc::unbounded_channel();
         s.attach(tx, 0);
         let f: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
-        assert_eq!(f, serde_json::json!({"t": "update", "kinds": ["node_ping", "rescan"], "extensions": []}));
+        assert_eq!(
+            f,
+            serde_json::json!({"t": "update", "kinds": ["node_ping", "rescan"], "extensions": [], "clients": []})
+        );
         // connected: at once
-        let (_, sent) = s.change_offer(OfferChange { kinds: Some(vec![]), extensions: None });
+        let (_, sent) = s.change_offer(OfferChange { kinds: Some(vec![]), ..Default::default() });
         assert!(sent);
         let f: serde_json::Value = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
         assert_eq!(f["kinds"], serde_json::json!([]));

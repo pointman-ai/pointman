@@ -1,0 +1,13 @@
+# Claude Code: a client agents run on (kind `client`; James, thread 10399 [10869]). `pm add claude` installs npm's
+# package on every node that has none (the node's own copy, node/src/clients.rs); one a person installed stays theirs.
+# Format: docs/dev/extensions.md.
+
+[extension]
+id = "claude"
+name = "Claude Code"
+version = "0.1.0"
+publisher = "aurelio"
+summary = "Anthropic's coding agent: agents spawned as claude run on it."
+
+[client]
+npm = "@anthropic-ai/claude-code"

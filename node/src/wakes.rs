@@ -2,9 +2,10 @@
 //! resident agents"; PRD step 2): the commands `agent.wake`, `agent.prompt` and `agent.stop`.
 //!
 //! - **The node is the last word on what runs.** Every wake is checked against an allowlist in the
-//!   node's own config (`node-allow.toml`: the folders agents may run in, and the clients), never
-//!   core's. Missing or empty, everything is refused. A wake's folder must resolve inside an allowed
-//!   root after `~` and symlinks, so a link out of a root doesn't get out.
+//!   node's own config (`node-allow.toml`: the folders agents may run in), never core's. Missing or
+//!   empty, everything is refused. A wake's folder must resolve inside an allowed root after `~` and
+//!   symlinks, so a link out of a root doesn't get out. Its client runs if it's installed here (clients.rs):
+//!   there's no list of clients (James, thread 10399 [10869]).
 //! - **No command lines from core.** The node builds argv from structured fields, each checked:
 //!   its own `claude`, the prompt first, `--permission-mode` from a fixed set, `--name`,
 //!   `--allowedTools` (tool names only), `--session-id` or `--resume` (a UUID), `--model` (a model
@@ -65,9 +66,6 @@ pub fn is_wake_kind(kind: &str) -> bool {
 /// Permission modes a wake may ask for.
 pub const PERMISSION_MODES: [&str; 4] = ["auto", "default", "acceptEdits", "plan"];
 
-/// The clients the node can run.
-pub const CLIENTS: [&str; 2] = ["claude", "codex"];
-
 /// A session idle this long after starting without being seen working is done (the waker's
 /// RESIDENT_GRACE).
 pub const GRACE_SECS: f64 = 30.0;
@@ -114,13 +112,11 @@ pub fn default_allow_file() -> PathBuf {
     config::config_dir().join("node-allow.toml")
 }
 
-/// What this node lets core run: `folders` (roots) and `clients`. The node's own, never core's.
+/// What this node lets core run: `folders` (roots), and the rest below. The node's own, never core's.
 #[derive(Deserialize, Default, Debug)]
 pub struct Allow {
     #[serde(default)]
     pub folders: Vec<String>,
-    #[serde(default)]
-    pub clients: Vec<String>,
     /// How sessions here may act without asking, set on this node only, never by core (an app or a
     /// stolen admin token could otherwise widen it; shipwright's review, thread 1809 [1875]).
     #[serde(default)]
@@ -233,22 +229,6 @@ impl Allow {
         ))
     }
 
-    pub fn check_client(&self, client: &str) -> Result<(), String> {
-        if self.clients.is_empty() {
-            return Err(format!(
-                "this node allows no clients: add clients = [\"claude\"] to {} (or `pointman allow`)",
-                self.file.display()
-            ));
-        }
-        if !self.clients.iter().any(|c| c == client) {
-            return Err(format!("the client {client:?} isn't allowed on this node ({})", self.file.display()));
-        }
-        if !CLIENTS.contains(&client) {
-            return Err(format!("this node runs {}, not {client:?}", CLIENTS.join(", ")));
-        }
-        Ok(())
-    }
-
     /// The folder, resolved, if it's inside an allowed root.
     pub fn check_folder(&self, folder: &str) -> Result<PathBuf, String> {
         let roots = self.roots();
@@ -341,8 +321,20 @@ pub fn ensure_agents_home(file: &Path) -> Result<bool, String> {
     Ok(true)
 }
 
-/// `pointman allow --folder <path>`: adds a root (resolved), making the file with clients =
-/// ["claude"] if there's none. Returns the folders now allowed. The file's other settings stay.
+/// An allowlist from before clients were extensions: its `clients = [...]` does nothing now (James, thread 10399
+/// [10869]), and this says so, for the node's start and `pointman allow`. None without one.
+pub fn old_clients_line(file: &Path) -> Option<String> {
+    let table: toml::Table = toml::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    let had = table.get("clients")?;
+    Some(format!(
+        "`clients = {had}` in {} does nothing now: a node runs every client it has installed (`pm add codex` \
+         installs one), so take that line out",
+        file.display()
+    ))
+}
+
+/// `pointman allow --folder <path>`: adds a root (resolved), making the file if there's none. Returns the
+/// folders now allowed. The file's other settings stay.
 pub fn allow_folder(file: &Path, folder: &str) -> Result<Vec<String>, String> {
     let real = expand(folder).canonicalize().map_err(|e| format!("{folder}: {e}"))?;
     if !real.is_dir() {
@@ -353,10 +345,8 @@ pub fn allow_folder(file: &Path, folder: &str) -> Result<Vec<String>, String> {
     if !allow.folders.iter().any(|f| expand(f).canonicalize().ok().as_deref() == Some(Path::new(&real))) {
         allow.folders.push(real);
     }
-    let clients = if allow.clients.is_empty() { vec!["claude".to_string()] } else { allow.clients.clone() };
     edit_allow(file, |t| {
         t.insert("folders".into(), toml::Value::Array(allow.folders.iter().map(|f| f.as_str().into()).collect()));
-        t.insert("clients".into(), toml::Value::Array(clients.iter().map(|c| c.as_str().into()).collect()));
     })?;
     Ok(allow.folders)
 }
@@ -494,8 +484,8 @@ fn edit_allow(file: &Path, change: impl FnOnce(&mut toml::Table)) -> Result<(), 
     let body = toml::to_string(&table).map_err(|e| e.to_string())?;
     let text = format!(
         "# What this node lets core run (docs/dev/sessions.md): agents only in these folders (and\n\
-         # folders inside them, after ~ and symlinks), and only these clients; the terminals the apps\n\
-         # may open (MB-259). Never from core.\n{body}"
+         # folders inside them, after ~ and symlinks); the terminals the apps may open (MB-259). Never\n\
+         # from core.\n{body}"
     );
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -946,20 +936,9 @@ pub fn argv(
     a
 }
 
-/// This machine's `claude` (wake.py's `find_claude`).
+/// This machine's `claude` (wake.py's `find_claude`): the person's own, else the node's copy (clients.rs).
 pub fn find_claude() -> Option<PathBuf> {
-    let home = config::home();
-    let on_path = std::env::var_os("PATH")
-        .and_then(|p| std::env::split_paths(&p).map(|d| d.join("claude")).find(|c| c.is_file()));
-    on_path
-        .into_iter()
-        .chain([
-            PathBuf::from("/opt/homebrew/bin/claude"),
-            home.join(".local/bin/claude"),
-            PathBuf::from("/usr/local/bin/claude"),
-            home.join(".claude/local/claude"),
-        ])
-        .find(|p| p.is_file())
+    crate::clients::Search::here(None).find("claude")
 }
 
 // ------------------------------------------------------------------------------- runs
@@ -1301,7 +1280,8 @@ pub fn mcp_dir(state_dir: &Path) -> PathBuf {
 
 pub struct Options {
     pub allow_file: PathBuf,
-    pub claude: Option<PathBuf>,
+    /// Where a wake's client is found (clients.rs): the claude `--claude-bin` names, the person's own, the node's copy.
+    pub clients: crate::clients::Search,
     pub board: Board,
     pub relay: Relay,
     /// Where MCP configs and the runs file go.
@@ -1792,7 +1772,8 @@ impl Waker {
         let mut wake = wake;
         let allow = Allow::load(&self.opts.allow_file)?;
         let folder = allow.check_folder(&wake.folder)?;
-        allow.check_client(&wake.client)?;
+        // any client it has installed (clients.rs): the one the node was given, the person's own, or the node's copy
+        let cli = crate::clients::check(&self.opts.clients, &wake.client, &self.opts.relay.machine)?;
         allow.apply_to(&mut wake)?;
         // the extensions installed here are every agent's (James, thread 6914 [9835]): each behaviour's guidance
         // (MB-93) and each one's permission rules, whatever the agent's own settings
@@ -1805,11 +1786,6 @@ impl Waker {
         let added = crate::behaviors::add(&wake.prompt, &wake.client, &exts);
         wake.prompt = added.prompt;
         wake.add_dirs = added.folders;
-        let cli = if wake.client == "codex" {
-            crate::codex::find().ok_or("Codex CLI isn't installed on this machine")?
-        } else {
-            self.opts.claude.clone().or_else(find_claude).ok_or("claude isn't installed on this machine")?
-        };
         let given = expand(&wake.folder);
         let (token, local) = self.opts.board.find(&wake.handle, &[given.as_path(), folder.as_path()]);
         let token = token.or_else(|| (token_later && !write).then(String::new)).ok_or_else(|| {
@@ -1825,7 +1801,7 @@ impl Waker {
         let servers: Vec<String> =
             config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
         if wake.client == "codex" {
-            let (argv, env) = crate::codex::setup(&self.opts.state_dir, &wake, &config["mcpServers"])?;
+            let (argv, env) = crate::codex::setup(&cli, &self.opts.state_dir, &wake, &config["mcpServers"])?;
             return Ok(Configured { wake, folder, argv, env, servers });
         }
         let file = if write {
@@ -2731,7 +2707,7 @@ mod tests {
     fn permission_mode_and_tools_are_the_nodes_not_cores() {
         let d = scratch("perm");
         let file = d.join("allow.toml");
-        std::fs::write(&file, "folders = [\"/tmp\"]\nclients = [\"claude\"]\n").unwrap();
+        std::fs::write(&file, "folders = [\"/tmp\"]\n").unwrap();
         let mut w = parse_wake(&with("permission_mode", json!("acceptEdits"))).unwrap();
         w.allowed_tools = vec!["Read".into()];
         Allow::load(&file).unwrap().apply_to(&mut w).unwrap();
@@ -2739,7 +2715,11 @@ mod tests {
             (w.permission_mode.as_str(), w.allowed_tools.clone()),
             ("auto", vec!["mcp__message-board".to_string()])
         );
-        std::fs::write(&file, "folders = [\"/tmp\"]\nclients = [\"claude\"]\npermission_mode = \"plan\"\nallowed_tools = [\"mcp__message-board\", \"Read\"]\n").unwrap();
+        std::fs::write(
+            &file,
+            "folders = [\"/tmp\"]\npermission_mode = \"plan\"\nallowed_tools = [\"mcp__message-board\", \"Read\"]\n",
+        )
+        .unwrap();
         Allow::load(&file).unwrap().apply_to(&mut w).unwrap();
         assert_eq!(w.permission_mode, "plan");
         std::fs::write(&file, "folders = [\"/tmp\"]\npermission_mode = \"bypassPermissions\"\n").unwrap();
@@ -3159,10 +3139,10 @@ mod tests {
     fn the_nodes_extensions_not_the_agents_behaviours() {
         // core's list of an agent's behaviours goes unread: the node's own are every run's (thread 6914 [9835])
         assert!(parse_wake(&with("behaviors", json!(["karpathy", 3]))).is_ok());
-        // the allowlist's extensions are read beside its folders and clients
+        // the allowlist's extensions are read beside its folders
         let d = scratch("ext");
         let file = d.join("allow.toml");
-        std::fs::write(&file, "folders = [\"/tmp\"]\nclients = [\"claude\"]\nextensions = [\"karpathy\"]\n").unwrap();
+        std::fs::write(&file, "folders = [\"/tmp\"]\nextensions = [\"karpathy\"]\n").unwrap();
         assert_eq!(Allow::load(&file).unwrap().extensions, vec!["karpathy"]);
     }
 
@@ -3194,7 +3174,6 @@ mod tests {
         // missing: nothing
         let none = Allow::load(&file).unwrap();
         assert!(none.check_folder("/tmp").unwrap_err().contains("allows no folders"));
-        assert!(none.check_client("claude").unwrap_err().contains("allows no clients"));
         // a root, a folder inside it, one outside, and a link out of the root
         let root = d.join("agents");
         std::fs::create_dir_all(root.join("scene")).unwrap();
@@ -3203,7 +3182,7 @@ mod tests {
         let folders = allow_folder(&file, root.to_str().unwrap()).unwrap();
         assert_eq!(folders, [root.to_string_lossy().into_owned()]);
         let allow = Allow::load(&file).unwrap();
-        assert_eq!(allow.clients, ["claude"]);
+        assert!(!std::fs::read_to_string(&file).unwrap().contains("clients"), "no list of clients");
         assert_eq!(allow.check_folder(root.join("scene").to_str().unwrap()).unwrap(), root.join("scene"));
         assert_eq!(allow.check_folder(root.to_str().unwrap()).unwrap(), root);
         let e = allow.check_folder(d.join("elsewhere").to_str().unwrap()).unwrap_err();
@@ -3217,7 +3196,6 @@ mod tests {
         // a root's name isn't a prefix match: agents2 isn't inside agents
         std::fs::create_dir_all(d.join("agents2")).unwrap();
         assert!(allow.check_folder(d.join("agents2").to_str().unwrap()).is_err());
-        assert!(allow.check_client("codex").unwrap_err().contains("isn't allowed"));
         // the file is owner-only, valid TOML, and adding the same root again changes nothing
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(allow_folder(&file, root.to_str().unwrap()).unwrap().len(), 1);
@@ -3227,17 +3205,37 @@ mod tests {
     }
 
     #[test]
+    fn an_old_list_of_clients_does_nothing_and_says_so() {
+        let d = scratch("old-clients");
+        let file = d.join("node-allow.toml");
+        assert_eq!(old_clients_line(&file), None, "no file");
+        std::fs::write(&file, "folders = [\"/tmp\"]\n").unwrap();
+        assert_eq!(old_clients_line(&file), None);
+        std::fs::write(&file, "folders = [\"/tmp\"]\nclients = [\"claude\"]\n").unwrap();
+        assert_eq!(
+            old_clients_line(&file).unwrap(),
+            format!(
+                "`clients = [\"claude\"]` in {} does nothing now: a node runs every client it has installed (`pm add \
+                 codex` installs one), so take that line out",
+                file.display()
+            )
+        );
+        // read as before, and left as it is when a folder's added
+        let allow = Allow::load(&file).unwrap();
+        assert_eq!(allow.folders, ["/tmp"]);
+        allow_folder(&file, d.to_str().unwrap()).unwrap();
+        assert!(old_clients_line(&file).is_some());
+    }
+
+    #[test]
     fn terminals_are_off_until_the_file_says_so() {
         let d = scratch("terms");
         let file = d.join("node-allow.toml");
         let none = Allow::load(&file).unwrap();
         assert!(none.check_terminal("shell").unwrap_err().contains("doesn't open shell terminals"));
         // the other settings stay when terminals are switched on, and when a folder is added after
-        std::fs::write(
-            &file,
-            "folders = [\"/tmp\"]\nclients = [\"claude\"]\npermission_mode = \"plan\"\nextensions = [\"karpathy\"]\n",
-        )
-        .unwrap();
+        std::fs::write(&file, "folders = [\"/tmp\"]\npermission_mode = \"plan\"\nextensions = [\"karpathy\"]\n")
+            .unwrap();
         assert_eq!(
             allow_terminals(&file, &["session".into(), " shell".into(), "session".into()]).unwrap(),
             ["session", "shell"]

@@ -41,7 +41,8 @@ it, rides on it.
 
 ```json
 {"t": "hello", "protocol": 1, "node": "studio", "machine": "studio", "version": "0.1.0",
- "kinds": ["node_ping"], "extensions": [{"id": "resolve", "version": "1.0.0", "state": "running"}]}
+ "kinds": ["node_ping"], "extensions": [{"id": "resolve", "version": "1.0.0", "state": "running"}],
+ "clients": [{"id": "claude", "version": "", "how": "cask"}, {"id": "codex", "version": "0.154.0", "how": "pointman"}]}
 ```
 
 - `kinds`: the request kinds this node takes. Core sends it commands of those kinds only, so a new node
@@ -51,6 +52,11 @@ it, rides on it.
 - `extensions`: the extensions it runs and their state (`docs/dev/extensions.md`); `kinds` includes
   each running extension's command kinds. An extension with sections for Today has `today: [{id, title,
   pane, target}]` too, from its manifest's `[[today]]` ([today.md](today.md#extensions-sections)).
+- `clients`: the coding clients installed there, which its agents can run on (James, thread 10399 [10869]:
+  no allow list; `node/src/clients.rs`). `version` is npm's, when it came from npm; `how` is `pointman`
+  for the copy `pm add` installed, else how its person did (npm, cask, formula, native, nix, other).
+  Core refuses a spawn or wake for a client that isn't there, saying `pm add <client> --nodes <machine>`.
+  A node that leaves `clients` out (one from before) decides itself.
 - `machine`: the computer it runs on. Commands meant for a machine (`requests.machine`) go only to a
   node on it.
 
@@ -119,13 +125,14 @@ is refused before the upgrade.
 
 ```json
 {"t": "cancel", "id": 412}
-{"t": "update", "kinds": ["node_ping", "resolve_render"], "extensions": [{"id": "resolve", "version": "1.0.0", "state": "running"}]}
+{"t": "update", "kinds": ["node_ping", "resolve_render"], "extensions": [{"id": "resolve", "version": "1.0.0", "state": "running"}], "clients": []}
 ```
 
 - **cancel:** a job this node has was cancelled (from the phone, or by whoever asked for it). The node
   stops it and reports it with `PATCH /v1/node/requests/{id}`.
 - **update:** what the node takes changed without reconnecting, e.g. an extension started, stopped or
-  failed. Either field may be left out. Core starts sending the new kinds' jobs at once.
+  failed, or a client was installed or removed (the node looks every 10 s, and right after `pm add`). Any
+  field may be left out. Core starts sending the new kinds' jobs at once.
 
 ## Liveness
 

@@ -247,7 +247,7 @@ fn change_kinds(change: OfferChange, ctx: &Ctx) -> (Offer, bool) {
     let own = clean_kinds(kinds.into_iter().chain(ctx.added_kinds.iter().cloned()));
     match &ctx.extensions {
         Some(x) => x.set_base_kinds(own),
-        None => ctx.stream.change_offer(OfferChange { kinds: Some(own), extensions: change.extensions }),
+        None => ctx.stream.change_offer(OfferChange { kinds: Some(own), extensions: change.extensions, clients: None }),
     }
 }
 

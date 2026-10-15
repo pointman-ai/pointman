@@ -599,11 +599,8 @@ async fn a_woken_run_gets_what_the_node_serves_and_none_of_claude_codes_own() {
     let folder = dir.path("scene");
     std::fs::create_dir_all(&folder).unwrap();
     let folder = folder.canonicalize().unwrap();
-    std::fs::write(
-        dir.path("allow.toml"),
-        format!("extensions = []\nfolders = [{:?}]\nclients = [\"claude\"]\n", folder.to_string_lossy()),
-    )
-    .unwrap();
+    std::fs::write(dir.path("allow.toml"), format!("extensions = []\nfolders = [{:?}]\n", folder.to_string_lossy()))
+        .unwrap();
     let claude = dir.path("bin/claude");
     std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
     std::fs::write(&claude, CLAUDE).unwrap();
@@ -713,7 +710,7 @@ async fn the_workspaces_servers_reach_the_agents_they_apply_to() {
         let extra = if stdio { "mcp_stdio = true\n" } else { "" };
         std::fs::write(
             dir.path("allow.toml"),
-            format!("extensions = []\nfolders = [{:?}]\nclients = [\"claude\"]\n{extra}", folder.to_string_lossy()),
+            format!("extensions = []\nfolders = [{:?}]\n{extra}", folder.to_string_lossy()),
         )
         .unwrap();
     };

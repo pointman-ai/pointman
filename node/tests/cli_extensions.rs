@@ -175,6 +175,8 @@ impl Machine {
             .env("POINTMAN_AGENT_CONFIG", self.dir.join("agent.toml"))
             .env("POINTMAN_AGENT_STATE", self.dir.join("state"))
             .env("POINTMAN_NODE_ALLOW", self.dir.join("node-allow.toml"))
+            // clients only from bin/, never this computer's own Homebrew ones
+            .env("POINTMAN_CLIENTS_IN", self.dir.join("bin"))
             .output()
             .unwrap();
         let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
@@ -310,12 +312,15 @@ fn add_list_and_upgrade_from_cores_package() {
     assert_eq!(m.state("enabled.json"), json!({"on": ["demo"], "off": []}));
     assert_eq!(
         m.ok(&["list", "--nodes", "studio"]),
-        format!("  {:<14} {:<10} {:<9} {:<12} up to date\n", "demo", "0.2.0", "process", "on")
+        format!(
+            "  {:<14} {:<10} {:<9} {:<12} up to date\n  {:<14} {:<10} {:<9} {:<12} installed by hand\n",
+            "demo", "0.2.0", "process", "on", "claude", "?", "client", "yours"
+        )
     );
 
     // an older release installed: list says so, upgrade fetches core's beside it
     m.older("demo", "0.2.0", "0.1.0");
-    assert!(m.ok(&["list", "--nodes", "studio"]).ends_with(" 0.1.0 → 0.2.0\n"));
+    assert!(m.ok(&["list", "--nodes", "studio"]).contains(" 0.1.0 → 0.2.0\n"));
     assert_eq!(
         m.ok(&["upgrade", "demo"]),
         "demo 0.1.0 → 0.2.0\n  the node starts it within 10 s, and stops the old version once it's running\n"
@@ -590,12 +595,31 @@ fn lists_the_workspace_and_other_nodes() {
     assert_eq!(
         m.ok(&["list", "--nodes", "studio,laptop"]).split_whitespace().collect::<Vec<_>>(),
         [
-            "studio:", "nothing", "added", "yet:", "pointman", "add", "<name>", "laptop:", "offline;", "as", "it",
-            "last", "reported", "blender", "0.1.0", "running"
+            "studio:",
+            "claude",
+            "?",
+            "client",
+            "yours",
+            "installed",
+            "by",
+            "hand",
+            "laptop:",
+            "offline;",
+            "as",
+            "it",
+            "last",
+            "reported",
+            "blender",
+            "0.1.0",
+            "running"
         ]
     );
     assert!(core.got.lock().unwrap().iter().all(|g| g.auth == format!("Bearer {TOKEN}"))); // the node's own token
-    assert_eq!(m.ok(&["list", "--nodes", "studio"]), "  nothing added yet: pointman add <name>\n");
+                                                                                           // nothing added, but this machine's claude (bin/claude, yours) is a client agents run on
+    assert_eq!(
+        m.ok(&["list", "--nodes", "studio"]),
+        format!("  {:<14} {:<10} {:<9} {:<12} installed by hand\n", "claude", "?", "client", "yours")
+    );
 }
 
 #[test]

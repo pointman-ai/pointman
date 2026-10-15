@@ -110,7 +110,7 @@ pointman-node run --server http://127.0.0.1:8765 --token-file /tmp/node.token --
 | `--herdr-session NAME` | `board`: the herdr session resident agents live in. Never herdr's default session; `default` is refused |
 | `--herdr-bin PATH` | `$MB_HERDR_BIN`, else `~/.local/bin/herdr`, else `herdr` |
 | `--herdr-config PATH` | herdr's own config; given, it's the config of the session's server when the node starts it |
-| `--allow-file PATH` | `~/.config/pointman/node-allow.toml`: the folders and clients core may run agents with (below) |
+| `--allow-file PATH` | `~/.config/pointman/node-allow.toml`: the folders core may run agents in, and more (below) |
 | `--claude-bin PATH` | `claude` on PATH, else `/opt/homebrew/bin/claude`, `~/.local/bin/claude`, `/usr/local/bin/claude`, `~/.claude/local/claude` |
 | `--claude-json PATH`, `--agents-dir PATH` (hidden; for tests) | `~/.claude.json`, `~/.config/pointman/agents`: where agents' board tokens are looked up |
 | `--key-file PATH` | this machine's key for secrets, the Python node's own file: `$MB_AGENT_STATE/secret.key`, else `~/Library/Application Support/message-board/agent/secret.key` on a Mac (`~/.local/state/message-board/agent/secret.key` elsewhere) |
@@ -275,16 +275,21 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
 
   ```toml
   folders = ["/Users/james/Documents/youtube"]   # roots: a wake's folder must be inside one
-  clients = ["claude"]
   ```
 
   - It's read for every wake, so an edit counts at once. Missing or empty, every wake is refused.
   - A wake's folder must resolve, after `~` and symlinks, inside an allowed root (compared by path
     component, so `agents2` isn't inside `agents`). A link out of a root resolves outside it and is
-    refused. So is a folder that doesn't exist here, and a client not in the list (the node runs
-    `claude` only).
+    refused. So is a folder that doesn't exist here.
   - `pointman allow --folder <path>` adds a root, resolved. If there's no file yet, it makes one,
-    owner-only, with `clients = ["claude"]`.
+    owner-only.
+- **Clients aren't in it** (James, thread 10399 [10869]): a wake runs on any client installed here
+  (`src/clients.rs`): the claude `--claude-bin` names, the person's own (PATH, Homebrew, `~/.local/bin`,
+  Claude's own installer), else the node's copy from `pm add codex` (npm's package in
+  `~/.local/share/message-board/clients/<name>`). One that isn't installed is refused with
+  `pm add <client> --nodes <machine>`. The node tells core which it has in its hello and updates
+  (`clients`), so core refuses those spawns and wakes itself. An old `clients = [...]` does nothing,
+  and the node's log and `pointman allow` say so.
 - **argv is built here, from checked fields only**, as `wake.py`'s `start()` builds it for claude.
   Any field that doesn't pass refuses the whole wake, so a refused flag never reaches argv.
   - This node's `claude`, then the prompt, always first. `--mcp-config` takes several values, and a
@@ -778,8 +783,8 @@ client. That's what it costs in return for one connection that's always open.
   turn in the same Codex conversation; its thread ID is kept against core's session ID. Each agent
   has a private Codex home under the node's state folder, with its Pointman MCP identity and the
   machine's subscription login. The board tools are approved automatically; shell commands keep
-  the workspace sandbox and cannot ask for approval. `plan` uses a read-only sandbox. Add `codex`
-  to `clients` in node-allow.toml before spawning it. Gemini is not yet supported. There's no
+  the workspace sandbox and cannot ask for approval. `plan` uses a read-only sandbox. `pm add codex`
+  installs it where it isn't. Gemini agents aren't supported yet (`pm add gemini` installs it). There's no
   per-agent idle limit here: core decides, with `agent.stop`. A cancel for an `agent.wake` already
   starting doesn't undo the start. The development-channels confirmation, if channels come back, needs its text
   found and a rule added.

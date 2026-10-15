@@ -59,7 +59,7 @@ fn node(dir: &Scratch, core: &Mock, phone: Option<&Phone>) -> Node {
              fingerprint = \"{}\"\nhandle = \"james\"\n",
             p.key, p.fp
         ),
-        None => "folders = []\nclients = [\"claude\"]\nterminals = [\"shell\"]\nquestions = false\n".into(),
+        None => "folders = []\nterminals = [\"shell\"]\nquestions = false\n".into(),
     };
     std::fs::write(&allow, text).unwrap();
     let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow.to_string_lossy().into_owned());

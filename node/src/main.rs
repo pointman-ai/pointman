@@ -9,6 +9,7 @@ mod behaviors;
 mod bench;
 mod claude_logs;
 mod cli;
+mod clients;
 mod config;
 mod codex;
 mod connectors;
@@ -216,17 +217,19 @@ enum Cmd {
     Channel(cli::board::ChannelArgs),
     // end P3
     // P1 (MB-330): extensions, cli/extensions.rs
-    /// Add an extension, on every node or each --nodes names; one that runs in core (GitHub) signs in. Not in the
-    /// workspace's catalogue yet: an owner's add brings it in. With --url or --command, an MCP server (added
+    /// Add an extension, on every node or each --nodes names: `pointman add codex` is all agents need to run on
+    /// Codex CLI (claude, codex and gemini are clients, from npm). One that runs in core (GitHub) signs in. Not in
+    /// the workspace's catalogue yet: an owner's add brings it in. With --url or --command, an MCP server (added
     /// again: changed)
     Add(cli::extensions::AddArgs),
     /// Move extensions to the newest version within their range (the old one runs until the new one has
-    /// started), then the node to the build core runs, and restart agents' sessions an earlier build of it
-    /// started, each when it's next idle
+    /// started), and clients `pointman add` installed to npm's newest, then the node to the build core runs, and
+    /// restart agents' sessions an earlier build of it started, each when it's next idle
     Upgrade(cli::extensions::UpgradeArgs),
-    /// Stop an extension on every node or each --nodes names (the catalogue keeps it); an MCP server goes everywhere
+    /// Stop an extension, or remove a client `pointman add` installed, on every node or each --nodes names (the
+    /// catalogue keeps it; a client you installed yourself stays); an MCP server goes everywhere
     Remove(cli::extensions::RemoveArgs),
-    /// The workspace's extensions and MCP servers, with the nodes running each (--nodes: those nodes')
+    /// The workspace's extensions, clients and MCP servers, with the nodes that have each (--nodes: those nodes')
     List(cli::extensions::ListArgs),
     /// Sign in to an MCP server (OAuth) or an extension that runs in core, once for you, for every node or --nodes'
     SignIn {
@@ -615,7 +618,7 @@ struct RunArgs {
     /// A herdr config for that session's server, when the node starts it [default: herdr's own]
     #[arg(long)]
     herdr_config: Option<PathBuf>,
-    /// What core may run here: folders and clients [default: ~/.config/pointman/node-allow.toml]
+    /// What core may run here: folders, terminals and more [default: ~/.config/pointman/node-allow.toml]
     #[arg(long)]
     allow_file: Option<PathBuf>,
     /// The claude to run [default: claude on PATH, else /opt/homebrew/bin, ~/.local/bin, ...]
@@ -648,7 +651,7 @@ struct RunArgs {
     /// did (reports.rs): on once this is the machine's only node
     #[arg(long)]
     reports: bool,
-    /// Where node health finds claude, codex, gemini, brew and npm, and nowhere else (tests)
+    /// Where node health, wakes and spawns find claude, codex, gemini, brew and npm, and nowhere else (tests)
     #[arg(long, hide = true)]
     health_tools: Option<PathBuf>,
 }
@@ -994,6 +997,9 @@ fn allow(a: AllowArgs) -> Result<()> {
             None => println!("{} needs a signature for shell, keys and answer once a device is trusted", file.display()),
         }
     }
+    if let Some(line) = wakes::old_clients_line(&file) {
+        println!("{line}");
+    }
     Ok(())
 }
 
@@ -1030,7 +1036,15 @@ async fn run(a: RunArgs) -> Result<()> {
     // the machine's node health is this node's to report, so its checks and fixes are too (MB-350)
     let added_kinds: Vec<String> = if a.reports { health::report::KINDS.map(String::from).to_vec() } else { vec![] };
     let base_kinds = stream::clean_kinds(cli::setup::expand_kinds(a.kinds).into_iter().chain(added_kinds.clone()));
-    let offer = proto::Offer { kinds: base_kinds.clone(), extensions: vec![] };
+    // the coding clients installed here, in the hello: core refuses a spawn or wake for one that isn't (clients.rs);
+    // wakes and spawns find them the same way
+    let given_claude = a.claude_bin.as_ref().map(|p| config::expand(p));
+    let client_search = match &a.health_tools {
+        Some(t) => clients::Search::only(config::expand(t), given_claude),
+        None => clients::Search::here(given_claude),
+    };
+    let offer =
+        proto::Offer { kinds: base_kinds.clone(), clients: clients::installed(&client_search), ..Default::default() };
     let url = config::stream_url(&cfg.server)?;
     let tls = if url.starts_with("wss://") { Some(stream::tls_config()?) } else { None };
     let (token, server) = (cfg.token.clone(), cfg.server.clone());
@@ -1086,6 +1100,10 @@ async fn run(a: RunArgs) -> Result<()> {
     let connection = tokio::spawn(stream.clone().run(link, cmd_tx, shutdown));
     logs::start(stream.clone(), machine_name.clone()); // its log lines to Grafana, while core passes them on
     let allow_file = a.allow_file.map(|p| config::expand(&p)).unwrap_or_else(wakes::default_allow_file);
+    clients::follow(stream.clone(), client_search.clone());
+    if let Some(line) = wakes::old_clients_line(&allow_file) {
+        warn!("{line}");
+    }
     if base_kinds.iter().any(|k| k == "spawn") {
         // every node's own folder for agents, allowed from its first start (James, thread 1018 [6064])
         match wakes::ensure_agents_home(&allow_file) {
@@ -1111,7 +1129,7 @@ async fn run(a: RunArgs) -> Result<()> {
     let waker = wakes::Waker::new(
         wakes::Options {
             allow_file: allow_file.clone(),
-            claude: claude_bin.clone(),
+            clients: client_search.clone(),
             board,
             relay: wakes::Relay { exe: std::env::current_exe()?, socket: socket_path.clone(), machine },
             state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
@@ -1129,7 +1147,8 @@ async fn run(a: RunArgs) -> Result<()> {
     let spawns = spawns::Spawns::new(
         spawns::Options {
             allow_file: allow_file.clone(),
-            claude: claude_bin.clone(),
+            clients: client_search.clone(),
+            machine: machine_name.clone(),
             agents_dir,
             mcp_dir: wakes::mcp_dir(&socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home)),
         },
@@ -1157,6 +1176,7 @@ async fn run(a: RunArgs) -> Result<()> {
         );
         x.set_files(files::Files::new(stream.clone(), Some(token.clone()), server.clone()));
         x.set_core(server.clone(), token.clone()); // the apps' installs fetch core's packages over HTTPS
+        x.set_clients(client_search.clone()); // and install clients from npm (pm add codex)
         x.set_core_url(&server);
         x.start();
         // rota picks each woken run's account (the waker's session hooks)
@@ -1402,7 +1422,7 @@ async fn update(socket: PathBuf, kinds: Vec<String>) -> Result<()> {
         .await
         .with_context(|| format!("no node on {} (is `pointman run` running?)", socket.display()))?;
     let (r, mut w) = s.into_split();
-    let change = proto::OfferChange { kinds: Some(stream::clean_kinds(kinds)), extensions: None };
+    let change = proto::OfferChange { kinds: Some(stream::clean_kinds(kinds)), ..Default::default() };
     let line = serde_json::json!({"id": 1, "update": change}).to_string() + "\n";
     w.write_all(line.as_bytes()).await?;
     let answer = BufReader::new(r).lines().next_line().await?.context("the node said nothing")?;

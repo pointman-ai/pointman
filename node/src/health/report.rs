@@ -232,6 +232,8 @@ impl Health {
             claude,
             cli: Arc::new(move |n: &str| match &tools {
                 Some(t) => Some(t.join(n)).filter(|p| p.exists()),
+                // a client as wakes find it, the node's own copy too (clients.rs)
+                None if crate::clients::named(n).is_some() => crate::clients::Search::here(None).find(n),
                 None => common::find_cli(n, &h),
             }),
             claude_json: self.o.claude_json.clone(),

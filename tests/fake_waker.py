@@ -23,7 +23,8 @@ class FakeNode:
     """A node on core's stream for one machine. Commands come in on a thread of their own; take() hands
     them out by kind and does what the Rust node does when it gets one."""
 
-    def __init__(self, http, headers, data, machine="studio", kinds=KINDS):
+    def __init__(self, http, headers, data, machine="studio", kinds=KINDS, clients: list[str] | None = None):
+        """`clients`: the coding clients it says it has (node/src/clients.rs); None, as a node from before them."""
         self.http, self.headers, self.data, self.machine = http, headers, data, machine
         self.got: queue.Queue = queue.Queue()
         self.held: list[dict] = []           # taken from the stream, not yet asked for
@@ -31,9 +32,16 @@ class FakeNode:
         self._ws = http.websocket_connect("/v1/stream", headers=headers)
         self.ws = self._ws.__enter__()
         self.ws.send_json({"t": "hello", "protocol": 1, "node": f"{machine}-rs", "machine": machine,
-                           "version": "0.1.0", "kinds": kinds})
+                           "version": "0.1.0", "kinds": kinds,
+                           **({"clients": [{"id": n, "version": "", "how": "cask"} for n in clients]}
+                              if clients is not None else {})})
         assert self.ws.receive_json()["t"] == "welcome"
         threading.Thread(target=self._read, daemon=True).start()
+
+    def say_clients(self, clients: list[str]) -> None:
+        """The clients installed here changed (`pm add codex`): an update says which, as the node's does."""
+        self.ws.send_json({"t": "update", "clients": [{"id": n, "version": "1.0.0", "how": "pointman"}
+                                                      for n in clients]})
 
     def _read(self):
         while True:

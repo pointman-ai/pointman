@@ -16,18 +16,6 @@ use serde_json::{json, Map, Value};
 
 use crate::wakes::{self, Wake};
 
-pub fn find() -> Option<PathBuf> {
-    let path =
-        std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("codex")).find(|p| p.is_file()));
-    path.into_iter()
-        .chain([
-            crate::config::home().join(".local/bin/codex"),
-            PathBuf::from("/opt/homebrew/bin/codex"),
-            PathBuf::from("/usr/local/bin/codex"),
-        ])
-        .find(|p| p.is_file())
-}
-
 fn private_write(path: &Path, text: &str) -> Result<(), String> {
     let mut f = std::fs::OpenOptions::new()
         .write(true)
@@ -45,9 +33,9 @@ pub type Run = (Vec<String>, Vec<(String, String)>);
 
 /// A separate Codex home per agent: its own board identity and sessions, using this machine's
 /// subscription login. Tokens stay in an owner-only config, never in the command line. User-wide
-/// MCP servers are imported only for `mcp = all`; the agent's Pointman server always replaces them.
-pub fn setup(state: &Path, wake: &Wake, servers: &Value) -> Result<Run, String> {
-    let bin = find().ok_or("Codex CLI isn't installed on this machine")?;
+/// MCP servers are imported only for `mcp = all`; the agent's Pointman server always replaces them. `bin`: the
+/// codex its wake found (clients.rs).
+pub fn setup(bin: &Path, state: &Path, wake: &Wake, servers: &Value) -> Result<Run, String> {
     let home = state.join("codex").join(&wake.handle);
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&home).map_err(|e| e.to_string())?;
     std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;

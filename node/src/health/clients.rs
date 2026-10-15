@@ -6,8 +6,9 @@
 //! - **Newest:** from where it was installed (a Homebrew cask or formula, npm); Claude's own installer
 //!   and anything else from npm; nothing for nix.
 //! - **Signed in:** `claude auth status --json`, `codex login status`; gemini has no way to ask.
-//! - **Fixes:** update the way it was installed; auth only says where to sign in; restart puts away
-//!   claude's idle resident sessions, since each run starts its own client.
+//! - **Fixes:** update the way it was installed (the node's own copy from `pm add` where it is, clients.rs); auth
+//!   only says where to sign in; restart puts away claude's idle resident sessions, since each run starts its own
+//!   client.
 
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -213,6 +214,12 @@ fn update(env: &Env, name: &str, path: &Path, renew: &dyn Fn() -> usize) -> Fixe
     let cmd = match how {
         "cask" => env.find("brew").map(|b| argv(&b, &["upgrade", "--cask", &pkg])),
         "formula" => env.find("brew").map(|b| argv(&b, &["upgrade", &pkg])),
+        // the node's own copy (`pm add`, clients.rs) is updated where it is, never into npm's global folder
+        "npm" if Path::new(&real(path)).starts_with(real(&crate::clients::dir_in(&env.home))) => {
+            let prefix = crate::clients::dir_in(&env.home).join(name).to_string_lossy().into_owned();
+            let to = format!("{pkg}@{}", before.latest.as_deref().unwrap_or("latest"));
+            env.find("npm").map(|n| argv(&n, &["install", "-g", "--prefix", &prefix, &to]))
+        }
         "npm" => env
             .find("npm")
             .map(|n| argv(&n, &["install", "-g", &format!("{pkg}@{}", before.latest.as_deref().unwrap_or("latest"))])),
@@ -467,6 +474,24 @@ mod tests {
             fix(&env, "codex", "update", &|| 0).unwrap_err(),
             "`upgrade --cask` failed: Error: codex: no such cask"
         );
+    }
+
+    #[test]
+    fn the_node_s_own_copy_is_updated_where_it_is() {
+        // `pm add codex` put it in the node's folder (clients.rs): npm updates it there, not in its global folder
+        let mut answers = SIGNED_IN.to_vec();
+        answers.push(("npm install -g --prefix", 0, "changed 1 package"));
+        let fake = Arc::new(Fake::new(&answers));
+        let env = test_env("clients-ours", fake.clone(), &["npm"], latest());
+        let prefix = crate::clients::dir_in(&env.home).join("gemini");
+        let pkg = prefix.join("lib/node_modules/@google/gemini-cli");
+        std::fs::create_dir_all(&pkg).unwrap();
+        std::fs::write(pkg.join("package.json"), r#"{"version": "0.3.2"}"#).unwrap();
+        std::fs::write(pkg.join("index.js"), "").unwrap();
+        std::os::unix::fs::symlink(pkg.join("index.js"), env.home.join("bin/gemini")).unwrap();
+        fix(&env, "gemini", "update", &|| 0).unwrap();
+        let prefix = prefix.display();
+        assert_eq!(fake.calls(), [format!("npm install -g --prefix {prefix} @google/gemini-cli@0.62.0")]);
     }
 
     #[test]

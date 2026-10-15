@@ -555,8 +555,9 @@ class ExtensionOnNodeOut(BaseModel):
     machine: str | None = None
     via: str = Field("stream", description="stream (the Rust node) | heartbeat (the Python node)")
     version: str | None = None
-    state: str | None = Field(None, description="running | starting | failed | off")
-    status: dict = Field({}, description="its latest status event, e.g. resolve.status or blender.status")
+    state: str | None = Field(None, description="running | starting | failed | off; installed (a client)")
+    status: dict = Field({}, description="its latest status event, e.g. resolve.status or blender.status; a client's "
+                                         "`how`: pointman (`pm add`'s copy), npm, cask, formula, native, nix, other")
     events: dict[str, dict] = Field({}, description="each event kind's latest, as the node last sent it, e.g. "
                                                     "rota.accounts (Python nodes' heartbeats; loupe, thread 2255 "
                                                     "[3517])")
@@ -584,10 +585,11 @@ class WorkspaceExtensionOut(ExtensionOut):
     """One of the workspace's extensions (MB-237; James, thread 2650 [3287]): anything added to Pointman,
     whether it runs in core (GitHub) or on nodes (Resolve, Rota, Spacesheep, behaviours, whose text the node
     adds to its runs' prompts, and the workspace's MCP servers: James, thread 10562 [10780])."""
-    kind: Literal["extension", "behaviour", "mcp"] = Field(
+    kind: Literal["extension", "behaviour", "mcp", "client"] = Field(
         "extension", description="extension (packaged: from core or its own repo) | behaviour (guidance an agent is "
                                  "granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed "
-                                 "the same way)")
+                                 "the same way) | client (a coding client agents run on: claude, codex, gemini; each "
+                                 "node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy)")
     scope: Scope = Field("all", examples=["all", ["mac-m4"]],
                          description="where it's meant to be: \"all\" (every node, ones that join later too) or "
                                      "machines' names. A packaged one installed before scopes: where it runs now")

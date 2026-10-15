@@ -329,10 +329,11 @@ yet; then the rest, and the Python waker retires agent by agent.
   (`channel_until`), core's waker sends the agent nothing.
 
 - **The node is the last word on what runs** (shipwright's condition). Every `agent.wake` is checked
-  against an allowlist in the node's own config, never core's: the folders agents may run in (roots),
-  and the clients. A wake outside it is refused (`failed`, with the reason), and the apps show that
-  on the agent. So a compromised core or a stolen admin app can't make a machine run an agent in an
-  arbitrary folder.
+  against an allowlist in the node's own config, never core's: the folders agents may run in (roots).
+  A wake outside it is refused (`failed`, with the reason), and the apps show that on the agent. So a
+  compromised core or a stolen admin app can't make a machine run an agent in an arbitrary folder. Its
+  client runs if it's installed there: there's no list of clients (James, thread 10399 [10869];
+  [cli.md](cli.md#clients-claude-code-codex-cli-gemini-cli)).
 - **What an agent may do without asking is the node's alone:** its permission mode and the tools it
   may use without asking come from the node's allowlist file (`permission_mode`, `allowed_tools`;
   `auto` and the board's tools by default), never from core, so neither an app nor a stolen admin

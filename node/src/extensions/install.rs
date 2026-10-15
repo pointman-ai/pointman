@@ -4,6 +4,9 @@
 //! (cli/extensions.rs), turned on in `extensions/enabled.json`, and started here: a version already running
 //! goes on until the new one is. Removing stops it and turns it off. What this machine could add (the
 //! heartbeat's `detected`) is reports.rs's.
+//!
+//! A coding client (kind `client`: claude, codex, gemini) is installed and removed here too, from npm into the
+//! node's own folder, never from core's packages and with no allowlist (clients.rs); core hears at once.
 
 use std::sync::Arc;
 
@@ -25,6 +28,38 @@ impl Extensions {
         *self.core.lock().unwrap() = Some((server, token));
     }
 
+    /// Where clients are looked for, as the node reports them (the claude it was given, if any).
+    pub fn set_clients(&self, search: crate::clients::Search) {
+        *self.clients.lock().unwrap() = Some(search);
+    }
+
+    fn client_search(&self) -> crate::clients::Search {
+        self.clients.lock().unwrap().clone().unwrap_or_else(|| crate::clients::Search::here(None))
+    }
+
+    /// A client's install or removal (clients.rs), off the runtime's threads; then core hears what's here, and
+    /// node health reports again. What to say.
+    async fn client_job(&self, id: &str, remove: bool, want: Option<&str>) -> Result<String, String> {
+        if want.is_some_and(|w| !w.is_empty()) {
+            return Err(format!("a client is installed at npm's newest: `pm add {id}`, with no version"));
+        }
+        let (search, id_, machine) = (self.client_search(), id.to_string(), self.opts.machine.clone());
+        let s = search.clone();
+        let out = tokio::task::spawn_blocking(move || {
+            if remove {
+                crate::clients::remove(&s, &id_, &machine)
+            } else {
+                crate::clients::install(&s, &id_, &machine)
+            }
+        })
+        .await
+        .unwrap_or_else(|e| Err(format!("{id}: {e}")));
+        if crate::clients::refresh(&self.stream, &search).await {
+            self.changed.notify_one();
+        }
+        out
+    }
+
     /// Whether this node takes the apps' adds and removes: beside the Python node, only once agent.toml's
     /// `moved` has "extensions" (daemon.py takes them until then), as [`Extensions::wanted`] runs them.
     pub fn manages(&self) -> bool {
@@ -37,10 +72,13 @@ impl Extensions {
     /// One of [`KINDS`], reported as the Python node's are.
     pub(super) async fn manage(self: &Arc<Self>, cmd: &Command) -> Outcome {
         let id = cmd.params.get("id").and_then(Value::as_str).unwrap_or("");
-        let out = if cmd.kind == "extension.remove" {
+        let want = cmd.params.get("want").and_then(Value::as_str);
+        let out = if crate::clients::named(id).is_some() {
+            self.client_job(id, cmd.kind == "extension.remove", want).await
+        } else if cmd.kind == "extension.remove" {
             self.remove(id).await
         } else {
-            self.install(id, cmd.params.get("want").and_then(Value::as_str)).await
+            self.install(id, want).await
         };
         match out {
             Ok(message) => Outcome { status: "done", message, result: None },

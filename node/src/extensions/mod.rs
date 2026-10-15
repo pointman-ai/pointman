@@ -187,6 +187,9 @@ pub struct Extensions {
     base_kinds: Mutex<Vec<String>>,
     /// core's URL and the node's token, for packages (install.rs)
     core: Mutex<Option<(String, String)>>,
+    /// where the coding clients are looked for, as the node's report has them (clients.rs): installs and removals
+    /// of one come here too, as kind `client` (install.rs)
+    clients: Mutex<Option<crate::clients::Search>>,
     /// whether the last offer had the apps' adds and removes ([`Extensions::manages`])
     managing: AtomicBool,
     /// sessions' MCP servers: their socket and whose sessions are whose (mcp.rs)
@@ -395,6 +398,7 @@ impl Extensions {
             offering: Mutex::new(()),
             base_kinds,
             core: Mutex::new(None),
+            clients: Mutex::new(None),
             managing: AtomicBool::new(false),
             mcp,
             jobs: Arc::default(),
@@ -992,7 +996,7 @@ impl Extensions {
         if self.docs().is_some() {
             kinds.push(docs_publish::KIND.into());
         }
-        self.stream.change_offer(OfferChange { kinds: Some(kinds), extensions: Some(extensions) })
+        self.stream.change_offer(OfferChange { kinds: Some(kinds), extensions: Some(extensions), clients: None })
     }
 
     /// `pointman-node update`: the node's own kinds are these from now on. Its extensions' stay, and this

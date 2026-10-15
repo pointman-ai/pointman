@@ -159,11 +159,14 @@ class StreamNode:
 
 
 @contextmanager
-def stream_node(c, headers, *, node: str, machine: str, kinds: list[str], extensions: list[dict] | None = None):
-    """The node's stream, open (core runs with MB_STREAM=1), after its hello (with the extensions it runs)."""
+def stream_node(c, headers, *, node: str, machine: str, kinds: list[str], extensions: list[dict] | None = None,
+                clients: list[dict] | None = None):
+    """The node's stream, open (core runs with MB_STREAM=1), after its hello (with the extensions it runs, and the
+    clients it has; None leaves them out, as a node from before them)."""
     with c.websocket_connect("/v1/stream", headers=headers) as ws:
         ws.send_json({"t": "hello", "protocol": 1, "node": node, "machine": machine, "version": "0.1.0",
-                      "kinds": kinds, "extensions": extensions or []})
+                      "kinds": kinds, "extensions": extensions or [],
+                      **({"clients": clients} if clients is not None else {})})
         welcome = ws.receive_json()
         assert welcome["t"] == "welcome", welcome
         yield StreamNode(ws)

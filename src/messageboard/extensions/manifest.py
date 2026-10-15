@@ -262,6 +262,14 @@ class Behavior(_Strict):
         return v
 
 
+class Client(_Strict):
+    """A coding client agents run on (the `client` kind: James, thread 10399 [10869]): Claude Code, Codex CLI, Gemini
+    CLI. A node runs any it has, the person's own install or the copy `pm add` put in the node's folder from npm, and
+    tells core which (the stream's `clients`), so a spawn or wake for one a node hasn't got is refused in core. The
+    node installs from its own table of packages (node/src/clients.rs), never from this."""
+    npm: str = Field(pattern=r"^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$", description="npm's package for it")
+
+
 class Credential(_Strict):
     """Something the extension needs from a person, as a form the apps draw (MB-154, James in thread 2255
     [2737]): rota's Claude accounts. The value is kept in the vault as `item` (`{label}` asked for), so the
@@ -349,6 +357,7 @@ class Manifest(_Strict):
     mcp: Mcp | None = None
     links: list[Link] = []
     behavior: Behavior | None = None
+    client: Client | None = None
     sessions: Sessions | None = None
     credentials: list[Credential] = []
     panels: list[Panel] = []
@@ -357,9 +366,9 @@ class Manifest(_Strict):
 
     @property
     def service(self) -> bool:
-        """Runs in core, not on a node (GitHub): nothing to install or start. A behaviour has no
+        """Runs in core, not on a node (GitHub): nothing to install or start. A behaviour or a client has no
         process either, but it's installed on nodes."""
-        return self.run is None and self.behavior is None
+        return self.run is None and self.behavior is None and self.client is None
 
     @property
     def binary(self) -> bool:
@@ -404,6 +413,9 @@ class Manifest(_Strict):
         # links are only how the apps draw its service's links (Spacesheep's pages), so a behaviour may have them
         if self.behavior is not None and (self.run or self.files):
             raise ValueError("a behaviour is guidance only: no [run] or files")
+        if self.client is not None and (self.run or self.behavior or self.files or self.links or self.permissions.rules
+                                        or self.settings.get("properties")):
+            raise ValueError("a client is its npm package only: no [run], behaviour, files, links, rules or settings")
         if self.run is not None and not self.extension.platforms:
             raise ValueError("extension.platforms: say where it runs")
         if self.binary and self.run.command[0] != f"bin/{ext}":

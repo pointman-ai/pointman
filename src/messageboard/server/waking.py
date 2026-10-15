@@ -21,7 +21,7 @@ import logging
 import time
 import uuid
 
-from . import agent_moves, audit, board, db, mcp_servers, otel, settings
+from . import agent_moves, audit, board, db, mcp_servers, otel, settings, spawning
 
 log = logging.getLogger("messageboard.waking")
 
@@ -113,10 +113,13 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
 
 
 def core_woken(agents: list[dict], kinds_on) -> dict[str, dict]:
-    """The agents core wakes now: their machine has a node on the stream taking agent.wake, and either
-    they're resident or that node takes RUNS too (`agents` from resident_agents(conn, every=True))."""
+    """The agents core wakes now: their machine has a node on the stream taking agent.wake, either they're
+    resident or that node takes RUNS too, and it has their client installed (spawning.missing_client; an agent
+    whose client isn't there keeps its posts until it is, and unheard.py says why). `agents` from
+    resident_agents(conn, every=True)."""
     return {a["handle"]: a for a in agents
-            if "agent.wake" in (k := kinds_on(a.get("machine"))) and (a.get("resident", True) or RUNS in k)}
+            if "agent.wake" in (k := kinds_on(a.get("machine"))) and (a.get("resident", True) or RUNS in k)
+            and not spawning.missing_client(a.get("machine"), a.get("client"))}
 
 
 # the request kinds the stream nodes on a machine take now (app.py sets it to Streams.kinds_on), for wakeable()

@@ -219,14 +219,6 @@ doc = "The folders agents may run in, and anywhere inside them (after `~` and sy
 source = "node/src/wakes.rs"
 
 [[group.setting]]
-key = "clients"
-type = "list"
-default = []
-values = ["claude"]
-doc = "The agent programs core may start here."
-source = "node/src/wakes.rs"
-
-[[group.setting]]
 key = "permission_mode"
 type = "enum"
 default = "auto"

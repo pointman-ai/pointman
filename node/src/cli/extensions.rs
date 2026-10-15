@@ -8,6 +8,10 @@
 //! (failed.json). `upgrade` with no names then updates the node itself (node_update.py), and `remove`
 //! puts back a client's MCP server the node had moved (mcp_move.put_back).
 //!
+//! A coding client (claude, codex, gemini: kind `client` in core's catalogue) is added, removed, listed and upgraded
+//! by the same commands (James, thread 10399 [10869]): npm's package in the node's own folder (clients.rs), never
+//! core's, with no allowlist to edit.
+//!
 //! The files are the Python node's, as they are, so both nodes and both CLIs read the same: node-allow.toml's
 //! `extensions` (edited as tomlkit does, comments kept), and in the node's state folder
 //! `extensions/enabled.json`, `requirements.json`, `failed.json`, and `mcp-moved.json`.
@@ -38,8 +42,9 @@ use crate::extensions::version;
 
 #[derive(clap::Args)]
 pub struct AddArgs {
-    /// Its name, with versions as uv has them: rota, rota==0.3.0, 'rota>=0.4,<1', rota@latest; or its repo
-    /// (owner/pointman-rota); or a folder, for development; or, with --url or --command, an MCP server's name
+    /// Its name, with versions as uv has them: rota, rota==0.3.0, 'rota>=0.4,<1', rota@latest; a client agents run
+    /// on (claude, codex, gemini), at npm's newest; or its repo (owner/pointman-rota); or a folder, for development;
+    /// or, with --url or --command, an MCP server's name
     pub spec: String,
     #[command(flatten)]
     pub nodes: NodesArg,
@@ -61,6 +66,7 @@ pub struct UpgradeArgs {
 
 #[derive(clap::Args)]
 pub struct RemoveArgs {
+    /// An extension, an MCP server, or a client `pointman add` installed (one you installed yourself stays)
     pub name: String,
     #[command(flatten)]
     pub nodes: NodesArg,
@@ -1282,6 +1288,9 @@ fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
         }
         None => parse_spec(spec)?,
     };
+    if crate::clients::named(&name).is_some() {
+        return add_client(here, &name, want.as_deref(), pick);
+    }
     // one version asked for: its release, if core hasn't kept it yet (core keeps what it's given)
     let exact = want.as_deref().filter(|w| w.starts_with("==") && !w.contains(',')).map(|w| format!("v{}", &w[2..]));
     let raw = here.raw()?;
@@ -1363,6 +1372,87 @@ fn add_on_this_node(
     }
     needs_you(&got);
     Ok(())
+}
+
+// ------------------------------------------------------------------------------- clients
+
+/// What a client added or removed here says after its line: the running node tells core itself.
+const CLIENT_HEARD: &str = "this node tells core within 10 s, and agents on it can run on it from then on";
+
+/// `pointman add codex` (James, thread 10399 [10869]): a client, npm's newest, on every node or each `--nodes`
+/// names. Every node: core sends each one a job, this one too, and remembers it for a node that joins later. One
+/// named here is installed by this command; the others by core's jobs. A node where the person installed it
+/// themselves keeps theirs. True when a node didn't take it.
+fn add_client(here: &Here, name: &str, want: Option<&str>, pick: &Pick) -> Result<bool> {
+    if want.is_some_and(|w| !w.is_empty()) {
+        return Err(said(format!(
+            "pointman add: {} is installed at npm's newest, so it takes no version: pointman add {name}",
+            crate::clients::label(name)
+        )));
+    }
+    let search = crate::clients::Search::here(None);
+    if here.only_here(pick) {
+        println!("{}", crate::clients::install(&search, name, &here.board.name).map_err(said)?);
+        println!("{CLIENT_HEARD}");
+        return Ok(false);
+    }
+    let r = reach(here, pick)?;
+    let mut bad = r.bad;
+    let every = matches!(pick, Pick::All);
+    if r.here && !every {
+        match crate::clients::install(&search, name, &here.board.name) {
+            Ok(line) => println!("{line}"),
+            Err(e) => {
+                println!("{}: {e}", here.board.name);
+                bad += 1;
+            }
+        }
+    }
+    let Some(nodes) = &r.send else { return Ok(bad > 0) };
+    let owner = Owner::new(&here.board);
+    let sent = match owner.install("Adding to nodes", name, nodes, None) {
+        // every node's job is followed, this one's among them
+        Ok(jobs) => jobs.into_iter().map(|(node, job)| Sent { node, doing: format!("adding {name}"), job }).collect(),
+        Err(e) => {
+            println!("{e}");
+            bad += 1;
+            vec![]
+        }
+    };
+    Ok(bad + owner.follow(sent)? > 0)
+}
+
+/// `pointman remove codex`: the copy `pointman add` installed, off every node or each `--nodes` names, as
+/// [`add_client`] adds it. One the person installed stays. True when a node didn't take it.
+fn remove_client(here: &Here, name: &str, pick: &Pick) -> Result<bool> {
+    let search = crate::clients::Search::here(None);
+    if here.only_here(pick) {
+        println!("{}", crate::clients::remove(&search, name, &here.board.name).map_err(said)?);
+        return Ok(false);
+    }
+    let r = reach(here, pick)?;
+    let mut bad = r.bad;
+    let every = matches!(pick, Pick::All);
+    if r.here && !every {
+        match crate::clients::remove(&search, name, &here.board.name) {
+            Ok(line) => println!("{line}"),
+            Err(e) => {
+                println!("{}: {e}", here.board.name);
+                bad += 1;
+            }
+        }
+    }
+    let Some(nodes) = &r.send else { return Ok(bad > 0) };
+    let owner = Owner::new(&here.board);
+    let sent = match owner.uninstall("Removing from nodes", name, nodes) {
+        Ok(jobs) => jobs.into_iter().map(|(node, job)| Sent { node, doing: format!("removing {name}"), job }).collect(),
+        Err(e) => {
+            println!("{e}");
+            bad += 1;
+            vec![]
+        }
+    };
+    Ok(bad + owner.follow(sent)? > 0)
 }
 
 /// `pointman add github`: it runs in core for the whole workspace, so adding it is signing it in.
@@ -1495,12 +1585,30 @@ pub fn upgrade(a: UpgradeArgs) -> Result<()> {
     Ok(())
 }
 
-/// `pointman upgrade`'s extensions (each named, else every one installed here): a line each. Returns
-/// whether one went wrong.
+/// `pointman upgrade`'s extensions (each named, else every one installed here): a line each, the clients `pointman
+/// add` installed first (to npm's newest; one you installed is yours to update). Returns whether one went wrong.
 fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
+    let search = crate::clients::Search::here(None);
+    let (clients, others): (Vec<&String>, Vec<&String>) =
+        asked.iter().partition(|n| crate::clients::named(n).is_some());
+    let clients: Vec<&str> =
+        if asked.is_empty() { search.ours_here() } else { clients.into_iter().map(String::as_str).collect() };
+    let mut client_trouble = false;
+    for name in &clients {
+        match crate::clients::upgrade(&search, name, &here.board.name) {
+            Ok(line) => println!("{line}"),
+            Err(e) => {
+                println!("{e}");
+                client_trouble = true;
+            }
+        }
+    }
+    if !asked.is_empty() && others.is_empty() {
+        return Ok(client_trouble); // only clients were named
+    }
     let base = &here.extensions_dir;
-    let names: Vec<String> = if !asked.is_empty() {
-        asked.to_vec()
+    let names: Vec<String> = if !others.is_empty() {
+        others.into_iter().cloned().collect()
     } else {
         let mut found: Vec<String> = std::fs::read_dir(base)
             .map(|d| {
@@ -1513,8 +1621,10 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
             .unwrap_or_default();
         found.sort();
         if found.is_empty() {
-            println!("No extensions here yet: pointman add <name>");
-            return Ok(false);
+            if clients.is_empty() {
+                println!("No extensions here yet: pointman add <name>");
+            }
+            return Ok(client_trouble);
         }
         found
     };
@@ -1522,7 +1632,7 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
     let raw = here.raw()?;
     let latest =
         catalogue(&raw).unwrap_or_else(|e| exit(format!("pointman upgrade: couldn't get core's catalogue: {e}")));
-    let mut trouble = false;
+    let mut trouble = client_trouble;
     for id in &names {
         let (bad, kept) = (failed_of(&failed, id), want.get(id));
         if base.join(id).join("extension.toml").exists() {
@@ -1652,6 +1762,13 @@ pub fn remove(a: RemoveArgs) -> Result<()> {
         return mcp_servers::remove(person, ws, name).or_else(|e| exit(format!("pointman remove: {e:#}")));
     }
     let pick = nodes::pick_all(&a.nodes.nodes).unwrap_or_else(|e| exit(format!("pointman remove: {e}")));
+    if crate::clients::named(name).is_some() {
+        match remove_client(&here, name, &pick) {
+            Ok(false) => return Ok(()),
+            Ok(true) => std::process::exit(1),
+            Err(e) => exit(e),
+        }
+    }
     if here.only_here(&pick) {
         return remove_on_this_node(&here, name);
     }
@@ -1869,7 +1986,16 @@ fn list_here(here: &Here) -> Result<()> {
     if let Some(why) = why {
         println!("  (core couldn't be reached, so its versions aren't shown: {why})");
     }
-    if rows.is_empty() {
+    // the clients agents run on here: those `pointman add` installed, and your own, which it leaves alone
+    let clients = crate::clients::installed(&crate::clients::Search::here(None));
+    for c in &clients {
+        let version = if c.version.is_empty() { "?" } else { c.version.as_str() };
+        let (state, how) =
+            if c.how == "pointman" { ("added", "") } else { ("yours", crate::clients::how_said(&c.how)) };
+        let line = format!("  {:<14} {version:<10} {:<9} {state:<12} {how}", c.id, "client");
+        println!("{}", line.trim_end());
+    }
+    if rows.is_empty() && clients.is_empty() {
         println!("  nothing added yet: pointman add <name>");
     }
     Ok(())
