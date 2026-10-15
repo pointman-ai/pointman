@@ -156,6 +156,20 @@ struct API {
         return try V1Models.channel(made, me: Directory.shared.me).orThrow()
     }
 
+    func renameChannel(_ id: Int, to name: String) async throws -> Channel {
+        let c = try await v1.renameChannel("ch_\(id)", in: try await ws(), to: name)
+        return try V1Models.channel(c, me: Directory.shared.me).orThrow()
+    }
+
+    func deleteChannel(_ id: Int) async throws {
+        try await v1.deleteChannel("ch_\(id)", in: try await ws())
+    }
+
+    func restoreChannel(_ id: Int) async throws -> Channel {
+        let c = try await v1.restoreChannel("ch_\(id)", in: try await ws())
+        return try V1Models.channel(c, me: Directory.shared.me).orThrow()
+    }
+
     func openDM(with handle: String) async throws -> Channel {
         let dm = try await v1.openDM(with: [handle], in: try await ws())
         return try V1Models.channel(dm, me: Directory.shared.me).orThrow()

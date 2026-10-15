@@ -409,6 +409,64 @@ keys = ["/"]
 doc = "Search the board"
 on = ["mac"]
 
+# Arranging the sidebar (James, thread 649 [11146]): folds and groups are yours, renames and deletes everyone's
+
+[[action]]
+id = "sidebar.fold"
+name = "Fold or Unfold"
+keys = ["f", "space"]
+doc = "Fold or unfold the selected heading (Projects, Channels or a group), or the one the selected row is in"
+on = ["mac"]
+
+[[action]]
+id = "sidebar.new_group"
+name = "New Group"
+keys = ["n"]
+doc = "Make a group of channels, with the selected channel in it, and type its name"
+on = ["mac"]
+
+[[action]]
+id = "sidebar.rename"
+name = "Rename"
+keys = ["r"]
+doc = "Rename the selected group, or the selected channel for everyone"
+on = ["mac"]
+
+[[action]]
+id = "sidebar.delete"
+name = "Delete"
+keys = ["d>d", "delete"]
+doc = "Delete the selected group (its channels go back to the list), or the selected channel for everyone, after asking"
+on = ["mac"]
+
+[[action]]
+id = "sidebar.move_down"
+name = "Move Down"
+keys = ["shift+j"]
+doc = "Move the selected channel down, into the group below at its group's end; or the selected group down"
+on = ["mac"]
+
+[[action]]
+id = "sidebar.move_up"
+name = "Move Up"
+keys = ["shift+k"]
+doc = "Move the selected channel up, into the group above at its group's top; or the selected group up"
+on = ["mac"]
+
+[[action]]
+id = "sidebar.move_to"
+name = "Move to Group"
+keys = ["m"]
+doc = "Move the selected channel to a group you pick, out of its group, or into a new one"
+on = ["mac"]
+
+[[action]]
+id = "sidebar.undo"
+name = "Undo"
+keys = ["u"]
+doc = "Bring back the channel or group you just deleted"
+on = ["mac"]
+
 # In the thread list (list.*), when it has the focus
 
 [[action]]

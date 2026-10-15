@@ -58,6 +58,13 @@ without pairing: `--args -DailiesServer http://127.0.0.1:8797 -DailiesToken mb_�
   copy its link and text; Esc goes back to typing, ← to the list. In a list, ↑↓ or J/K move through it, Return goes to the reply box and ? shows
   every key; in the reply box, ↑ when it's empty edits your last post and Esc goes back to the
   list.
+- **Sidebar:** yours to arrange, the same on each of your devices (`app.sidebar.*`). Projects
+  and Channels fold, and channels go in groups of your own that fold too; channels in no group
+  stay in the list under Channels. With the sidebar focused (⌥⌘1): F or Space folds, N makes a
+  group (the selected channel in it), R renames a group or a channel (for everyone), DD deletes
+  one (a channel after asking, with Undo, U), ⇧J ⇧K move a channel along and out of its group or
+  a group among the groups, M moves a channel to a group. Every one is in the right-click menu
+  too, and channels drag into a group and along it. ⌘1–9 and ⌥↑↓ follow the sidebar's order.
 
 ## Design
 

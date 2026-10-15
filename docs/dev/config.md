@@ -145,7 +145,7 @@ any case, and a section that isn't there now (an extension no machine runs) is l
 ### The apps' keys: `app.keys.*`
 
 Every key the apps have is a setting of yours too (James, thread 5827 [6735], [6746]): one per action,
-`app.keys.<id>`, 98 of them, from the menus to the panel keys, ⌘1–9, the saved layouts, the sidebar, and the
+`app.keys.<id>`, 116 of them, from the menus to the panel keys, ⌘1–9, the saved layouts, the sidebar, and the
 thread list's, a post's and a file's own keys. `keys/keys.toml` lists them, each with its name, what it does and
 its keys by default, and the apps, the CLI and node and the Settings page read it. A new action is
 an entry there.
@@ -155,6 +155,7 @@ The defaults follow Neovim first, then Ghostty, then the keys most keyboard-firs
 | | Keys |
 |---|---|
 | Move in a list, the sidebar, the posts | `j` `k`, `h` `l` (back, in), `gg` `G` (top, bottom), `/` search, `?` the keys |
+| Arrange the sidebar | `f` or Space fold, `n` a new group, `r` rename, `dd` delete, `J` `K` with shift move, `m` move to a group, `u` undo a delete |
 | A post | `y` copy, `Y` copy its link, `o` reply, `i` back to typing, `e` edit, `dd` delete, `r` react |
 | Panels | Ghostty's ⌘D ⇧⌘D ⌘W ⌥⌘←↑↓→ ⌃⌘←↑↓→ ⌃⌘= ⇧⌘↩ ⌘[ ⌘], and Neovim's `ctrl+w` then `v` `s` `q` `h` `j` `k` `l` `w` `=` `o` `<` `>` `+` `-` `H` `J` `K` `L` |
 | The window | ⌘B (or ⌃⌘S) the sidebar, ⌘K or ⌘P jump to, ⌃\` the terminal, F2 rename, ⌘F search, ⌘1–9 channels |
