@@ -11145,14 +11145,14 @@ internal enum Operations {
     }
     /// Start Sign In
     ///
-    /// Sign in, for you (from an app). With `form`, one of an extension's accounts (MB-216): the machine's
-    /// node starts it; ask GET …/sign-ins/{id} until it's `code`, open `url` (on any device), then send
-    /// what the page shows to …/sign-ins/{id}/code, and the value goes into the vault, sealed, never shown.
-    /// Without `form`, the extension's own sign-in (MB-237), `open` with its `url`: GitHub's App install,
-    /// for the whole workspace, or an MCP server's (Spacesheep), yours, whose link the machine's node makes
-    /// (within 20 seconds; else follow `job`). With no machine, core picks the one running it (of several,
-    /// the one you haven't signed in on), since the tokens work only on the machine that signed in. Once
-    /// it's done, the list's `sign_in` has that machine.
+    /// Sign in, for you (from an app). With `form`, one of an extension's accounts (MB-216), on the one machine
+    /// `nodes` comes down to: its node starts it; ask GET …/sign-ins/{id} until it's `code`, open `url` (on any
+    /// device), then send what the page shows to …/sign-ins/{id}/code, and the value goes into the vault, sealed,
+    /// never shown. Without `form`, the extension's own sign-in (MB-237), `open` with its `url`: GitHub's App install,
+    /// for the whole workspace, or an OAuth MCP server's (one made with PUT, or a packaged one like Spacesheep), yours,
+    /// whose link a node makes (within 20 seconds; else follow `job`). Core picks that node from `nodes` ("all" when
+    /// left out): one the server is on, there now, and not signed in yet if it can. Once it's done, your tokens work
+    /// on every machine the server is on, those that join later too, and the list's `signed_in` has them.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/sign-in`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/sign-in/post(startSignIn)`.

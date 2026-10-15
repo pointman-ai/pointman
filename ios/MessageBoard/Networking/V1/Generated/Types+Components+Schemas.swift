@@ -3217,6 +3217,8 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionSignInStart/label`.
             internal var label: Swift.String?
+            /// "all" (left out) or machines' names: your OAuth sign-in starts on one of them that the extension is on, and then works on every machine it's on. With `form`, they must come down to one machine
+            ///
             /// - Remark: Generated from `#/components/schemas/ExtensionSignInStart/nodes`.
             internal struct NodesPayload: Codable, Hashable, Sendable {
                 /// - Remark: Generated from `#/components/schemas/ExtensionSignInStart/nodes/value1`.
@@ -3268,6 +3270,8 @@ extension Components {
                     ])
                 }
             }
+            /// "all" (left out) or machines' names: your OAuth sign-in starts on one of them that the extension is on, and then works on every machine it's on. With `form`, they must come down to one machine
+            ///
             /// - Remark: Generated from `#/components/schemas/ExtensionSignInStart/nodes`.
             internal var nodes: Components.Schemas.ExtensionSignInStart.NodesPayload?
             /// Creates a new `ExtensionSignInStart`.
@@ -3275,7 +3279,7 @@ extension Components {
             /// - Parameters:
             ///   - form: the credential form's id (the node's `credentials`)
             ///   - label: for a form whose item has {label}: which account
-            ///   - nodes:
+            ///   - nodes: "all" (left out) or machines' names: your OAuth sign-in starts on one of them that the extension is on, and then works on every machine it's on. With `form`, they must come down to one machine
             internal init(
                 form: Swift.String? = nil,
                 label: Swift.String? = nil,
