@@ -96,6 +96,30 @@ struct AccountWorkspace: Codable, Equatable, Hashable, Identifiable {
     var state: String?
     var id: String { name }
     var ready: Bool { state == nil || state == "ready" }
+
+    /// Its core is the one at `url`, the core an app's signed in to: same host, same port.
+    func isCore(_ url: URL?) -> Bool {
+        guard let url else { return false }
+        return url.host() == self.url.host() && url.port == self.url.port
+    }
+}
+
+/// pointman://workspace/<name>, the console's Open (thread 9793 [10687]): the app, signed in to the workspace
+/// api.pointman.ai's /v1/me calls <name>. Signed out, the first screen signs in straight into it; signed in,
+/// Switch Workspace does, and says so if the app's in it already (SignInViews.swift).
+struct WorkspaceLink: Identifiable, Equatable {
+    let name: String
+    var id: String { name }
+
+    /// The link's workspace, if it's one: a name as api.pointman.ai gives them (cloud/names.py, a DNS label).
+    init?(_ url: URL) {
+        guard url.scheme?.lowercased() == AccountsConfig.callbackScheme, url.host()?.lowercased() == "workspace",
+              url.pathComponents.count == 2 else { return nil }
+        let name = url.pathComponents[1].lowercased()
+        guard (3...30).contains(name.count), name.first?.isLetter == true, name.last != "-", !name.contains("--"),
+              name.allSatisfy({ ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }) else { return nil }
+        self.name = name
+    }
 }
 
 /// What this device keeps of its sign-in, in the Keychain: the refresh token, and whose it is.
@@ -296,6 +320,8 @@ final class SignInFlow {
         case notInvited(email: String?)
         /// in no workspace yet, but may make one
         case noWorkspaces(email: String)
+        /// a link named a workspace this account isn't in (pointman://workspace/<name>)
+        case notIn(workspace: String, email: String?)
         /// the grant ran out before the core took it, twice
         case expired
         case failed(String)
@@ -315,6 +341,8 @@ final class SignInFlow {
     let accounts: Accounts
     let store: AccountStore
     let device: Accounts.Device
+    /// the core this app's signed in to now, if any: a link to its workspace joins nothing
+    var current: URL?
     private let pair: Pair
     /// the WorkOS access token: in memory only, for minutes
     private var access: String?
@@ -336,8 +364,9 @@ final class SignInFlow {
     }
 
     /// Sign in: AuthKit's page unless this device kept a session that still works, then your workspaces, then
-    /// straight into the one you have, or the picker.
-    func start(web: Web) async {
+    /// straight into the one you have, or the picker. `into`: the workspace a link named (WorkspaceLink), joined
+    /// with no picker.
+    func start(web: Web, into name: String? = nil) async {
         problem = nil
         do {
             if kept != nil { step = .loading }
@@ -348,24 +377,33 @@ final class SignInFlow {
                 let code = try Accounts.code(in: callback, state: pkce.state)
                 keep(try await accounts.exchange(code: code, verifier: pkce.verifier))
             }
-            try await loadWorkspaces()
+            try await loadWorkspaces(into: name)
         } catch {
             fail(error)
         }
     }
 
     /// Your workspaces again, with the kept session (Settings › Switch Workspace); the web page only if it's gone.
-    func reload(web: Web) async {
+    func reload(web: Web, into name: String? = nil) async {
         problem = nil
         do {
             if access == nil {
                 step = .loading
-                if !(try await refreshKept()) { return await start(web: web) }
+                if !(try await refreshKept()) { return await start(web: web, into: name) }
             }
-            try await loadWorkspaces(pickAlone: false)
+            try await loadWorkspaces(pickAlone: false, into: name)
         } catch {
             fail(error)
         }
+    }
+
+    /// Use Another Account: signed out of this one, then AuthKit's page again, still into the workspace a link
+    /// named if this account wasn't in it.
+    func another(web: Web) async {
+        var into: String?
+        if case .notIn(let name, _) = problem { into = name }
+        forget()
+        await start(web: web, into: into)
     }
 
     /// Into a workspace: a grant from api.pointman.ai, traded at its core for this device's token. A grant that
@@ -409,12 +447,27 @@ final class SignInFlow {
         step = .start
     }
 
-    private func loadWorkspaces(pickAlone: Bool = true) async throws {
+    private func loadWorkspaces(pickAlone: Bool = true, into name: String? = nil) async throws {
         step = .loading
         let me = try await withAccess { [accounts] in try await accounts.me(access: $0) }
         user = me.user
         workspaces = me.workspaces
-        if me.workspaces.isEmpty {
+        if let name {
+            // a link's workspace: no picker unless you're not in it, or it isn't ready
+            guard let workspace = me.workspaces.first(where: { $0.name == name }) else {
+                problem = .notIn(workspace: name, email: me.user.email)
+                step = me.workspaces.isEmpty ? .start : .picking(me.workspaces)
+                return
+            }
+            if workspace.isCore(current) {
+                step = .signedIn(workspace)              // in it already
+            } else if workspace.ready {
+                await join(workspace)
+            } else {
+                problem = .failed("\(name) is still being set up. Try again in a minute.")
+                step = .picking(me.workspaces)
+            }
+        } else if me.workspaces.isEmpty {
             // in none: invite-only keeps you out unless you may make one (shipwright, 9927 [10452])
             problem = me.canCreate == true ? .noWorkspaces(email: me.user.email) : .notInvited(email: me.user.email)
             step = .start

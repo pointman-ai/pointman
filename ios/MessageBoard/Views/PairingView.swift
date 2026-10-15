@@ -86,6 +86,7 @@ struct PairingView: View {
             }
         }
         .onAppear { if flow == nil { flow = SignInFlow.make(model) } }
+        .signsInFromLinks(flow)                       // pointman://workspace/<name>: the console's Open
     }
 
     private func use(link: String) {

@@ -172,6 +172,8 @@ final class AppModel {
     var keyCheck: MachineKeyCheck?
     /// a device a push asked to let in ("Let James's iPad in?"; Support/TrustedDevices.swift, LetInSheet)
     var letInAsked: LetInAsked?
+    /// a pointman://workspace/<name> link to sign in to (the console's Open; openWorkspace(_:), SignInViews.swift)
+    var workspaceLink: WorkspaceLink?
     private var following: URL?
 
     var status: ServerStatus?
@@ -1260,6 +1262,10 @@ final class AppModel {
 
     func handle(url: URL) -> PairingLink? {
         if let pairing = AppModel.parsePairing(url.absoluteString) { return pairing }
+        if let link = WorkspaceLink(url) {
+            openWorkspace(link)
+            return nil
+        }
         if let route = AppModel.route(for: url) {
             openLink(route, in: tab == .mac ? .board : tab)
         }

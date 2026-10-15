@@ -81,4 +81,27 @@ final class SignInUITests: XCTestCase {
         XCTAssertTrue(problem.label.contains("invite-only"), problem.label)
         shot("8-not-invited")
     }
+
+    /// The console's Open for a workspace this account isn't in (pointman://workspace/<name>; stand-in run with
+    /// --workspaces james,aurelio): signed out, the link starts Sign in with Pointman itself, and the picker says so.
+    func testAWorkspaceLinkYoureNotIn() throws {
+        guard let standIn else { throw XCTSkip("set TEST_RUNNER_SIGNIN_STANDIN") }
+        let app = launch(standIn)
+        XCTAssertTrue(app.buttons["sign-in-pointman"].waitForExistence(timeout: 20))
+        app.open(URL(string: "pointman://workspace/harbour")!)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let open = springboard.buttons["Open"]                    // the system's "Open in “Pointman”?"
+        if open.waitForExistence(timeout: 5) { open.tap() }
+        let go = springboard.buttons["Continue"]
+        if go.waitForExistence(timeout: 10) {
+            shot("9-link-system-asks")
+            go.tap()
+        }
+        let problem = app.staticTexts["sign-in-problem"]
+        XCTAssertTrue(problem.waitForExistence(timeout: 20), "no Sign in tap: the link started it")
+        XCTAssertTrue(problem.label.contains("isn't in harbour"), problem.label)
+        XCTAssertTrue(app.buttons["workspace-james"].exists, "the picker, with the workspaces you're in")
+        sleep(1)
+        shot("10-link-not-in")
+    }
 }

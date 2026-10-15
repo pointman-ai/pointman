@@ -59,6 +59,7 @@ struct PairingView: View {
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .signsInFromLinks(flow)                           // pointman://workspace/<name>: the console's Open
         .onAppear {
             if flow == nil { flow = SignInFlow.make(model) }
             // a pairing link already on the clipboard: fill it in

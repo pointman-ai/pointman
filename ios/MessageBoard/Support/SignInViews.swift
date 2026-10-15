@@ -8,12 +8,14 @@ extension SignInFlow {
     /// This app's flow: Info.plist's accounts, and AppModel.pair at the end. Nil where they aren't set.
     static func make(_ model: AppModel) -> SignInFlow? {
         guard let config = AccountsConfig.current else { return nil }
-        return SignInFlow(accounts: Accounts(config: config)) { [weak model] url, token, name in
+        let flow = SignInFlow(accounts: Accounts(config: config)) { [weak model] url, token, name in
             try await model?.pair(url: url, token: token, name: name)
             #if os(macOS)
             await model?.refreshBoard()                  // as the Mac's other ways in do: its window loads nothing itself
             #endif
         }
+        flow.current = model.api?.baseURL
+        return flow
     }
 
     /// What it's doing, for the button while it's busy.
@@ -90,6 +92,8 @@ struct SignInProblemView: View {
                 switch problem {
                 case .notInvited, .noWorkspaces:
                     Button("Use Another Account") { another() }
+                case .notIn where !flow.picking:         // the picker has its own
+                    Button("Use Another Account") { another() }
                 default:
                     EmptyView()
                 }
@@ -111,6 +115,8 @@ struct SignInProblemView: View {
             "Pointman is invite-only for now, and \(email ?? "this account") hasn't been invited yet. Ask whoever runs your workspace to invite you, or sign in with the account they invited."
         case .noWorkspaces(let email):
             "You're signed in as \(email), but not in a workspace yet. Make one in the console, or ask to be invited to one."
+        case .notIn(let workspace, let email):
+            "\(email ?? "This account") isn't in \(workspace). Sign in with the account that is, or ask whoever runs \(workspace) to invite you."
         case .expired:
             "The workspace took too long to let you in. Try again."
         case .failed(let message):
@@ -124,8 +130,7 @@ struct SignInProblemView: View {
     }
 
     private func another() {
-        flow.forget()
-        Task { await flow.start(web: session.signIn) }
+        Task { await flow.another(web: session.signIn) }
     }
 }
 
@@ -163,8 +168,7 @@ struct WorkspacePicker: View {
             }
             Section {
                 Button("Use Another Account") {
-                    flow.forget()
-                    Task { await flow.start(web: session.signIn) }
+                    Task { await flow.another(web: session.signIn) }
                 }
                 #if os(macOS)
                 .buttonStyle(.link)
@@ -181,10 +185,7 @@ struct WorkspacePicker: View {
         return url.port.map { "\(host):\($0)" } ?? host
     }
 
-    private func isCurrent(_ workspace: AccountWorkspace) -> Bool {
-        guard let current else { return false }
-        return current.host() == workspace.url.host() && current.port == workspace.url.port
-    }
+    private func isCurrent(_ workspace: AccountWorkspace) -> Bool { workspace.isCore(current) }
 
     private func row(_ workspace: AccountWorkspace) -> some View {
         HStack(spacing: Space.m) {
@@ -213,6 +214,8 @@ struct WorkspacePicker: View {
 /// Settings › Account & devices › Switch Workspace: your other workspaces, with the session this device kept, so
 /// no web page unless it's gone. Picking one signs this app in to it, as pairing again would.
 struct SwitchWorkspaceView: View {
+    /// a link's workspace (WorkspaceLink): straight into it, no picker, then "You're in <name>"
+    var into: String? = nil
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
     @Environment(\.webAuthenticationSession) private var session
@@ -239,12 +242,88 @@ struct SwitchWorkspaceView: View {
         .task {
             guard flow == nil, let made = SignInFlow.make(model) else { return }
             flow = made
-            await made.reload(web: session.signIn)
+            await made.reload(web: session.signIn, into: into)
         }
         .onChange(of: flow?.step) { _, step in
-            if case .signedIn = step { dismiss() }
+            guard case .signedIn(let workspace) = step else { return }
+            if into != nil { model.notice = "You're in \(workspace.name)" }
+            dismiss()
         }
         .navigationTitle("Switch Workspace")
+    }
+}
+
+extension AppModel {
+    /// A workspace's link opened (pointman://workspace/<name>, the console's Open): signed out, the first screen
+    /// signs in straight into it (signsInFromLinks); signed in, Switch Workspace does (switchesWorkspaceFromLinks).
+    func openWorkspace(_ link: WorkspaceLink) {
+        guard AccountsConfig.current != nil else {
+            notice = "This build can't sign in with Pointman."
+            return
+        }
+        workspaceLink = link
+    }
+}
+
+extension View {
+    /// The first screen: a workspace's link (AppModel.workspaceLink) signs in with Pointman, straight into it.
+    func signsInFromLinks(_ flow: SignInFlow?) -> some View { modifier(SignsInFromLinks(flow: flow)) }
+
+    /// Signed in: a workspace's link opens Switch Workspace on it, in a sheet, which joins it, or says "You're in
+    /// <name>" if this app's in it already.
+    func switchesWorkspaceFromLinks() -> some View { modifier(SwitchesWorkspaceFromLinks()) }
+}
+
+/// A link comes in while the app is still coming forward, and AuthKit's web sheet started then fails
+/// (presentationContextInvalid, seen on the simulator): both of these take it once the window is active.
+private struct SignsInFromLinks: ViewModifier {
+    let flow: SignInFlow?
+    @Environment(AppModel.self) private var model
+    @Environment(\.webAuthenticationSession) private var session
+    @Environment(\.scenePhase) private var phase
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: model.workspaceLink, initial: true) { take() }
+            .onChange(of: flow == nil) { take() }        // a link that opened the app, before the flow was made
+            .onChange(of: phase) { take() }
+    }
+
+    private func take() {
+        guard phase == .active, !model.isPaired, let flow, !flow.busy, let link = model.workspaceLink else { return }
+        model.workspaceLink = nil
+        Task {
+            await flow.start(web: session.signIn, into: link.name)
+            if case .signedIn(let workspace) = flow.step { model.notice = "You're in \(workspace.name)" }
+        }
+    }
+}
+
+private struct SwitchesWorkspaceFromLinks: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
+    /// the link Switch Workspace is open on
+    @State private var shown: WorkspaceLink?
+
+    func body(content: Content) -> some View {
+        content
+            .onChange(of: model.workspaceLink, initial: true) { take() }
+            .onChange(of: phase) { take() }
+            .sheet(item: $shown) { link in
+                NavigationStack {
+                    SwitchWorkspaceView(into: link.name)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { shown = nil } } }
+                }
+                #if os(macOS)
+                .frame(width: 460, height: 420)
+                #endif
+            }
+    }
+
+    private func take() {
+        guard phase == .active, model.isPaired, let link = model.workspaceLink else { return }
+        model.workspaceLink = nil
+        shown = link
     }
 }
 
