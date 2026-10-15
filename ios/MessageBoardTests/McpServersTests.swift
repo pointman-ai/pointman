@@ -302,7 +302,7 @@ final class McpServersTests: XCTestCase {
         d.auth = .header
         d.secrets = [.init(key: "Authorization", secret: "LINEAR_TOKEN")]
         let added = try await api.putMcpServer("linear", d.body)
-        XCTAssertEqual(added.kind, .mcp)
+        XCTAssertEqual(added.kind, "mcp")
         XCTAssertEqual(added.headers?.additionalProperties, ["Authorization": "secret:LINEAR_TOKEN"])
         XCTAssertEqual(core.asked.last?.line, "PUT /v1/workspaces/ws_7/extensions/linear")
         XCTAssertEqual(core.asked.last?.token, "mb_owner_\(core.port)")
@@ -389,7 +389,7 @@ final class McpServersTests: XCTestCase {
         d.allNodes = false
         d.nodes = ["mac-m4"]
         let added = try await api.putMcpServer(name, d.body)
-        XCTAssertEqual(added.kind, .mcp)
+        XCTAssertEqual(added.kind, "mcp")
         XCTAssertEqual(McpServer(added)?.nodes, .some(["mac-m4"]))
         XCTAssertEqual(McpServer(added)?.agents, [])
 
@@ -431,7 +431,7 @@ final class McpServersTests: XCTestCase {
             XCTAssertEqual(e.status, 404, e.message)
         }
 
-        if let packaged = model.extensions?.first(where: { $0.kind == ._extension && !ExtensionList.runsInCore($0) }) {
+        if let packaged = model.extensions?.first(where: { ($0.kind ?? "extension") == "extension" && !ExtensionList.runsInCore($0) }) {
             try await v1.install(packaged.id, in: ws)                 // every node: none online here, so no jobs yet
             await model.refreshExtensions()
             XCTAssertEqual(model.extensions?.first { $0.id == packaged.id }?.scope?.value1, .all)
@@ -713,6 +713,122 @@ final class McpCore: @unchecked Sendable {
             default:
                 return (404, ["error": ["code": "not_found", "message": "Not Found"]])
             }
+        }
+    }
+}
+
+/// Clients as extensions, and kinds this app doesn't know (loupe, thread 10873 [11045]): `kind` is a plain string, so a
+/// list with a made-up kind decodes and its other entries show; a client says on each machine whether it's yours or
+/// added, and Add and Remove change only Pointman's copy.
+@MainActor
+final class ExtensionKindsTests: XCTestCase {
+    static let list = """
+    [{"id": "linear", "name": "linear", "version": "1", "settings": {}, "kind": "mcp", "url": "https://mcp.linear.app/mcp",
+      "oauth": false, "scope": "all", "agents": ["loupe"]},
+     {"id": "warp", "name": "Warp Drive", "version": "2.0.0", "settings": {}, "kind": "teleporter", "adds": ["commands"],
+      "runs_in": "node", "state": "ready", "nodes": [{"node": "mac-m4", "machine": "mac-m4", "state": "beaming"}]},
+     {"id": "codex", "name": "Codex CLI", "version": "", "settings": {}, "kind": "client", "runs_in": "node", "state": "ready",
+      "summary": "OpenAI's coding agent: agents spawned as codex run on it.", "scope": "all",
+      "nodes": [{"node": "mac-m4", "machine": "mac-m4", "via": "stream", "state": "installed", "status": {"how": "cask"}},
+                {"node": "nixos", "machine": "nixos", "via": "stream", "state": "installed", "version": "0.154.0",
+                 "status": {"how": "pointman"}}]},
+     {"id": "gemini", "name": "Gemini CLI", "version": "", "settings": {}, "kind": "client", "runs_in": "node",
+      "state": "available", "nodes": []},
+     {"id": "karpathy", "name": "Karpathy", "version": "0.1.0", "settings": {}, "kind": "behaviour", "adds": ["guidance"],
+      "agents": ["loupe"]}]
+    """
+
+    private func extensions(_ json: String = list) throws -> [BoardV1.Extension] {
+        try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
+    }
+
+    func testAKindThisAppDoesntKnowDecodesAndTheRestShow() throws {
+        let list = try extensions()
+        XCTAssertEqual(list.map(\.id), ["linear", "warp", "codex", "gemini", "karpathy"], "every entry decodes")
+        XCTAssertEqual(list[1].kind, "teleporter")
+        XCTAssertEqual(list.filter { !ExtensionList.isKnown($0) }.map(\.id), ["warp"], "a plain row, for a newer app")
+        XCTAssertEqual(list.compactMap(McpServer.init).map(\.name), ["linear"])
+        XCTAssertEqual(list.filter(ExtensionList.isClient).map(\.id), ["codex", "gemini"])
+        // an agent isn't offered a client (it's for whole machines) or a kind this app doesn't know
+        XCTAssertEqual(AgentExtensions.offered(to: "cairn", in: list).map(\.id), ["linear", "karpathy"])
+    }
+
+    /// Through the model, as Settings › Extensions loads it: the whole list, no failure.
+    func testTheModelLoadsAListWithAKindItDoesntKnow() async throws {
+        let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_kinds")
+        BoardV1.answer(api, with: StubTransport { _, path, _ in
+            if path.hasSuffix("/me") {
+                return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            }
+            if path.hasSuffix("/extensions") { return (200, Data(Self.list.utf8)) }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        let model = AppModel(api: api)
+        await model.refreshExtensions()
+        XCTAssertNil(model.extensionsFailure)
+        XCTAssertEqual(model.extensions?.map(\.id), ["linear", "warp", "codex", "gemini", "karpathy"])
+        XCTAssertEqual(model.mcpServers.map(\.name), ["linear"])
+    }
+
+    /// A client on each machine: yours (left alone) or added (`pm add`'s copy). Add goes where it isn't; Remove only
+    /// where it was added; a client installed there counts as done.
+    func testAClientIsYoursOrAddedOnEachMachine() throws {
+        let list = try extensions()
+        let codex = list[2], gemini = list[3]
+        XCTAssertEqual(ExtensionList.clientOn(codex).map(ExtensionList.clientLine),
+                       ["mac-m4: yours (a Homebrew cask)", "nixos: added, 0.154.0"])
+        XCTAssertEqual(ExtensionList.addedOn(codex), ["nixos"], "Remove only where Pointman added it")
+        XCTAssertEqual(ExtensionList.addable(codex, machines: ["mac-m4", "nixos", "studio"]), ["studio"])
+        XCTAssertEqual(ExtensionList.addable(gemini, machines: ["mac-m4", "nixos"]), ["mac-m4", "nixos"])
+        XCTAssertEqual(ExtensionList.clientOn(gemini), [])
+        XCTAssertTrue(ExtensionList.done(.add(.some(["nixos"])), codex, machines: ["mac-m4", "nixos"]), "installed is there")
+        XCTAssertFalse(ExtensionList.done(.remove(.some(["nixos"])), codex, machines: ["mac-m4", "nixos"]))
+        XCTAssertEqual(ExtensionList.clientLine(.init(machine: "studio", added: false, how: "other", version: nil)),
+                       "studio: yours")
+    }
+
+    /// Settings › Extensions with a client and a kind this app doesn't know, drawn (CLIENTS_PROOF_DIR, else skipped).
+    func testRenderClientsAndUnknownKinds() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["CLIENTS_PROOF_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("CLIENTS_PROOF_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_renders")
+        BoardV1.answer(api, with: StubTransport { _, path, _ in
+            if path.hasSuffix("/me") {
+                return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            }
+            if path.hasSuffix("/extensions") { return (200, Data(Self.list.utf8)) }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        let model = AppModel(api: api)
+        let people: [[String: Any]] = [["id": 9, "handle": "james", "name": "James Briggs", "kind": "human"],
+                                       ["id": 5, "handle": "loupe", "name": "Loupe", "kind": "agent"]]
+        model.members = try people.map { try API.decoder.decode(Member.self, from: JSONSerialization.data(withJSONObject: $0)) }
+        model.me = model.members.first
+        model.nodes = [NodeInfo(node: "mac-m4", machine: "mac-m4", via: "stream", online: true),
+                       NodeInfo(node: "nixos", machine: "nixos", via: "stream", online: true),
+                       NodeInfo(node: "studio", machine: "studio", via: "stream", online: true)]
+        await model.refreshExtensions()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let screen = window.bounds
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            window.overrideUserInterfaceStyle = style
+            window.frame = CGRect(x: 0, y: 0, width: screen.width, height: 1500)
+            window.rootViewController = UIHostingController(rootView: NavigationStack {
+                List { ExtensionsSection() }.navigationTitle("Extensions")
+            }.environment(model))
+            try await Task.sleep(for: .seconds(1.5))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let url = dir.appendingPathComponent("iphone-extensions-clients-\(style == .dark ? "dark" : "light").png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
         }
     }
 }

@@ -9558,11 +9558,8 @@
      },
      "kind": {
       "default": "extension",
-      "description": "extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT \u2026/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy)",
-      "enum": [
-       "extension",
-       "behaviour",
-       "mcp",
+      "description": "what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT \u2026/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy). An app shows a kind it doesn't know by its name, for a newer app to manage",
+      "examples": [
        "client"
       ],
       "title": "Kind",
@@ -12971,7 +12968,7 @@
   },
   "/workspaces/{ws}/extensions/{ext}/install": {
    "post": {
-    "description": "Add an extension to nodes (owners and admins): every node unless `nodes` names some. Each node there now is\nsent a job: it fetches the package from core (the newest within `want`, which it keeps to from then on),\nchecks it, installs it in its own folder and starts it, if its own allowlist names it. A node that's off, or\njoins later, is sent one when it connects. Follow each job.",
+    "description": "Add an extension to nodes (owners and admins): every node unless `nodes` names some. Each node there now is\nsent a job: it fetches the package from core (the newest within `want`, which it keeps to from then on),\nchecks it, installs it in its own folder and starts it, if its own allowlist names it. A client (kind `client`)\nit installs from npm instead, with no allowlist, unless its person installed one already (no `want`: npm's\nnewest). A node that's off, or joins later, is sent one when it connects. Follow each job.",
     "operationId": "installExtension",
     "parameters": [
      {
@@ -13105,7 +13102,7 @@
   },
   "/workspaces/{ws}/extensions/{ext}/uninstall": {
    "post": {
-    "description": "Stop an extension on nodes and turn it off there (owners and admins): every node unless `nodes` names some.\nIt stays in the workspace's catalogue.",
+    "description": "Stop an extension on nodes and turn it off there (owners and admins): every node unless `nodes` names some.\nIt stays in the workspace's catalogue. A client goes from where `pm add` installed it; one its person installed\nstays.",
     "operationId": "uninstallExtension",
     "parameters": [
      {

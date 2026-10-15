@@ -29,6 +29,15 @@ def entry(c, h, ext: str) -> dict:
     return next(i for i in c.get("/v1/workspaces/ws_1/extensions", headers=h).json() if i["id"] == ext)
 
 
+def test_an_extensions_kind_stays_open_in_the_spec(env):  # noqa: F811
+    """A plain string, never an enum (loupe, thread 10873 [11045]): an app's generated client then reads a kind added
+    after it was built, and shows it as a plain row rather than failing the whole list."""
+    kind = env["client"].get("/v1/openapi.json").json()["components"]["schemas"]["WorkspaceExtensionOut"]["properties"]["kind"]
+    assert kind["type"] == "string" and "enum" not in kind, kind
+    for known in ("extension", "behaviour", "mcp", "client"):
+        assert known in kind["description"], known
+
+
 def test_a_client_is_its_npm_package_only():
     m = manifest.parse('[extension]\nid = "codex"\nname = "Codex CLI"\nversion = "0.1.0"\npublisher = "aurelio"\n'
                        'summary = "s"\n[client]\nnpm = "@openai/codex"\n')

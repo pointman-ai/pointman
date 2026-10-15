@@ -13098,19 +13098,10 @@ extension Components {
             internal var headers: Components.Schemas.WorkspaceExtensionOut.HeadersPayload?
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/id`.
             internal var id: Swift.String
-            /// extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy)
+            /// what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy). An app shows a kind it doesn't know by its name, for a newer app to manage
             ///
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/kind`.
-            internal enum KindPayload: String, Codable, Hashable, Sendable, CaseIterable {
-                case _extension = "extension"
-                case behaviour = "behaviour"
-                case mcp = "mcp"
-                case client = "client"
-            }
-            /// extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy)
-            ///
-            /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/kind`.
-            internal var kind: Components.Schemas.WorkspaceExtensionOut.KindPayload?
+            internal var kind: Swift.String?
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/name`.
             internal var name: Swift.String
             /// the workspace's nodes that have it
@@ -13278,7 +13269,7 @@ extension Components {
             ///   - files: file types it understands
             ///   - headers: mcp: an http server's headers, each a vault secret (secret:NAME), never a value
             ///   - id:
-            ///   - kind: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy)
+            ///   - kind: what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy). An app shows a kind it doesn't know by its name, for a newer app to manage
             ///   - name:
             ///   - nodes: the workspace's nodes that have it
             ///   - oauth: mcp: signed in to, per person (POST …/extensions/{id}/sign-in)
@@ -13308,7 +13299,7 @@ extension Components {
                 files: [Components.Schemas.ExtensionFilesOut]? = nil,
                 headers: Components.Schemas.WorkspaceExtensionOut.HeadersPayload? = nil,
                 id: Swift.String,
-                kind: Components.Schemas.WorkspaceExtensionOut.KindPayload? = nil,
+                kind: Swift.String? = nil,
                 name: Swift.String,
                 nodes: [Components.Schemas.ExtensionOnNodeOut]? = nil,
                 oauth: Swift.Bool? = nil,

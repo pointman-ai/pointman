@@ -585,11 +585,15 @@ class WorkspaceExtensionOut(ExtensionOut):
     """One of the workspace's extensions (MB-237; James, thread 2650 [3287]): anything added to Pointman,
     whether it runs in core (GitHub) or on nodes (Resolve, Rota, Spacesheep, behaviours, whose text the node
     adds to its runs' prompts, and the workspace's MCP servers: James, thread 10562 [10780])."""
-    kind: Literal["extension", "behaviour", "mcp", "client"] = Field(
-        "extension", description="extension (packaged: from core or its own repo) | behaviour (guidance an agent is "
-                                 "granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed "
-                                 "the same way) | client (a coding client agents run on: claude, codex, gemini; each "
-                                 "node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy)")
+    # a plain string, never an enum: a core newer than an app may send a kind the app doesn't know, which it shows as
+    # a plain row while the rest of the list still loads (loupe, thread 10873 [11045])
+    kind: str = Field(
+        "extension", examples=["client"],
+        description="what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour "
+                    "(guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and "
+                    "removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in "
+                    "`nodes` has it, `status.how` says how: pointman for `pm add`'s copy). An app shows a kind it "
+                    "doesn't know by its name, for a newer app to manage")
     scope: Scope = Field("all", examples=["all", ["mac-m4"]],
                          description="where it's meant to be: \"all\" (every node, ones that join later too) or "
                                      "machines' names. A packaged one installed before scopes: where it runs now")

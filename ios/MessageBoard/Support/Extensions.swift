@@ -6,9 +6,11 @@ import SwiftUI
 // runs (on your machines' nodes, or in core, like GitHub, whose webhooks arrive with every machine
 // off) and whether it needs you: a sign-in, or a node where it's failing, in red and first. The
 // workspace's MCP servers are among them (kind `mcp`; James, thread 10562 [10780]), each with Add MCP
-// Server…'s form to change it. An install goes to every machine unless you pick one. Viewing what an
-// extension makes needs nothing on this device: its results are kinds the apps already draw. Shared
-// with the Mac.
+// Server…'s form to change it, and the coding clients agents run on (kind `client`: Claude Code, Codex CLI,
+// Gemini CLI; James, thread 10399 [10869]), each yours or added on each machine. A kind this app doesn't know
+// (a newer core's) is a plain row, and the rest of the list loads as ever (loupe, thread 10873 [11045]). An
+// install goes to every machine unless you pick one. Viewing what an extension makes needs nothing on this
+// device: its results are kinds the apps already draw. Shared with the Mac.
 
 struct ExtensionsSection: View {
     @Environment(AppModel.self) private var model
@@ -38,9 +40,16 @@ struct ExtensionsSection: View {
             let ordered = ExtensionList.ordered(model.extensions ?? [])
             let first = ordered.first?.id
             ForEach(ordered, id: \.id) { e in
-                if let server = McpServer(e) {
+                if !ExtensionList.isKnown(e) {
+                    UnknownExtensionRow(ext: e, stop: e.id == first ? SettingsItem.extensions.id : nil)
+                } else if let server = McpServer(e) {
                     McpServerListRow(server: server, canEdit: canEdit,
                                      stop: e.id == first ? SettingsItem.extensions.id : "agents.extension.\(e.id)") { edit(server) }
+                } else if ExtensionList.isClient(e) {
+                    ClientRow(ext: e, canEdit: canEdit, machines: machines,
+                              stop: e.id == first ? SettingsItem.extensions.id : nil) { change in
+                        try await apply(change, to: e)
+                    }
                 } else if e.id == "github" {
                     gitHub(e, first: e.id == first)
                 } else {
@@ -74,7 +83,7 @@ struct ExtensionsSection: View {
                     if let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) { await model.upkeep.load(api, ws: ws) }
                 }
         } footer: {
-            Text("Anything added to Pointman, MCP servers too. Some run on your machines' nodes, some in core. What they make shows here with nothing to install.")
+            Text("Anything added to Pointman, MCP servers and the clients agents run on too. Some run on your machines' nodes, some in core. What they make shows here with nothing to install.")
         }
     }
 
@@ -208,6 +217,53 @@ enum ExtensionList {
     }
 
     static func runsInCore(_ e: BoardV1.Extension) -> Bool { e.runsIn == "core" }
+
+    /// The kinds this app knows how to show and change. `kind` is open (loupe, thread 10873 [11045]): a newer core
+    /// may send another, which shows as a plain row, its name and that a newer app manages it.
+    static let knownKinds: Set<String> = ["extension", "behaviour", "mcp", "client"]
+    static func isKnown(_ e: BoardV1.Extension) -> Bool { knownKinds.contains(e.kind ?? "extension") }
+
+    /// A coding client agents run on (Claude Code, Codex CLI, Gemini CLI: James, thread 10399 [10869]).
+    static func isClient(_ e: BoardV1.Extension) -> Bool { e.kind == "client" }
+
+    /// A client on one machine: added by Pointman (`pm add`'s copy, which Add and Remove change), or the person's
+    /// own (Homebrew, npm, Claude's installer), which Pointman leaves alone.
+    struct ClientOn: Equatable {
+        let machine: String
+        let added: Bool
+        /// how the person installed theirs: cask, formula, npm, native, nix, other
+        let how: String
+        let version: String?
+    }
+
+    /// Each machine with the client, once each, as its node said.
+    static func clientOn(_ e: BoardV1.Extension) -> [ClientOn] {
+        var seen = Set<String>()
+        return (e.nodes ?? []).compactMap { n in
+            let machine = n.machine ?? n.node
+            guard seen.insert(machine).inserted else { return nil }
+            let how = n.status?.additionalProperties.value["how"] as? String ?? ""
+            return ClientOn(machine: machine, added: how == "pointman", how: how,
+                            version: n.version.flatMap { $0.isEmpty ? nil : $0 })
+        }
+    }
+
+    /// Machines where Pointman added it: the only ones Remove takes it from.
+    static func addedOn(_ e: BoardV1.Extension) -> [String] { clientOn(e).filter(\.added).map(\.machine) }
+
+    /// One machine's line: "mac-m4: yours (a Homebrew cask)", "nixos: added, 0.154.0".
+    static func clientLine(_ c: ClientOn) -> String {
+        if c.added { return "\(c.machine): added" + (c.version.map { ", \($0)" } ?? "") }
+        let how: String? = switch c.how {
+        case "cask": "a Homebrew cask"
+        case "formula": "Homebrew"
+        case "npm": "npm"
+        case "native": "Claude's installer"
+        case "nix": "nix"
+        default: nil
+        }
+        return "\(c.machine): yours" + (how.map { " (\($0))" } ?? "")
+    }
     static func isBehaviour(_ e: BoardV1.Extension) -> Bool { (e.adds ?? []).contains("guidance") }
 
     /// Machines with the app it drives but not the extension: "Blender is installed on studio".
@@ -219,10 +275,11 @@ enum ExtensionList {
         return (e.nodes ?? []).compactMap { $0.machine ?? $0.node }.filter { seen.insert($0).inserted }
     }
 
-    /// Machines where it's running.
+    /// Machines where it's running (a client: installed).
     static func runningOn(_ e: BoardV1.Extension) -> [String] {
         var seen = Set<String>()
-        return (e.nodes ?? []).filter { $0.state == "running" }.compactMap(\.machine).filter { seen.insert($0).inserted }
+        return (e.nodes ?? []).filter { $0.state == "running" || $0.state == "installed" }.compactMap(\.machine)
+            .filter { seen.insert($0).inserted }
     }
 
     /// Online machines it could be added to: not there yet. Not for one in core.
@@ -302,7 +359,7 @@ enum ExtensionList {
 
     /// A symbol for a known extension, else one for what it adds.
     static func icon(_ e: BoardV1.Extension) -> String {
-        if e.kind == .mcp { return e.command != nil ? "terminal" : "globe" }      // as its row in Settings
+        if e.kind == "mcp" { return e.command != nil ? "terminal" : "globe" }      // as its row in Settings
         if let known = icon(id: e.id) { return known }
         let adds = e.adds ?? []
         if adds.contains("guidance") { return "text.book.closed" }
@@ -555,5 +612,157 @@ struct ExtensionRow: View {
         } catch {
             problem = "Couldn't start signing in: \(LoadFailure(error).message)"
         }
+    }
+}
+
+/// A client agents run on (kind `client`: Claude Code, Codex CLI, Gemini CLI; loupe, thread 10873 [11045]): on each
+/// machine that has it, yours (its person installed it, and Pointman leaves it alone) or added (`pm add`'s copy). Add
+/// puts Pointman's copy on machines without one; Remove takes it only from machines where it was added.
+struct ClientRow: View {
+    @Environment(\.dynamicTypeSize) private var typeSize
+    let ext: BoardV1.Extension
+    var canEdit = false
+    /// online machines (an Add's choices)
+    var machines: [String] = []
+    /// its stop on the Mac's page (Return: Add on every machine; ⌫: Remove where it was added), if not by its id
+    var stop: String? = nil
+    var change: (ExtensionList.Change) async throws -> Void = { _ in }
+    @State private var problem: String?
+    @State private var working: String?
+    /// Remove's question: which machines Pointman's copy goes from
+    @State private var removing: [String]?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Space.m) {
+            Image(systemName: "terminal").foregroundStyle(.secondary).frame(width: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ext.name)
+                if let summary = ext.summary, !summary.isEmpty {
+                    Text(summary).font(.caption).foregroundStyle(.secondary)
+                        .lineLimit(typeSize.isAccessibilitySize ? 6 : 2)
+                }
+                let on = ExtensionList.clientOn(ext)
+                if on.isEmpty {
+                    Text("Not on a machine yet").font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(on, id: \.machine) { c in
+                    Text(ExtensionList.clientLine(c)).font(.caption).foregroundStyle(.secondary)
+                }
+                if let problem {
+                    Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
+                }
+                if let working {
+                    Text(working).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer(minLength: Space.s)
+            if canEdit, working == nil {
+                actions
+            }
+        }
+        .settingStop(stop ?? "agents.extension.\(ext.id)", activate: primary, delete: removeAdded)
+        .accessibilityElement(children: .contain)
+        .contextMenu {
+            if canEdit {
+                if !addable.isEmpty {
+                    Button("Add on Every Machine") { add(.all) }
+                    ForEach(addable, id: \.self) { m in
+                        Button("Add Only on \(m)") { add(.some([m])) }
+                    }
+                }
+                ForEach(added, id: \.self) { m in
+                    Button("Remove from \(m)", role: .destructive) { removing = [m] }
+                }
+            }
+        }
+        .confirmationDialog("Remove \(ext.name) from \(ExtensionList.list(removing ?? []))?", isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+            if let from = removing {
+                Button("Remove", role: .destructive) {
+                    Task { await run(.remove(.some(from)), "Removing from \(ExtensionList.list(from))…") }
+                }
+            }
+        } message: {
+            Text("Pointman's copy goes from there, and agents there can't run on it until it's added again. One you installed yourself stays.")
+        }
+    }
+
+    /// Online machines without it at all: where Add puts Pointman's copy.
+    private var addable: [String] { ExtensionList.addable(ext, machines: machines) }
+    /// Machines where Pointman added it: the only ones it's removed from.
+    private var added: [String] { ExtensionList.addedOn(ext) }
+
+    /// Add (every machine, or one from its menu), and Remove where it was added.
+    private var actions: some View {
+        VStack(alignment: .trailing, spacing: Space.xs) {
+            if !addable.isEmpty {
+                Menu("Add") {
+                    Button("On Every Machine") { add(.all) }
+                    Divider()
+                    ForEach(addable, id: \.self) { m in
+                        Button("Only on \(m)") { add(.some([m])) }
+                    }
+                } primaryAction: {
+                    add(.all)
+                }
+                .menuStyle(.button).buttonStyle(.borderless).fixedSize()
+                .accessibilityLabel("Add \(ext.name) on every machine")
+            }
+            if !added.isEmpty {
+                Button("Remove") { removing = added }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Remove \(ext.name) from \(ExtensionList.list(added))")
+            }
+        }
+    }
+
+    /// Return on the row (the Mac): Add on every machine, when there's one to add it to.
+    private var primary: (() -> Void)? {
+        guard canEdit, working == nil, !addable.isEmpty else { return nil }
+        return { add(.all) }
+    }
+
+    /// ⌫ on the row (the Mac): Remove from the machines it was added on, asking first.
+    private var removeAdded: (() -> Void)? {
+        guard canEdit, working == nil, !added.isEmpty else { return nil }
+        return { removing = added }
+    }
+
+    private func add(_ to: McpScope) {
+        Task { await run(.add(to), "Adding on \(ExtensionRow.machines(to))…") }
+    }
+
+    private func run(_ what: ExtensionList.Change, _ label: String) async {
+        working = label
+        defer { working = nil }
+        do {
+            try await change(what)
+            problem = nil
+        } catch {
+            problem = "Didn't go through: \(LoadFailure(error).message)"
+        }
+    }
+}
+
+/// An extension of a kind this app doesn't know (a newer core's): its name, and that a newer Pointman manages it.
+/// Nothing to do here; the rest of the list loads as ever (loupe, thread 10873 [11045]).
+struct UnknownExtensionRow: View {
+    let ext: BoardV1.Extension
+    /// its stop on the Mac's page, if not by its id
+    var stop: String? = nil
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Space.m) {
+            Image(systemName: "puzzlepiece.extension").foregroundStyle(.secondary).frame(width: 24)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(ext.name)
+                Text("Update Pointman to manage this").font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .settingStop(stop ?? "agents.extension.\(ext.id)")
+        .accessibilityElement(children: .combine)
     }
 }

@@ -10947,8 +10947,9 @@ internal enum Operations {
     ///
     /// Add an extension to nodes (owners and admins): every node unless `nodes` names some. Each node there now is
     /// sent a job: it fetches the package from core (the newest within `want`, which it keeps to from then on),
-    /// checks it, installs it in its own folder and starts it, if its own allowlist names it. A node that's off, or
-    /// joins later, is sent one when it connects. Follow each job.
+    /// checks it, installs it in its own folder and starts it, if its own allowlist names it. A client (kind `client`)
+    /// it installs from npm instead, with no allowlist, unless its person installed one already (no `want`: npm's
+    /// newest). A node that's off, or joins later, is sent one when it connects. Follow each job.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/install`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/install/post(installExtension)`.
@@ -11350,7 +11351,8 @@ internal enum Operations {
     /// Uninstall Extension
     ///
     /// Stop an extension on nodes and turn it off there (owners and admins): every node unless `nodes` names some.
-    /// It stays in the workspace's catalogue.
+    /// It stays in the workspace's catalogue. A client goes from where `pm add` installed it; one its person installed
+    /// stays.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/uninstall`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/uninstall/post(uninstallExtension)`.

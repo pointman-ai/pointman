@@ -38,7 +38,13 @@ so core refuses a spawn or wake for one it hasn't got with `pm add <client> --no
 - A client its person installed (Homebrew, Claude's own installer, npm, nix) shows as installed, comes first, and is
   never updated or removed from here: `pm add` leaves it as it is.
 - `pm upgrade` moves the node's copy to npm's newest; `pm remove codex` takes that folder away and nothing else.
-- node-allow.toml's old `clients = [...]` does nothing now, and the node says so when it starts. The old
+- node-allow.toml's old `clients = [...]` does nothing now, and the node says so when it starts.
+- In Settings › Extensions each client shows its machines, each `yours` or `added`. Add and Remove act only on
+  `added` copies.
+
+**An entry's `kind` is open** (loupe, thread 10873 [11045]): a plain string in the spec, never an enum, so an app
+built before a new kind still loads the list and shows that entry as a plain row ("Update Pointman to manage
+this"). The kinds today: `extension`, `behaviour`, `mcp`, `client`. The old
 kinds (`extension`, `mcp`, `service`, and `login`, which went with Claude Design) are only in the
 old `…/integrations` paths, deprecated: neither the apps (MB-239) nor the CLI (MB-238) call them.
 

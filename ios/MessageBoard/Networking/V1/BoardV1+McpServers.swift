@@ -60,7 +60,7 @@ struct McpServer: Hashable, Identifiable {
 
     /// An extension of kind `mcp` as one; nil for any other kind.
     init?(_ e: BoardV1.Extension) {
-        guard e.kind == .mcp else { return nil }
+        guard e.kind == "mcp" else { return nil }
         name = e.id
         transport = e.command != nil ? .stdio : .http
         url = e.url
