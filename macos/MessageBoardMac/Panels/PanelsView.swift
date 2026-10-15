@@ -37,9 +37,13 @@ struct PanelsView: View {
                         let f = frames[p.id] ?? .zero
                         let hidden = panels.zoomed != nil && panels.zoomed != p.id
                         PanelFrame(panel: p, number: i + 1, chrome: multi, focused: p.id == panels.focused)
+                            .frame(width: max(0, f.width), height: max(0, f.height))
+                            // its size changes at once and its place glides there: sized frame by frame under a move's
+                            // spring, a thread laid its posts out again at every frame, and a page and a pane theirs, four
+                            // times a drop's work on the main thread (James froze dropping Rota on a page, 1018 [10777])
+                            .transaction(value: f.size) { $0.animation = nil }
                             // held by its strip: it waits, faded, for where it's let go
                             .opacity(lifted == p.id ? 0.4 : 1)
-                            .frame(width: max(0, f.width), height: max(0, f.height))
                             .offset(x: f.minX, y: f.minY)
                             .opacity(hidden ? 0 : 1)
                             .allowsHitTesting(!hidden)
@@ -383,15 +387,22 @@ private struct PanelFrame: View {
             .onEnded { _ in
                 // a drag that picked nothing up (it started below the band) ends nothing; one Esc stopped still ends
                 guard panels.moving.panel == id || panels.moving.stopped else { return }
-                guard let landing = panels.moving.landing else {
-                    withAnimation(.snappy(duration: 0.2)) { panels.moving.end() }
-                    return
-                }
-                withAnimation(.spring(duration: 0.32, bounce: 0.12)) {
-                    panels.move(id, onto: landing.panel, landing.side)
-                    panels.moving.end()
-                }
+                panels.letGo(id)
             }
+    }
+}
+
+extension Panels {
+    /// The panel held by its strip let go: it springs to the half it's over, or stays where it was.
+    func letGo(_ id: UUID) {
+        guard let landing = moving.landing else {
+            withAnimation(.snappy(duration: 0.2)) { moving.end() }
+            return
+        }
+        withAnimation(.spring(duration: 0.32, bounce: 0.12)) {
+            move(id, onto: landing.panel, landing.side)
+            moving.end()
+        }
     }
 }
 

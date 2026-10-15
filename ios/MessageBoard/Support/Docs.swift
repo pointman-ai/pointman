@@ -360,7 +360,10 @@ class KeptViewHost: NSView {
         for view in subviews { view.removeFromSuperview() }
         unzoom()
         kept.frame = bounds
-        kept.autoresizingMask = [.width, .height]
+        // sized by unzoom alone, not autoresized: autoresized, its own views were laid out by the window's Auto Layout in
+        // this frame's points, not the zoomed bounds', and WebKit drew a page in 1/zoom of its panel, the top left two
+        // thirds at 150% (1018 [10915])
+        kept.autoresizingMask = []
         addSubview(kept)
     }
 
