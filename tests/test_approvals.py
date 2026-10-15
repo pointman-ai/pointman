@@ -123,7 +123,8 @@ def test_a_node_asks_james_approves_and_its_calls_run_as_him(core):
     ("POST", "/v1/me/tokens"), ("POST", "/v1/workspaces/ws_1/tokens"), ("POST", "/v1/admin/tokens"),
     ("GET", "/v1/admin/members"), ("POST", "/v1/node/approvals"), ("PUT", "/v1/me/*"),
     ("POST", "/v1/workspaces/{ws}/approvals/{id}/approve"), ("GET", "/v1/*/ws_1/extensions"), ("GET", "/api/me"),
-    ("GET", "/v1/auth/grant")])
+    ("GET", "/v1/auth/grant"), ("POST", "/v1/me/%74okens"), ("POST", "/v1/%6De/devices"),
+    ("PUT", "/v1/workspaces/ws_1/extensions/%2e%2e")])
 def test_a_card_never_carries_new_trust(core, method, path):
     r = core["c"].post("/v1/node/approvals", headers=core["mac"], json={**ASK, "routes": [{"method": method, "path": path}]})
     assert r.status_code == 400, (method, path, r.text)
@@ -162,6 +163,7 @@ def test_a_call_never_climbs_out_of_its_route():
     assert approvals.on_card(routes, "GET", "/v1/workspaces/ws_1/extensions/linear")
     assert approvals.on_card(routes, "GET", "/v1/workspaces/ws_1/extensions/linear?nodes=all")
     for path in ("/v1/workspaces/ws_1/extensions/..", "/v1/workspaces/ws_1/extensions/%2e%2e",
+                 "/v1/workspaces/ws_1/extensions/%74okens", "/v1/workspaces/ws_1/extensions/a%20b",
                  "/v1/workspaces/ws_1/extensions/a%2Fb", "/v1/workspaces/ws_1/extensions/", "/v1/workspaces/ws_1/extensions",
                  "/v1/workspaces/ws_1/extensions/a/b", "/v1/workspaces/ws_1/extensions/{name}"):
         assert not approvals.on_card(routes, "GET", path), path

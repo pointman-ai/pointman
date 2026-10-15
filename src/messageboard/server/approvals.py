@@ -11,7 +11,9 @@ may only ask, and call inside an approval it asked for.
   nonce}`, where request_sha256 is the card's hash (`card_sha256`). Then for 2 minutes, or until the node says it's
   done, the node's calls on the card's routes run as the person, up to the card's limit, each one kept on the card.
 - **Running a call:** core calls its own /v1 in process with a token of the person's it makes on approval and keeps
-  in memory only; it's deleted when the approval ends (and any left by a restart, when the next one ends).
+  in memory only; it's deleted when the approval ends (and any left by a restart, when the next one ends). That
+  memory is this process's: core runs one, and should it ever run more, an approval whose token another process
+  holds reads as done here (`current`), so a call is refused rather than run as anyone else.
 """
 
 from __future__ import annotations
@@ -28,7 +30,7 @@ LIVE_SECONDS = 120         # to be used, once approved
 MAX_ROUTES, MAX_LIMIT = 16, 100
 MAX_COMMAND, MAX_SUMMARY = 1000, 200
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
-SEGMENT = re.compile(r"^[A-Za-z0-9._~%@:+-]+$")
+SEGMENT = re.compile(r"^[A-Za-z0-9._~@:+-]+$")      # never `%`: a decoded `%74okens` is `tokens` (irohnix, [11247])
 STATES = ("pending", "approved", "denied", "expired", "done")
 # what a card may never carry: routes that make a device, a pairing or a token (irohnix, [11225]), and the node's,
 # auth's, admin's, the stream's and approvals' own
@@ -87,8 +89,8 @@ def check_routes(routes) -> list[dict]:
 
 def on_card(routes: list[dict], method: str, path: str) -> bool:
     bare = path.split("?", 1)[0]
-    if "\\" in bare or "%2f" in bare.lower() or "%2e" in bare.lower() or "%5c" in bare.lower():
-        return False                # nothing that climbs out of its route once decoded
+    if "\\" in bare or "%" in bare:
+        return False                # nothing the router would decode into another route (`%74okens`, `%2e%2e`)
     parts = bare.split("/")[1:]
     if any(x in ("", ".", "..") or x.startswith("{") for x in parts) or any(_overlaps(parts, n) for n in NEVER):
         return False
