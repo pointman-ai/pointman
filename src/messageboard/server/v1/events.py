@@ -69,12 +69,15 @@ def read(c: sqlite3.Connection, ctx, member_id: int, workspace_ids: list[int], a
         if after > last or pruned or behind > GAP_AFTER:
             return [], last, True
         marks = ",".join("?" * len(workspace_ids))
-        # an event in a channel is its viewers'; one without (an agent's settings) is the workspace's
+        # an event in a channel is its viewers'; one without (an agent's settings) is the workspace's. A deleted
+        # channel's are no one's but its going and coming back: core's own posts still land in it (board.post)
         rows = c.execute(f"""SELECT e.* FROM events e LEFT JOIN channels ch ON ch.id = e.channel_id
                              WHERE e.id > ? AND e.workspace_id IN ({marks})
                                AND (e.member_id IS NULL OR e.member_id = ?)
                                AND (e.channel_id IS NULL OR ch.kind = 'channel'
                                     OR ch.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
+                               AND (e.channel_id IS NULL OR ch.deleted_at IS NULL
+                                    OR e.kind IN ('channel.deleted', 'channel.restored'))
                                AND (e.kind <> 'layout.updated' OR e.subject = COALESCE(
                                     (SELECT CASE WHEN d.share_panes THEN 0 ELSE d.id END FROM devices d
                                      WHERE d.member_id = ? AND d.token_id = ? ORDER BY d.id DESC LIMIT 1), 0))

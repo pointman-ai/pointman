@@ -152,6 +152,38 @@ def test_deleting_and_restoring_a_channel(env):
                                                                              "channel.restore"]
 
 
+def test_cores_own_posts_in_a_deleted_channel_reach_no_one(env):
+    """Core still posts in a deleted channel (a reminder, a CI result: board.post), hidden with it: no event
+    carries the post to an app, and an @mention in it wakes no agent (shipwright, thread 649 [11360])."""
+    from messageboard.server import board
+    from tests.fake_waker import on_node
+
+    c, james = env["client"], env["james"]
+    on_node(env["data"], "scene", "mac")                # on the wake list
+    ch = c.post(f"{BASE}/channels", json={"name": "ci"}, headers=james).json()
+    t = c.post(f"{BASE}/channels/{ch['id']}/threads", json={"title": "Builds", "text": "nightly"}, headers=james).json()
+    conn = db.connect(env["data"] / "board.db")
+    assert board.pending_wakes(conn, only={"scene"}) == {"scene": []}
+    assert c.delete(f"{BASE}/channels/{ch['id']}", headers=james).status_code == 204
+    start = c.get(f"{BASE}/events", headers=james).json()["next"]
+    me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    with db.transaction(conn):
+        mid = board.post(conn, int(ch["id"][3:]), me, "@scene the nightly failed", thread_id=int(t["id"][4:]))
+        board.post(conn, int(ch["id"][3:]), me, "a new thread, by core", title="Core's own")
+    assert conn.execute("SELECT COUNT(*) FROM events WHERE id > ? AND kind IN ('post.created', 'thread.created')",
+                        (int(start[4:]),)).fetchone()[0] == 2       # written to the log, as ever
+    for who in (james, env["scene"]):
+        assert events(c, who, start) == []
+    assert board.pending_wakes(conn, only={"scene"}) == {"scene": []}
+    assert c.get(f"{BASE}/inbox", headers=env["scene"]).json()["items"] == []
+    # still, the channel's going and coming back reach everyone; once it's back, so do its posts
+    old = c.get(f"{BASE}/events", headers=james).json()["next"]
+    c.post(f"{BASE}/channels/{ch['id']}/restore", headers=james)
+    assert [e["type"] for e in events(c, env["scene"], old)] == ["channel.restored"]
+    assert [e["post_id"] for e in events(c, james, start) if e["type"] == "post.created"] == [f"post_{mid}"]
+    assert [i["id"] for i in board.pending_wakes(conn, only={"scene"})["scene"]] == [mid]
+
+
 def test_what_cant_be_deleted(env):
     c, james = env["client"], env["james"]
     # a DM
