@@ -47,7 +47,7 @@ struct AssetPager: View {
     }
 
     private var index: Int { pages.firstIndex { $0.id == selection } ?? 0 }
-    private var gallery: [ThreadMedia] { pages.compactMap(\.media).filter { $0.asset.kind == "image" } }
+    private var gallery: [ThreadMedia] { pages.compactMap(\.media).filter { $0.asset.kind == "image" || $0.version?.asIs == .image } }
 
     var body: some View {
         TabView(selection: $selection) {

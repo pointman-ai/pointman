@@ -54,7 +54,8 @@ struct AssetDetailView: View {
     private var version: Version? {
         versions.first { $0.id == versionId } ?? preview?.version.flatMap { $0.id == versionId ? $0 : nil } ?? asset?.latest
     }
-    private var kind: String { asset?.kind ?? "" }
+    /// what it shows as: for a version shared as it is, what its file is (`Version.asIs`)
+    private var kind: String { version?.asIs?.kind ?? asset?.kind ?? "" }
     private var isTimed: Bool { ["video", "audio", "timeline"].contains(kind) }
     private var notes: [Note] { asset?.notes ?? [] }
 
@@ -113,10 +114,10 @@ struct AssetDetailView: View {
 
     @ViewBuilder
     private func viewer(_ asset: Asset, _ v: Version) -> some View {
-        switch asset.kind {
+        switch kind {
         case "video", "timeline":
             VideoView(player: player.player)
-                .aspectRatio(v.file("video")?.aspect ?? 16 / 9, contentMode: .fit)
+                .aspectRatio(v.videoFile?.aspect ?? 16 / 9, contentMode: .fit)
                 .frame(maxHeight: viewerHeight)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
             if let meta = v.timeline {
@@ -126,9 +127,9 @@ struct AssetDetailView: View {
             AudioScrubber(player: player, waveform: v.file("waveform"),
                           marks: notes.compactMap { $0.versionId == v.id ? $0.timecode : nil })
         case "image":
-            PinnedImage(file: v.file("image"), placeholder: v.thumb, notes: notes.filter { $0.versionId == v.id }, pinMode: pinMode,
+            PinnedImage(file: v.pictureFile, placeholder: v.thumb, notes: notes.filter { $0.versionId == v.id }, pinMode: pinMode,
                         pending: pendingPin, onTap: { pendingPin = $0 },
-                        onOpen: { if let f = v.file("image") { Task { await preview(f) } } })
+                        onOpen: { if let f = v.pictureFile { Task { await preview(f) } } })
                 .id(v.id)                                    // each version opens fitted
                 .frame(height: viewerHeight)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -147,12 +148,15 @@ struct AssetDetailView: View {
         case "document":
             if let doc = v.file("document") { DocumentViewer(file: doc) }
         default:
+            let card = v.pdf == nil ? Attachment(asset: asset, version: v).fileCard : nil
             if let pdf = v.pdf {
                 DocumentViewer(file: pdf)
+            } else if let card {
+                FileCard(file: card, name: asset.title).clipShape(RoundedRectangle(cornerRadius: 12))   // its Open is Quick Look
             } else {
                 RemoteImage(file: v.thumb, contentMode: .fit).frame(maxHeight: 400)
             }
-            if let main = mainFile(v) ?? v.pdf {
+            if card == nil, let main = mainFile(v) ?? v.pdf {
                 Button { Task { await preview(main) } } label: { Label("Quick Look", systemImage: "eye") }
             }
         }
@@ -160,7 +164,7 @@ struct AssetDetailView: View {
 
     private func loadMedia() {
         guard let v = version, let api = model.api else { return }
-        guard let file = v.file("video") ?? v.file("audio") else { return }
+        guard let file = v.videoFile ?? v.audioFile else { return }
         let url = MediaCache.shared.isOffline(file) ? MediaCache.shared.offlineURL(for: file) : api.media(file)
         let seek = player.url == nil ? initialSeek : nil
         player.load(url, duration: file.duration ?? v.duration, seek: seek)
@@ -176,7 +180,7 @@ struct AssetDetailView: View {
                     Text(asset.path).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Spacer()
-                KindBadge(kind: asset.kind)
+                KindBadge(kind: kind)
             }
             if versions.count > 1 {
                 HStack(spacing: 10) {

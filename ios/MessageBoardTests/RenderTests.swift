@@ -511,6 +511,88 @@ final class RenderTests: XCTestCase {
 
     func testRenderThread() throws { try render("thread", try thread()) }
 
+    /// Files shared as they are (kind "other", one original: James, 1018 [10831]), each by what it is: a
+    /// video's first frame with its play mark, an image, a sound, and a file's card; one each, then a grid, and
+    /// the file page of the sound and the file. In a window, as the simulator draws them (ImageRenderer greys
+    /// out a NavigationLink with no stack around it).
+    func testRenderAsIsFiles() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("asis-render")
+        try? FileManager.default.removeItem(at: dir)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let mp4 = dir.appendingPathComponent("meter-test.mp4")
+        try await ViewersTests.makeVideo(at: mp4)
+        let png = UIGraphicsImageRenderer(size: CGSize(width: 640, height: 400)).image { c in
+            UIColor(red: 0.95, green: 0.6, blue: 0.2, alpha: 1).setFill(); c.fill(CGRect(x: 0, y: 0, width: 640, height: 400))
+            UIColor(red: 0.2, green: 0.3, blue: 0.6, alpha: 1).setFill(); c.fill(CGRect(x: 0, y: 260, width: 640, height: 140))
+            UIColor.white.setFill(); c.cgContext.fillEllipse(in: CGRect(x: 420, y: 60, width: 120, height: 120))
+        }.pngData()
+        let run = UUID().uuidString.prefix(8)
+        func file(_ name: String, _ mime: String, size: Int) -> [String: Any] {
+            ["role": "file", "name": name, "mime": mime, "size": size, "sha256": "asis-\(run)-\(name)", "url": "/media/\(name)"]
+        }
+        func attachment(_ id: Int, _ f: [String: Any]) -> [String: Any] {
+            let name = f["name"] as! String
+            return ["asset": ["id": id, "path": "loft-shots/angles/post/\(name)", "title": name, "kind": "other",
+                              "project": ["slug": "loft-shots", "name": "loft-shots"], "created_at": now, "updated_at": now,
+                              "version_count": 1, "open_notes": 0],
+                    "version": ["id": id, "asset_id": id, "number": 1, "created_at": now, "meta": [:], "note_count": 0,
+                                "files": [f]]]
+        }
+        let video = file("meter-test.mp4", "video/mp4", size: 712_000), image = file("still.png", "image/png", size: 182_000)
+        let sound = file("mix.wav", "audio/wav", size: 4_200_000), zip = file("frames.zip", "application/zip", size: 48_300_000)
+        // the pictures as the app keeps them: the video's first frame made from the clip, the image on disk by its hash
+        let videoRef = try decode(FileRef.self, video), imageRef = try decode(FileRef.self, image)
+        let kept = [imageRef.sha256, "\(videoRef.sha256)-still"].map { MediaCache.shared.imageDir.appendingPathComponent($0) }
+        defer { for f in kept { try? FileManager.default.removeItem(at: f) } }
+        try XCTUnwrap(png).write(to: kept[0])
+        for px in [900, 400] as [CGFloat] {
+            let still = await MediaCache.shared.still(videoRef, url: mp4, maxPixel: px)
+            XCTAssertNotNil(still, "the first frame at \(px)")
+            let picture = await MediaCache.shared.image(imageRef, url: dir, maxPixel: px)
+            XCTAssertNotNil(picture)
+        }
+        let rtx = member(5, "rtx-render", "rtx-render")
+        func post(_ id: Int, _ body: String, _ files: [[String: Any]]) throws -> Message {
+            var m = message(id, by: rtx, body, ago: 600)
+            m["attachments"] = files.enumerated().map { attachment(1741 + id * 10 + $0.offset, $0.element) }
+            m["attachment_count"] = files.count
+            return try decode(Message.self, m)
+        }
+        let posts = try [post(1, "The meter test, as is.", [video]), post(2, "The frames.", [zip]),
+                         post(3, "A still.", [image]), post(4, "The mix.", [sound]),
+                         post(5, "All four.", [video, image, sound, zip])]
+        let model = try model()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        func shoot<V: View>(_ name: String, _ view: V) async throws {
+            for scheme in [ColorScheme.light, .dark] {
+                let window = UIWindow(windowScene: scene)
+                window.windowLevel = .alert + 1
+                window.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+                window.rootViewController = UIHostingController(rootView: NavigationStack { view }.environment(model))
+                window.makeKeyAndVisible()
+                try await Task.sleep(for: .seconds(1))
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                window.isHidden = true
+                let url = FileManager.default.temporaryDirectory.appendingPathComponent("\(name)-\(scheme == .dark ? "dark" : "light").png")
+                try XCTUnwrap(image.pngData()).write(to: url)
+                print("render:", url.path)
+            }
+        }
+        func thread(_ shown: [Message]) -> some View {
+            ScrollView { VStack(alignment: .leading, spacing: 0) { ForEach(shown) { MessageRow(message: $0, inThread: true) } } }
+                .navigationTitle("Bug reports").navigationBarTitleDisplayMode(.inline)
+        }
+        try await shoot("asis-posts-1", thread(Array(posts[0...2])))
+        try await shoot("asis-posts-2", thread(Array(posts[3...4])))
+        for (n, f) in [(3, sound), (1, zip)] {
+            let page = try decode(ThreadMedia.self, ["message_id": posts[n].id,
+                                                     "asset": attachment(9000 + n, f)["asset"]!, "version": attachment(9000 + n, f)["version"]!])
+            try await shoot("asis-page-\(f["name"] as! String)", AssetDetailView(assetId: 9000 + n, preview: page))
+        }
+    }
+
     /// The channel list and a channel's threads (rows: a List doesn't draw here).
     private func lists() throws -> some View {
         func channel(_ id: Int, _ name: String, unread: Int, mentions: Int, dm: Bool = false) throws -> Channel {

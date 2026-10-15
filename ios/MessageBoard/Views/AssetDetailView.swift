@@ -55,7 +55,8 @@ struct AssetDetailView: View {
     private var version: Version? {
         versions.first { $0.id == versionId } ?? preview?.version.flatMap { $0.id == versionId ? $0 : nil } ?? asset?.latest
     }
-    private var kind: String { asset?.kind ?? "" }
+    /// what it shows as: for a version shared as it is, what its file is (`Version.asIs`)
+    private var kind: String { version?.asIs?.kind ?? asset?.kind ?? "" }
     private var isTimed: Bool { ["video", "audio", "timeline"].contains(kind) }
     private var notes: [Note] { asset?.notes ?? [] }
 
@@ -91,7 +92,7 @@ struct AssetDetailView: View {
         .onChange(of: isCurrent) { _, now in if !now { player.player.pause() } }
         .onDisappear { player.player.pause() }
         .sheet(item: $zoom) { file in
-            let images = gallery.compactMap { m in m.version?.file("image").map { GalleryImage(id: m.id, file: $0) } }
+            let images = gallery.compactMap { m in m.version?.pictureFile.map { GalleryImage(id: m.id, file: $0) } }
             let here = images.first { $0.file.sha256 == file.sha256 }
             ZoomGallery(images: here == nil ? [GalleryImage(id: "only", file: file)] : images,
                         start: here?.id ?? "only") { id in if id != here?.id && id != "only" { onShow(id) } }
@@ -121,10 +122,10 @@ struct AssetDetailView: View {
 
     @ViewBuilder
     private func viewer(_ asset: Asset, _ v: Version) -> some View {
-        switch asset.kind {
+        switch kind {
         case "video", "timeline":
             VideoView(player: player.player)
-                .aspectRatio(v.file("video")?.aspect ?? 16 / 9, contentMode: .fit)
+                .aspectRatio(v.videoFile?.aspect ?? 16 / 9, contentMode: .fit)
                 .clipShape(RoundedRectangle(cornerRadius: 14))
             if let meta = v.timeline {
                 TimelineStrip(meta: meta, notes: notes.filter { $0.versionId == v.id }, player: player)
@@ -133,9 +134,9 @@ struct AssetDetailView: View {
             AudioScrubber(player: player, waveform: v.file("waveform"),
                           marks: notes.compactMap { $0.versionId == v.id ? $0.timecode : nil })
         case "image":
-            PinnedImage(file: v.file("image"), placeholder: v.thumb, notes: notes.filter { $0.versionId == v.id }, pinMode: pinMode,
+            PinnedImage(file: v.pictureFile, placeholder: v.thumb, notes: notes.filter { $0.versionId == v.id }, pinMode: pinMode,
                         pending: pendingPin, onTap: { pendingPin = $0; composing = true },
-                        onOpen: { zoom = v.file("image") })
+                        onOpen: { zoom = v.pictureFile })
                 .clipShape(RoundedRectangle(cornerRadius: 14))
         case "model":
             ModelViewer(usdz: v.file("usdz"), preview: v.file("preview"))
@@ -153,13 +154,19 @@ struct AssetDetailView: View {
         case "document":
             if let doc = v.file("document") { DocumentViewer(file: doc) }
         default:
-            if let pdf = v.pdf { DocumentViewer(file: pdf) } else { RemoteImage(file: v.thumb, contentMode: .fit) }
+            if let pdf = v.pdf {
+                DocumentViewer(file: pdf)
+            } else if let file = Attachment(asset: asset, version: v).fileCard {
+                FileCard(file: file, name: asset.title).clipShape(RoundedRectangle(cornerRadius: 14))
+            } else {
+                RemoteImage(file: v.thumb, contentMode: .fit)
+            }
         }
     }
 
     private func loadMedia() {
         guard let v = version, let api = model.api else { return }
-        guard let file = v.file("video") ?? v.file("audio") else { return }
+        guard let file = v.videoFile ?? v.audioFile else { return }
         let url = MediaCache.shared.isOffline(file) ? MediaCache.shared.offlineURL(for: file) : api.media(file)
         let seek = player.url == nil ? initialSeek : nil
         player.load(url, duration: file.duration ?? v.duration, seek: seek)
@@ -176,7 +183,7 @@ struct AssetDetailView: View {
                     Text(asset.path).font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
                 }
                 Spacer()
-                KindBadge(kind: asset.kind)
+                KindBadge(kind: kind)
             }
             if versions.count > 1 {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -424,7 +431,7 @@ struct AssetDetailView: View {
     }
 
     private func mainFile(_ v: Version) -> FileRef? {
-        v.file("video") ?? v.file("audio") ?? v.file("usdz") ?? v.file("image") ?? v.file("document")
+        v.file("video") ?? v.file("audio") ?? v.file("usdz") ?? v.file("image") ?? v.file("document") ?? v.file("file")
     }
 
     // MARK: actions
