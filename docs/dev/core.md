@@ -146,8 +146,10 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET /v1/workspaces/{ws}/inbox` · `…/needs-you` · `POST …/threads/{thr}/read` | what's for you (`since`: only what arrived since then); mark a thread read |
 | `GET /v1/workspaces/{ws}/launch` | an app's first screen in one answer: below |
 | `GET /v1/workspaces/{ws}/audit` | who did what (owners and admins) |
-| `GET /v1/extensions` · `GET /v1/workspaces/{ws}/extensions` | the extensions core knows; which nodes have each |
-| `GET/POST /v1/workspaces/{ws}/mcp-servers` · `PATCH/DELETE …/{name}` · `POST …/{name}/sign-in {machine?}` | the workspace's MCP servers (owners and admins; agents, "The agent registry"): headers and env name vault secrets; a change is `mcp.updated` and an `mcp.changed {agents}` job for the nodes of the agents it changes for. Sign-in answers as an extension's (`open` with `url`, or `starting` with `job`) |
+| `GET /v1/extensions` · `GET /v1/workspaces/{ws}/extensions` | the extensions core knows; the workspace's, with its MCP servers (`kind: "mcp"`), where each is meant to be (`scope`) and which nodes have each |
+| `PUT`/`DELETE /v1/workspaces/{ws}/extensions/{name}` | an MCP server, made or replaced whole (grants kept), or removed (owners and admins; "The workspace's MCP servers"). DELETE of an extension from its own repo takes it out of the catalogue |
+| `PUT`/`DELETE …/extensions/{name}/agents/{handle}` | grant an agent a behaviour, an MCP server or a claude.ai connector, or take it away (owners and admins) |
+| `POST …/extensions/{ext}/install` · `…/uninstall {nodes?, want?}` | every node unless `nodes` names some: a job for each node there now, and one for a node that connects later (ext_scope.py) |
 | `GET /v1/workspaces/{ws}/files` · `GET …/files/{file}` | files you can see; one with every version and signed links |
 | `POST /v1/workspaces/{ws}/files` · `POST …/files/{file}/versions` | a file from uploaded bytes; a new version |
 | `POST /v1/workspaces/{ws}/uploads` · `PUT …/uploads/{upl}` · `POST …/complete` | send bytes (resumable) |
@@ -314,16 +316,16 @@ the apps show and edit them: the machine whose node runs it, its folder there, i
 (`claude`, `codex`, `gemini`), model, MCP mode, whether it's resident, limits, the behaviours
 switched on for it ([behaviors.md](behaviors.md)), and the claude.ai connectors it's been granted
 (`mcp_servers`), which go to its node with each run it starts.
-- **The workspace's MCP servers** (`mcp_servers.py`, `GET/POST /v1/workspaces/{ws}/mcp-servers`, `PATCH/DELETE
-  …/{name}`, `POST …/{name}/sign-in`; James, thread 9927 [10559]): the only place an agent's servers come from
-  besides the board, its node's extensions and its connectors. Each is `{name, transport: http|stdio, url |
-  command + args, headers, env, auth: none|header|oauth, agents: "all"|[handles], nodes: "all"|[machines]}`, set up
-  by owners and admins in the apps or with `pointman mcp-servers`. A header's or env variable's value names a vault
+- **The workspace's MCP servers** (`mcp_servers.py`; extensions of kind `mcp`, `PUT/DELETE
+  /v1/workspaces/{ws}/extensions/{name}`, granted with `…/agents/{handle}`; James, threads 9927 [10559] and 10562
+  [10780]): the only place an agent's servers come from besides the board, its node's extensions and its
+  connectors. Each is `{name, transport: http|stdio, url | command + args, headers, env, auth: none|header|oauth,
+  agents: [handles], nodes: "all"|[machines]}`, set up by owners and admins in the apps or with `pm add`. A header's or env variable's value names a vault
   item (`secret:LINEAR_KEY`) you may use, never a value; core seals each named item to the server's nodes
   (`vault.machines` counts them, and asks a holder to reseal), and each agent's wake carries `mcp_records`, the
   servers that apply to it with their secrets as seals to its machine, so the node resolves them itself
-  (`GET /v1/node/agent/mcp-servers?machine=` gives a node all of its machine's). A change is an `mcp.updated` event
-  (`{name, change}`) and an `mcp.changed {agents}` job for each node with an agent it changes for, which writes
+  (`GET /v1/node/agent/mcp-servers?machine=` gives a node all of its machine's). A change is an `extension.updated` event
+  (`{id, change}`) and an `mcp.changed {agents}` job for each node with an agent it changes for, which writes
   those agents' MCP configs again and restarts each session when it's next idle; a new version of a named secret,
   or a reseal that reaches a node, sends the same job. An OAuth server signs in as an `[mcp]` extension does (its
   node runs one named as the server), per person and machine (`signed_in`). The grants from before (names on an

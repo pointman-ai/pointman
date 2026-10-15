@@ -790,9 +790,21 @@ asked to run it by hand. Now an agent calls `request_permission(rule, reason, th
 
 ## 14. The workspace's MCP servers (thread 10562)
 
-James, thread 9927 [10559]: MCP servers are set up in the app and with `pointman mcp-servers`, and every agent a
-server applies to picks up a change on its own. Core keeps the servers; the node's side is
-[`node/src/mcp_records.rs`](../../node/src/mcp_records.rs).
+James, thread 9927 [10559]: MCP servers are set up in the app and with `pm add`, and every agent a server applies to
+picks up a change on its own. Since thread 10562 [10780] they're extensions of kind `mcp`. Core keeps the servers;
+the node's side is [`node/src/mcp_records.rs`](../../node/src/mcp_records.rs).
+
+- **In core** (`mcp_servers.py`, `v1/extensions.py`):
+  - `GET /v1/workspaces/{ws}/extensions` lists them with the other extensions, as `kind: "mcp"`, `id` = name.
+  - `PUT …/extensions/{name}` with `{kind: "mcp", url | command + args, oauth, headers, env, nodes}` makes one,
+    or replaces the one there whole. It never changes grants. A new one takes the grants its name had before
+    (Allow, the old per-agent list), else none.
+  - `DELETE …/extensions/{name}` removes one.
+  - `PUT` / `DELETE …/extensions/{name}/agents/{handle}` grant it to an agent and take it away, as for
+    behaviours and claude.ai connectors.
+  - `nodes` left out means every node, and nodes that join later too. Each entry's `scope` shows where it's meant
+    to be.
+  - Each change is an `extension.updated` event, `{id, change}`, for the apps.
 
 - **What a session gets:** the board and, for `mcp = "board"`, its project's own servers and the node's
   `[mcp]` extensions. Then core's servers for it, from `agent.wake`'s `mcp_records`. Nothing comes from
