@@ -230,13 +230,6 @@ def mcp_out(c: sqlite3.Connection, s: dict, person_id: int) -> WorkspaceExtensio
         env=s["env"], signed_in=on)
 
 
-def entry(request: Request, c: sqlite3.Connection, w: Workspace, p, ext: str) -> WorkspaceExtensionOut:
-    got = next((e for e in workspace_extensions(request, c, w, p) if e.id == ext), None)
-    if got is None:
-        raise not_found("extension")
-    return got
-
-
 @router.get("/workspaces/{ws}/extensions", response_model=list[WorkspaceExtensionOut], tags=["extensions"])
 def list_workspace_extensions(request: Request, w: Workspace = Depends(workspace), p=Depends(caller),
                               c: sqlite3.Connection = Depends(conn)):
