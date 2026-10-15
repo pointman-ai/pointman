@@ -90,8 +90,14 @@ pub struct MockOAuth {
     pub states: Vec<Value>,
     /// codes the provider sent back, by state: (code, iss), each given once
     pub codes: std::collections::BTreeMap<String, (String, Option<String>)>,
-    /// (extension, person): the secret id of their newest tokens (the vault keeps the seals)
-    pub secrets: std::collections::BTreeMap<(String, String), i64>,
+    /// (extension, person): the secret ids of their tokens' versions, oldest first (the vault keeps the seals).
+    /// `GET …/oauth/tokens` answers the newest one sealed to the machine asking.
+    pub versions: std::collections::BTreeMap<(String, String), Vec<i64>>,
+    /// One refresher per token (thread 10562 [10805]): (extension, person) → the machine that refreshes them. A
+    /// sign-in's save (its `state`), or the first save, makes it the machine saving; any other save from another
+    /// machine is a 409 `not_refresher`. None: a core from before, which says nothing of it (no `refresh`, no
+    /// `…/oauth/refreshes`) and takes anyone's save.
+    pub refreshers: Option<std::collections::BTreeMap<(String, String), String>>,
 }
 
 #[derive(Default)]
@@ -808,16 +814,43 @@ fn oauth_answer(
             None => (404, json!({"detail": "no code for that sign-in: taken already, or too late"})),
         },
         ("GET", "/api/agent/oauth/tokens") => {
-            let sid = o.secrets.get(&(q("extension"), q("person"))).copied();
-            match sid.and_then(|sid| v.seals.get(&(sid, q("machine"))).map(|s| (sid, s.clone()))) {
-                Some((sid, sealed)) => (200, json!({"secret_id": sid, "sealed": sealed})),
+            let key = (q("extension"), q("person"));
+            let sids = o.versions.get(&key).cloned().unwrap_or_default();
+            let newest =
+                sids.iter().rev().find_map(|sid| v.seals.get(&(*sid, q("machine"))).map(|s| (*sid, s.clone())));
+            match newest {
+                Some((sid, sealed)) => {
+                    let mut out = json!({"secret_id": sid, "sealed": sealed});
+                    if let Some(r) = &o.refreshers {
+                        out["refresh"] = json!(r.get(&key) == Some(&q("machine")));
+                    }
+                    (200, out)
+                }
                 None => (404, json!({"detail": format!("@{} isn't signed in to {}", q("person"), q("extension"))})),
             }
         }
+        ("GET", "/api/agent/oauth/refreshes") => match &o.refreshers {
+            Some(r) => {
+                let held = r.iter().filter(|(_, m)| **m == q("machine"));
+                (200, json!(held.map(|((e, p), _)| json!({"extension": e, "person": p})).collect::<Vec<_>>()))
+            }
+            None => (404, json!({"detail": "Not Found"})),
+        },
         ("POST", "/api/agent/oauth/tokens") => {
-            let sid = o.secrets.values().max().map_or(41, |m| m + 1);
-            o.secrets.insert((b("extension"), b("person")), sid);
-            let machine = b("machine");
+            let (key, machine) = ((b("extension"), b("person")), b("machine"));
+            if let Some(r) = o.refreshers.as_mut() {
+                match r.get(&key) {
+                    Some(m) if *m != machine && b("state").is_empty() => {
+                        let message = format!("{m} refreshes @{}'s {} sign-in", key.1, key.0);
+                        return (409, json!({"error": {"code": "not_refresher", "message": message}}));
+                    }
+                    _ => {
+                        r.insert(key.clone(), machine.clone());
+                    }
+                }
+            }
+            let sid = o.versions.values().flatten().max().map_or(41, |m| m + 1);
+            o.versions.entry(key).or_default().push(sid);
             let keys: serde_json::Map<String, Value> =
                 v.keys.get(&machine).map(|k| (machine.clone(), k.clone())).into_iter().collect();
             (200, json!({"secret_id": sid, "keys": keys}))

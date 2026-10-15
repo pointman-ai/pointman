@@ -4,10 +4,14 @@ once per person, and called for that person's sessions through the node (docs/de
 
 - **Tokens** are the node's to keep, sealed in the vault, one item per person (`oauth.load`,
   `oauth.save`). This process holds them in memory only, and never sees a board token.
+- **One refresher per token** (thread 10562 [10805]): providers rotate refresh tokens, so only the
+  machine core names (`oauth.load`'s `refresh`) refreshes a person's, ahead of expiry, whether or not
+  anyone calls (`Remote.keep_fresh`), and core reseals each new version to the other machines. They
+  get the tokens without the refresh token, and load them again when they run out.
 - **Sign-in:** `oauth.start` makes the authorization link. PKCE's verifier never leaves this
   process; core's /oauth/callback passes the code back through the node as `oauth.callback`.
 - **Calls:** `mcp.list_tools` and `mcp.call_tool`, each for one person, over a connection of its
-  own (the SDK's OAuth provider refreshes the token when it's due).
+  own (the SDK's OAuth provider refreshes the token when it's due, on the refresher).
 
 Needs the `mcp` package (the node's own Python has it). An extension's __main__ is just:
 
@@ -30,7 +34,7 @@ from mcp.client.auth import OAuthClientProvider
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.auth import (AuthorizationCodeResult, OAuthClientInformationFull, OAuthClientMetadata, OAuthMetadata,
                              OAuthToken)
-from mcp.types import Implementation
+from mcp.types import LATEST_PROTOCOL_VERSION, Implementation
 
 from pointman_extension import Extension
 
@@ -40,6 +44,9 @@ TOOLS_SECONDS = 300            # a person's tool list is asked for again after t
 RELOAD_SECONDS = float(os.environ.get("POINTMAN_MCP_RELOAD_SECONDS") or os.environ.get("MB_MCP_RELOAD_SECONDS")
                        or 600)
 CALL_SECONDS = 600
+# the refresher looks this often at the sign-ins it refreshes, and refreshes one with less than AHEAD left
+CHECK_SECONDS = float(os.environ.get("POINTMAN_MCP_REFRESH_EVERY") or 180)
+AHEAD_SECONDS = float(os.environ.get("POINTMAN_MCP_REFRESH_AHEAD") or 600)
 TOOL_KEYS = {"name", "title", "description", "inputSchema", "outputSchema", "annotations", "icons", "_meta"}
 RESULT_KEYS = {"content", "structuredContent", "isError", "_meta"}
 
@@ -50,25 +57,48 @@ class NotSignedIn(Exception):
 
 class Storage:
     """The SDK's TokenStorage for one person: the node keeps it in the vault. Registration alone is
-    held until tokens come, so a half-done sign-in never replaces a working one."""
+    held until tokens come, so a half-done sign-in never replaces a working one. A sign-in's (`state`)
+    says so when it saves, so core takes it from any machine; other saves are refreshes, which only the
+    refresher may make. Loaded on a machine that doesn't refresh them, the tokens have no refresh
+    token, so the SDK can't refresh them here."""
 
     def __init__(self, ext: Extension, person: str, *, fresh: bool = False):
         self.ext, self.person = ext, person
         self.data: dict | None = {} if fresh else None
+        self.state: str | None = None  # a sign-in's, once its link is made
+        self.refresh = True            # whether this machine refreshes them (older cores don't say: yes)
         self.context = None            # the provider's, so tokens are kept with the server's metadata
 
     async def load(self) -> dict:
         if self.data is None:
             got = await asyncio.to_thread(self.ext.request, "oauth.load", {"person": self.person})
             self.data = got.get("data") or {}
+            self.refresh = got.get("refresh") is not False
+            if not self.refresh:
+                (self.data.get("tokens") or {}).pop("refresh_token", None)
         return self.data
 
     async def _save(self) -> None:
-        await asyncio.to_thread(self.ext.request, "oauth.save", {"person": self.person, "data": self.data})
+        ask = {"person": self.person, "data": self.data}
+        if self.state:
+            ask["state"] = self.state
+        await asyncio.to_thread(self.ext.request, "oauth.save", ask)
 
     @property
     def expires_at(self) -> float | None:
         return (self.data or {}).get("expires_at")
+
+    def lapsed(self) -> bool:
+        """Its tokens have run out on a machine that doesn't refresh them: load them again, for the
+        refresher's newer version."""
+        return self.data is not None and not self.refresh and bool(self.expires_at) and \
+            self.expires_at <= time.time()
+
+    def due(self) -> bool:
+        """This machine refreshes them, and they have less than AHEAD_SECONDS left."""
+        tokens = (self.data or {}).get("tokens") or {}
+        return self.refresh and bool(tokens.get("refresh_token")) and bool(self.expires_at) and \
+            self.expires_at - time.time() < AHEAD_SECONDS
 
     async def get_tokens(self) -> OAuthToken | None:
         t = (await self.load()).get("tokens")
@@ -115,6 +145,21 @@ class Provider(OAuthClientProvider):
         if meta and self.context.oauth_metadata is None:
             self.context.oauth_metadata = OAuthMetadata.model_validate(meta)
 
+    async def refresh_now(self) -> None:
+        """A refresh ahead of expiry, with no call to carry it (Remote.keep_fresh): the SDK's own, saved
+        as a call's would be. A refusal keeps the tokens, so a call can still use them until they run out."""
+        async with self.context.lock:
+            if not self._initialized:
+                await self._initialize()
+            if not self.context.can_refresh_token():
+                return
+            self.context.protocol_version = self.context.protocol_version or LATEST_PROTOCOL_VERSION
+            async with httpx2.AsyncClient(timeout=30) as http:
+                response = await http.send(await self._refresh_token())
+            if response.status_code != 200:
+                raise RuntimeError(f"its token endpoint answered {response.status_code}")
+            await self._handle_refresh_response(response)
+
 
 @dataclass
 class Flow:
@@ -152,7 +197,8 @@ class Remote:
 
     def _provider(self, person: str) -> Provider:
         kept = self.providers.get(person)
-        p = kept[1] if kept and time.monotonic() - kept[0] < RELOAD_SECONDS else None
+        fresh = kept and time.monotonic() - kept[0] < RELOAD_SECONDS and not kept[1].context.storage.lapsed()
+        p = kept[1] if fresh else None
         if p is None:
             async def needs_sign_in(_url: str) -> None:
                 raise NotSignedIn(f"@{person} isn't signed in to {self.ext.manifest['extension']['name']}")
@@ -181,13 +227,57 @@ class Remote:
     async def _call(self, person: str, fn):
         if not await self._signed_in(person):
             raise NotSignedIn(f"@{person} isn't signed in")
+        provider = self._provider(person)
         try:
-            return await self._session(self._provider(person), fn)
+            return await self._session(provider, fn)
         except Exception as e:
+            # tokens core turned down, or that stopped working: the next call loads them again
+            self._forget(person, provider)
             cause = _cause(e)
             if isinstance(cause, NotSignedIn):
                 raise cause from None
             raise RuntimeError(f"{self.url}: {cause}") from None
+
+    def _forget(self, person: str, provider: Provider) -> None:
+        if self.providers.get(person, (0, None))[1] is provider:
+            self.providers.pop(person, None)
+
+    # ------------------------------------------------------------ refreshing ahead
+
+    async def keep_fresh(self) -> None:
+        """Every CHECK_SECONDS, the sign-ins this machine refreshes (the node's `oauth.people`, from
+        core), each refreshed once it has less than AHEAD_SECONDS left, with or without calls."""
+        while True:
+            await asyncio.sleep(CHECK_SECONDS)
+            try:
+                got = await asyncio.to_thread(self.ext.request, "oauth.people", {})
+            except Exception as e:  # noqa: BLE001 - said, and asked again next time
+                self.ext.log(f"which sign-ins this machine refreshes: {e}")
+                continue
+            for person in [str(x) for x in got.get("people") or [] if x]:
+                try:
+                    await self.refresh_ahead(person)
+                except Exception as e:  # noqa: BLE001 - one person's failure isn't the others'
+                    self.ext.log(f"refreshing @{person}'s sign-in to {self.url}: {_cause(e)}")
+
+    async def refresh_ahead(self, person: str) -> bool:
+        """Refreshes a person's tokens if they're due: loaded again first, so it's still this machine's
+        to refresh and still the newest version. A save core turns down (another machine refreshes
+        them now) isn't tried again: the next call loads theirs. Whether it refreshed."""
+        provider = self._provider(person)
+        if not (await provider.context.storage.load()).get("tokens") or not provider.context.storage.due():
+            return False
+        self.providers.pop(person, None)
+        provider = self._provider(person)
+        await provider.context.storage.load()
+        if not provider.context.storage.due():
+            return False
+        try:
+            await provider.refresh_now()
+        except Exception:
+            self._forget(person, provider)
+            raise
+        return True
 
     # ------------------------------------------------------------ sign-in
 
@@ -204,8 +294,8 @@ class Remote:
         async def callback() -> AuthorizationCodeResult:
             return await code
 
-        provider = Provider(self.url, self._metadata(redirect_uri), Storage(self.ext, person, fresh=True),
-                            redirect, callback)
+        storage = Storage(self.ext, person, fresh=True)
+        provider = Provider(self.url, self._metadata(redirect_uri), storage, redirect, callback)
         task = asyncio.ensure_future(self._session(provider, _count_tools))
         await asyncio.wait({link, task}, timeout=60, return_when=asyncio.FIRST_COMPLETED)
         if not link.done():
@@ -221,6 +311,7 @@ class Remote:
         if not state:
             task.cancel()
             raise RuntimeError("the sign-in link has no state")
+        storage.state = state          # its save says which sign-in it is
         self.flows[state] = Flow(person, code, task, time.monotonic())
         return {"url": url, "state": state, "expires_in": SIGN_IN_SECONDS}
 
@@ -323,6 +414,7 @@ def _person(p: dict) -> str:
 def main() -> None:
     ext = Extension()
     remote = Remote(ext)
+    ext.on_start(lambda: asyncio.run_coroutine_threadsafe(remote.keep_fresh(), remote.loop))
 
     @ext.method("oauth.start")
     def oauth_start(p: dict) -> dict:
