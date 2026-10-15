@@ -163,11 +163,21 @@ def test_a_call_never_climbs_out_of_its_route():
     assert approvals.on_card(routes, "GET", "/v1/workspaces/ws_1/extensions/linear")
     assert approvals.on_card(routes, "GET", "/v1/workspaces/ws_1/extensions/linear?nodes=all")
     for path in ("/v1/workspaces/ws_1/extensions/..", "/v1/workspaces/ws_1/extensions/%2e%2e",
-                 "/v1/workspaces/ws_1/extensions/%74okens", "/v1/workspaces/ws_1/extensions/a%20b",
+                 "/v1/workspaces/ws_1/extensions/%74okens",
                  "/v1/workspaces/ws_1/extensions/a%2Fb", "/v1/workspaces/ws_1/extensions/", "/v1/workspaces/ws_1/extensions",
                  "/v1/workspaces/ws_1/extensions/a/b", "/v1/workspaces/ws_1/extensions/{name}"):
         assert not approvals.on_card(routes, "GET", path), path
     assert not approvals.on_card(routes, "PUT", "/v1/workspaces/ws_1/extensions/linear")
+    # a connector's name has a space: `%20` alone, inside a segment (pm-cli and irohnix, [11307], [11308])
+    grants = [{"method": "DELETE", "path": "/v1/workspaces/ws_1/extensions/{name}/agents/{handle}"}]
+    assert approvals.on_card(grants, "DELETE", "/v1/workspaces/ws_1/extensions/claude.ai%20Gmail/agents/scene")
+    for path in ("/v1/workspaces/ws_1/extensions/%2074okens/agents/scene",
+                 "/v1/workspaces/ws_1/extensions/%2520/agents/scene",
+                 "/v1/workspaces/ws_1/extensions/claude.ai%20%2e/agents/scene",
+                 "/v1/workspaces/ws_1/extensions/%20/agents/scene",
+                 "/v1/workspaces/ws_1/extensions/linear%20/agents/scene"):
+        assert not approvals.on_card(grants, "DELETE", path), path
+    assert not approvals.on_card([{"method": "POST", "path": "/v1/me/{x}"}], "POST", "/v1/me/%20tokens")
 
 
 def test_the_push_keeps_its_alert_with_a_category():

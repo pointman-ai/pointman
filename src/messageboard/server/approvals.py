@@ -89,10 +89,13 @@ def check_routes(routes) -> list[dict]:
 
 def on_card(routes: list[dict], method: str, path: str) -> bool:
     bare = path.split("?", 1)[0]
-    if "\\" in bare or "%" in bare:
+    if "\\" in bare or "%" in bare.replace("%20", ""):
         return False                # nothing the router would decode into another route (`%74okens`, `%2e%2e`)
-    parts = bare.split("/")[1:]
-    if any(x in ("", ".", "..") or x.startswith("{") for x in parts) or any(_overlaps(parts, n) for n in NEVER):
+    # `%20` alone, a space inside a name (`claude.ai%20Gmail`: pm-cli and irohnix, [11307], [11308]): never a
+    # segment that's only spaces, or starts or ends with one (`%2074okens`, `%20tokens`)
+    parts = [x.replace("%20", " ") for x in bare.split("/")[1:]]
+    if any(x in ("", ".", "..") or x.startswith("{") or x != x.strip() for x in parts) or \
+            any(_overlaps(parts, n) for n in NEVER):
         return False
     for r in routes:
         want = _segments(r["path"])
