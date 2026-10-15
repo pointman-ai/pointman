@@ -130,7 +130,8 @@ def available_members(conn, viewer_id: int, thread_id: int | None = None,
                   (SELECT title FROM messages WHERE id = COALESCE(m.thread_id, m.id)) AS title
            FROM messages m JOIN channels c ON c.id = m.channel_id
            WHERE m.id IN (SELECT MAX(x.id) FROM messages x JOIN channels y ON y.id = x.channel_id
-                          WHERE x.deleted = 0 AND y.kind = 'channel' GROUP BY x.author_id)""")}
+                          WHERE x.deleted = 0 AND y.kind = 'channel' AND y.deleted_at IS NULL
+                          GROUP BY x.author_id)""")}
     in_thread = last_posts("(id = ? OR thread_id = ?)", (thread_id, thread_id)) if thread_id else {}
     in_channel = last_posts("channel_id = ?", (channel_id,)) if channel_id else {}
     anywhere = last_posts("1 = 1", ())
@@ -260,20 +261,59 @@ def normalise_channel_name(name: str) -> str:
 def create_channel(conn, name: str, topic: str | None, creator_id: int | None,
                    project_slug: str | None = None) -> int:
     name = normalise_channel_name(name)
-    if conn.execute("SELECT 1 FROM channels WHERE name = ?", (name,)).fetchone():
+    if name_taken(conn, name):
         raise BoardError(f"#{name} already exists")
     return conn.execute("""INSERT INTO channels (name, kind, topic, project_slug, created_by, created_at)
                            VALUES (?, 'channel', ?, ?, ?, ?) RETURNING id""",
                         (name, topic, project_slug, creator_id, db.now())).fetchone()[0]
 
 
+def name_taken(conn, name: str, but: int | None = None) -> bool:
+    """A channel (not deleted) has this name: a deleted one gives its name up. `but`: other than that one."""
+    return conn.execute("SELECT 1 FROM channels WHERE name = ? AND deleted_at IS NULL AND id IS DISTINCT FROM ?",
+                        (name, but)).fetchone() is not None
+
+
+def rename_channel(conn, channel_id: int, name: str) -> str:
+    """A channel's new name, by create_channel's rules; its old name still finds it (channel_names, for
+    resolve_channel and search's in:). The caller checks who may, and that no other channel has the name."""
+    ch = channel(conn, channel_id)
+    if ch["kind"] == "dm":
+        raise BoardError("a DM has no name to change")
+    name = normalise_channel_name(name)
+    if name != ch["name"]:
+        conn.execute("DELETE FROM channel_names WHERE name = ?", (name,))
+        conn.execute("""INSERT INTO channel_names (name, channel_id, renamed_at) VALUES (?, ?, ?)
+                        ON CONFLICT (name) DO UPDATE SET channel_id = excluded.channel_id,
+                        renamed_at = excluded.renamed_at""", (ch["name"], channel_id, db.now()))
+        conn.execute("UPDATE channels SET name = ? WHERE id = ?", (name, channel_id))
+    return name
+
+
+def delete_channel(conn, channel_id: int, member_id: int) -> None:
+    """Soft: the channel and its threads go from every list, the inbox, search and counts until it's restored.
+    Core's own posts (a reminder, a CI result) still land in it, hidden with it (post checks only DMs)."""
+    ch = channel(conn, channel_id)
+    if ch["kind"] == "dm":
+        raise BoardError("a DM can't be deleted")
+    if ch["deleted_at"] is None:
+        conn.execute("UPDATE channels SET deleted_at = ?, deleted_by = ? WHERE id = ?",
+                     (db.now(), member_id, channel_id))
+
+
+def restore_channel(conn, channel_id: int) -> None:
+    """A deleted channel back as it was, unless another has taken its name since (the caller checks)."""
+    conn.execute("UPDATE channels SET deleted_at = NULL, deleted_by = NULL WHERE id = ?", (channel_id,))
+
+
 def channel_for_project(conn, slug: str) -> int:
-    """Each dailies project has a channel of the same name, made on first use."""
-    row = conn.execute("SELECT id FROM channels WHERE project_slug = ? AND kind = 'channel'", (slug,)).fetchone()
+    """Each dailies project has a channel of the same name, made on first use (again, if it was deleted)."""
+    row = conn.execute("SELECT id FROM channels WHERE project_slug = ? AND kind = 'channel' AND deleted_at IS NULL",
+                       (slug,)).fetchone()
     if row:
         return row["id"]
     name = re.sub(r"[^a-z0-9_-]", "-", slug.lower()).strip("-") or "dailies"
-    row = conn.execute("SELECT id FROM channels WHERE name = ?", (name,)).fetchone()
+    row = conn.execute("SELECT id FROM channels WHERE name = ? AND deleted_at IS NULL", (name,)).fetchone()
     if row:
         conn.execute("UPDATE channels SET project_slug = ? WHERE id = ?", (slug, row["id"]))
         return row["id"]
@@ -304,15 +344,27 @@ def channel(conn, channel_id: int) -> sqlite3.Row:
     return row
 
 
-def can_see(conn, ch: sqlite3.Row, member_id: int) -> bool:
+def may_post_in(conn, ch: sqlite3.Row, member_id: int) -> bool:
+    """Any channel, or a DM they're in, deleted or not (post: core's own posts still land in a deleted one)."""
     if ch["kind"] != "dm":
         return True
     return conn.execute("SELECT 1 FROM channel_members WHERE channel_id = ? AND member_id = ?",
                         (ch["id"], member_id)).fetchone() is not None
 
 
+def can_see(conn, ch: sqlite3.Row, member_id: int) -> bool:
+    """They may read it and post in it: a channel that isn't deleted, or a DM they're in."""
+    return ch["deleted_at"] is None and may_post_in(conn, ch, member_id)
+
+
+def unseen(ch: sqlite3.Row) -> str:
+    """Why can_see said no, to say back."""
+    return f"#{ch['name']} was deleted" if ch["deleted_at"] is not None else "that's someone else's DM"
+
+
 def resolve_channel(conn, ref, member_id: int) -> sqlite3.Row:
-    """'#name', 'name', '@handle' (a DM), or an id."""
+    """'#name', 'name', '@handle' (a DM), or an id. A name a channel had before a rename finds it too, unless
+    another channel has it now."""
     if isinstance(ref, int) or (isinstance(ref, str) and ref.strip().isdigit()):
         ch = channel(conn, int(ref))
     else:
@@ -323,12 +375,15 @@ def resolve_channel(conn, ref, member_id: int) -> sqlite3.Row:
                 raise BoardError(f"nobody called {ref} (list_members shows who's here)")
             ch = channel(conn, dm(conn, [member_id, other["id"]]))
         else:
-            row = conn.execute("SELECT * FROM channels WHERE name = ?", (ref.lstrip("#").lower(),)).fetchone()
+            name = ref.lstrip("#").lower()
+            row = conn.execute("SELECT * FROM channels WHERE name = ? AND deleted_at IS NULL", (name,)).fetchone() \
+                or conn.execute("""SELECT c.* FROM channel_names o JOIN channels c ON c.id = o.channel_id
+                                   WHERE o.name = ?""", (name,)).fetchone()
             if row is None:
                 raise BoardError(f"no channel {ref} (list_channels shows them; create_channel makes one)")
             ch = row
     if not can_see(conn, ch, member_id):
-        raise BoardError("that's someone else's DM")
+        raise BoardError(unseen(ch))
     return ch
 
 
@@ -385,7 +440,7 @@ def channels_for(conn, member_id: int) -> list[dict]:
             (SELECT MAX(id) FROM messages m WHERE m.channel_id = c.id AND m.deleted = 0) AS last_message_id
         FROM channels c LEFT JOIN channel_members cm ON cm.channel_id = c.id AND cm.member_id = :me
         LEFT JOIN mentioned_in mi ON mi.channel_id = c.id
-        WHERE c.archived = 0 AND (c.kind = 'channel' OR cm.member_id IS NOT NULL)
+        WHERE c.archived = 0 AND c.deleted_at IS NULL AND (c.kind = 'channel' OR cm.member_id IS NOT NULL)
         ORDER BY COALESCE(c.last_message_at, c.created_at) DESC""", {"me": member_id}).fetchall()
     return [dict(r) for r in rows]
 
@@ -486,7 +541,7 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
     if len(body) > 40_000:
         raise BoardError("that message is too long (40,000 characters max)")
     ch = channel(conn, channel_id)
-    if not can_see(conn, ch, author_id):
+    if not may_post_in(conn, ch, author_id):
         raise BoardError("that's someone else's DM")
     if thread_id is not None:
         root = conn.execute("SELECT * FROM messages WHERE id = ?", (thread_id,)).fetchone()
@@ -626,7 +681,7 @@ def has_own_description(m) -> bool:
 def member_posts(conn, member_id: int, viewer_id: int, *, before: int | None = None, limit: int = 30) -> list:
     """A member's posts that the viewer can see (channels, and DMs the viewer is in), newest first."""
     return conn.execute("""SELECT m.* FROM messages m JOIN channels c ON c.id = m.channel_id
-                           WHERE m.author_id = :who AND m.deleted = 0
+                           WHERE m.author_id = :who AND m.deleted = 0 AND c.deleted_at IS NULL
                              AND (CAST(:before AS BIGINT) IS NULL OR m.id < :before)
                              AND (c.kind = 'channel'
                                   OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = :me))
@@ -638,7 +693,7 @@ def profile_stats(conn, member_id: int, viewer_id: int) -> dict:
     """What a profile shows about someone's activity the viewer can see: posts, threads started,
     first and last post, and the channels they post in most."""
     visible = """FROM messages m JOIN channels c ON c.id = m.channel_id
-                 WHERE m.author_id = :who AND m.deleted = 0
+                 WHERE m.author_id = :who AND m.deleted = 0 AND c.deleted_at IS NULL
                    AND (c.kind = 'channel' OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = :me))"""
     args = {"who": member_id, "me": viewer_id}
     r = conn.execute(f"""SELECT COUNT(*) AS posts, SUM(CASE WHEN m.thread_id IS NULL THEN 1 ELSE 0 END) AS threads,
@@ -808,7 +863,7 @@ _INBOX = """
     SELECT {what}
     FROM messages m JOIN channels c ON c.id = m.channel_id
     LEFT JOIN joined j ON j.thread = m.thread_id
-    WHERE m.id > :cursor AND m.author_id != :me AND m.deleted = 0{more} AND (
+    WHERE m.id > :cursor AND m.author_id != :me AND m.deleted = 0 AND c.deleted_at IS NULL{more} AND (
         m.id IN (SELECT message_id FROM mentions WHERE member_id = :me)
         OR (c.kind = 'dm' AND c.id IN (SELECT channel_id FROM channel_members WHERE member_id = :me))
         OR (m.thread_id IS NOT NULL AND m.id > j.since))"""
@@ -865,7 +920,7 @@ def search_filters(query: str) -> tuple[str, dict[str, str]]:
 def search_where(member_id: int, filters: dict[str, str], workspace_id: int | None = None) -> tuple[str, list]:
     """The SQL a search's results must meet (over messages m JOIN channels c): visible to the member,
     not deleted, in the workspace (if given), and every filter."""
-    where, args = ["m.deleted = 0", "(c.kind = 'channel' OR c.id IN "
+    where, args = ["m.deleted = 0", "c.deleted_at IS NULL", "(c.kind = 'channel' OR c.id IN "
                    "(SELECT channel_id FROM channel_members WHERE member_id = ?))"], [member_id]
     if workspace_id is not None:
         where.append("c.workspace_id = ?")
@@ -873,9 +928,10 @@ def search_where(member_id: int, filters: dict[str, str], workspace_id: int | No
     if "from" in filters:
         where.append("m.author_id = (SELECT id FROM members WHERE handle = ?)")
         args.append(filters["from"].lower())
-    if "in" in filters:
-        where.append("c.name = ?")
-        args.append(filters["in"].lower())
+    if "in" in filters:           # (a name it had before a rename too, unless another channel has it now)
+        where.append("c.id = COALESCE((SELECT id FROM channels WHERE name = ? AND deleted_at IS NULL), "
+                     "(SELECT channel_id FROM channel_names WHERE name = ?))")
+        args += [filters["in"].lower()] * 2
     if filters.get("has", "").lower() in ("file", "files", "attachment"):
         where.append("EXISTS (SELECT 1 FROM message_attachments a WHERE a.message_id = m.id)")
     if filters.get("is", "").lower() == "decision":
@@ -967,7 +1023,7 @@ def discussion_thread(conn, asset_id: int) -> tuple[int, int | None]:
     in, else (its project's category, None) for a new thread."""
     row = conn.execute("""SELECT m.channel_id, COALESCE(m.thread_id, m.id) AS thread FROM message_attachments ma
                           JOIN messages m ON m.id = ma.message_id JOIN channels c ON c.id = m.channel_id
-                          WHERE ma.asset_id = ? AND m.deleted = 0 AND c.kind = 'channel'
+                          WHERE ma.asset_id = ? AND m.deleted = 0 AND c.kind = 'channel' AND c.deleted_at IS NULL
                           ORDER BY m.id DESC LIMIT 1""", (asset_id,)).fetchone()
     if row:
         return row["channel_id"], row["thread"]
@@ -1036,7 +1092,7 @@ def asset_messages(conn, asset_id: int, member_id: int, limit: int = 20) -> list
     """Messages (that this member can see) which attach a file, newest first."""
     return conn.execute("""SELECT DISTINCT m.* FROM message_attachments ma JOIN messages m ON m.id = ma.message_id
                            JOIN channels c ON c.id = m.channel_id
-                           WHERE ma.asset_id = ? AND m.deleted = 0 AND (c.kind = 'channel'
+                           WHERE ma.asset_id = ? AND m.deleted = 0 AND c.deleted_at IS NULL AND (c.kind = 'channel'
                                OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
                            ORDER BY m.id DESC LIMIT ?""", (asset_id, member_id, limit)).fetchall()
 
@@ -1237,7 +1293,7 @@ def add_sync(conn, path: str, member_id: int, *, channel_id: int, thread_id: int
     path = clean_path(path)
     ch = channel(conn, channel_id)
     if not can_see(conn, ch, member_id):
-        raise BoardError("that's someone else's DM")
+        raise BoardError(unseen(ch))
     if conn.execute("SELECT 1 FROM syncs WHERE path = ?", (path,)).fetchone():
         raise BoardError(f"{path} is already synced (stop that sync first to move it)")
     if thread_id is None:

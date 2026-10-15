@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Header, Query, Request, Response
 from .. import agent_extensions, audit, board, db as core_db, decisions, ext_commands, github_watch, pins, search as core_search, secret_access, secret_requests, spawning, thread_status
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
-from .models import (Answer, AnswerOut, CommandResult, CommandRun, AnswerResult, AttachedFileOut, AuthorOut, ChannelOut, ChannelRead,
+from .models import (Answer, AnswerOut, CommandResult, CommandRun, AnswerResult, AttachedFileOut, AuthorOut, ChannelChanges, ChannelOut, ChannelRead,
                      CommandArgOut, CommandOut, DecisionOut, EditPost, InboxCount, InboxItem, InboxPage, InboxSeen,
                      LastPostOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut, PostInThread,
                      PostOut, PresentOut, StatusLineOut, ProfileOut, ProfilePostOut, ProfileStatsOut, RankedHit, RankedOut,
@@ -34,8 +34,8 @@ def actor(p=Depends(caller)):
 
 
 def visible(c: sqlite3.Connection, w: Workspace, p, channel_id: int) -> sqlite3.Row:
-    row = c.execute("""SELECT * FROM channels WHERE id = ? AND workspace_id = ? AND (kind = 'channel'
-                       OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""",
+    row = c.execute("""SELECT * FROM channels WHERE id = ? AND workspace_id = ? AND deleted_at IS NULL
+                       AND (kind = 'channel' OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""",
                     (channel_id, w.id, p.member_id)).fetchone()
     if row is None:
         raise not_found("channel")
@@ -341,6 +341,74 @@ def new_channel(body: NewChannel, w: Workspace = Depends(workspace), p=Depends(a
         c.execute("UPDATE channels SET workspace_id = ? WHERE id = ?", (w.id, cid))
         audit.by(c, p, "channel.create", encode("channel", cid), {"name": body.name}, w.id)
     return channel_listing(c, w, p, x, cid)
+
+
+def editable(c: sqlite3.Connection, w: Workspace, p, ch: str, verb: str) -> sqlite3.Row:
+    """A channel (not a DM) that the caller may rename or delete (`verb`): the workspace's owners and admins, or
+    whoever made it."""
+    channel = visible(c, w, p, decode("channel", ch))
+    if channel["kind"] == "dm":
+        raise ApiError(400, "invalid_request", f"a DM can't be {verb}d")
+    if w.role not in ("owner", "admin") and channel["created_by"] != p.member_id:
+        raise ApiError(403, "forbidden", f"only the workspace's owners and admins, or whoever made #{channel['name']}, "
+                                         f"can {verb} it")
+    return channel
+
+
+@router.patch("/workspaces/{ws}/channels/{ch}", response_model=ChannelOut, tags=["conversations"])
+def edit_channel(ch: str, body: ChannelChanges, w: Workspace = Depends(workspace), p=Depends(actor),
+                 c: sqlite3.Connection = Depends(conn), x=Depends(core)):
+    """Rename a channel (owners, admins, or whoever made it), by the rules a new channel's name has. Its old
+    name still finds it where a name is taken (`#old` for agents, `in:#old` in search) until another channel
+    has it. A project's channel can be renamed: its project names it by id. Everyone gets a channel.updated."""
+    channel = editable(c, w, p, ch, "rename")
+    name = board.normalise_channel_name(body.name)
+    with core_db.transaction(c):
+        if board.name_taken(c, name, but=channel["id"]):
+            raise ApiError(409, "conflict", f"#{name} already exists")
+        board.rename_channel(c, channel["id"], name)
+        if name != channel["name"]:
+            audit.by(c, p, "channel.rename", encode("channel", channel["id"]), {"from": channel["name"], "to": name},
+                     w.id)
+    return channel_listing(c, w, p, x, channel["id"])
+
+
+@router.delete("/workspaces/{ws}/channels/{ch}", status_code=204, tags=["conversations"])
+def delete_channel(ch: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """Delete a channel (owners, admins, or whoever made it). Soft: it and its threads go from every list, the
+    inbox, search and counts, and posting in it is a 404, until an owner or admin restores it (…/restore). Its
+    name is free for a new channel meanwhile. A project's channel isn't deleted while the project names it
+    (409): give the project another first. Everyone gets a channel.deleted."""
+    channel = editable(c, w, p, ch, "delete")
+    project = c.execute("SELECT ref, title FROM items WHERE channel_id = ? AND level = 'project' ORDER BY id LIMIT 1",
+                        (channel["id"],)).fetchone()
+    if project:
+        raise ApiError(409, "conflict", f"#{channel['name']} is {project['ref'] or project['title']}'s channel: "
+                                        f"give the project another first")
+    with core_db.transaction(c):
+        board.delete_channel(c, channel["id"], p.member_id)
+        audit.by(c, p, "channel.delete", encode("channel", channel["id"]), {"name": channel["name"]}, w.id)
+    return Response(status_code=204)
+
+
+@router.post("/workspaces/{ws}/channels/{ch}/restore", response_model=ChannelOut, tags=["conversations"])
+def restore_channel(ch: str, w: Workspace = Depends(workspace), p=Depends(actor),
+                    c: sqlite3.Connection = Depends(conn), x=Depends(core)):
+    """Bring a deleted channel back, with its threads (owners and admins). 409 if another channel has taken its
+    name since: rename that one first. Everyone gets a channel.restored, with the channel in `channel_info`."""
+    if w.role not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", "only the workspace's owners and admins can restore a channel")
+    channel = c.execute("SELECT * FROM channels WHERE id = ? AND workspace_id = ? AND kind = 'channel'",
+                        (decode("channel", ch), w.id)).fetchone()
+    if channel is None:
+        raise not_found("channel")
+    if channel["deleted_at"] is not None:
+        with core_db.transaction(c):
+            if board.name_taken(c, channel["name"], but=channel["id"]):
+                raise ApiError(409, "conflict", f"another channel is called #{channel['name']} now: rename it first")
+            board.restore_channel(c, channel["id"])
+            audit.by(c, p, "channel.restore", encode("channel", channel["id"]), {"name": channel["name"]}, w.id)
+    return channel_listing(c, w, p, x, channel["id"])
 
 
 @router.post("/workspaces/{ws}/dms", response_model=ChannelOut, tags=["conversations"])
@@ -725,7 +793,8 @@ def list_needs_you(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlit
 
 def needs_you_items(c: sqlite3.Connection, x, member_id: int, workspace_id: int) -> list[NeedsYouItem]:
     """GET …/needs-you's answer, for a needs_you.changed too."""
-    chans = {r["id"] for r in c.execute("SELECT id FROM channels WHERE workspace_id = ?", (workspace_id,))}
+    chans = {r["id"] for r in c.execute("SELECT id FROM channels WHERE workspace_id = ? AND deleted_at IS NULL",
+                                        (workspace_id,))}
     items = [(r, kind) for r, kind in decisions.needs_you(c, member_id) if r["channel_id"] in chans]
     posts = posts_out(c, x, member_id, [r for r, _ in items])
     roots = {r["thread_id"] or r["id"] for r, _ in items}

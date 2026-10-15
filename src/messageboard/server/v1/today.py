@@ -220,7 +220,7 @@ def rings(d: Day) -> list[dict]:
     busy, today = set(), set()
     for r in d.c.execute("""SELECT m.handle, r.status IN ('running', 'cancelling') AS busy
                             FROM agent_runs r JOIN members m ON m.id = r.member_id JOIN channels c ON c.id = r.channel_id
-                            WHERE c.workspace_id = ? AND (c.kind = 'channel'
+                            WHERE c.workspace_id = ? AND c.deleted_at IS NULL AND (c.kind = 'channel'
                                   OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
                               AND (r.status IN ('running', 'cancelling') OR r.started_at >= ?)""",
                          (d.w.id, d.p.member_id, d.start)):

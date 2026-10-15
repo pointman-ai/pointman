@@ -433,7 +433,8 @@ def touched(conn, member_id: int | None, item_ids) -> None:
 def _projects_channel(conn, workspace_id: int, by: int) -> int:
     """Where items' threads go when their project names no channel: #projects, made when first needed."""
     name = "projects" if workspace_id == 1 else f"projects-{workspace_id}"
-    row = conn.execute("SELECT id FROM channels WHERE name = ? AND workspace_id = ?", (name, workspace_id)).fetchone()
+    row = conn.execute("SELECT id FROM channels WHERE name = ? AND workspace_id = ? AND deleted_at IS NULL",
+                       (name, workspace_id)).fetchone()
     if row:
         return row[0]
     cid = board.create_channel(conn, name, "Threads for project items: each item's talk, PRs and runs", by)

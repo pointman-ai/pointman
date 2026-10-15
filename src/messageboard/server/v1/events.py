@@ -33,6 +33,7 @@ POSTS = {"thread.created", "post.created", "post.edited", "reaction.changed", "q
          "permission.updated", "folder.updated"}
 COUNTED = {"thread.created", "post.created", "post.deleted", "thread.read"}       # they change your badges
 MEMBERS = ("member.created", "member.updated")
+CHANNELS = ("channel.updated", "channel.deleted", "channel.restored")
 TODAY_BITS = {"rings": 1, "needs_you": 2, "todos": 4, "done": 8}     # a today.updated's subject (v1/today.py)
 
 
@@ -68,12 +69,15 @@ def read(c: sqlite3.Connection, ctx, member_id: int, workspace_ids: list[int], a
         if after > last or pruned or behind > GAP_AFTER:
             return [], last, True
         marks = ",".join("?" * len(workspace_ids))
-        # an event in a channel is its viewers'; one without (an agent's settings) is the workspace's
+        # an event in a channel is its viewers'; one without (an agent's settings) is the workspace's. A deleted
+        # channel's are no one's but its going and coming back: core's own posts still land in it (board.post)
         rows = c.execute(f"""SELECT e.* FROM events e LEFT JOIN channels ch ON ch.id = e.channel_id
                              WHERE e.id > ? AND e.workspace_id IN ({marks})
                                AND (e.member_id IS NULL OR e.member_id = ?)
                                AND (e.channel_id IS NULL OR ch.kind = 'channel'
                                     OR ch.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
+                               AND (e.channel_id IS NULL OR ch.deleted_at IS NULL
+                                    OR e.kind IN ('channel.deleted', 'channel.restored'))
                                AND (e.kind <> 'layout.updated' OR e.subject = COALESCE(
                                     (SELECT CASE WHEN d.share_panes THEN 0 ELSE d.id END FROM devices d
                                      WHERE d.member_id = ? AND d.token_id = ? ORDER BY d.id DESC LIMIT 1), 0))
@@ -149,7 +153,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
     from .people import members_by_id, nodes_out
 
     channels = {}       # (workspace, channel) -> the channel as the reader's list has it, for a channel.updated
-    for ws in {r["workspace_id"] for r in rows if r["kind"] == "channel.updated"}:
+    for ws in {r["workspace_id"] for r in rows if r["kind"] in ("channel.updated", "channel.restored")}:
         listed = list_channels(SimpleNamespace(id=ws), SimpleNamespace(member_id=member_id), c, ctx)
         channels |= {(ws, decode("channel", ch.id)): ch for ch in listed}
     members = {}        # (workspace, member) -> them as the workspace's list has them, for member.*
@@ -199,7 +203,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             post_id=None if r["kind"] in ("thread.read", "thread.present", "thread.status",
                                                           "run.updated", "agent.updated", "job.updated",
                                                           "work.updated", "layout.updated", "config.updated",
-                                                          "themes.updated", "project.updated", "channel.updated",
+                                                          "themes.updated", "project.updated", *CHANNELS,
                                                           "node.updated", "needs_you.changed", "device.updated",
                                                           "today.updated", "extension.updated", *MEMBERS)
                             or r["kind"].startswith("item.")
@@ -224,7 +228,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             themes=ThemesVersion(version=r["subject"]) if r["kind"] == "themes.updated" else None,
                             projects=projects.get(r["workspace_id"]) if r["kind"] == "project.updated" else None,
                             channel_info=channels.get((r["workspace_id"], r["subject"]))
-                            if r["kind"] == "channel.updated" else None,
+                            if r["kind"] in ("channel.updated", "channel.restored") else None,
                             member=members.get((r["workspace_id"], r["subject"])) if r["kind"] in MEMBERS else None,
                             node=nodes.get((r["workspace_id"], r["subject"])) if r["kind"] == "node.updated" else None,
                             extension=extensions.get(r["subject"]) if r["kind"] == "extension.updated" else None,

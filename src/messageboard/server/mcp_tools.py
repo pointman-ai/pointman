@@ -122,6 +122,14 @@ DRIVE_KEY = re.compile(r"(?:[CMS]-)*[A-Za-z0-9]{1,12}|F[0-9]{1,2}")   # herdr's 
 REFRESH_EVERY = 10.0     # seconds: the MCP instructions' directory is rebuilt at most this often
 
 
+def seen_channel(conn, channel_id: int, p) -> sqlite3.Row:
+    """A thread's channel, if the caller may read and post in it: not deleted, and not someone else's DM."""
+    ch = board.channel(conn, channel_id)
+    if not board.can_see(conn, ch, p.member_id):
+        raise ToolError(board.unseen(ch))
+    return ch
+
+
 def directory(conn, budget: int = INSTRUCTIONS_LIMIT) -> str:
     """Who's on the board and where to post, for the MCP instructions: agents then know the
     people, the agents (and which wake) and the channels without list_members/list_channels.
@@ -153,7 +161,7 @@ def directory(conn, budget: int = INSTRUCTIONS_LIMIT) -> str:
             what = "a person: questions and decisions go here" if m["kind"] == "human" else (m["description"] or "an agent")
             named.append((f"- @{m['handle']}" + (" (wakes when mentioned)" if m["wake"] else ""), what))
     chans = conn.execute("""SELECT name, topic FROM channels WHERE kind = 'channel' AND archived = 0
-                            ORDER BY name""").fetchall()
+                            AND deleted_at IS NULL ORDER BY name""").fetchall()
 
     def render(topics: bool, with_sessions: bool, width: int | None) -> str:
         lines = ["", "Who's here (who_is_available says who would answer a mention now):"]
@@ -638,9 +646,7 @@ def build(ctx) -> MCPServer:
         """A thread: its title and every post, first to last (reply with post_message(thread_id=...))."""
         async with session(context) as (conn, p, url):
             m = board.message(conn, thread_id)
-            ch = board.channel(conn, m["channel_id"])
-            if not board.can_see(conn, ch, p.member_id):
-                raise ToolError("that's someone else's DM")
+            ch = seen_channel(conn, m["channel_id"], p)
             root, replies = board.thread(conn, thread_id)
             replies = [r for r in replies if not r["deleted"]]
             sync = conn.execute("SELECT path FROM syncs WHERE thread_id = ?", (root["id"],)).fetchone()
@@ -658,8 +664,7 @@ def build(ctx) -> MCPServer:
         """One message with every attachment listed."""
         async with session(context) as (conn, p, url):
             m = board.message(conn, message_id)
-            if not board.can_see(conn, board.channel(conn, m["channel_id"]), p.member_id):
-                raise ToolError("that's someone else's DM")
+            seen_channel(conn, m["channel_id"], p)
             out = ctx.messages_out(conn, [m], p.member_id, attachment_limit=None)[0]
             board.in_thread(conn, p.member_id, message_id, "reading")
             return message_text(out, url)
@@ -742,7 +747,7 @@ def build(ctx) -> MCPServer:
                 ws = audit.workspace_of(conn, p.member_id)
                 root = terminals.root_in(conn, ws, thread_id)
                 if root is None or not conn.execute(
-                        """SELECT 1 FROM channels WHERE id = ? AND (kind = 'channel'
+                        """SELECT 1 FROM channels WHERE id = ? AND deleted_at IS NULL AND (kind = 'channel'
                            OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""",
                         (root["channel_id"], p.member_id)).fetchone():
                     raise board.BoardError(f"no thread {thread_id} here")
@@ -826,7 +831,7 @@ def build(ctx) -> MCPServer:
         async with session(context) as (conn, p, url):
             if thread_id is not None:
                 root = board.message(conn, thread_id)
-                ch = board.channel(conn, root["channel_id"])
+                ch = seen_channel(conn, root["channel_id"], p)
             elif channel:
                 ch = board.resolve_channel(conn, channel, p.member_id)
                 if not (title or "").strip():
@@ -976,7 +981,7 @@ def build(ctx) -> MCPServer:
                 except ValueError as e:
                     raise ToolError(f"spec isn't JSON: {e}") from e
             if thread_id is not None:
-                ch = board.channel(conn, board.message(conn, thread_id)["channel_id"])
+                ch = seen_channel(conn, board.message(conn, thread_id)["channel_id"], p)
             elif channel:
                 ch = board.resolve_channel(conn, channel, p.member_id)
             else:
@@ -1006,8 +1011,7 @@ def build(ctx) -> MCPServer:
                 except ValueError as e:
                     raise ToolError(f"spec isn't JSON: {e}") from e
             m = board.message(conn, message_id)
-            if not board.can_see(conn, board.channel(conn, m["channel_id"]), p.member_id):
-                raise ToolError("that's someone else's DM")
+            seen_channel(conn, m["channel_id"], p)
             with db.transaction(conn):
                 chart, warnings = board.update_chart(conn, message_id, p.member_id, spec=spec,
                                                      append_rows=append_rows, text=text)
@@ -1079,7 +1083,7 @@ def build(ctx) -> MCPServer:
         thread_id = thread_id or reply_to
         async with session(context) as (conn, p, url):
             if thread_id is not None:
-                ch = board.channel(conn, board.message(conn, thread_id)["channel_id"])
+                ch = seen_channel(conn, board.message(conn, thread_id)["channel_id"], p)
             elif channel:
                 ch = board.resolve_channel(conn, channel, p.member_id)
             else:
@@ -1198,7 +1202,7 @@ def build(ctx) -> MCPServer:
         async with session(context) as (conn, p, url):
             machine, cwd = secret_origin(conn, p, context)
             if thread_id is not None:
-                ch = board.channel(conn, board.message(conn, thread_id)["channel_id"])
+                ch = seen_channel(conn, board.message(conn, thread_id)["channel_id"], p)
             elif channel:
                 ch = board.resolve_channel(conn, channel, p.member_id)
                 if not (title or "").strip():
@@ -1350,9 +1354,7 @@ def build(ctx) -> MCPServer:
             names = variable_names(keys)
             ch = None
             if thread_id is not None:
-                ch = board.channel(conn, board.message(conn, thread_id)["channel_id"])
-                if not board.can_see(conn, ch, p.member_id):
-                    raise ToolError("That's someone else's DM.")
+                ch = seen_channel(conn, board.message(conn, thread_id)["channel_id"], p)
             before = vault.current(conn, name.strip())
             old_paths = vault.saved_at(conn, secret_id=before["id"]) if before else []
             with db.transaction(conn):
@@ -1945,9 +1947,7 @@ def build(ctx) -> MCPServer:
             channel_id = None
             if thread_id:
                 m = board.message(conn, thread_id)
-                ch = board.channel(conn, m["channel_id"])
-                if not board.can_see(conn, ch, p.member_id):
-                    raise ToolError("that's someone else's DM")
+                ch = seen_channel(conn, m["channel_id"], p)
                 thread_id, channel_id = m["thread_id"] or m["id"], ch["id"]
             elif channel:
                 ch = board.resolve_channel(conn, channel, p.member_id)

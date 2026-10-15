@@ -119,7 +119,7 @@ def fuse(rankings: dict[str, list], weights: dict[str, float] = WEIGHTS, k: floa
 
 
 def visible_channels(conn, member_id: int, workspace_id: int | None = None) -> list[int]:
-    return [r[0] for r in conn.execute("""SELECT id FROM channels WHERE (kind = 'channel'
+    return [r[0] for r in conn.execute("""SELECT id FROM channels WHERE deleted_at IS NULL AND (kind = 'channel'
                                           OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))
                                           AND (CAST(? AS BIGINT) IS NULL OR workspace_id = ?)""",
                                        (member_id, workspace_id, workspace_id))]
@@ -158,7 +158,8 @@ def meaning(conn, member_id: int, text: str, filters: dict[str, str], service: S
     channels = visible_channels(conn, member_id, workspace_id)
     if "in" in filters:
         channels = [c for c in channels if c in {r[0] for r in conn.execute(
-            "SELECT id FROM channels WHERE name = ?", (filters["in"].lower(),))}]
+            "SELECT COALESCE((SELECT id FROM channels WHERE name = ? AND deleted_at IS NULL), "
+            "(SELECT channel_id FROM channel_names WHERE name = ?))", (filters["in"].lower(),) * 2)}]
     author = None
     if "from" in filters:
         m = board.member_by_handle(conn, filters["from"].lower())
