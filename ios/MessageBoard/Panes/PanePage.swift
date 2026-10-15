@@ -197,7 +197,12 @@ struct PaneWebView: PaneWebRepresentable {
 
         func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction,
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
-            if PanePageSandbox.allows(action.request.url, pane: pane) { return decisionHandler(.allow) }
+            if PanePageSandbox.allows(action.request.url, pane: pane) {
+                guard action.targetFrame == nil else { return decisionHandler(.allow) }
+                decisionHandler(.cancel)                    // a new tab's link: here, never WebKit's new window (PageLinks)
+                web.load(action.request)
+                return
+            }
             // a link the person tapped opens in their browser; nothing else leaves the pane
             if action.navigationType == .linkActivated, let url = action.request.url, ["http", "https"].contains(url.scheme) {
                 #if os(macOS)
@@ -238,5 +243,33 @@ extension WKWebViewConfiguration {
         }
         #endif
         return config
+    }
+}
+
+/// Where a page's link goes, decided before WebKit's own new-window path: that path runs the single sign-on
+/// check board() turns off, and stops the app when it finds it off (EXC_BREAKPOINT in trySOAuthorization).
+/// That was James's crash, opening his workspace from the console in a page panel: a `target=_blank` link
+/// (Mac build 202610150020; shipwright, thread 9793 [10687]). A link meant for a new tab or window opens in
+/// the same view instead, and one for an app (pointman://, mailto:), tapped, goes to that app.
+@MainActor enum PageLinks {
+    static func decide(_ action: WKNavigationAction, in web: WKWebView,
+                       _ decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        if let url = action.request.url, let scheme = url.scheme, !WKWebView.handlesURLScheme(scheme) {
+            decisionHandler(.cancel)
+            if action.navigationType == .linkActivated { open(url) }
+        } else if action.targetFrame == nil {
+            decisionHandler(.cancel)
+            web.load(action.request)
+        } else {
+            decisionHandler(.allow)
+        }
+    }
+
+    static func open(_ url: URL) {
+        #if os(macOS)
+        NSWorkspace.shared.open(url)
+        #else
+        UIApplication.shared.open(url)
+        #endif
     }
 }
