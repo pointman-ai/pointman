@@ -214,6 +214,9 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/TrustedDevices.swift
         group: Shared
+      # a command on one of your machines asking to act as you, approved from here (thread 10562)
+      - path: ../ios/MessageBoard/Support/Approvals.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/TerminalSigning.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/Drafts.swift

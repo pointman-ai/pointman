@@ -85,18 +85,6 @@ pub struct TasksArgs {
     pub server: Option<String>,
 }
 
-const DEFAULT_PORT: u16 = 8787;
-
-#[derive(Args)]
-pub struct PairArgs {
-    #[arg(long, help = "URL the phone uses (default: core's, or http://<this mac>.local:<port> for one here)")]
-    pub url: Option<String>,
-    #[arg(long, default_value = "iphone")]
-    pub name: String,
-    #[arg(long, default_value_t = DEFAULT_PORT, help = "a core on this Mac: the port the phone reaches it on")]
-    pub port: u16,
-}
-
 #[derive(Args)]
 pub struct ChannelArgs {
     #[arg(long, default_value = channel::NAME, hide_default_value = true,
@@ -1004,101 +992,6 @@ pub fn tasks(a: TasksArgs) -> Result<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------- pair
-
-/// `pointman pair`: a member token for a phone, and its QR code. Where core's data is on this machine
-/// (--data, a server on localhost or .local, or no agent.toml), the Python `pointman` makes it there.
-pub fn pair(a: PairArgs) -> Result<()> {
-    let board = super::board()?;
-    let url = match a.url {
-        Some(u) => u.trim_end_matches('/').to_string(),
-        // a core on this Mac: the phone reaches it by the Mac's name, not localhost
-        None if local_host(&board.server) => local_url(a.port),
-        None => board.server.clone(),
-    };
-    let core = board.as_person()?;
-    let (status, out) = core.request(
-        "POST",
-        "/v1/admin/tokens",
-        Some(&json!({"name": a.name, "role": "member", "member": null})),
-        &[],
-    )?;
-    if status >= 400 {
-        bail!("server: {}", plain(&out["message"]));
-    }
-    let link = pairing_link(&url, out["token"].as_str().unwrap_or(""), Some(&a.name));
-    println!("Scan with the iPhone camera (or in the app: Settings > Pair), server {url}\n");
-    print!("{}", qr_text(&link)?);
-    println!("\nlink: {link}");
-    Ok(())
-}
-
-/// A server on this machine or its network.
-fn local_host(server: &str) -> bool {
-    let rest = server.split_once("://").map(|(_, r)| r).unwrap_or(server);
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host = authority.rsplit_once('@').map(|(_, h)| h).unwrap_or(authority);
-    let host = match host.strip_prefix('[') {
-        Some(v6) => v6.split(']').next().unwrap_or(""),
-        None => host.split(':').next().unwrap_or(""),
-    };
-    let host = host.to_lowercase();
-    ["localhost", "127.0.0.1", "::1"].contains(&host.as_str()) || host.ends_with(".local")
-}
-
-/// Where a phone reaches a core on this Mac (cli.py's `local_url`): its Bonjour name, else localhost.
-fn local_url(port: u16) -> String {
-    let host = std::process::Command::new("scutil")
-        .args(["--get", "LocalHostName"])
-        .output()
-        .ok()
-        .filter(|o| o.status.success())
-        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-        .filter(|h| !h.is_empty());
-    match host {
-        Some(h) => format!("http://{h}.local:{port}"),
-        None => format!("http://localhost:{port}"),
-    }
-}
-
-pub(super) fn pairing_link(url: &str, token: &str, name: Option<&str>) -> String {
-    let link = format!("pointman://pair?url={}&token={}", api::part(url), api::part(token));
-    match name {
-        Some(n) => format!("{link}&name={}", api::part(n)),
-        None => link,
-    }
-}
-
-/// The QR code as Python's qrcode prints it (`QRCode(border=1).print_ascii(invert=True)`): two rows a
-/// line, in half blocks.
-pub(super) fn qr_text(link: &str) -> Result<String> {
-    let code = qrcode::QrCode::new(link.as_bytes()).context("making the QR code")?;
-    let n = code.width() as i64;
-    let border = 1i64;
-    // (row, column): 1 for a dark module, and for the inverted border's far edges, as qrcode does
-    let dark = |r: i64, c: i64| -> usize {
-        if border > 0 && r.max(c) >= n + border {
-            return 1;
-        }
-        if r.min(c) < 0 || r.max(c) >= n {
-            return 0;
-        }
-        (code[(c as usize, r as usize)] == qrcode::Color::Dark) as usize
-    };
-    // cp437's 219, 220, 223 and 255, inverted
-    let codes = ['█', '▄', '▀', '\u{a0}'];
-    let mut out = String::new();
-    let mut r = -border;
-    while r < n + border {
-        for c in -border..n + border {
-            out.push(codes[dark(r, c) + (dark(r + 1, c) << 1)]);
-        }
-        out.push('\n');
-        r += 2;
-    }
-    Ok(out)
-}
-
 // ---------------------------------------------------------------- channel
 
 pub fn channel(a: ChannelArgs) -> Result<()> {
@@ -1202,30 +1095,6 @@ mod tests {
         assert_eq!(py_repr(&json!(null)), "None");
         assert_eq!(py_repr(&json!(["@a", 2, true])), "['@a', 2, True]");
         assert_eq!(py_repr(&json!("a\nb")), "'a\\nb'");
-    }
-
-    #[test]
-    fn pairing_links_and_local_servers() {
-        assert_eq!(
-            pairing_link("https://b.example", "mbt_a/b", Some("my phone")),
-            "pointman://pair?url=https%3A%2F%2Fb.example&token=mbt_a%2Fb&name=my%20phone"
-        );
-        assert!(local_host("http://localhost:8787"));
-        assert!(local_host("http://studio.local:8787/"));
-        assert!(local_host("http://[::1]:8787"));
-        assert!(!local_host("https://board.pointman.ai"));
-    }
-
-    #[test]
-    fn the_qr_code_is_half_blocks_with_a_border() {
-        let text = qr_text("pointman://pair?url=x&token=y").unwrap();
-        let lines: Vec<&str> = text.lines().collect();
-        let n = qrcode::QrCode::new(b"pointman://pair?url=x&token=y").unwrap().width();
-        assert_eq!(lines.len(), (n + 2).div_ceil(2));
-        assert!(lines.iter().all(|l| l.chars().count() == n + 2));
-        // inverted: light is a full block, so the border's top line is full blocks over the first row
-        assert!(lines[0].chars().all(|c| c == '█' || c == '▀'));
-        assert!(lines.iter().all(|l| matches!(l.chars().next(), Some('█' | '▀'))));
     }
 
     #[test]

@@ -501,7 +501,7 @@ on = ["mac"]
 id = "list.reply"
 name = "Reply to It"
 keys = ["enter", "i"]
-doc = "Put the cursor in the selected thread's reply box (i: start typing, as in Neovim); on a Needs you record, press its button"
+doc = "Put the cursor in the selected thread's reply box (i: start typing, as in Neovim); on a Needs you record, press its button; on an approval, Approve it (after Touch ID or your password)"
 on = ["mac"]
 
 [[action]]
@@ -522,7 +522,14 @@ on = ["mac"]
 id = "list.done"
 name = "Done"
 keys = ["e"]
-doc = "In Needs you: mark the selected one done, or dismiss a done record"
+doc = "In Needs you: mark the selected one done, or dismiss a done record or a decided approval"
+on = ["mac"]
+
+[[action]]
+id = "list.deny"
+name = "Deny"
+keys = ["delete"]
+doc = "In Needs you: deny the selected approval, a command on one of your machines asking to act as you"
 on = ["mac"]
 
 [[action]]

@@ -1,0 +1,691 @@
+import CryptoKit
+import Foundation
+import SwiftUI
+
+// Approvals (James, thread 10562 [11200]; irohnix's spec [11205], [11215]; core's routes [11221], [11245]): a
+// command on one of your machines that acts as you (`pm import-mcp`, `pm grant`, …) asks first, and nothing that
+// can act as you stays on the machine. Its card says which machine asks, what for, the command as typed, and the
+// routes it may call and how many times, for 10 minutes. Approve asks Face ID, Touch ID or the device's password,
+// then signs the card's hash with this device's key (DeviceKey, as a terminal's open is signed); core checks it
+// came from one of your devices that's in, and runs the command's calls as you for 2 minutes, keeping each on the
+// card. Deny needs neither. Owners only. Cards come from GET …/approvals, then approval.created and
+// approval.updated; a push opens one. Shared with the Mac.
+
+/// One command asking to act as you, as core serves it (ApprovalOut).
+struct Approval: Codable, Hashable, Identifiable {
+    struct Route: Codable, Hashable {
+        let method: String
+        /// a route, `*` (or `{name}`) standing for one segment
+        let path: String
+    }
+
+    struct Call: Codable, Hashable {
+        let method: String
+        let path: String
+        /// its answer's; nil while it runs
+        let status: Int?
+        let at: String
+    }
+
+    let id: String                   // apr_12
+    /// whose devices decide (a handle)
+    let person: String
+    let machine: String
+    /// the node that asked
+    let askedBy: String
+    /// the command as typed
+    let command: String
+    let summary: String
+    let routes: [Route]
+    /// how many calls at most
+    let limit: Int
+    /// what a device signs: the card's hash, as core works it out
+    let requestSHA256: String
+    var state: String                // pending | approved | denied | expired | done
+    let createdAt: String
+    let expiresAt: String
+    var approvedAt: String? = nil
+    /// approved: its calls run until then, or until the command's done
+    var endsAt: String? = nil
+    /// the fingerprint of the device that approved or denied it
+    var decidedByDevice: String? = nil
+    var calls: [Call] = []
+
+    var isPending: Bool { state == "pending" }
+    var isApproved: Bool { state == "approved" }
+
+    var expires: Date? { BoardV1.seconds(expiresAt).map(Date.init(timeIntervalSince1970:)) }
+    var ends: Date? { BoardV1.seconds(endsAt).map(Date.init(timeIntervalSince1970:)) }
+    var created: Double { BoardV1.seconds(createdAt) ?? 0 }
+
+    /// Still waiting on you at `now`: pending, inside its 10 minutes. Only then can it be approved or denied.
+    func isOpen(at now: Date = .now) -> Bool {
+        guard isPending, let expires else { return false }
+        return now < expires
+    }
+
+    /// Whole seconds left to decide it at `now` (0 once it's past).
+    func secondsLeft(at now: Date = .now) -> Int {
+        guard let expires else { return 0 }
+        return max(0, Int(expires.timeIntervalSince(now).rounded(.up)))
+    }
+
+    /// How far it has got: an answer or event that's older than what's shown never moves a card back.
+    var rank: Int {
+        switch state {
+        case "pending": 0
+        case "approved": 1
+        default: 2
+        }
+    }
+
+    /// What's signed, through its hash: the command, its routes, the limit, the machine and the expiry, each as
+    /// core serves them.
+    var card: CanonicalJSON {
+        .object(["command": .string(command),
+                 "routes": .array(routes.map { .object(["method": .string($0.method), "path": .string($0.path)]) }),
+                 "limit": .int(limit), "machine": .string(machine), "expires_at": .string(expiresAt)])
+    }
+
+    /// SHA-256 of the card's canonical JSON, lowercase hex: what core's `request_sha256` should be.
+    var cardSHA256: String {
+        SHA256.hash(data: Data(card.text.utf8)).map { String(format: "%02x", $0) }.joined()
+    }
+
+    /// The card shown is the card core asks this device to sign. When it isn't, Approve can't be pressed.
+    var matchesCard: Bool { cardSHA256 == requestSHA256 }
+
+    /// "2 routes", "1 route"; "up to 12 calls"
+    var routesLine: String {
+        "\(routes.count) route\(routes.count == 1 ? "" : "s"), up to \(limit) call\(limit == 1 ? "" : "s")"
+    }
+}
+
+/// JSON as core hashes it: Python's `json.dumps(x, sort_keys=True, separators=(",", ":"), ensure_ascii=False)`,
+/// byte for byte. Written out here rather than left to JSONSerialization, whose escapes aren't Python's for every
+/// character (control characters, `/`) and may change between systems.
+indirect enum CanonicalJSON: Equatable {
+    case string(String), int(Int), array([CanonicalJSON]), object([String: CanonicalJSON])
+
+    var text: String {
+        switch self {
+        case .string(let s): return Self.quoted(s)
+        case .int(let n): return String(n)
+        case .array(let list): return "[" + list.map(\.text).joined(separator: ",") + "]"
+        case .object(let fields):
+            // Python sorts keys by code point; Swift's < on String is by Unicode scalars too for these (ASCII) keys
+            return "{" + fields.keys.sorted { Array($0.unicodeScalars.map(\.value)).lexicographicallyPrecedes($1.unicodeScalars.map(\.value)) }
+                .map { Self.quoted($0) + ":" + fields[$0]!.text }.joined(separator: ",") + "}"
+        }
+    }
+
+    /// Python's escapes with ensure_ascii off: `"` and `\`, \b \f \n \r \t, any other control character as \u00xx
+    /// (lowercase), everything else as it is.
+    static func quoted(_ s: String) -> String {
+        var out = "\""
+        for u in s.unicodeScalars {
+            switch u {
+            case "\"": out += "\\\""
+            case "\\": out += "\\\\"
+            case "\u{08}": out += "\\b"
+            case "\u{0C}": out += "\\f"
+            case "\n": out += "\\n"
+            case "\r": out += "\\r"
+            case "\t": out += "\\t"
+            case _ where u.value < 0x20: out += String(format: "\\u%04x", u.value)
+            default: out.unicodeScalars.append(u)
+            }
+        }
+        return out + "\""
+    }
+}
+
+enum ApprovalSigning {
+    /// What Approve signs (thread 10562 [11221]): `{op: "approval", id, request_sha256, ws, machine, ts, nonce}`.
+    static func payload(_ a: Approval, ws: String, now: Date = Date(), nonce: String = SignedPayload.nonce()) throws -> String {
+        try SignedPayload.make(ws: ws, machine: a.machine,
+                               ["op": "approval", "id": a.id, "request_sha256": a.requestSHA256], now: now, nonce: nonce)
+    }
+
+    /// Signed by `key` (this device's, DeviceKey), with its fingerprint.
+    static func sign(_ payload: String, with key: DeviceSigner) throws -> SignedRequest {
+        let signature = try key.sign(Data((DeviceKey.domain + payload).utf8)).base64EncodedString()
+        return SignedRequest(device: DeviceKey.fingerprint(of: key.publicKeyX963), payload: payload, signature: signature)
+    }
+
+    /// Why it can't be approved at `now`, if it can't: decided or out of time, or a card that isn't the one signed.
+    static func refusal(_ a: Approval, at now: Date = .now) -> String? {
+        if !a.isPending { return "It's \(a.state) already." }
+        if !a.isOpen(at: now) { return "It expired before it was approved: nothing ran. Run the command again." }
+        if !a.matchesCard { return "This card isn't the one core asks this device to sign, so it can't be approved." }
+        return nil
+    }
+}
+
+/// The approval a push asked for, for `.sheet(item:)`: Approve in the notification opens it approving.
+struct ApprovalAsked: Identifiable, Equatable {
+    let id: String
+    var approving = false
+}
+
+/// Return or ⌫ on the Mac (list.reply, list.deny), where an approval's card has the keys: the card does it, as its
+/// button would.
+struct ApprovalPress: Equatable {
+    enum Kind { case approve, deny }
+    let kind: Kind
+    let id: String
+    private let at = UUID()
+
+    init(_ kind: Kind, _ id: String) {
+        self.kind = kind
+        self.id = id
+    }
+}
+
+extension AppModel {
+    /// The device owner's check before anything's signed: Face ID or Touch ID, or the passcode or password. Tests
+    /// put their own in.
+    static var approvalCheck: (String) async throws -> Void = { try await OwnerCheck.ask($0) }
+    /// What signs an approval: this device's key. Tests give one in memory.
+    static var approvalKey: () throws -> DeviceSigner = { try DeviceKey.key() }
+
+    /// What Needs you and the Inbox show at `now`: those waiting on you, and those this device decided (until
+    /// dismissed), newest first. One that ran out of time with no answer goes; one decided on another of your
+    /// devices goes from this one when its event comes.
+    func shownApprovals(at now: Date = .now) -> [Approval] {
+        guard canOpenTerminals else { return [] }
+        return approvals.filter { $0.isOpen(at: now) || approvalsDecidedHere.contains($0.id) }
+    }
+
+    /// For the badge.
+    var approvalsWaiting: Int { canOpenTerminals ? approvals.filter { $0.isOpen() }.count : 0 }
+
+    /// Yours waiting on you, from core: when the events start, and when you ask (pull to refresh, ⌘R). Owners only.
+    func loadApprovals() async {
+        guard let api else { return }
+        let v1 = BoardV1(api)
+        guard let ws = try? await workspaceID(v1), canOpenTerminals else { return }   // its role, read with it
+        do {
+            keepApprovals(try await v1.approvals(in: ws))
+        } catch let e as BoardV1.Failure where e.status == 404 {
+            return                                                      // a core before approvals
+        } catch {}
+    }
+
+    /// Core's pending list: those it no longer has pending go unless this device decided them; the rest are kept
+    /// as the newest of what's here and what came.
+    func keepApprovals(_ pending: [Approval]) {
+        let ids = Set(pending.map(\.id))
+        var list = approvals.filter { ids.contains($0.id) || approvalsDecidedHere.contains($0.id) }
+        for a in pending { merge(a, into: &list) }
+        setApprovals(list)
+    }
+
+    /// One approval as it is now (an event, or the answer to an Approve or Deny). A member who isn't an owner
+    /// never has any.
+    func keepApproval(_ a: Approval) {
+        guard canOpenTerminals else { return }
+        var list = approvals
+        if !a.isPending && !approvalsDecidedHere.contains(a.id) {
+            list.removeAll { $0.id == a.id }                           // decided on another of your devices
+        } else {
+            merge(a, into: &list)
+        }
+        setApprovals(list)
+    }
+
+    private func merge(_ a: Approval, into list: inout [Approval]) {
+        if let i = list.firstIndex(where: { $0.id == a.id }) {
+            if a.rank > list[i].rank || (a.rank == list[i].rank && a.calls.count >= list[i].calls.count) { list[i] = a }
+        } else {
+            list.append(a)
+        }
+    }
+
+    private func setApprovals(_ list: [Approval]) {
+        let sorted = list.sorted { $0.created > $1.created }
+        if sorted != approvals { approvals = sorted }
+        countNeedsYou()
+        expireApprovalsLater()
+    }
+
+    /// The badge drops when the first open one runs out of time, as its card leaves the list.
+    private func expireApprovalsLater() {
+        approvalsExpiry?.cancel()
+        guard let next = approvals.filter({ $0.isOpen() }).compactMap(\.expires).min() else { return }
+        approvalsExpiry = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(max(0.5, next.timeIntervalSinceNow + 0.5)))
+            guard !Task.isCancelled, let self else { return }
+            let decided = approvalsDecidedHere
+            approvals = approvals.filter { $0.isOpen() || decided.contains($0.id) }
+            countNeedsYou()
+            expireApprovalsLater()
+        }
+    }
+
+    /// Approve: the owner's check, then this device signs the card, then core runs the command's calls as you.
+    /// Throws, in words, when it can't: expired, decided already, a card that isn't the one signed, the check
+    /// cancelled, or core's refusal (a device that isn't in).
+    func approve(_ a: Approval) async throws {
+        if let why = ApprovalSigning.refusal(a) { throw VaultWrite.Problem(why) }
+        guard let api, approvalsDeciding.insert(a.id).inserted else { return }   // one at a time, wherever it's pressed
+        defer { approvalsDeciding.remove(a.id) }
+        let v1 = BoardV1(api)
+        guard let ws = try await workspaceID(v1) else { return }
+        try await Self.approvalCheck("let \(a.machine) run \(a.command) as you")
+        if let why = ApprovalSigning.refusal(a) { throw VaultWrite.Problem(why) }   // the prompt took its time
+        let signed = try ApprovalSigning.sign(try ApprovalSigning.payload(a, ws: ws), with: try Self.approvalKey())
+        approvalsDecidedHere.insert(a.id)
+        do {
+            keepApproval(try await v1.approve(a.id, signed: signed, in: ws))
+        } catch let e as BoardV1.Failure where e.status == 409 || e.status == 404 {
+            await settle(a, v1: v1, ws: ws)
+            throw e
+        } catch {
+            if approvals.first(where: { $0.id == a.id })?.isPending ?? true { approvalsDecidedHere.remove(a.id) }
+            throw error
+        }
+    }
+
+    /// Deny: unsigned, with no check, as it grants nothing.
+    func deny(_ a: Approval) async throws {
+        guard a.isPending, let api, approvalsDeciding.insert(a.id).inserted else { return }
+        defer { approvalsDeciding.remove(a.id) }
+        let v1 = BoardV1(api)
+        guard let ws = try await workspaceID(v1) else { return }
+        approvalsDecidedHere.insert(a.id)
+        do {
+            keepApproval(try await v1.deny(a.id, in: ws))
+        } catch let e as BoardV1.Failure where e.status == 409 || e.status == 404 {
+            await settle(a, v1: v1, ws: ws)
+            throw e
+        } catch {
+            approvalsDecidedHere.remove(a.id)
+            throw error
+        }
+    }
+
+    /// Decided or gone before the tap: the card as core has it now.
+    private func settle(_ a: Approval, v1: BoardV1, ws: String) async {
+        if let now = try? await v1.approval(a.id, in: ws) { keepApproval(now) } else {
+            approvalsDecidedHere.remove(a.id)
+            setApprovals(approvals.filter { $0.id != a.id })
+        }
+    }
+
+    /// Off the list here (a decided one, read).
+    func dismissApproval(_ id: String) {
+        approvalsDecidedHere.remove(id)
+        setApprovals(approvals.filter { $0.id != id || $0.isOpen() })
+    }
+
+    /// Approved: the command's calls come on the card with each approval.updated. Asked a few times too, in case
+    /// the events don't reach this app (a phone in the background).
+    func followApproval(_ id: String) async {
+        guard let api else { return }
+        let v1 = BoardV1(api)
+        for wait in [2, 3, 5, 8, 13, 21, 34, 55] {
+            try? await Task.sleep(for: .seconds(wait))
+            guard !Task.isCancelled, approvals.first(where: { $0.id == id })?.isApproved == true else { return }
+            if let ws = try? await workspaceID(v1), let now = try? await v1.approval(id, in: ws) { keepApproval(now) }
+        }
+    }
+}
+
+// MARK: - the card
+
+/// Every approval waiting on you, as cards (Needs you, the Inbox, Today). Nothing for a member who isn't an
+/// owner, or while none is waiting.
+struct ApprovalCards: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 5)) { context in
+            let shown = model.shownApprovals(at: context.date)
+            if !shown.isEmpty {
+                VStack(alignment: .leading, spacing: Space.s) {
+                    ForEach(shown) { ApprovalCard(approval: $0) }
+                }
+            }
+        }
+    }
+}
+
+/// One approval: which machine asks and what for, the command as typed, its routes and limit (all of them, never
+/// cut short), the time left, and Approve and Deny. Once approved, the calls that ran.
+struct ApprovalCard: View {
+    @Environment(AppModel.self) private var model
+    let approval: Approval
+    /// selected in the Mac's Needs you, or open in its sheet, where Return approves and ⌫ denies (ApprovalPress)
+    var selected = false
+    /// opened from a push's Approve: approves once it's drawn (the owner's check still asks)
+    var approveNow = false
+    @State private var sending = false
+    @State private var problem: String?
+    /// its routes listed: folded to a line in a list, open in the push's sheet
+    @State private var routesShown: Bool
+
+    init(approval: Approval, selected: Bool = false, approveNow: Bool = false, showsRoutes: Bool = false) {
+        self.approval = approval
+        self.selected = selected
+        self.approveNow = approveNow
+        _routesShown = State(initialValue: showsRoutes)
+    }
+
+    private var a: Approval { model.approvals.first { $0.id == approval.id } ?? approval }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            card(now: context.date)
+        }
+        .task {
+            guard approveNow, a.isOpen() else { return }
+            await approve()
+        }
+        .onChange(of: model.approvalPress) { _, press in
+            guard let press, press.id == a.id else { return }          // two cards of it: the model takes one press
+            model.approvalPress = nil
+            Task { if press.kind == .approve { await approve() } else { await deny() } }
+        }
+    }
+
+    private func card(now: Date) -> some View {
+        let open = a.isOpen(at: now)
+        return VStack(alignment: .leading, spacing: Space.s) {
+            header(now: now, open: open)
+            Text(a.summary)
+                .font(.callout)
+                .fixedSize(horizontal: false, vertical: true)
+            command
+            routes
+            if open {
+                if a.matchesCard {
+                    buttons
+                } else {
+                    Label(ApprovalSigning.refusal(a, at: now) ?? "", systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(Tone.needsYou)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("Deny", role: .destructive) { Task { await deny() } }
+                        .buttonStyle(.bordered).clickable()
+                        .accessibilityIdentifier("approval-deny")
+                }
+            } else {
+                outcome(now: now)
+            }
+            if let problem {
+                Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("approval-problem")
+            }
+        }
+        .padding(Space.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.card))
+        #if os(macOS)
+        .overlay {                                    // where Return and ⌫ go
+            if selected {
+                RoundedRectangle(cornerRadius: Radius.card).strokeBorder(Tone.needsYou.opacity(0.7), lineWidth: 1.5)
+            }
+        }
+        #endif
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("approval-\(a.id)")
+    }
+
+    private func header(now: Date, open: Bool) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+            Label {
+                (Text(a.machine).fontWeight(.semibold) + Text(" asks to act as you"))
+                    .font(.headline)
+            } icon: {
+                Image(systemName: "person.badge.key.fill").foregroundStyle(Tone.needsYou)
+            }
+            Spacer(minLength: Space.s)
+            if open {
+                let left = a.secondsLeft(at: now)
+                Text(Self.clock(left) + " left")
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(left < 60 ? Tone.needsYou : .secondary)
+                    .lineLimit(1).fixedSize()
+                    .accessibilityLabel(Self.spoken(left) + " left to decide")
+            }
+        }
+    }
+
+    /// The command as typed, whole and selectable.
+    private var command: some View {
+        Text(a.command)
+            .font(.callout.monospaced())
+            .textSelection(.enabled)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Space.m).padding(.vertical, Space.s)
+            .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+            .accessibilityLabel("Command: \(a.command)")
+            .accessibilityIdentifier("approval-command")
+    }
+
+    /// What it may call as you, folded to one line until opened, each route whole when it is.
+    private var routes: some View {
+        DisclosureGroup(isExpanded: $routesShown) {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                ForEach(Array(a.routes.enumerated()), id: \.offset) { _, r in
+                    HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                        Text(r.method.uppercased()).font(.caption.monospaced().weight(.semibold))
+                            .frame(minWidth: 48, alignment: .leading)
+                        Text(r.path).font(.caption.monospaced())
+                            .textSelection(.enabled)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if a.askedBy != a.machine {
+                    Text("Asked by \(a.askedBy)").font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            .padding(.top, Space.xs)
+        } label: {
+            Text("May call " + a.routesLine).font(.subheadline).foregroundStyle(.secondary)
+        }
+        .accessibilityIdentifier("approval-routes")
+    }
+
+    private var buttons: some View {
+        HStack(spacing: Space.s) {
+            Button { Task { await approve() } } label: {
+                HStack(spacing: 6) {
+                    if sending { MarkLoader().controlSize(.small) }
+                    Text("Approve")
+                }
+            }
+            .inkButton()
+            .accessibilityHint("Asks Face ID, Touch ID or your password, then signs it with this device's key")
+            .accessibilityIdentifier("approval-approve")
+            Button("Deny", role: .destructive) { Task { await deny() } }
+                .buttonStyle(.bordered)
+                .accessibilityIdentifier("approval-deny")
+            #if os(macOS)
+            if selected {
+                Text("Return approves, ⌫ denies").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            }
+            #endif
+        }
+        #if os(iOS)
+        .controlSize(.large)
+        #endif
+        .clickable()
+        .disabled(sending)
+    }
+
+    /// How it ended, or how it's going: approved and running, done, denied or expired, with the calls that ran.
+    @ViewBuilder
+    private func outcome(now: Date) -> some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            HStack(spacing: Space.s) {
+                Label(Self.outcome(a, at: now), systemImage: Self.symbol(a))
+                    .font(.subheadline.weight(.medium))
+                    .foregroundStyle(a.isApproved || a.state == "done" ? AnyShapeStyle(Tone.working) : AnyShapeStyle(.secondary))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("approval-outcome")
+                Spacer(minLength: Space.s)
+                if !a.isPending || !a.isOpen(at: now) {
+                    Button("Dismiss") { model.dismissApproval(a.id) }
+                        .buttonStyle(.borderless).font(.caption).clickable()
+                        .accessibilityIdentifier("approval-dismiss")
+                }
+            }
+            ForEach(Array(a.calls.enumerated()), id: \.offset) { _, c in
+                HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                    Text(c.status.map(String.init) ?? "…").font(.caption.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(c.status.map { (200..<300).contains($0) } ?? true ? AnyShapeStyle(.secondary) : AnyShapeStyle(Tone.needsYou))
+                        .frame(minWidth: 28, alignment: .leading)
+                    Text("\(c.method.uppercased()) \(c.path)").font(.caption.monospaced())
+                        .textSelection(.enabled)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .accessibilityElement(children: .combine)
+            }
+        }
+    }
+
+    // MARK: words
+
+    /// "9:41"
+    static func clock(_ seconds: Int) -> String { String(format: "%d:%02d", seconds / 60, seconds % 60) }
+
+    /// "9 minutes 41 seconds"
+    static func spoken(_ seconds: Int) -> String {
+        let f = DateComponentsFormatter()
+        f.allowedUnits = [.minute, .second]
+        f.unitsStyle = .full
+        return f.string(from: TimeInterval(seconds)) ?? clock(seconds)
+    }
+
+    static func outcome(_ a: Approval, at now: Date = .now) -> String {
+        let done = a.calls.filter { $0.status != nil }.count, running = a.calls.count - done
+        let ran = "\(done) call\(done == 1 ? "" : "s") ran" + (running > 0 ? ", \(running) running" : "")
+        switch a.state {
+        case "approved":
+            let until = a.ends.map { " until \(Fmt.time($0))" } ?? ""
+            return "Approved: running as you\(until) · \(ran)"
+        case "done": return "Done · \(ran)"
+        case "denied": return "Denied: nothing ran"
+        case "expired": return "Expired: nothing ran"
+        case "pending": return "Expired: nothing ran"       // out of time here before core's event
+        default: return a.state.capitalized
+        }
+    }
+
+    static func symbol(_ a: Approval) -> String {
+        switch a.state {
+        case "approved": "play.circle.fill"
+        case "done": "checkmark.circle.fill"
+        case "denied": "xmark.circle"
+        default: "clock.badge.xmark"
+        }
+    }
+
+    // MARK: acting
+
+    func approve() async {
+        guard !sending else { return }
+        sending = true
+        defer { sending = false }
+        do {
+            try await model.approve(a)
+            problem = nil
+            Task { await model.followApproval(a.id) }
+        } catch is CancellationError {
+            return
+        } catch {
+            problem = "Not approved: \(LoadFailure(error).message)"
+        }
+    }
+
+    func deny() async {
+        guard !sending else { return }
+        sending = true
+        defer { sending = false }
+        do {
+            try await model.deny(a)
+            problem = nil
+        } catch {
+            problem = "Couldn't deny it: \(LoadFailure(error).message)"
+        }
+    }
+}
+
+// MARK: - the push
+
+/// "mac-m4 asks to act as you" (core's push, `{"approval": "apr_N"}`, category `approval`): its card, read from
+/// core again, approving at once when the notification's Approve opened it. Says so when it's decided or gone.
+struct ApprovalSheet: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let asked: ApprovalAsked
+    @State private var loaded = false
+    @State private var missing = false
+    /// as core has it, decided on another device or not
+    @State private var fetched: Approval?
+    #if os(macOS)
+    @FocusState private var focused: Bool
+    #endif
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.m) {
+                    if let a = model.approvals.first(where: { $0.id == asked.id }) ?? fetched {
+                        ApprovalCard(approval: a, selected: true, approveNow: asked.approving && loaded, showsRoutes: true)
+                            .id(loaded)                      // its task runs again once it's read
+                    } else if !model.canOpenTerminals {
+                        Text("Only the workspace's owners approve commands.").foregroundStyle(.secondary)
+                    } else {
+                        Text(missing ? "That approval isn't yours, or it's gone." : "…").foregroundStyle(.secondary)
+                    }
+                }
+                .padding(Space.m)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                #if os(macOS)
+                // Return approves and ⌫ denies, as in Needs you (list.reply, list.deny); Escape closes it
+                .focusable().focusEffectDisabled().focused($focused)
+                .onAppear { focused = true }
+                .onKeyPress(phases: .down) { _ in
+                    guard case .act(let id) = Keys.shared.pressed(in: "list"),
+                          let a = model.approvals.first(where: { $0.id == asked.id }), a.isOpen() else { return .ignored }
+                    switch id {
+                    case "list.reply": model.approvalPress = ApprovalPress(.approve, a.id)
+                    case "list.deny": model.approvalPress = ApprovalPress(.deny, a.id)
+                    default: return .ignored
+                    }
+                    return .handled
+                }
+                #endif
+            }
+            .navigationTitle("Approve")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+            #else
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Done") { dismiss() } } }   // Return approves
+            #endif
+        }
+        #if os(macOS)
+        .frame(minWidth: 460, minHeight: 360)
+        #endif
+        .task { await load() }
+    }
+
+    private func load() async {
+        defer { loaded = true }
+        guard let api = model.api, model.canOpenTerminals else { return }
+        let v1 = BoardV1(api)
+        guard let ws = try? await model.workspaceID(v1) else { return }
+        do {
+            let a = try await v1.approval(asked.id, in: ws)
+            fetched = a
+            model.keepApproval(a)
+        } catch {
+            missing = model.approvals.first { $0.id == asked.id } == nil
+        }
+    }
+}

@@ -1,0 +1,461 @@
+import CryptoKit
+import HTTPTypes
+import OpenAPIRuntime
+import SwiftUI
+import UserNotifications
+import XCTest
+@testable import MessageBoard
+
+/// Approvals (thread 10562 [11205], [11221]): the card's hash and the signed payload are core's, byte for byte (the
+/// vector core's test checks too, tests/fixtures/approval_vector.json); an expired card, or one whose hash isn't the
+/// card's, is never signed; a member who isn't an owner never has one; Approve asks the owner's check, signs with
+/// this device's key and posts it; Deny asks nothing. The key is in memory here, never the Keychain.
+@MainActor
+final class ApprovalsTests: XCTestCase {
+    /// core's fixture, as both sides check it
+    enum Vector {
+        static let canonical = #"{"command":"pm import-mcp --from ~/.claude.json --name “café”","expires_at":"2026-10-15T07:30:00.000Z","limit":12,"machine":"mac-m4","routes":[{"method":"POST","path":"/v1/workspaces/ws_1/secrets"},{"method":"PUT","path":"/v1/workspaces/ws_1/secrets/*/seals"},{"method":"PUT","path":"/v1/workspaces/ws_1/extensions/*"}]}"#
+        static let sha = "6df00dc52d05c5071bc892e0d386e9e3bb6e72d4165ef303b8be2ab0cb4984b0"
+        static let payload = #"{"id":"apr_12","machine":"mac-m4","nonce":"00112233445566778899aabbccddeeff","op":"approval","request_sha256":"6df00dc52d05c5071bc892e0d386e9e3bb6e72d4165ef303b8be2ab0cb4984b0","ts":1792049100,"ws":"ws_1"}"#
+        static let key = Data((1...32).map { UInt8($0) })
+        static let publicKey = "BFFcPW6545a5BNP+yn9U/c0MwemXvzddylFa0KbDtANfRTa+OlDzGPv5pUdZAqIhUCvvDVfgjFOyzApW8X2fk1Q="
+        static let device = "4269-8894-31E3-1319"
+        static let signature = "pXzQ+DoLUnlkPUnrsVSG71uVm4vQHHQS71s/HU9cH2qtcbUvTEkcjkfLOEeDRTJlaGjHndbFAbaqUO9Q6PaPMQ=="
+    }
+
+    nonisolated static func approval(id: String = "apr_12", state: String = "pending", expires: String = "2026-10-15T07:30:00.000Z",
+                         sha: String = Vector.sha, command: String = "pm import-mcp --from ~/.claude.json --name “café”",
+                         calls: [Approval.Call] = [], created: String = "2026-10-15T07:20:00.000Z") -> Approval {
+        Approval(id: id, person: "james", machine: "mac-m4", askedBy: "mac-m4", command: command,
+                 summary: "Import 6 MCP servers and 3 secrets from mac-m4's ~/.claude.json",
+                 routes: [.init(method: "POST", path: "/v1/workspaces/ws_1/secrets"),
+                          .init(method: "PUT", path: "/v1/workspaces/ws_1/secrets/*/seals"),
+                          .init(method: "PUT", path: "/v1/workspaces/ws_1/extensions/*")],
+                 limit: 12, requestSHA256: sha, state: state, createdAt: created, expiresAt: expires, calls: calls)
+    }
+
+    /// an expiry this far from now, as core serves it
+    nonisolated static func expiry(_ seconds: TimeInterval) -> String {
+        let f = ISO8601DateFormatter()
+        f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return f.string(from: Date(timeIntervalSinceNow: seconds))
+    }
+
+    override func tearDown() async throws {
+        AppModel.approvalCheck = { try await OwnerCheck.ask($0) }
+        AppModel.approvalKey = { try DeviceKey.key() }
+        try await super.tearDown()
+    }
+
+    // MARK: what's signed
+
+    /// The card's canonical JSON and hash are core's fixture's, and so is the payload Approve signs.
+    func testCardAndPayloadAreCoresVector() throws {
+        let a = Self.approval()
+        XCTAssertEqual(a.card.text, Vector.canonical)
+        XCTAssertEqual(a.cardSHA256, Vector.sha)
+        XCTAssertTrue(a.matchesCard)
+        let payload = try ApprovalSigning.payload(a, ws: "ws_1", now: Date(timeIntervalSince1970: 1792049100),
+                                                  nonce: "00112233445566778899aabbccddeeff")
+        XCTAssertEqual(payload, Vector.payload)
+    }
+
+    /// Signed with the vector's key (in memory): its fingerprint, a signature over "pointman-sig-v1\n" + the payload
+    /// that the public key checks, and the fixture's own signature checks the same way.
+    func testSignatureIsTheDevicesOwn() throws {
+        let key = try P256.Signing.PrivateKey(rawRepresentation: Vector.key)
+        XCTAssertEqual(key.publicKey.x963Representation.base64EncodedString(), Vector.publicKey)
+        let signed = try ApprovalSigning.sign(Vector.payload, with: key)
+        XCTAssertEqual(signed.device, Vector.device)
+        XCTAssertEqual(signed.payload, Vector.payload)
+        let message = Data(("pointman-sig-v1\n" + Vector.payload).utf8)
+        let ours = try P256.Signing.ECDSASignature(rawRepresentation: try XCTUnwrap(Data(base64Encoded: signed.signature)))
+        XCTAssertTrue(key.publicKey.isValidSignature(ours, for: message))
+        let fixture = try P256.Signing.ECDSASignature(rawRepresentation: try XCTUnwrap(Data(base64Encoded: Vector.signature)))
+        XCTAssertTrue(key.publicKey.isValidSignature(fixture, for: message))
+    }
+
+    /// Python's escapes with ensure_ascii off, byte for byte: quotes, backslashes and \b\f\n\r\t short, other control
+    /// characters as \u00xx, slashes and everything else as they are. The hash is Python's for the same card.
+    func testCanonicalIsPythons() {
+        XCTAssertEqual(CanonicalJSON.quoted("a/b \"c\" \\ é"), #""a/b \"c\" \\ é""#)
+        XCTAssertEqual(CanonicalJSON.quoted("\n\t\r\u{08}\u{0C}"), #""\n\t\r\b\f""#)
+        XCTAssertEqual(CanonicalJSON.quoted("\u{01}\u{1F}\u{7F}"), "\"\\u0001\\u001f\u{7F}\"")
+        let a = Approval(id: "apr_1", person: "james", machine: "nixos", askedBy: "nixos",
+                         command: "pm add \"x\" \\ a/b\n\t\u{01}\u{1F}\u{7F} é “q” \u{2028} 😀 \u{08}\u{0C}\r", summary: "",
+                         routes: [.init(method: "PUT", path: "/v1/workspaces/ws_1/extensions/{name}")], limit: 1,
+                         requestSHA256: "", state: "pending", createdAt: "", expiresAt: "2026-10-15T07:30:00.000Z")
+        // json.dumps(card, sort_keys=True, separators=(",", ":"), ensure_ascii=False), hashed in Python
+        XCTAssertEqual(a.cardSHA256, "9397af9352f8a64957ccef647d03855e16c072c0a708e8ba91cea7825b19d5b5")
+    }
+
+    /// core's ApprovalOut, as the generated client decodes it, becomes the card
+    func testCoreShapeMaps() throws {
+        let json = #"{"id":"apr_3","person":"james","machine":"nixos","asked_by":"nixos","command":"pm grant linear a b","summary":"Grant linear to a and b","routes":[{"method":"PUT","path":"/v1/workspaces/ws_1/extensions/linear/agents/*"}],"limit":2,"request_sha256":"ab","state":"done","created_at":"2026-10-15T07:20:00.000Z","expires_at":"2026-10-15T07:30:00.000Z","approved_at":"2026-10-15T07:21:00.000Z","ends_at":"2026-10-15T07:23:00.000Z","decided_by_device":"4269-8894-31E3-1319","calls":[{"method":"PUT","path":"/v1/workspaces/ws_1/extensions/linear/agents/a","status":200,"at":"2026-10-15T07:21:01.000Z"},{"method":"PUT","path":"/v1/workspaces/ws_1/extensions/linear/agents/b","status":null,"at":"2026-10-15T07:21:02.000Z"}]}"#
+        let a = V1Models.approval(try JSONDecoder().decode(BoardV1.ApprovalOut.self, from: Data(json.utf8)))
+        XCTAssertEqual(a.askedBy, "nixos")
+        XCTAssertEqual(a.limit, 2)
+        XCTAssertEqual(a.state, "done")
+        XCTAssertEqual(a.decidedByDevice, "4269-8894-31E3-1319")
+        XCTAssertEqual(a.calls.map(\.status), [200, nil], "a call still running has no status")
+        XCTAssertEqual(ApprovalCard.outcome(a), "Done · 1 call ran, 1 running")
+    }
+
+    // MARK: what can't be approved
+
+    /// Past its 10 minutes it can't be approved: nothing asks Face ID, nothing's signed, nothing's sent.
+    func testExpiredCantBeApproved() async throws {
+        let core = ApprovalCore(role: "owner")
+        let model = await core.model()
+        AppModel.approvalCheck = { _ in XCTFail("the owner's check asked for an expired card") }
+        AppModel.approvalKey = { XCTFail("signed an expired card"); return P256.Signing.PrivateKey() }
+        let expired = Self.approval(expires: Self.expiry(-1))
+        XCTAssertFalse(expired.isOpen())
+        XCTAssertNotNil(ApprovalSigning.refusal(expired))
+        do {
+            try await model.approve(expired)
+            XCTFail("approved an expired card")
+        } catch {
+            XCTAssertTrue(LoadFailure(error).message.contains("expired"), LoadFailure(error).message)
+        }
+        XCTAssertFalse(core.hits.contains { $0.hasSuffix("/approve") })
+        // and an open one that runs out while Face ID is up isn't sent either
+        let soon = Self.approval(id: "apr_13", expires: Self.expiry(1), sha: "")
+        let late = Approval(id: soon.id, person: soon.person, machine: soon.machine, askedBy: soon.askedBy, command: soon.command,
+                            summary: soon.summary, routes: soon.routes, limit: soon.limit, requestSHA256: soon.cardSHA256,
+                            state: "pending", createdAt: soon.createdAt, expiresAt: soon.expiresAt)
+        AppModel.approvalCheck = { _ in try await Task.sleep(for: .seconds(1.5)) }
+        do {
+            try await model.approve(late)
+            XCTFail("approved a card that expired during the check")
+        } catch {
+            XCTAssertTrue(LoadFailure(error).message.contains("expired"), LoadFailure(error).message)
+        }
+        XCTAssertFalse(core.hits.contains { $0.hasSuffix("/approve") })
+        // an expired one leaves Needs you, and the badge
+        model.keepApprovals([expired])
+        XCTAssertTrue(model.shownApprovals().isEmpty)
+        XCTAssertEqual(model.approvalsWaiting, 0)
+    }
+
+    /// A card whose hash isn't its own (core asking this device to sign something else) can't be approved.
+    func testMismatchedCardCantBeApproved() async throws {
+        let core = ApprovalCore(role: "owner")
+        let model = await core.model()
+        AppModel.approvalCheck = { _ in XCTFail("asked for a card that can't be signed") }
+        let wrong = Self.approval(expires: Self.expiry(600), sha: Vector.sha)      // its expiry moved: not the hash's card
+        XCTAssertFalse(wrong.matchesCard)
+        do {
+            try await model.approve(wrong)
+            XCTFail("approved a mismatched card")
+        } catch {
+            XCTAssertTrue(LoadFailure(error).message.contains("isn't the one"), LoadFailure(error).message)
+        }
+        XCTAssertFalse(core.hits.contains { $0.hasSuffix("/approve") })
+    }
+
+    // MARK: who sees them
+
+    /// A member who isn't an owner never has one: not from GET …/approvals (never asked), nor from an event.
+    func testMemberWhoIsntAnOwnerNeverSeesOne() async throws {
+        let core = ApprovalCore(role: "member")
+        let model = await core.model()
+        XCTAssertFalse(model.canOpenTerminals)
+        await model.loadApprovals()
+        XCTAssertFalse(core.hits.contains { $0.contains("/approvals") }, "a member's app never asks")
+        model.keepApproval(Self.approval(expires: Self.expiry(600)))      // as an approval.created would
+        XCTAssertTrue(model.approvals.isEmpty)
+        XCTAssertTrue(model.shownApprovals().isEmpty)
+        XCTAssertEqual(model.needsYou, 0)
+    }
+
+    /// An owner's are loaded, waiting on them in Needs you and its badge, newest first.
+    func testOwnerSeesTheirsNewestFirst() async throws {
+        let core = ApprovalCore(role: "owner")
+        core.pending = [Self.json(Self.approval(id: "apr_1", expires: Self.expiry(300), created: "2026-10-15T07:20:00.000Z")),
+                        Self.json(Self.approval(id: "apr_2", expires: Self.expiry(500), created: "2026-10-15T07:22:00.000Z"))]
+        let model = await core.model()
+        await model.loadApprovals()
+        XCTAssertTrue(core.hits.contains("GET /v1/workspaces/ws_1/approvals"))
+        XCTAssertEqual(model.shownApprovals().map(\.id), ["apr_2", "apr_1"])
+        XCTAssertEqual(model.approvalsWaiting, 2)
+        XCTAssertEqual(model.needsYou, 2)
+    }
+
+    // MARK: approving and denying
+
+    /// Approve: the owner's check (its reason names the machine and the command), then the payload signed by this
+    /// device's key, posted as `signed`; the card is core's answer, and stays here until dismissed.
+    func testApproveChecksSignsAndPosts() async throws {
+        let core = ApprovalCore(role: "owner")
+        let model = await core.model()
+        let key = P256.Signing.PrivateKey()
+        var asked: [String] = []
+        AppModel.approvalCheck = { asked.append($0) }
+        AppModel.approvalKey = { key }
+        let card = Self.approval(sha: "", command: "pm grant linear loupe")
+        let open = Approval(id: card.id, person: card.person, machine: card.machine, askedBy: card.askedBy, command: card.command,
+                            summary: card.summary, routes: card.routes, limit: card.limit, requestSHA256: "",
+                            state: "pending", createdAt: card.createdAt, expiresAt: Self.expiry(540))
+        let pending = Approval(id: open.id, person: open.person, machine: open.machine, askedBy: open.askedBy, command: open.command,
+                               summary: open.summary, routes: open.routes, limit: open.limit, requestSHA256: open.cardSHA256,
+                               state: "pending", createdAt: open.createdAt, expiresAt: open.expiresAt)
+        model.keepApproval(pending)
+        XCTAssertEqual(model.needsYou, 1)
+        try await model.approve(pending)
+
+        XCTAssertEqual(asked, ["let mac-m4 run pm grant linear loupe as you"])
+        let body = try XCTUnwrap(core.approveBody)
+        let signed = try XCTUnwrap((try JSONSerialization.jsonObject(with: body) as? [String: Any])?["signed"] as? [String: String])
+        XCTAssertEqual(signed["device"], DeviceKey.fingerprint(of: key.publicKey.x963Representation))
+        let payload = try XCTUnwrap(signed["payload"])
+        let fields = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(payload.utf8)) as? [String: Any])
+        XCTAssertEqual(fields["op"] as? String, "approval")
+        XCTAssertEqual(fields["id"] as? String, "apr_12")
+        XCTAssertEqual(fields["request_sha256"] as? String, pending.requestSHA256)
+        XCTAssertEqual(fields["ws"] as? String, "ws_1")
+        XCTAssertEqual(fields["machine"] as? String, "mac-m4")
+        XCTAssertNotNil((fields["nonce"] as? String)?.wholeMatch(of: /[0-9a-f]{32}/))
+        XCTAssertEqual(Set(fields.keys), ["op", "id", "request_sha256", "ws", "machine", "ts", "nonce"])
+        let sig = try P256.Signing.ECDSASignature(rawRepresentation: try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(signed["signature"]))))
+        XCTAssertTrue(key.publicKey.isValidSignature(sig, for: Data(("pointman-sig-v1\n" + payload).utf8)))
+
+        XCTAssertEqual(model.approvals.first?.state, "approved", "core's answer")
+        XCTAssertEqual(model.shownApprovals().map(\.id), ["apr_12"], "decided here: it stays, with its calls")
+        XCTAssertEqual(model.needsYou, 0, "nothing waiting")
+        // its calls come with approval.updated; an older event never moves it back
+        var done = model.approvals[0]
+        done.state = "done"
+        done.calls = [.init(method: "PUT", path: "/v1/workspaces/ws_1/extensions/linear/agents/loupe", status: 200, at: "2026-10-15T07:21:01.000Z")]
+        model.keepApproval(done)
+        model.keepApproval(pending)
+        XCTAssertEqual(model.approvals.first?.state, "done")
+        XCTAssertEqual(model.approvals.first?.calls.count, 1)
+        model.dismissApproval("apr_12")
+        XCTAssertTrue(model.shownApprovals().isEmpty)
+    }
+
+    /// The owner's check cancelled: nothing's signed or sent, and it's still waiting.
+    func testCancelledCheckSendsNothing() async throws {
+        let core = ApprovalCore(role: "owner")
+        let model = await core.model()
+        AppModel.approvalCheck = { _ in throw VaultWrite.Problem("Cancelled.") }
+        AppModel.approvalKey = { XCTFail("signed after a cancelled check"); return P256.Signing.PrivateKey() }
+        let card = Self.approval(sha: "")
+        let a = Approval(id: card.id, person: card.person, machine: card.machine, askedBy: card.askedBy, command: card.command,
+                         summary: card.summary, routes: card.routes, limit: card.limit, requestSHA256: "", state: "pending",
+                         createdAt: card.createdAt, expiresAt: Self.expiry(300))
+        let pending = Approval(id: a.id, person: a.person, machine: a.machine, askedBy: a.askedBy, command: a.command,
+                               summary: a.summary, routes: a.routes, limit: a.limit, requestSHA256: a.cardSHA256,
+                               state: "pending", createdAt: a.createdAt, expiresAt: a.expiresAt)
+        model.keepApproval(pending)
+        do { try await model.approve(pending); XCTFail("approved without the check") } catch {}
+        XCTAssertFalse(core.hits.contains { $0.hasSuffix("/approve") })
+        XCTAssertEqual(model.approvalsWaiting, 1)
+    }
+
+    /// Deny asks nothing and signs nothing.
+    func testDenyAsksNothing() async throws {
+        let core = ApprovalCore(role: "owner")
+        let model = await core.model()
+        AppModel.approvalCheck = { _ in XCTFail("Deny asked the owner's check") }
+        AppModel.approvalKey = { XCTFail("Deny signed"); return P256.Signing.PrivateKey() }
+        let a = Self.approval(expires: Self.expiry(300))
+        model.keepApproval(a)
+        try await model.deny(a)
+        XCTAssertTrue(core.hits.contains("POST /v1/workspaces/ws_1/approvals/apr_12/deny"))
+        XCTAssertNil(core.denyBody.flatMap { $0.isEmpty ? nil : $0 }, "no body")
+        XCTAssertEqual(model.approvals.first?.state, "denied")
+        XCTAssertEqual(ApprovalCard.outcome(model.approvals[0]), "Denied: nothing ran")
+    }
+
+    /// Decided on another of your devices: its card leaves this one when the event comes.
+    func testDecidedElsewhereLeaves() async throws {
+        let core = ApprovalCore(role: "owner")
+        let model = await core.model()
+        let a = Self.approval(expires: Self.expiry(300))
+        model.keepApproval(a)
+        XCTAssertEqual(model.shownApprovals().count, 1)
+        var approved = a
+        approved.state = "approved"
+        model.keepApproval(approved)
+        XCTAssertTrue(model.approvals.isEmpty)
+        XCTAssertEqual(model.needsYou, 0)
+    }
+
+    // MARK: the notification
+
+    /// Approve opens the app (its card, approving); Deny is done from the notification once the phone's unlocked.
+    func testNotificationActions() {
+        let info: [AnyHashable: Any] = ["approval": "apr_12"]
+        XCTAssertEqual(NotificationActions.act(action: NotificationActions.approve, text: nil, info: info), .approve(approval: "apr_12"))
+        XCTAssertEqual(NotificationActions.act(action: NotificationActions.deny, text: nil, info: info), .deny(approval: "apr_12"))
+        XCTAssertNil(NotificationActions.act(action: NotificationActions.deny, text: nil, info: [:]))
+        let category = NotificationActions.approvalActions
+        XCTAssertEqual(category.identifier, "approval", "core's aps.category")
+        XCTAssertEqual(category.actions.map(\.identifier), [NotificationActions.approve, NotificationActions.deny])
+        XCTAssertTrue(category.actions[0].options.contains(.foreground), "signing needs the app")
+        XCTAssertTrue(category.actions[1].options.contains(.authenticationRequired))
+        XCTAssertTrue(NotificationActions.categories(existing: [], adding: []).contains { $0.identifier == "approval" })
+    }
+
+    // MARK: the Mac's keys
+
+    /// ⌫ denies in Needs you (list.deny) and Return approves (list.reply, as a record's button): keys.toml's, with no
+    /// clash between them and the rest.
+    func testKeys() {
+        XCTAssertEqual(Keys.shared.problems, [])
+        let deny = Keys.shared.actions.first { $0.id == "list.deny" }
+        XCTAssertEqual(deny?.defaults.map(\.description), ["delete"])
+        XCTAssertEqual(deny?.place, "list")
+        XCTAssertTrue(Keys.shared.actions.first { $0.id == "list.reply" }?.defaults.map(\.description).contains("enter") ?? false)
+        XCTAssertNil(Keys.shared.clash([:]))
+    }
+
+    // MARK: the card's words
+
+    func testWords() {
+        XCTAssertEqual(ApprovalCard.clock(581), "9:41")
+        XCTAssertEqual(ApprovalCard.clock(5), "0:05")
+        XCTAssertEqual(Self.approval().routesLine, "3 routes, up to 12 calls")
+        XCTAssertEqual(ApprovalCard.outcome(Self.approval(state: "expired")), "Expired: nothing ran")
+        var approved = Self.approval(state: "approved")
+        approved.calls = [.init(method: "POST", path: "/v1/workspaces/ws_1/secrets", status: 201, at: "")]
+        XCTAssertTrue(ApprovalCard.outcome(approved).hasPrefix("Approved: running as you"))
+        XCTAssertTrue(ApprovalCard.outcome(approved).hasSuffix("1 call ran"))
+    }
+
+    // MARK: renders
+
+    /// The Inbox with an approval waiting and one approved here (its calls), and the push's sheet with its routes
+    /// open, day and night, as PNGs in APPROVALS_PROOF_DIR (TEST_RUNNER_APPROVALS_PROOF_DIR). Skipped without it.
+    func testRenderApprovals() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["APPROVALS_PROOF_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("APPROVALS_PROOF_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        func open(_ id: String, _ command: String, summary: String, left: TimeInterval, created: TimeInterval) -> Approval {
+            let routes: [Approval.Route] = [.init(method: "POST", path: "/v1/workspaces/ws_1/secrets"),
+                                            .init(method: "PUT", path: "/v1/workspaces/ws_1/secrets/*/seals"),
+                                            .init(method: "PUT", path: "/v1/workspaces/ws_1/extensions/*")]
+            let f = ISO8601DateFormatter()
+            f.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            let a = Approval(id: id, person: "james", machine: "mac-m4", askedBy: "mac-m4", command: command, summary: summary,
+                             routes: routes, limit: 12, requestSHA256: "", state: "pending",
+                             createdAt: f.string(from: Date(timeIntervalSinceNow: -created)), expiresAt: Self.expiry(left))
+            return Approval(id: a.id, person: a.person, machine: a.machine, askedBy: a.askedBy, command: a.command,
+                            summary: a.summary, routes: a.routes, limit: a.limit, requestSHA256: a.cardSHA256, state: "pending",
+                            createdAt: a.createdAt, expiresAt: a.expiresAt)
+        }
+        let waiting = open("apr_14", "pm import-mcp --from ~/.claude.json", summary: "Import 6 MCP servers and 3 secrets from mac-m4's ~/.claude.json",
+                           left: 552, created: 48)
+        var ran = open("apr_13", "pm grant linear loupe cairn", summary: "Grant linear to loupe and cairn", left: 300, created: 300)
+        ran.state = "approved"
+        ran.endsAt = Self.expiry(85)
+        ran.calls = [.init(method: "PUT", path: "/v1/workspaces/ws_1/extensions/linear/agents/loupe", status: 200, at: ""),
+                     .init(method: "PUT", path: "/v1/workspaces/ws_1/extensions/linear/agents/cairn", status: nil, at: "")]
+        let core = ApprovalCore(role: "owner")
+        core.pending = [Self.json(waiting)]
+        core.one = Self.json(waiting)
+        let model = await core.model()
+        model.approvalsDecidedHere = ["apr_13"]
+        model.keepApprovals([waiting, ran])
+        XCTAssertEqual(model.shownApprovals().map(\.id), ["apr_14", "apr_13"])
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let screens: [(String, AnyView)] = [
+            ("inbox", AnyView(NavigationStack { InboxView() })),
+            ("sheet", AnyView(ApprovalSheet(asked: ApprovalAsked(id: "apr_14")))),
+        ]
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            window.overrideUserInterfaceStyle = style
+            for (name, view) in screens {
+                window.frame = scene.screen.bounds
+                window.rootViewController = UIHostingController(rootView: view.environment(model))
+                try await Task.sleep(for: .seconds(2))
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                let url = dir.appendingPathComponent("iphone-approval-\(name)-\(style == .dark ? "dark" : "light").png")
+                try XCTUnwrap(image.pngData()).write(to: url)
+                print("render:", url.path)
+            }
+        }
+    }
+
+    nonisolated static func json(_ a: Approval) -> [String: Any] {
+        var out: [String: Any] = ["id": a.id, "person": a.person, "machine": a.machine, "asked_by": a.askedBy,
+                                  "command": a.command, "summary": a.summary,
+                                  "routes": a.routes.map { ["method": $0.method, "path": $0.path] }, "limit": a.limit,
+                                  "request_sha256": a.requestSHA256, "state": a.state, "created_at": a.createdAt,
+                                  "expires_at": a.expiresAt, "calls": [] as [Any]]
+        if let d = a.decidedByDevice { out["decided_by_device"] = d }
+        if let e = a.endsAt { out["ends_at"] = e }
+        out["calls"] = a.calls.map { c -> [String: Any] in ["method": c.method, "path": c.path, "status": c.status ?? NSNull(), "at": c.at] }
+        return out
+    }
+}
+
+/// A stand-in core for one person: who they are (an owner or a member), their pending approvals, and Approve and
+/// Deny answered as core does, keeping what was sent.
+private final class ApprovalCore: ClientTransport, @unchecked Sendable {
+    let role: String
+    let token = "mb_approvals_\(UUID().uuidString)"           // workspaces are kept by token: one each
+    var pending: [[String: Any]] = []
+    /// what GET …/approvals/{id} answers
+    var one: [String: Any]?
+    private let lock = NSLock()
+    private var _hits: [String] = []
+    private var _approveBody: Data?
+    private var _denyBody: Data?
+
+    init(role: String) { self.role = role }
+
+    var hits: [String] { lock.withLock { _hits } }
+    var approveBody: Data? { lock.withLock { _approveBody } }
+    var denyBody: Data? { lock.withLock { _denyBody } }
+
+    /// An app signed in to it, its role read (as the events' first round reads it).
+    @MainActor func model() async -> AppModel {
+        let api = API(baseURL: URL(string: "https://approvals.invalid")!, token: token)
+        BoardV1.answer(api, with: self)
+        let model = AppModel(api: api)
+        _ = try? await model.workspaceID(BoardV1(api))
+        return model
+    }
+
+    func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
+        let data = body == nil ? Data() : try await Data(collecting: body!, upTo: 1 << 20)
+        let full = baseURL.path + (request.path ?? "")
+        let path = full.split(separator: "?").first.map(String.init) ?? full      // its query left out
+        let method = request.method.rawValue
+        lock.withLock {
+            _hits.append("\(method) \(path)")
+            if path.hasSuffix("/approve") { _approveBody = data }
+            if path.hasSuffix("/deny") { _denyBody = data }
+        }
+        func ok(_ object: Any) throws -> (HTTPResponse, HTTPBody?) {
+            (HTTPResponse(status: .ok, headerFields: [.contentType: "application/json"]),
+             HTTPBody(try JSONSerialization.data(withJSONObject: object)))
+        }
+        if path.hasSuffix("/me") {
+            return try ok(["id": "mem_9", "handle": "james", "name": "James", "kind": "human",
+                           "workspaces": [["id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": role]]])
+        }
+        if path.contains("/approvals"), method == "GET", !path.contains("/approvals/") { return try ok(["items": pending]) }
+        if path.contains("/approvals/"), method == "GET", let one { return try ok(one) }
+        if path.hasSuffix("/inbox") { return try ok(["items": [Any](), "unread": 0]) }
+        if path.hasSuffix("/needs-you") || path.hasSuffix("/needs-you/records") { return try ok([Any]()) }
+        if path.hasSuffix("/approve") || path.hasSuffix("/deny") {
+            let card = ApprovalsTests.json(ApprovalsTests.approval(state: path.hasSuffix("/approve") ? "approved" : "denied",
+                                                                   expires: ApprovalsTests.expiry(300)))
+            return try ok(card)
+        }
+        return (HTTPResponse(status: .notFound, headerFields: [.contentType: "application/json"]),
+                HTTPBody(Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8)))
+    }
+}

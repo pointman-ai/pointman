@@ -445,6 +445,192 @@
     "title": "AppOut",
     "type": "object"
    },
+   "ApprovalCall": {
+    "properties": {
+     "at": {
+      "title": "At",
+      "type": "string"
+     },
+     "method": {
+      "title": "Method",
+      "type": "string"
+     },
+     "path": {
+      "title": "Path",
+      "type": "string"
+     },
+     "status": {
+      "description": "its answer's; null while it runs",
+      "title": "Status",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "method",
+     "path",
+     "at"
+    ],
+    "title": "ApprovalCall",
+    "type": "object"
+   },
+   "ApprovalOut": {
+    "description": "A command on a machine asking to act as you, approved from your device (approvals.py; thread 10562 [11205],\n[11215]): its card, and the calls it made once approved.",
+    "properties": {
+     "approved_at": {
+      "title": "Approved At",
+      "type": "string"
+     },
+     "asked_by": {
+      "description": "the node that asked (its token's name)",
+      "title": "Asked By",
+      "type": "string"
+     },
+     "calls": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/ApprovalCall"
+      },
+      "title": "Calls",
+      "type": "array"
+     },
+     "command": {
+      "description": "the command as typed",
+      "title": "Command",
+      "type": "string"
+     },
+     "created_at": {
+      "title": "Created At",
+      "type": "string"
+     },
+     "decided_by_device": {
+      "description": "the fingerprint of the device that approved or denied it",
+      "title": "Decided By Device",
+      "type": "string"
+     },
+     "ends_at": {
+      "description": "approved: its calls run until then (or done)",
+      "title": "Ends At",
+      "type": "string"
+     },
+     "expires_at": {
+      "description": "pending until then: decided by then, or expired",
+      "title": "Expires At",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "apr_12"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "limit": {
+      "description": "how many calls at most",
+      "title": "Limit",
+      "type": "integer"
+     },
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     },
+     "person": {
+      "description": "whose devices decide (a handle)",
+      "title": "Person",
+      "type": "string"
+     },
+     "request_sha256": {
+      "description": "what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, each as served here",
+      "title": "Request Sha256",
+      "type": "string"
+     },
+     "routes": {
+      "items": {
+       "$ref": "#/components/schemas/ApprovalRoute"
+      },
+      "title": "Routes",
+      "type": "array"
+     },
+     "state": {
+      "description": "pending | approved | denied | expired | done",
+      "title": "State",
+      "type": "string"
+     },
+     "summary": {
+      "title": "Summary",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "person",
+     "machine",
+     "asked_by",
+     "command",
+     "summary",
+     "routes",
+     "limit",
+     "request_sha256",
+     "state",
+     "created_at",
+     "expires_at"
+    ],
+    "title": "ApprovalOut",
+    "type": "object"
+   },
+   "ApprovalRoute": {
+    "properties": {
+     "method": {
+      "examples": [
+       "PUT"
+      ],
+      "title": "Method",
+      "type": "string"
+     },
+     "path": {
+      "description": "`*` for one segment",
+      "examples": [
+       "/v1/workspaces/ws_1/extensions/*"
+      ],
+      "title": "Path",
+      "type": "string"
+     }
+    },
+    "required": [
+     "method",
+     "path"
+    ],
+    "title": "ApprovalRoute",
+    "type": "object"
+   },
+   "ApprovalSigned": {
+    "description": "An approval, signed by one of your devices that's in: its payload `{op: \"approval\", id, request_sha256, ws,\nmachine, ts, nonce}`.",
+    "properties": {
+     "signed": {
+      "$ref": "#/components/schemas/Signed"
+     }
+    },
+    "required": [
+     "signed"
+    ],
+    "title": "ApprovalSigned",
+    "type": "object"
+   },
+   "ApprovalsPage": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/ApprovalOut"
+      },
+      "title": "Items",
+      "type": "array"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "ApprovalsPage",
+    "type": "object"
+   },
    "AtWorkOut": {
     "description": "An agent at work (MB-212): a run woken for a post, or an open session nobody woke (a terminal, a\nresident pane), with where it is and the project item it's on.",
     "properties": {
@@ -1581,6 +1767,10 @@
       "$ref": "#/components/schemas/AgentOut",
       "description": "agent.updated: its settings as they are now"
      },
+     "approval": {
+      "$ref": "#/components/schemas/ApprovalOut",
+      "description": "approval.created / approval.updated (yours): a command on a machine asking to act as you, as it is now"
+     },
      "at": {
       "title": "At",
       "type": "string"
@@ -1719,7 +1909,7 @@
       "description": "today.updated: which of Today's sections changed, and its version now"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`)",
       "examples": [
        "post.created"
       ],
@@ -11736,6 +11926,244 @@
     "summary": "List Api Calls",
     "tags": [
      "workspaces"
+    ]
+   }
+  },
+  "/workspaces/{ws}/approvals": {
+   "get": {
+    "description": "Commands on machines asking to act as you, newest first (`state=pending`: those waiting on you).",
+    "operationId": "listApprovals",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "state",
+      "required": false,
+      "schema": {
+       "pattern": "^(pending|approved|denied|expired|done)$",
+       "title": "State",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApprovalsPage"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Approvals",
+    "tags": [
+     "approvals"
+    ]
+   }
+  },
+  "/workspaces/{ws}/approvals/{aid}": {
+   "get": {
+    "operationId": "getApproval",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "aid",
+      "required": true,
+      "schema": {
+       "title": "Aid",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApprovalOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Get Approval",
+    "tags": [
+     "approvals"
+    ]
+   }
+  },
+  "/workspaces/{ws}/approvals/{aid}/approve": {
+   "post": {
+    "description": "Approve it, signed by one of your devices that's in: `signed.payload` is `{op: \"approval\", id,\nrequest_sha256, ws, machine, ts, nonce}`, its request_sha256 the card's. Then the node's calls on its routes run\nas you, up to its limit, for 2 minutes; audited with the device that signed.",
+    "operationId": "approve",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "aid",
+      "required": true,
+      "schema": {
+       "title": "Aid",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ApprovalSigned"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApprovalOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Approve",
+    "tags": [
+     "approvals"
+    ]
+   }
+  },
+  "/workspaces/{ws}/approvals/{aid}/deny": {
+   "post": {
+    "description": "Turn it down (no signature needed: it grants nothing).",
+    "operationId": "deny",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "aid",
+      "required": true,
+      "schema": {
+       "title": "Aid",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApprovalOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Deny",
+    "tags": [
+     "approvals"
     ]
    }
   },

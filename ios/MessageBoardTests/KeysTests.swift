@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 116)
+        XCTAssertEqual(keys.actions.count, 117)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -113,6 +113,8 @@ final class KeysTests: XCTestCase {
             "view.force_reload": ["shift+cmd+r"], "view.full_screen": ["ctrl+cmd+f"], "view.actual_size": ["cmd+0"],
             "view.zoom_in": ["cmd+=", "shift+cmd+="], "view.zoom_out": ["cmd+-"],
             "thread.reply": ["opt+cmd+r"], "go.inbox": ["shift+cmd+i"],
+            // an approval in Needs you: ↩ approves it (list.reply), ⌫ denies it (thread 10562)
+            "list.deny": ["delete"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }

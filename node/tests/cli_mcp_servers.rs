@@ -12,6 +12,10 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
+mod approver;
+use approver::Approver;
+
+const TOKEN: &str = "machine-token";
 const PERSON: &str = "person-token";
 const VALUE: &str = "lin_api_not_for_core_0123";
 
@@ -84,21 +88,21 @@ impl Core {
     }
 }
 
-/// A HOME of its own for one test, with an agent.toml pointing at `core` that keeps the person's token
-/// (so nothing here asks the Keychain or a terminal).
-fn scratch(name: &str, core: &Core) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("pointman-mcpcli-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+/// A HOME of its own for one test, with an agent.toml pointing at `core`, and its node (a stand-in) approving
+/// each card, whose calls go to `core` as the person.
+fn scratch(_name: &str, core: &Core) -> PathBuf {
+    with_node(core).0
+}
+
+fn with_node(core: &Core) -> (PathBuf, Approver) {
+    let dir = approver::short_home();
     std::fs::write(
         dir.join("agent.toml"),
-        format!(
-            "server = \"{}\"\ntoken = \"machine-token\"\nroot = \"~\"\nname = \"studio\"\nadmin_token = \"{PERSON}\"\n",
-            core.url
-        ),
+        format!("server = \"{}\"\ntoken = \"{TOKEN}\"\nroot = \"~\"\nname = \"studio\"\n", core.url),
     )
     .unwrap();
-    dir
+    let node = Approver::start(&dir, &core.url, PERSON);
+    (dir, node)
 }
 
 fn pointman(home: &Path, args: &[&str], env: &[(&str, &str)]) -> std::process::Output {
@@ -156,7 +160,7 @@ fn add_a_url_and_a_program() {
         me(),
         (200, json!([rota()])),
     ]);
-    let home = scratch("add", &core);
+    let (home, node) = with_node(&core);
     let out = pointman(&home, &["add", "linear", "--url", "https://mcp.linear.app/mcp", "--oauth"], &[]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(
@@ -211,7 +215,19 @@ fn add_a_url_and_a_program() {
             "GET /v1/workspaces/ws_1/extensions",
         ]
     );
-    assert!(got.iter().all(|g| g.auth == format!("Bearer {PERSON}")), "as the person");
+    let auths: Vec<String> = got.iter().map(|g| g.auth.replace("Bearer ", "")).collect();
+    assert_eq!(auths, [TOKEN, TOKEN, PERSON, TOKEN, TOKEN, PERSON, TOKEN, TOKEN], "only the change as the person");
+    // a card for each change, after the catalogue's checks: none for the one refused
+    let cards = node.cards();
+    assert_eq!(cards.len(), 2);
+    assert_eq!(cards[0]["command"], "pointman add linear --url https://mcp.linear.app/mcp --oauth");
+    assert_eq!(cards[0]["summary"], "Add the MCP server linear");
+    assert_eq!(cards[0]["routes"], json!([{"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/{ext}"}]));
+    assert_eq!(cards[0]["limit"], 1);
+    assert_eq!(
+        cards[1]["command"],
+        "pointman add grafana --nodes studio --env GRAFANA_API_KEY=secret:GRAFANA_KEY --command uvx --args mcp-grafana --debug"
+    );
     assert_eq!(
         got[2].body,
         json!({"kind": "mcp", "oauth": true, "url": "https://mcp.linear.app/mcp", "headers": {}, "nodes": "all"})
@@ -270,7 +286,6 @@ fn listed_among_the_extensions_changed_granted_and_removed() {
         (200, json!([docs()])),
         me(),
         (200, json!([docs()])),
-        me(),
         (204, Value::Null),
     ]);
     let home = scratch("list", &core);
@@ -328,7 +343,6 @@ fn listed_among_the_extensions_changed_granted_and_removed() {
             "GET /v1/workspaces/ws_1/extensions",
             "GET /v1/me",
             "GET /v1/workspaces/ws_1/extensions",
-            "GET /v1/me",
             "DELETE /v1/workspaces/ws_1/extensions/docs",
         ]
     );
@@ -344,7 +358,7 @@ fn listed_among_the_extensions_changed_granted_and_removed() {
                "headers": {"Authorization": "secret:DOCS", "X-Team": "secret:TEAM"}, "nodes": "all"}),
         "the record whole, its grants left to core"
     );
-    assert_eq!(got[15].auth, format!("Bearer {PERSON}"));
+    assert_eq!(got[14].auth, format!("Bearer {PERSON}"));
     std::fs::remove_dir_all(home).unwrap();
 }
 
@@ -571,7 +585,7 @@ fn the_help_says_mcp_once() {
     let core = Core::start(vec![]);
     let home = scratch("help", &core);
     let help = text(&pointman(&home, &["--help"], &[]).stdout);
-    let commands: Vec<&str> = help.lines().filter_map(|l| l.trim_start().split_whitespace().next()).collect();
+    let commands: Vec<&str> = help.lines().filter_map(|l| l.split_whitespace().next()).collect();
     assert!(commands.contains(&"add") && commands.contains(&"sign-in"), "{help}");
     assert!(!commands.contains(&"mcp") && !commands.contains(&"mcp-servers"), "{help}");
     assert!(pointman(&home, &["mcp", "--help"], &[]).status.success(), "still there for Claude Code");

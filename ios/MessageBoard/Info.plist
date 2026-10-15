@@ -57,7 +57,7 @@
 	<key>NSCameraUsageDescription</key>
 	<string>Scan the pairing QR code that `pointman pair` shows on your Mac.</string>
 	<key>NSFaceIDUsageDescription</key>
-	<string>Pointman asks for Face ID when you let a device in or remove one, and once when it replaces this device's old key.</string>
+	<string>Pointman asks for Face ID when you approve a command that acts as you, when you let a device in or remove one, and once when it replaces this device's old key.</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Pointman connects to a board on your Mac, and straight to your machines on the same Wi-Fi so their terminals answer faster.</string>
 	<key>UIApplicationSupportsIndirectInputEvents</key>

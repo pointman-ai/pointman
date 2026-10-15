@@ -355,7 +355,7 @@ fn old_names_and_cores_commands_never_reach_python() {
         &["token", "keep"],
         &["run", "--takeover"],
         &["post", "#general", "hi", "--thread", "5"],
-        // core's data is never read from here: `pair` asks core over the API
+        // a token, a phone's too, is only made where core is (thread 10562 [11241])
         &["pair", "--data", "/x"],
         &["pair"],
     ] {
@@ -363,9 +363,9 @@ fn old_names_and_cores_commands_never_reach_python() {
         assert!(!ok && !said.contains("PYTHON"), "{old:?}: {said}");
     }
     // here, or where core is (tests/cli_core.rs)
-    let (ok, said) = run(&["core", "token", "list"]);
+    let (ok, said) = run(&["core", "ext", "list"]);
     assert!(!ok && !said.contains("PYTHON") && said.contains("no agent config"), "{said}");
-    for own in [&["core", "serve"][..], &["launchd", "install"]] {
+    for own in [&["core", "serve"][..], &["core", "token", "list"], &["pair"], &["launchd", "install"]] {
         let (ok, said) = run(own);
         assert!(!ok && !said.contains("PYTHON") && said.contains("runs where core is"), "{own:?}: {said}");
     }

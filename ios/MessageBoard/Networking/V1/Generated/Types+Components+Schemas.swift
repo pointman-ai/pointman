@@ -648,6 +648,229 @@ extension Components {
                 case name
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ApprovalCall`.
+        internal struct ApprovalCall: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ApprovalCall/at`.
+            internal var at: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ApprovalCall/method`.
+            internal var method: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ApprovalCall/path`.
+            internal var path: Swift.String
+            /// its answer's; null while it runs
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalCall/status`.
+            internal var status: Swift.Int?
+            /// Creates a new `ApprovalCall`.
+            ///
+            /// - Parameters:
+            ///   - at:
+            ///   - method:
+            ///   - path:
+            ///   - status: its answer's; null while it runs
+            internal init(
+                at: Swift.String,
+                method: Swift.String,
+                path: Swift.String,
+                status: Swift.Int? = nil
+            ) {
+                self.at = at
+                self.method = method
+                self.path = path
+                self.status = status
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case at
+                case method
+                case path
+                case status
+            }
+        }
+        /// A command on a machine asking to act as you, approved from your device (approvals.py; thread 10562 [11205],
+        /// [11215]): its card, and the calls it made once approved.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ApprovalOut`.
+        internal struct ApprovalOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/approved_at`.
+            internal var approvedAt: Swift.String?
+            /// the node that asked (its token's name)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/asked_by`.
+            internal var askedBy: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/calls`.
+            internal var calls: [Components.Schemas.ApprovalCall]?
+            /// the command as typed
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/command`.
+            internal var command: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/created_at`.
+            internal var createdAt: Swift.String
+            /// the fingerprint of the device that approved or denied it
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/decided_by_device`.
+            internal var decidedByDevice: Swift.String?
+            /// approved: its calls run until then (or done)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/ends_at`.
+            internal var endsAt: Swift.String?
+            /// pending until then: decided by then, or expired
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/expires_at`.
+            internal var expiresAt: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/id`.
+            internal var id: Swift.String
+            /// how many calls at most
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/limit`.
+            internal var limit: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/machine`.
+            internal var machine: Swift.String
+            /// whose devices decide (a handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/person`.
+            internal var person: Swift.String
+            /// what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, each as served here
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/request_sha256`.
+            internal var requestSha256: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/routes`.
+            internal var routes: [Components.Schemas.ApprovalRoute]
+            /// pending | approved | denied | expired | done
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/state`.
+            internal var state: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/summary`.
+            internal var summary: Swift.String
+            /// Creates a new `ApprovalOut`.
+            ///
+            /// - Parameters:
+            ///   - approvedAt:
+            ///   - askedBy: the node that asked (its token's name)
+            ///   - calls:
+            ///   - command: the command as typed
+            ///   - createdAt:
+            ///   - decidedByDevice: the fingerprint of the device that approved or denied it
+            ///   - endsAt: approved: its calls run until then (or done)
+            ///   - expiresAt: pending until then: decided by then, or expired
+            ///   - id:
+            ///   - limit: how many calls at most
+            ///   - machine:
+            ///   - person: whose devices decide (a handle)
+            ///   - requestSha256: what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, each as served here
+            ///   - routes:
+            ///   - state: pending | approved | denied | expired | done
+            ///   - summary:
+            internal init(
+                approvedAt: Swift.String? = nil,
+                askedBy: Swift.String,
+                calls: [Components.Schemas.ApprovalCall]? = nil,
+                command: Swift.String,
+                createdAt: Swift.String,
+                decidedByDevice: Swift.String? = nil,
+                endsAt: Swift.String? = nil,
+                expiresAt: Swift.String,
+                id: Swift.String,
+                limit: Swift.Int,
+                machine: Swift.String,
+                person: Swift.String,
+                requestSha256: Swift.String,
+                routes: [Components.Schemas.ApprovalRoute],
+                state: Swift.String,
+                summary: Swift.String
+            ) {
+                self.approvedAt = approvedAt
+                self.askedBy = askedBy
+                self.calls = calls
+                self.command = command
+                self.createdAt = createdAt
+                self.decidedByDevice = decidedByDevice
+                self.endsAt = endsAt
+                self.expiresAt = expiresAt
+                self.id = id
+                self.limit = limit
+                self.machine = machine
+                self.person = person
+                self.requestSha256 = requestSha256
+                self.routes = routes
+                self.state = state
+                self.summary = summary
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case approvedAt = "approved_at"
+                case askedBy = "asked_by"
+                case calls
+                case command
+                case createdAt = "created_at"
+                case decidedByDevice = "decided_by_device"
+                case endsAt = "ends_at"
+                case expiresAt = "expires_at"
+                case id
+                case limit
+                case machine
+                case person
+                case requestSha256 = "request_sha256"
+                case routes
+                case state
+                case summary
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ApprovalRoute`.
+        internal struct ApprovalRoute: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ApprovalRoute/method`.
+            internal var method: Swift.String
+            /// `*` for one segment
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalRoute/path`.
+            internal var path: Swift.String
+            /// Creates a new `ApprovalRoute`.
+            ///
+            /// - Parameters:
+            ///   - method:
+            ///   - path: `*` for one segment
+            internal init(
+                method: Swift.String,
+                path: Swift.String
+            ) {
+                self.method = method
+                self.path = path
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case method
+                case path
+            }
+        }
+        /// An approval, signed by one of your devices that's in: its payload `{op: "approval", id, request_sha256, ws,
+        /// machine, ts, nonce}`.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ApprovalSigned`.
+        internal struct ApprovalSigned: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ApprovalSigned/signed`.
+            internal var signed: Components.Schemas.Signed
+            /// Creates a new `ApprovalSigned`.
+            ///
+            /// - Parameters:
+            ///   - signed:
+            internal init(signed: Components.Schemas.Signed) {
+                self.signed = signed
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case signed
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/ApprovalsPage`.
+        internal struct ApprovalsPage: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ApprovalsPage/items`.
+            internal var items: [Components.Schemas.ApprovalOut]
+            /// Creates a new `ApprovalsPage`.
+            ///
+            /// - Parameters:
+            ///   - items:
+            internal init(items: [Components.Schemas.ApprovalOut]) {
+                self.items = items
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case items
+            }
+        }
         /// An agent at work (MB-212): a run woken for a post, or an open session nobody woke (a terminal, a
         /// resident pane), with where it is and the project item it's on.
         ///
@@ -2192,6 +2415,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/agent`.
             internal var agent: Components.Schemas.AgentOut?
+            /// approval.created / approval.updated (yours): a command on a machine asking to act as you, as it is now
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/approval`.
+            internal var approval: Components.Schemas.ApprovalOut?
             /// - Remark: Generated from `#/components/schemas/EventOut/at`.
             internal var at: Swift.String
             /// - Remark: Generated from `#/components/schemas/EventOut/channel`.
@@ -2296,7 +2523,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/today`.
             internal var today: Components.Schemas.TodayUpdated?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`)
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -2310,6 +2537,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - agent: agent.updated: its settings as they are now
+            ///   - approval: approval.created / approval.updated (yours): a command on a machine asking to act as you, as it is now
             ///   - at:
             ///   - channel:
             ///   - channelInfo: channel.updated, channel.restored: the channel as GET …/channels lists it for you now (null: archived, deleted, or not one you see)
@@ -2338,11 +2566,12 @@ extension Components {
             ///   - themes: themes.updated (yours): your themes' version now; GET /v1/me/themes has them
             ///   - thread:
             ///   - today: today.updated: which of Today's sections changed, and its version now
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`)
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`)
             ///   - work: work.updated: that agent at work now, as GET …/at-work shows it (empty: it's stopped)
             ///   - workspace:
             internal init(
                 agent: Components.Schemas.AgentOut? = nil,
+                approval: Components.Schemas.ApprovalOut? = nil,
                 at: Swift.String,
                 channel: Swift.String? = nil,
                 channelInfo: Components.Schemas.ChannelOut? = nil,
@@ -2376,6 +2605,7 @@ extension Components {
                 workspace: Swift.String
             ) {
                 self.agent = agent
+                self.approval = approval
                 self.at = at
                 self.channel = channel
                 self.channelInfo = channelInfo
@@ -2410,6 +2640,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case agent
+                case approval
                 case at
                 case channel
                 case channelInfo = "channel_info"

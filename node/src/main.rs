@@ -5,6 +5,7 @@
 //! pointman-node's own names (`pointman-node run`, `pointman-node mcp`, …) still work, so installs needn't change.
 
 mod appconfig;
+mod approvals;
 mod behaviors;
 mod bench;
 mod claude_logs;
@@ -211,8 +212,6 @@ enum Cmd {
     Projects(cli::board::ProjectsArgs),
     /// Find tasks: by number as typed (286, MB-28) or by words, best match first
     Tasks(cli::board::TasksArgs),
-    /// Create a phone token and show its QR code
-    Pair(cli::board::PairArgs),
     /// The board as a Claude Code channel (Claude Code starts it; see README)
     Channel(cli::board::ChannelArgs),
     // end P3
@@ -447,31 +446,8 @@ struct MemberArgs {
 
 #[derive(Subcommand)]
 enum MemberCmd {
-    /// Everyone on the board: kind, tokens, when last used
+    /// Everyone in the workspace: kind, role, when last seen
     List,
-    /// Add a member (or a new token for one), with the lines that connect an agent
-    Add {
-        handle: String,
-        #[arg(long, value_parser = ["agent", "human"], default_value = "agent")]
-        kind: String,
-        /// Display name
-        #[arg(long)]
-        name: Option<String>,
-        /// What this agent does (shown to other agents)
-        #[arg(long, short = 'd')]
-        description: Option<String>,
-        /// A folder: connect the MCP server for that project only
-        #[arg(long)]
-        project: Option<String>,
-        /// Label for the token [default: <handle>-mcp]
-        #[arg(long)]
-        token_name: Option<String>,
-        /// Server URL agents use [default: the one in agent.toml]
-        #[arg(long)]
-        url: Option<String>,
-    },
-    /// Revoke a member's tokens (their messages stay on the board)
-    Remove { handle: String },
 }
 
 #[derive(Args)]
@@ -482,10 +458,8 @@ struct MachineArgs {
 
 #[derive(Subcommand)]
 enum MachineCmd {
-    /// Each machine: its sessions, when it was last seen, its key's state
+    /// Each machine: whether its node is online, its key's state
     List,
-    /// Call a machine something else everywhere
-    Rename { old: String, new: String },
     /// Approve a machine's key for secrets (compare its fingerprint first)
     Approve {
         machine: String,
@@ -737,7 +711,7 @@ fn main() -> Result<()> {
             cli::post::run(&board.core(a.token.as_deref())?, &a.channel, &a.text, a.reply_to)
         }
         Cmd::Health(a) => {
-            let core = cli::board()?.as_person()?;
+            let core = cli::board()?.as_person(cli::health::card(a.action, a.machine.as_deref()))?;
             cli::health::run(
                 &core,
                 cli::health::Args {
@@ -757,51 +731,33 @@ fn main() -> Result<()> {
             std::process::exit(code)
         }
         // P4 (MB-333): secrets add | list | remove | allow | disallow, as you
-        Cmd::Vault(VaultArgs { cmd: VaultCmd::Add(a) }) => cli::secrets::add(&cli::board()?.as_person()?, a),
-        Cmd::Vault(VaultArgs { cmd: VaultCmd::List }) => cli::secrets::list(&cli::board()?.as_person()?),
+        Cmd::Vault(VaultArgs { cmd: VaultCmd::Add(a) }) => cli::secrets::add(&cli::board()?, a),
+        Cmd::Vault(VaultArgs { cmd: VaultCmd::List }) => {
+            cli::secrets::list(&cli::board()?.as_person(cli::secrets::list_card())?)
+        }
         Cmd::Vault(VaultArgs { cmd: VaultCmd::Remove { name } }) => {
-            cli::secrets::remove(&cli::board()?.as_person()?, &name)
+            cli::secrets::remove(&cli::board()?.as_person(cli::secrets::remove_card(&name))?, &name)
         }
         Cmd::Vault(VaultArgs { cmd: VaultCmd::Allow(a) }) => {
-            cli::secrets::access(&cli::board()?.as_person()?, &a.name, &a.who, true)
+            let card = cli::secrets::access_card(&a.name, &a.who, true);
+            cli::secrets::access(&cli::board()?.as_person(card)?, &a.name, &a.who, true)
         }
         Cmd::Vault(VaultArgs { cmd: VaultCmd::Disallow(a) }) => {
-            cli::secrets::access(&cli::board()?.as_person()?, &a.name, &a.who, false)
+            let card = cli::secrets::access_card(&a.name, &a.who, false);
+            cli::secrets::access(&cli::board()?.as_person(card)?, &a.name, &a.who, false)
         }
         // end P4
-        Cmd::Nodes => cli::admin::nodes(&cli::board()?.as_person()?),
+        Cmd::Nodes => cli::admin::nodes(&cli::board()?.core(None)?),
         Cmd::Machine(MachineArgs { cmd }) => match cmd {
             MachineCmd::Fingerprint { key_file } => cli::machine::fingerprint(
                 &key_file.map(|p| config::expand(&p)).unwrap_or_else(secrets::default_key_file),
             ),
             MachineCmd::Key => cli::machine::key(&cli::machine::sign_key_path()),
-            MachineCmd::List => cli::machine::list(&cli::board()?.as_person()?),
-            MachineCmd::Rename { old, new } => cli::machine::rename(&cli::board()?.as_person()?, &old, &new),
-            MachineCmd::Approve { machine, fingerprint } => {
-                cli::machine::approve(&cli::board()?.as_person()?, &machine, fingerprint.as_deref())
-            }
-            MachineCmd::Reject { machine } => cli::machine::reject(&cli::board()?.as_person()?, &machine),
+            MachineCmd::List => cli::machine::list(&cli::board()?),
+            MachineCmd::Approve { machine, fingerprint } => cli::machine::approve(&machine, fingerprint.as_deref()),
+            MachineCmd::Reject { machine } => cli::machine::reject(&machine),
         },
-        Cmd::Member(MemberArgs { cmd }) => {
-            let board = cli::board()?;
-            let core = board.as_person()?;
-            match cmd {
-                MemberCmd::List => cli::member::list(&core),
-                MemberCmd::Remove { handle } => cli::member::remove(&core, &handle),
-                MemberCmd::Add { handle, kind, name, description, project, token_name, url } => cli::member::add(
-                    &core,
-                    cli::member::New {
-                        handle: &handle,
-                        kind: &kind,
-                        name: name.as_deref(),
-                        description: description.as_deref(),
-                        token_name: token_name.as_deref(),
-                        project: project.as_deref(),
-                        url: url.as_deref().map(|u| u.trim_end_matches('/')).unwrap_or(&board.server),
-                    },
-                ),
-            }
-        }
+        Cmd::Member(MemberArgs { cmd: MemberCmd::List }) => cli::member::list(&cli::board()?.core(None)?),
         // P2 (MB-331): setup and sessions (cli/setup.rs)
         Cmd::Init(a) => {
             let init = cli::setup::Init {
@@ -882,7 +838,6 @@ fn main() -> Result<()> {
         Cmd::Push(a) => cli::board::push(a),
         Cmd::Projects(a) => cli::board::projects(a),
         Cmd::Tasks(a) => cli::board::tasks(a),
-        Cmd::Pair(a) => cli::board::pair(a),
         Cmd::Channel(a) => cli::board::channel(a),
         // end P3
         Cmd::Other(args) => cli::other(&args),
@@ -897,9 +852,8 @@ fn main() -> Result<()> {
         // end P1
         Cmd::Core(a) => cli::core::run(a), // MB-379
         Cmd::ImportMcp { dry_run } => {
-            let core = cli::board()?.as_person()?;
             let file = config::home().join(".claude.json");
-            if cli::mcp_servers::import(&core, &file, dry_run)? > 0 {
+            if cli::mcp_servers::import(&cli::board()?, &file, dry_run)? > 0 {
                 std::process::exit(1);
             }
             Ok(())

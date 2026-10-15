@@ -109,6 +109,8 @@ async fn connection(conn: UnixStream, ctx: Arc<Ctx>) {
     });
     let mut lines = BufReader::new(r).lines();
     let mut n = 0u64;
+    // the card a command that acts as you asked for on this connection, and only on it (approvals.rs)
+    let person = Arc::new(crate::approvals::Conn::default());
     loop {
         match lines.next_line().await {
             Ok(Some(line)) if line.trim().is_empty() => {}
@@ -116,8 +118,12 @@ async fn connection(conn: UnixStream, ctx: Arc<Ctx>) {
                 n += 1;
                 let ctx = ctx.clone();
                 let tx = tx.clone();
+                let person = person.clone();
                 tokio::spawn(async move {
-                    let mut out = answer(&line, &ctx).await;
+                    let mut out = match person.answer(&line, &ctx.stream, &ctx.machine).await {
+                        Some(out) => out,
+                        None => answer(&line, &ctx).await,
+                    };
                     out.push('\n');
                     let _ = tx.send(out);
                 });
@@ -130,6 +136,8 @@ async fn connection(conn: UnixStream, ctx: Arc<Ctx>) {
         }
     }
     debug!("socket connection closed after {n} request(s)");
+    // a card it asked for ends with it
+    person.close(&ctx.stream, &ctx.machine).await;
     // answers still in flight finish (and are written if the session is still reading)
     drop(tx);
     let _ = writer.await;

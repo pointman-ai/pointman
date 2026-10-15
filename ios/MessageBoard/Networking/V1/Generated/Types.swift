@@ -358,6 +358,34 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/api-calls`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/api-calls/get(listApiCalls)`.
     func listApiCalls(_ input: Operations.ListApiCalls.Input) async throws -> Operations.ListApiCalls.Output
+    /// List Approvals
+    ///
+    /// Commands on machines asking to act as you, newest first (`state=pending`: those waiting on you).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/approvals`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/get(listApprovals)`.
+    func listApprovals(_ input: Operations.ListApprovals.Input) async throws -> Operations.ListApprovals.Output
+    /// Get Approval
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/approvals/{aid}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/{aid}/get(getApproval)`.
+    func getApproval(_ input: Operations.GetApproval.Input) async throws -> Operations.GetApproval.Output
+    /// Approve
+    ///
+    /// Approve it, signed by one of your devices that's in: `signed.payload` is `{op: "approval", id,
+    /// request_sha256, ws, machine, ts, nonce}`, its request_sha256 the card's. Then the node's calls on its routes run
+    /// as you, up to its limit, for 2 minutes; audited with the device that signed.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/approvals/{aid}/approve`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/{aid}/approve/post(approve)`.
+    func approve(_ input: Operations.Approve.Input) async throws -> Operations.Approve.Output
+    /// Deny
+    ///
+    /// Turn it down (no signature needed: it grants nothing).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/approvals/{aid}/deny`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/{aid}/deny/post(deny)`.
+    func deny(_ input: Operations.Deny.Input) async throws -> Operations.Deny.Output
     /// List At Work
     ///
     /// Everyone at work now, busiest first (MB-212): each running run, and each open session nobody woke
@@ -2231,6 +2259,70 @@ extension APIProtocol {
         try await listApiCalls(Operations.ListApiCalls.Input(
             path: path,
             query: query,
+            headers: headers
+        ))
+    }
+    /// List Approvals
+    ///
+    /// Commands on machines asking to act as you, newest first (`state=pending`: those waiting on you).
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/approvals`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/get(listApprovals)`.
+    internal func listApprovals(
+        path: Operations.ListApprovals.Input.Path,
+        query: Operations.ListApprovals.Input.Query = .init(),
+        headers: Operations.ListApprovals.Input.Headers = .init()
+    ) async throws -> Operations.ListApprovals.Output {
+        try await listApprovals(Operations.ListApprovals.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
+    /// Get Approval
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/approvals/{aid}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/{aid}/get(getApproval)`.
+    internal func getApproval(
+        path: Operations.GetApproval.Input.Path,
+        headers: Operations.GetApproval.Input.Headers = .init()
+    ) async throws -> Operations.GetApproval.Output {
+        try await getApproval(Operations.GetApproval.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Approve
+    ///
+    /// Approve it, signed by one of your devices that's in: `signed.payload` is `{op: "approval", id,
+    /// request_sha256, ws, machine, ts, nonce}`, its request_sha256 the card's. Then the node's calls on its routes run
+    /// as you, up to its limit, for 2 minutes; audited with the device that signed.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/approvals/{aid}/approve`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/{aid}/approve/post(approve)`.
+    internal func approve(
+        path: Operations.Approve.Input.Path,
+        headers: Operations.Approve.Input.Headers = .init(),
+        body: Operations.Approve.Input.Body
+    ) async throws -> Operations.Approve.Output {
+        try await approve(Operations.Approve.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Deny
+    ///
+    /// Turn it down (no signature needed: it grants nothing).
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/approvals/{aid}/deny`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/{aid}/deny/post(deny)`.
+    internal func deny(
+        path: Operations.Deny.Input.Path,
+        headers: Operations.Deny.Input.Headers = .init()
+    ) async throws -> Operations.Deny.Output {
+        try await deny(Operations.Deny.Input(
+            path: path,
             headers: headers
         ))
     }

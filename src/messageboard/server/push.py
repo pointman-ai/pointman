@@ -41,14 +41,23 @@ class Notifier:
             return self._jwt[1]
 
     def send_async(self, *, conn_factory, title: str, body: str, data: dict | None = None,
-                   member_id: int | None = None) -> None:
-        """A push to every registered device, or only member_id's."""
+                   member_id: int | None = None, category: str | None = None) -> None:
+        """A push to every registered device, or only member_id's. `category`: the notification's actions in the
+        apps (approval: Deny from the notification, Approve opens the app)."""
         if not self.enabled:
             return
-        threading.Thread(target=self._send, args=(conn_factory, title, body, data or {}, member_id),
+        threading.Thread(target=self._send, args=(conn_factory, title, body, data or {}, member_id, category),
                          daemon=True).start()
 
-    def _send(self, conn_factory, title: str, body: str, data: dict, member_id: int | None = None) -> None:
+    @staticmethod
+    def payload(title: str, body: str, data: dict, category: str | None = None) -> str:
+        """APNs' JSON: the alert under `aps` (with its category, if any), and `data` beside it, never over it."""
+        aps = {"alert": {"title": title, "body": body}, "sound": "default", "thread-id": "board",
+               **({"category": category} if category else {})}
+        return json.dumps({**{k: v for k, v in data.items() if k != "aps"}, "aps": aps})
+
+    def _send(self, conn_factory, title: str, body: str, data: dict, member_id: int | None = None,
+              category: str | None = None) -> None:
         import httpx
 
         conn = conn_factory()
@@ -56,8 +65,7 @@ class Notifier:
             devices = conn.execute("SELECT token, environment, topic FROM push_devices"
                                    + (" WHERE member_id = ?" if member_id is not None else ""),
                                    (member_id,) if member_id is not None else ()).fetchall()
-            payload = json.dumps({"aps": {"alert": {"title": title, "body": body}, "sound": "default",
-                                          "thread-id": "board"}, **data})
+            payload = self.payload(title, body, data, category)
             auth = f"bearer {self._token()}"
             with httpx.Client(http2=True, timeout=10) as client:
                 for d in devices:
