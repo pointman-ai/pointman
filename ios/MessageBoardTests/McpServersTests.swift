@@ -339,6 +339,14 @@ final class McpServersTests: XCTestCase {
         XCTAssertEqual(signIn.url, "https://mcp.linear.app/authorize?state=all")
         XCTAssertEqual(core.asked.last?.body as? [String: String], ["nodes": "all"], "once, for every node: no machine")
 
+        // an account's sign-in (`/rota add`'s form) names its one machine as its nodes
+        let form = ExtensionForm(ext: "rota", machine: "mac-m4", form: CredentialForm(id: "account", title: "Add a Codex account", item: "rota.{label}"))
+        let account = try await ExtensionSignIn.start(form, label: "work", api: api, ws: "ws_7")
+        XCTAssertEqual(account.id, "sgn_12")
+        XCTAssertEqual(core.asked.last?.line, "POST /v1/workspaces/ws_7/extensions/rota/sign-in")
+        XCTAssertEqual((core.asked.last?.body as? [String: Any])?["nodes"] as? [String], ["mac-m4"])
+        XCTAssertNil((core.asked.last?.body as? [String: Any])?["machine"], "no machine any more")
+
         let v1 = BoardV1(api)
         try await v1.install("spacesheep", in: "ws_7")
         XCTAssertEqual(core.asked.last?.line, "POST /v1/workspaces/ws_7/extensions/spacesheep/install")
@@ -688,6 +696,9 @@ final class McpCore: @unchecked Sendable {
                 e["agents"] = agents.sorted()
                 extensions[name] = e
                 return (204, nil)
+            case ("POST", 6) where parts[5] == "sign-in" && fields["form"] != nil:
+                guard (fields["nodes"] as? [String])?.count == 1 else { return fail(400, "invalid_request", "an account signs in on one machine") }
+                return (201, ["id": "sgn_12", "state": "starting"])
             case ("POST", 6) where parts[5] == "sign-in":
                 let nodes = fields["nodes"] as? String ?? "some"
                 return (201, ["state": "open", "url": "https://mcp.linear.app/authorize?state=\(nodes)", "job": "job_3"])
