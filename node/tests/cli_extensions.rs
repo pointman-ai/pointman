@@ -13,6 +13,9 @@ use std::sync::{Arc, Mutex};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+mod approver;
+use approver::Approver;
+
 const TOKEN: &str = "machine-token";
 
 #[derive(Debug, Clone)]
@@ -138,31 +141,36 @@ impl Core {
 /// PATH with only fakes on it, each of which writes down how it was run.
 struct Machine {
     dir: PathBuf,
+    /// Its node, approving each card as the person (`james`), when the test has one.
+    node: Option<Approver>,
 }
 
 impl Machine {
-    fn new(name: &str, core: &Core, admin: bool) -> Machine {
-        let dir = std::env::temp_dir().join(format!("pointman-ext-cli-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+    fn new(_name: &str, core: &Core, person: bool) -> Machine {
+        let dir = approver::short_home();
         for d in ["home", "bin", "tmp"] {
             std::fs::create_dir_all(dir.join(d)).unwrap();
         }
-        let admin = if admin { "admin_token = \"james\"\n" } else { "" };
         std::fs::write(
             dir.join("agent.toml"),
             format!(
-                "server = \"{}\"\ntoken = \"{TOKEN}\"\nroot = \"~\"\nname = \"studio\"\nextensions_dir = \"{}\"\n{admin}",
+                "server = \"{}\"\ntoken = \"{TOKEN}\"\nroot = \"~\"\nname = \"studio\"\nextensions_dir = \"{}\"\n",
                 core.url,
                 dir.join("installed").display()
             ),
         )
         .unwrap();
+        let node = person.then(|| Approver::start(&dir.join("home"), &core.url, "james"));
         for fake in ["uv", "launchctl", "systemctl", "claude"] {
             let p = dir.join("bin").join(fake);
             std::fs::write(&p, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HOME/{fake}-args\"\nexit 0\n")).unwrap();
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
-        Machine { dir }
+        Machine { dir, node }
+    }
+
+    fn cards(&self) -> Vec<Value> {
+        self.node.as_ref().map(Approver::cards).unwrap_or_default()
     }
 
     fn pointman(&self, args: &[&str]) -> (i32, String, String) {
@@ -344,10 +352,12 @@ fn add_list_and_upgrade_from_cores_package() {
     let (code, out, _) = m.pointman(&["upgrade", "nope"]);
     assert_eq!((code, out.as_str()), (1, "nope isn't installed here: pointman add nope\n"));
 
-    // not in core's catalogue, and no token of yours here: it says how, and nothing is fetched
+    // not in core's catalogue, and no node here to ask your device: it says so, and nothing is fetched
+    core.set("GET /v1/me", answer(200, json!({"workspaces": [{"id": "ws_1"}]})));
+    core.set("GET /v1/workspaces/ws_1/extensions", answer(200, json!([])));
     let (code, _, err) = m.pointman(&["add", "rota", "--nodes", "studio"]);
     assert_eq!(code, 1);
-    assert!(err.contains("`pointman add rota` acts as you"), "{err}");
+    assert!(err.contains("`pointman add rota` acts as you: this machine's node asks your device first"), "{err}");
     assert!(!m.installed("rota").exists());
 
     // a package that doesn't match its hash is refused, and nothing is left of it
@@ -388,7 +398,27 @@ fn add_keeps_to_versions_as_uv_does() {
     assert!(out.ends_with(
         "Kept to rota==0.6.0: pointman upgrade moves it within that, pointman add rota@latest lets it go\n"
     ));
-    assert!(err.contains("admin_token can be read by any agent here"));
+    // the card: the command, and every route it may take, following jobs among them
+    let card = &m.cards()[0];
+    assert_eq!(card["command"], "pointman add rota==0.6.0 --nodes studio");
+    assert_eq!(card["summary"], "Add rota==0.6.0 to studio");
+    let routes: Vec<String> = card["routes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| format!("{} {}", r["method"].as_str().unwrap(), r["path"].as_str().unwrap()))
+        .collect();
+    assert_eq!(
+        routes,
+        [
+            "POST /v1/workspaces/ws_1/extensions",
+            "POST /v1/workspaces/ws_1/extensions/{ext}/sign-in",
+            "POST /v1/workspaces/ws_1/extensions/{ext}/install",
+            "GET /v1/workspaces/ws_1/jobs",
+            "GET /v1/workspaces/ws_1/jobs/{job}"
+        ]
+    );
+    assert_eq!((card["limit"].as_u64(), card["calls"].as_array().unwrap().len()), (Some(100), 1));
     let added = core.last("POST /v1/workspaces/ws_1/extensions");
     assert_eq!((added.auth.as_str(), &added.body), ("Bearer james", &json!({"repo": "rota", "tag": "v0.6.0"})));
     assert!(core.calls().iter().any(|c| c.ends_with("&version=0.6.0")));
@@ -459,6 +489,8 @@ fn add_goes_where_the_extension_runs() {
         ),
     );
     let jobs = |js: Value| answer(202, json!({"extension": "rota", "jobs": js}));
+    // no job open as each round looks: each that's left the open ones is asked after once
+    core.set("GET /v1/workspaces/ws_1/jobs", answer(200, json!({"items": [], "next": null})));
     core.set("POST /v1/workspaces/ws_1/extensions/rota/install", jobs(json!([{"machine": "mac", "job": "job_7"}])));
     core.set(
         "GET /v1/workspaces/ws_1/jobs/job_7",
@@ -553,6 +585,22 @@ fn add_goes_where_the_extension_runs() {
         json!({"items": [{"machine": "mac", "part": "node", "action": "update", "force": false}]})
     );
     assert!(core.calls().iter().any(|c| c == "GET /v1/workspaces/ws_1/health?machine=mac"));
+
+    // a job still open is followed by the round's one look at the open jobs, never asked after by itself
+    core.set(
+        "GET /v1/workspaces/ws_1/jobs",
+        answer(200, json!({"items": [{"id": "job_7", "status": "done", "message": "said in the open ones"}]})),
+    );
+    assert_eq!(m.ok(&["add", "rota==0.6.0", "--nodes", "mac"]), "mac: said in the open ones\n");
+    let calls = core.calls();
+    assert!(calls.contains(&"GET /v1/workspaces/ws_1/jobs?status=open&limit=200".to_string()), "{calls:?}");
+    assert!(!calls.iter().any(|c| c.starts_with("GET /v1/workspaces/ws_1/jobs/")), "{calls:?}");
+    // each command its own card: github's sign-in, then each add, remove and upgrade
+    let cards = m.cards();
+    assert_eq!(cards[0]["summary"], "Add github to studio");
+    assert!(cards.iter().any(|c| c["summary"] == "Remove rota from every node"), "{cards:?}");
+    assert!(cards.iter().any(|c| c["summary"] == "Upgrade its extensions and the node on mac"), "{cards:?}");
+    assert!(cards.iter().all(|c| c["calls"].as_array().unwrap().len() as u64 <= c["limit"].as_u64().unwrap()));
 }
 
 #[test]

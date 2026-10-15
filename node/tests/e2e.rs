@@ -332,6 +332,51 @@ async fn a_lost_report_is_sent_again_but_the_job_is_not_redone() {
     assert!(log.contains("PATCH /v1/node/requests/21 200"), "{log}");
 }
 
+/// A command that acts as you (thread 10562 [11215]): its card is asked on its own connection, its calls go on that
+/// connection alone, and core hears it's done when the connection closes.
+#[tokio::test]
+async fn a_card_is_asked_used_and_ended_on_its_own_connection() {
+    let dir = Scratch::new("card");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
+    let mut c = Client::connect(&node.socket).await;
+    c.send(json!({"id": 1, "op": "person.ask", "command": "pointman secrets list", "summary": "List the secrets",
+                  "routes": [{"method": "GET", "path": "/v1/workspaces/ws_1/secrets"}], "limit": 1}))
+        .await;
+    let a = c.recv(10.0).await;
+    assert_eq!(
+        (a["id"].clone(), a["state"].clone(), a["approval"].clone()),
+        (json!(1), json!("approved"), json!("apr_1"))
+    );
+    // another connection has no card
+    let mut other = Client::connect(&node.socket).await;
+    other.send(json!({"id": 7, "op": "person.call", "method": "GET", "path": "/v1/workspaces/ws_1/secrets"})).await;
+    assert_eq!(other.recv(5.0).await["error"], "nothing approved on this connection: person.ask first");
+    c.send(json!({"id": 2, "op": "person.call", "method": "GET", "path": "/v1/workspaces/ws_1/secrets"})).await;
+    let a = c.recv(5.0).await;
+    assert_eq!(
+        (a["id"].clone(), a["status"].clone(), a["body"].clone()),
+        (json!(2), json!(200), json!({"made": "/v1/workspaces/ws_1/secrets"}))
+    );
+    drop(c);
+    let done = core.seen(0, 5.0, |f| f["path"] == "/v1/node/approvals/apr_1/done").await.expect("done once it closed");
+    let asked = core.seen(0, 1.0, |f| f["path"] == "/v1/node/approvals").await.unwrap();
+    let machine = asked["body"]["machine"].as_str().unwrap().to_string();
+    assert!(!machine.is_empty());
+    assert_eq!(asked["body"]["command"], "pointman secrets list");
+    assert_eq!(done["query"]["machine"], json!(machine), "as core's other node routes take it");
+    let made = core.seen(0, 1.0, |f| f["path"] == "/v1/node/approvals/apr_1/calls").await.unwrap();
+    assert_eq!(made["body"], json!({"machine": machine, "method": "GET", "path": "/v1/workspaces/ws_1/secrets"}));
+    // the other connection closing asks core nothing
+    drop(other);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let dones =
+        core.history.lock().unwrap().iter().filter(|f| f["path"].as_str().unwrap_or("").ends_with("/done")).count();
+    assert_eq!(dones, 1);
+}
+
 #[tokio::test]
 async fn socket_calls_run_side_by_side_and_answer_by_id() {
     let dir = Scratch::new("sock");

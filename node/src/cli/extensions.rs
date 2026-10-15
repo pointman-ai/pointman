@@ -29,7 +29,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use ureq::http::{HeaderMap, Method, Request};
 
-use super::api::{self, Core};
+use super::api::{self, Card, Core};
 use super::mcp_servers::{self, McpShape};
 use super::nodes::{self, NodesArg, Pick, Sent};
 use super::setup::{RUST_LABEL, RUST_UNIT};
@@ -170,26 +170,27 @@ fn allow_file() -> PathBuf {
     }
 }
 
-/// Core as this machine's person, asked for once and only when a command needs it (cli.py's `_as_owner`),
-/// with the workspace it acts in.
+/// Core as this machine's person, asked for once and only when a command needs it (cli.py's `_as_owner`), with
+/// the workspace it acts in: the command's card, approved on their device.
 struct Owner<'a> {
     board: &'a Board,
+    card: Card,
     got: std::cell::OnceCell<(Core, String)>,
 }
 
 impl<'a> Owner<'a> {
-    fn new(board: &'a Board) -> Owner<'a> {
-        Owner { board, got: std::cell::OnceCell::new() }
+    fn new(board: &'a Board, card: Card) -> Owner<'a> {
+        Owner { board, card, got: std::cell::OnceCell::new() }
     }
 
-    /// `what` is said if there's no token of theirs here: "`pointman add rota` acts as you: …".
+    /// `what` is said if it couldn't be approved: "`pointman add rota` acts as you, and …".
     fn get(&self, what: &str) -> Result<(&Core, &str)> {
         if self.got.get().is_none() {
             let core = self
                 .board
-                .as_person()
+                .as_person(self.card.clone())
                 .map_err(|e| said(e.to_string().replacen("this acts as you", &format!("{what} acts as you"), 1)))?;
-            let ws = api::workspace(&core).map_err(|e| said(server_said(&e, "GET", "/v1/me")))?;
+            let ws = api::workspace(&core)?;
             let _ = self.got.set((core, ws));
         }
         let (core, ws) = self.got.get().expect("set above");
@@ -203,22 +204,36 @@ impl<'a> Owner<'a> {
         core.call(method, &path, body).map_err(|e| said(server_said(&e, method, &path)))
     }
 
-    fn extensions(&self, what: &str) -> Result<Vec<Value>> {
-        Ok(items(&self.call(what, "GET", "/v1/workspaces/{ws}/extensions", None)?).to_vec())
+    /// The workspace's catalogue, read with this machine's token: nothing to approve.
+    fn extensions(&self) -> Result<Vec<Value>> {
+        mcp_servers::catalogue(&self.board.core(None)?, &self.board.workspace()?)
     }
 
     fn add_extension(&self, what: &str, repo: &str, tag: Option<&str>) -> Result<Value> {
         self.call(what, "POST", "/v1/workspaces/{ws}/extensions", Some(&json!({"repo": repo, "tag": tag})))
     }
 
-    /// Each job sent, followed until its node says how it went (a line each): how many didn't go well.
+    /// Each job sent, followed until its node says how it went (a line each): how many didn't go well. A look
+    /// at the workspace's open jobs each round, and each job that's left them asked after once, so a card's
+    /// 100 calls follow any number of nodes for its 2 minutes (thread 10562 [11221]).
     fn follow(&self, sent: Vec<Sent>) -> Result<usize> {
-        let mut get = |job: &str| {
+        if sent.is_empty() {
+            return Ok(0);
+        }
+        let mut open: Option<(Instant, Vec<Value>)> = None;
+        let mut get = |job: &str| -> Result<Value> {
+            if open.as_ref().is_none_or(|(at, _)| at.elapsed() >= FOLLOW_TICK / 2) {
+                let page = self.call(FOLLOWING, "GET", "/v1/workspaces/{ws}/jobs?status=open&limit=200", None)?;
+                open = Some((Instant::now(), items(&page["items"]).to_vec()));
+            }
+            if let Some(j) = open.as_ref().and_then(|(_, o)| o.iter().find(|j| j["id"] == job)) {
+                return Ok(j.clone());
+            }
             let path = format!("/v1/workspaces/{{ws}}/jobs/{}", super::health::encode(job));
-            self.call("Following its node", "GET", &path, None)
+            self.call(FOLLOWING, "GET", &path, None)
         };
         let mut out = std::io::stdout();
-        nodes::follow(sent, &mut get, nodes::WAIT, nodes::TICK, &mut std::thread::sleep, &mut out)
+        nodes::follow(sent, &mut get, FOLLOW_WAIT, FOLLOW_TICK, &mut std::thread::sleep, &mut out)
     }
 
     /// `POST …/extensions/{ext}/install {nodes, want?}` (thread 10562 [10804]): core's job for each node in
@@ -239,6 +254,27 @@ impl<'a> Owner<'a> {
     }
 }
 
+const FOLLOWING: &str = "Following its node";
+/// How long jobs are followed, and how often: within a card's 2 minutes, after what came before.
+const FOLLOW_WAIT: Duration = Duration::from_secs(60);
+const FOLLOW_TICK: Duration = Duration::from_secs(2);
+
+/// A command's card for changing extensions on nodes: what it does, the routes for that (`changes`), and
+/// following the jobs core sends, up to a card's 100 calls.
+fn nodes_card(summary: String, changes: &[(&str, &str)]) -> Card {
+    let card = changes.iter().fold(Card::new(summary, 100), |c, (m, p)| c.route(m, p));
+    card.route("GET", "/v1/workspaces/{ws}/jobs").route("GET", "/v1/workspaces/{ws}/jobs/{job}")
+}
+
+/// Where `--nodes` reaches, as a card says it.
+fn where_to(pick: &Pick, here: &str) -> String {
+    match pick {
+        Pick::Here => format!("this node ({here})"),
+        Pick::All => "every node".into(),
+        Pick::Named(n) => n.join(", "),
+    }
+}
+
 /// Core's answer to an install or uninstall, `{extension, jobs: [{machine, job}]}`: (node, job) each.
 fn jobs_of(answer: &Value) -> Vec<(String, String)> {
     items(&answer["jobs"]).iter().map(|j| (s(&j["machine"]).to_string(), py(&j["job"]))).collect()
@@ -247,7 +283,7 @@ fn jobs_of(answer: &Value) -> Vec<(String, String)> {
 /// The workspace's nodes (`GET …/nodes`, with this node's token), to pick `--nodes` from.
 fn workspace_nodes(here: &Here) -> Result<Vec<Value>> {
     let core = here.board.core(None)?;
-    let ws = api::workspace(&core)?;
+    let ws = here.board.workspace()?;
     Ok(items(&core.get(&format!("/v1/workspaces/{ws}/nodes"))?).to_vec())
 }
 
@@ -306,24 +342,6 @@ fn server_said(e: &anyhow::Error, method: &str, path: &str) -> String {
         None => text,
     }
 }
-
-/// Whether there's a token of this machine's person here that needs no asking (cli.py's has_person_token):
-/// agent.toml's admin_token, or one in this Mac's Keychain (looked for, not read: no prompt).
-fn has_person_token(board: &Board) -> bool {
-    board.admin_token.is_some()
-        || (cfg!(target_os = "macos")
-            && which("security").is_some_and(|security| {
-                Command::new(security)
-                    .args(["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", &board.server])
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .status()
-                    .is_ok_and(|s| s.success())
-            }))
-}
-
-/// keychain.py's service for the person's token (as cli/mod.rs reads it).
-const KEYCHAIN_SERVICE: &str = "ai.pointman.person";
 
 // ------------------------------------------------------------------------------- core's bytes
 
@@ -1245,9 +1263,7 @@ pub fn add(a: AddArgs) -> Result<()> {
             Pick::Named(n) => Some(json!(n)),
         };
         mcp_servers::precheck(&a.mcp).unwrap_or_else(|e| exit(format!("pointman add: {e:#}")));
-        let owner = Owner::new(&here.board);
-        let (core, ws) = owner.get("`pointman add`").unwrap_or_else(|e| exit(said(e)));
-        return mcp_servers::add(core, ws, &a.spec, &a.mcp, nodes).or_else(|e| exit(said(e)));
+        return mcp_servers::add(&here.board, &a.spec, &a.mcp, nodes).or_else(|e| exit(said(e)));
     }
     // no --nodes: every node (James, thread 10562 [10776]), but a folder of yours goes on this one
     let pick = match asked {
@@ -1274,7 +1290,15 @@ fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
         needs_you(&Manifest::load(&folder)?);
         return Ok(false);
     }
-    let owner = Owner::new(&here.board);
+    let card = nodes_card(
+        format!("Add {spec} to {}", where_to(pick, &here.board.name)),
+        &[
+            ("POST", "/v1/workspaces/{ws}/extensions"),
+            ("POST", "/v1/workspaces/{ws}/extensions/{ext}/sign-in"),
+            ("POST", "/v1/workspaces/{ws}/extensions/{ext}/install"),
+        ],
+    );
+    let owner = Owner::new(&here.board, card);
     let (name, want) = match github(spec) {
         Some((o, r)) => {
             let got = owner.add_extension("Adding a repo", &format!("{o}/{r}"), None)?;
@@ -1289,14 +1313,14 @@ fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
         None => parse_spec(spec)?,
     };
     if crate::clients::named(&name).is_some() {
-        return add_client(here, &name, want.as_deref(), pick);
+        return add_client(here, &owner, &name, want.as_deref(), pick);
     }
     // one version asked for: its release, if core hasn't kept it yet (core keeps what it's given)
     let exact = want.as_deref().filter(|w| w.starts_with("==") && !w.contains(',')).map(|w| format!("v{}", &w[2..]));
     let raw = here.raw()?;
     if !catalogue(&raw)?.contains_key(&name) {
         let what = format!("{name} isn't one this node can install yet, so `pointman add {name}`");
-        let known = owner.extensions(&what)?;
+        let known = owner.extensions()?;
         let entry = known.iter().find(|e| e["id"] == name.as_str());
         if let Some(e) = entry.filter(|e| e["runs_in"] == "core") {
             sign_in_in_core(&owner, e)?;
@@ -1359,7 +1383,7 @@ fn add_on_this_node(
         Ok(p) => p,
         Err(e) if is(&e, |f| matches!(f, Fail::Unreachable(_) | Fail::Said(_))) => return Err(e),
         Err(e) => {
-            let Some(tag) = exact.filter(|_| has_person_token(&here.board)) else { return Err(e) };
+            let Some(tag) = exact else { return Err(e) };
             owner.add_extension("Fetching that release", name, Some(tag))?; // kept from now on
             resolve(raw, name, want.as_deref())?
         }
@@ -1383,7 +1407,7 @@ const CLIENT_HEARD: &str = "this node tells core within 10 s, and agents on it c
 /// names. Every node: core sends each one a job, this one too, and remembers it for a node that joins later. One
 /// named here is installed by this command; the others by core's jobs. A node where the person installed it
 /// themselves keeps theirs. True when a node didn't take it.
-fn add_client(here: &Here, name: &str, want: Option<&str>, pick: &Pick) -> Result<bool> {
+fn add_client(here: &Here, owner: &Owner, name: &str, want: Option<&str>, pick: &Pick) -> Result<bool> {
     if want.is_some_and(|w| !w.is_empty()) {
         return Err(said(format!(
             "pointman add: {} is installed at npm's newest, so it takes no version: pointman add {name}",
@@ -1409,7 +1433,6 @@ fn add_client(here: &Here, name: &str, want: Option<&str>, pick: &Pick) -> Resul
         }
     }
     let Some(nodes) = &r.send else { return Ok(bad > 0) };
-    let owner = Owner::new(&here.board);
     let sent = match owner.install("Adding to nodes", name, nodes, None) {
         // every node's job is followed, this one's among them
         Ok(jobs) => jobs.into_iter().map(|(node, job)| Sent { node, doing: format!("adding {name}"), job }).collect(),
@@ -1443,7 +1466,11 @@ fn remove_client(here: &Here, name: &str, pick: &Pick) -> Result<bool> {
         }
     }
     let Some(nodes) = &r.send else { return Ok(bad > 0) };
-    let owner = Owner::new(&here.board);
+    let card = nodes_card(
+        format!("Remove {name} from {}", where_to(pick, &here.board.name)),
+        &[("POST", "/v1/workspaces/{ws}/extensions/{ext}/uninstall")],
+    );
+    let owner = Owner::new(&here.board, card);
     let sent = match owner.uninstall("Removing from nodes", name, nodes) {
         Ok(jobs) => jobs.into_iter().map(|(node, job)| Sent { node, doing: format!("removing {name}"), job }).collect(),
         Err(e) => {
@@ -1485,7 +1512,7 @@ pub fn sign_in(name: &str, nodes_given: &[String]) -> Result<()> {
         _ => json!(nodes::ALL),
     };
     let board = super::board()?;
-    let owner = Owner::new(&board);
+    let owner = Owner::new(&board, mcp_servers::sign_in_card(name, &nodes));
     let (core, ws) = owner.get("`pointman sign-in`").unwrap_or_else(|e| exit(e));
     mcp_servers::sign_in(core, ws, name, nodes).or_else(|e| exit(format!("pointman sign-in: {e:#}")))
 }
@@ -1494,7 +1521,7 @@ pub fn sign_in(name: &str, nodes_given: &[String]) -> Result<()> {
 /// MCP server or a claude.ai connector, or no longer, as you; a line each, and exit 1 if any didn't take.
 pub fn grant(name: &str, handles: &[String], on: bool) -> Result<()> {
     let board = super::board()?;
-    let owner = Owner::new(&board);
+    let owner = Owner::new(&board, mcp_servers::grant_card(name, handles, on));
     let what = if on { "`pointman grant`" } else { "`pointman revoke`" };
     let (core, ws) = owner.get(what).unwrap_or_else(|e| exit(e));
     if mcp_servers::grant(core, ws, name, handles, on).unwrap_or_else(|e| exit(format!("{e:#}"))) > 0 {
@@ -1530,7 +1557,16 @@ pub fn upgrade(a: UpgradeArgs) -> Result<()> {
     let mut trouble = false;
     if !here.only_here(&pick) {
         // the other nodes, by jobs followed to how each went; this one, if named, after them
-        let owner = Owner::new(&here.board);
+        let what = if a.names.is_empty() { "its extensions and the node".to_string() } else { a.names.join(", ") };
+        let card = nodes_card(
+            format!("Upgrade {what} on {}", where_to(&pick, &here.board.name)),
+            &[
+                ("POST", "/v1/workspaces/{ws}/extensions/{ext}/install"),
+                ("GET", "/v1/workspaces/{ws}/health"),
+                ("POST", "/v1/workspaces/{ws}/health/fix"),
+            ],
+        );
+        let owner = Owner::new(&here.board, card);
         let (mut bad, mut sent, mut local) = (0, Vec::new(), false);
         for n in nodes::targets(&pick, &here.board.name, &workspace_nodes(&here).unwrap_or_else(|e| exit(e))) {
             if let Some(line) = n.unreachable() {
@@ -1555,6 +1591,11 @@ pub fn upgrade(a: UpgradeArgs) -> Result<()> {
             }
             return Ok(());
         }
+    }
+    // a token of the person's kept here, from before what acts as you was approved on your device, goes (James,
+    // thread 10562 [11200])
+    for line in super::drop_kept_tokens(&config::default_config_path()) {
+        println!("{line}");
     }
     trouble = upgrade_extensions(&here, &a.names)? || trouble;
     // the node last: installing it replaces the program this command runs from
@@ -1698,7 +1739,7 @@ fn upgrade_there(owner: &Owner, node: &str, asked: &[String]) -> Result<Vec<Sent
         asked.to_vec()
     } else {
         let mut runs: Vec<String> = owner
-            .extensions(WHAT)?
+            .extensions()?
             .iter()
             .filter(|e| items(&e["nodes"]).iter().any(|n| n["machine"] == node))
             .map(|e| s(&e["id"]).to_string())
@@ -1748,7 +1789,7 @@ pub fn remove(a: RemoveArgs) -> Result<()> {
     let here = Here::load()?;
     let name = &a.name;
     let core = here.board.core(None)?;
-    let ws = api::workspace(&core)?;
+    let ws = here.board.workspace()?;
     let catalogue = mcp_servers::catalogue(&core, &ws).unwrap_or_else(|e| exit(format!("pointman remove: {e:#}")));
     if catalogue.iter().any(|e| e["id"] == name.as_str() && mcp_servers::is_mcp(e)) {
         if !a.nodes.nodes.is_empty() {
@@ -1757,7 +1798,7 @@ pub fn remove(a: RemoveArgs) -> Result<()> {
                  --nodes a,b"
             ));
         }
-        let owner = Owner::new(&here.board);
+        let owner = Owner::new(&here.board, mcp_servers::remove_card(name));
         let (person, ws) = owner.get("`pointman remove`").unwrap_or_else(|e| exit(e));
         return mcp_servers::remove(person, ws, name).or_else(|e| exit(format!("pointman remove: {e:#}")));
     }
@@ -1773,7 +1814,11 @@ pub fn remove(a: RemoveArgs) -> Result<()> {
         return remove_on_this_node(&here, name);
     }
     const WHAT: &str = "Removing from other nodes";
-    let owner = Owner::new(&here.board);
+    let card = nodes_card(
+        format!("Remove {name} from {}", where_to(&pick, &here.board.name)),
+        &[("POST", "/v1/workspaces/{ws}/extensions/{ext}/uninstall")],
+    );
+    let owner = Owner::new(&here.board, card);
     let r = reach(&here, &pick).unwrap_or_else(|e| exit(e));
     let mut bad = r.bad;
     if r.here {
@@ -1842,7 +1887,7 @@ pub fn list(a: ListArgs) -> Result<()> {
         return list_here(&here);
     }
     let core = here.board.core(None)?;
-    let ws = api::workspace(&core)?;
+    let ws = here.board.workspace()?;
     let every = mcp_servers::catalogue(&core, &ws)?;
     if pick == Pick::All {
         let (mcp, rest): (Vec<&Value>, Vec<&Value>) = every.iter().partition(|e| mcp_servers::is_mcp(e));
@@ -2380,7 +2425,7 @@ mod tests {
                 server: "http://127.0.0.1:9".into(),
                 token: "t".into(),
                 name: "studio".into(),
-                admin_token: None,
+                ws: Default::default(),
             },
             extensions_dir: dir.join("installed"),
             state_dir: dir.join("state"),

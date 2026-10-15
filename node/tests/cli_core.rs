@@ -1,6 +1,6 @@
-//! MB-379: `pointman core token | ext`, native, the real binary against a stand-in core, with cli.py's
-//! printed lines; `token keep | forget` with a stand-in `security` (a file for the Keychain), never the
-//! real one; and core's own commands, which only say where they run, with nothing handed to Python.
+//! MB-379: `pointman core ext`, native, the real binary against a stand-in core, with cli.py's printed lines;
+//! and core's own commands, `core token` and `pair` among them (thread 10562 [11241]: a token is never made
+//! from a machine), which only say where they run, with nothing handed to Python or core.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -11,6 +11,9 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
+mod approver;
+use approver::Approver;
+
 const TOKEN: &str = "machine-token";
 const PERSON: &str = "person-token";
 
@@ -19,7 +22,6 @@ struct Got {
     method: String,
     path: String,
     auth: String,
-    body: Value,
 }
 
 /// A stand-in core on 127.0.0.1 that answers each request with the next (status, body) in order.
@@ -58,8 +60,7 @@ impl Core {
                 }
                 let mut buf = vec![0; len];
                 r.read_exact(&mut buf).unwrap();
-                let body = serde_json::from_slice(&buf).unwrap_or(Value::Null);
-                seen.lock().unwrap().push(Got { method, path, auth, body });
+                seen.lock().unwrap().push(Got { method, path, auth });
                 let out = answer.to_string();
                 write!(
                     stream,
@@ -81,40 +82,22 @@ impl Core {
     }
 }
 
-/// A folder of its own for one test: agent.toml pointing at `core` (keeping the person's token when
-/// `admin` is), and a bin with only a stand-in `security`, which keeps "the Keychain" in bin/kept and
-/// writes down its arguments (bin/security.args) and what came in on `-i` (bin/security.input).
-fn scratch(name: &str, core: &Core, admin: bool) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("pointman-core-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
+/// A HOME of its own for one test: agent.toml pointing at `core`, a node (a stand-in) that approves each card
+/// and makes its calls to `core` as the person, and a bin with a Python CLI that leaves a mark if anything is
+/// handed to it.
+fn scratch(core: &Core) -> (PathBuf, Approver) {
+    let dir = approver::short_home();
     std::fs::create_dir_all(dir.join("bin")).unwrap();
-    let admin = if admin { format!("admin_token = \"{PERSON}\"\n") } else { String::new() };
     std::fs::write(
         dir.join("agent.toml"),
-        format!("server = \"{}\"\ntoken = \"{TOKEN}\"\n{admin}root = \"~\"\nname = \"studio\"\n", core.url),
+        format!("server = \"{}\"\ntoken = \"{TOKEN}\"\nroot = \"~\"\nname = \"studio\"\n", core.url),
     )
     .unwrap();
-    let security = dir.join("bin/security");
-    std::fs::write(
-        &security,
-        r#"#!/bin/sh
-d=${0%/*}
-echo "$*" >> "$d/security.args"
-case "$1" in
-  -i) line=$(cat); printf '%s\n' "$line" >> "$d/security.input"; printf '%s' "${line##*-w }" > "$d/kept"; exit 0 ;;
-  find-generic-password) [ -f "$d/kept" ] || exit 44; case "$*" in *" -w") cat "$d/kept"; echo ;; esac; exit 0 ;;
-  delete-generic-password) [ -f "$d/kept" ] || exit 44; rm "$d/kept"; exit 0 ;;
-esac
-exit 1
-"#,
-    )
-    .unwrap();
-    std::fs::set_permissions(&security, std::fs::Permissions::from_mode(0o755)).unwrap();
-    // a Python CLI that would leave a mark if anything were handed to it
     let py = dir.join("bin/pointman-py");
     std::fs::write(&py, format!("#!/bin/sh\necho \"$@\" > {}\n", dir.join("PYTHON-RAN").display())).unwrap();
     std::fs::set_permissions(&py, std::fs::Permissions::from_mode(0o755)).unwrap();
-    dir
+    let node = Approver::start(&dir, &core.url, PERSON);
+    (dir, node)
 }
 
 /// The binary in `dir`'s world (its PATH: the stand-ins, then /bin), with `stdin` piped in.
@@ -143,85 +126,9 @@ fn me() -> (u16, Value) {
     (200, json!({"handle": "james", "workspaces": [{"id": "ws_1"}]}))
 }
 
+/// `ext list` reads the catalogue as this machine; `ext remove` is yours, approved on your device.
 #[test]
-fn tokens_are_made_listed_and_revoked_as_you() {
-    let core = Core::start(vec![
-        (200, json!({"token": "mbt_studio"})),
-        (200, json!({"token": "mbt_tv"})),
-        (
-            200,
-            json!([
-                {"name": "iphone", "role": "member", "last_used": 1_791_214_812.25, "created_at": 1, "handle": "james"},
-                {"name": "studio", "role": "daemon", "last_used": null, "created_at": 2, "handle": null}
-            ]),
-        ),
-        (200, json!({"revoked": 2})),
-        (403, json!({"error": {"code": "forbidden", "message": "admins only"}})),
-    ]);
-    let dir = scratch("tokens", &core, true);
-
-    let out = pointman(&dir, &["core", "token", "create", "studio", "--role", "daemon", "--member", "studio"], "");
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(text(&out.stdout), "token 'studio' (daemon):\n  mbt_studio\n");
-
-    // a viewer's with --url: its pairing link and QR code too
-    let out = pointman(&dir, &["core", "token", "create", "tv", "--role", "viewer", "--url", "https://b.example"], "");
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    let said = text(&out.stdout);
-    let link = "pointman://pair?url=https%3A%2F%2Fb.example&token=mbt_tv&name=tv";
-    assert!(said.starts_with(&format!("token 'tv' (viewer):\n  mbt_tv\n\npairing link:\n  {link}\n\n")), "{said}");
-    assert!(said.contains('█') && said.contains('▀'), "{said}");
-
-    let out = pointman(&dir, &["core", "token", "list"], "");
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(
-        text(&out.stdout),
-        format!(
-            "{:<20} @{:<14} {:<8} last used 2026-10-05 15:40\n{:<20} @{:<14} {:<8} last used never\n",
-            "iphone", "james", "member", "studio", "?", "daemon"
-        )
-    );
-
-    let out = pointman(&dir, &["core", "token", "revoke", "iphone-old"], "");
-    assert_eq!(text(&out.stdout), "revoked 2 token(s) named 'iphone-old'\n");
-
-    let out = pointman(&dir, &["core", "token", "revoke", "x"], "");
-    assert!(!out.status.success() && text(&out.stderr).contains("server: admins only"), "{}", text(&out.stderr));
-
-    let got = core.got();
-    assert_eq!(
-        core.calls(),
-        [
-            "POST /v1/admin/tokens",
-            "POST /v1/admin/tokens",
-            "GET /v1/admin/tokens",
-            "DELETE /v1/admin/tokens/iphone-old",
-            "DELETE /v1/admin/tokens/x"
-        ]
-    );
-    assert!(got.iter().all(|g| g.auth == format!("Bearer {PERSON}")), "as you: {got:?}");
-    assert_eq!(got[0].body, json!({"name": "studio", "role": "daemon", "member": "studio"}));
-    assert_eq!(got[1].body, json!({"name": "tv", "role": "viewer", "member": null}));
-    assert!(!dir.join("PYTHON-RAN").exists());
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
-fn a_new_token_is_an_iphones_member_token_by_default() {
-    let core = Core::start(vec![(200, json!({"token": "mbt_p"}))]);
-    let dir = scratch("default", &core, true);
-    let out = pointman(&dir, &["core", "token", "create"], "");
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    // a member's, but no --url: no pairing link
-    assert_eq!(text(&out.stdout), "token 'iphone' (member):\n  mbt_p\n");
-    assert_eq!(core.got()[0].body, json!({"name": "iphone", "role": "member", "member": null}));
-    let out = pointman(&dir, &["core", "token", "create", "x", "--role", "owner"], "");
-    assert_eq!(out.status.code(), Some(2), "clap refuses a role cli.py didn't have: {}", text(&out.stderr));
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[test]
-fn the_catalogue_is_listed_and_one_removed_as_you() {
+fn the_catalogue_is_listed_here_and_one_removed_as_you() {
     let core = Core::start(vec![
         me(),
         (
@@ -240,7 +147,7 @@ fn the_catalogue_is_listed_and_one_removed_as_you() {
         me(),
         (404, json!({"error": {"code": "not_found", "message": "no such extension"}})),
     ]);
-    let dir = scratch("ext", &core, true);
+    let (dir, node) = scratch(&core);
     let out = pointman(&dir, &["core", "ext", "list"], "");
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(
@@ -268,91 +175,34 @@ fn the_catalogue_is_listed_and_one_removed_as_you() {
             "DELETE /v1/workspaces/ws_1/extensions/nope"
         ]
     );
-    assert!(core.got().iter().all(|g| g.auth == format!("Bearer {PERSON}")));
-    std::fs::remove_dir_all(&dir).ok();
+    let auths: Vec<String> = core.got().iter().map(|g| g.auth.replace("Bearer ", "")).collect();
+    assert_eq!(auths, [TOKEN, TOKEN, TOKEN, TOKEN, TOKEN, PERSON, TOKEN, PERSON]);
+    let cards = node.cards();
+    assert_eq!(cards.len(), 2, "one card per removal, none for a list");
+    assert_eq!(cards[0]["command"], "pointman core ext remove rota");
+    assert_eq!(cards[0]["summary"], "Take rota out of the workspace's catalogue");
+    assert_eq!(cards[0]["routes"], json!([{"method": "DELETE", "path": "/v1/workspaces/ws_1/extensions/{ext}"}]));
+    assert_eq!(cards[0]["limit"], 1);
 }
 
-/// keep moves agent.toml's admin_token into the Keychain through `security -i`'s input (never its
-/// arguments), commands that act as you then read it from there, forget takes it out, and keep with no
-/// admin_token reads a pipe.
-#[cfg(target_os = "macos")]
-#[test]
-fn keep_and_forget_your_token_in_the_keychain() {
-    let core = Core::start(vec![me(), (200, json!([]))]);
-    let dir = scratch("keep", &core, true);
-    let bin = dir.join("bin");
-    let toml = dir.join("agent.toml");
-    let read = |f: &str| std::fs::read_to_string(bin.join(f)).unwrap_or_default();
-
-    let out = pointman(&dir, &["core", "token", "keep"], "");
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(
-        text(&out.stdout),
-        format!(
-            "moved admin_token from {} into the Keychain\nCommands that act as you now ask macOS first: click Allow \
-             when it's you, never Always Allow.\n",
-            toml.display()
-        )
-    );
-    assert_eq!(read("kept"), PERSON);
-    assert_eq!(
-        read("security.input"),
-        format!("add-generic-password -s ai.pointman.person -a {} -T \"\" -w {PERSON}\n", core.url)
-    );
-    assert!(!read("security.args").contains(PERSON), "never in its arguments: {}", read("security.args"));
-    let left = std::fs::read_to_string(&toml).unwrap();
-    assert_eq!(left, format!("server = \"{}\"\ntoken = \"{TOKEN}\"\nroot = \"~\"\nname = \"studio\"\n", core.url));
-
-    // now a command that acts as you asks the Keychain (macOS would ask the person)
-    let out = pointman(&dir, &["core", "ext", "list"], "");
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert!(text(&out.stderr).contains("macOS will ask"), "{}", text(&out.stderr));
-    assert!(core.got().iter().all(|g| g.auth == format!("Bearer {PERSON}")));
-
-    let out = pointman(&dir, &["core", "token", "forget"], "");
-    assert_eq!(text(&out.stdout), "taken out of the Keychain\n");
-    assert!(!bin.join("kept").exists());
-    let out = pointman(&dir, &["core", "token", "forget"], "");
-    assert_eq!(text(&out.stdout), "there was no token in the Keychain\n");
-
-    // no admin_token left: keep takes it from a pipe, or refuses none, or one it can't pass on safely
-    let out = pointman(&dir, &["core", "token", "keep"], "mbp_piped-1\n");
-    assert!(out.status.success(), "{}", text(&out.stderr));
-    assert!(text(&out.stdout).starts_with("kept in the Keychain\n"), "{}", text(&out.stdout));
-    assert_eq!(read("kept"), "mbp_piped-1");
-    let out = pointman(&dir, &["core", "token", "keep"], "");
-    assert!(!out.status.success() && text(&out.stderr).contains("no token given"), "{}", text(&out.stderr));
-    let out = pointman(&dir, &["core", "token", "keep"], "two words\n");
-    assert!(!out.status.success() && text(&out.stderr).contains("characters the Keychain step can't take"));
-    assert_eq!(read("kept"), "mbp_piped-1", "left as it was");
-    assert!(!read("security.args").contains("two words"));
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-#[cfg(not(target_os = "macos"))]
-#[test]
-fn the_keychain_is_a_macs() {
-    let core = Core::start(vec![]);
-    let dir = scratch("keep", &core, true);
-    for verb in ["keep", "forget"] {
-        let out = pointman(&dir, &["core", "token", verb], "");
-        assert!(!out.status.success() && text(&out.stderr).contains("the Keychain is on a Mac"));
-    }
-    std::fs::remove_dir_all(&dir).ok();
-}
-
-/// Core's own commands need its data: each says where it runs, and nothing reaches Python or core.
+/// Core's own commands need its data, and a token or a pairing is only ever made where core is: each says
+/// where it runs, and nothing reaches Python or core.
 #[test]
 fn cores_own_commands_say_where_they_run() {
     let core = Core::start(vec![]);
-    let dir = scratch("own", &core, true);
+    let (dir, node) = scratch(&core);
     for (args, cmd) in [
         (&["core", "serve", "--port", "8787"][..], "core serve"),
         (&["core", "backup", "--keep", "60"], "core backup"),
         (&["core", "db", "migrate-to-postgres", "postgresql://x/y"], "core db"),
         (&["core", "storage", "stats"], "core storage"),
         (&["core", "setup-local", "--root", "/x"], "core setup-local"),
-        (&["core", "token", "device", "iPhone"], "core token device"),
+        (&["core", "token", "create", "iphone"], "core token"),
+        (&["core", "token", "list"], "core token"),
+        (&["core", "token", "revoke", "iphone"], "core token"),
+        (&["core", "token", "device", "iPhone"], "core token"),
+        (&["core", "token", "keep"], "core token"),
+        (&["pair", "--name", "phone"], "pair"),
         (&["launchd", "install"], "launchd"),
     ] {
         let out = pointman(&dir, args, "");
@@ -368,10 +218,10 @@ fn cores_own_commands_say_where_they_run() {
     let out = pointman(&dir, &["core", "nope"], "");
     assert!(!out.status.success() && text(&out.stderr).contains("no command `core nope`"), "{}", text(&out.stderr));
     let help = text(&pointman(&dir, &["core", "--help"], "").stdout);
-    for verb in ["token", "ext"] {
-        assert!(help.lines().any(|l| l.trim_start().starts_with(verb)), "{verb} in:\n{help}");
-    }
+    assert!(help.lines().any(|l| l.trim_start().starts_with("ext")), "ext in:\n{help}");
+    assert!(!help.lines().any(|l| l.trim_start().starts_with("token")), "no token command:\n{help}");
     assert!(help.contains("run where core is"), "{help}");
-    assert!(!dir.join("PYTHON-RAN").exists() && core.calls().is_empty());
-    std::fs::remove_dir_all(&dir).ok();
+    let top = text(&pointman(&dir, &["--help"], "").stdout);
+    assert!(!top.lines().any(|l| l.trim_start().starts_with("pair")), "no pair command:\n{top}");
+    assert!(!dir.join("PYTHON-RAN").exists() && core.calls().is_empty() && node.cards().is_empty());
 }

@@ -12,6 +12,9 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
+mod approver;
+use approver::Approver;
+
 const TOKEN: &str = "machine-token";
 const PERSON: &str = "person-token";
 const VALUE: &str = "glc_not_for_core-0123";
@@ -85,27 +88,24 @@ impl Core {
     }
 }
 
-/// A folder of its own for one test, with an agent.toml pointing at `core` that keeps the person's
-/// token (so nothing here asks the Keychain or a terminal).
-fn scratch(name: &str, core: &Core) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("pointman-p4-{name}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
+/// A HOME of its own for one test, with an agent.toml pointing at `core`, and its node (a stand-in) approving
+/// each card, whose calls go to `core` as the person.
+fn scratch(core: &Core) -> (PathBuf, Approver) {
+    let dir = approver::short_home();
     std::fs::write(
         dir.join("agent.toml"),
-        format!(
-            "server = \"{}\"\ntoken = \"{TOKEN}\"\nroot = \"~\"\nname = \"studio\"\nadmin_token = \"{PERSON}\"\n",
-            core.url
-        ),
+        format!("server = \"{}\"\ntoken = \"{TOKEN}\"\nroot = \"~\"\nname = \"studio\"\n", core.url),
     )
     .unwrap();
-    dir
+    let node = Approver::start(&dir, &core.url, PERSON);
+    (dir, node)
 }
 
 /// The binary with `stdin` piped in (none: an empty pipe, never this terminal).
 fn pointman(dir: &Path, args: &[&str], stdin: &str) -> std::process::Output {
     let mut child = Command::new(env!("CARGO_BIN_EXE_pointman"))
         .args(args)
+        .env("HOME", dir)
         .env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"))
         .env_remove("MB_AGENT_CONFIG")
         .stdin(Stdio::piped())
@@ -144,7 +144,7 @@ fn add_seals_here_to_each_machine_and_core_never_has_the_value() {
         (201, json!({"id": "sec_412", "item": "GRAFANA_API_KEY", "version": 3, "seal_to": seal_to})),
         (200, json!({"name": "GRAFANA_API_KEY", "version": 3})),
     ]);
-    let dir = scratch("add", &core);
+    let (dir, node) = scratch(&core);
     let out = pointman(
         &dir,
         &[
@@ -171,7 +171,23 @@ fn add_seals_here_to_each_machine_and_core_never_has_the_value() {
         ["GET /v1/me", "POST /v1/workspaces/ws_1/secrets", "PUT /v1/workspaces/ws_1/secrets/sec_412/seals"]
     );
     let got = core.got();
-    assert!(got.iter().all(|g| g.auth == format!("Bearer {PERSON}")), "as the person, not the machine");
+    assert_eq!(got[0].auth, format!("Bearer {TOKEN}"), "the workspace, as the node");
+    assert!(got[1..].iter().all(|g| g.auth == format!("Bearer {PERSON}")), "as the person, not the machine");
+    // the card: the command as typed, but never the value
+    let cards = node.cards();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(
+        cards[0]["command"],
+        "pointman secrets add GRAFANA_API_KEY … --access @scene --access editor --note dashboards"
+    );
+    assert_eq!(cards[0]["summary"], "Store a new version of the secret GRAFANA_API_KEY, sealed here");
+    assert_eq!(
+        cards[0]["routes"],
+        json!([{"method": "POST", "path": "/v1/workspaces/ws_1/secrets"},
+               {"method": "PUT", "path": "/v1/workspaces/ws_1/secrets/{secret}/seals"}])
+    );
+    assert_eq!((cards[0]["limit"].clone(), cards[0]["calls"].as_array().unwrap().len()), (json!(2), 2));
+    assert!(!cards[0].to_string().contains(VALUE), "the value went on the card");
     assert_eq!(got[1].body, json!({"name": "GRAFANA_API_KEY", "access": ["scene", "editor"], "note": "dashboards"}));
     let seals = got[2].body["seals"].as_array().unwrap();
     assert_eq!(seals.len(), 2);
@@ -200,7 +216,7 @@ fn a_value_piped_in_less_one_newline_and_none_stores_nothing() {
         ),
         (200, json!({})),
     ]);
-    let dir = scratch("pipe", &core);
+    let (dir, _node) = scratch(&core);
     let out = pointman(&dir, &["secrets", "add", "PIPED"], "from-a-pipe\n\n");
     assert!(out.status.success(), "{}", text(&out.stderr));
     let seal = core.got()[2].body["seals"][0]["sealed"].as_str().unwrap().to_string();
@@ -209,13 +225,13 @@ fn a_value_piped_in_less_one_newline_and_none_stores_nothing() {
     assert_eq!(core.got()[1].body, json!({"name": "PIPED", "access": []}), "no note: none sent");
 
     let core = Core::start(vec![]);
-    let dir = scratch("empty", &core);
+    let (dir, node) = scratch(&core);
     let out = pointman(&dir, &["secrets", "add", "EMPTY"], "");
     assert_eq!(out.status.code(), Some(1));
     assert!(text(&out.stderr).contains("pointman secrets add: no value, so nothing stored"), "{}", text(&out.stderr));
     let out = pointman(&dir, &["secrets", "add", "EMPTY", ""], "ignored");
     assert!(text(&out.stderr).contains("no value, so nothing stored"), "{}", text(&out.stderr));
-    assert!(core.got().is_empty(), "core was never asked");
+    assert!(core.got().is_empty() && node.cards().is_empty(), "core was never asked, nor the person");
     std::fs::remove_dir_all(keys_dir).unwrap();
 }
 
@@ -233,7 +249,7 @@ fn list_as_the_python_command_printed_it() {
         me(),
         (200, json!([])),
     ]);
-    let dir = scratch("list", &core);
+    let (dir, node) = scratch(&core);
     let out = pointman(&dir, &["secrets", "list"], "");
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(
@@ -244,12 +260,51 @@ fn list_as_the_python_command_printed_it() {
     let out = pointman(&dir, &["secrets", "list"], "");
     assert_eq!(text(&out.stdout), "no secrets yet\n", "{}", text(&out.stderr));
     assert_eq!(core.calls(), ["GET /v1/me", "GET /v1/workspaces/ws_1/secrets"].repeat(2));
+    let card = &node.cards()[0];
+    assert_eq!((card["command"].as_str(), card["limit"].as_u64()), (Some("pointman secrets list"), Some(1)));
+}
+
+/// Nothing acts as you that your device didn't approve: denied there, it says so, and core is asked nothing as you.
+#[test]
+fn denied_on_your_device_nothing_is_done() {
+    let core = Core::start(vec![me()]);
+    let dir = approver::short_home();
+    std::fs::write(
+        dir.join("agent.toml"),
+        format!("server = \"{}\"\ntoken = \"{TOKEN}\"\nname = \"studio\"\n", core.url),
+    )
+    .unwrap();
+    let _node = Approver::denying(&dir);
+    let out = pointman(&dir, &["secrets", "list"], "");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("this acts as you, and it was denied on your device"), "{}", text(&out.stderr));
+    assert_eq!(core.calls(), ["GET /v1/me"]);
+    assert_eq!(core.got()[0].auth, format!("Bearer {TOKEN}"));
+}
+
+/// With no node here, nothing can be approved: it says so, and no token is asked for or read.
+#[test]
+fn no_node_running_nothing_acts_as_you() {
+    let core = Core::start(vec![me()]);
+    let dir = approver::short_home();
+    std::fs::write(
+        dir.join("agent.toml"),
+        format!("server = \"{}\"\ntoken = \"{TOKEN}\"\nname = \"studio\"\n", core.url),
+    )
+    .unwrap();
+    let out = pointman(&dir, &["secrets", "list"], "");
+    assert_eq!(out.status.code(), Some(1));
+    let err = text(&out.stderr);
+    assert!(
+        err.contains("this acts as you: this machine's node asks your device first, and it isn't running"),
+        "{err}"
+    );
 }
 
 #[test]
 fn remove_says_where_copies_were_saved() {
     let core = Core::start(vec![me(), (200, json!([])), me(), (200, json!(["studio:~/b/.env", "laptop:~/b/.env"]))]);
-    let dir = scratch("remove", &core);
+    let (dir, _node) = scratch(&core);
     let out = pointman(&dir, &["secrets", "remove", "OLD_KEY"], "");
     assert_eq!(text(&out.stdout), "Removed OLD_KEY: nothing can use it any more.\n", "{}", text(&out.stderr));
     let out = pointman(&dir, &["secrets", "remove", "OLD KEY"], "");
@@ -274,7 +329,7 @@ fn allow_and_disallow_each_handle() {
         me(),
         (404, json!({"error": {"code": "not_found", "message": "there's no member"}})),
     ]);
-    let dir = scratch("access", &core);
+    let (dir, node) = scratch(&core);
     let out = pointman(&dir, &["secrets", "allow", "DEER_API_KEY", "@scene", "editor"], "");
     assert_eq!(
         text(&out.stdout),
@@ -302,12 +357,22 @@ fn allow_and_disallow_each_handle() {
             "PUT /v1/workspaces/ws_1/secrets/DEER_API_KEY/access/nobody-here",
         ]
     );
+    let cards = node.cards();
+    assert_eq!(
+        (cards[0]["summary"].as_str(), cards[0]["limit"].as_u64()),
+        (Some("Let @scene, @editor use the secret DEER_API_KEY"), Some(2))
+    );
+    assert_eq!(cards[1]["summary"], "Stop @editor using the secret DEER_API_KEY");
+    assert_eq!(
+        cards[1]["routes"],
+        json!([{"method": "DELETE", "path": "/v1/workspaces/ws_1/secrets/{name}/access/{handle}"}])
+    );
 }
 
 #[test]
 fn nothing_passes_through_to_python_any_more() {
     let core = Core::start(vec![]);
-    let dir = scratch("unknown", &core);
+    let (dir, _node) = scratch(&core);
     let out = Command::new(env!("CARGO_BIN_EXE_pointman"))
         .args(["secrets", "rotate", "X"])
         .env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"))

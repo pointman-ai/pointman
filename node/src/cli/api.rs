@@ -2,11 +2,14 @@
 //! with ring, the system's root certificates). Every path a command calls is in [`PATHS`], which
 //! core's tests check against its routes (tests/test_rust_cli.py), so the two can't drift apart.
 
+use std::io::{BufRead, BufReader, Write};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{bail, Context, Result};
-use serde_json::Value;
+use serde_json::{json, Value};
 use ureq::http::{Method, Request};
 use ureq::tls::{Certificate, RootCerts, TlsConfig, TlsProvider};
 
@@ -24,11 +27,6 @@ pub const PATHS: &[(&str, &str)] = &[
     ("GET", "/v1/workspaces/{ws}/health"),
     ("GET", "/v1/workspaces/{ws}/nodes"),
     ("GET", "/v1/workspaces/{ws}/extensions"),
-    ("GET", "/v1/admin/machines"),
-    ("GET", "/v1/admin/members"),
-    ("POST", "/v1/admin/members"),
-    ("DELETE", "/v1/admin/members/{handle}/tokens"),
-    ("POST", "/v1/admin/machines/rename"),
     ("GET", "/v1/workspaces/{ws}/machines"),
     ("POST", "/v1/workspaces/{ws}/machines/{machine}/approve"),
     ("POST", "/v1/workspaces/{ws}/machines/{machine}/reject"),
@@ -61,10 +59,7 @@ pub const PATHS: &[(&str, &str)] = &[
     ("PUT", "/v1/workspaces/{ws}/projects/{key}/toml"),
     ("GET", "/v1/workspaces/{ws}/projects.toml"),
     ("PUT", "/v1/workspaces/{ws}/projects.toml"),
-    ("POST", "/v1/admin/tokens"),
-    // MB-379: `core token` and `core ext`, as you
-    ("GET", "/v1/admin/tokens"),
-    ("DELETE", "/v1/admin/tokens/{name}"),
+    // MB-379: `core ext remove`, as you
     ("DELETE", "/v1/workspaces/{ws}/extensions/{ext}"),
     ("GET", "/v1/node/channel/next"),
     ("DELETE", "/v1/node/channel/{session_id}"),
@@ -97,6 +92,10 @@ pub const PATHS: &[(&str, &str)] = &[
     // #board-eng [9487]: `agents move` from any machine: core asks that machine's node, and the CLI follows the job
     ("POST", "/v1/workspaces/{ws}/agents/{handle}/move"),
     ("GET", "/v1/workspaces/{ws}/jobs/{job}"),
+    // thread 10562 [11221]: jobs followed through a card, a look at the open ones each round
+    ("GET", "/v1/workspaces/{ws}/jobs"),
+    // `member list`, with the node's token, since the admin routes never go on a card ([11241])
+    ("GET", "/v1/workspaces/{ws}/members"),
     // MB-366: your app settings (`pointman config`)
     ("GET", "/v1/me/config"),
     ("PUT", "/v1/me/config"),
@@ -106,6 +105,12 @@ pub const PATHS: &[(&str, &str)] = &[
     ("PUT", "/v1/workspaces/{ws}/extensions/{ext}"),
     ("PUT", "/v1/workspaces/{ws}/extensions/{ext}/agents/{handle}"),
     ("DELETE", "/v1/workspaces/{ws}/extensions/{ext}/agents/{handle}"),
+    // thread 10562 [11221]: what the node calls over its stream for a command that acts as you (approvals.rs), here
+    // so core's test checks it serves them
+    ("POST", "/v1/node/approvals"),
+    ("GET", "/v1/node/approvals/{id}"),
+    ("POST", "/v1/node/approvals/{id}/calls"),
+    ("POST", "/v1/node/approvals/{id}/done"),
 ];
 
 /// How many times a call is tried, and the wait before the second try (doubled each time).
@@ -116,6 +121,10 @@ pub struct Core {
     server: String,
     token: String,
     agent: ureq::Agent,
+    /// As this machine's person: each call goes to the node, on the connection whose card they approved.
+    person: Option<std::sync::Mutex<Person>>,
+    /// The workspace, when it's known without asking core.
+    ws: Option<String>,
 }
 
 impl Core {
@@ -136,7 +145,40 @@ impl Core {
         if server.starts_with("https://") {
             config = config.tls_config(tls()?);
         }
-        Ok(Core { server, token: token.to_string(), agent: config.build().new_agent() })
+        Ok(Core { server, token: token.to_string(), agent: config.build().new_agent(), person: None, ws: None })
+    }
+
+    /// Core as this machine's person, once they approve `command` on their device (James, thread 10562 [11200];
+    /// option 1, [11215]). The node at `socket` asks core with its own token, core shows the person the card
+    /// (the command line and `card`), and the node waits for a device of theirs to approve it. Calls then go
+    /// through the node on this one connection, for the 2 minutes core gives or until this command ends. No
+    /// token of theirs is kept here, nor ever seen.
+    pub fn as_person(server: &str, socket: &Path, ws: &str, command: &str, card: Card) -> Result<Core> {
+        let card = card.in_workspace(ws);
+        let conn = UnixStream::connect(socket).with_context(|| {
+            format!(
+                "this acts as you: this machine's node asks your device first, and it isn't running (nothing on {})",
+                socket.display()
+            )
+        })?;
+        conn.set_read_timeout(Some(DECIDE_WAIT))?;
+        let routes: Vec<Value> = card.routes.iter().map(|(m, p)| json!({"method": m, "path": p})).collect();
+        let ask = json!({"id": 0, "op": "person.ask", "command": command, "summary": card.summary,
+                         "routes": routes, "limit": card.limit});
+        let mut person = Person { conn: BufReader::new(conn), card, n: 0 };
+        eprintln!("This acts as you: approve it on your device (waiting up to 10 minutes)");
+        let got = person.line(&ask).context("this acts as you: asking this machine's node")?;
+        match got["error"].as_str() {
+            None => {}
+            Some("denied") => bail!("this acts as you, and it was denied on your device"),
+            Some("expired") => bail!("this acts as you, and no device of yours approved it within 10 minutes"),
+            Some(e) => bail!("this acts as you, and your device couldn't be asked: {e}"),
+        }
+        person.conn.get_ref().set_read_timeout(Some(CALL_WAIT))?;
+        let mut core = Core::new(server, "")?;
+        core.person = Some(std::sync::Mutex::new(person));
+        core.ws = Some(ws.to_string());
+        Ok(core)
     }
 
     pub fn get(&self, path: &str) -> Result<Value> {
@@ -181,6 +223,12 @@ impl Core {
 
     fn send(&self, method: &str, path: &str, body: Option<&Value>, headers: &[(&str, &str)]) -> Result<(u16, String)> {
         debug_assert!(listed(method, path), "{method} {path} isn't in api::PATHS");
+        if let Some(p) = &self.person {
+            if !headers.is_empty() {
+                bail!("{method} {path}: a call approved on your device carries no headers");
+            }
+            return p.lock().unwrap_or_else(|e| e.into_inner()).call(method, path, body);
+        }
         let url = format!("{}{path}", self.server);
         let method = Method::from_bytes(method.as_bytes())?;
         let bytes = body.map(serde_json::to_vec).transpose()?.unwrap_or_default();
@@ -219,6 +267,108 @@ impl Core {
     }
 }
 
+/// How long a card may wait for the person's device (core gives it 10 minutes), and a call through it.
+const DECIDE_WAIT: Duration = Duration::from_secs(11 * 60);
+const CALL_WAIT: Duration = Duration::from_secs(150);
+
+/// What a command that acts as you puts on the card your device shows (thread 10562 [11215], [11221]): what it
+/// does, in a line; each route it may call, a method and a path whose `{x}` or `*` stands for one segment, its
+/// query aside; and how many calls it makes at most, 1 to 100. Core refuses any call that isn't on it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Card {
+    pub summary: String,
+    pub routes: Vec<(String, String)>,
+    pub limit: u32,
+    /// The command line it shows, when it isn't quite as typed (a secret's value left out).
+    pub command: Option<String>,
+}
+
+impl Card {
+    pub fn new(summary: impl Into<String>, limit: u32) -> Card {
+        Card { summary: summary.into(), routes: Vec::new(), limit: limit.clamp(1, 100), command: None }
+    }
+
+    pub fn command(mut self, line: String) -> Card {
+        self.command = Some(line);
+        self
+    }
+
+    /// One more route, as [`PATHS`] has it.
+    pub fn route(mut self, method: &str, pattern: &str) -> Card {
+        debug_assert!(listed(method, pattern), "{method} {pattern} isn't in api::PATHS");
+        self.routes.push((method.to_string(), pattern.to_string()));
+        self
+    }
+
+    /// Its routes in workspace `ws`, never another.
+    fn in_workspace(mut self, ws: &str) -> Card {
+        for (_, p) in &mut self.routes {
+            *p = p.replace("{ws}", ws);
+        }
+        self
+    }
+
+    pub fn allows(&self, method: &str, path: &str) -> bool {
+        self.routes.iter().any(|(m, p)| m == method && matches(p, path))
+    }
+}
+
+/// Why a call approved on your device wasn't made: its 2 minutes are up, or its calls are used up (core's
+/// `expired`, `limit_reached`). What it was doing may still be going on.
+#[derive(Debug)]
+pub struct CardOver(pub String);
+
+impl std::fmt::Display for CardOver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for CardOver {}
+
+pub fn card_over(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.is::<CardOver>())
+}
+
+/// One connection to this machine's node, the one whose card the person approved.
+struct Person {
+    conn: BufReader<UnixStream>,
+    card: Card,
+    n: u64,
+}
+
+impl Person {
+    fn line(&mut self, v: &Value) -> Result<Value> {
+        writeln!(self.conn.get_mut(), "{v}")?;
+        let mut got = String::new();
+        self.conn.read_line(&mut got)?;
+        if got.is_empty() {
+            bail!("the node closed the connection");
+        }
+        serde_json::from_str(&got).context("the node's answer")
+    }
+
+    fn call(&mut self, method: &str, path: &str, body: Option<&Value>) -> Result<(u16, String)> {
+        if !self.card.allows(method, path) {
+            bail!("{method} {path} isn't on this command's card, so it wasn't asked (a bug in pointman)");
+        }
+        self.n += 1;
+        let mut line = json!({"id": self.n, "op": "person.call", "method": method, "path": path});
+        if let Some(b) = body {
+            line["body"] = b.clone();
+        }
+        let got = self.line(&line).with_context(|| format!("{method} {path} through this machine's node"))?;
+        if let Some(e) = got["error"].as_str() {
+            if e.starts_with("expired") || e.starts_with("limit_reached") {
+                return Err(CardOver(format!("{method} {path}: {e}")).into());
+            }
+            bail!("{method} {path}: {e}");
+        }
+        let status = got["status"].as_u64().and_then(|s| u16::try_from(s).ok()).context("the node said no status")?;
+        Ok((status, if got["body"].is_null() { String::new() } else { got["body"].to_string() }))
+    }
+}
+
 fn json_answer(method: &str, path: &str, text: &str) -> Result<Value> {
     if text.trim().is_empty() {
         Ok(Value::Null)
@@ -252,14 +402,15 @@ pub fn part(s: &str) -> String {
 /// True when `PATHS` has this call: the same method, and each part of the path (without its query)
 /// the same or a `{…}`.
 fn listed(method: &str, path: &str) -> bool {
+    PATHS.iter().any(|(m, p)| *m == method && matches(p, path))
+}
+
+/// True when `path` (its query aside) is `pattern`, each `{x}` or `*` in it one segment that isn't empty.
+fn matches(pattern: &str, path: &str) -> bool {
     let path = path.split('?').next().unwrap_or("");
-    let parts: Vec<&str> = path.split('/').collect();
-    PATHS.iter().any(|(m, p)| {
-        let want: Vec<&str> = p.split('/').collect();
-        *m == method
-            && want.len() == parts.len()
-            && want.iter().zip(&parts).all(|(w, g)| w == g || (w.starts_with('{') && !g.is_empty()))
-    })
+    let (want, got): (Vec<&str>, Vec<&str>) = (pattern.split('/').collect(), path.split('/').collect());
+    want.len() == got.len()
+        && want.iter().zip(&got).all(|(w, g)| w == g || ((w.starts_with('{') || *w == "*") && !g.is_empty()))
 }
 
 /// True when the request never left this machine, so trying again can't do anything twice.
@@ -296,6 +447,9 @@ pub(crate) fn tls() -> Result<TlsConfig> {
 
 /// `/v1/workspaces/{ws}/…` paths: the token's person's first workspace (as `mb`'s RemoteAdmin).
 pub fn workspace(core: &Core) -> Result<String> {
+    if let Some(ws) = &core.ws {
+        return Ok(ws.clone());
+    }
     let me = core.get("/v1/me")?;
     match me["workspaces"].get(0).and_then(|w| w["id"].as_str()) {
         Some(id) => Ok(id.to_string()),

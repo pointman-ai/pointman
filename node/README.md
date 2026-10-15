@@ -62,9 +62,9 @@ pointman <anything else>              the Python `mb`, with the same arguments, 
 - **Settings** are agent.toml's (`server`, `token`, `name`): `$POINTMAN_AGENT_CONFIG`
   (or `MB_`), else `~/.config/pointman/agent.toml`. They behave as `mb`'s do, with the same
   output.
-- **Your token,** for the commands that act as you, comes from the Mac's Keychain, where macOS asks you
-  first (`pointman token keep` puts it there). Off a Mac, the command asks for it in the terminal. agent.toml's
-  `admin_token` still works, but any agent can read it (MB-270; docs/dev/cli.md, "Your token").
+- **Acting as you:** a command that acts as you (secrets, `add` where core does the work, …) is approved on
+  your device first: this node asks core for the card, and only that command's calls, for 2 minutes, go
+  through it. No token of yours is kept on the machine (src/approvals.rs; docs/dev/cli.md, "Acting as you").
 - **Calls** go through `cli/api.rs`: blocking (ureq), on the node's own rustls with ring and the
   system's root certificates. A call that couldn't connect is tried again, and so is a GET after a
   5xx. Anything else that reached core is never sent twice by itself, so a post can't land twice.

@@ -29,13 +29,14 @@ use serde::Deserialize;
 
 use crate::config;
 
-/// What the commands read from agent.toml (config.py's keys): where core is, this machine's token,
-/// its name, and the admin token, if it's still kept there (MB-270: the Keychain is better).
+/// What the commands read from agent.toml (config.py's keys): where core is, this machine's token and its name.
+/// No token of its person's: what acts as them is approved on their device ([`Board::as_person`]).
 pub struct Board {
     pub server: String,
     pub token: String,
     pub name: String,
-    pub admin_token: Option<String>,
+    /// The node's workspace, once asked.
+    pub(crate) ws: std::cell::OnceCell<String>,
 }
 
 #[derive(Deserialize)]
@@ -43,7 +44,6 @@ struct File {
     server: Option<String>,
     token: Option<String>,
     name: Option<String>,
-    admin_token: Option<String>,
 }
 
 pub fn board() -> Result<Board> {
@@ -57,8 +57,12 @@ fn board_from(text: &str) -> Result<Board> {
     let f: File = toml::from_str(text)?;
     let (Some(server), Some(token)) = (f.server, f.token) else { bail!("it needs `server` and `token`") };
     let name = f.name.filter(|n| !n.trim().is_empty()).or_else(config::short_hostname).unwrap_or_default();
-    let admin_token = f.admin_token.filter(|t| !t.trim().is_empty());
-    Ok(Board { server: server.trim_end_matches('/').to_string(), token: token.trim().to_string(), name, admin_token })
+    Ok(Board {
+        server: server.trim_end_matches('/').to_string(),
+        token: token.trim().to_string(),
+        name,
+        ws: std::cell::OnceCell::new(),
+    })
 }
 
 impl Board {
@@ -67,82 +71,106 @@ impl Board {
         api::Core::new(&self.server, token.unwrap_or(&self.token))
     }
 
-    /// Core as this machine's person, for the commands only they may run (MB-270; James, thread 2800
-    /// [3968]): on a Mac, their token from the Keychain, where macOS asks them each time (`pointman token
-    /// keep` puts it there, keychain.py); elsewhere, asked for in the terminal and not kept. agent.toml's
-    /// `admin_token` still works, but any agent here can read it.
-    pub fn as_person(&self) -> Result<api::Core> {
-        if let Some(t) = &self.admin_token {
-            eprintln!("agent.toml's admin_token can be read by any agent here: `pointman core token keep` moves it into the Keychain");
-            return api::Core::new(&self.server, t);
+    /// Core as this machine's person, for what only they may do, once they approve this command on their
+    /// device (James, thread 10562 [11200]: "every 'acts as you' command is approved from your device, and no
+    /// person token stays on a machine"). Its card is the command line as typed and `card`; the workspace is
+    /// the node's, asked with the node's own token.
+    /// The workspace this machine's node is in (`GET /v1/me` with its token), asked once.
+    pub fn workspace(&self) -> Result<String> {
+        if let Some(ws) = self.ws.get() {
+            return Ok(ws.clone());
         }
-        let token = if cfg!(target_os = "macos") {
-            keychain_token(&self.server)
-        } else {
-            ask_token("This acts as you. Your Pointman token (not kept): ")
-        };
-        let Some(t) = token else {
-            bail!(
-                "this acts as you: {}",
-                if cfg!(target_os = "macos") {
-                    "keep your token in the Keychain with `pointman core token keep` (or click Allow when macOS asks)"
-                } else {
-                    "run it in a terminal and give your token when asked"
-                }
-            )
-        };
-        api::Core::new(&self.server, &t)
+        let ws = api::workspace(&self.core(None)?)?;
+        Ok(self.ws.get_or_init(|| ws).clone())
+    }
+
+    pub fn as_person(&self, mut card: api::Card) -> Result<api::Core> {
+        let ws = self.workspace()?;
+        let command = card.command.take().unwrap_or_else(|| command_line_hiding(""));
+        api::Core::as_person(&self.server, &config::default_socket(), &ws, &command, card)
     }
 }
 
-/// keychain.py's: the person's token for a server, readable by no app without asking them.
+/// This command as typed, for its card: the program's name, then each word, quoted if it needs to be, and
+/// `secret` (a value given on the command line) as `…`, so it never leaves this machine.
+pub fn command_line_hiding(secret: &str) -> String {
+    let mut words = std::env::args();
+    let program = words.next().unwrap_or_default();
+    let program = std::path::Path::new(&program).file_name().map(|n| n.to_string_lossy().into_owned());
+    let words = words.map(|w| if !secret.is_empty() && w.contains(secret) { "…".to_string() } else { quoted(&w) });
+    std::iter::once(program.unwrap_or_else(|| "pointman".into())).chain(words).collect::<Vec<_>>().join(" ")
+}
+
+/// A word as a shell takes it back: as it is when it's plain, else in single quotes.
+fn quoted(w: &str) -> String {
+    let plain = !w.is_empty() && w.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_./:=@,+%^".contains(&b));
+    if plain {
+        w.to_string()
+    } else {
+        format!("'{}'", w.replace('\'', "'\\''"))
+    }
+}
+
+/// keychain.py's service: where `pointman core token keep` put a person's token on a Mac, before tokens left
+/// machines.
 const KEYCHAIN_SERVICE: &str = "ai.pointman.person";
 
-fn keychain_token(server: &str) -> Option<String> {
-    use std::process::Command;
-    let find = |reveal: bool| {
-        let mut c = Command::new("security");
-        c.args(["find-generic-password", "-s", KEYCHAIN_SERVICE, "-a", server]);
-        if reveal {
-            c.arg("-w");
+/// A person's token kept here goes (James, thread 10562 [11200]: "James's Keychain entry is deleted on the next
+/// `pm upgrade`"): each Keychain item `core token keep` made, and agent.toml's `admin_token` lines. What went,
+/// a line each.
+pub fn drop_kept_tokens(agent_toml: &std::path::Path) -> Vec<String> {
+    let mut gone = Vec::new();
+    // the account's own Keychain, only from its own home: never under a test's or a stand-in's HOME
+    let own_home =
+        crate::terminals::account().0.and_then(|n| machine::home_of(&n)).is_some_and(|h| h == config::home());
+    if cfg!(target_os = "macos") && own_home {
+        // one item per server it was kept for; deleting needs no password, so macOS asks nothing
+        let mut n = 0;
+        while n < 20
+            && std::process::Command::new("security")
+                .args(["delete-generic-password", "-s", KEYCHAIN_SERVICE])
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .status()
+                .is_ok_and(|s| s.success())
+        {
+            n += 1;
         }
-        c.output().ok().filter(|o| o.status.success())
-    };
-    find(false)?;
-    eprintln!("macOS will ask to let `security` read your Pointman token: click Allow if you ran this (never Always Allow)");
-    let t = String::from_utf8(find(true)?.stdout).ok()?.trim().to_string();
-    (!t.is_empty()).then_some(t)
-}
-
-/// The token from the terminal, typed without echo after `prompt`; None when there's no terminal.
-fn ask_token(prompt: &str) -> Option<String> {
-    use std::io::{BufRead, Write};
-    use std::os::fd::AsRawFd;
-    let tty = std::fs::OpenOptions::new().read(true).write(true).open("/dev/tty").ok()?;
-    let fd = tty.as_raw_fd();
-    let mut was: libc::termios = unsafe { std::mem::zeroed() };
-    if unsafe { libc::tcgetattr(fd, &mut was) } != 0 {
-        return None;
+        if n > 0 {
+            gone.push(format!(
+                "Deleted the Pointman token kept in this Mac's Keychain{}: what acts as you is approved on your device now",
+                if n > 1 { format!(" ({n} of them)") } else { String::new() }
+            ));
+        }
     }
-    let mut quiet = was;
-    quiet.c_lflag &= !libc::ECHO;
-    write!(&tty, "{prompt}").ok()?;
-    unsafe { libc::tcsetattr(fd, libc::TCSANOW, &quiet) };
-    let mut line = String::new();
-    let read = std::io::BufReader::new(&tty).read_line(&mut line);
-    unsafe { libc::tcsetattr(fd, libc::TCSANOW, &was) };
-    writeln!(&tty).ok();
-    read.ok()?;
-    let t = line.trim().to_string();
-    (!t.is_empty()).then_some(t)
+    if drop_admin_token(agent_toml) {
+        gone.push(format!(
+            "Took admin_token out of {}: what acts as you is approved on your device now",
+            agent_toml.display()
+        ));
+    }
+    gone
 }
 
-/// A command clap doesn't know: the server's background job (`launchd`) runs where core is; anything else
+/// agent.toml without its `admin_token` lines: true when there were some.
+fn drop_admin_token(agent_toml: &std::path::Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(agent_toml) else { return false };
+    let kept: String = text.split_inclusive('\n').filter(|l| !admin_token_line(l)).collect();
+    kept.len() != text.len() && std::fs::write(agent_toml, kept).is_ok()
+}
+
+/// `admin_token = …`, as local.py's `\s*admin_token\s*=`.
+fn admin_token_line(line: &str) -> bool {
+    line.trim_start().strip_prefix("admin_token").is_some_and(|r| r.trim_start().starts_with('='))
+}
+
+/// A command clap doesn't know: the server's background job (`launchd`) and `pair` run where core is; anything else
 /// isn't a command (an old name included: there are none, James, thread 868 [5730]).
 pub fn other(args: &[String]) -> Result<()> {
     let first = args.first().map(String::as_str).unwrap_or("");
-    if first == "launchd" {
-        return Err(core::where_core_is("launchd"));
+    // `pair` makes a token: only where core is (thread 10562 [11241])
+    if first == "launchd" || first == "pair" {
+        return Err(core::where_core_is(first));
     }
     bail!("no command `{first}`: pointman --help lists them")
 }
@@ -156,11 +184,42 @@ mod tests {
         let b =
             board_from("server = \"https://b.example/\"\ntoken = \" t \"\nroot = \"~\"\nname = \"studio\"\n").unwrap();
         assert_eq!((b.server.as_str(), b.token.as_str(), b.name.as_str()), ("https://b.example", "t", "studio"));
-        assert!(b.admin_token.is_none());
-        assert!(b.as_person().is_err());
+        // an admin_token left from before is ignored, and goes at the next upgrade
         let b = board_from("server = \"http://h\"\ntoken = \"t\"\nadmin_token = \"a\"\n").unwrap();
         assert_eq!(b.name, config::short_hostname().unwrap());
-        assert!(b.as_person().is_ok());
         assert!(board_from("server = \"http://h\"\n").is_err());
+    }
+
+    #[test]
+    fn words_are_quoted_only_when_they_need_it() {
+        assert_eq!(quoted("vault"), "vault");
+        assert_eq!(quoted("--nodes=mac-m4,nixos"), "--nodes=mac-m4,nixos");
+        assert_eq!(quoted("@thumbs"), "@thumbs");
+        assert_eq!(quoted("two words"), "'two words'");
+        assert_eq!(quoted("it's"), "'it'\\''s'");
+        assert_eq!(quoted(""), "''");
+        assert_eq!(quoted("$(rm -rf ~)"), "'$(rm -rf ~)'");
+    }
+
+    #[test]
+    fn admin_token_leaves_agent_toml() {
+        let dir = std::env::temp_dir().join(format!("pmcli-admin-token-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = dir.join("agent.toml");
+        std::fs::write(&f, "server = \"http://h\"\nadmin_token = \"a\"\ntoken = \"t\"\n").unwrap();
+        assert!(drop_admin_token(&f));
+        assert_eq!(std::fs::read_to_string(&f).unwrap(), "server = \"http://h\"\ntoken = \"t\"\n");
+        assert!(!drop_admin_token(&f), "nothing more to take out");
+        assert!(!drop_admin_token(&dir.join("none.toml")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_admin_token_lines_go() {
+        assert!(admin_token_line("admin_token = \"a\"\n"));
+        assert!(admin_token_line("  admin_token=\"a\""));
+        assert!(!admin_token_line("admin_tokens = 1"));
+        assert!(!admin_token_line("# admin_token = \"a\""));
+        assert!(!admin_token_line("token = \"t\""));
     }
 }

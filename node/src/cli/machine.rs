@@ -1,7 +1,7 @@
-//! `pointman machine list | rename | approve | reject | fingerprint | key` (MB-191): the computers agent
-//! sessions run on, and their keys for secrets, as `mb machine` does. `list`, `rename`, `approve` and
-//! `reject` ask core as this machine's person (agent.toml's `admin_token`); `fingerprint` reads this
-//! machine's key for secrets. `key` is its signing key, root's alone (thread 8284 [8608]).
+//! `pointman machine list | approve | reject | fingerprint | key` (MB-191): the computers agent sessions run
+//! on, and their keys for secrets, as `mb machine` does. `list`, `approve` and `reject` ask core as this
+//! machine's person, once they approve it on their device; `fingerprint` reads this machine's key for secrets.
+//! `key` is its signing key, root's alone (thread 8284 [8608]).
 
 use std::io::Write;
 use std::os::unix::ffi::OsStrExt;
@@ -14,35 +14,34 @@ use base64::Engine;
 use p256::ecdsa::SigningKey;
 use serde_json::{json, Value};
 
-use super::api::{self, Core};
+use super::api::{self, Card};
 use super::health::encode;
 use crate::{config, signed};
 
-pub fn list(core: &Core) -> Result<()> {
-    let ws = api::workspace(core)?;
-    let machines = core.get("/v1/admin/machines")?;
-    let keys = core.get(&format!("/v1/workspaces/{ws}/machines"))?;
-    for line in list_lines(as_list(&machines), as_list(&keys), &local_day_time) {
+/// Each of the workspace's nodes (this machine's token) with its key's state (yours).
+pub fn list(board: &super::Board) -> Result<()> {
+    let core = board.core(None)?;
+    let ws = board.workspace()?;
+    let nodes = core.get(&format!("/v1/workspaces/{ws}/nodes"))?;
+    let card = Card::new("List the workspace's machines and their keys for secrets", 1)
+        .route("GET", "/v1/workspaces/{ws}/machines");
+    let keys = board.as_person(card)?.get(&format!("/v1/workspaces/{ws}/machines"))?;
+    for line in list_lines(as_list(&nodes), as_list(&keys)) {
         println!("{line}");
     }
     Ok(())
 }
 
-fn list_lines(machines: &[Value], keys: &[Value], when: &dyn Fn(f64) -> String) -> Vec<String> {
+fn list_lines(nodes: &[Value], keys: &[Value]) -> Vec<String> {
     let mut keys: Vec<&Value> = keys.iter().collect();
     let mut out = vec![];
-    for m in machines {
-        let name = m["name"].as_str().unwrap_or("");
-        let seen = m["seen"].as_f64().filter(|t| *t > 0.0).map(when).unwrap_or_else(|| "never".into());
+    for n in nodes {
+        let name = n["name"].as_str().unwrap_or("");
         let k = keys.iter().position(|k| k["machine"] == name).map(|i| keys.remove(i));
-        out.push(format!(
-            "{name:<24} {} session(s), last seen {seen}{}",
-            m["sessions"].as_i64().unwrap_or(0),
-            key_line(k)
-        ));
+        out.push(format!("{name:<24} {}{}", if n["online"] == true { "online" } else { "offline" }, key_line(k)));
     }
     for k in keys {
-        out.push(format!("{:<24} no sessions yet{}", k["machine"].as_str().unwrap_or(""), key_line(Some(k))));
+        out.push(format!("{:<24} no node{}", k["machine"].as_str().unwrap_or(""), key_line(Some(k))));
     }
     out
 }
@@ -59,34 +58,30 @@ fn key_line(k: Option<&Value>) -> String {
     }
 }
 
-pub fn approve(core: &Core, name: &str, fingerprint: Option<&str>) -> Result<()> {
+pub fn approve(name: &str, fingerprint: Option<&str>) -> Result<()> {
     let Some(fp) = fingerprint else {
         bail!(
             "compare {name}'s fingerprint with what it shows (`pointman machine fingerprint` there), then: \
              pointman machine approve {name} --fingerprint <it>"
         )
     };
-    let ws = api::workspace(core)?;
+    let card = Card::new(format!("Approve {name}'s key {fp}, so secrets can be sealed to it"), 1)
+        .route("POST", "/v1/workspaces/{ws}/machines/{machine}/approve");
+    let core = super::board()?.as_person(card)?;
+    let ws = api::workspace(&core)?;
     let k =
         core.post(&format!("/v1/workspaces/{ws}/machines/{}/approve", encode(name)), &json!({"fingerprint": fp}))?;
     println!("Approved {name} ({}): secrets can be sealed to it now.", k["fingerprint"].as_str().unwrap_or(fp));
     Ok(())
 }
 
-pub fn reject(core: &Core, name: &str) -> Result<()> {
-    let ws = api::workspace(core)?;
+pub fn reject(name: &str) -> Result<()> {
+    let card = Card::new(format!("Turn down the key {name} sent"), 1)
+        .route("POST", "/v1/workspaces/{ws}/machines/{machine}/reject");
+    let core = super::board()?.as_person(card)?;
+    let ws = api::workspace(&core)?;
     core.post(&format!("/v1/workspaces/{ws}/machines/{}/reject", encode(name)), &json!({}))?;
     println!("Turned down the key {name} sent: nothing is sealed to it.");
-    Ok(())
-}
-
-pub fn rename(core: &Core, old: &str, new: &str) -> Result<()> {
-    let got = core.post("/v1/admin/machines/rename", &json!({"old": old, "new": new}))?;
-    println!(
-        "{old} is now {new:?} ({} session(s)). Its agent must report under that name too:\n  name = \"{new}\" in \
-         its agent.toml, then restart its node (pointman restart).",
-        got["renamed"].as_i64().unwrap_or(0)
-    );
     Ok(())
 }
 
@@ -127,7 +122,7 @@ pub fn as_root(what: &str) -> Result<()> {
 }
 
 /// A user's home folder, from the password database.
-fn home_of(user: &str) -> Option<PathBuf> {
+pub(crate) fn home_of(user: &str) -> Option<PathBuf> {
     let name = std::ffi::CString::new(user).ok()?;
     // SAFETY: getpwnam_r writes only into `pw` and `buf`, which outlive the call; pw_dir points into `buf`
     let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
@@ -204,42 +199,28 @@ fn as_list(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or(&[])
 }
 
-/// Seconds since 1970 as this machine's local `YYYY-MM-DD HH:MM`.
-fn local_day_time(t: f64) -> String {
-    let t = t as libc::time_t;
-    // SAFETY: localtime_r writes only into `tm`, which lives for the call
-    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
-    if unsafe { libc::localtime_r(&t, &mut tm) }.is_null() {
-        return "?".into();
-    }
-    format!("{:04}-{:02}-{:02} {:02}:{:02}", tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday, tm.tm_hour, tm.tm_min)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn machines_and_their_keys() {
-        let machines = json!([
-            {"name": "studio", "sessions": 12, "seen": 1000.0},
-            {"name": "laptop", "sessions": 0, "seen": null}
-        ]);
+        let nodes = json!([{"name": "studio", "online": true}, {"name": "laptop", "online": false}]);
         let keys = json!([
             {"machine": "studio", "status": "approved", "fingerprint": "AAAA-BBBB"},
             {"machine": "nixos", "status": "pending", "fingerprint": "CCCC-DDDD"},
             {"machine": "old", "status": "changed", "fingerprint": "EEEE", "approved_fingerprint": "FFFF"},
             {"machine": "gone", "status": "rejected", "fingerprint": "9999"}
         ]);
-        let got = list_lines(as_list(&machines), as_list(&keys), &|t| format!("t{t}"));
+        let got = list_lines(as_list(&nodes), as_list(&keys));
         assert_eq!(
             got,
             [
-                format!("{:<24} 12 session(s), last seen t1000, key AAAA-BBBB approved", "studio"),
-                format!("{:<24} 0 session(s), last seen never", "laptop"),
-                format!("{:<24} no sessions yet, key CCCC-DDDD WAITING FOR APPROVAL", "nixos"),
-                format!("{:<24} no sessions yet, sent a new key EEEE (approved: FFFF)", "old"),
-                format!("{:<24} no sessions yet, key 9999 turned down", "gone"),
+                format!("{:<24} online, key AAAA-BBBB approved", "studio"),
+                format!("{:<24} offline", "laptop"),
+                format!("{:<24} no node, key CCCC-DDDD WAITING FOR APPROVAL", "nixos"),
+                format!("{:<24} no node, sent a new key EEEE (approved: FFFF)", "old"),
+                format!("{:<24} no node, key 9999 turned down", "gone"),
             ]
         );
     }
