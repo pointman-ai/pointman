@@ -417,6 +417,7 @@ let copied = NSPasteboard(name: NSPasteboard.Name("ai.aurelio.keyssmoke.copied")
     await settle(0.8)
     check("Rota dropped on a page panel, at 100% and 150%: each panel's size changes once, and the page fills its panel",
           wrong.isEmpty, (wrong + said).joined(separator: "; "))
+}
 
 /// A stand-in core for the sidebar's checks (James, thread 649 [11146]): over HTTP on a port of its own, as the app
 /// asks core. You (`/v1/me`), one project, your settings (PUT applies the keys sent), and a channel renamed, deleted and
