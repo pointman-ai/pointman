@@ -791,7 +791,9 @@ class EventOut(BaseModel):
                                   "or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | "
                                   "today.updated (Today's sections changed: `today` names them) | extension.updated "
                                   "(one of the workspace's extensions added, changed, removed, granted to an agent "
-                                  "or taken off one, installed, uninstalled or signed in to: `extension`)")
+                                  "or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | "
+                                  "approval.updated (yours: a command asking to act as you, and every change to it: "
+                                  "`approval`)")
     at: str
     workspace: str
     channel: str | None = None
@@ -829,6 +831,8 @@ class EventOut(BaseModel):
     node: "NodeOut | None" = Field(None, description="node.updated: the node as GET …/nodes lists it now")
     extension: "ExtensionChange | None" = Field(None, description="extension.updated: which extension, and how it "
                                                                   "changed (GET …/extensions has the list)")
+    approval: "ApprovalOut | None" = Field(None, description="approval.created / approval.updated (yours): a "
+                                                            "command on a machine asking to act as you, as it is now")
     needs_you: "list[NeedsYouItem] | None" = Field(None, description="needs_you.changed (yours): what's waiting on "
                                                                     "you now, as GET …/needs-you lists it")
     needs_records: "list[NeedRecordOut] | None" = Field(None, description="needs_you.changed (yours): the records "
@@ -982,6 +986,63 @@ class AgentOut(BaseModel):
     wakes: bool = Field(False, description="a node wakes it when it's mentioned")
     updated_at: str | None = None
     updated_by: str | None = Field(None, description="who last edited it (handle); none when imported")
+
+
+class ApprovalRoute(BaseModel):
+    method: str = Field(examples=["PUT"])
+    path: str = Field(examples=["/v1/workspaces/ws_1/extensions/*"], description="`*` for one segment")
+
+
+class ApprovalCall(BaseModel):
+    method: str
+    path: str
+    status: int | None = Field(None, description="its answer's; null while it runs")
+    at: str
+
+
+class ApprovalOut(BaseModel):
+    """A command on a machine asking to act as you, approved from your device (approvals.py; thread 10562 [11205],
+    [11215]): its card, and the calls it made once approved."""
+    id: str = Field(examples=["apr_12"])
+    person: str = Field(description="whose devices decide (a handle)")
+    machine: str
+    asked_by: str = Field(description="the node that asked (its token's name)")
+    command: str = Field(description="the command as typed")
+    summary: str
+    routes: list[ApprovalRoute]
+    limit: int = Field(description="how many calls at most")
+    request_sha256: str = Field(description="what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted "
+                                            "keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, "
+                                            "expires_at}, each as served here")
+    state: str = Field(description="pending | approved | denied | expired | done")
+    created_at: str
+    expires_at: str = Field(description="pending until then: decided by then, or expired")
+    approved_at: str | None = None
+    ends_at: str | None = Field(None, description="approved: its calls run until then (or done)")
+    decided_by_device: str | None = Field(None, description="the fingerprint of the device that approved or denied it")
+    calls: list[ApprovalCall] = []
+
+
+class ApprovalsPage(BaseModel):
+    items: list[ApprovalOut]
+
+
+class ApprovalAsk(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    machine: str = Field(min_length=1, max_length=64)
+    command: str = Field(max_length=1000)
+    summary: str = Field(max_length=200)
+    routes: list[ApprovalRoute] = Field(max_length=16)
+    limit: int
+    person: str | None = Field(None, max_length=64, description="an owner's handle; left out, the machine's owner")
+
+
+class ApprovalCallIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    machine: str = Field(min_length=1, max_length=64)
+    method: str = Field(max_length=8)
+    path: str = Field(max_length=2000)
+    body: object | None = None
 
 
 class ExtensionChange(BaseModel):
@@ -2076,6 +2137,12 @@ class Signed(BaseModel):
                                                       "one machine does")
     signature: str = Field(max_length=200, description='ECDSA P-256 over SHA-256 of "pointman-sig-v1\\n" + payload, '
                                                        "base64 of the raw r‖s (64 bytes)")
+
+
+class ApprovalSigned(BaseModel):
+    """An approval, signed by one of your devices that's in: its payload `{op: "approval", id, request_sha256, ws,
+    machine, ts, nonce}`."""
+    signed: Signed
 
 
 class DeviceSigned(BaseModel):

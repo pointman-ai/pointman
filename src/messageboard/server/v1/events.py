@@ -166,6 +166,14 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
         extensions = {r["id"]: ExtensionChange(id=r["extension"], change=r["change"]) for r in c.execute(
             f"SELECT id, extension, change FROM extension_changes WHERE id IN ({','.join('?' * len(changes))})",
             changes)}
+    approvals_ = {}     # each approval.created / approval.updated's approval as it is now (yours only: member_id)
+    if asked := list({r["subject"] for r in rows if r["kind"] in ("approval.created", "approval.updated")}):
+        from .. import approvals as approvals_mod
+        from .approvals import out as approval_out
+
+        for aid in asked:
+            if (a := approvals_mod.get(c, aid)) is not None:
+                approvals_[aid] = approval_out(c, a)
     nodes = {}          # (workspace, node) -> it as the workspace's list has it, for a node.updated
     for ws in {r["workspace_id"] for r in rows if r["kind"] == "node.updated"}:
         nodes |= {(ws, decode("node", n.id)): n for n in nodes_out(c, ctx, ws)}
@@ -201,7 +209,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                                                           "work.updated", "layout.updated", "config.updated",
                                                           "themes.updated", "project.updated", "channel.updated",
                                                           "node.updated", "needs_you.changed", "device.updated",
-                                                          "today.updated", "extension.updated", *MEMBERS)
+                                                          "today.updated", "extension.updated", "approval.created",
+                                                          "approval.updated", *MEMBERS)
                             or r["kind"].startswith("item.")
                             else encode("post", r["subject"]),
                             run=run, agent=agents.get(r["subject"]) if r["kind"] == "agent.updated" else None,
@@ -228,6 +237,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             member=members.get((r["workspace_id"], r["subject"])) if r["kind"] in MEMBERS else None,
                             node=nodes.get((r["workspace_id"], r["subject"])) if r["kind"] == "node.updated" else None,
                             extension=extensions.get(r["subject"]) if r["kind"] == "extension.updated" else None,
+                            approval=approvals_.get(r["subject"]) if r["kind"] in ("approval.created",
+                                                                                   "approval.updated") else None,
                             needs_you=needs.get(r["workspace_id"]) if r["kind"] == "needs_you.changed" else None,
                             needs_records=records.get(r["workspace_id"]) if r["kind"] == "needs_you.changed" else None,
                             today=TodayUpdated(sections=[s for s, bit in TODAY_BITS.items() if r["subject"] & bit],

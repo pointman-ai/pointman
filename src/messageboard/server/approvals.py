@@ -1,0 +1,256 @@
+"""A command on a machine that acts as a person, approved from their device (James, thread 10562 [11200]; irohnix's
+spec [11205], amended [11215]; pm-cli's routes [11217]). No person's token stays on a machine: the node's own token
+may only ask, and call inside an approval it asked for.
+
+- **Asking:** the node sends the command as typed, a one-line summary, the routes it will call (method and path, `*`
+  for one segment) and how many calls at most. Core keeps it as a card for the person (an owner of the machine's
+  workspace; the machine's owner when the node doesn't say), on each of their devices, for 10 minutes.
+- **Never new trust:** a card can't carry a route that makes a device, a pairing or a token, nor the node's, auth's,
+  admin's or approvals' own routes, so a hurried Approve never hands an agent a lasting way to act as its person.
+- **Approving:** one of the person's devices that's in signs `{op: "approval", id, request_sha256, ws, machine, ts,
+  nonce}`, where request_sha256 is the card's hash (`card_sha256`). Then for 2 minutes, or until the node says it's
+  done, the node's calls on the card's routes run as the person, up to the card's limit, each one kept on the card.
+- **Running a call:** core calls its own /v1 in process with a token of the person's it makes on approval and keeps
+  in memory only; it's deleted when the approval ends (and any left by a restart, when the next one ends).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import re
+import secrets
+
+from . import admin, board, db
+
+ASK_SECONDS = 600          # to be decided
+LIVE_SECONDS = 120         # to be used, once approved
+MAX_ROUTES, MAX_LIMIT = 16, 100
+MAX_COMMAND, MAX_SUMMARY = 1000, 200
+METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
+SEGMENT = re.compile(r"^[A-Za-z0-9._~%@:+-]+$")
+STATES = ("pending", "approved", "denied", "expired", "done")
+# what a card may never carry: routes that make a device, a pairing or a token (irohnix, [11225]), and the node's,
+# auth's, admin's, the stream's and approvals' own
+NEVER = [p.split("/")[1:] for p in (
+    "/v1/node", "/v1/auth", "/v1/admin", "/v1/stream", "/v1/me/pairings", "/v1/me/devices", "/v1/me/tokens",
+    "/v1/workspaces/*/tokens", "/v1/workspaces/*/approvals")]
+TOKEN_PREFIX = "approval:"
+
+# each approved approval's token of its person's, in memory only: {approval id: token}
+_live: dict[int, str] = {}
+
+
+class Refused(Exception):
+    def __init__(self, message: str, code: str = "invalid_request", status: int = 400):
+        super().__init__(message)
+        self.message, self.code, self.status = message, code, status
+
+
+# ---------------------------------------------------------------- routes on a card
+
+
+def _segments(path: str) -> list[str]:
+    """A path's or a pattern's segments, without its query; a pattern's `{name}` is `*`, one segment."""
+    return ["*" if x.startswith("{") and x.endswith("}") and len(x) > 2 else x
+            for x in path.split("?", 1)[0].split("/")[1:]]
+
+
+def _overlaps(pattern: list[str], never: list[str]) -> bool:
+    """A path the pattern matches could start with `never`."""
+    return len(pattern) >= len(never) and all(a == b or "*" in (a, b) for a, b in zip(pattern, never))
+
+
+def check_routes(routes) -> list[dict]:
+    if not isinstance(routes, list) or not 1 <= len(routes) <= MAX_ROUTES:
+        raise Refused(f"routes: 1 to {MAX_ROUTES} of them, each {{method, path}}")
+    out = []
+    for r in routes:
+        if not isinstance(r, dict) or set(r) - {"method", "path"}:
+            raise Refused("routes: each is {method, path}")
+        method, path = str(r.get("method") or "").upper(), r.get("path")
+        if method not in METHODS:
+            raise Refused(f"routes: method one of {', '.join(METHODS)}")
+        if not isinstance(path, str) or len(path) > 300 or not path.startswith("/v1/"):
+            raise Refused("routes: path a /v1/ route (`*` or `{name}` for one segment)")
+        parts = _segments(path)
+        if len(parts) < 3 or parts[1] not in ("workspaces", "me") or \
+                not all(x == "*" or SEGMENT.match(x) for x in parts) or "*" in parts[:2]:
+            raise Refused(f"routes: {path} isn't a route of a workspace's or yours (`/v1/workspaces/ws_1/…`, "
+                          "`/v1/me/…`)")
+        if any(_overlaps(parts, n) for n in NEVER):
+            raise Refused(f"routes: {method} {path} could make a device, a pairing or a token, or is the node's or "
+                          "an approval's own: only the apps or the server do that")
+        out.append({"method": method, "path": path})
+    return list({(r["method"], r["path"]): r for r in out}.values())
+
+
+def on_card(routes: list[dict], method: str, path: str) -> bool:
+    bare = path.split("?", 1)[0]
+    if "\\" in bare or "%2f" in bare.lower() or "%2e" in bare.lower() or "%5c" in bare.lower():
+        return False                # nothing that climbs out of its route once decoded
+    parts = bare.split("/")[1:]
+    if any(x in ("", ".", "..") or x.startswith("{") for x in parts) or any(_overlaps(parts, n) for n in NEVER):
+        return False
+    for r in routes:
+        want = _segments(r["path"])
+        if r["method"] == method and len(want) == len(parts) and \
+                all(w == "*" and x != "" or w == x for w, x in zip(want, parts)):
+            return True
+    return False
+
+
+# ---------------------------------------------------------------- the card
+
+
+def card_sha256(row: dict) -> str:
+    """The card's hash, which the device signs: canonical JSON (sorted keys, `,` and `:`, UTF-8 as it is, never
+    `\\u` escapes, as Swift writes it: approveapps, [11232]) of its command, routes, limit, machine and expiry, each
+    as ApprovalOut serves it."""
+    from .v1.common import iso
+
+    card = {"command": row["command"], "routes": row["routes"], "limit": row["lim"], "machine": row["machine"],
+            "expires_at": iso(row["expires_at"])}
+    return canonical_sha256(card)
+
+
+def canonical_sha256(card: dict) -> str:
+    return hashlib.sha256(json.dumps(card, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                          .encode("utf-8")).hexdigest()
+
+
+def _row(r) -> dict:
+    d = dict(r)
+    d["routes"] = db.loads(d["routes"], []) or []
+    d["calls"] = db.loads(d["calls"], []) or []
+    return d
+
+
+def get(conn, approval_id: int, *, lock: bool = False) -> dict | None:
+    r = conn.execute(f"SELECT * FROM approvals WHERE id = ?{' FOR UPDATE' if lock else ''}", (approval_id,)).fetchone()
+    return _row(r) if r is not None else None
+
+
+def ask(conn, *, workspace_id: int, person_id: int, machine: str, asked_by: str, command: str, summary: str,
+        routes, limit) -> dict:
+    """A new card (inside the caller's transaction)."""
+    command, summary = str(command or "").strip(), " ".join(str(summary or "").split())
+    if not command or len(command) > MAX_COMMAND:
+        raise Refused(f"command: the command as typed, at most {MAX_COMMAND} characters")
+    if not summary or len(summary) > MAX_SUMMARY:
+        raise Refused(f"summary: one line, at most {MAX_SUMMARY} characters")
+    if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
+        raise Refused(f"limit: how many calls at most, 1 to {MAX_LIMIT}")
+    routes = check_routes(routes)
+    t = db.now()
+    aid = conn.execute("""INSERT INTO approvals (workspace_id, person_id, machine, asked_by, command, summary, routes,
+                                                 lim, state, created_at, expires_at)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?) RETURNING id""",
+                       (workspace_id, person_id, machine, asked_by, command, summary, db.dumps(routes), limit, t,
+                        t + ASK_SECONDS)).fetchone()[0]
+    return get(conn, aid)
+
+
+def _end(conn, a: dict, state: str) -> dict:
+    """Over: its token gone, and its state set (approval.updated)."""
+    _live.pop(a["id"], None)
+    conn.execute("DELETE FROM tokens WHERE name = ?", (f"{TOKEN_PREFIX}{a['id']}",))
+    conn.execute("UPDATE approvals SET state = ? WHERE id = ?", (state, a["id"]))
+    return get(conn, a["id"])
+
+
+def current(conn, a: dict) -> dict:
+    """As it is now: a card nobody decided in time has expired, and an approval past its two minutes is done
+    (inside the caller's transaction)."""
+    t = db.now()
+    if a["state"] == "pending" and t > a["expires_at"]:
+        return _end(conn, a, "expired")
+    if a["state"] == "approved" and (t > a["ends_at"] or a["id"] not in _live):
+        return _end(conn, a, "done")       # (core restarted since: its token went with it)
+    return a
+
+
+def approve(conn, a: dict, member_id: int, signed, ws: str) -> dict:
+    """Approved, signed by one of the person's devices that's in (inside the caller's transaction)."""
+    from . import devices
+
+    a = current(conn, a)
+    if a["state"] != "pending":
+        raise Refused(f"it's {a['state']}: nothing to approve", "conflict", 409)
+    expected = {"op": "approval", "id": f"apr_{a['id']}", "request_sha256": card_sha256(a), "machine": a["machine"]}
+    try:
+        signer, payload = devices.signed_in(conn, member_id, signed, expected, devices.roots_of(conn, member_id), ws)
+        devices.once(conn, payload["nonce"])
+    except devices.Refused as e:
+        raise Refused(e.message, "forbidden" if e.status == 403 else "invalid_request", e.status) from None
+    # a token of the person's, for its calls, in memory only (gone when it ends; any a restart left, at the next end)
+    conn.execute(f"DELETE FROM tokens WHERE name LIKE '{TOKEN_PREFIX}%' AND name <> ? AND NOT EXISTS "
+                 f"(SELECT 1 FROM approvals x WHERE x.state = 'approved' AND '{TOKEN_PREFIX}' || x.id = tokens.name)",
+                 (f"{TOKEN_PREFIX}{a['id']}",))
+    token = f"mb_{secrets.token_urlsafe(24)}"
+    conn.execute("INSERT INTO tokens (name, role, token_hash, member_id, created_at) VALUES (?, 'member', ?, ?, ?)",
+                 (f"{TOKEN_PREFIX}{a['id']}", admin.hash_token(token), a["person_id"], db.now()))
+    _live[a["id"]] = token
+    t = db.now()
+    conn.execute("""UPDATE approvals SET state = 'approved', approved_at = ?, ends_at = ?, decided_by_device = ?
+                    WHERE id = ?""", (t, t + LIVE_SECONDS, signer, a["id"]))
+    return get(conn, a["id"])
+
+
+def deny(conn, a: dict, device: str | None = None) -> dict:
+    a = current(conn, a)
+    if a["state"] != "pending":
+        raise Refused(f"it's {a['state']}: nothing to deny", "conflict", 409)
+    conn.execute("UPDATE approvals SET decided_by_device = ? WHERE id = ?", (device, a["id"]))
+    return _end(conn, a, "denied")
+
+
+def done(conn, a: dict) -> dict:
+    a = current(conn, a)
+    return _end(conn, a, "done") if a["state"] == "approved" else a
+
+
+def start_call(conn, a: dict, method: str, path: str) -> tuple[str, int]:
+    """A call the node may make now, counted on the card before it runs (inside the caller's transaction, the row
+    locked): the person's token for it, and the call's place in `calls`. Refused with why otherwise."""
+    a = current(conn, a)
+    if a["state"] in ("expired", "done", "denied"):
+        raise Refused(f"it's {a['state']}", "expired" if a["state"] != "denied" else "not_approved", 403)
+    if a["state"] != "approved":
+        raise Refused("it isn't approved yet", "not_approved", 403)
+    method = method.upper()
+    if not isinstance(path, str) or not path.startswith("/v1/") or not on_card(a["routes"], method, path):
+        raise Refused(f"{method} {path} isn't on the card", "not_on_card", 403)
+    if len(a["calls"]) >= a["lim"]:
+        raise Refused(f"the card's limit, {a['lim']} calls, is reached", "limit_reached", 403)
+    calls = [*a["calls"], {"method": method, "path": path, "status": None, "at": db.now()}]
+    conn.execute("UPDATE approvals SET calls = ? WHERE id = ?", (db.dumps(calls), a["id"]))
+    return _live[a["id"]], len(calls) - 1
+
+
+def end_call(conn, approval_id: int, index: int, status: int) -> None:
+    a = get(conn, approval_id)
+    if a is None or index >= len(a["calls"]):
+        return
+    a["calls"][index]["status"] = status
+    conn.execute("UPDATE approvals SET calls = ? WHERE id = ?", (db.dumps(a["calls"]), approval_id))
+
+
+def owners(conn, workspace_id: int) -> list[int]:
+    return [r[0] for r in conn.execute("SELECT member_id FROM workspace_members WHERE workspace_id = ? AND role = 'owner'",
+                                       (workspace_id,))]
+
+
+def person_for(conn, workspace_id: int, machine: str, handle: str | None) -> int:
+    """Whose card it is: the handle named, an owner of the workspace; else the machine's owner."""
+    from . import person_config
+
+    if handle:
+        m = board.member_by_handle(conn, handle.strip().lstrip("@").lower())
+        if m is None or m["id"] not in owners(conn, workspace_id):
+            raise Refused(f"person: @{handle.lstrip('@')} isn't an owner of this machine's workspace")
+        return m["id"]
+    member = person_config.owner_of(conn, machine)
+    if member is None or member not in owners(conn, workspace_id):
+        raise Refused("person: name the owner whose device approves it (this machine has no owner core knows)")
+    return member
