@@ -30,6 +30,7 @@ struct MainWindow: View {
         .sheet(item: Binding(get: { model.letInAsked }, set: { model.letInAsked = $0 })) {
             LetInSheet(id: $0.id).frame(minWidth: 420, minHeight: 260)
         }
+        .sheet(item: Binding(get: { model.approvalAsked }, set: { model.approvalAsked = $0 })) { ApprovalSheet(asked: $0) }
         .overlay(alignment: .top) {
             if let notice = model.notice {
                 Text(notice).font(.callout.weight(.medium))

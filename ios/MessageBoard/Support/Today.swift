@@ -190,6 +190,11 @@ struct TodayView: View {
                 .padding(.horizontal, Space.l).padding(.top, Space.s)
                 .frame(maxWidth: 640, alignment: .leading)
                 .frame(maxWidth: .infinity)
+            // a command on one of your machines asking to act as you, with Approve right here
+            ApprovalCards()
+                .padding(.horizontal, Space.l).padding(.top, Space.s)
+                .frame(maxWidth: 640, alignment: .leading)
+                .frame(maxWidth: .infinity)
             TodayContent(page: store.shown ?? .waiting, order: order, loaded: store.loaded, refusal: store.refusal,
                          send: { section, input in store.send(section, input, model) },
                          openPane: { opened = $0 })

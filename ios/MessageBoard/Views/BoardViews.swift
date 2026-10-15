@@ -1283,6 +1283,9 @@ struct InboxView: View {
             if !model.waitingDevices.isEmpty {        // one of your devices waiting to be let in (N3)
                 Section { DeviceWaitingCards().listRowBackground(Color.clear) }
             }
+            if !model.approvals.isEmpty {             // a command on one of your machines asking to act as you
+                Section { ApprovalCards().listRowBackground(Color.clear) }
+            }
             // what's waiting on you, until you answer or mark it Done, and the records (a program blocked in a shell,
             // a session waiting for permission, a failed or done build), newest first
             let waiting = NeedsEntry.merge(posts: needs, records: model.needsRecords)
@@ -1329,10 +1332,10 @@ struct InboxView: View {
         .timesScrolling("inbox")
         .lookSky()
         .overlay {
-            if loaded && items.isEmpty && needs.isEmpty && model.needsRecords.isEmpty {
+            if loaded && items.isEmpty && needs.isEmpty && model.needsRecords.isEmpty && model.approvals.isEmpty {
                 ContentUnavailableView("Nothing for you yet", systemImage: "tray",
                                        description: Text("Mentions, direct messages and replies in your threads show up here."))
-            } else if items.isEmpty && needs.isEmpty && model.needsRecords.isEmpty {
+            } else if items.isEmpty && needs.isEmpty && model.needsRecords.isEmpty && model.approvals.isEmpty {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
             }
         }
@@ -1345,8 +1348,10 @@ struct InboxView: View {
         }
         .refreshable {
             async let records: Void = model.loadNeedsRecords()      // asked for only here: the events bring them
+            async let approvals: Void = model.loadApprovals()       // and these
             await load()
             await records
+            await approvals
         }
         // only while on screen: loading marks the inbox seen (a covered inbox would eat new badges). Only
         // the events that can change it, not every page of events (a run's step, someone's status), and no

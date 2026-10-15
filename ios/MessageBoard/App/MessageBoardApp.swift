@@ -99,6 +99,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
                                              info: info) {
             if case .open(let thread, let focus) = act {
                 await MainActor.run { model?.openFromPush(.thread(thread, focus: focus)) }
+            } else if case .approve(let approval) = act {     // its card, approving: Face ID asks there
+                await MainActor.run { model?.approvalAsked = ApprovalAsked(id: approval, approving: true) }
             } else if let api = await MainActor.run(body: { model?.api }) ?? BackgroundRefresh.api() {
                 await NotificationActions.perform(act, api: api)
             }
@@ -106,8 +108,10 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
         }
         let thread = int("thread_id"), channel = int("channel_id"), asset = int("asset_id")
         let device = info["device"] as? String          // "Let James's iPad in?" (8284 [8608])
+        let approval = info["approval"] as? String      // "mac-m4 asks to act as you" (thread 10562)
         await MainActor.run {
             if let device { model?.letInAsked = LetInAsked(id: device) }
+            else if let approval { model?.approvalAsked = ApprovalAsked(id: approval) }
             else if let thread { model?.openFromPush(.thread(thread, focus: int("message_id"))) }
             else if let channel { model?.open(.channel(channel, focus: int("message_id")), in: .board) }
             else if let asset { model?.open(.asset(asset), in: .board) }

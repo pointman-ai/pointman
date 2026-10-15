@@ -1,4 +1,5 @@
 import AppKit
+import CryptoKit
 import GhosttyTerminal
 import SwiftUI
 
@@ -1830,6 +1831,70 @@ Task { @MainActor in
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
     await settle(0.8)
     check("zoomed in or out, a click reaches the window's views where they're drawn", zoomMisses.isEmpty, zoomMisses.joined(separator: "; "))
+
+    // 14. an approval by keys (thread 10562; James, 5179 [5994]): j onto its card in Needs you, ↩ approves it after the
+    // owner's check (Touch ID or the password; a stand-in here, as is the key, in memory), ⌫ denies the next, and e
+    // dismisses a decided one. Last: core is a stand-in from here on
+    var checksAsked: [String] = []
+    AppModel.approvalCheck = { checksAsked.append($0) }
+    let approvalKey = P256.Signing.PrivateKey()
+    AppModel.approvalKey = { approvalKey }
+    let approvalsSent = Locked<[String]>([])
+    let iso = ISO8601DateFormatter()
+    iso.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    func approval(_ id: String, _ command: String, age: Double, state: String = "pending") -> Approval {
+        let a = Approval(id: id, person: "james", machine: "mac-m4", askedBy: "mac-m4", command: command, summary: "Grant linear",
+                         routes: [.init(method: "PUT", path: "/v1/workspaces/ws_1/extensions/linear/agents/*")], limit: 2,
+                         requestSHA256: "", state: state, createdAt: iso.string(from: Date(timeIntervalSinceNow: -age)),
+                         expiresAt: iso.string(from: Date(timeIntervalSinceNow: 600 - age)))
+        return Approval(id: a.id, person: a.person, machine: a.machine, askedBy: a.askedBy, command: a.command, summary: a.summary,
+                        routes: a.routes, limit: a.limit, requestSHA256: a.cardSHA256, state: state, createdAt: a.createdAt,
+                        expiresAt: a.expiresAt)
+    }
+    let grant = approval("apr_1", "pm grant linear loupe", age: 10), revoke = approval("apr_2", "pm revoke linear cairn", age: 20)
+    func out(_ a: Approval, _ state: String) -> Data {
+        let json: [String: Any] = ["id": a.id, "person": a.person, "machine": a.machine, "asked_by": a.askedBy, "command": a.command,
+                                   "summary": a.summary, "routes": a.routes.map { ["method": $0.method, "path": $0.path] },
+                                   "limit": a.limit, "request_sha256": a.requestSHA256, "state": state, "created_at": a.createdAt,
+                                   "expires_at": a.expiresAt, "calls": [Any]()]
+        return (try? JSONSerialization.data(withJSONObject: json)) ?? Data()
+    }
+    guard let smokeAPI = model.api else { stop("no API") }
+    BoardV1.answer(smokeAPI, with: StubTransport { method, path, _ in
+        approvalsSent.withLock { $0.append("\(method) \(path)") }
+        if path.hasSuffix("/me") {
+            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+        }
+        if path.hasSuffix("/apr_1/approve") { return (200, out(grant, "approved")) }
+        if path.hasSuffix("/apr_2/deny") { return (200, out(revoke, "denied")) }
+        return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+    })
+    _ = try? await model.workspaceID(BoardV1(smokeAPI))                 // an owner's: approvals are theirs
+    model.keepApprovals([grant, revoke])
+    nav.sidebar = .needsYou
+    await settle(1.0)
+    nav.listFocus = true
+    await settle(0.6)
+    await press("j", window: window)                                    // the newest approval, first in the list
+    await settle(0.3)
+    await press("enter", window: window)
+    for _ in 0..<20 where model.approvals.first(where: { $0.id == "apr_1" })?.state != "approved" { await settle(0.25) }
+    let approvedByKey = model.approvals.first { $0.id == "apr_1" }?.state == "approved"
+    let posted = approvalsSent.withLock { $0 }.contains { $0.hasPrefix("POST") && $0.hasSuffix("/approvals/apr_1/approve") }
+    check("↩ on an approval asks the owner's check, then signs and sends Approve",
+          approvedByKey && posted && checksAsked == ["let mac-m4 run pm grant linear loupe as you"],
+          "approved \(approvedByKey), posted \(posted), checks \(checksAsked), keys in \(String(describing: nav.keysIn))")
+    await press("j", window: window)                                    // the other
+    await settle(0.3)
+    await press("delete", window: window)
+    for _ in 0..<20 where model.approvals.first(where: { $0.id == "apr_2" })?.state != "denied" { await settle(0.25) }
+    let deniedByKey = model.approvals.first { $0.id == "apr_2" }?.state == "denied"
+    check("⌫ on an approval denies it, with no check", deniedByKey && checksAsked.count == 1,
+          "denied \(deniedByKey), checks \(checksAsked.count), sent \(approvalsSent.withLock { $0 }.filter { $0.contains("approvals") })")
+    await press("e", window: window)                                    // decided: dismissed
+    await settle(0.5)
+    check("e on a decided approval dismisses it", !model.shownApprovals().contains { $0.id == "apr_2" } && model.approvalsWaiting == 0,
+          "shown \(model.shownApprovals().map(\.id)), waiting \(model.approvalsWaiting)")
 
     let failed = results.filter { !$0.1 }
     print("\(results.count - failed.count) of \(results.count) passed")

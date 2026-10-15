@@ -86,9 +86,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         func int(_ key: String) -> Int? { (info[key] as? Int) ?? (info[key] as? NSNumber)?.intValue }
         let thread = int("thread_id"), message = int("message_id")
         let device = info["device"] as? String          // "Let James's iPad in?" (8284 [8608])
+        let approval = info["approval"] as? String      // "mac-m4 asks to act as you" (thread 10562)
         await MainActor.run {
             NSApp.activate()
             if let device { model?.letInAsked = LetInAsked(id: device) }
+            else if let approval { model?.approvalAsked = ApprovalAsked(id: approval) }
             else if let thread {
                 model?.engagements.note(.thread(thread), .push)
                 nav?.open(.thread(thread, focus: message))

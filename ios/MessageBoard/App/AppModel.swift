@@ -72,6 +72,17 @@ final class AppModel {
     var needsRecords: [NeedRecord] = [] {
         didSet { if !restoring { disk?.save(needsRecords: needsRecords) } }
     }
+    /// Commands on your machines asking to act as you (Support/Approvals.swift): those pending from GET …/approvals,
+    /// then each approval.created and approval.updated. An owner's only
+    var approvals: [Approval] = []
+    /// the approvals this device approved or denied, whose cards stay (with the calls that ran) until dismissed
+    var approvalsDecidedHere: Set<String> = []
+    /// the next time an open approval runs out, when its card and the badge go
+    @ObservationIgnored var approvalsExpiry: Task<Void, Never>?
+    /// approvals being approved or denied now: a second press (another card of it, a key) waits for the first
+    @ObservationIgnored var approvalsDeciding: Set<String> = []
+    /// Return or ⌫ on the Mac for the approval whose card has the keys
+    var approvalPress: ApprovalPress?
     /// why the last board refresh failed (offline or not), until one works
     var boardError: LoadFailure?
 
@@ -172,6 +183,8 @@ final class AppModel {
     var keyCheck: MachineKeyCheck?
     /// a device a push asked to let in ("Let James's iPad in?"; Support/TrustedDevices.swift, LetInSheet)
     var letInAsked: LetInAsked?
+    /// the approval a push opened (ApprovalSheet)
+    var approvalAsked: ApprovalAsked?
     /// a pointman://workspace/<name> link to sign in to (the console's Open; openWorkspace(_:), SignInViews.swift)
     var workspaceLink: WorkspaceLink?
     private var following: URL?
@@ -715,6 +728,7 @@ final class AppModel {
             if eventCursor != nil, !recordsAsked {
                 recordsAsked = true
                 Task { await loadNeedsRecords() }
+                Task { await loadApprovals() }          // and the approvals waiting on you (owners')
             }
             let v1 = BoardV1.following(api)
             do {
@@ -730,6 +744,7 @@ final class AppModel {
                     for id in channels.map(\.id) { channelRevs[id] = eventCursor }
                     gaps += 1
                     Task { await loadNeedsRecords() }           // a needs_you.changed may be in the gap
+                    Task { await loadApprovals() }              // and an approval.created
                     Task { await refreshConfig(force: true) }   // a config.updated may be in the gap
                     Task { await refreshThemes(force: true) }   // and a themes.updated
                     Task { await refreshStatus() }              // and a node.updated
@@ -918,6 +933,8 @@ final class AppModel {
             }
         case "device.updated":                              // one of yours registered, let in or removed (N3)
             Task { await refreshDevices() }
+        case "approval.created", "approval.updated":        // a command asking to act as you, and each change to it
+            if let a = e.approval { keepApproval(V1Models.approval(a)) }
         case "needs_you.changed":
             if let records = e.needsRecords { keepNeedsRecords(records.compactMap(V1Models.needRecord)) }   // a core before records sends none
             guard let list = e.needsYou else { return true }
@@ -1009,9 +1026,9 @@ final class AppModel {
         countNeedsYou()
     }
 
-    /// The badge: the posts waiting on you, and the records.
-    private func countNeedsYou() {
-        let n = (needsYouCache?.count ?? 0) + needsRecords.count
+    /// The badge: the posts waiting on you, the records, and the approvals.
+    func countNeedsYou() {
+        let n = (needsYouCache?.count ?? 0) + needsRecords.count + approvalsWaiting
         if n != needsYou { needsYou = n }
     }
 
@@ -1091,6 +1108,8 @@ final class AppModel {
         restoring = true
         needsRecords = []
         restoring = false
+        approvals = []                                   // another board's, or none
+        approvalsDecidedHere = []
         countNeedsYou()
     }
 
