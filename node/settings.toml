@@ -311,7 +311,7 @@ notes = "This machine's agents. Core's wakes carry what a run needs, so the node
 [[group.setting]]
 key = "claude"
 type = "path"
-default_doc = "`claude` on PATH, else in /opt/homebrew/bin, ~/.local/bin, /usr/local/bin or ~/.claude/local"
+default_doc = "`claude` on PATH, else in /opt/homebrew/bin, ~/.local/bin, /usr/local/bin or ~/.claude/local, else the node's copy from `pointman add claude`"
 doc = "The Claude Code an agent opens in."
 source = "node/src/cli/setup.rs"
 
@@ -452,6 +452,13 @@ type = "string"
 default_doc = "the board's MCP server in `~/.claude.json` for the session's folder"
 doc = "The token `pointman channel` and `pointman mcp` act with."
 source = "node/src/cli/board/channel.rs"
+
+[[group.setting]]
+key = "POINTMAN_CLIENTS_IN"
+type = "path"
+default_doc = "PATH, Homebrew's and the usual folders, then the node's own copies"
+doc = "Where claude, codex and gemini are looked for, and nowhere else (tests): what `pointman list` shows and what `pointman add` sees installed."
+source = "node/src/clients.rs"
 
 [[group.setting]]
 key = "POINTMAN_EXTENSIONS_PYTHON"
@@ -647,7 +654,7 @@ source = "node/src/main.rs"
 [[group.setting]]
 key = "--claude-bin"
 type = "path"
-default_doc = "`claude` on PATH, else in /opt/homebrew/bin, ~/.local/bin, /usr/local/bin or ~/.claude/local"
+default_doc = "`claude` on PATH, else in /opt/homebrew/bin, ~/.local/bin, /usr/local/bin or ~/.claude/local, else the node's copy from `pointman add claude`"
 doc = "The Claude Code agents run."
 source = "node/src/main.rs"
 
@@ -694,7 +701,7 @@ hidden = true
 [[group.setting]]
 key = "--health-tools"
 type = "path"
-doc = "Tests: the only folder node health finds claude, codex, gemini, brew and npm in."
+doc = "Tests: the only folder node health, wakes and spawns find claude, codex, gemini, brew and npm in."
 source = "node/src/main.rs"
 hidden = true
 
