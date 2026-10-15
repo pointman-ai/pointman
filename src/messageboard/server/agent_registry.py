@@ -192,9 +192,8 @@ def edit(conn, member_id: int, workspace_id: int, editor_id: int, changes: dict)
         # connectors only: any other server is the workspace's, which says its agents (one granted before stays)
         had = set(behaviors(old["mcp_servers"])) if old else set()
         if new := [s for s in behaviors(changes["mcp_servers"]) if not s.startswith(CONNECTOR) and s not in had]:
-            raise Invalid(f"mcp_servers: {new[0]} isn't a claude.ai connector. The workspace's MCP servers say which "
-                          f"agents they're for: add this one to {new[0]}'s agents (Settings › MCP servers, or "
-                          f"`pointman mcp-servers edit {new[0]} --agents …`)")
+            raise Invalid(f"mcp_servers: {new[0]} isn't a claude.ai connector. The workspace's MCP servers are "
+                          f"granted to agents themselves: `pm grant {new[0]} <agent>`")
     if old is None:
         conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, source, updated_at, updated_by)
                         VALUES (?, ?, 'core', ?, ?)""", (member_id, workspace_id, db.now(), editor_id))

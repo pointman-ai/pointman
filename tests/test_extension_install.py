@@ -34,21 +34,24 @@ def test_install_and_remove_from_the_apps(env, tmp_path):  # noqa: F811
     assert not any("__pycache__" in n for n in names)
     assert c.get("/v1/extensions/blender/package", headers=mac).headers["x-mb-sha256"] == r.headers["x-mb-sha256"]
 
-    # only owners, through an app, and only for a machine that's online
-    ask = {"machine": "studio"}
+    # only owners, through an app, and only for a machine with a node in the workspace
+    ask = {"nodes": ["studio"]}
     assert c.post("/v1/workspaces/ws_1/extensions/blender/install", json=ask, headers=scene).status_code == 403
-    r = c.post("/v1/workspaces/ws_1/extensions/blender/install", json=ask, headers=james)
-    assert r.status_code == 404 and "no machine called 'studio'" in r.text
+    r = c.post("/v1/workspaces/ws_1/extensions/blender/install", json={"nodes": ["nowhere"]}, headers=james)
+    assert r.status_code == 404 and "no node on nowhere" in r.text
     hb = {"info": {"hostname": "studio", "detected": ["blender"]}}
     assert c.post("/v1/node/agent/heartbeat", json=hb, headers=mac).status_code == 200
     blender = next(i for i in c.get("/v1/workspaces/ws_1/extensions", headers=james).json() if i["id"] == "blender")
-    assert blender["could_add"] == ["studio"]
+    assert blender["could_add"] == ["studio"] and blender["scope"] == []
     r = c.post("/v1/workspaces/ws_1/extensions/blender/install", json=ask, headers=james)
     assert r.status_code == 202
-    rid = r.json()["request"]
-    assert r.json()["job"] == f"job_{rid}"
+    assert (r.json()["extension"], r.json()["scope"], [j["machine"] for j in r.json()["jobs"]]) == \
+        ("blender", ["studio"], ["studio"])
+    rid = int(r.json()["jobs"][0]["job"].removeprefix("job_"))
     job = c.get(f"/v1/workspaces/ws_1/jobs/job_{rid}", headers=james)       # in this workspace's jobs
     assert job.status_code == 200 and job.json()["kind"] == "extension.install"
+    blender = next(i for i in c.get("/v1/workspaces/ws_1/extensions", headers=james).json() if i["id"] == "blender")
+    assert blender["scope"] == ["studio"]
 
     # the node on studio is sent it, fetches the package for its platform, installs and starts it
     with stream_node(c, mac, node="studio", machine="studio", kinds=["extension.install", "extension.remove"]) as n:
@@ -62,14 +65,55 @@ def test_install_and_remove_from_the_apps(env, tmp_path):  # noqa: F811
         job = c.get(f"/v1/workspaces/ws_1/jobs/job_{rid}", headers=james).json()
         assert job["status"] == "done" and job["message"] == "Blender 0.1.0 is running on studio"
 
-        # the old paths ask the same of the node until the apps move (MB-237); uninstall turns it off
-        for path, kind in (("integrations/blender/install", "extension.install"),
-                           ("integrations/blender/remove", "extension.remove"),
-                           ("extensions/blender/uninstall", "extension.remove")):
-            r = c.post(f"/v1/workspaces/ws_1/{path}", json=ask, headers=james)
-            assert r.status_code == 202 and r.json()["kind"] == kind
-            cmd = n.command()
-            assert (cmd["id"], cmd["kind"], cmd["params"]["id"]) == (r.json()["request"], kind, "blender")
-            n.report(cmd["id"], "done", "blender is off on studio" if kind == "extension.remove" else "running")
+        # uninstall turns it off there, and it's meant to be nowhere now; the old paths are gone
+        for path in ("integrations/blender/install", "integrations/blender/remove"):
+            assert c.post(f"/v1/workspaces/ws_1/{path}", json={"machine": "studio"}, headers=james).status_code \
+                in (404, 405)
+        r = c.post("/v1/workspaces/ws_1/extensions/blender/uninstall", json=ask, headers=james)
+        assert r.status_code == 202 and r.json()["scope"] == []
+        cmd = n.command()
+        assert (cmd["id"], cmd["kind"], cmd["params"]["id"]) == \
+            (int(r.json()["jobs"][0]["job"].removeprefix("job_")), "extension.remove", "blender")
+        n.report(cmd["id"], "done", "blender is off on studio")
         job = c.get(f"/v1/workspaces/ws_1/jobs/job_{cmd['id']}", headers=james).json()
         assert (job["kind"], job["status"], job["message"]) == ("extension.remove", "done", "blender is off on studio")
+
+
+def test_every_node_unless_it_says_and_one_that_connects_later_gets_it(env):  # noqa: F811
+    from messageboard.server import db
+
+    c, mac = env["client"], env["mac"]
+    james = app_token(env["data"], "james", "iPhone")
+    conn = db.connect(env["data"] / "board.db")
+    installs = lambda: [r[0] for r in conn.execute(  # noqa: E731
+        "SELECT machine FROM requests WHERE kind = 'extension.install' ORDER BY id")]
+    # no nodes named: every node, ones that come later too; none is there now, so nothing's sent yet
+    r = c.post("/v1/workspaces/ws_1/extensions/blender/install", json={}, headers=james)
+    assert r.status_code == 202 and (r.json()["scope"], r.json()["jobs"]) == ("all", [])
+    entry = next(i for i in c.get("/v1/workspaces/ws_1/extensions", headers=james).json() if i["id"] == "blender")
+    assert entry["scope"] == "all"
+    kinds = ["extension.install", "extension.remove"]
+    # studio's node connects without it: it's sent the install, once for this scope
+    with stream_node(c, mac, node="studio", machine="studio", kinds=kinds) as n:
+        cmd = n.command()
+        assert (cmd["kind"], cmd["params"]["id"]) == ("extension.install", "blender")
+        n.report(cmd["id"], "failed", "not allowed on this machine")
+    with stream_node(c, mac, node="studio", machine="studio", kinds=kinds):
+        pass
+    assert installs() == ["studio"]
+    # a change of scope asks again, unless the node runs it already
+    c.post("/v1/workspaces/ws_1/extensions/blender/install", json={"want": ">=0.1"}, headers=james)
+    running = [{"id": "blender", "version": "0.1.0", "state": "running"}]
+    with stream_node(c, mac, node="studio", machine="studio", kinds=kinds, extensions=running):
+        pass
+    assert installs() == ["studio"]
+    # an MCP server isn't installed: its own record says its nodes
+    c.put("/v1/workspaces/ws_1/extensions/linear", json={"kind": "mcp", "url": "https://mcp.linear.app/mcp"},
+          headers=james)
+    r = c.post("/v1/workspaces/ws_1/extensions/linear/install", json={}, headers=james)
+    assert r.status_code == 400 and "its own record" in r.text
+    # uninstalled everywhere: meant to be nowhere, and a node that connects isn't sent it
+    r = c.post("/v1/workspaces/ws_1/extensions/blender/uninstall", json={}, headers=james)
+    assert r.status_code == 202 and r.json()["scope"] == []
+    assert next(i for i in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()
+                if i["id"] == "blender")["scope"] == []

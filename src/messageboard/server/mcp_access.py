@@ -73,10 +73,10 @@ def request(conn, agent_id: int, server: str, reason: str, thread_id: int) -> in
             have = ", ".join(sorted(servers)) or "none yet"
             raise board.BoardError(f"the workspace has no MCP server called {server} (it has: {have}). A claude.ai "
                                    "connector is asked for as \"claude.ai <its name>\". Never ask a person to add a "
-                                   "server by hand: say what you need it for, and an owner adds it in Settings › MCP "
-                                   "servers")
+                                   "server by hand: say what you need it for, and an owner adds it in Settings › "
+                                   "Extensions (`pm add`)")
         s = servers[server]
-        if s["agents"] == "all" or agent["handle"] in s["agents"]:
+        if agent["handle"] in s["agents"]:
             off = "" if mcp_servers.applies(s, agent["handle"], machine) else \
                 f", but it isn't on {machine or 'your machine'}: an owner adds that machine to its nodes"
             raise board.BoardError(f"you have {server} already{off}")

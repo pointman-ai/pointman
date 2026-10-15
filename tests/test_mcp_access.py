@@ -25,9 +25,13 @@ def setup(env):
 
 def linear(c, james, **more):
     """The workspace's linear server, for no agent yet."""
-    r = c.post("/v1/workspaces/ws_1/mcp-servers", json={"name": "linear", "url": "https://mcp.linear.app/mcp",
-                                                        "agents": [], **more}, headers=james)
-    assert r.status_code == 201, r.text
+    r = c.put("/v1/workspaces/ws_1/extensions/linear", json={"kind": "mcp", "url": "https://mcp.linear.app/mcp", **more},
+              headers=james)
+    assert r.status_code == 200, r.text
+
+
+def linear_agents(c, james) -> list[str]:
+    return next(e for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json() if e["id"] == "linear")["agents"]
 
 
 def test_an_agent_asks_a_person_allows_and_its_next_run_has_it(world):
@@ -40,13 +44,13 @@ def test_an_agent_asks_a_person_allows_and_its_next_run_has_it(world):
     assert ask["meta"]["decision"]["options"] == ["Allow linear", "Not now"]
     # only the workspace's servers (not one on the machine alone, like an extension's), never the board
     for server, why in (("spacesheep", "has no MCP server called spacesheep (it has: linear)"),
-                        ("message-board", "server:"), ("sentry", "Settings › MCP servers")):
+                        ("message-board", "server:"), ("sentry", "Settings › Extensions")):
         text, err = call(c, scene, "request_access", server=server, reason="x", thread_id=root)
         assert err and why in text, (server, text)
     # the person allows it: scene is on the server's agents, audited, and the answer @mentions it (which wakes it)
     r = c.post(f"/v1/workspaces/ws_1/posts/post_{ask['id']}/answer", json={"choice": 1}, headers=james)
     assert r.status_code == 200 and r.json()["reply"]["text"].startswith("@scene Option 1")
-    assert c.get("/v1/workspaces/ws_1/mcp-servers", headers=james).json()[0]["agents"] == ["scene"]
+    assert linear_agents(c, james) == ["scene"]
     assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["mcp_servers"] == []
     audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
     assert any(a["action"] == "agent.mcp_grant" and a["detail"]["server"] == "linear" for a in audit)
@@ -57,8 +61,8 @@ def test_an_agent_asks_a_person_allows_and_its_next_run_has_it(world):
     assert [s["name"] for s in wake["mcp_records"]] == ["linear"] and wake["mcp_servers"] == []
     text, err = call(c, scene, "request_access", server="linear", reason="again", thread_id=root)
     assert err and "you have linear already" in text
-    # one for every agent, but not on its machine: it has it, and is told why it can't use it
-    c.patch("/v1/workspaces/ws_1/mcp-servers/linear", json={"agents": "all", "nodes": ["laptop"]}, headers=james)
+    # its, but not on its machine: it has it, and is told why it can't use it
+    linear(c, james, nodes=["laptop"])
     text, err = call(c, scene, "request_access", server="linear", reason="again", thread_id=root)
     assert err and "isn't on studio" in text
 
@@ -90,8 +94,7 @@ def test_an_agent_asks_for_a_claude_ai_connector_by_its_name(env):
 def test_not_now_or_an_agent_answering_grants_nothing(env):
     c, james, mac, scene, conn, root = setup(env)
     linear(c, app_token(env["data"], "james", "iPhone"))
-    agents = lambda: c.get("/v1/workspaces/ws_1/mcp-servers", headers=app_token(env["data"], "james", "x")  # noqa: E731
-                           ).json()[0]["agents"]
+    agents = lambda: linear_agents(c, app_token(env["data"], "james", "x"))  # noqa: E731
     call(c, scene, "request_access", server="linear", reason="to file the bugs", thread_id=root)
     ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
     c.post(f"/v1/workspaces/ws_1/posts/post_{ask['id']}/answer", json={"choice": 2}, headers=james)
