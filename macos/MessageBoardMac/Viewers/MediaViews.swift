@@ -12,9 +12,11 @@ import WebKit
 
 struct VideoView: NSViewRepresentable {
     let player: AVPlayer
+    /// the page it's on has scrolled it part-way out of sight: a scroll goes on scrolling the page
+    var pageScrolled = false
 
-    func makeNSView(context: Context) -> AVPlayerView {
-        let view = AVPlayerView()
+    func makeNSView(context: Context) -> ZoomingPlayerView {
+        let view = ZoomingPlayerView()
         view.player = player
         view.controlsStyle = .floating
         view.allowsPictureInPicturePlayback = true
@@ -23,9 +25,128 @@ struct VideoView: NSViewRepresentable {
         return view
     }
 
-    func updateNSView(_ view: AVPlayerView, context: Context) {
+    func updateNSView(_ view: ZoomingPlayerView, context: Context) {
         if view.player !== player { view.player = player }
+        view.pageScrolled = pageScrolled
+        view.keysHere = context.environment.panelFocused
     }
+}
+
+/// A video that zooms into its frame, playing or paused, as an image does (PinnedImage; James, thread 649 [11158]): a
+/// scroll or a pinch zooms at the pointer, a drag on the picture pans once zoomed and a double-click there fits it
+/// again, ⌘0 ⌘+ ⌘− while the file has the focus. AVKit's own player and controls, its picture drawn bigger by the
+/// AVPlayerLayer it's drawn in (found in its layers; with none there it doesn't zoom).
+final class ZoomingPlayerView: AVPlayerView, ZoomsWithKeys {
+    var pageScrolled = false
+    var keysHere = true
+    private(set) var used = ProcessInfo.processInfo.systemUptime
+    private(set) var zoom = ImageZoom()
+    private var latch = ScrollLatch()
+    private let events = MediaEvents()
+    /// where a drag that pans was last, from the top left
+    private var dragging: CGPoint?
+    private weak var picture: AVPlayerLayer?
+
+    var zoomView: NSView { self }
+    private var fit: CGSize { videoBounds.size }
+    private var box: CGSize { bounds.size }
+    private var canZoom: Bool { pictureLayer() != nil && fit.width > 0 && fit.height > 0 }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            MediaZoom.add(self)
+            used = ProcessInfo.processInfo.systemUptime
+        }
+        events.watch(self, [.scrollWheel, .magnify, .leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] e in
+            guard let self else { return e }
+            return self.take(e)                         // nil: taken (`self?.take(e) ?? e` gave it back)
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        set(zoom)                                       // a new size: still over the box, and drawn so
+    }
+
+    func zoomKey(_ by: Int) {
+        used = ProcessInfo.processInfo.systemUptime
+        if canZoom { set(zoom.stepped(by, fit: fit, box: box)) }
+    }
+
+    private func take(_ e: NSEvent) -> NSEvent? {
+        let p = topLeft(e), over = bounds.contains(p)
+        switch e.type {
+        case .scrollWheel:
+            let d = e.scrollPoints
+            let use = latch.take(e, over: over) {
+                guard canZoom else { return .pass }
+                return ScrollUse.overMedia(dx: d.width, dy: d.height, modifiers: e.modifierFlags, zoomedIn: zoom.scale > 1.001,
+                                           pageScrolled: pageScrolled)
+            }
+            switch use {
+            case .pass: return e
+            case .zoom: if e.momentumPhase.isEmpty { set(zoom.zoomed(to: zoom.scale * ImageZoom.scrolled(d.height), at: fromCentre(p), fit: fit, box: box)) }
+            case .pan:
+                let k = pointsPerWindowPoint
+                set(zoom.panned(CGSize(width: d.width * k, height: d.height * k), fit: fit, box: box))
+            }
+        case .magnify:
+            guard over, canZoom else { return e }
+            set(zoom.zoomed(to: zoom.scale * (1 + e.magnification), at: fromCentre(p), fit: fit, box: box))
+        case .leftMouseDown:
+            // zoomed in, a press on the picture (not its controls) pans, and a double-click fits it again; at fit
+            // they're AVKit's, as before
+            guard over, zoom.scale > 1.001, onPicture(e) else { return e }
+            if e.clickCount >= 2 { set(ImageZoom()) }
+            dragging = p                                // its mouseUp is ours too
+        case .leftMouseDragged:
+            guard let from = dragging else { return e }
+            set(zoom.panned(CGSize(width: p.x - from.x, height: p.y - from.y), fit: fit, box: box))
+            dragging = p
+        case .leftMouseUp:
+            guard dragging != nil else { return e }
+            dragging = nil
+        default: return e
+        }
+        used = ProcessInfo.processInfo.systemUptime
+        return nil
+    }
+
+    private func fromCentre(_ p: CGPoint) -> CGSize { CGSize(width: p.x - box.width / 2, height: p.y - box.height / 2) }
+
+    /// Kept over the box and drawn: the picture's layer scaled and moved, cut to the player, its frame analysis (Live
+    /// Text over a paused frame, which would sit where the frame was) off while zoomed in.
+    private func set(_ new: ImageZoom) {
+        zoom = fit.width > 0 ? new.clamped(fit: fit, box: box) : ImageZoom()
+        guard let layer = pictureLayer() else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.masksToBounds = true
+        layer.sublayerTransform = CATransform3DMakeAffineTransform(
+            zoom.transform(bounds: layer.bounds, anchor: layer.anchorPoint, flipped: layer.contentsAreFlipped()))
+        CATransaction.commit()
+        let zoomedIn = zoom.scale > 1.001
+        if allowsVideoFrameAnalysis == zoomedIn { allowsVideoFrameAnalysis = !zoomedIn }
+    }
+
+    /// The layer AVKit draws the picture in.
+    private func pictureLayer() -> AVPlayerLayer? {
+        if let picture { return picture }
+        func find(_ l: CALayer) -> AVPlayerLayer? { (l as? AVPlayerLayer) ?? l.sublayers?.lazy.compactMap(find).first }
+        picture = layer.flatMap(find)
+        return picture
+    }
+
+    /// The press is on the picture, not on the controls over it: what's under it is the picture's view or holds it.
+    private func onPicture(_ e: NSEvent) -> Bool {
+        guard let host = pictureLayer()?.superlayer,
+              let view = allViews(self).first(where: { $0.layer === host }),
+              let hit = window?.contentView?.superview?.hitTest(e.locationInWindow) else { return false }
+        return hit.isDescendant(of: view) || (view.isDescendant(of: hit) && hit.isDescendant(of: self))
+    }
+
+    private func allViews(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(allViews) }
 }
 
 // MARK: - audio
@@ -88,71 +209,21 @@ struct AudioScrubber: View {
 
 // MARK: - images with pins
 
-/// How far into an image you've looked (MB-258): `scale` 1 fits it to its box; `offset` moves its
-/// centre from the box's centre, in points.
-struct ImageZoom: Equatable {
-    var scale: CGFloat = 1
-    var offset: CGSize = .zero
-
-    static let most: CGFloat = 12
-
-    /// The image fitted to the box, whole.
-    static func fitted(aspect: CGFloat, in box: CGSize) -> CGSize {
-        guard aspect > 0, box.width > 0, box.height > 0 else { return .zero }
-        return box.width / box.height > aspect ? CGSize(width: box.height * aspect, height: box.height)
-                                               : CGSize(width: box.width, height: box.width / aspect)
-    }
-
-    /// The scale that shows the image's pixels one to one on this screen.
-    static func actualSize(pixels: CGFloat?, fit: CGSize, backing: CGFloat) -> CGFloat? {
-        guard let pixels, pixels > 0, fit.width > 0 else { return nil }
-        return pixels / backing / fit.width
-    }
-
-    /// Never smaller than the box, never so far over that the image leaves it.
-    func clamped(fit: CGSize, box: CGSize) -> ImageZoom {
-        let s = min(max(scale, 1), Self.most)
-        let room = CGSize(width: max(0, (fit.width * s - box.width) / 2), height: max(0, (fit.height * s - box.height) / 2))
-        return ImageZoom(scale: s, offset: CGSize(width: min(max(offset.width, -room.width), room.width),
-                                                  height: min(max(offset.height, -room.height), room.height)))
-    }
-
-    /// Zoomed to `to`, keeping what's under `point` (from the box's centre) where it is.
-    func zoomed(to: CGFloat, at point: CGSize, fit: CGSize, box: CGSize) -> ImageZoom {
-        let s = min(max(to, 1), Self.most), k = s / scale
-        return ImageZoom(scale: s, offset: CGSize(width: point.width - (point.width - offset.width) * k,
-                                                  height: point.height - (point.height - offset.height) * k))
-            .clamped(fit: fit, box: box)
-    }
-
-    /// Where a spot on the image (0…1 across and down) is in the box, from its top left.
-    func place(_ spot: CGPoint, fit: CGSize, box: CGSize) -> CGPoint {
-        CGPoint(x: box.width / 2 + offset.width + (spot.x - 0.5) * fit.width * scale,
-                y: box.height / 2 + offset.height + (spot.y - 0.5) * fit.height * scale)
-    }
-
-    /// The spot on the image (0…1) at a point in the box, or nil off the image.
-    func spot(at p: CGPoint, fit: CGSize, box: CGSize) -> CGPoint? {
-        guard fit.width > 0, fit.height > 0 else { return nil }
-        let x = (p.x - box.width / 2 - offset.width) / (fit.width * scale) + 0.5
-        let y = (p.y - box.height / 2 - offset.height) / (fit.height * scale) + 0.5
-        return (0...1).contains(x) && (0...1).contains(y) ? CGPoint(x: x, y: y) : nil
-    }
-}
-
-/// An image to look into where it is (MB-258; James, thread 649 [3729]): it fits its box; pinch or
-/// ⌘-scroll zooms around the pointer, dragging (or scrolling, once zoomed) pans, a double-click goes
-/// between fit and 100%. Pinned notes stay on their spot at any zoom. Quick Look is a button now.
+/// An image to look into where it is (MB-258; James, thread 649 [3729], [11158]): it fits its box; a scroll or a pinch
+/// zooms around the pointer, dragging (or ⌥-scrolling) pans once zoomed, a double-click goes back to fit (or from fit to
+/// 100%), and ⌘0 ⌘+ ⌘− are its while the file has the focus. A scroll that can't zoom (out, at fit) or that starts with
+/// the page around it scrolled scrolls the page (ScrollUse.overMedia). Pinned notes stay on their spot at any zoom.
 struct PinnedImage: View {
     let file: FileRef?
     var placeholder: FileRef? = nil
     var notes: [Note] = []
     var pinMode = false
     var pending: CGPoint?
+    /// the page it's on has scrolled it part-way out of sight: a scroll goes on scrolling the page
+    var pageScrolled = false
     var onTap: (CGPoint) -> Void = { _ in }
     var onOpen: () -> Void = {}
     @State var zoom = ImageZoom()
-    @GestureState private var pinch: CGFloat = 1
     @GestureState private var drag: CGSize = .zero
 
     private var backing: CGFloat { NSScreen.main?.backingScaleFactor ?? 2 }
@@ -160,9 +231,7 @@ struct PinnedImage: View {
     var body: some View {
         GeometryReader { geo in
             let box = geo.size, fit = ImageZoom.fitted(aspect: file?.aspect ?? 16 / 9, in: box)
-            let now = ImageZoom(scale: zoom.scale * pinch,
-                                offset: CGSize(width: zoom.offset.width + drag.width, height: zoom.offset.height + drag.height))
-                .clamped(fit: fit, box: box)
+            let now = zoom.panned(drag, fit: fit, box: box)
             ZStack {
                 // the full file once zoomed in; the screen-sized one (or what's cached) until it's here
                 RemoteImage(file: file, maxPixel: now.scale > 1.05 ? nil : AssetDetailView.imagePixels, contentMode: .fit,
@@ -183,15 +252,7 @@ struct PinnedImage: View {
                 .updating($drag) { v, state, _ in if zoom.scale > 1 { state = v.translation } }
                 .onEnded { v in
                     guard zoom.scale > 1 else { return }
-                    zoom = ImageZoom(scale: zoom.scale, offset: CGSize(width: zoom.offset.width + v.translation.width,
-                                                                        height: zoom.offset.height + v.translation.height))
-                        .clamped(fit: fit, box: box)
-                })
-            .simultaneousGesture(MagnifyGesture()
-                .updating($pinch) { v, state, _ in state = v.magnification }
-                .onEnded { v in
-                    let at = CGSize(width: v.startLocation.x - box.width / 2, height: v.startLocation.y - box.height / 2)
-                    zoom = zoom.zoomed(to: zoom.scale * v.magnification, at: at, fit: fit, box: box)
+                    zoom = zoom.panned(v.translation, fit: fit, box: box)
                 })
             .onTapGesture(count: 2) { p in
                 withAnimation(.snappy(duration: 0.25)) {
@@ -210,7 +271,16 @@ struct PinnedImage: View {
                     if pinMode { NSCursor.crosshair.set() } else if zoom.scale > 1 { NSCursor.openHand.set() } else { NSCursor.arrow.set() }
                 } else { NSCursor.arrow.set() }
             }
-            .overlay(ScrollCatcher { event, p in scroll(event, at: p, fit: fit, box: box) })
+            .overlay(MediaCatcher(
+                decide: { dx, dy, keys in
+                    ScrollUse.overMedia(dx: dx, dy: dy, modifiers: keys, zoomedIn: zoom.scale > 1.001, pageScrolled: pageScrolled)
+                },
+                zoom: { by, p in
+                    zoom = zoom.zoomed(to: zoom.scale * by, at: CGSize(width: p.x - box.width / 2, height: p.y - box.height / 2),
+                                       fit: fit, box: box)
+                },
+                pan: { by in zoom = zoom.panned(by, fit: fit, box: box) },
+                key: { by in withAnimation(.snappy(duration: 0.2)) { zoom = zoom.stepped(by, fit: fit, box: box) } }))
             .overlay(alignment: .bottomTrailing) { controls(fit: fit, box: box) }
             .overlay(alignment: .top) {
                 if pinMode {
@@ -224,35 +294,20 @@ struct PinnedImage: View {
         .background(Color(white: 0.08))
     }
 
-    /// ⌘-scroll zooms at the pointer; once zoomed, scrolling pans. Unzoomed, the page scrolls as before.
-    private func scroll(_ e: NSEvent, at p: CGPoint, fit: CGSize, box: CGSize) -> Bool {
-        let dx = e.hasPreciseScrollingDeltas ? e.scrollingDeltaX : e.scrollingDeltaX * 12
-        let dy = e.hasPreciseScrollingDeltas ? e.scrollingDeltaY : e.scrollingDeltaY * 12
-        if e.modifierFlags.contains(.command) {
-            zoom = zoom.zoomed(to: zoom.scale * exp(dy * 0.01), at: CGSize(width: p.x - box.width / 2, height: p.y - box.height / 2),
-                               fit: fit, box: box)
-            return true
-        }
-        guard zoom.scale > 1 else { return false }
-        zoom = ImageZoom(scale: zoom.scale, offset: CGSize(width: zoom.offset.width + dx, height: zoom.offset.height + dy))
-            .clamped(fit: fit, box: box)
-        return true
-    }
-
     /// Zoom out, how far in, zoom in, back to fit, and Quick Look.
     private func controls(fit: CGSize, box: CGSize) -> some View {
         let one = ImageZoom.actualSize(pixels: file?.width.map { CGFloat($0) }, fit: fit, backing: backing)
-        let step = { (k: CGFloat) in withAnimation(.snappy(duration: 0.2)) { zoom = zoom.zoomed(to: zoom.scale * k, at: .zero, fit: fit, box: box) } }
+        let step = { (by: Int) in withAnimation(.snappy(duration: 0.2)) { zoom = zoom.stepped(by, fit: fit, box: box) } }
         return HStack(spacing: 2) {
-            Button { step(1 / 1.5) } label: { Image(systemName: "minus.magnifyingglass").frame(width: 26, height: 24) }
-                .disabled(zoom.scale <= 1).help("Zoom out (⌘-scroll or pinch)")
-            Button { withAnimation(.snappy(duration: 0.2)) { zoom = ImageZoom() } } label: {
+            Button { step(-1) } label: { Image(systemName: "minus.magnifyingglass").frame(width: 26, height: 24) }
+                .disabled(zoom.scale <= 1).help("Zoom out (scroll or pinch, ⌘−)")
+            Button { step(0) } label: {
                 Text(zoom.scale <= 1.001 ? "Fit" : one.map { "\(Int((zoom.scale / $0 * 100).rounded()))%" } ?? "\(Int((zoom.scale * 100).rounded()))%")
                     .font(.caption.monospacedDigit().weight(.semibold)).frame(minWidth: 40, minHeight: 24)
             }
-            .help("Fit the image (double-click goes between fit and 100%)")
-            Button { step(1.5) } label: { Image(systemName: "plus.magnifyingglass").frame(width: 26, height: 24) }
-                .disabled(zoom.scale >= ImageZoom.most).help("Zoom in")
+            .help("Fit the image (⌘0; double-click goes between fit and 100%)")
+            Button { step(1) } label: { Image(systemName: "plus.magnifyingglass").frame(width: 26, height: 24) }
+                .disabled(zoom.scale >= ImageZoom.most).help("Zoom in (scroll or pinch, ⌘+)")
             Divider().frame(height: 16).padding(.horizontal, 2)
             Button(action: onOpen) { Image(systemName: "eye").frame(width: 26, height: 24) }
                 .help("Open in Quick Look").accessibilityLabel("Quick Look")
@@ -272,35 +327,80 @@ struct PinnedImage: View {
     }
 }
 
-/// The trackpad over a view, for SwiftUI, which has no scroll gesture on the Mac: `handle` gets each
-/// scroll (and where, from the top left) and says whether it took it; one it doesn't goes on as before.
-/// The view itself takes no clicks.
-struct ScrollCatcher: NSViewRepresentable {
-    var handle: (NSEvent, CGPoint) -> Bool
+/// The trackpad and the wheel over a file's media, for SwiftUI, which has no scroll gesture on the Mac (MediaEvents):
+/// each scroll gesture that starts over it zooms at the pointer, pans, or goes on as before, as `decide` says at its
+/// first move (ScrollLatch), and a pinch over it zooms at the pointer. The zoom keys reach it through MediaZoom while
+/// it's in the focused panel. The view itself takes no clicks.
+struct MediaCatcher: NSViewRepresentable {
+    /// a gesture's first move (in points, a wheel's click 12) and its keys: what it does
+    var decide: (_ dx: CGFloat, _ dy: CGFloat, _ keys: NSEvent.ModifierFlags) -> ScrollUse
+    /// zoom by this much about this point, from the view's top left
+    var zoom: (_ by: CGFloat, _ at: CGPoint) -> Void
+    /// move the media this far, in the view's points
+    var pan: (_ by: CGSize) -> Void = { _ in }
+    /// a zoom key: in (1), out (-1) or fit (0)
+    var key: (_ by: Int) -> Void
 
     func makeNSView(context: Context) -> CatcherView { CatcherView() }
-    func updateNSView(_ view: CatcherView, context: Context) { view.handle = handle }
 
-    final class CatcherView: NSView {
-        var handle: ((NSEvent, CGPoint) -> Bool)?
-        private var monitor: Any?
+    func updateNSView(_ view: CatcherView, context: Context) {
+        view.decide = decide
+        view.zoom = zoom
+        view.pan = pan
+        view.key = key
+        view.keysHere = context.environment.panelFocused
+    }
 
+    final class CatcherView: NSView, ZoomsWithKeys {
+        var decide: ((CGFloat, CGFloat, NSEvent.ModifierFlags) -> ScrollUse)?
+        var zoom: ((CGFloat, CGPoint) -> Void)?
+        var pan: ((CGSize) -> Void)?
+        var key: ((Int) -> Void)?
+        var keysHere = true
+        private(set) var used = ProcessInfo.processInfo.systemUptime
+        private var latch = ScrollLatch()
+        private let events = MediaEvents()
+
+        var zoomView: NSView { self }
         override var isFlipped: Bool { true }
         override func hitTest(_ point: NSPoint) -> NSView? { nil }
 
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
-            guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] event in
-                guard let self, event.window === self.window, let handle = self.handle else { return event }
-                let p = self.convert(event.locationInWindow, from: nil)
-                return self.bounds.contains(p) && handle(event, p) ? nil : event
+            if window != nil {
+                MediaZoom.add(self)
+                used = ProcessInfo.processInfo.systemUptime
+            }
+            events.watch(self, [.scrollWheel, .magnify]) { [weak self] e in
+                guard let self else { return e }
+                return self.take(e)                     // nil: taken (`self?.take(e) ?? e` gave it back)
             }
         }
 
-        deinit { if let monitor { NSEvent.removeMonitor(monitor) } }
+        func zoomKey(_ by: Int) {
+            used = ProcessInfo.processInfo.systemUptime
+            key?(by)
+        }
+
+        private func take(_ e: NSEvent) -> NSEvent? {
+            let p = topLeft(e), over = bounds.contains(p)
+            if e.type == .magnify {
+                guard over else { return e }
+                used = ProcessInfo.processInfo.systemUptime
+                zoom?(1 + e.magnification, p)
+                return nil
+            }
+            let d = e.scrollPoints
+            switch latch.take(e, over: over, decide: { decide?(d.width, d.height, e.modifierFlags) ?? .pass }) {
+            case .pass: return e
+            case .zoom: if e.momentumPhase.isEmpty { zoom?(ImageZoom.scrolled(d.height), p) }    // a zoom doesn't coast
+            case .pan:
+                let k = pointsPerWindowPoint
+                pan?(CGSize(width: d.width * k, height: d.height * k))
+            }
+            used = ProcessInfo.processInfo.systemUptime
+            return nil
+        }
     }
 }
 
@@ -364,7 +464,7 @@ struct WebPage: NSViewRepresentable {
     func makeNSView(context: Context) -> WKWebView {
         let config = WKWebViewConfiguration.board()
         config.mediaTypesRequiringUserActionForPlayback = []
-        let view = WKWebView(frame: .zero, configuration: config)
+        let view = ZoomingWebView(frame: .zero, configuration: config)
         view.navigationDelegate = context.coordinator
         view.allowsBackForwardNavigationGestures = true
         view.allowsMagnification = true
@@ -384,6 +484,30 @@ struct WebPage: NSViewRepresentable {
                      decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
             PageLinks.decide(action, in: web, decisionHandler)
         }
+    }
+}
+
+/// A page that ⌘-scroll magnifies at the pointer, from 100% to 12 times, as a pinch does (James, thread 649 [11158]);
+/// a scroll scrolls it, and ⌘0 ⌘+ ⌘− are its page zoom while it has the focus (MacActions).
+final class ZoomingWebView: WKWebView {
+    private var latch = ScrollLatch()
+    private let events = MediaEvents()
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        events.watch(self, .scrollWheel) { [weak self] e in
+            guard let self else { return e }
+            return self.take(e)                         // nil: taken (`self?.take(e) ?? e` gave it back)
+        }
+    }
+
+    private func take(_ e: NSEvent) -> NSEvent? {
+        let p = convert(e.locationInWindow, from: nil)
+        guard latch.take(e, over: bounds.contains(p), decide: { ScrollUse.overDocument(modifiers: e.modifierFlags) }) == .zoom else { return e }
+        if e.momentumPhase.isEmpty {
+            setMagnification(min(max(magnification * ImageZoom.scrolled(e.scrollPoints.height), 1), ImageZoom.most), centeredAt: p)
+        }
+        return nil
     }
 }
 
@@ -468,12 +592,16 @@ struct ModelViewer: View {
 
 // MARK: - documents
 
+/// A PDF or a text file. Each scrolls as it did; ⌘-scroll and a pinch zoom it (a PDF at the pointer, a text's letters),
+/// from fit to 12 times, as ⌘0 ⌘+ ⌘− do while the file has the focus (James, thread 649 [11158]).
 struct DocumentViewer: View {
     @Environment(AppModel.self) private var model
     let file: FileRef
     @State private var text: String?
     @State private var pdf: PDFDocument?
     @State private var error: String?
+    /// how much bigger a text's letters are than the system's
+    @State private var textZoom: CGFloat = 1
 
     var body: some View {
         Group {
@@ -483,15 +611,19 @@ struct DocumentViewer: View {
                 ScrollView {
                     if file.fileExtension == "md", let md = try? AttributedString(
                         markdown: text, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)) {
-                        Text(md).frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
+                        Text(md).font(.system(size: Self.size(.body) * textZoom))
+                            .frame(maxWidth: .infinity, alignment: .leading).textSelection(.enabled)
                     } else {
-                        Text(text).font(.system(.callout, design: .monospaced)).textSelection(.enabled)
+                        Text(text).font(.system(size: Self.size(.callout) * textZoom, design: .monospaced)).textSelection(.enabled)
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                 }
                 .frame(maxHeight: 640)
                 .padding(12)
                 .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 10))
+                .overlay(MediaCatcher(decide: { _, _, keys in ScrollUse.overDocument(modifiers: keys) },
+                                      zoom: { by, _ in textZoom = Self.clamped(textZoom * by) },
+                                      key: { by in textZoom = by == 0 ? 1 : Self.clamped(textZoom * (by > 0 ? 1.5 : 1 / 1.5)) }))
             } else if let error {
                 Text(error).foregroundStyle(Tone.needsYou)
             } else {
@@ -508,19 +640,89 @@ struct DocumentViewer: View {
             } catch { self.error = error.localizedDescription }
         }
     }
+
+    private static func size(_ style: NSFont.TextStyle) -> CGFloat { NSFont.preferredFont(forTextStyle: style).pointSize }
+    private static func clamped(_ zoom: CGFloat) -> CGFloat { min(max(zoom, 1), ImageZoom.most) }
 }
 
 struct PDFKitView: NSViewRepresentable {
     let document: PDFDocument
 
-    func makeNSView(context: Context) -> PDFView {
-        let view = PDFView()
+    func makeNSView(context: Context) -> ZoomingPDFView {
+        let view = ZoomingPDFView()
         view.autoScales = true
         view.document = document
         return view
     }
 
-    func updateNSView(_ view: PDFView, context: Context) {
+    func updateNSView(_ view: ZoomingPDFView, context: Context) {
         if view.document !== document { view.document = document }
+        view.keysHere = context.environment.panelFocused
+    }
+}
+
+/// A PDF that ⌘-scroll zooms at the pointer, from fit (its pages across) to 12 times that, as its pinch does; a scroll
+/// scrolls its pages, and ⌘0 fits it again.
+final class ZoomingPDFView: PDFView, ZoomsWithKeys {
+    var keysHere = true
+    private(set) var used = ProcessInfo.processInfo.systemUptime
+    private var latch = ScrollLatch()
+    private let events = MediaEvents()
+
+    var zoomView: NSView { self }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil {
+            MediaZoom.add(self)
+            used = ProcessInfo.processInfo.systemUptime
+        }
+        events.watch(self, .scrollWheel) { [weak self] e in
+            guard let self else { return e }
+            return self.take(e)                         // nil: taken (`self?.take(e) ?? e` gave it back)
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        bound()
+    }
+
+    func zoomKey(_ by: Int) {
+        used = ProcessInfo.processInfo.systemUptime
+        if by == 0 { autoScales = true } else { zoom(to: scaleFactor * (by > 0 ? 1.5 : 1 / 1.5), at: nil) }
+    }
+
+    /// Fit at the least, 12 times it at the most, the pinch's too.
+    private func bound() {
+        let fit = scaleFactorForSizeToFit
+        guard fit > 0 else { return }
+        if minScaleFactor != fit { minScaleFactor = fit }
+        if maxScaleFactor != fit * ImageZoom.most { maxScaleFactor = fit * ImageZoom.most }
+    }
+
+    private func take(_ e: NSEvent) -> NSEvent? {
+        let p = convert(e.locationInWindow, from: nil)
+        guard latch.take(e, over: bounds.contains(p), decide: { ScrollUse.overDocument(modifiers: e.modifierFlags) }) == .zoom else { return e }
+        used = ProcessInfo.processInfo.systemUptime
+        if e.momentumPhase.isEmpty { zoom(to: scaleFactor * ImageZoom.scrolled(e.scrollPoints.height), at: p) }
+        return nil
+    }
+
+    /// Zoomed to `to`, what's under `point` (or the middle) kept there.
+    private func zoom(to: CGFloat, at point: CGPoint?) {
+        bound()
+        let at = point ?? CGPoint(x: bounds.midX, y: bounds.midY)
+        let s = min(max(to, minScaleFactor), maxScaleFactor)
+        guard let page = page(for: at, nearest: true), let clip = documentView?.enclosingScrollView?.contentView else {
+            scaleFactor = s
+            return
+        }
+        let spot = convert(at, to: page)
+        scaleFactor = s
+        layoutDocumentView()
+        let was = clip.convert(at, from: self), now = clip.convert(convert(spot, from: page), from: self)
+        clip.scroll(to: clip.constrainBoundsRect(clip.bounds.offsetBy(dx: now.x - was.x, dy: now.y - was.y)).origin)
+        clip.enclosingScrollView?.reflectScrolledClipView(clip)
     }
 }

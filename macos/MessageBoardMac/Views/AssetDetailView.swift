@@ -49,6 +49,8 @@ struct AssetDetailView: View {
     @State private var discussions: [Message] = []
     /// the pane's visible height: a file's preview takes it (MB-258; James, thread 649 [3729])
     @State private var paneHeight: CGFloat = 0
+    /// the page has scrolled down from its top, the preview part-way out of sight: a scroll over it scrolls on
+    @State private var pageScrolled = false
 
     private var versions: [Version] { asset?.versions ?? [] }
     private var version: Version? {
@@ -86,6 +88,9 @@ struct AssetDetailView: View {
         .onGeometryChange(for: CGFloat.self) { g in g.size.height - g.safeAreaInsets.top - g.safeAreaInsets.bottom } action: {
             paneHeight = $0
         }
+        .onScrollGeometryChange(for: Bool.self) { g in g.contentOffset.y + g.contentInsets.top > 2 } action: { _, scrolled in
+            pageScrolled = scrolled
+        }
         .windowTitle(asset?.title ?? "")                 // in a panel, its strip has the title and the window keeps its own
         .toolbar { if !inPanel { ToolbarItem { menu } } }
         .task { await load(); await loadDiscussions() }
@@ -116,7 +121,8 @@ struct AssetDetailView: View {
     private func viewer(_ asset: Asset, _ v: Version) -> some View {
         switch kind {
         case "video", "timeline":
-            VideoView(player: player.player)
+            VideoView(player: player.player, pageScrolled: pageScrolled)
+                .id(v.id)                                    // each version opens fitted
                 .aspectRatio(v.videoFile?.aspect ?? 16 / 9, contentMode: .fit)
                 .frame(maxHeight: viewerHeight)
                 .clipShape(RoundedRectangle(cornerRadius: 12))
@@ -128,7 +134,7 @@ struct AssetDetailView: View {
                           marks: notes.compactMap { $0.versionId == v.id ? $0.timecode : nil })
         case "image":
             PinnedImage(file: v.pictureFile, placeholder: v.thumb, notes: notes.filter { $0.versionId == v.id }, pinMode: pinMode,
-                        pending: pendingPin, onTap: { pendingPin = $0 },
+                        pending: pendingPin, pageScrolled: pageScrolled, onTap: { pendingPin = $0 },
                         onOpen: { if let f = v.pictureFile { Task { await preview(f) } } })
                 .id(v.id)                                    // each version opens fitted
                 .frame(height: viewerHeight)
