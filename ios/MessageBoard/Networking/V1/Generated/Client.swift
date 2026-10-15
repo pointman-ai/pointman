@@ -5374,17 +5374,19 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    /// Remove From Catalogue
+    /// Remove Extension
     ///
-    /// Take an extension from its own repo out of the workspace's catalogue, every version (owners and
-    /// admins). Nodes that have it keep it until it's removed there; GitHub's next release adds it again.
+    /// Remove one of the workspace's MCP servers (204): the agents it was for restart without it when each is next
+    /// idle; its secrets stay in the vault, and sign-ins with it. Or take an extension from its own repo out of the
+    /// workspace's catalogue, every version (`{removed, versions}`): nodes that have it keep it until it's removed
+    /// there, and GitHub's next release adds it again. Owners and admins.
     ///
     /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{ext}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeFromCatalogue)`.
-    internal func removeFromCatalogue(_ input: Operations.RemoveFromCatalogue.Input) async throws -> Operations.RemoveFromCatalogue.Output {
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeExtension)`.
+    internal func removeExtension(_ input: Operations.RemoveExtension.Input) async throws -> Operations.RemoveExtension.Output {
         try await client.send(
             input: input,
-            forOperation: Operations.RemoveFromCatalogue.id,
+            forOperation: Operations.RemoveExtension.id,
             serializer: { input in
                 let path = try converter.renderedPath(
                     template: "/workspaces/{}/extensions/{}",
@@ -5408,7 +5410,7 @@ internal struct Client: APIProtocol {
                 switch response.status.code {
                 case 200:
                     let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.RemoveFromCatalogue.Output.Ok.Body
+                    let body: Operations.RemoveExtension.Output.Ok.Body
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
@@ -5418,7 +5420,7 @@ internal struct Client: APIProtocol {
                     switch chosenContentType {
                     case "application/json":
                         body = try await converter.getResponseBodyAsJSON(
-                            Operations.RemoveFromCatalogue.Output.Ok.Body.JsonPayload.self,
+                            Operations.RemoveExtension.Output.Ok.Body.JsonPayload.self,
                             from: responseBody,
                             transforming: { value in
                                 .json(value)
@@ -5428,9 +5430,11 @@ internal struct Client: APIProtocol {
                         preconditionFailure("bestContentType chose an invalid content type.")
                     }
                     return .ok(.init(body: body))
+                case 204:
+                    return .noContent(.init())
                 case 422:
                     let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.RemoveFromCatalogue.Output.UnprocessableContent.Body
+                    let body: Operations.RemoveExtension.Output.UnprocessableContent.Body
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
@@ -5464,9 +5468,10 @@ internal struct Client: APIProtocol {
     }
     /// Install Extension
     ///
-    /// Add an extension to a machine (owners and admins): its node fetches the package from core (the
-    /// newest within `want`, which it keeps to from then on), checks it, installs it in its own folder and
-    /// starts it. Follow the returned request.
+    /// Add an extension to nodes (owners and admins): every node unless `nodes` names some. Each node there now is
+    /// sent a job: it fetches the package from core (the newest within `want`, which it keeps to from then on),
+    /// checks it, installs it in its own folder and starts it, if its own allowlist names it. A node that's off, or
+    /// joins later, is sent one when it connects. Follow each job.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/install`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/install/post(installExtension)`.
@@ -5516,7 +5521,7 @@ internal struct Client: APIProtocol {
                     switch chosenContentType {
                     case "application/json":
                         body = try await converter.getResponseBodyAsJSON(
-                            Operations.InstallExtension.Output.Accepted.Body.JsonPayload.self,
+                            Components.Schemas.ExtensionJobsOut.self,
                             from: responseBody,
                             transforming: { value in
                                 .json(value)
@@ -5665,8 +5670,8 @@ internal struct Client: APIProtocol {
     }
     /// Uninstall Extension
     ///
-    /// Stop an extension on a machine and turn it off there (owners and admins). It stays in the
-    /// workspace's catalogue.
+    /// Stop an extension on nodes and turn it off there (owners and admins): every node unless `nodes` names some.
+    /// It stays in the workspace's catalogue.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/uninstall`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/uninstall/post(uninstallExtension)`.
@@ -5716,7 +5721,7 @@ internal struct Client: APIProtocol {
                     switch chosenContentType {
                     case "application/json":
                         body = try await converter.getResponseBodyAsJSON(
-                            Operations.UninstallExtension.Output.Accepted.Body.JsonPayload.self,
+                            Components.Schemas.ExtensionJobsOut.self,
                             from: responseBody,
                             transforming: { value in
                                 .json(value)
@@ -5729,6 +5734,244 @@ internal struct Client: APIProtocol {
                 case 422:
                     let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
                     let body: Operations.UninstallExtension.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Put Mcp Server
+    ///
+    /// An MCP server for the workspace's agents (owners and admins), whole: a new one, or the one of that name
+    /// replaced. Its headers (http) or env (stdio) name vault secrets you may use (secret:NAME), never values. Left
+    /// out, `nodes` is "all". Never its agents: a replaced one keeps its grants, and a new one has those its name was
+    /// granted before (Allow, request_access), else none until PUT …/agents/{handle}. Each node with an agent it
+    /// changes for writes that agent's MCP config again and restarts its session when it's next idle.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/extensions/{name}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{name}/put(putMcpServer)`.
+    internal func putMcpServer(_ input: Operations.PutMcpServer.Input) async throws -> Operations.PutMcpServer.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.PutMcpServer.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/workspaces/{}/extensions/{}",
+                    parameters: [
+                        input.path.ws,
+                        input.path.name
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .put
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                let body: OpenAPIRuntime.HTTPBody?
+                switch input.body {
+                case let .json(value):
+                    body = try converter.setRequiredRequestBodyAsJSON(
+                        value,
+                        headerFields: &request.headerFields,
+                        contentType: "application/json; charset=utf-8"
+                    )
+                }
+                return (request, body)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 200:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.PutMcpServer.Output.Ok.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.WorkspaceExtensionOut.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .ok(.init(body: body))
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.PutMcpServer.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Grant Extension
+    ///
+    /// Give an agent an extension (owners and admins): a behaviour (its guidance in the agent's runs), one of the
+    /// workspace's MCP servers, or a claude.ai connector (`claude.ai Gmail`). Its session restarts with a server once
+    /// it's idle. 404 for a name that's none of those.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/extensions/{name}/agents/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{name}/agents/{handle}/put(grantExtension)`.
+    internal func grantExtension(_ input: Operations.GrantExtension.Input) async throws -> Operations.GrantExtension.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.GrantExtension.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/workspaces/{}/extensions/{}/agents/{}",
+                    parameters: [
+                        input.path.ws,
+                        input.path.name,
+                        input.path.handle
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .put
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 204:
+                    return .noContent(.init())
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.GrantExtension.Output.UnprocessableContent.Body
+                    let chosenContentType = try converter.bestContentType(
+                        received: contentType,
+                        options: [
+                            "application/json"
+                        ]
+                    )
+                    switch chosenContentType {
+                    case "application/json":
+                        body = try await converter.getResponseBodyAsJSON(
+                            Components.Schemas.HTTPValidationError.self,
+                            from: responseBody,
+                            transforming: { value in
+                                .json(value)
+                            }
+                        )
+                    default:
+                        preconditionFailure("bestContentType chose an invalid content type.")
+                    }
+                    return .unprocessableContent(.init(body: body))
+                default:
+                    return .undocumented(
+                        statusCode: response.status.code,
+                        .init(
+                            headerFields: response.headerFields,
+                            body: responseBody
+                        )
+                    )
+                }
+            }
+        )
+    }
+    /// Revoke Extension
+    ///
+    /// Take an extension away from an agent (owners and admins), as PUT gives it.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{name}/agents/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{name}/agents/{handle}/delete(revokeExtension)`.
+    internal func revokeExtension(_ input: Operations.RevokeExtension.Input) async throws -> Operations.RevokeExtension.Output {
+        try await client.send(
+            input: input,
+            forOperation: Operations.RevokeExtension.id,
+            serializer: { input in
+                let path = try converter.renderedPath(
+                    template: "/workspaces/{}/extensions/{}/agents/{}",
+                    parameters: [
+                        input.path.ws,
+                        input.path.name,
+                        input.path.handle
+                    ]
+                )
+                var request: HTTPTypes.HTTPRequest = .init(
+                    soar_path: path,
+                    method: .delete
+                )
+                suppressMutabilityWarning(&request)
+                converter.setAcceptHeader(
+                    in: &request.headerFields,
+                    contentTypes: input.headers.accept
+                )
+                return (request, nil)
+            },
+            deserializer: { response, responseBody in
+                switch response.status.code {
+                case 204:
+                    return .noContent(.init())
+                case 422:
+                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
+                    let body: Operations.RevokeExtension.Output.UnprocessableContent.Body
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [
@@ -8422,200 +8665,6 @@ internal struct Client: APIProtocol {
             }
         )
     }
-    /// Install Integration
-    ///
-    /// Now POST …/extensions/{id}/install.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/install`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/install/post(installIntegration)`.
-    @available(*, deprecated)
-    internal func installIntegration(_ input: Operations.InstallIntegration.Input) async throws -> Operations.InstallIntegration.Output {
-        try await client.send(
-            input: input,
-            forOperation: Operations.InstallIntegration.id,
-            serializer: { input in
-                let path = try converter.renderedPath(
-                    template: "/workspaces/{}/integrations/{}/install",
-                    parameters: [
-                        input.path.ws,
-                        input.path.ext
-                    ]
-                )
-                var request: HTTPTypes.HTTPRequest = .init(
-                    soar_path: path,
-                    method: .post
-                )
-                suppressMutabilityWarning(&request)
-                converter.setAcceptHeader(
-                    in: &request.headerFields,
-                    contentTypes: input.headers.accept
-                )
-                let body: OpenAPIRuntime.HTTPBody?
-                switch input.body {
-                case let .json(value):
-                    body = try converter.setRequiredRequestBodyAsJSON(
-                        value,
-                        headerFields: &request.headerFields,
-                        contentType: "application/json; charset=utf-8"
-                    )
-                }
-                return (request, body)
-            },
-            deserializer: { response, responseBody in
-                switch response.status.code {
-                case 202:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.InstallIntegration.Output.Accepted.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            Operations.InstallIntegration.Output.Accepted.Body.JsonPayload.self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .accepted(.init(body: body))
-                case 422:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.InstallIntegration.Output.UnprocessableContent.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            Components.Schemas.HTTPValidationError.self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .unprocessableContent(.init(body: body))
-                default:
-                    return .undocumented(
-                        statusCode: response.status.code,
-                        .init(
-                            headerFields: response.headerFields,
-                            body: responseBody
-                        )
-                    )
-                }
-            }
-        )
-    }
-    /// Remove Extension
-    ///
-    /// Now POST …/extensions/{id}/uninstall.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/remove`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/remove/post(removeExtension)`.
-    @available(*, deprecated)
-    internal func removeExtension(_ input: Operations.RemoveExtension.Input) async throws -> Operations.RemoveExtension.Output {
-        try await client.send(
-            input: input,
-            forOperation: Operations.RemoveExtension.id,
-            serializer: { input in
-                let path = try converter.renderedPath(
-                    template: "/workspaces/{}/integrations/{}/remove",
-                    parameters: [
-                        input.path.ws,
-                        input.path.ext
-                    ]
-                )
-                var request: HTTPTypes.HTTPRequest = .init(
-                    soar_path: path,
-                    method: .post
-                )
-                suppressMutabilityWarning(&request)
-                converter.setAcceptHeader(
-                    in: &request.headerFields,
-                    contentTypes: input.headers.accept
-                )
-                let body: OpenAPIRuntime.HTTPBody?
-                switch input.body {
-                case let .json(value):
-                    body = try converter.setRequiredRequestBodyAsJSON(
-                        value,
-                        headerFields: &request.headerFields,
-                        contentType: "application/json; charset=utf-8"
-                    )
-                }
-                return (request, body)
-            },
-            deserializer: { response, responseBody in
-                switch response.status.code {
-                case 202:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.RemoveExtension.Output.Accepted.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            Operations.RemoveExtension.Output.Accepted.Body.JsonPayload.self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .accepted(.init(body: body))
-                case 422:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.RemoveExtension.Output.UnprocessableContent.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            Components.Schemas.HTTPValidationError.self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .unprocessableContent(.init(body: body))
-                default:
-                    return .undocumented(
-                        statusCode: response.status.code,
-                        .init(
-                            headerFields: response.headerFields,
-                            body: responseBody
-                        )
-                    )
-                }
-            }
-        )
-    }
     /// List Items
     ///
     /// Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
@@ -10634,455 +10683,6 @@ internal struct Client: APIProtocol {
                 case 422:
                     let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
                     let body: Operations.RejectMachine.Output.UnprocessableContent.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            Components.Schemas.HTTPValidationError.self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .unprocessableContent(.init(body: body))
-                default:
-                    return .undocumented(
-                        statusCode: response.status.code,
-                        .init(
-                            headerFields: response.headerFields,
-                            body: responseBody
-                        )
-                    )
-                }
-            }
-        )
-    }
-    /// List Mcp Servers
-    ///
-    /// The workspace's MCP servers, by name: what each is, which agents and nodes it's for, and (OAuth) whether
-    /// you're signed in to it on each machine. Owners and admins.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/mcp-servers`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/get(listMcpServers)`.
-    internal func listMcpServers(_ input: Operations.ListMcpServers.Input) async throws -> Operations.ListMcpServers.Output {
-        try await client.send(
-            input: input,
-            forOperation: Operations.ListMcpServers.id,
-            serializer: { input in
-                let path = try converter.renderedPath(
-                    template: "/workspaces/{}/mcp-servers",
-                    parameters: [
-                        input.path.ws
-                    ]
-                )
-                var request: HTTPTypes.HTTPRequest = .init(
-                    soar_path: path,
-                    method: .get
-                )
-                suppressMutabilityWarning(&request)
-                converter.setAcceptHeader(
-                    in: &request.headerFields,
-                    contentTypes: input.headers.accept
-                )
-                return (request, nil)
-            },
-            deserializer: { response, responseBody in
-                switch response.status.code {
-                case 200:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.ListMcpServers.Output.Ok.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            [Components.Schemas.McpServerOut].self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .ok(.init(body: body))
-                case 422:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.ListMcpServers.Output.UnprocessableContent.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            Components.Schemas.HTTPValidationError.self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .unprocessableContent(.init(body: body))
-                default:
-                    return .undocumented(
-                        statusCode: response.status.code,
-                        .init(
-                            headerFields: response.headerFields,
-                            body: responseBody
-                        )
-                    )
-                }
-            }
-        )
-    }
-    /// Add Mcp Server
-    ///
-    /// A new MCP server for the workspace's agents. Its headers (http) or env (stdio) name vault secrets you may
-    /// use (secret:NAME), never values. Left out, `nodes` is "all" and `agents` the agents granted its name before
-    /// (Allow, request_access): those grants are this server's from now on. Each node with an agent it's for writes
-    /// that agent's MCP config again and restarts its session when it's next idle.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/mcp-servers`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/post(addMcpServer)`.
-    internal func addMcpServer(_ input: Operations.AddMcpServer.Input) async throws -> Operations.AddMcpServer.Output {
-        try await client.send(
-            input: input,
-            forOperation: Operations.AddMcpServer.id,
-            serializer: { input in
-                let path = try converter.renderedPath(
-                    template: "/workspaces/{}/mcp-servers",
-                    parameters: [
-                        input.path.ws
-                    ]
-                )
-                var request: HTTPTypes.HTTPRequest = .init(
-                    soar_path: path,
-                    method: .post
-                )
-                suppressMutabilityWarning(&request)
-                converter.setAcceptHeader(
-                    in: &request.headerFields,
-                    contentTypes: input.headers.accept
-                )
-                let body: OpenAPIRuntime.HTTPBody?
-                switch input.body {
-                case let .json(value):
-                    body = try converter.setRequiredRequestBodyAsJSON(
-                        value,
-                        headerFields: &request.headerFields,
-                        contentType: "application/json; charset=utf-8"
-                    )
-                }
-                return (request, body)
-            },
-            deserializer: { response, responseBody in
-                switch response.status.code {
-                case 201:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.AddMcpServer.Output.Created.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            Components.Schemas.McpServerOut.self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .created(.init(body: body))
-                case 422:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.AddMcpServer.Output.UnprocessableContent.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            Components.Schemas.HTTPValidationError.self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .unprocessableContent(.init(body: body))
-                default:
-                    return .undocumented(
-                        statusCode: response.status.code,
-                        .init(
-                            headerFields: response.headerFields,
-                            body: responseBody
-                        )
-                    )
-                }
-            }
-        )
-    }
-    /// Edit Mcp Server
-    ///
-    /// Change a server: each field sent replaces the one there whole (`headers` all of them). Its name stays. The
-    /// agents it was for and is for now restart with it when each is next idle.
-    ///
-    /// - Remark: HTTP `PATCH /workspaces/{ws}/mcp-servers/{name}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/{name}/patch(editMcpServer)`.
-    internal func editMcpServer(_ input: Operations.EditMcpServer.Input) async throws -> Operations.EditMcpServer.Output {
-        try await client.send(
-            input: input,
-            forOperation: Operations.EditMcpServer.id,
-            serializer: { input in
-                let path = try converter.renderedPath(
-                    template: "/workspaces/{}/mcp-servers/{}",
-                    parameters: [
-                        input.path.ws,
-                        input.path.name
-                    ]
-                )
-                var request: HTTPTypes.HTTPRequest = .init(
-                    soar_path: path,
-                    method: .patch
-                )
-                suppressMutabilityWarning(&request)
-                converter.setAcceptHeader(
-                    in: &request.headerFields,
-                    contentTypes: input.headers.accept
-                )
-                let body: OpenAPIRuntime.HTTPBody?
-                switch input.body {
-                case let .json(value):
-                    body = try converter.setRequiredRequestBodyAsJSON(
-                        value,
-                        headerFields: &request.headerFields,
-                        contentType: "application/json; charset=utf-8"
-                    )
-                }
-                return (request, body)
-            },
-            deserializer: { response, responseBody in
-                switch response.status.code {
-                case 200:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.EditMcpServer.Output.Ok.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            Components.Schemas.McpServerOut.self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .ok(.init(body: body))
-                case 422:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.EditMcpServer.Output.UnprocessableContent.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            Components.Schemas.HTTPValidationError.self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .unprocessableContent(.init(body: body))
-                default:
-                    return .undocumented(
-                        statusCode: response.status.code,
-                        .init(
-                            headerFields: response.headerFields,
-                            body: responseBody
-                        )
-                    )
-                }
-            }
-        )
-    }
-    /// Remove Mcp Server
-    ///
-    /// Remove a server: the agents it was for restart without it when each is next idle. Its secrets stay in the
-    /// vault, and OAuth sign-ins with it.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/mcp-servers/{name}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/{name}/delete(removeMcpServer)`.
-    internal func removeMcpServer(_ input: Operations.RemoveMcpServer.Input) async throws -> Operations.RemoveMcpServer.Output {
-        try await client.send(
-            input: input,
-            forOperation: Operations.RemoveMcpServer.id,
-            serializer: { input in
-                let path = try converter.renderedPath(
-                    template: "/workspaces/{}/mcp-servers/{}",
-                    parameters: [
-                        input.path.ws,
-                        input.path.name
-                    ]
-                )
-                var request: HTTPTypes.HTTPRequest = .init(
-                    soar_path: path,
-                    method: .delete
-                )
-                suppressMutabilityWarning(&request)
-                converter.setAcceptHeader(
-                    in: &request.headerFields,
-                    contentTypes: input.headers.accept
-                )
-                return (request, nil)
-            },
-            deserializer: { response, responseBody in
-                switch response.status.code {
-                case 204:
-                    return .noContent(.init())
-                case 422:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.RemoveMcpServer.Output.UnprocessableContent.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            Components.Schemas.HTTPValidationError.self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .unprocessableContent(.init(body: body))
-                default:
-                    return .undocumented(
-                        statusCode: response.status.code,
-                        .init(
-                            headerFields: response.headerFields,
-                            body: responseBody
-                        )
-                    )
-                }
-            }
-        )
-    }
-    /// Sign In Mcp Server
-    ///
-    /// Sign in to an OAuth server, for you (your agents use your sign-in), on one of its machines: as an `mcp`
-    /// extension's sign-in, its node makes the link (`open` with `url`, within 20 seconds; else `starting`, and
-    /// follow `job`). With no machine, the one it's on, or of several the one you aren't signed in on yet. Once it's
-    /// done, the list's `signed_in` has that machine.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/mcp-servers/{name}/sign-in`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/{name}/sign-in/post(signInMcpServer)`.
-    internal func signInMcpServer(_ input: Operations.SignInMcpServer.Input) async throws -> Operations.SignInMcpServer.Output {
-        try await client.send(
-            input: input,
-            forOperation: Operations.SignInMcpServer.id,
-            serializer: { input in
-                let path = try converter.renderedPath(
-                    template: "/workspaces/{}/mcp-servers/{}/sign-in",
-                    parameters: [
-                        input.path.ws,
-                        input.path.name
-                    ]
-                )
-                var request: HTTPTypes.HTTPRequest = .init(
-                    soar_path: path,
-                    method: .post
-                )
-                suppressMutabilityWarning(&request)
-                converter.setAcceptHeader(
-                    in: &request.headerFields,
-                    contentTypes: input.headers.accept
-                )
-                let body: OpenAPIRuntime.HTTPBody?
-                switch input.body {
-                case let .json(value):
-                    body = try converter.setRequiredRequestBodyAsJSON(
-                        value,
-                        headerFields: &request.headerFields,
-                        contentType: "application/json; charset=utf-8"
-                    )
-                }
-                return (request, body)
-            },
-            deserializer: { response, responseBody in
-                switch response.status.code {
-                case 201:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.SignInMcpServer.Output.Created.Body
-                    let chosenContentType = try converter.bestContentType(
-                        received: contentType,
-                        options: [
-                            "application/json"
-                        ]
-                    )
-                    switch chosenContentType {
-                    case "application/json":
-                        body = try await converter.getResponseBodyAsJSON(
-                            Components.Schemas.ExtensionSignInOut.self,
-                            from: responseBody,
-                            transforming: { value in
-                                .json(value)
-                            }
-                        )
-                    default:
-                        preconditionFailure("bestContentType chose an invalid content type.")
-                    }
-                    return .created(.init(body: body))
-                case 422:
-                    let contentType = converter.extractContentTypeIfPresent(in: response.headerFields)
-                    let body: Operations.SignInMcpServer.Output.UnprocessableContent.Body
                     let chosenContentType = try converter.bestContentType(
                         received: contentType,
                         options: [

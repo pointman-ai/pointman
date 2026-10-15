@@ -514,19 +514,22 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/post(addToCatalogue)`.
     func addToCatalogue(_ input: Operations.AddToCatalogue.Input) async throws -> Operations.AddToCatalogue.Output
-    /// Remove From Catalogue
+    /// Remove Extension
     ///
-    /// Take an extension from its own repo out of the workspace's catalogue, every version (owners and
-    /// admins). Nodes that have it keep it until it's removed there; GitHub's next release adds it again.
+    /// Remove one of the workspace's MCP servers (204): the agents it was for restart without it when each is next
+    /// idle; its secrets stay in the vault, and sign-ins with it. Or take an extension from its own repo out of the
+    /// workspace's catalogue, every version (`{removed, versions}`): nodes that have it keep it until it's removed
+    /// there, and GitHub's next release adds it again. Owners and admins.
     ///
     /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{ext}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeFromCatalogue)`.
-    func removeFromCatalogue(_ input: Operations.RemoveFromCatalogue.Input) async throws -> Operations.RemoveFromCatalogue.Output
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeExtension)`.
+    func removeExtension(_ input: Operations.RemoveExtension.Input) async throws -> Operations.RemoveExtension.Output
     /// Install Extension
     ///
-    /// Add an extension to a machine (owners and admins): its node fetches the package from core (the
-    /// newest within `want`, which it keeps to from then on), checks it, installs it in its own folder and
-    /// starts it. Follow the returned request.
+    /// Add an extension to nodes (owners and admins): every node unless `nodes` names some. Each node there now is
+    /// sent a job: it fetches the package from core (the newest within `want`, which it keeps to from then on),
+    /// checks it, installs it in its own folder and starts it, if its own allowlist names it. A node that's off, or
+    /// joins later, is sent one when it connects. Follow each job.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/install`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/install/post(installExtension)`.
@@ -547,12 +550,39 @@ internal protocol APIProtocol: Sendable {
     func startSignIn(_ input: Operations.StartSignIn.Input) async throws -> Operations.StartSignIn.Output
     /// Uninstall Extension
     ///
-    /// Stop an extension on a machine and turn it off there (owners and admins). It stays in the
-    /// workspace's catalogue.
+    /// Stop an extension on nodes and turn it off there (owners and admins): every node unless `nodes` names some.
+    /// It stays in the workspace's catalogue.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/uninstall`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/uninstall/post(uninstallExtension)`.
     func uninstallExtension(_ input: Operations.UninstallExtension.Input) async throws -> Operations.UninstallExtension.Output
+    /// Put Mcp Server
+    ///
+    /// An MCP server for the workspace's agents (owners and admins), whole: a new one, or the one of that name
+    /// replaced. Its headers (http) or env (stdio) name vault secrets you may use (secret:NAME), never values. Left
+    /// out, `nodes` is "all". Never its agents: a replaced one keeps its grants, and a new one has those its name was
+    /// granted before (Allow, request_access), else none until PUT …/agents/{handle}. Each node with an agent it
+    /// changes for writes that agent's MCP config again and restarts its session when it's next idle.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/extensions/{name}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{name}/put(putMcpServer)`.
+    func putMcpServer(_ input: Operations.PutMcpServer.Input) async throws -> Operations.PutMcpServer.Output
+    /// Grant Extension
+    ///
+    /// Give an agent an extension (owners and admins): a behaviour (its guidance in the agent's runs), one of the
+    /// workspace's MCP servers, or a claude.ai connector (`claude.ai Gmail`). Its session restarts with a server once
+    /// it's idle. 404 for a name that's none of those.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/extensions/{name}/agents/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{name}/agents/{handle}/put(grantExtension)`.
+    func grantExtension(_ input: Operations.GrantExtension.Input) async throws -> Operations.GrantExtension.Output
+    /// Revoke Extension
+    ///
+    /// Take an extension away from an agent (owners and admins), as PUT gives it.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{name}/agents/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{name}/agents/{handle}/delete(revokeExtension)`.
+    func revokeExtension(_ input: Operations.RevokeExtension.Input) async throws -> Operations.RevokeExtension.Output
     /// List Files
     ///
     /// Files you can see in the workspace, the most recently changed first, each with its latest
@@ -777,22 +807,6 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{extension}/sign-in/post(signIn)`.
     @available(*, deprecated)
     func signIn(_ input: Operations.SignIn.Input) async throws -> Operations.SignIn.Output
-    /// Install Integration
-    ///
-    /// Now POST …/extensions/{id}/install.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/install`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/install/post(installIntegration)`.
-    @available(*, deprecated)
-    func installIntegration(_ input: Operations.InstallIntegration.Input) async throws -> Operations.InstallIntegration.Output
-    /// Remove Extension
-    ///
-    /// Now POST …/extensions/{id}/uninstall.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/remove`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/remove/post(removeExtension)`.
-    @available(*, deprecated)
-    func removeExtension(_ input: Operations.RemoveExtension.Input) async throws -> Operations.RemoveExtension.Output
     /// List Items
     ///
     /// Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
@@ -957,50 +971,6 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/machines/{machine}/reject`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/machines/{machine}/reject/post(rejectMachine)`.
     func rejectMachine(_ input: Operations.RejectMachine.Input) async throws -> Operations.RejectMachine.Output
-    /// List Mcp Servers
-    ///
-    /// The workspace's MCP servers, by name: what each is, which agents and nodes it's for, and (OAuth) whether
-    /// you're signed in to it on each machine. Owners and admins.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/mcp-servers`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/get(listMcpServers)`.
-    func listMcpServers(_ input: Operations.ListMcpServers.Input) async throws -> Operations.ListMcpServers.Output
-    /// Add Mcp Server
-    ///
-    /// A new MCP server for the workspace's agents. Its headers (http) or env (stdio) name vault secrets you may
-    /// use (secret:NAME), never values. Left out, `nodes` is "all" and `agents` the agents granted its name before
-    /// (Allow, request_access): those grants are this server's from now on. Each node with an agent it's for writes
-    /// that agent's MCP config again and restarts its session when it's next idle.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/mcp-servers`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/post(addMcpServer)`.
-    func addMcpServer(_ input: Operations.AddMcpServer.Input) async throws -> Operations.AddMcpServer.Output
-    /// Edit Mcp Server
-    ///
-    /// Change a server: each field sent replaces the one there whole (`headers` all of them). Its name stays. The
-    /// agents it was for and is for now restart with it when each is next idle.
-    ///
-    /// - Remark: HTTP `PATCH /workspaces/{ws}/mcp-servers/{name}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/{name}/patch(editMcpServer)`.
-    func editMcpServer(_ input: Operations.EditMcpServer.Input) async throws -> Operations.EditMcpServer.Output
-    /// Remove Mcp Server
-    ///
-    /// Remove a server: the agents it was for restart without it when each is next idle. Its secrets stay in the
-    /// vault, and OAuth sign-ins with it.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/mcp-servers/{name}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/{name}/delete(removeMcpServer)`.
-    func removeMcpServer(_ input: Operations.RemoveMcpServer.Input) async throws -> Operations.RemoveMcpServer.Output
-    /// Sign In Mcp Server
-    ///
-    /// Sign in to an OAuth server, for you (your agents use your sign-in), on one of its machines: as an `mcp`
-    /// extension's sign-in, its node makes the link (`open` with `url`, within 20 seconds; else `starting`, and
-    /// follow `job`). With no machine, the one it's on, or of several the one you aren't signed in on yet. Once it's
-    /// done, the list's `signed_in` has that machine.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/mcp-servers/{name}/sign-in`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/{name}/sign-in/post(signInMcpServer)`.
-    func signInMcpServer(_ input: Operations.SignInMcpServer.Input) async throws -> Operations.SignInMcpServer.Output
     /// List Members
     ///
     /// People and agents in the workspace, people first, each with their role, picture, description
@@ -2567,27 +2537,30 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Remove From Catalogue
+    /// Remove Extension
     ///
-    /// Take an extension from its own repo out of the workspace's catalogue, every version (owners and
-    /// admins). Nodes that have it keep it until it's removed there; GitHub's next release adds it again.
+    /// Remove one of the workspace's MCP servers (204): the agents it was for restart without it when each is next
+    /// idle; its secrets stay in the vault, and sign-ins with it. Or take an extension from its own repo out of the
+    /// workspace's catalogue, every version (`{removed, versions}`): nodes that have it keep it until it's removed
+    /// there, and GitHub's next release adds it again. Owners and admins.
     ///
     /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{ext}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeFromCatalogue)`.
-    internal func removeFromCatalogue(
-        path: Operations.RemoveFromCatalogue.Input.Path,
-        headers: Operations.RemoveFromCatalogue.Input.Headers = .init()
-    ) async throws -> Operations.RemoveFromCatalogue.Output {
-        try await removeFromCatalogue(Operations.RemoveFromCatalogue.Input(
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeExtension)`.
+    internal func removeExtension(
+        path: Operations.RemoveExtension.Input.Path,
+        headers: Operations.RemoveExtension.Input.Headers = .init()
+    ) async throws -> Operations.RemoveExtension.Output {
+        try await removeExtension(Operations.RemoveExtension.Input(
             path: path,
             headers: headers
         ))
     }
     /// Install Extension
     ///
-    /// Add an extension to a machine (owners and admins): its node fetches the package from core (the
-    /// newest within `want`, which it keeps to from then on), checks it, installs it in its own folder and
-    /// starts it. Follow the returned request.
+    /// Add an extension to nodes (owners and admins): every node unless `nodes` names some. Each node there now is
+    /// sent a job: it fetches the package from core (the newest within `want`, which it keeps to from then on),
+    /// checks it, installs it in its own folder and starts it, if its own allowlist names it. A node that's off, or
+    /// joins later, is sent one when it connects. Follow each job.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/install`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/install/post(installExtension)`.
@@ -2628,8 +2601,8 @@ extension APIProtocol {
     }
     /// Uninstall Extension
     ///
-    /// Stop an extension on a machine and turn it off there (owners and admins). It stays in the
-    /// workspace's catalogue.
+    /// Stop an extension on nodes and turn it off there (owners and admins): every node unless `nodes` names some.
+    /// It stays in the workspace's catalogue.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/uninstall`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/uninstall/post(uninstallExtension)`.
@@ -2642,6 +2615,59 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// Put Mcp Server
+    ///
+    /// An MCP server for the workspace's agents (owners and admins), whole: a new one, or the one of that name
+    /// replaced. Its headers (http) or env (stdio) name vault secrets you may use (secret:NAME), never values. Left
+    /// out, `nodes` is "all". Never its agents: a replaced one keeps its grants, and a new one has those its name was
+    /// granted before (Allow, request_access), else none until PUT …/agents/{handle}. Each node with an agent it
+    /// changes for writes that agent's MCP config again and restarts its session when it's next idle.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/extensions/{name}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{name}/put(putMcpServer)`.
+    internal func putMcpServer(
+        path: Operations.PutMcpServer.Input.Path,
+        headers: Operations.PutMcpServer.Input.Headers = .init(),
+        body: Operations.PutMcpServer.Input.Body
+    ) async throws -> Operations.PutMcpServer.Output {
+        try await putMcpServer(Operations.PutMcpServer.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Grant Extension
+    ///
+    /// Give an agent an extension (owners and admins): a behaviour (its guidance in the agent's runs), one of the
+    /// workspace's MCP servers, or a claude.ai connector (`claude.ai Gmail`). Its session restarts with a server once
+    /// it's idle. 404 for a name that's none of those.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/extensions/{name}/agents/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{name}/agents/{handle}/put(grantExtension)`.
+    internal func grantExtension(
+        path: Operations.GrantExtension.Input.Path,
+        headers: Operations.GrantExtension.Input.Headers = .init()
+    ) async throws -> Operations.GrantExtension.Output {
+        try await grantExtension(Operations.GrantExtension.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Revoke Extension
+    ///
+    /// Take an extension away from an agent (owners and admins), as PUT gives it.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{name}/agents/{handle}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{name}/agents/{handle}/delete(revokeExtension)`.
+    internal func revokeExtension(
+        path: Operations.RevokeExtension.Input.Path,
+        headers: Operations.RevokeExtension.Input.Headers = .init()
+    ) async throws -> Operations.RevokeExtension.Output {
+        try await revokeExtension(Operations.RevokeExtension.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// List Files
@@ -3132,42 +3158,6 @@ extension APIProtocol {
             body: body
         ))
     }
-    /// Install Integration
-    ///
-    /// Now POST …/extensions/{id}/install.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/install`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/install/post(installIntegration)`.
-    @available(*, deprecated)
-    internal func installIntegration(
-        path: Operations.InstallIntegration.Input.Path,
-        headers: Operations.InstallIntegration.Input.Headers = .init(),
-        body: Operations.InstallIntegration.Input.Body
-    ) async throws -> Operations.InstallIntegration.Output {
-        try await installIntegration(Operations.InstallIntegration.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Remove Extension
-    ///
-    /// Now POST …/extensions/{id}/uninstall.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/integrations/{ext}/remove`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/integrations/{ext}/remove/post(removeExtension)`.
-    @available(*, deprecated)
-    internal func removeExtension(
-        path: Operations.RemoveExtension.Input.Path,
-        headers: Operations.RemoveExtension.Input.Headers = .init(),
-        body: Operations.RemoveExtension.Input.Body
-    ) async throws -> Operations.RemoveExtension.Output {
-        try await removeExtension(Operations.RemoveExtension.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
     /// List Items
     ///
     /// Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
@@ -3520,96 +3510,6 @@ extension APIProtocol {
         try await rejectMachine(Operations.RejectMachine.Input(
             path: path,
             headers: headers
-        ))
-    }
-    /// List Mcp Servers
-    ///
-    /// The workspace's MCP servers, by name: what each is, which agents and nodes it's for, and (OAuth) whether
-    /// you're signed in to it on each machine. Owners and admins.
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/mcp-servers`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/get(listMcpServers)`.
-    internal func listMcpServers(
-        path: Operations.ListMcpServers.Input.Path,
-        headers: Operations.ListMcpServers.Input.Headers = .init()
-    ) async throws -> Operations.ListMcpServers.Output {
-        try await listMcpServers(Operations.ListMcpServers.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Add Mcp Server
-    ///
-    /// A new MCP server for the workspace's agents. Its headers (http) or env (stdio) name vault secrets you may
-    /// use (secret:NAME), never values. Left out, `nodes` is "all" and `agents` the agents granted its name before
-    /// (Allow, request_access): those grants are this server's from now on. Each node with an agent it's for writes
-    /// that agent's MCP config again and restarts its session when it's next idle.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/mcp-servers`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/post(addMcpServer)`.
-    internal func addMcpServer(
-        path: Operations.AddMcpServer.Input.Path,
-        headers: Operations.AddMcpServer.Input.Headers = .init(),
-        body: Operations.AddMcpServer.Input.Body
-    ) async throws -> Operations.AddMcpServer.Output {
-        try await addMcpServer(Operations.AddMcpServer.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Edit Mcp Server
-    ///
-    /// Change a server: each field sent replaces the one there whole (`headers` all of them). Its name stays. The
-    /// agents it was for and is for now restart with it when each is next idle.
-    ///
-    /// - Remark: HTTP `PATCH /workspaces/{ws}/mcp-servers/{name}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/{name}/patch(editMcpServer)`.
-    internal func editMcpServer(
-        path: Operations.EditMcpServer.Input.Path,
-        headers: Operations.EditMcpServer.Input.Headers = .init(),
-        body: Operations.EditMcpServer.Input.Body
-    ) async throws -> Operations.EditMcpServer.Output {
-        try await editMcpServer(Operations.EditMcpServer.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Remove Mcp Server
-    ///
-    /// Remove a server: the agents it was for restart without it when each is next idle. Its secrets stay in the
-    /// vault, and OAuth sign-ins with it.
-    ///
-    /// - Remark: HTTP `DELETE /workspaces/{ws}/mcp-servers/{name}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/{name}/delete(removeMcpServer)`.
-    internal func removeMcpServer(
-        path: Operations.RemoveMcpServer.Input.Path,
-        headers: Operations.RemoveMcpServer.Input.Headers = .init()
-    ) async throws -> Operations.RemoveMcpServer.Output {
-        try await removeMcpServer(Operations.RemoveMcpServer.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Sign In Mcp Server
-    ///
-    /// Sign in to an OAuth server, for you (your agents use your sign-in), on one of its machines: as an `mcp`
-    /// extension's sign-in, its node makes the link (`open` with `url`, within 20 seconds; else `starting`, and
-    /// follow `job`). With no machine, the one it's on, or of several the one you aren't signed in on yet. Once it's
-    /// done, the list's `signed_in` has that machine.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/mcp-servers/{name}/sign-in`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/mcp-servers/{name}/sign-in/post(signInMcpServer)`.
-    internal func signInMcpServer(
-        path: Operations.SignInMcpServer.Input.Path,
-        headers: Operations.SignInMcpServer.Input.Headers = .init(),
-        body: Operations.SignInMcpServer.Input.Body
-    ) async throws -> Operations.SignInMcpServer.Output {
-        try await signInMcpServer(Operations.SignInMcpServer.Input(
-            path: path,
-            headers: headers,
-            body: body
         ))
     }
     /// List Members
