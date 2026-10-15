@@ -110,6 +110,15 @@ final class OpenedSocket: TermSocket {
     func close() {}
 }
 
+/// A stream that's open and says nothing: rota's pane in the drop check, opened by its hub's own `open`.
+final class QuietSocket: TermSocket {
+    func send(_ frame: [String: Any]) {}
+    func receive() async throws -> [String: Any] {
+        while true { try await Task.sleep(for: .seconds(3600)) }
+    }
+    func close() {}
+}
+
 /// Ends the run as a failure, never a crash: a trap in an app shows macOS's "quit unexpectedly" dialog on the
 /// screen of whoever's at the Mac, who took it for Pointman (loupe, thread 5827 [6990]).
 func stop(_ why: String) -> Never {
@@ -288,6 +297,126 @@ let copied = NSPasteboard(name: NSPasteboard.Name("ai.aurelio.keyssmoke.copied")
     (view as? NSSplitView).map { [$0] } ?? [] + view.subviews.flatMap(splitItems)
 }
 
+// Out here, not in the run's Task below: that closure is type-checked as one expression, and these in it took the
+// compiler past 25 GB (1018 [11316]).
+/// Rota dropped on a page panel (James, thread 1018 [10777]: the app froze as he let Rota go on a Spacesheep page):
+/// ⌘D twice, one made Rota and the other closed, then Rota picked up by its strip and let go on a half of the page,
+/// a page that plays five silent sounds and moves, as his did. What it found, nil when all is well: each panel's
+/// size changed at once rather than at every frame of the drop's spring (that was four times the main thread's
+/// work), and the page and what WebKit draws in it fill the page's panel, zoomed in too (1018 [10915]).
+@MainActor func dropOnPage(_ side: PanelDirection, zoom: Double, model: AppModel, nav: Navigator, window: NSWindow) async
+    -> (wrong: String?, said: String) {
+    let silence: Data = {
+        var d = Data("RIFF".utf8), n = 4000
+        func le<T: FixedWidthInteger>(_ v: T) { withUnsafeBytes(of: v.littleEndian) { d.append(contentsOf: $0) } }
+        le(UInt32(36 + n)); d.append(Data("WAVEfmt ".utf8)); le(UInt32(16)); le(UInt16(1)); le(UInt16(1))
+        le(UInt32(8000)); le(UInt32(8000)); le(UInt16(1)); le(UInt16(8)); d.append(Data("data".utf8)); le(UInt32(n))
+        return d + Data(repeating: 0x80, count: n)
+    }()
+    // appended part by part: a `+` of literals took the type checker past 25 GB (1018 [11316])
+    let sound: String = "<audio autoplay loop src=\"data:audio/wav;base64,\(silence.base64EncodedString())\"></audio>"
+    var html: String = "<!doctype html><title>Drop</title><style>body{font:15px -apple-system;margin:12px}"
+    html.append(".b{height:36px;margin:4px 0;border-radius:6px;background:linear-gradient(90deg,#f80,#08f);animation:s 1.2s infinite alternate}")
+    html.append("@keyframes s{to{transform:translateX(60px)}}</style><h1>A page with sound</h1>")
+    html.append(String(repeating: sound, count: 5))
+    for i in 0..<40 { html.append("<div class=b>\(i)</div>") }
+    let address = URL(string: "data:text/html;base64," + Data(html.utf8).base64EncodedString())!
+    // rota's accounts pane, from a hub of the smoke's own (no core here)
+    let meters: [[String: Any]] = [
+        ["type": "heading", "id": "head", "level": 1, "text": "Claude accounts"],
+        ["type": "meter", "id": "5h:work", "label": "5-hour", "value": 62.0, "max": 100, "tone": "good"],
+        ["type": "meter", "id": "week:work", "label": "Weekly", "value": 81.0, "max": 100, "tone": "warn"],
+    ]
+    let rotaBlocks: JSONValue? = PaneJSON.value(meters)
+    let keptHub = model.paneHubFor
+    model.paneHubFor = (model.api?.token ?? "", PaneHub(connect: { QuietSocket() }, open: { r in
+        PaneOpened(id: "pane_rota", extension: r.ext, machine: "mac-m4", state: "open", format: .blocks,
+                   snapshot: .init(format: .blocks, title: "Claude accounts", blocks: rotaBlocks))
+    }))
+    defer { model.paneHubFor = keptHub }
+    UserDefaults.standard.set(zoom, forKey: AppZoom.key)
+    for leaf in nav.panels.tree.leaves where leaf.content != .thread(100) { nav.panels.close(leaf.id) }
+    nav.show(thread: 100)
+    await settle(0.4)
+    nav.panels.openPage(address, from: 100)
+    await settle(0.6)
+    guard let page = nav.panels.tree.leaves.first(where: { $0.content?.kind == .page }), let open = nav.panels.webPage(page)
+    else { return ("no page panel", "") }
+    if open.page.held { open.page.loadNow() }
+    await settle(1.5)
+    window.makeFirstResponder(nil)
+    let before = Set(nav.panels.tree.leaves.map(\.id))
+    await press("cmd+d", "cmd+d", window: window)
+    await settle(0.6)
+    let made = nav.panels.tree.leaves.map(\.id).filter { !before.contains($0) }
+    guard made.count == 2 else { return ("⌘D twice made \(made.count) panels", "") }
+    let rota = made[0]
+    nav.panels.set(rota, content: PanelContent(kind: .accounts))
+    nav.panels.focus(made[1])
+    await press("cmd+w", window: window)
+    await settle(0.8)
+    guard nav.panels.tree.panel(made[1]) == nil, let from = nav.panels.moving.frames[rota], let to = nav.panels.moving.frames[page.id],
+          let web = open.page.web, let host = web.superview
+    else { return ("⌘W left \(nav.panels.count) panels", "") }
+    // the strip's drag, then let go as the strip lets go (Panels.letGo), every size the page's host takes noted
+    let start = CGPoint(x: from.minX + 60, y: from.minY + 12)
+    let end: CGPoint = switch side {
+    case .left: CGPoint(x: to.minX + to.width * 0.2, y: to.midY)
+    case .right: CGPoint(x: to.maxX - to.width * 0.2, y: to.midY)
+    case .up: CGPoint(x: to.midX, y: to.minY + to.height * 0.2)
+    case .down: CGPoint(x: to.midX, y: to.maxY - to.height * 0.2)
+    }
+    for step in 0...24 {
+        let t = CGFloat(step) / 24
+        nav.panels.moving.drag(rota, from: start, to: CGPoint(x: start.x + (end.x - start.x) * t, y: start.y + (end.y - start.y) * t))
+        await settle(0.016)
+    }
+    var sizes: [NSSize] = []
+    host.postsFrameChangedNotifications = true
+    let sized = NotificationCenter.default.addObserver(forName: NSView.frameDidChangeNotification, object: host, queue: nil) { _ in
+        MainActor.assumeIsolated { if sizes.last != host.frame.size { sizes.append(host.frame.size) } }
+    }
+    let landing = nav.panels.moving.landing
+    pulse.arm(true)
+    let cpu = clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)
+    nav.panels.letGo(rota)
+    await settle(1.5)
+    let used = Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID) - cpu) / 1e6, held = pulse.longestMs
+    pulse.arm(false)
+    NotificationCenter.default.removeObserver(sized)
+    let back: PanelDirection = switch side { case .left: .right; case .right: .left; case .up: .down; case .down: .up }
+    func fits(_ size: NSSize, _ room: NSSize) -> Bool { abs(size.width - room.width) <= 1 && abs(size.height - room.height) <= 1 }
+    let fills: Bool = fits(web.frame.size, host.bounds.size) && web.subviews.allSatisfy { (v: NSView) -> Bool in fits(v.frame.size, web.bounds.size) }
+    func area(_ size: NSSize) -> String { "\(Int(size.width))×\(Int(size.height))" }
+    let views: [String] = web.subviews.map { (v: NSView) -> String in area(v.frame.size) }
+    let said: String = "\(Int(zoom * 100))% \(side): the page's sizes \(sizes.map(area)), web view \(area(web.frame.size)) and its views \(views) in \(area(host.bounds.size)); main thread held \(Int(held)) ms, \(Int(used)) ms of its time"
+    if landing?.side != side || nav.panels.tree.neighbour(of: rota, back) != page.id { return ("landed \(landing.map { "\($0.side)" } ?? "nowhere")", said) }
+    if web.window !== window {
+        let shownIn: String = web.window.map { (w: NSWindow) -> String in "\(type(of: w)) \(w.identifier?.rawValue ?? "")" } ?? "no window"
+        let hostIn: String = host.window.map { (w: NSWindow) -> String in "\(type(of: w))" } ?? "none"
+        var names: [String] = [], at: NSView? = web
+        while let view = at { names.append("\(type(of: view))"); at = view.superview }
+        let why: String = "in \(shownIn), its host's \(hostIn), held there \(web.superview === host), the page's view \(open.page.web === web), sidebar \(String(describing: nav.sidebar)), zoomed \(nav.panels.zoomed != nil); \(names.joined(separator: " < "))"
+        return ("the page isn't shown (\(why))", said)
+    }
+    if sizes.count != 1 { return ("the page took \(sizes.count) sizes", said) }
+    if !fills { return ("the page doesn't fill its panel", said) }
+    return (nil, said)
+}
+@MainActor func dropsOnPages(model: AppModel, nav: Navigator, window: NSWindow) async {
+    var wrong: [String] = [], said: [String] = []
+    let drops: [(zoom: Double, side: PanelDirection)] = [(1.0, .left), (1.0, .up), (1.5, .right), (1.5, .down)]
+    for (zoom, side) in drops {
+        let r = await dropOnPage(side, zoom: zoom, model: model, nav: nav, window: window)
+        if let w = r.wrong { wrong.append("\(Int(zoom * 100))% \(side): \(w)") }
+        said.append(r.said)
+    }
+    UserDefaults.standard.removeObject(forKey: AppZoom.key)
+    await settle(0.8)
+    check("Rota dropped on a page panel, at 100% and 150%: each panel's size changes once, and the page fills its panel",
+          wrong.isEmpty, (wrong + said).joined(separator: "; "))
+}
+
 Task { @MainActor in
     let now = Date().timeIntervalSince1970
     // its own settings only, and none from the last run (a draft kept in the reply box, panels, yours)
@@ -349,6 +478,12 @@ Task { @MainActor in
     window.makeKey()
     await settle(1.5)
     print("active:", NSApp.isActive, "key window is ours:", NSApp.keyWindow === window, "panels:", nav.panels.count)
+
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "drop" {          // just these: KEYS_SMOKE_ONLY=drop
+        pulse.start()
+        await dropsOnPages(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
 
     // 1. the reply box: letters type; ⌃W then a letter drops the ⌃W and types the letter
     nav.replyFocus = true
@@ -1354,7 +1489,14 @@ Task { @MainActor in
     nav.sidebar = .roadmap
     nav.item = "MB-1"
     UserDefaults.standard.set(1.5, forKey: AppZoom.key)
+    // the content's least size comes a layout later (ZoomLeast), and the window grows after it: under load that took
+    // more than the 2 s this waited, and the check failed on a window that hadn't grown yet (1018 [10943])
+    let growing = Date()
     await settle(2)
+    while Date().timeIntervalSince(growing) < 12, roomy.contentMinSize.width <= 1200
+            || roomy.contentRect(forFrameRect: roomy.frame).width < roomy.contentMinSize.width - 1 {
+        await settle(0.2)
+    }
     let roomyBox = zoomBox(roomy.contentView!), held = roomy.contentMinSize.width
     let content = roomyBox.flatMap { splitItems($0).first }?.frame.width ?? .infinity
     check("at 150% with a card open beside the board, the window grows to its content's least size and holds it there, nothing cut off",
@@ -1363,6 +1505,7 @@ Task { @MainActor in
     nav.item = nil
     nav.sidebar = sidebarBefore
     roomy.orderOut(nil)
+    roomy.contentView = nil        // gone, not just hidden: its MainWindow drew the same panels, and a page's view went to it
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
     await settle(0.8)
 
@@ -1830,6 +1973,8 @@ Task { @MainActor in
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
     await settle(0.8)
     check("zoomed in or out, a click reaches the window's views where they're drawn", zoomMisses.isEmpty, zoomMisses.joined(separator: "; "))
+
+    await dropsOnPages(model: model, nav: nav, window: window)
 
     let failed = results.filter { !$0.1 }
     print("\(results.count - failed.count) of \(results.count) passed")
