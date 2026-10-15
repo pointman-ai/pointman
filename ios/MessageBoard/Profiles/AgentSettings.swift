@@ -21,7 +21,6 @@ struct AgentSettingsSection: View {
                     ForEach(AgentSettings.rows(agent), id: \.0) { label, value in
                         LabeledContent(label, value: value)
                     }
-                    AgentMcpServersRow(handle: handle, machine: agent.machine)
                     if agent.resident == true, let machine = agent.machine, model.canOpenTerminals {
                         Button {
                             Task { await model.openTerminal(.session(handle, on: machine)) }
@@ -73,8 +72,6 @@ struct AgentSettingsSection: View {
             agent = try await v1.agent(handle, in: ws)
             canEdit = model.canEditAgents
             failure = nil
-            // the servers it gets, from the list owners and admins can read (asked once, then `mcp.updated` keeps it)
-            if canEdit, model.mcpServers == nil, model.mcpServersFailure == nil { await model.refreshMcpServers() }
         } catch let e as BoardV1.Failure where e.status == 404 {
             missing = true                          // not in the registry, or a core without it
         } catch {
@@ -90,30 +87,149 @@ struct AgentSettingsSection: View {
     }
 }
 
-/// The workspace's MCP servers this agent gets (Settings › MCP servers, thread 10562): those for every agent or
-/// naming it, on its machine. Only for those who can see the list (owners and admins); `mcp.updated` keeps it
-/// current. Opens the page, where they're changed.
-struct AgentMcpServersRow: View {
+/// The extensions an agent has, on its profile (thread 10562 [10787]): each granted it, of any kind (an MCP
+/// server, a behaviour, a packaged one), and its claude.ai connectors. Owners and admins add one from the
+/// workspace's (PUT …/extensions/{name}/agents/{handle}) or take one away (DELETE); its session restarts to
+/// pick that up once it's idle. `extension.updated` keeps it current. Shared with the Mac.
+struct AgentExtensionsSection: View {
     @Environment(AppModel.self) private var model
     let handle: String
-    let machine: String?
+    /// claude.ai connectors granted it (the agent's own `mcp_servers`)
+    @State private var connectors: [String] = []
+    @State private var working: String?
+    @State private var removing: String?
+    @State private var problem: String?
 
     var body: some View {
-        if let all = model.mcpServers {
-            let names = McpText.servers(for: handle, on: machine, in: all).map(\.name)
-            Button {
-                SettingsNav.shared.open(.mcp, item: SettingsItem.mcpServers.id)
-            } label: {
-                LabeledContent("MCP servers") {
-                    Text(names.isEmpty ? "None" : names.joined(separator: ", "))
-                        .multilineTextAlignment(.trailing)
+        if model.extensionsFailure?.status != 404 {
+            Section {
+                let have = AgentExtensions.granted(to: handle, in: model.extensions ?? [])
+                ForEach(have, id: \.id) { e in
+                    row(e.id, name: e.name, kind: AgentExtensions.kind(e), symbol: ExtensionList.icon(e))
                 }
-                .contentShape(Rectangle())
+                ForEach(connectors, id: \.self) { c in
+                    row(c, name: String(c.dropFirst(AgentExtensions.connector.count)), kind: "claude.ai connector", symbol: "link")
+                }
+                if model.extensions != nil, have.isEmpty, connectors.isEmpty {
+                    Text("None yet.").foregroundStyle(.secondary)
+                } else if model.extensions == nil, model.extensionsFailure == nil {
+                    MarkLoader().controlSize(.small)
+                }
+                if let failure = model.extensionsFailure {
+                    Label("Can't load them: \(failure.message)", systemImage: "exclamationmark.triangle").foregroundStyle(Tone.needsYou)
+                }
+                if model.canEditAgents { addMenu }
+                if let problem {
+                    Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
+                }
+            } header: {
+                Text("Extensions")
+                    .task(id: handle) { await load() }
+            } footer: {
+                Text("MCP servers, behaviours and other extensions it gets, besides those every agent on its machine has. A change restarts it once it's idle.")
             }
-            .buttonStyle(.plain)
-            .accessibilityHint("Opens Settings › MCP servers")
-            .accessibilityIdentifier("profile-mcp-servers")
+            .confirmationDialog("Take \(removing ?? "") from @\(handle)?", isPresented: Binding(
+                get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
+                if let id = removing {
+                    Button("Take Away", role: .destructive) { Task { await change(id, add: false) } }
+                }
+            } message: {
+                Text("It loses what that adds once it's next idle. It can be given again here.")
+            }
         }
+    }
+
+    private func row(_ id: String, name: String, kind: String, symbol: String) -> some View {
+        HStack(spacing: Space.m) {
+            Image(systemName: symbol).foregroundStyle(.secondary).frame(width: 24).accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(name)
+                Text(kind).font(.caption).foregroundStyle(.secondary)
+            }
+            Spacer(minLength: Space.s)
+            if working == id {
+                MarkLoader().controlSize(.small)
+            } else if model.canEditAgents {
+                Button("Remove") { removing = id }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Take \(name) from @\(handle)")
+            }
+        }
+        .accessibilityIdentifier("agent-extension-\(id)")
+    }
+
+    /// Add Extension: the workspace's it doesn't have yet, MCP servers first.
+    @ViewBuilder private var addMenu: some View {
+        let offered = AgentExtensions.offered(to: handle, in: model.extensions ?? [])
+        if !offered.isEmpty {
+            Menu {
+                ForEach(offered, id: \.id) { e in
+                    Button("\(e.name) (\(AgentExtensions.kind(e)))") { Task { await change(e.id, add: true) } }
+                }
+            } label: {
+                Label("Add Extension", systemImage: "plus")
+            }
+            #if os(macOS)
+            .menuStyle(.button).buttonStyle(.borderless).fixedSize()
+            #endif
+            .disabled(working != nil)
+            .accessibilityIdentifier("agent-extension-add")
+        }
+    }
+
+    private func load() async {
+        if model.extensions == nil { await model.refreshExtensions() }
+        guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)),
+              let agent = try? await BoardV1(api).agent(handle, in: ws) else { return }
+        connectors = (agent.mcpServers ?? []).filter { $0.hasPrefix(AgentExtensions.connector) }
+    }
+
+    private func change(_ id: String, add: Bool) async {
+        guard let api = model.api else { return }
+        working = id
+        defer { working = nil }
+        do {
+            if add { try await api.grant(id, to: handle) } else { try await api.revoke(id, from: handle) }
+            problem = nil
+            if !add { connectors.removeAll { $0 == id } }
+            model.notice = add ? "Gave @\(handle) \(id): it picks it up once it's idle" : "Took \(id) from @\(handle)"
+        } catch {
+            problem = "Didn't go through: \(LoadFailure(error).message)"
+        }
+        await model.refreshExtensions()
+    }
+}
+
+enum AgentExtensions {
+    /// claude.ai connectors' names start with this (`claude.ai Gmail`)
+    static let connector = "claude.ai "
+
+    /// The workspace's extensions granted `handle`, MCP servers first, each by name.
+    static func granted(to handle: String, in all: [BoardV1.Extension]) -> [BoardV1.Extension] {
+        sorted(all.filter { has($0, handle) })
+    }
+
+    /// Those it could be given: not granted yet, and not in core (GitHub is everyone's).
+    static func offered(to handle: String, in all: [BoardV1.Extension]) -> [BoardV1.Extension] {
+        sorted(all.filter { !has($0, handle) && !ExtensionList.runsInCore($0) })
+    }
+
+    /// "MCP server", "Behaviour", "Extension".
+    static func kind(_ e: BoardV1.Extension) -> String {
+        switch e.kind {
+        case .mcp: "MCP server"
+        case .behaviour: "Behaviour"
+        default: "Extension"
+        }
+    }
+
+    private static func has(_ e: BoardV1.Extension, _ handle: String) -> Bool {
+        (e.agents ?? []).contains { $0.caseInsensitiveCompare(handle) == .orderedSame }
+    }
+
+    private static func sorted(_ list: [BoardV1.Extension]) -> [BoardV1.Extension] {
+        func rank(_ e: BoardV1.Extension) -> Int { e.kind == .mcp ? 0 : e.kind == .behaviour ? 1 : 2 }
+        return list.sorted { (rank($0), $0.name.lowercased()) < (rank($1), $1.name.lowercased()) }
     }
 }
 
@@ -126,7 +242,6 @@ enum AgentSettings {
          ("Folder", a.folder ?? "Not set"),
          ("Runs in", [client(a.client), a.model.map { "model \($0)" }].compactMap { $0 }.joined(separator: " · ")),
          ("Tools", tools(a.mcp)),
-         ("Behaviours", behaviors(a.behaviors)),
          ("Session", a.resident == true ? "Stays open between posts" : "A new run each time it's woken"),
          ("Limits", limits(a.limits))]
     }
@@ -146,24 +261,6 @@ enum AgentSettings {
         case "board": "The board's only (starts faster)"
         case let other: other
         }
-    }
-
-    /// "karpathy, youtube", or "None".
-    static func behaviors(_ ids: [String]?) -> String {
-        let on = ids ?? []
-        return on.isEmpty ? "None" : on.joined(separator: ", ")
-    }
-
-    /// The behaviours to offer as switches (MB-95): those installed on its machine, as its node's
-    /// health reports them (kind `behavior`, id `extension/<id>`), and any it has on already, by id.
-    static func offered(installed parts: [BoardV1.Part], on: [String]?) -> [(id: String, name: String)] {
-        var out: [(id: String, name: String)] = []
-        for p in parts where p.kind == "behavior" {
-            let id = p.id.hasPrefix("extension/") ? String(p.id.dropFirst("extension/".count)) : p.id
-            if !out.contains(where: { $0.id == id }) { out.append((id, p.name ?? id)) }
-        }
-        for id in on ?? [] where !out.contains(where: { $0.id == id }) { out.append((id, id)) }
-        return out.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
     }
 
     /// "No limits", or "Stops after 90 min · 10 runs an hour · $5 a run"; 0 is no limit.
@@ -189,8 +286,7 @@ enum AgentSettings {
 
     /// What changed between the agent and the form, as the registry takes it (only those fields).
     static func changes(from a: BoardV1.Agent, machine: String, folder: String, client: String, model: String,
-                        mcp: String, resident: Bool, minutes: Double, runsPerHour: Double, budget: Double,
-                        behaviors: Set<String>? = nil) -> BoardV1.AgentChanges? {
+                        mcp: String, resident: Bool, minutes: Double, runsPerHour: Double, budget: Double) -> BoardV1.AgentChanges? {
         var c = BoardV1.AgentChanges()
         var any = false
         func text(_ new: String, _ old: String?) -> String? {
@@ -203,7 +299,6 @@ enum AgentSettings {
         if let v = text(model, a.model) { c.model = v; any = true }
         if mcp != (a.mcp ?? "board") { c.mcp = mcp; any = true }
         if resident != (a.resident ?? false) { c.resident = resident; any = true }
-        if let behaviors, behaviors != Set(a.behaviors ?? []) { c.behaviors = behaviors.sorted(); any = true }   // the whole list
         let old = a.limits
         if minutes != (old?.maxMinutes ?? 0) || runsPerHour != (old?.maxRunsPerHour ?? 0) || budget != (old?.maxBudgetUsd ?? 0) {
             c.limits = .init(maxBudgetUsd: budget, maxMinutes: minutes, maxRunsPerHour: runsPerHour)
@@ -216,7 +311,6 @@ enum AgentSettings {
 /// The form, pushed from the profile: each setting; Save sends only what changed and goes back.
 struct AgentSettingsEditor: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(AppModel.self) private var appModel
     let agent: BoardV1.Agent
     let machines: [String]
     let save: (BoardV1.AgentChanges) async throws -> Void
@@ -229,18 +323,12 @@ struct AgentSettingsEditor: View {
     @State private var minutes = 0.0
     @State private var runsPerHour = 0.0
     @State private var budget = 0.0
-    @State private var behaviors: Set<String> = []
     @State private var saving = false
     @State private var failure: String?
 
     private var changes: BoardV1.AgentChanges? {
         AgentSettings.changes(from: agent, machine: machine, folder: folder, client: client, model: model, mcp: mcp,
-                              resident: resident, minutes: minutes, runsPerHour: runsPerHour, budget: budget,
-                              behaviors: behaviors)
-    }
-
-    private var offered: [(id: String, name: String)] {
-        AgentSettings.offered(installed: appModel.upkeep.parts(on: machine), on: agent.behaviors)
+                              resident: resident, minutes: minutes, runsPerHour: runsPerHour, budget: budget)
     }
 
     var body: some View {
@@ -269,19 +357,6 @@ struct AgentSettingsEditor: View {
                 Text("An open session answers later posts without starting again, and is put away after 30 minutes idle.")
             }
             Section {
-                if offered.isEmpty {
-                    Text("\(machine.isEmpty ? "Its machine" : machine) has no behaviours installed.").foregroundStyle(.secondary)
-                }
-                ForEach(offered, id: \.id) { b in
-                    Toggle(b.name, isOn: Binding(get: { behaviors.contains(b.id) },
-                                                 set: { on in if on { behaviors.insert(b.id) } else { behaviors.remove(b.id) } }))
-                }
-            } header: {
-                Text("Behaviours")
-            } footer: {
-                Text("Each one on is added to its instructions every time it wakes, if its machine has it installed.")
-            }
-            Section {
                 limit("Stop a run after (min)", $minutes)
                 limit("Runs an hour", $runsPerHour)
                 limit("Budget a run ($)", $budget)
@@ -302,11 +377,6 @@ struct AgentSettingsEditor: View {
             }
         }
         .onAppear(perform: fill)
-        .task {                                      // what its machine has installed, if Machines hasn't loaded it
-            guard !appModel.upkeep.loadedOnce, let api = appModel.api,
-                  let ws = try? await appModel.workspaceID(BoardV1(api)) else { return }
-            await appModel.upkeep.load(api, ws: ws)
-        }
     }
 
     /// A labelled text field: the label stays in view, as Settings does it.
@@ -344,7 +414,6 @@ struct AgentSettingsEditor: View {
         minutes = agent.limits?.maxMinutes ?? 0
         runsPerHour = agent.limits?.maxRunsPerHour ?? 0
         budget = agent.limits?.maxBudgetUsd ?? 0
-        behaviors = Set(agent.behaviors ?? [])
     }
 
     private func commit() async {

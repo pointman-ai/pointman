@@ -7,10 +7,10 @@ import UIKit
 // [9171]–[9173], and loupe's picks, [9176]): an account card and the pages, the same names in the same order on
 // the Mac (a sidebar, as System Settings) and on the iPhone and iPad (a list, most used first). Each setting is
 // an item on one page, with words to find it by: the search on both, and its row's stop on the Mac. MCP servers
-// joined the eight as a page of its own (thread 10562): a list and a form with room to edit in place.
+// are among the extensions (thread 10562 [10780]), with their form in place of the list on the Mac.
 
 enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
-    case account, general, appearance, keys, terminals, agents, mcp, security, advanced
+    case account, general, appearance, keys, terminals, agents, security, advanced
 
     var id: String { rawValue }
 
@@ -22,7 +22,6 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
         case .keys: "Keys"
         case .terminals: "Terminals"
         case .agents: "Agents & Extensions"
-        case .mcp: "MCP servers"
         case .security: "Privacy & Security"
         case .advanced: "Advanced"
         }
@@ -36,14 +35,13 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
         case .keys: "keyboard"
         case .terminals: "apple.terminal"
         case .agents: "puzzlepiece.extension"
-        case .mcp: "server.rack"
         case .security: "lock"
         case .advanced: "slider.horizontal.3"
         }
     }
 
     /// The sidebar's and the list's groups, after the account card: what you change, what runs, the rest.
-    static let groups: [[SettingsPage]] = [[.general, .appearance, .keys], [.terminals, .agents, .mcp, .security], [.advanced]]
+    static let groups: [[SettingsPage]] = [[.general, .appearance, .keys], [.terminals, .agents, .security], [.advanced]]
 
     /// Whether this device shows the page: Keys needs a keyboard's keys (the Mac, and the iPad's hardware one).
     var shown: Bool {
@@ -66,7 +64,6 @@ enum SettingsPage: String, CaseIterable, Identifiable, Hashable {
         case "devices", "profile", "pair": self = .account
         case "privacy", "machines", "vault": self = .security
         case "extensions": self = .agents
-        case "mcp-servers", "servers", "connectors": self = .mcp
         case "notifications": self = .general
         default: return nil
         }
@@ -124,10 +121,8 @@ extension SettingsItem {
     static let terminalOpacity = SettingsItem(id: "terminals.opacity", title: "Terminal opacity", page: .terminals, words: "transparent see-through app.panes.terminal.opacity")
 
     static let agentPanes = SettingsItem(id: "agents.panes", title: "Let agents arrange my panes", page: .agents, words: "agents panes open move close permission app.panes.agents app.panes.blocked block")
-    static let extensions = SettingsItem(id: "agents.extensions", title: "Extensions", page: .agents, words: "integrations plugins mcp github linear add remove accounts")
-
-    static let mcpServers = SettingsItem(id: "mcp.servers", title: "MCP servers", page: .mcp, words: "mcp servers tools connectors linear notion url oauth sign in headers secrets agents nodes machines remove edit")
-    static let mcpAdd = SettingsItem(id: "mcp.add", title: "Add an MCP server", page: .mcp, words: "mcp server new url command stdio http connect")
+    static let extensions = SettingsItem(id: "agents.extensions", title: "Extensions", page: .agents, words: "integrations plugins mcp servers tools connectors github linear notion oauth sign in headers secrets machines nodes add remove edit accounts")
+    static let addMcpServer = SettingsItem(id: "agents.mcp-add", title: "Add MCP Server", page: .agents, words: "mcp server new url command stdio http connect")
 
     static let machineKeys = SettingsItem(id: "security.machines", title: "Machine keys", page: .security, words: "machines approve fingerprint nodes keys secrets")
     static let vault = SettingsItem(id: "security.vault", title: "Vault", page: .security, words: "secrets passwords tokens api keys revoke")
@@ -144,8 +139,7 @@ extension SettingsItem {
         theme, background, motion, vignette, paneBar, paneOpacity,
         vim, shortcuts,
         terminalApp, onExit, terminalTheme, terminalOpacity,
-        agentPanes, extensions,
-        mcpServers, mcpAdd,
+        agentPanes, extensions, addMcpServer,
         machineKeys, vault,
         connection, storage, files, about,
     ]

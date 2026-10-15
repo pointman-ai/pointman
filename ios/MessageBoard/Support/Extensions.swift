@@ -4,58 +4,81 @@ import SwiftUI
 // added to Pointman, from one list (GET /v1/workspaces/{ws}/extensions, patchbay's MB-237). Each says
 // what it adds (commands, tools for agents, link pills, an MCP server, guidance, accounts), where it
 // runs (on your machines' nodes, or in core, like GitHub, whose webhooks arrive with every machine
-// off) and whether it needs you: a sign-in, or a node where it's failing, in red and first. Viewing
-// what an extension makes needs nothing on this device: its results are kinds the apps already
-// draw. Shared with the Mac.
+// off) and whether it needs you: a sign-in, or a node where it's failing, in red and first. The
+// workspace's MCP servers are among them (kind `mcp`; James, thread 10562 [10780]), each with Add MCP
+// Server…'s form to change it. An install goes to every machine unless you pick one. Viewing what an
+// extension makes needs nothing on this device: its results are kinds the apps already draw. Shared
+// with the Mac.
 
 struct ExtensionsSection: View {
     @Environment(AppModel.self) private var model
-    @State private var extensions: [BoardV1.Extension] = []
-    @State private var failure: String?
-    @State private var missing = false
-    @State private var canEdit = false
+    @Environment(\.settingStops) private var stops
     @State private var gitHubOpen = false
+    /// the Mac's MCP server form, shown in place of the list while it's open
+    @State private var editing: McpEditing?
+    /// a link's form was opened (once: the list comes back after it)
+    @State private var asked = false
 
     var body: some View {
-        if !missing {
-            Section {
-                let first = ExtensionList.ordered(extensions).first?.id
-                ForEach(ExtensionList.ordered(extensions), id: \.id) { e in
-                    if e.id == "github" {
-                        gitHub(e, first: e.id == first)
-                    } else {
-                        ExtensionRow(ext: e, canEdit: canEdit, machines: machines,
-                                     stop: e.id == first ? SettingsItem.extensions.id : nil) { change in
-                            try await apply(change, to: e)
-                        } reload: {
-                            await follow(e) { ExtensionList.signedIn($0) != nil }
-                        }
-                    }
-                }
-                if extensions.isEmpty && failure == nil {
-                    Text("None yet.").foregroundStyle(.secondary)
-                }
-                if let failure {
-                    Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.needsYou)
-                    Button("Try Again") { Task { await load() } }
-                }
-            } header: {
-                Text("Extensions")
-            } footer: {
-                Text("Anything added to Pointman. Some run on your machines' nodes, some in core. What they make shows here with nothing to install.")
-            }
-            .task { await load() }
+        if model.extensionsFailure?.status != 404 {         // a core from before API v1 has none
             #if os(macOS)
-            .sheet(isPresented: $gitHubOpen, onDismiss: { Task { await load() } }) {
-                NavigationStack {
-                    GitHubSettingsView()
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { gitHubOpen = false } } }
-                }
-                .frame(minWidth: 460, minHeight: 520)
+            if let editing {
+                McpServerForm(original: editing.server) { saved in close(saved: saved) }
+            } else {
+                list
             }
+            #else
+            list
             #endif
         }
     }
+
+    private var list: some View {
+        Section {
+            let ordered = ExtensionList.ordered(model.extensions ?? [])
+            let first = ordered.first?.id
+            ForEach(ordered, id: \.id) { e in
+                if let server = McpServer(e) {
+                    McpServerListRow(server: server, canEdit: canEdit,
+                                     stop: e.id == first ? SettingsItem.extensions.id : "agents.extension.\(e.id)") { edit(server) }
+                } else if e.id == "github" {
+                    gitHub(e, first: e.id == first)
+                } else {
+                    ExtensionRow(ext: e, canEdit: canEdit, machines: machines,
+                                 stop: e.id == first ? SettingsItem.extensions.id : nil) { change in
+                        try await apply(change, to: e)
+                    } reload: {
+                        await follow(e) { ExtensionList.signedIn($0) != nil }
+                    }
+                }
+            }
+            if model.extensions?.isEmpty == true {
+                Text("None yet.").foregroundStyle(.secondary)
+            }
+            if model.extensions == nil, let failure = model.extensionsFailure {
+                Label("Can't load them: \(failure.message)", systemImage: "exclamationmark.triangle").foregroundStyle(Tone.needsYou)
+                Button("Try Again") { Task { await model.refreshExtensions() } }
+            } else if model.extensions == nil {
+                MarkLoader().controlSize(.small)
+            }
+            if canEdit { addRow }
+        } header: {
+            // the loads hang on the header: on the Section they ran once for each row (mcpapps, thread 10562 [10644])
+            Text("Extensions")
+                .task {
+                    await model.refreshExtensions()
+                    #if os(macOS)
+                    openAsked()
+                    #endif
+                    // where a node doesn't run a server (its health's mcp-server/<name> parts)
+                    if let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) { await model.upkeep.load(api, ws: ws) }
+                }
+        } footer: {
+            Text("Anything added to Pointman, MCP servers too. Some run on your machines' nodes, some in core. What they make shows here with nothing to install.")
+        }
+    }
+
+    private var canEdit: Bool { model.canEditAgents }
 
     /// The machines whose nodes are online: where an extension can be added.
     private var machines: [String] {
@@ -63,76 +86,124 @@ struct ExtensionsSection: View {
         return (model.nodes ?? []).filter(\.online).map(\.machine).filter { seen.insert($0).inserted }.sorted()
     }
 
+    /// Add MCP Server…: the form, in place on the Mac, pushed on iOS.
+    @ViewBuilder private var addRow: some View {
+        #if os(macOS)
+        Button("Add MCP Server…") { add() }
+            .settingStop(SettingsItem.addMcpServer.id, activate: { add() })
+            .accessibilityIdentifier("mcp-add")
+        #else
+        NavigationLink {
+            McpServerScreen(original: nil)
+        } label: {
+            Label("Add MCP Server", systemImage: "plus")
+        }
+        .accessibilityIdentifier("mcp-add")
+        #endif
+    }
+
     /// GitHub opens its own screen: accounts to connect, and which channel follows which repo.
     @ViewBuilder private func gitHub(_ e: BoardV1.Extension, first: Bool) -> some View {
         #if os(iOS)
         NavigationLink {
-            GitHubSettingsView().onDisappear { Task { await load() } }
+            GitHubSettingsView().onDisappear { Task { await model.refreshExtensions() } }
         } label: {
             ExtensionRow(ext: e).accessibilityElement(children: .combine)
         }
         #else
         ExtensionRow(ext: e, stop: first ? SettingsItem.extensions.id : nil, manage: { gitHubOpen = true })
+            .sheet(isPresented: $gitHubOpen, onDismiss: { Task { await model.refreshExtensions() } }) {
+                NavigationStack {
+                    GitHubSettingsView()
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { gitHubOpen = false } } }
+                }
+                .frame(minWidth: 460, minHeight: 520)
+            }
         #endif
     }
 
-    private func load() async {
-        guard let api = model.api else { return }
-        let v1 = BoardV1(api)
-        do {
-            guard let ws = try await model.workspaceID(v1) else { return }
-            extensions = try await v1.extensions(in: ws)
-            canEdit = model.canEditAgents
-            failure = nil
-        } catch let e as BoardV1.Failure where e.status == 404 {
-            missing = true                              // a core from before API v1
-        } catch {
-            failure = "Can't load them: \(LoadFailure(error).message)"
+    // MARK: the Mac's form
+
+    #if os(macOS)
+    /// A link's form, as the page opens: `pointman://settings/agents#agents.mcp-add` opens Add,
+    /// `…#mcp.server.<name>.edit` that server's form (the list known by then).
+    private func openAsked() {
+        guard !asked, let target = SettingsNav.shared.target else { return }
+        asked = true
+        if target == SettingsItem.addMcpServer.id {
+            add()
+        } else if target.hasSuffix(".edit"), let s = model.mcpServers.first(where: { "mcp.server.\($0.name).edit" == target }) {
+            edit(s)
         }
+    }
+    #endif
+
+    private func add() {
+        SettingsNav.shared.form = true
+        editing = McpEditing(server: nil)
+        stops?.current.wrappedValue = McpServerForm.firstStop(adding: true)
+    }
+
+    private func edit(_ s: McpServer) {
+        SettingsNav.shared.form = true
+        editing = McpEditing(server: s)
+        stops?.current.wrappedValue = McpServerForm.firstStop(adding: false)
+    }
+
+    /// The form's done: back to the list, on the server it was about (or Add, for a cancelled one).
+    private func close(saved: McpServer?) {
+        let was = editing?.server
+        editing = nil
+        SettingsNav.shared.form = false
+        SettingsNav.shared.typing = false
+        SettingsNav.shared.formKeys = nil
+        // a field of the form may have had the keys: the page has them again once the list is back
+        if let stops { DispatchQueue.main.async { stops.focusPage() } }
+        let first = ExtensionList.ordered(model.extensions ?? []).first?.id
+        stops?.current.wrappedValue = (saved ?? was).map { $0.name == first ? SettingsItem.extensions.id : "agents.extension.\($0.name)" }
+            ?? SettingsItem.addMcpServer.id
     }
 }
 
 extension ExtensionsSection {
-    /// Adds or removes it on a machine, then follows the list until the node says so.
+    /// Adds or removes it on its machines, then follows the list until the nodes say so.
     func apply(_ change: ExtensionList.Change, to e: BoardV1.Extension) async throws {
         guard let api = model.api else { return }
         let v1 = BoardV1(api)
         guard let ws = try await model.workspaceID(v1) else { return }
         switch change {
-        case .add(let machine): try await v1.install(e.id, on: machine, in: ws)
-        case .remove(let machine): try await v1.remove(e.id, from: machine, in: ws)
+        case .add(let nodes): try await v1.install(e.id, on: nodes, in: ws)
+        case .remove(let nodes): try await v1.remove(e.id, from: nodes, in: ws)
         }
-        await follow(e) { ExtensionList.done(change, $0) }
+        let online = machines
+        await follow(e) { ExtensionList.done(change, $0, machines: online) }
     }
 
     /// Reads the list again every 3 s for a minute (nodes report every 10 s), until `until` says
     /// it's there: after an Add or Remove, or a sign-in page opening.
     func follow(_ e: BoardV1.Extension, until: (BoardV1.Extension) -> Bool) async {
-        guard let api = model.api else { return }
-        let v1 = BoardV1(api)
-        guard let ws = try? await model.workspaceID(v1) else { return }
         for _ in 0..<20 {
             try? await Task.sleep(for: .seconds(3))
-            guard let fresh = try? await v1.extensions(in: ws) else { continue }
-            extensions = fresh
-            if let now = fresh.first(where: { $0.id == e.id }), until(now) { return }
+            await model.refreshExtensions()
+            if let now = model.extensions?.first(where: { $0.id == e.id }), until(now) { return }
         }
     }
 }
 
 enum ExtensionList {
-    /// What an owner can do to an extension on a machine.
+    /// What an owner can do to an extension: add it to every machine or some, remove it from every one or some.
     enum Change: Equatable {
-        case add(String)
-        case remove(String)
+        case add(McpScope)
+        case remove(McpScope)
     }
 
-    /// Whether the list shows a change through: running there, or gone from there.
-    static func done(_ change: Change, _ e: BoardV1.Extension) -> Bool {
+    /// Whether the list shows a change through: running on each machine it went to (every online one, for
+    /// all), or gone from each.
+    static func done(_ change: Change, _ e: BoardV1.Extension, machines online: [String]) -> Bool {
         let running = Set(runningOn(e))
         switch change {
-        case .add(let m): return running.contains(m)
-        case .remove(let m): return !running.contains(m)
+        case .add(let to): return Set(to.isAll ? online : to.names).isSubset(of: running) && !running.isEmpty
+        case .remove(let from): return from.isAll ? running.isEmpty : running.isDisjoint(with: from.names)
         }
     }
 
@@ -225,12 +296,13 @@ enum ExtensionList {
         return !Set(runningOn(e)).subtracting(s.machines ?? []).isEmpty
     }
 
-    private static func list(_ items: [String]) -> String {
+    static func list(_ items: [String]) -> String {
         items.count < 2 ? items.joined() : items.dropLast().joined(separator: ", ") + " and " + items.last!
     }
 
     /// A symbol for a known extension, else one for what it adds.
     static func icon(_ e: BoardV1.Extension) -> String {
+        if e.kind == .mcp { return e.command != nil ? "terminal" : "globe" }      // as its row in Settings
         if let known = icon(id: e.id) { return known }
         let adds = e.adds ?? []
         if adds.contains("guidance") { return "text.book.closed" }
@@ -281,7 +353,7 @@ struct ExtensionRow: View {
     var canEdit = false
     /// online machines (an Add's choices)
     var machines: [String] = []
-    /// its stop on the Mac's page (Return: its first action; ⌫: Remove from its one machine), if not by its id
+    /// its stop on the Mac's page (Return: its first action; ⌫: Remove from every machine), if not by its id
     var stop: String? = nil
     var change: (ExtensionList.Change) async throws -> Void = { _ in }
     /// reads the list again for a while (after a sign-in page opens)
@@ -291,7 +363,8 @@ struct ExtensionRow: View {
     @State private var signingIn = false
     @State private var problem: String?
     @State private var working: String?
-    @State private var removing: String?
+    /// Remove's question: from every machine, or one
+    @State private var removing: McpScope?
     @State private var account: SecretDraft?
 
     var body: some View {
@@ -335,21 +408,30 @@ struct ExtensionRow: View {
         .accessibilityElement(children: .contain)
         .contextMenu {
             if canEdit {
-                ForEach(ExtensionList.addable(ext, machines: machines), id: \.self) { m in
-                    Button("Add on \(m)") { Task { await run(.add(m), "Adding on \(m)…") } }
+                if offersAdd {
+                    Button("Add on Every Machine") { add(.all) }
+                    ForEach(ExtensionList.addable(ext, machines: machines), id: \.self) { m in
+                        Button("Add Only on \(m)") { add(.some([m])) }
+                    }
                 }
-                ForEach(ExtensionList.installedOn(ext), id: \.self) { m in
-                    Button("Remove from \(m)", role: .destructive) { removing = m }
+                let on = ExtensionList.installedOn(ext)
+                if !on.isEmpty, !ExtensionList.runsInCore(ext) {
+                    Button("Remove from Every Machine", role: .destructive) { removing = .all }
+                    if on.count > 1 {
+                        ForEach(on, id: \.self) { m in
+                            Button("Remove Only from \(m)", role: .destructive) { removing = .some([m]) }
+                        }
+                    }
                 }
             }
         }
-        .confirmationDialog("Remove \(ext.name) from \(removing ?? "")?", isPresented: Binding(
+        .confirmationDialog("Remove \(ext.name) from \(removing.map(Self.machines) ?? "")?", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
-            if let m = removing {
-                Button("Remove", role: .destructive) { Task { await run(.remove(m), "Removing from \(m)…") } }
+            if let from = removing {
+                Button("Remove", role: .destructive) { Task { await run(.remove(from), "Removing from \(Self.machines(from))…") } }
             }
         } message: {
-            Text("Its node stops it and turns it off there. Agents on that machine lose what it adds; it can be added again.")
+            Text("Each node stops it and turns it off there. Agents on those machines lose what it adds; it can be added again.")
         }
         .secretForm($account)
     }
@@ -387,16 +469,14 @@ struct ExtensionRow: View {
         if let manage { return manage }
         if ExtensionList.offersSignIn(ext), !signingIn { return { Task { await signIn() } } }
         if let form = model.extensionForms.first(where: { $0.ext == ext.id }) { return { account = SecretDraft(form: form) } }
-        let addable = ExtensionList.addable(ext, machines: machines)
-        if canEdit, working == nil, offersAdd, addable.count == 1 { return { Task { await run(.add(addable[0]), "Adding on \(addable[0])…") } } }
+        if canEdit, working == nil, offersAdd { return { add(.all) } }
         return nil
     }
 
-    /// ⌫ on the row (the Mac): Remove from the one machine it's on, asking first.
+    /// ⌫ on the row (the Mac): Remove from every machine it's on, asking first.
     private var removeOnly: (() -> Void)? {
-        let on = ExtensionList.installedOn(ext)
-        guard canEdit, on.count == 1 else { return nil }
-        return { removing = on[0] }
+        guard canEdit, !ExtensionList.installedOn(ext).isEmpty, !ExtensionList.runsInCore(ext) else { return nil }
+        return { removing = .all }
     }
 
     /// On no machine, not one a machine already has the app for (the suggestion says so), not in
@@ -407,21 +487,19 @@ struct ExtensionRow: View {
             && !ExtensionList.addable(ext, machines: machines).isEmpty
     }
 
-    @ViewBuilder private var addButton: some View {
-        let addable = ExtensionList.addable(ext, machines: machines)
-        if addable.count == 1 {
-            Button("Add") { Task { await run(.add(addable[0]), "Adding on \(addable[0])…") } }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Add \(ext.name) on \(addable[0])")
-        } else {
-            Menu("Add") {
-                ForEach(addable, id: \.self) { m in
-                    Button("On \(m)") { Task { await run(.add(m), "Adding on \(m)…") } }
-                }
+    /// Add: to every machine (James, thread 10562 [10780]), or, from its menu, only to one.
+    private var addButton: some View {
+        Menu("Add") {
+            Button("On Every Machine") { add(.all) }
+            Divider()
+            ForEach(ExtensionList.addable(ext, machines: machines), id: \.self) { m in
+                Button("Only on \(m)") { add(.some([m])) }
             }
-            .menuStyle(.button).buttonStyle(.borderless).fixedSize()
-            .accessibilityLabel("Add \(ext.name) on a machine")
+        } primaryAction: {
+            add(.all)
         }
+        .menuStyle(.button).buttonStyle(.borderless).fixedSize()
+        .accessibilityLabel("Add \(ext.name) on every machine")
     }
 
     /// "Blender is installed on studio: Add". Viewing its results needs nothing; this lets agents there use it.
@@ -430,19 +508,19 @@ struct ExtensionRow: View {
         return HStack(spacing: Space.s) {
             Text("Installed on \(machines.joined(separator: ", ")); add it for the agents there?")
                 .font(.caption).foregroundStyle(.secondary)
-            if machines.count == 1 {
-                Button("Add") { Task { await run(.add(machines[0]), "Adding on \(machines[0])…") } }
-                    .buttonStyle(.borderless).font(.caption.weight(.semibold))
-                    .accessibilityLabel("Add \(ext.name) on \(machines[0])")
-            } else {
-                Menu("Add") {
-                    ForEach(machines, id: \.self) { m in
-                        Button("On \(m)") { Task { await run(.add(m), "Adding on \(m)…") } }
-                    }
-                }
-                .menuStyle(.button).buttonStyle(.borderless).font(.caption.weight(.semibold)).fixedSize()
-            }
+            Button("Add") { add(.some(machines)) }
+                .buttonStyle(.borderless).font(.caption.weight(.semibold))
+                .accessibilityLabel("Add \(ext.name) on \(ExtensionList.list(machines))")
         }
+    }
+
+    private func add(_ to: McpScope) {
+        Task { await run(.add(to), "Adding on \(Self.machines(to))…") }
+    }
+
+    /// "every machine", "studio and nixos".
+    static func machines(_ scope: McpScope) -> String {
+        scope.isAll ? "every machine" : ExtensionList.list(scope.names)
     }
 
     private func run(_ what: ExtensionList.Change, _ label: String) async {
