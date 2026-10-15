@@ -460,7 +460,12 @@ struct DocWebView: NSViewRepresentable {
             update(web, loading: false)
             page.loaded(false)
         }
-        /// a link meant for a new tab or window opens here
+        /// a link meant for a new tab or window opens here, before WebKit's new window can stop the app (PageLinks)
+        func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+            PageLinks.decide(action, in: web, decisionHandler)
+        }
+        /// and any that still asks for a window (window.open) does too
         func webView(_ web: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
                      for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
             if action.targetFrame == nil { web.load(action.request) }

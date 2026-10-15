@@ -359,6 +359,7 @@ struct WebPage: NSViewRepresentable {
         let config = WKWebViewConfiguration.board()
         config.mediaTypesRequiringUserActionForPlayback = []
         let view = WKWebView(frame: .zero, configuration: config)
+        view.navigationDelegate = context.coordinator
         view.allowsBackForwardNavigationGestures = true
         view.allowsMagnification = true
         view.load(URLRequest(url: url))
@@ -367,6 +368,16 @@ struct WebPage: NSViewRepresentable {
 
     func updateNSView(_ view: WKWebView, context: Context) {
         if view.url?.path != url.path { view.load(URLRequest(url: url)) }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator() }
+
+    /// a new tab's link opens here, before WebKit's new window can stop the app (PageLinks)
+    final class Coordinator: NSObject, WKNavigationDelegate {
+        func webView(_ web: WKWebView, decidePolicyFor action: WKNavigationAction,
+                     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+            PageLinks.decide(action, in: web, decisionHandler)
+        }
     }
 }
 
