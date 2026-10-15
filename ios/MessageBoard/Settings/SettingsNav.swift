@@ -14,7 +14,13 @@ final class SettingsNav {
     static let pageKey = "settingsPage"
 
     var page: SettingsPage {
-        didSet { if page != oldValue { UserDefaults.standard.set(page.rawValue, forKey: Self.pageKey) } }
+        didSet {
+            guard page != oldValue else { return }
+            UserDefaults.standard.set(page.rawValue, forKey: Self.pageKey)
+            form = false                                 // a page's form goes with it
+            typing = false
+            formKeys = nil
+        }
     }
     /// the item to land on once its page shows, then nil
     var target: String?
@@ -25,6 +31,12 @@ final class SettingsNav {
     /// The Mac: where the keys are, "search", "pages" or a row's stop (nil: nowhere of Settings'), for the hints
     /// and keys-smoke
     var keysAt: String?
+    /// The Mac: a field on the page has the keys (MCP servers' form), so the hints say how to leave it
+    var typing = false
+    /// The Mac: a form is open on the page (MCP servers' Add or Edit), where Esc cancels and ⌘Return saves
+    var form = false
+    /// The Mac: that form's own keys (Esc cancels, ⌘Return saves), which the window asks first
+    @ObservationIgnored var formKeys: ((KeyPress) -> KeyPress.Result)?
 
     init() {
         page = UserDefaults.standard.string(forKey: Self.pageKey).flatMap(SettingsPage.init(rawValue:)) ?? .general

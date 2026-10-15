@@ -45,7 +45,7 @@ struct SettingsView: View {
                 ScrollViewReader { proxy in
                     Form { SettingsPageContent(page: nav.page) }
                         .formStyle(.grouped)
-                        .environment(\.settingStops, SettingStops(current: $stop, order: order, back: back))
+                        .environment(\.settingStops, SettingStops(current: $stop, order: order, back: back, focusPage: focusPage))
                         .focusable()
                         .focused($side, equals: .page)
                         .focusEffectDisabled()
@@ -267,6 +267,8 @@ struct SettingsView: View {
 
     private var hints: some View {
         let keys: [(String, String)] = switch side {
+        case _ where nav.typing: [("Return", "next row"), ("↑↓", "rows"), ("⌘Return", "save"), ("Esc", "back to the row")]
+        case .page where nav.form: [("↑↓", "rows"), ("Return", "do it"), ("←→", "change"), ("⌘Return", "save"), ("Esc", "cancel")]
         case .search: [("↑↓", "results"), ("Return", "go"), ("Esc", "clear")]
         case .page: [("↑↓", "rows"), ("Return", "do it"), ("←→", "change"), ("⌫", "remove"), ("Esc", "back"), ("⌃Tab", "next page")]
         default: [("↑↓", "pages"), ("→", "into the page"), ("/", "search"), ("⌃Tab", "next page"), ("Esc", "close")]
@@ -289,6 +291,14 @@ struct SettingsView: View {
         nav.page = page
         stop = nil
         side = .pages
+    }
+
+    /// The keys back on the page's rows from a field on it. A field's focus counts as the page's, so `side` may
+    /// still say .page with nothing focused once the field lets go: set it afresh.
+    private func focusPage() {
+        guard side == .page else { side = .page; return }
+        side = nil
+        DispatchQueue.main.async { side = .page }
     }
 
     /// Back to the sidebar from the page.
@@ -373,6 +383,8 @@ struct SettingsView: View {
     }
 
     private func windowKey(_ press: KeyPress) -> KeyPress.Result {
+        // a form open on the page (MCP servers' Add or Edit) takes Esc and ⌘Return first, wherever the keys are on it
+        if side != .search, side != .pages, let keys = nav.formKeys, keys(press) == .handled { return .handled }
         let mods = press.modifiers.subtracting([.numericPad, .function, .capsLock])
         // ⌃Tab, ⌃⇧Tab: the next page, the one before (the monitor's, when AppKit asks a view at all)
         if press.key == .tab, mods.contains(.control) {
