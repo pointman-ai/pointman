@@ -1225,6 +1225,12 @@ async fn run(a: RunArgs) -> Result<()> {
         }
         .start();
     }
+    // fseventsd's memory every 10 minutes, and a Needs you record while it's bloated (health/fseventsd.rs)
+    let fseventsd = (cfg!(target_os = "macos") && a.reports).then(|| {
+        let w = health::fseventsd::Watch::new(machine_name.clone(), needs.clone());
+        w.start();
+        w
+    });
     let health = a.reports.then(|| {
         let h = health::report::Health::new(health::report::Options {
             machine: machine_name.clone(),
@@ -1253,6 +1259,7 @@ async fn run(a: RunArgs) -> Result<()> {
                 let parts: health::report::WorkspaceMcp = std::sync::Arc::new(move || m.health_parts());
                 parts
             }),
+            fseventsd,
         });
         h.start();
         h

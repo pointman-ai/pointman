@@ -72,6 +72,8 @@ pub struct Options {
     pub other_accounts: Option<OtherAccounts>,
     /// The workspace's MCP servers on this machine, one part each (mcp_records.rs): `mcp-server/<name>`.
     pub workspace_mcp: Option<WorkspaceMcp>,
+    /// fseventsd's watch, on a Mac (fseventsd.rs): part `fseventsd`, from its last reading.
+    pub fseventsd: Option<Arc<super::fseventsd::Watch>>,
 }
 
 /// [`Options::other_accounts`]: the waker's.
@@ -260,6 +262,7 @@ impl Health {
         let mut out = vec![self.node_part().value()];
         let own = super::parts(&self.o.sessions).await;
         out.extend(own["parts"].as_array().into_iter().flatten().filter(|p| p["id"] == HERDR_PART).cloned());
+        out.extend(self.o.fseventsd.as_ref().and_then(|w| w.part()).map(|p| p.value()));
         // every file read off the runtime's threads (a stalled read, as in sandboxd's hang on 8 Oct, then
         // holds up only this check)
         let (mut env, folders) = (self.env(), self.agent_folders());
@@ -754,6 +757,10 @@ mod tests {
     }
 
     fn health(d: &Path) -> Arc<Health> {
+        health_with(d, None)
+    }
+
+    fn health_with(d: &Path, fseventsd: Option<Arc<super::super::fseventsd::Watch>>) -> Arc<Health> {
         let stream = Stream::with_wait(Duration::from_millis(20), crate::proto::Offer::default());
         let sessions = crate::sessions::Sessions::new(crate::sessions::Options {
             session: "pointman-node-unit-never-started".into(),
@@ -788,6 +795,7 @@ mod tests {
                 claude_logs: d.join("claude-cli-nodejs"),
                 other_accounts: None,
                 workspace_mcp: None,
+                fseventsd,
             },
             Arc::new(common::System),
             Arc::new(common::Registry::new(Arc::new(|_: &str| None))),
@@ -890,5 +898,25 @@ mod tests {
         let parts = h.check().await;
         let ids: Vec<&str> = parts.iter().map(|p| p["id"].as_str().unwrap()).collect();
         assert_eq!(ids, ["node", "herdr", "extension/karpathy"]);
+    }
+
+    #[tokio::test]
+    async fn a_check_has_fseventsd_s_part_once_it_s_been_read() {
+        use super::super::fseventsd::{Reading, Watch};
+        struct Nowhere;
+        impl crate::needlink::NeedSink for Nowhere {
+            fn set(&self, _: crate::needlink::NeedRecord) {}
+            fn clear(&self, _: &str) {}
+        }
+        let d = scratch("fseventsd");
+        let w = Watch::new("studio".into(), Arc::new(Nowhere));
+        let h = health_with(&d, Some(w.clone()));
+        let ids = |parts: &[Value]| parts.iter().map(|p| p["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(ids(&h.check().await), ["node", "herdr"]);
+        w.take(Ok(Reading { pid: 41831, kb: 13_841_152, cpu: 140.0 }));
+        let parts = h.check().await;
+        assert_eq!(ids(&parts), ["node", "herdr", "fseventsd"]);
+        assert_eq!((parts[2]["kind"].as_str(), parts[2]["state"].as_str()), (Some("service"), Some("failing")));
+        assert!(parts[2]["why"].as_str().unwrap().starts_with("13.2 GB, 140% CPU"), "{}", parts[2]);
     }
 }

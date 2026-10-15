@@ -26,6 +26,7 @@ pub const HERDR_PART: &str = "herdr";
 pub mod accounts;
 pub mod clients;
 pub mod common;
+pub mod fseventsd;
 pub mod mcp;
 pub mod report;
 
