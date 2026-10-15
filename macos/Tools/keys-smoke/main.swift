@@ -397,6 +397,145 @@ final class SidebarCore: @unchecked Sendable {
     }
 }
 
+/// 13. the sidebar as you arrange it (James, thread 649 [11146]), by keys alone against a stand-in core: F folds
+/// Projects and Channels (J then skips what's folded), N makes a group with the selected channel and types its name
+/// in place, ⇧J ⇧K move a channel out of a group and back, M moves one in by the picker, F folds a group, R renames
+/// a channel for everyone, DD asks and deletes it and U brings it back, DD takes a group away and U puts it back.
+/// A window of its own: the sidebar, its own model and navigator. Its own function, out of the run's one big
+/// closure, whose every await the compiler copies it for (keys-smoke's compile memory, 1018 [11376]).
+@MainActor func sidebarChecks(_ model: AppModel) async {
+    guard let sideCore = await SidebarCore.start(names: [3: "c3", 4: "c4", 5: "c5"]) else { stop("the sidebar's stand-in core didn't start") }
+    let sideModel = AppModel(api: API(baseURL: URL(string: "http://127.0.0.1:\(sideCore.port)")!, token: "keys-smoke-sidebar"))
+    sideModel.me = model.me
+    sideModel.members = model.members
+    sideModel.channels = model.channels.filter { [3, 4, 5].contains($0.id) }
+    sideModel.config = AppConfig(version: 1)
+    let sideNav = Navigator()
+    sideNav.sidebar = .channel(3)
+    let sideWindow = SmokeWindow(contentRect: NSRect(x: -9000, y: 300, width: 900, height: 760),
+                                 styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+    sideWindow.identifier = NSUserInterfaceItemIdentifier("sidebar-smoke")
+    sideWindow.isReleasedWhenClosed = false
+    sideWindow.contentView = NSHostingView(rootView: NavigationSplitView {
+        Sidebar().navigationSplitViewColumnWidth(260)
+    } detail: { Color.clear }.environment(sideModel).environment(sideNav).lookScheme())
+    sideWindow.orderFrontRegardless()
+    sideWindow.makeKey()
+    await settle(2.0)
+    sideNav.sidebarFocus = true
+    await settle(0.5)
+    var side: SidebarLayout { sideModel.sidebarLayout }
+    let projectShown = sideModel.projects.projects.map { $0.ref ?? "" }
+
+    // Today, then down past Needs you, Inbox, Telemetry and Machines to Projects' heading; F folds it, and J goes on to
+    // Channels' heading and the first channel, nothing of Projects between
+    await press("g", "g", window: sideWindow, gap: 0.2)
+    let sideTop = sideNav.sidebar
+    await press("j", "j", "j", "j", "j", window: sideWindow, gap: 0.2)
+    let sideOnHeading = sideNav.sidebar
+    await press("f", window: sideWindow, gap: 0.6)
+    let projectsFolded = side.isFolded(.projects)
+    await press("j", "j", window: sideWindow, gap: 0.3)
+    check("F on Projects' heading folds it; J then goes to Channels' heading and the first channel",
+          projectShown == ["MB"] && sideTop == .today && sideOnHeading == .machines && projectsFolded && sideNav.sidebar == .channel(3)
+          && (sideCore.settings[SidebarLayout.foldedKey] as? [String]) == ["projects"],
+          "projects \(projectShown), gg → \(String(describing: sideTop)), the heading (still \(String(describing: sideOnHeading)) open), folded \(projectsFolded), J J → \(String(describing: sideNav.sidebar)), core has \(String(describing: sideCore.settings[SidebarLayout.foldedKey]))")
+
+    // F on a channel folds the section it's in, which still shows it (it's open); F again unfolds it
+    await press("f", window: sideWindow, gap: 0.6)
+    let channelsFolded = side.isFolded(.channels)
+    await press("f", window: sideWindow, gap: 0.6)
+    check("F on a channel folds Channels, F again unfolds it, the channel staying open", channelsFolded && !side.isFolded(.channels)
+          && sideNav.sidebar == .channel(3), "folded \(channelsFolded), then \(side.isFolded(.channels)), open \(String(describing: sideNav.sidebar))")
+
+    // N on c3: a group with c3 in it, its name in a field with the keys; "spark" and Return name it
+    await press("j", window: sideWindow, gap: 0.3)                  // c3 again, from Channels' heading
+    await press("n", window: sideWindow, gap: 0.8)
+    let sideMade = side.groups
+    let sideNaming = textView(sideWindow) != nil
+    await press("s", "p", "a", "r", "k", "enter", window: sideWindow, gap: 0.15)
+    await settle(0.6)
+    check("N makes a group with the selected channel, its name typed in place and kept with Return",
+          sideMade == [SidebarLayout.Group(name: "New Group", channels: [3])] && sideNaming
+          && side.groups == [SidebarLayout.Group(name: "spark", channels: [3])]
+          && ((sideCore.settings[SidebarLayout.groupsKey] as? [[String: Any]])?.first?["name"] as? String) == "spark",
+          "made \(sideMade), the field had the keys \(sideNaming), then \(side.groups), core has \(String(describing: sideCore.settings[SidebarLayout.groupsKey]))")
+
+    // J to c3 in it; ⇧J moves it out to the plain list (the last group's last), ⇧K back in
+    await press("j", window: sideWindow, gap: 0.3)
+    let sideInGroup = sideNav.sidebar
+    await press("shift+j", window: sideWindow, gap: 0.6)
+    let sideOut = side.groups.first?.channels
+    await press("shift+k", window: sideWindow, gap: 0.6)
+    check("⇧J moves a channel out of the last group, ⇧K back into it", sideInGroup == .channel(3) && sideOut == [] && side.groups.first?.channels == [3],
+          "on \(String(describing: sideInGroup)), ⇧J → \(String(describing: sideOut)), ⇧K → \(String(describing: side.groups.first?.channels))")
+
+    // J to c4; M's sidePicker, 1 picks spark
+    await press("j", window: sideWindow, gap: 0.3)
+    let onC4 = sideNav.sidebar
+    await press("m", window: sideWindow, gap: 0.8)
+    let sidePicker = sideWindow.attachedSheet
+    if let sidePicker { await press("1", window: sidePicker, gap: 0.8) }
+    await settle(0.4)
+    check("M opens Move to Group, and 1 moves the channel into the first group", onC4 == .channel(4) && sidePicker != nil
+          && sideWindow.attachedSheet == nil && side.groups.first?.channels == [3, 4],
+          "on \(String(describing: onC4)), picker \(sidePicker != nil), closed \(sideWindow.attachedSheet == nil), spark \(String(describing: side.groups.first?.channels))")
+
+    // F on c4 folds spark (c4, open, still shows); F again on its heading unfolds it
+    sideWindow.makeKey()
+    sideNav.sidebarFocus = true
+    await settle(0.4)
+    await press("f", window: sideWindow, gap: 0.6)
+    let groupFolded = side.groups.first?.folded
+    await press("f", window: sideWindow, gap: 0.6)
+    check("F on a channel in a group folds the group, and on its heading unfolds it", groupFolded == true && side.groups.first?.folded == false,
+          "folded \(String(describing: groupFolded)), then \(String(describing: side.groups.first?.folded))")
+
+    // J J J from the heading: c3, c4, c5; R renames c5 in place, for everyone
+    await press("j", "j", "j", window: sideWindow, gap: 0.3)
+    let onC5 = sideNav.sidebar
+    await press("r", window: sideWindow, gap: 0.8)
+    let sideRenaming = textView(sideWindow)?.string
+    await press("f", "i", "v", "e", "enter", window: sideWindow, gap: 0.15)
+    await settle(0.8)
+    let sideRenamed = sideModel.channels.first { $0.id == 5 }?.name
+    check("R renames a channel in place, its name selected so typing replaces it: core's PATCH, and the sidebar has the new name", onC5 == .channel(5) && sideRenaming == "c5"
+          && sideCore.hits("PATCH /v1/workspaces/ws_1/channels/ch_5") == 1 && sideRenamed == "five",
+          "on \(String(describing: onC5)), the field said \(String(describing: sideRenaming)), PATCHes \(sideCore.hits("PATCH")), now \(String(describing: sideRenamed))")
+
+    // DD asks; Return deletes: core's DELETE, c5 gone, c4 open; U brings it back
+    sideNav.sidebarFocus = true
+    await settle(0.3)
+    await press("d", "d", window: sideWindow, gap: 0.15)
+    await settle(0.6)
+    let sideAsked = sideWindow.attachedSheet
+    if let sideAsked { await press("enter", window: sideAsked, gap: 1.0) }
+    await settle(0.6)
+    let sideDeleted = !sideModel.channels.contains { $0.id == 5 }
+    let sideAfter = sideNav.sidebar
+    sideWindow.makeKey()
+    sideNav.sidebarFocus = true
+    await settle(0.4)
+    await press("u", window: sideWindow, gap: 1.0)
+    check("DD asks before deleting a channel; Return deletes it (the one beside it opens) and U brings it back",
+          sideAsked != nil && sideCore.hits("DELETE /v1/workspaces/ws_1/channels/ch_5") == 1 && sideDeleted && sideAfter == .channel(4)
+          && sideCore.hits("POST /v1/workspaces/ws_1/channels/ch_5/restore") == 1 && sideModel.channels.contains { $0.id == 5 },
+          "asked \(sideAsked != nil), DELETEs \(sideCore.hits("DELETE")), gone \(sideDeleted), open \(String(describing: sideAfter)), restores \(sideCore.hits("POST")), back \(sideModel.channels.contains { $0.id == 5 })")
+
+    // K K from c4 to spark's heading (c3, then the heading); DD takes the group away, U puts it back
+    await press("k", "k", window: sideWindow, gap: 0.3)
+    await press("d", "d", window: sideWindow, gap: 0.15)
+    await settle(0.6)
+    let groupsGone = side.groups.isEmpty && sideWindow.attachedSheet == nil
+    await press("u", window: sideWindow, gap: 0.8)
+    check("DD on a group's heading takes the group away at once, its channels back in the list; U puts it back",
+          groupsGone && side.groups == [SidebarLayout.Group(name: "spark", channels: [3, 4])],
+          "gone \(groupsGone), then \(side.groups)")
+    sideWindow.orderOut(nil)
+    sideCore.stop()
+
+}
+
 Task { @MainActor in
     let now = Date().timeIntervalSince1970
     // its own settings only, and none from the last run (a draft kept in the reply box, panels, yours)
@@ -1940,140 +2079,7 @@ Task { @MainActor in
     await settle(0.8)
     check("zoomed in or out, a click reaches the window's views where they're drawn", zoomMisses.isEmpty, zoomMisses.joined(separator: "; "))
 
-    // 13. the sidebar as you arrange it (James, thread 649 [11146]), by keys alone against a stand-in core: F folds
-    // Projects and Channels (J then skips what's folded), N makes a group with the selected channel and types its name
-    // in place, ⇧J ⇧K move a channel out of a group and back, M moves one in by the picker, F folds a group, R renames
-    // a channel for everyone, DD asks and deletes it and U brings it back, DD takes a group away and U puts it back.
-    // A window of its own: the sidebar, its own model and navigator.
-    guard let sideCore = await SidebarCore.start(names: [3: "c3", 4: "c4", 5: "c5"]) else { stop("the sidebar's stand-in core didn't start") }
-    let sideModel = AppModel(api: API(baseURL: URL(string: "http://127.0.0.1:\(sideCore.port)")!, token: "keys-smoke-sidebar"))
-    sideModel.me = model.me
-    sideModel.members = model.members
-    sideModel.channels = model.channels.filter { [3, 4, 5].contains($0.id) }
-    sideModel.config = AppConfig(version: 1)
-    let sideNav = Navigator()
-    sideNav.sidebar = .channel(3)
-    let sideWindow = SmokeWindow(contentRect: NSRect(x: -9000, y: 300, width: 900, height: 760),
-                                 styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
-    sideWindow.identifier = NSUserInterfaceItemIdentifier("sidebar-smoke")
-    sideWindow.isReleasedWhenClosed = false
-    sideWindow.contentView = NSHostingView(rootView: NavigationSplitView {
-        Sidebar().navigationSplitViewColumnWidth(260)
-    } detail: { Color.clear }.environment(sideModel).environment(sideNav).lookScheme())
-    sideWindow.orderFrontRegardless()
-    sideWindow.makeKey()
-    await settle(2.0)
-    sideNav.sidebarFocus = true
-    await settle(0.5)
-    var side: SidebarLayout { sideModel.sidebarLayout }
-    let projectShown = sideModel.projects.projects.map { $0.ref ?? "" }
-
-    // Today, then down past Needs you, Inbox, Telemetry and Machines to Projects' heading; F folds it, and J goes on to
-    // Channels' heading and the first channel, nothing of Projects between
-    await press("g", "g", window: sideWindow, gap: 0.2)
-    let sideTop = sideNav.sidebar
-    await press("j", "j", "j", "j", "j", window: sideWindow, gap: 0.2)
-    let sideOnHeading = sideNav.sidebar
-    await press("f", window: sideWindow, gap: 0.6)
-    let projectsFolded = side.isFolded(.projects)
-    await press("j", "j", window: sideWindow, gap: 0.3)
-    check("F on Projects' heading folds it; J then goes to Channels' heading and the first channel",
-          projectShown == ["MB"] && sideTop == .today && sideOnHeading == .machines && projectsFolded && sideNav.sidebar == .channel(3)
-          && (sideCore.settings[SidebarLayout.foldedKey] as? [String]) == ["projects"],
-          "projects \(projectShown), gg → \(String(describing: sideTop)), the heading (still \(String(describing: sideOnHeading)) open), folded \(projectsFolded), J J → \(String(describing: sideNav.sidebar)), core has \(String(describing: sideCore.settings[SidebarLayout.foldedKey]))")
-
-    // F on a channel folds the section it's in, which still shows it (it's open); F again unfolds it
-    await press("f", window: sideWindow, gap: 0.6)
-    let channelsFolded = side.isFolded(.channels)
-    await press("f", window: sideWindow, gap: 0.6)
-    check("F on a channel folds Channels, F again unfolds it, the channel staying open", channelsFolded && !side.isFolded(.channels)
-          && sideNav.sidebar == .channel(3), "folded \(channelsFolded), then \(side.isFolded(.channels)), open \(String(describing: sideNav.sidebar))")
-
-    // N on c3: a group with c3 in it, its name in a field with the keys; "spark" and Return name it
-    await press("j", window: sideWindow, gap: 0.3)                  // c3 again, from Channels' heading
-    await press("n", window: sideWindow, gap: 0.8)
-    let sideMade = side.groups
-    let sideNaming = textView(sideWindow) != nil
-    await press("s", "p", "a", "r", "k", "enter", window: sideWindow, gap: 0.15)
-    await settle(0.6)
-    check("N makes a group with the selected channel, its name typed in place and kept with Return",
-          sideMade == [SidebarLayout.Group(name: "New Group", channels: [3])] && sideNaming
-          && side.groups == [SidebarLayout.Group(name: "spark", channels: [3])]
-          && ((sideCore.settings[SidebarLayout.groupsKey] as? [[String: Any]])?.first?["name"] as? String) == "spark",
-          "made \(sideMade), the field had the keys \(sideNaming), then \(side.groups), core has \(String(describing: sideCore.settings[SidebarLayout.groupsKey]))")
-
-    // J to c3 in it; ⇧J moves it out to the plain list (the last group's last), ⇧K back in
-    await press("j", window: sideWindow, gap: 0.3)
-    let sideInGroup = sideNav.sidebar
-    await press("shift+j", window: sideWindow, gap: 0.6)
-    let sideOut = side.groups.first?.channels
-    await press("shift+k", window: sideWindow, gap: 0.6)
-    check("⇧J moves a channel out of the last group, ⇧K back into it", sideInGroup == .channel(3) && sideOut == [] && side.groups.first?.channels == [3],
-          "on \(String(describing: sideInGroup)), ⇧J → \(String(describing: sideOut)), ⇧K → \(String(describing: side.groups.first?.channels))")
-
-    // J to c4; M's sidePicker, 1 picks spark
-    await press("j", window: sideWindow, gap: 0.3)
-    let onC4 = sideNav.sidebar
-    await press("m", window: sideWindow, gap: 0.8)
-    let sidePicker = sideWindow.attachedSheet
-    if let sidePicker { await press("1", window: sidePicker, gap: 0.8) }
-    await settle(0.4)
-    check("M opens Move to Group, and 1 moves the channel into the first group", onC4 == .channel(4) && sidePicker != nil
-          && sideWindow.attachedSheet == nil && side.groups.first?.channels == [3, 4],
-          "on \(String(describing: onC4)), picker \(sidePicker != nil), closed \(sideWindow.attachedSheet == nil), spark \(String(describing: side.groups.first?.channels))")
-
-    // F on c4 folds spark (c4, open, still shows); F again on its heading unfolds it
-    sideWindow.makeKey()
-    sideNav.sidebarFocus = true
-    await settle(0.4)
-    await press("f", window: sideWindow, gap: 0.6)
-    let groupFolded = side.groups.first?.folded
-    await press("f", window: sideWindow, gap: 0.6)
-    check("F on a channel in a group folds the group, and on its heading unfolds it", groupFolded == true && side.groups.first?.folded == false,
-          "folded \(String(describing: groupFolded)), then \(String(describing: side.groups.first?.folded))")
-
-    // J J J from the heading: c3, c4, c5; R renames c5 in place, for everyone
-    await press("j", "j", "j", window: sideWindow, gap: 0.3)
-    let onC5 = sideNav.sidebar
-    await press("r", window: sideWindow, gap: 0.8)
-    let sideRenaming = textView(sideWindow)?.string
-    await press("f", "i", "v", "e", "enter", window: sideWindow, gap: 0.15)
-    await settle(0.8)
-    let sideRenamed = sideModel.channels.first { $0.id == 5 }?.name
-    check("R renames a channel in place, its name selected so typing replaces it: core's PATCH, and the sidebar has the new name", onC5 == .channel(5) && sideRenaming == "c5"
-          && sideCore.hits("PATCH /v1/workspaces/ws_1/channels/ch_5") == 1 && sideRenamed == "five",
-          "on \(String(describing: onC5)), the field said \(String(describing: sideRenaming)), PATCHes \(sideCore.hits("PATCH")), now \(String(describing: sideRenamed))")
-
-    // DD asks; Return deletes: core's DELETE, c5 gone, c4 open; U brings it back
-    sideNav.sidebarFocus = true
-    await settle(0.3)
-    await press("d", "d", window: sideWindow, gap: 0.15)
-    await settle(0.6)
-    let sideAsked = sideWindow.attachedSheet
-    if let sideAsked { await press("enter", window: sideAsked, gap: 1.0) }
-    await settle(0.6)
-    let sideDeleted = !sideModel.channels.contains { $0.id == 5 }
-    let sideAfter = sideNav.sidebar
-    sideWindow.makeKey()
-    sideNav.sidebarFocus = true
-    await settle(0.4)
-    await press("u", window: sideWindow, gap: 1.0)
-    check("DD asks before deleting a channel; Return deletes it (the one beside it opens) and U brings it back",
-          sideAsked != nil && sideCore.hits("DELETE /v1/workspaces/ws_1/channels/ch_5") == 1 && sideDeleted && sideAfter == .channel(4)
-          && sideCore.hits("POST /v1/workspaces/ws_1/channels/ch_5/restore") == 1 && sideModel.channels.contains { $0.id == 5 },
-          "asked \(sideAsked != nil), DELETEs \(sideCore.hits("DELETE")), gone \(sideDeleted), open \(String(describing: sideAfter)), restores \(sideCore.hits("POST")), back \(sideModel.channels.contains { $0.id == 5 })")
-
-    // K K from c4 to spark's heading (c3, then the heading); DD takes the group away, U puts it back
-    await press("k", "k", window: sideWindow, gap: 0.3)
-    await press("d", "d", window: sideWindow, gap: 0.15)
-    await settle(0.6)
-    let groupsGone = side.groups.isEmpty && sideWindow.attachedSheet == nil
-    await press("u", window: sideWindow, gap: 0.8)
-    check("DD on a group's heading takes the group away at once, its channels back in the list; U puts it back",
-          groupsGone && side.groups == [SidebarLayout.Group(name: "spark", channels: [3, 4])],
-          "gone \(groupsGone), then \(side.groups)")
-    sideWindow.orderOut(nil)
-    sideCore.stop()
+    await sidebarChecks(model)
 
     let failed = results.filter { !$0.1 }
     print("\(results.count - failed.count) of \(results.count) passed")
