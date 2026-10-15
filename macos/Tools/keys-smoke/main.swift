@@ -521,7 +521,7 @@ Task { @MainActor in
 
     // 1e. a decision card's Other… over a post's pictures (James, thread 1018 [10811]: a click on Other… opened the
     // picture under it): clicked where it's drawn, it opens the card's field and no file, in a thread too short to fill
-    // the panel; and in a thread of two posts a click on each one's face acts on that
+    // the panel here and at each zoom at the end; and in a thread of two posts a click on each one's face acts on that
     // post. Controls are found by their focus proxies (KeyViewProxy, AppKit's stand-in for a SwiftUI control in the key
     // view loop, in the thread's clip view): Other… is the short one with Already decided on its right
     func picture(_ i: Int, _ w: Int, _ h: Int) -> [String: Any] {
@@ -1931,6 +1931,74 @@ Task { @MainActor in
     UserDefaults.standard.removeObject(forKey: AppZoom.key)
     await settle(0.8)
     check("zoomed in or out, a click reaches the window's views where they're drawn", zoomMisses.isEmpty, zoomMisses.joined(separator: "; "))
+
+    // zoomed in or out, a click acts on what's drawn under it (1e; James, thread 1018 [10811]: Other… opened the picture
+    // under it). Clicked, where SwiftUI takes it: a decision card's Other… in a long thread opens its field, and a click in
+    // each of two thread panels focuses that one. Where an AppKit view takes it (the thread list's and the sidebar's
+    // tables), a click there goes to it (ZoomedClicks.target): posted clicks don't select a list's row in this background
+    // app even at 100%. A terminal's and a page's views take clicks the same way; drawn in a panel this late in the run
+    // only now and then, they're left out. One thread panel to start, so the zoom's room goes to it; here at the end, as
+    // the zoom narrows the window's content and can fold the sidebar away
+    @MainActor func panelsDown() async {
+        while nav.panels.count > 1, let other = nav.panels.tree.leaves.first(where: { $0.id != nav.panels.focused }) { nav.panels.close(other.id) }
+        await settle(0.6)
+    }
+    @MainActor func onScreen(_ v: NSView) -> NSRect { v.convert(v.bounds, to: nil) }
+    /// whether a click at the middle of `r` goes to `view` (or a view in it)
+    @MainActor func sends(_ r: NSRect, to view: NSView) -> Bool {
+        guard let hit = ZoomedClicks.target(at: NSPoint(x: r.midX, y: r.midY), in: window) else { return false }
+        return hit === view || hit.isDescendant(of: view)
+    }
+    let longer = (0..<8).map(earlier)
+    var zoomedClicks: [String] = []
+    for zoom: Double in [1, 1.25, 1.5, 0.75] {
+        UserDefaults.standard.set(zoom, forKey: AppZoom.key)
+        await settle(1.2)
+        await panelsDown()
+        var missed: [String] = []
+        let other = await clickOther(after: longer)
+        if other != "its field" { missed.append("Other… \(other)") }
+        // the thread list's fourth row and the sidebar's c4, where AppKit's tables take a click
+        nav.sidebar = .channel(3)
+        nav.show(thread: 100)
+        await settle(1.0)
+        let tables = all(window.contentView!).compactMap { $0 as? NSTableView }.filter { !$0.isHiddenOrHasHiddenAncestor }
+        if let list = tables.first(where: { $0.numberOfRows == 6 }) {
+            let row = list.convert(list.rect(ofRow: 3), to: nil)
+            if !sends(row, to: list) { missed.append("the thread list's row") }
+        } else { missed.append("no thread list") }
+        if let side = tables.max(by: { $0.numberOfRows < $1.numberOfRows }), side.numberOfRows > 6 {
+            let row = side.convert(side.rect(ofRow: side.numberOfRows - 3), to: nil)
+            if !sends(row, to: side) { missed.append("the sidebar's row") }
+        }                                                      // folded away when zoomed far in: nothing to click
+        // two thread panels: a click in the middle of the right one focuses it, then of the left one. Each panel's place
+        // in the window, from its room in the zoomed content (PanelKeys.frames, top-left origin) through AppKit
+        let left = nav.panels.focused
+        nav.panels.split(.h, content: .thread(102))
+        await settle(1.0)
+        let right = nav.panels.focused
+        nav.panels.focus(left)
+        await settle(0.4)
+        @MainActor func place(_ id: UUID) -> NSRect? {
+            guard let f = PanelKeys.frames[id], let content = AppZoom.content(in: window) else { return nil }
+            let r = content.isFlipped ? f : NSRect(x: f.minX, y: content.bounds.height - f.maxY, width: f.width, height: f.height)
+            return content.convert(r, to: nil)
+        }
+        if let r = place(right), let l = place(left) {
+            await click(r)
+            let toRight = nav.panels.focused == right
+            await click(l)
+            if !toRight || nav.panels.focused != left { missed.append("panels (right \(toRight), left \(nav.panels.focused == left))") }
+        } else { missed.append("panels' places") }
+        nav.panels.close(right)
+        await settle(0.6)
+        zoomedClicks.append("\(Int(zoom * 100))%: \(missed.isEmpty ? "all" : "missed " + missed.joined(separator: ", "))")
+    }
+    UserDefaults.standard.removeObject(forKey: AppZoom.key)
+    nav.sidebar = .channel(3)
+    await settle(0.8)
+    check("zoomed in or out (100%, 125%, 150%, 75%), a click acts on what's drawn under it: a decision card's Other…, a panel, the thread list, the sidebar",
+          zoomedClicks.allSatisfy { $0.hasSuffix(": all") }, zoomedClicks.joined(separator: "; "))
 
     let failed = results.filter { !$0.1 }
     print("\(results.count - failed.count) of \(results.count) passed")
