@@ -4,12 +4,18 @@ import UserNotifications
 // Answering from a notification, without opening the app (iPhone): Reply on mentions, DMs and
 // replies, and a decision's options as buttons, with Other… opening its card. The phone has to be
 // unlocked for any of them; then the board call runs in the background, and if it fails a
-// notification says so, with your words in it, so nothing is lost quietly.
+// notification says so, with your words in it, so nothing is lost quietly. An approval (a command
+// asking to act as you, Support/Approvals.swift) has Deny, done from the notification, and Approve,
+// which opens its card in the app: signing asks Face ID there.
 
 enum NotificationActions {
     static let postCategory = "post"
     static let reply = "reply"
     static let other = "other"
+    /// core's approval push (`aps.category`, with `approval: "apr_N"`)
+    static let approvalCategory = "approval"
+    static let approve = "approval-approve"
+    static let deny = "approval-deny"
     static let keptDecisions = 20
 
     static func choice(_ n: Int) -> String { "choice-\(n)" }
@@ -20,6 +26,15 @@ enum NotificationActions {
         UNNotificationCategory(identifier: postCategory, actions: [
             UNTextInputNotificationAction(identifier: reply, title: "Reply", options: [.authenticationRequired],
                                           textInputButtonTitle: "Send", textInputPlaceholder: "Reply"),
+        ], intentIdentifiers: [], options: [])
+    }
+
+    /// An approval: Approve opens the app (Face ID, then this device signs it there); Deny is done from
+    /// the notification, once the phone's unlocked.
+    static var approvalActions: UNNotificationCategory {
+        UNNotificationCategory(identifier: approvalCategory, actions: [
+            UNNotificationAction(identifier: approve, title: "Approve…", options: [.foreground]),
+            UNNotificationAction(identifier: deny, title: "Deny", options: [.destructive, .authenticationRequired]),
         ], intentIdentifiers: [], options: [])
     }
 
@@ -44,7 +59,7 @@ enum NotificationActions {
         let freshIds = Set(fresh.map(\.identifier))
         let kept = existing.filter { $0.identifier.hasPrefix("decision-") && !freshIds.contains($0.identifier) }
             .sorted { (Int($0.identifier.dropFirst(9)) ?? 0) > (Int($1.identifier.dropFirst(9)) ?? 0) }
-        return Set([postActions] + fresh + kept.prefix(max(0, keptDecisions - fresh.count)))
+        return Set([postActions, approvalActions] + fresh + kept.prefix(max(0, keptDecisions - fresh.count)))
     }
 
     static func register(decisions: [(message: Int, decision: Decision)] = []) async {
@@ -57,6 +72,9 @@ enum NotificationActions {
         case reply(thread: Int, body: String)
         case answer(message: Int, choice: Int)
         case open(thread: Int, focus: Int?)
+        /// opens the approval's card, approving (the app asks Face ID, then signs)
+        case approve(approval: String)
+        case deny(approval: String)
     }
 
     static func act(action: String, text: String?, info: [AnyHashable: Any]) -> Act? {
@@ -74,6 +92,10 @@ enum NotificationActions {
             return .reply(thread: thread, body: body)
         case other:
             return thread.map { .open(thread: $0, focus: message) }
+        case approve:
+            return (info["approval"] as? String).map { .approve(approval: $0) }
+        case deny:
+            return (info["approval"] as? String).map { .deny(approval: $0) }
         default:
             guard action.hasPrefix("choice-"), let n = Int(action.dropFirst(7)), let message else { return nil }
             return .answer(message: message, choice: n)
@@ -89,7 +111,10 @@ enum NotificationActions {
                 try? await api.markThreadRead(thread)
             case .answer(let message, let choice):
                 _ = try await api.answer(message, choice: choice)
-            case .open:
+            case .deny(let approval):
+                let v1 = BoardV1(api)
+                _ = try await v1.deny(approval, in: try await v1.workspace().id)
+            case .open, .approve:
                 return
             }
         } catch {
@@ -109,7 +134,11 @@ enum NotificationActions {
                     content.body = "\(a.handle.map { "@\($0)" } ?? "Someone") \(d.isSettled ? "settled" : "answered") it"
                         + (a.text.map { ": “\($0)”" } ?? ".")
                 }
-            case .open:
+            case .deny(let approval):
+                content.title = "It wasn't denied"
+                content.body = "Tap to see it in the app."
+                content.userInfo = ["approval": approval]
+            case .open, .approve:
                 return
             }
             if content.title != "Already decided" { content.subtitle = error.localizedDescription }

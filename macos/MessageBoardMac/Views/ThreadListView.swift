@@ -201,10 +201,10 @@ enum ListKeys {
     }
 
     /// `picked`: a row is selected; `done`: the list has a Done (Needs you); `act`: the selected row isn't a
-    /// thread's (a Needs you record), so Return does this (its button) and → has no posts to go into. Held down,
-    /// only J/K go on.
+    /// thread's (a Needs you record, an approval), so Return does this (its button) and → has no posts to go into;
+    /// `deny`: the selected row is an approval, which ⌫ denies. Held down, only J/K go on.
     static func press(_ press: KeyPress, _ nav: Navigator, picked: Bool, move: (Move) -> Void,
-                      done: (() -> Void)? = nil, act: (() -> Void)? = nil) -> KeyPress.Result {
+                      done: (() -> Void)? = nil, act: (() -> Void)? = nil, deny: (() -> Void)? = nil) -> KeyPress.Result {
         let outcome = Keys.shared.pressed(in: "list")
         guard case .act(let id) = outcome else { return outcome.unacted }
         if press.phase == .repeat, id != "list.next", id != "list.previous" { return .handled }
@@ -217,6 +217,7 @@ enum ListKeys {
         case "list.select_post" where picked: if act == nil { nav.postsFocus = true }   // its newest post (PostKeys.swift)
         case "list.to_sidebar": NotificationCenter.default.post(name: .keyAction, object: "focus.sidebar")
         case "list.done" where picked && done != nil: done?()
+        case "list.deny" where picked && deny != nil: deny?()
         case "list.search": NotificationCenter.default.post(name: .focusSearch, object: nil)
         case "list.shortcuts": NotificationCenter.default.post(name: .keyMap, object: nil)
         default: return .ignored
@@ -338,6 +339,9 @@ struct InboxListView: View {
             if $0 != nil && NSApp.currentEvent?.type == .leftMouseDown { nav.replyFocus = true }
             selection = $0
         })) {
+            if !model.approvals.isEmpty {             // a command asking to act as you: its keys are in Needs you
+                ApprovalCards().listRowSeparator(.hidden).selectionDisabled()
+            }
             ForEach(items) { item in
                 InboxRow(item: item, channel: model.channels.first { $0.id == item.message.channelId }?.title ?? "")
                     .themedRow(item.id, selection: selection)
@@ -492,16 +496,18 @@ struct MachinesListView: View {
 
 // MARK: - needs you
 
-/// Decisions for you and agents' questions you haven't answered, and records (a program blocked in one of your
-/// shells, a session waiting for permission, a failed or done build; MB-417), newest first. A post: click to open,
-/// E (or the menu) for Done once it's dealt with somewhere else, Return replies. A record: Return (or its button)
-/// opens what it links to, E dismisses a done one. J/K and ↑↓ move.
+/// Approvals first (a command on one of your machines asking to act as you), then decisions for you and agents'
+/// questions you haven't answered, and records (a program blocked in one of your shells, a session waiting for
+/// permission, a failed or done build; MB-417), newest first. An approval: Return approves (after Touch ID or your
+/// password), ⌫ denies, E dismisses a decided one. A post: click to open, E (or the menu) for Done once it's dealt
+/// with somewhere else, Return replies. A record: Return (or its button) opens what it links to, E dismisses a done
+/// one. J/K and ↑↓ move.
 struct NeedsYouListView: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
     @Environment(\.openURL) private var openURL
     @State private var items: [NeedsYouItem] = []
-    /// a row's NeedsEntry id: `post_12`, `record:mac-m4/…`
+    /// a row's NeedsEntry id: `post_12`, `record:mac-m4/…`, or an approval's: `approval:apr_12`
     @State private var selection: String?
     @State private var failure: LoadFailure?
     @State private var loaded = false
@@ -509,6 +515,13 @@ struct NeedsYouListView: View {
 
     /// the posts and core's records, newest first
     private var entries: [NeedsEntry] { NeedsEntry.merge(posts: items, records: model.needsRecords) }
+    /// the approvals' rows, above them
+    private var approvals: [Approval] { model.shownApprovals() }
+    private static func row(_ a: Approval) -> String { "approval:\(a.id)" }
+    /// every row's id, in order
+    private var ids: [String] { approvals.map(Self.row) + entries.map(\.id) }
+    /// what still waits on you: the posts and records, and the approvals not decided yet
+    private var waiting: Int { approvals.filter { $0.isOpen() }.count + entries.count }
 
     var body: some View {
         let entries = entries
@@ -518,6 +531,19 @@ struct NeedsYouListView: View {
         })) {
             if !model.waitingDevices.isEmpty {        // one of your devices waiting to be let in (N3)
                 DeviceWaitingCards().listRowSeparator(.hidden).selectionDisabled()
+            }
+            ForEach(approvals) { a in
+                ApprovalCard(approval: a, selected: selection == Self.row(a) && listFocused)
+                    .tag(Self.row(a))
+                    .listRowSeparator(.hidden)
+                    .contextMenu {
+                        if a.isOpen() {
+                            Button("Approve") { model.approvalPress = ApprovalPress(.approve, a.id); selection = Self.row(a) }
+                            Button("Deny", role: .destructive) { model.approvalPress = ApprovalPress(.deny, a.id); selection = Self.row(a) }
+                        } else {
+                            Button("Dismiss") { model.dismissApproval(a.id) }
+                        }
+                    }
             }
             ForEach(entries) { entry in
                 Group {
@@ -540,13 +566,20 @@ struct NeedsYouListView: View {
         .focused($listFocused)
         .environment(\.listHasKeys, listFocused)
         .navigationTitle("Needs you")
-        .navigationSubtitle(entries.isEmpty ? "" : "\(entries.count) waiting")
+        .navigationSubtitle(waiting == 0 ? "" : "\(waiting) waiting")
         .onChange(of: selection) { _, id in
             guard let item = entries.first(where: { $0.id == id })?.post else { return }   // a record has no thread
             model.engagements.note(.thread(item.thread.id), .mention)
             nav.show(thread: item.thread.id, focus: item.message.id)
         }
         .onKeyPress(phases: [.down, .repeat]) { press in
+            if let a = approvals.first(where: { Self.row($0) == selection }) {      // Return approves, ⌫ denies
+                let open = a.isOpen()
+                return ListKeys.press(press, nav, picked: true, move: move,
+                                      done: open ? nil : { model.dismissApproval(a.id) },
+                                      act: { if open { model.approvalPress = ApprovalPress(.approve, a.id) } },
+                                      deny: open ? { model.approvalPress = ApprovalPress(.deny, a.id) } : nil)
+            }
             let picked = entries.first { $0.id == selection }
             let act = picked?.record.map { record -> () -> Void in { if let b = record.button { openURL(b.url) } } }
             return ListKeys.press(press, nav, picked: picked != nil, move: move, done: picked.flatMap(doneAction), act: act)
@@ -561,10 +594,10 @@ struct NeedsYouListView: View {
             if let m = ListKeys.move(note) { move(m) }
         }
         .overlay {
-            if loaded && entries.isEmpty {
+            if loaded && ids.isEmpty {
                 ContentUnavailableView("Nothing needs you", systemImage: "checkmark.circle",
                                        description: Text("Decisions for you, agents' questions you haven't answered, and what's blocked or failed on your machines show up here."))
-            } else if entries.isEmpty {
+            } else if ids.isEmpty {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
             }
         }
@@ -575,6 +608,7 @@ struct NeedsYouListView: View {
         .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in
             Task { await load() }
             Task { await model.loadNeedsRecords() }                     // asked for only here: the events bring them
+            Task { await model.loadApprovals() }                        // and these
         }
         .onAppear {
             Perf.start("needs-you")
@@ -590,7 +624,7 @@ struct NeedsYouListView: View {
 
     /// The next item down the list or up it, or an end.
     private func move(_ m: ListKeys.Move) {
-        let ids = entries.map(\.id)
+        let ids = ids
         if let i = m.index(from: ids.firstIndex { $0 == selection }, count: ids.count) { selection = ids[i] }
     }
 
@@ -618,7 +652,7 @@ struct NeedsYouListView: View {
     /// The selection on to the next row, from one that's going.
     private func selectPast(_ id: String) {
         guard selection == id else { return }
-        let ids = entries.map(\.id)
+        let ids = ids
         guard let i = ids.firstIndex(of: id) else { return }
         let rest = ids.filter { $0 != id }
         selection = rest.isEmpty ? nil : rest[min(i, rest.count - 1)]
