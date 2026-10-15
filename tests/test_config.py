@@ -69,6 +69,30 @@ def test_core_keeps_a_persons_settings_to_a_size(env):  # noqa: F811
     assert person_config.MOST_BYTES == 64 << 10 and c.get("/v1/me/config", headers=james).json()["version"] == 0
 
 
+def test_a_list_of_tables_is_kept_as_sent(env):  # noqa: F811
+    """James, thread 649 [11146]: app.sidebar.groups, the sidebar's groups of channels, is a list of tables; core
+    keeps one as it comes, to a size, as it keeps everything else (the clients check what the groups say)."""
+    c, james = env["client"], env["james"]
+    groups = [{"name": "Work", "channels": [3, 5], "folded": True}, {"name": "Later", "channels": [], "x": 0.5},
+              {"name": "s" * 200, "channels": [9], "tags": ["a", True, 1]}]
+    r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {"app.sidebar.groups": groups}})
+    assert r.status_code == 200, r.text
+    assert r.json()["values"]["app.sidebar.groups"] == groups
+    assert c.get("/v1/me/config", headers=james).json()["values"]["app.sidebar.groups"] == groups
+    one = {"name": "Work", "channels": [3]}
+    for bad in ([one] * 65,                                                  # over 64 tables
+                [{"name": "Work", "inner": {"a": 1}}],                       # a table in a table
+                [{"name": "Work", "channels": [[3]]}],                       # a list in a list
+                [{"name": "s" * 201}],                                       # a string over 200
+                [{f"k{i}": 1 for i in range(17)}],                           # over 16 keys
+                [{"k" * 33: 1}],                                             # a key over 32 characters
+                [{"name": "Work", "channels": list(range(65))}],             # a list over 64
+                [one, "Work"]):                                              # tables and strings mixed
+        r = c.put("/v1/me/config", headers=james, json={"version": 1, "values": {"app.sidebar.groups": bad}})
+        assert r.status_code == 400 and "tables" in r.json()["error"]["message"], (bad, r.text)
+    assert c.get("/v1/me/config", headers=james).json()["version"] == 1
+
+
 def test_agents_may_arrange_your_panes_unless_you_say_not(env):  # noqa: F811
     """James, 4841 [5634]: a full switch, no old routes: /v1/me/panes is gone. Core reads app.panes.agents and
     app.panes.blocked as settings/app.toml says, from values kept as they came."""
@@ -170,10 +194,15 @@ def test_the_list_of_app_settings_is_sound():
     assert len(names) == len(set(names)) and "app.vignette" in names
     for s in listed:
         assert person_config.KEY.fullmatch(s["key"]) and not s["key"].startswith("app.keys."), s
-        assert s["type"] in {"enum", "bool", "number", "handles", "theme", "sections"} and s["doc"], s
+        assert s["type"] in {"enum", "enums", "bool", "number", "handles", "theme", "sections", "channel_groups"} \
+            and s["doc"], s
         d = s["default"]
         if s["type"] == "enum":
             assert d in s["values"], s
+        elif s["type"] == "enums":
+            assert s["values"] and set(d) <= set(s["values"]) and len(d) == len(set(d)), s
+        elif s["type"] == "channel_groups":
+            assert d == [], s
         elif s["type"] == "bool":
             assert isinstance(d, bool), s
         elif s["type"] == "number":

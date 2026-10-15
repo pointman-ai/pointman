@@ -235,6 +235,10 @@ def example(k) -> str:
         return "ctrl+cmd+d" if k.default else "shift+cmd+e"
     if k.type == "sections":
         return "todos,needs_you,done"
+    if k.type == "enums":
+        return ",".join(k.values)
+    if k.type == "channel_groups":
+        return """'[{"name": "Work", "channels": [3, 5]}]'"""
     return "…"
 
 
@@ -248,6 +252,11 @@ def takes(k) -> str | None:
         return "keys, like cmd+d, opt+cmd+up or ctrl+w>h ([] for none): keys/keys.toml has the format"
     if k.type == "sections":
         return "Today's sections in order: rings, needs_you, todos, done, or ext:<extension>/<id>"
+    if k.type == "enums":
+        return f"any of {', '.join(k.values)}, in order, each once ([] for none)"
+    if k.type == "channel_groups":
+        return ("groups in order, each [[sidebar.groups]] with its name, channels (their ids) and folded; "
+                "JSON on the command line")
     return None
 
 
