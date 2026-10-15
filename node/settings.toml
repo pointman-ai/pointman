@@ -62,12 +62,6 @@ doc = "This machine's name: what requests for it, `--node` and the files it push
 source = "node/src/config.rs"
 
 [[group.setting]]
-key = "admin_token"
-type = "string"
-doc = "Your own token, for the commands only you may run. Any agent here can read it: `pointman core token keep` moves it into the Mac's Keychain."
-source = "node/src/cli/mod.rs"
-
-[[group.setting]]
 key = "projects_token"
 type = "string"
 doc = "A person's or agent's token for `pointman projects`, `tasks` and `permissions` when neither `--token` nor `$POINTMAN_TOKEN` gives one."

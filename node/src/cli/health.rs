@@ -1,11 +1,12 @@
 //! `pointman health [show|check|fix]`: what each node runs that needs something (core's
 //! node_health.py), as `mb health` shows it. `show` lists it in a line per node; `check` asks the
-//! nodes to look again; `fix` updates, restarts or signs in, one job each. It asks core as its person.
+//! nodes to look again; `fix` updates, restarts or signs in, one job each. It asks core as its person, once
+//! they approve it on their device.
 
 use anyhow::Result;
 use serde_json::{json, Value};
 
-use super::api::{self, Core};
+use super::api::{self, Card, Core};
 
 #[derive(Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
 pub enum Action {
@@ -21,6 +22,21 @@ pub struct Args<'a> {
     pub what: Option<&'a str>,
     pub force: bool,
     pub all: bool,
+}
+
+/// What `action` puts on the card your device approves.
+pub fn card(action: Action, machine: Option<&str>) -> Card {
+    let on = machine.map(|m| format!("on {m}")).unwrap_or_else(|| "on every node".into());
+    match action {
+        Action::Show => {
+            Card::new(format!("Read what needs something {on}"), 1).route("GET", "/v1/workspaces/{ws}/health")
+        }
+        Action::Check => Card::new(format!("Ask the nodes to check again ({on})"), 1)
+            .route("POST", "/v1/workspaces/{ws}/health/check"),
+        Action::Fix => Card::new(format!("Fix what needs it {on}: update, restart or sign in"), 2)
+            .route("GET", "/v1/workspaces/{ws}/health")
+            .route("POST", "/v1/workspaces/{ws}/health/fix"),
+    }
 }
 
 pub fn run(core: &Core, a: Args) -> Result<()> {

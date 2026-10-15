@@ -1627,11 +1627,14 @@ pub fn spawn_here(a: &Spawn) -> Result<()> {
         WakeConfig::parse(&std::fs::read_to_string(&p.wake_toml).unwrap_or_default(), "", &p.home)
             .is_ok_and(|c| c.agents.iter().any(|x| x.handle == a.name.trim_start_matches('@').to_lowercase()))
     };
-    // your token only when core is asked: an agent that's here just opens
+    // you, approved on your device, only when core is asked: an agent that's here just opens
     let mut person: Option<Core> = None;
     let mut run = |text: &str| -> Result<String> {
         if person.is_none() {
-            person = Some(board.as_person()?);
+            // twice at most: once more without this machine's name, if core knows it by another
+            let card =
+                api::Card::new(format!("Run {}", text.trim()), 2).route("POST", "/v1/workspaces/{ws}/commands/run");
+            person = Some(board.as_person(card)?);
         }
         run_command(person.as_ref().expect("set above"), text)
     };
@@ -1641,7 +1644,9 @@ pub fn spawn_here(a: &Spawn) -> Result<()> {
 }
 
 pub fn despawn_here(name: &str) -> Result<()> {
-    println!("{}", despawn(&super::board()?.as_person()?, name)?);
+    let h = name.trim_start_matches('@').to_lowercase();
+    let card = api::Card::new(format!("Run /despawn {h}"), 1).route("POST", "/v1/workspaces/{ws}/commands/run");
+    println!("{}", despawn(&super::board()?.as_person(card)?, name)?);
     Ok(())
 }
 

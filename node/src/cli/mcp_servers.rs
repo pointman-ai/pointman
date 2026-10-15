@@ -15,7 +15,7 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Map, Value};
 use zeroize::Zeroizing;
 
-use super::api::{self, Core};
+use super::api::{self, Card, Core};
 use super::health::encode;
 
 /// `pm add`'s options for an MCP server: any of them makes `<name>` one.
@@ -84,14 +84,19 @@ pub(super) fn is_mcp(v: &Value) -> bool {
 /// given replacing what it had (`--header K=` drops one). `nodes`: `--nodes` as core takes it, None to keep its
 /// `scope` (all, for a new one). Core keeps a server's grants through a change; a new one has none
 /// (shipwright, thread 10562 [10798], [10804]).
-pub fn add(core: &Core, ws: &str, name: &str, s: &McpShape, nodes: Option<Value>) -> Result<()> {
-    let all = catalogue(core, ws)?;
+/// The catalogue is read with this machine's token; the change is yours, approved on your device.
+pub fn add(board: &super::Board, name: &str, s: &McpShape, nodes: Option<Value>) -> Result<()> {
+    let node = board.core(None)?;
+    let ws = board.workspace()?;
+    let all = catalogue(&node, &ws)?;
     let now = all.iter().find(|v| v["id"] == name);
     if now.is_some_and(|v| !is_mcp(v)) {
         bail!("{name} is one of the catalogue's extensions, not an MCP server: `pm add {name}` with no --url or --command adds it");
     }
     let body = merged(now, s, nodes)?;
-    core.call("PUT", &path(ws, Some(name)), Some(&body))?;
+    let card = Card::new(format!("{} the MCP server {name}", if now.is_some() { "Change" } else { "Add" }), 1)
+        .route("PUT", "/v1/workspaces/{ws}/extensions/{ext}");
+    board.as_person(card)?.call("PUT", &path(&ws, Some(name)), Some(&body))?;
     let mut shown = body.clone();
     shown["scope"] = body["nodes"].clone();
     shown["agents"] = now.map(|v| v["agents"].clone()).unwrap_or_else(|| json!([]));
@@ -211,6 +216,11 @@ fn check(program: bool, headers: &Map<String, Value>, env: &Map<String, Value>, 
     Ok(())
 }
 
+pub fn remove_card(name: &str) -> Card {
+    Card::new(format!("Remove the MCP server {name} from every node and agent"), 1)
+        .route("DELETE", "/v1/workspaces/{ws}/extensions/{ext}")
+}
+
 /// `pm remove <mcp server>`: gone from every node, and from every agent it was for.
 pub fn remove(core: &Core, ws: &str, name: &str) -> Result<()> {
     core.call("DELETE", &path(ws, Some(name)), None)?;
@@ -255,6 +265,15 @@ fn pair(flag: &str, g: &str) -> Result<(String, Option<String>)> {
 }
 
 // ------------------------------------------------------------------------------- grants
+
+/// `grant`'s card: a call for each agent.
+pub fn grant_card(name: &str, handles: &[String], on: bool) -> Card {
+    let who: Vec<String> = handles.iter().map(|h| format!("@{}", h.trim().trim_start_matches('@'))).collect();
+    let summary =
+        if on { format!("Give {} {name}", who.join(", ")) } else { format!("Take {name} from {}", who.join(", ")) };
+    Card::new(summary, who.len() as u32)
+        .route(if on { "PUT" } else { "DELETE" }, "/v1/workspaces/{ws}/extensions/{ext}/agents/{handle}")
+}
 
 /// `pm grant <name> <handle…>` (`on`), or `pm revoke`: each agent given the extension, an MCP server or a claude.ai
 /// connector (`claude.ai Gmail`, which goes on the agent's own list), or no longer; a line each. How many failed.
@@ -367,6 +386,14 @@ fn py(v: &Value) -> String {
 
 // ------------------------------------------------------------------------------- sign-in
 
+pub fn sign_in_card(name: &str, nodes: &Value) -> Card {
+    let on = match nodes {
+        Value::String(_) => "every node".to_string(),
+        n => nodes_text(n),
+    };
+    Card::new(format!("Sign in to {name} for {on}"), 1).route("POST", "/v1/workspaces/{ws}/extensions/{ext}/sign-in")
+}
+
 /// `pm sign-in <name> [--nodes …]`: once for you, and core seals the token to every node in `nodes` (`"all"`, or
 /// names), and to a node that joins later. Prints the link to open, on any device. An extension that runs in core
 /// (GitHub) signs in the same way.
@@ -419,8 +446,9 @@ struct Plan {
 }
 
 /// `pm import-mcp`: reads `file`'s own `mcpServers` and adds each to core's catalogue, for every node and, until
-/// `pm grant`, no agent; the number that failed.
-pub fn import(core: &Core, file: &Path, dry_run: bool) -> Result<usize> {
+/// `pm grant`, no agent; the number that failed. The catalogue is read with this machine's token; the vault's
+/// names and the changes are yours, approved on your device.
+pub fn import(board: &super::Board, file: &Path, dry_run: bool) -> Result<usize> {
     let shown = file.display().to_string().replacen(&crate::config::home().display().to_string(), "~", 1);
     let text = match std::fs::read_to_string(file) {
         Ok(t) => t,
@@ -436,8 +464,10 @@ pub fn import(core: &Core, file: &Path, dry_run: bool) -> Result<usize> {
         println!("{shown} has no servers of its own (a project's aren't imported), so nothing to import");
         return Ok(0);
     };
-    let ws = api::workspace(core)?;
-    let have: BTreeSet<String> = catalogue(core, &ws)?.iter().map(|v| py(&v["id"])).collect();
+    let node = board.core(None)?;
+    let ws = board.workspace()?;
+    let have: BTreeSet<String> = catalogue(&node, &ws)?.iter().map(|v| py(&v["id"])).collect();
+    let core = &board.as_person(import_card(found, dry_run))?;
     let secrets: BTreeSet<String> = core
         .get(&format!("/v1/workspaces/{ws}/secrets"))?
         .as_array()
@@ -492,6 +522,29 @@ pub fn import(core: &Core, file: &Path, dry_run: bool) -> Result<usize> {
         println!("{shown} is as it was: your own Claude Code sessions still use it, and agents now get core's.");
     }
     Ok(failed)
+}
+
+/// `import`'s card: the vault's names, then for each server at most a secret for each header or variable (stored,
+/// then sealed) and the server.
+fn import_card(found: &Map<String, Value>, dry_run: bool) -> Card {
+    let names = |v: &Value| v.as_object().map_or(0, Map::len) as u32;
+    let card = Card::new(
+        if dry_run {
+            "Read the vault's names, to show what importing ~/.claude.json's MCP servers would do".to_string()
+        } else {
+            format!("Import {} MCP server(s) from ~/.claude.json, their values stored as secrets", found.len())
+        },
+        1,
+    )
+    .route("GET", "/v1/workspaces/{ws}/secrets");
+    if dry_run {
+        return card;
+    }
+    let calls: u32 = found.values().map(|v| 1 + 2 * (names(&v["headers"]) + names(&v["env"]))).sum();
+    Card { limit: (1 + calls).min(100), ..card }
+        .route("POST", "/v1/workspaces/{ws}/secrets")
+        .route("PUT", "/v1/workspaces/{ws}/secrets/{secret}/seals")
+        .route("PUT", "/v1/workspaces/{ws}/extensions/{ext}")
 }
 
 /// Its secrets, then the server: what each secret's store said, and the server as core has it.

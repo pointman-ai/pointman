@@ -134,10 +134,6 @@ pub struct Sent {
     pub job: String,
 }
 
-/// How long `follow` waits for nodes, and how often it asks.
-pub const WAIT: Duration = Duration::from_secs(120);
-pub const TICK: Duration = Duration::from_secs(1);
-
 /// Follows jobs sent to nodes (`get`: `GET …/jobs/{job}`) until each is done, failed or cancelled, or `wait`
 /// passes: a line each, as each ends. How many didn't go well (failed, cancelled, or still going).
 pub fn follow(
@@ -262,7 +258,8 @@ mod tests {
         let mut slept = Duration::ZERO;
         let mut out = Vec::new();
         let jobs = vec![sent("nixos", "job_1"), sent("studio", "job_2"), sent("laptop", "job_3"), sent("old", "job_4")];
-        let bad = follow(jobs, &mut get, Duration::from_secs(5), TICK, &mut |d| slept += d, &mut out).unwrap();
+        let tick = Duration::from_secs(1);
+        let bad = follow(jobs, &mut get, Duration::from_secs(5), tick, &mut |d| slept += d, &mut out).unwrap();
         assert_eq!(bad, 3);
         assert_eq!(slept, Duration::from_secs(5));
         assert_eq!(

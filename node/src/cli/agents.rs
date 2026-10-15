@@ -168,8 +168,14 @@ impl Registry for AsPerson {
 
 pub fn register_here(a: &Register) -> Result<()> {
     let board = super::board()?;
+    let card = super::api::Card::new(
+        format!("Register agents that nothing wakes, to run on {}", a.machine.unwrap_or(&board.name)),
+        100,
+    )
+    .route("GET", "/v1/workspaces/{ws}/agents/unregistered")
+    .route("PUT", "/v1/workspaces/{ws}/agents/{handle}/registration");
     let core = board
-        .as_person()
+        .as_person(card)
         .map_err(|e| anyhow::anyhow!(e.to_string().replacen("this acts", "registering an agent acts", 1)))?;
     let ws = super::api::workspace(&core)?;
     let allow = match crate::config::env("NODE_ALLOW") {
@@ -564,7 +570,15 @@ fn move_there(
     let mut id = field(&job, "id");
     let mut said: Vec<String> = Vec::new();
     loop {
-        let j = core.job(&id)?;
+        let j = match core.job(&id) {
+            Ok(j) => j,
+            // the card's 2 minutes (or its calls) are up: the move goes on without this command
+            Err(e) if super::api::card_over(&e) => {
+                writeln!(out, "@{h} is still moving ({id}): this command can't follow it any longer, and it goes on")?;
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        };
         let message = field(&j, "message");
         if matches!(j["status"].as_str(), Some("failed" | "cancelled")) {
             bail!("{}", if message.is_empty() { format!("@{h} not moved") } else { message });
@@ -587,20 +601,35 @@ fn move_there(
     }
 }
 
-/// Core as you, made at its first use: it may ask you (the Keychain) to allow it.
-struct LazyPerson(Option<AsPerson>);
+/// Core as you, made at its first use, once you approve the move on your device.
+struct LazyPerson {
+    got: Option<AsPerson>,
+    card: super::api::Card,
+}
 
 impl LazyPerson {
+    fn new(a: &Move) -> LazyPerson {
+        let h = a.name.trim_start_matches('@').to_lowercase();
+        let to = a.node.map(|n| format!(" to {n}'s node")).unwrap_or_else(|| " into its machine's node".into());
+        let card = super::api::Card::new(format!("Move @{h}{to}"), 100)
+            .route("GET", "/v1/workspaces/{ws}/agents/{handle}/session")
+            .route("GET", "/v1/workspaces/{ws}/agents/{handle}")
+            .route("PUT", "/v1/workspaces/{ws}/agents/{handle}/registration")
+            .route("POST", "/v1/workspaces/{ws}/agents/{handle}/move")
+            .route("GET", "/v1/workspaces/{ws}/jobs/{job}");
+        LazyPerson { got: None, card }
+    }
+
     fn core(&mut self) -> Result<&AsPerson> {
-        if self.0.is_none() {
+        if self.got.is_none() {
             let board = super::board()?;
             let c = board
-                .as_person()
+                .as_person(self.card.clone())
                 .map_err(|e| anyhow!(e.to_string().replacen("this acts", "moving an agent acts", 1)))?;
             let ws = super::api::workspace(&c)?;
-            self.0 = Some(AsPerson { core: c, ws });
+            self.got = Some(AsPerson { core: c, ws });
         }
-        Ok(self.0.as_ref().expect("made above"))
+        Ok(self.got.as_ref().expect("made above"))
     }
 }
 
@@ -638,7 +667,7 @@ impl Person for LazyPerson {
 pub fn move_here(a: &Move, socket: Option<&Path>) -> Result<()> {
     let socket = socket.map(crate::config::expand).unwrap_or_else(crate::config::default_socket);
     let node = Socket(socket);
-    move_agent(a, &Here::from_env(), &node, &mut LazyPerson(None), Duration::from_secs(1), &mut std::io::stdout())
+    move_agent(a, &Here::from_env(), &node, &mut LazyPerson::new(a), Duration::from_secs(1), &mut std::io::stdout())
 }
 
 // ---------------------------------------------------------------- `agents restart`

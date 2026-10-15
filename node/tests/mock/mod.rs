@@ -301,6 +301,7 @@ async fn connection(
                                 return;
                             }
                             let got = mcp_servers_answer(&f, &mcp_servers)
+                                .or_else(|| approvals_answer(&f))
                                 .or_else(|| config_answer(&f, &config))
                                 .or_else(|| themes_answer(&f, &themes, themes_delay))
                                 .or_else(|| answer(&f, &vault, &questions, &notes, &oauth, &assets));
@@ -594,6 +595,23 @@ fn answer(
 /// keys it gives, null takes one out. Each value is on a layer (thread 7945, core's person_config): app.toml's
 /// in `values`, a group's or a device's in `layers` (`[{on, values}]`, an empty one left out), with `groups`
 /// and `devices` beside them; `?layers=1` gives them all, `?on=` a device's or a group's view.
+/// A command that acts as you (thread 10562 [11221]): `POST /v1/node/approvals` makes apr_1, pending; its device
+/// approves it by the first look; each call on it answers 200 with the path it was for; `done` ends it.
+pub fn approvals_answer(call: &Value) -> Option<(Duration, u16, Value)> {
+    let path = call["path"].as_str()?.strip_prefix("/v1/node/approvals")?;
+    Some(match (call["method"].as_str()?, path) {
+        ("POST", "") => (Duration::ZERO, 201, json!({"id": "apr_1", "state": "pending", "expires_at": "x"})),
+        ("GET", "/apr_1") => {
+            (Duration::ZERO, 200, json!({"id": "apr_1", "state": "approved", "ends_at": "2026-10-15T12:02:00Z"}))
+        }
+        ("POST", "/apr_1/calls") => {
+            (Duration::ZERO, 200, json!({"status": 200, "body": {"made": call["body"]["path"]}}))
+        }
+        ("POST", "/apr_1/done") => (Duration::ZERO, 204, Value::Null),
+        _ => (Duration::ZERO, 404, json!({"error": {"code": "not_found", "message": "no such approval"}})),
+    })
+}
+
 /// `GET /v1/node/agent/mcp-servers?machine=`: the servers a test set, on the machine `studio` only.
 pub fn mcp_servers_answer(call: &Value, servers: &Mutex<Value>) -> Option<(Duration, u16, Value)> {
     if call["method"] != "GET" || call["path"] != "/v1/node/agent/mcp-servers" {

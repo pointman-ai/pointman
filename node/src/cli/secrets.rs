@@ -11,7 +11,7 @@ use anyhow::{anyhow, bail, Result};
 use serde_json::{json, Value};
 use zeroize::Zeroizing;
 
-use super::api::{self, Core};
+use super::api::{self, Card, Core};
 use super::health::encode;
 
 #[derive(clap::Args)]
@@ -38,11 +38,18 @@ pub struct WhoArgs {
 /// A new version of `name`: core says which machines to seal it to, with their approved keys; it's
 /// sealed here to each (the vault's v1 format, bound to the version's number) and only the sealed
 /// copies go back.
-pub fn add(core: &Core, a: AddArgs) -> Result<()> {
+/// `add`, once you approve it on your device. A value given on the command line never goes on the card.
+pub fn add(board: &super::Board, a: AddArgs) -> Result<()> {
     let value = value(a.value)?;
     if value.is_empty() {
         bail!("pointman secrets add: no value, so nothing stored");
     }
+    let card = Card::new(format!("Store a new version of the secret {}, sealed here", a.name), 2)
+        .route("POST", "/v1/workspaces/{ws}/secrets")
+        .route("PUT", "/v1/workspaces/{ws}/secrets/{secret}/seals")
+        .command(super::command_line_hiding(value.as_str()));
+    let core = board.as_person(card)?;
+    let core = &core;
     let ws = api::workspace(core)?;
     let access: Vec<&str> = a.access.iter().map(|h| h.trim_start_matches('@')).collect();
     println!("{}", store(core, &ws, &a.name, value, &access, a.note.as_deref())?);
@@ -87,6 +94,23 @@ pub fn store(
         made["version"].as_i64().map(|v| v.to_string()).unwrap_or_else(|| "?".into()),
         machines.join(", ")
     ))
+}
+
+pub fn list_card() -> Card {
+    Card::new("List the workspace's secrets (never their values)", 1).route("GET", "/v1/workspaces/{ws}/secrets")
+}
+
+pub fn remove_card(name: &str) -> Card {
+    Card::new(format!("Remove the secret {name}"), 1).route("POST", "/v1/workspaces/{ws}/secrets/{name}/revoke")
+}
+
+/// `allow` (`on`) or `disallow`: a call for each agent.
+pub fn access_card(name: &str, who: &[String], on: bool) -> Card {
+    let (verb, method) = if on { ("Let", "PUT") } else { ("Stop", "DELETE") };
+    let who: Vec<String> = who.iter().map(|h| format!("@{}", h.trim_start_matches('@'))).collect();
+    let what = if on { format!("use the secret {name}") } else { format!("using the secret {name}") };
+    Card::new(format!("{verb} {} {what}", who.join(", ")), who.len() as u32)
+        .route(method, "/v1/workspaces/{ws}/secrets/{name}/access/{handle}")
 }
 
 pub fn list(core: &Core) -> Result<()> {
