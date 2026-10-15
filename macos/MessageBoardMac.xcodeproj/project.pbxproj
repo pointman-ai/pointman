@@ -148,6 +148,7 @@
 		9CC927943AAB52346BA3989A /* ProjectItem.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CE30A0543AC783A94F513DA /* ProjectItem.swift */; };
 		9E0C87DE3F04AD1641FB8535 /* PaneSession.swift in Sources */ = {isa = PBXBuildFile; fileRef = B59B16931E4A3A7EC920BFAA /* PaneSession.swift */; };
 		9E56A7410B76DA999225A382 /* McpServerForm.swift in Sources */ = {isa = PBXBuildFile; fileRef = A39E96713E2FA6B21A1B7E4F /* McpServerForm.swift */; };
+		A0602A5B0F93F67C3EC778D0 /* MediaZoom.swift in Sources */ = {isa = PBXBuildFile; fileRef = 950C67D30C266F76AA1D626D /* MediaZoom.swift */; };
 		A11A2EE3A11840EC3D9D9031 /* BoardV1+Permissions.swift in Sources */ = {isa = PBXBuildFile; fileRef = B5FE4E97375B45367DB53031 /* BoardV1+Permissions.swift */; };
 		A2742168DFC0C370AF0063C3 /* PostEntry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 330772625CDC48E78041A2E5 /* PostEntry.swift */; };
 		A2F8EF082A39A08BAC0FAB04 /* BoardV1+Approvals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 56971CA4144CE8823B95A8CB /* BoardV1+Approvals.swift */; };
@@ -178,6 +179,7 @@
 		B890A2671F34C911848FB046 /* Terminals.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E61F39E194C0CDFE9D284CA /* Terminals.swift */; };
 		B9EFAE0CF4137CAD44BA75F4 /* AppSettingsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 09A2C1652BFB3888E7DEA175 /* AppSettingsTests.swift */; };
 		BC28A048B117E37CB39F9669 /* ExtensionPane.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44D657C9E655512A80AC5A4B /* ExtensionPane.swift */; };
+		BC2F48A15F567B3A61D764A0 /* MediaZoomTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9DA4CB4BDB4EE335D94725B /* MediaZoomTests.swift */; };
 		BD8FC41FA9330DFC02D3328B /* Notifier.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D46A3F7C2F1DF846FF9F9DA /* Notifier.swift */; };
 		BEC18177CC8093C9F4B3F5CC /* API.swift in Sources */ = {isa = PBXBuildFile; fileRef = 446B8C3253883F52F101C6D6 /* API.swift */; };
 		BEECAD4E5ACDBC4963EA6162 /* BoardV1+McpServers.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E3F2AB7ACEED84A4EFB107D /* BoardV1+McpServers.swift */; };
@@ -413,6 +415,7 @@
 		90EEB10CB30355B501A8A876 /* PanelKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelKeys.swift; sourceTree = "<group>"; };
 		9184FCE4CC97B998CC18785E /* PaneSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSessionTests.swift; sourceTree = "<group>"; };
 		948C67E2D8E32B7B255A211F /* TodayDoneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayDoneTests.swift; sourceTree = "<group>"; };
+		950C67D30C266F76AA1D626D /* MediaZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaZoom.swift; sourceTree = "<group>"; };
 		9592CF8330EF3F0D634EB5F5 /* PanePatch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanePatch.swift; sourceTree = "<group>"; };
 		96718522F4205E7428AC51E7 /* TerminalGhostty.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TerminalGhostty.swift; path = ../ios/MessageBoard/Support/TerminalGhostty.swift; sourceTree = "<group>"; };
 		96C4C12F9620AD648D5DB9C5 /* PostBody.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = PostBody.swift; path = ../ios/MessageBoard/Support/PostBody.swift; sourceTree = "<group>"; };
@@ -507,6 +510,7 @@
 		F1FCDD831F940CE988CE4E5F /* TerminalPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalPanel.swift; sourceTree = "<group>"; };
 		F26F817D08F273025BAAAA2B /* MessageBoardMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MessageBoardMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		F9A5BB5EA4451E04AB0D42B9 /* Syntax.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Syntax.swift; path = ../ios/MessageBoard/Support/Syntax.swift; sourceTree = "<group>"; };
+		F9DA4CB4BDB4EE335D94725B /* MediaZoomTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaZoomTests.swift; sourceTree = "<group>"; };
 		FAD0A02A0AE3BEDDB0ACEBA9 /* SpawnCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SpawnCard.swift; sourceTree = "<group>"; };
 		FC02C56028A77A94EDA0507C /* SettingsPages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsPages.swift; sourceTree = "<group>"; };
 		FC3087E6C6561317F3CDAE50 /* Pairing.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Pairing.swift; path = ../ios/MessageBoard/Support/Pairing.swift; sourceTree = "<group>"; };
@@ -733,6 +737,7 @@
 			isa = PBXGroup;
 			children = (
 				7D100FA34FC80A180A6BB037 /* MediaViews.swift */,
+				950C67D30C266F76AA1D626D /* MediaZoom.swift */,
 			);
 			path = Viewers;
 			sourceTree = "<group>";
@@ -853,6 +858,7 @@
 				CE8DF62818F06742EDAD29B6 /* KeyPickerRenderTests.swift */,
 				DE11BBFFDC5C0BC08148937E /* LayoutSyncTests.swift */,
 				9A055C72C216CF7414F2FFAB /* MacAppTests.swift */,
+				F9DA4CB4BDB4EE335D94725B /* MediaZoomTests.swift */,
 				E44118B289CF8E22F29EE954 /* PagePanelCornerTests.swift */,
 				BFFB47D4AC834B517636F91A /* PaneBarTests.swift */,
 				3B866A9789247A8F9ECAA12D /* PaneCardRenderTests.swift */,
@@ -1103,6 +1109,7 @@
 				760DB37D0E6BF9C400BD32A1 /* LayoutSyncTests.swift in Sources */,
 				AD9247741DF442ACD847F9E3 /* LinkPanesTests.swift in Sources */,
 				208D9D3884CEA5A4F8E92AF9 /* MacAppTests.swift in Sources */,
+				BC2F48A15F567B3A61D764A0 /* MediaZoomTests.swift in Sources */,
 				8CCBE04E8F4F45F879259931 /* PagePanelCornerTests.swift in Sources */,
 				E5B2D10C8FDAF7F918BD597C /* PaneBarTests.swift in Sources */,
 				C85B3DE9A5B5A758C5A439D7 /* PaneBlocksTests.swift in Sources */,
@@ -1221,6 +1228,7 @@
 				9E56A7410B76DA999225A382 /* McpServerForm.swift in Sources */,
 				775CA063333DC3DA31212531 /* MediaCache.swift in Sources */,
 				799AF3B0FE33B16309947BB5 /* MediaViews.swift in Sources */,
+				A0602A5B0F93F67C3EC778D0 /* MediaZoom.swift in Sources */,
 				38E29BA356861BD99DBD55FD /* MessageBoardMacApp.swift in Sources */,
 				8A74A5D46C938A2A31B8C749 /* MessageViews.swift in Sources */,
 				700622E10CCB850C98CE2D9F /* Models.swift in Sources */,

@@ -134,15 +134,20 @@ struct MacActions {
     }
 
     /// Actual Size (0), Zoom In (1) and Zoom Out (-1): the focused terminal's font or the focused page's zoom, each
-    /// its own (James, thread 649 [8140]), or a project's timeline's days across, else the whole app's (AppZoom).
+    /// its own (James, thread 649 [8140]), a file's image, video, PDF or text while it has the focus (MediaZoom; 649
+    /// [11158]), or a project's timeline's days across, else the whole app's (AppZoom).
     /// The key is spent either way, so a terminal at its biggest doesn't zoom itself with Ghostty's own ⌘=.
     private func zoom(_ by: Int) {
         let focused = PanelKeys.window?.firstResponder as? NSView
+        let window = NSApp.keyWindow ?? PanelKeys.window          // a file in a window of its own too
         if let terminal = focused as? MacTerminalView {
             TerminalFonts.shared.zoom(terminal.session, by, from: CGFloat(terminal.fontSize ?? TerminalEngine.fontSize))
         } else if let web = focused?.enclosing(WKWebView.self) {
             let now = Double(web.pageZoom)
             if let next = by == 0 ? 1 : AppZoom.step(by, from: now) { web.pageZoom = next }
+            if by == 0 { web.magnification = 1 }                 // and a pinch's or ⌘-scroll's undone
+        } else if (window?.firstResponder as? NSTextView)?.isEditable != true, MediaZoom.zoom(by, in: window) {
+            // a file's media zoomed itself
         } else if by != 0, TimelineZoom.showing > 0 {
             post(.timelineZoom, by)                // a project's timeline zooms itself, as its ⌘+ ⌘− did
         } else {

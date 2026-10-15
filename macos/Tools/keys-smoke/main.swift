@@ -1,7 +1,9 @@
 import AppKit
+import AVFoundation
 import CryptoKit
 import GhosttyTerminal
 import Network
+import PDFKit
 import SwiftUI
 
 // A real-key smoke test of your keys on the Mac (configurate, thread 5827 [6887]; run.sh builds and runs it): the main window off screen
@@ -668,6 +670,457 @@ final class SidebarCore: @unchecked Sendable {
 
 Keychain.inMemory()                        // never the login Keychain: macOS asks James for each item a new build reads
 
+/// How many scrolls each scroll view was handed (countScrolls): a SwiftUI ScrollView doesn't move for one made up in
+/// a window off screen, even handed it directly (an AppKit one does), so the media checks see that a scroll reached the
+/// page or the thread rather than how far it went.
+var scrollsTo: [ObjectIdentifier: Int] = [:]
+@MainActor func countScrolls() {
+    let sel = #selector(NSScrollView.scrollWheel(with:))
+    guard let method = class_getInstanceMethod(NSScrollView.self, sel) else { stop("no NSScrollView.scrollWheel") }
+    typealias Wheel = @convention(c) (NSScrollView, Selector, NSEvent) -> Void
+    let original = unsafeBitCast(method_getImplementation(method), to: Wheel.self)
+    let counting: @convention(block) (NSScrollView, NSEvent) -> Void = { view, event in
+        scrollsTo[ObjectIdentifier(view), default: 0] += 1
+        original(view, sel, event)
+    }
+    method_setImplementation(method, imp_implementationWithBlock(counting))
+}
+
+/// a scroll over a file's media zooms it at the pointer (James, thread 649 [11158]: "I should be able to scroll in
+/// and out when hovered over an image or other media"): over an image in the file viewer (its "1 of 2" pager, as he
+/// has it) the spot under the pointer stays there and the rest grows, at 100%, 150% and 75% app zoom; a double-click
+/// and ⌘0 fit it again and ⌘+ steps it, the app's own zoom untouched; at fit a scroll the zoom-out way scrolls the page
+/// to the notes, and one that starts with the page scrolled goes on scrolling it; a video's frame zooms the same way; a
+/// PDF scrolls, and ⌘-scroll zooms it at the pointer; and over a thread's inline image a scroll still scrolls the
+/// thread. Real scroll events through the app's queue (a trackpad's phases or a wheel's clicks), the files the
+/// smoke's own (an image in its own cache, a video in its own offline folder), removed after.
+@MainActor func mediaZoomChecks(model: AppModel, nav: Navigator, window: NSWindow) async {
+    countScrolls()
+    let now = Date().timeIntervalSince1970
+    let james = member(9, "james", "James Briggs", kind: "human")
+    let filler = "the file viewer zooms where the pointer is and the thread scrolls as it did before".split(separator: " ")
+    func sentence(_ n: Int) -> String {
+        let words = (0..<n).map { String(filler[$0 % filler.count]) }.joined(separator: " ")
+        return "\(words)."
+    }
+    @MainActor func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+    func eventField(_ n: UInt32) -> CGEventField {
+        guard let f = CGEventField(rawValue: n) else { stop("no event field \(n)") }
+        return f
+    }
+    /// A scroll at `p` (window points, from the bottom) in `w`, as the window server gives one: in lines (a wheel's
+    /// clicks) or points (a trackpad's, with its phase: 1 began, 2 changed, 4 ended).
+    @MainActor func scrollAt(_ w: NSWindow, _ p: NSPoint, dy: Int32, dx: Int32 = 0, lines: Bool = false, command: Bool = false,
+                             phase: Int64 = 0) {
+        guard let cg = CGEvent(scrollWheelEvent2Source: nil, units: lines ? .line : .pixel, wheelCount: 2, wheel1: dy, wheel2: dx,
+                               wheel3: 0) else { stop("no scroll event") }
+        let screen = w.convertPoint(toScreen: p)
+        cg.location = CGPoint(x: screen.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - screen.y)
+        if command { cg.flags = .maskCommand }
+        cg.timestamp = CGEventTimestamp(ProcessInfo.processInfo.systemUptime * 1e9)     // 0 unless set: no pauses between clicks
+        cg.setIntegerValueField(.scrollWheelEventScrollPhase, value: phase)
+        cg.setIntegerValueField(.scrollWheelEventIsContinuous, value: lines ? 0 : 1)
+        // the window it's in and its place there, as the window server sets them (CGEvent has no public field for either)
+        cg.setIntegerValueField(eventField(51), value: Int64(w.windowNumber))
+        cg.setIntegerValueField(eventField(146), value: 1)
+        guard let e = NSEvent(cgEvent: cg), e.window === w, abs(e.locationInWindow.x - p.x) < 1, abs(e.locationInWindow.y - p.y) < 1
+        else { stop("a scroll event that isn't where it was put") }
+        NSApp.postEvent(e, atStart: false)
+    }
+    /// A wheel turned `clicks` clicks, up the page (zooms in) for more than 0.
+    @MainActor func wheel(_ w: NSWindow, _ p: NSPoint, _ clicks: Int, command: Bool = false) async {
+        for _ in 0..<abs(clicks) {
+            scrollAt(w, p, dy: clicks > 0 ? 3 : -3, lines: true, command: command)
+            await settle(0.06)
+        }
+        await settle(0.8)
+    }
+    /// Two fingers on the trackpad: its start, `steps` moves of `dy` points (down the trackpad for more than 0), its end.
+    @MainActor func swipe(_ w: NSWindow, _ p: NSPoint, dy: Int32, steps: Int = 6) async {
+        scrollAt(w, p, dy: 0, phase: 1)
+        for _ in 0..<steps { scrollAt(w, p, dy: dy, phase: 2) }
+        scrollAt(w, p, dy: 0, phase: 4)
+        await settle(0.8)
+    }
+    /// The colour at `p` (window points, from the bottom) in a capture of `w`, 0…255 each.
+    @MainActor func colour(_ image: CGImage?, _ w: NSWindow, _ p: NSPoint) -> [Double] {
+        guard let image else { return [-999, -999, -999] }
+        let scale = Double(image.width) / w.frame.width
+        guard let c = NSBitmapImageRep(cgImage: image).colorAt(x: Int(p.x * scale), y: Int((w.frame.height - p.y) * scale))?
+            .usingColorSpace(.sRGB) else { return [-999, -999, -999] }
+        return [c.redComponent, c.greenComponent, c.blueComponent].map { ($0 * 255).rounded() }
+    }
+    func apart(_ a: [Double], _ b: [Double]) -> Double { zip(a, b).map { abs($0 - $1) }.max() ?? 999 }
+    /// A capture once what's at `points` has stopped changing (a picture still loading, a zoom still laying out), 5 s at most.
+    @MainActor func steady(_ w: NSWindow, _ points: [NSPoint]) async -> CGImage? {
+        var last = capture(w)
+        for _ in 0..<20 {
+            await settle(0.25)
+            let now = capture(w)
+            if points.allSatisfy({ apart(colour(last, w, $0), colour(now, w, $0)) <= 1 }) { return now }
+            last = now
+        }
+        return last
+    }
+    /// `KEYS_SMOKE_SHOTS=<folder>` keeps the media checks' captures there as PNGs, for a person to see.
+    func keep(_ image: CGImage?, _ name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let image else { return }
+        _ = png(image, to: URL(fileURLWithPath: dir).appendingPathComponent("\(name).png"))
+    }
+    @MainActor func click(_ w: NSWindow, _ p: NSPoint, _ clicks: Int) async {
+        for n in 1...clicks {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                 windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: n,
+                                                 pressure: type == .leftMouseUp ? 0 : 1) else { stop("no mouse event") }
+                NSApp.postEvent(e, atStart: false)
+            }
+            await settle(0.08)
+        }
+        await settle(0.8)
+    }
+    /// The gradient with a grid every 100 pixels (off the 30% and 45% columns and the middle row the checks sample) and
+    /// a title: what the stills show.
+    func gridded(_ width: Int, _ height: Int) -> CGImage? {
+        guard let art = gradient(width, height),
+              let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return nil }
+        ctx.draw(art, in: CGRect(x: 0, y: 0, width: width, height: height))
+        ctx.setFillColor(CGColor(srgbRed: 0.1, green: 0.1, blue: 0.15, alpha: 0.6))
+        for x in stride(from: 50, to: width, by: 100) { ctx.fill(CGRect(x: x - 1, y: 0, width: 2, height: height)) }
+        for y in stride(from: 50, to: height, by: 100) { ctx.fill(CGRect(x: 0, y: y - 1, width: width, height: 2)) }
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        NSAttributedString(string: "Scroll to zoom", attributes: [.font: NSFont.systemFont(ofSize: 64, weight: .bold),
+                                                                  .foregroundColor: NSColor.white])
+            .draw(at: NSPoint(x: 70, y: CGFloat(height) - 140))
+        NSGraphicsContext.restoreGraphicsState()
+        return ctx.makeImage()
+    }
+    /// A picture whose every spot has a colour of its own: red across, green down.
+    func gradient(_ width: Int, _ height: Int, blue: UInt8 = 128) -> CGImage? {
+        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue),
+              let data = ctx.data?.assumingMemoryBound(to: UInt8.self) else { return nil }
+        for y in 0..<height { for x in 0..<width {
+            let o = (y * width + x) * 4
+            data[o] = UInt8(x * 255 / max(1, width - 1)); data[o + 1] = UInt8(y * 255 / max(1, height - 1)); data[o + 2] = blue; data[o + 3] = 255
+        } }
+        return ctx.makeImage()
+    }
+    /// One colour all over (a thread's inline image, found on screen by it).
+    func solid(_ width: Int, _ height: Int, _ rgb: [CGFloat]) -> CGImage? {
+        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return nil }
+        ctx.setFillColor(CGColor(srgbRed: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return ctx.makeImage()
+    }
+    func png(_ image: CGImage?, to url: URL) -> Bool {
+        guard let image, let dest = CGImageDestinationCreateWithURL(url as CFURL, "public.png" as CFString, 1, nil) else { return false }
+        CGImageDestinationAddImage(dest, image, nil)
+        return CGImageDestinationFinalize(dest)
+    }
+    /// A second of the gradient as an H.264 video.
+    @MainActor func video(to url: URL, _ width: Int, _ height: Int) async -> Bool {
+        try? FileManager.default.removeItem(at: url)
+        guard let writer = try? AVAssetWriter(outputURL: url, fileType: .mp4) else { return false }
+        let input = AVAssetWriterInput(mediaType: .video, outputSettings: [AVVideoCodecKey: AVVideoCodecType.h264,
+                                                                            AVVideoWidthKey: width, AVVideoHeightKey: height])
+        let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_32BGRA, kCVPixelBufferWidthKey as String: width,
+            kCVPixelBufferHeightKey as String: height])
+        writer.add(input)
+        guard writer.startWriting() else { return false }
+        writer.startSession(atSourceTime: .zero)
+        for i in 0..<30 {
+            for _ in 0..<200 where !input.isReadyForMoreMediaData { await settle(0.01) }
+            var buffer: CVPixelBuffer?
+            guard let pool = adaptor.pixelBufferPool, CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) == kCVReturnSuccess,
+                  let buffer else { return false }
+            CVPixelBufferLockBaseAddress(buffer, [])
+            if let base = CVPixelBufferGetBaseAddress(buffer)?.assumingMemoryBound(to: UInt8.self) {
+                let row = CVPixelBufferGetBytesPerRow(buffer)
+                for y in 0..<height { for x in 0..<width {
+                    let o = y * row + x * 4
+                    base[o] = 128; base[o + 1] = UInt8(y * 255 / (height - 1)); base[o + 2] = UInt8(x * 255 / (width - 1)); base[o + 3] = 255
+                } }
+            }
+            CVPixelBufferUnlockBaseAddress(buffer, [])
+            adaptor.append(buffer, withPresentationTime: CMTime(value: Int64(i), timescale: 30))
+        }
+        input.markAsFinished()
+        await writer.finishWriting()
+        return writer.status == .completed
+    }
+
+    let pid = getpid()
+    func fileJSON(_ role: String, _ name: String, _ sha: String, _ w: Int, _ h: Int, _ mime: String, duration: Double? = nil) -> [String: Any] {
+        var f: [String: Any] = ["role": role, "name": name, "mime": mime, "size": 4096, "width": w, "height": h, "sha256": sha, "url": "/media/\(sha)"]
+        if let duration { f["duration"] = duration }
+        return f
+    }
+    func assetJSON(_ id: Int, _ kind: String, _ title: String, _ file: [String: Any]) -> [String: Any] {
+        let version: [String: Any] = ["id": id * 10 + 1, "asset_id": id, "number": 1, "created_at": now - 60, "meta": [:], "note_count": 0,
+                                      "files": [file]]
+        return ["id": id, "path": "board/\(file["name"] ?? "")", "title": title, "kind": kind, "project": ["slug": "board", "name": "Board"],
+                "created_at": now - 60, "updated_at": now - 60, "version_count": 1, "open_notes": 0, "latest": version, "versions": [version],
+                "notes": []]
+    }
+    let imageSha = "keys-smoke-zoom-image-\(pid)", inlineSha = "keys-smoke-zoom-inline-\(pid)", videoSha = "keys-smoke-zoom-video-\(pid)"
+    let imageFile = MediaCache.shared.imageDir.appendingPathComponent(imageSha)
+    let inlineFile = MediaCache.shared.imageDir.appendingPathComponent(inlineSha)
+    let imageAsset = assetJSON(90, "image", "Gradient", fileJSON("image", "gradient.png", imageSha, 1600, 800, "image/png"))
+    let inlineAsset = assetJSON(92, "image", "Magenta", fileJSON("image", "magenta.png", inlineSha, 800, 400, "image/png"))
+    let videoRef = fileJSON("video", "gradient.mp4", videoSha, 640, 360, "video/mp4", duration: 1)
+    let videoAsset = assetJSON(91, "video", "Gradient video", videoRef)
+    let videoFile = MediaCache.shared.offlineURL(for: decode(FileRef.self, videoRef))
+    let imageMade = png(gridded(1600, 800), to: imageFile), inlineMade = png(solid(800, 400, [1, 0, 1]), to: inlineFile)
+    let videoMade = await video(to: videoFile, 640, 360)
+    let seeded = imageMade && inlineMade && videoMade
+    check("the media checks' files: an image in the smoke's own cache, a video in its own offline folder", seeded,
+          "\(imageFile.path), \(videoFile.path)")
+    let mediaThread = decode(ForumThread.self, ["id": 107, "channel_id": 3, "title": "Media", "author": james, "created_at": now - 7200,
+                                                "kind": "thread", "last_post_at": now - 30, "reply_count": 40, "unread": 0, "mentions": 0,
+                                                "preview": "", "attachments": [], "attachment_count": 0])
+    let inlineVersion: Any = (inlineAsset["versions"] as? [Any])?.first ?? [:]
+    let inlineAttachment: [String: Any] = ["asset": inlineAsset, "version": inlineVersion]
+    var mediaPosts: [Message] = []
+    for i in 0..<40 {
+        let pictured = i == 39                     // the newest, which a thread opens on, even in a small panel
+        let words: String = sentence(20)
+        let body: String = pictured ? "the picture" : "**Post \(i)** \(words)"
+        let attachments: [Any] = pictured ? [inlineAttachment] : []
+        var json: [String: Any] = ["id": 1070 + i, "channel_id": 3, "thread_id": 107, "author": james, "body": body, "kind": "message"]
+        json["meta"] = [String: Any]()
+        json["created_at"] = now - 7200 + Double(i * 60)
+        json["deleted"] = false
+        json["reply_count"] = 0
+        json["attachments"] = attachments
+        json["attachment_count"] = attachments.count
+        json["reactions"] = [Any]()
+        json["mentions"] = [Any]()
+        mediaPosts.append(decode(Message.self, json))
+    }
+    model.threadCache[107] = ThreadDetail(thread: mediaThread, posts: mediaPosts)
+    let pagerMedia = [imageAsset, videoAsset].map { a in
+        ThreadMedia(messageId: 1070, asset: decode(Asset.self, a), version: decode(Asset.self, a).latest, timecode: nil)
+    }
+    @MainActor func openFile(_ asset: Int, seek: Double? = nil) async {
+        nav.show(thread: 107)
+        model.threadMedia[107] = pagerMedia
+        window.makeFirstResponder(nil)
+        await settle(0.6)
+        nav.open(.asset(asset, seek: seek, version: asset * 10 + 1, thread: 107))
+        await settle(2)
+    }
+    @MainActor func imageViewer() -> MediaCatcher.CatcherView? { views(window.contentView!).lazy.compactMap { $0 as? MediaCatcher.CatcherView }.first }
+
+    // the image: a wheel's clicks zoom in at the pointer, 30% across and halfway down, where the image runs edge to edge
+    // across the viewer, so no edge holds it; a spot 15% further across moves away
+    await openFile(90)
+    var imageZooms: [String] = []
+    for z in [1.0, 1.5, 0.75] {
+        UserDefaults.standard.set(z, forKey: AppZoom.key)
+        await settle(1.5)
+        guard let viewer = imageViewer() else { imageZooms.append("at \(Int(z * 100))% no image viewer"); continue }
+        let r = viewer.convert(viewer.bounds, to: nil)
+        let p = NSPoint(x: r.minX + r.width * 0.3, y: r.midY), q = NSPoint(x: r.minX + r.width * 0.45, y: r.midY)
+        let fitted = await steady(window, [p, q]), pageScroll = viewer.enclosingScrollView.map(ObjectIdentifier.init)
+        let handed = pageScroll.map { scrollsTo[$0, default: 0] } ?? 0
+        await wheel(window, p, 4)
+        let zoomed = capture(window), leaked = (pageScroll.map { scrollsTo[$0, default: 0] } ?? 0) - handed
+        await click(window, p, 2)
+        let refitted = await steady(window, [p, q])
+        keep(fitted, "image-\(Int(z * 100))-1-fit")
+        keep(zoomed, "image-\(Int(z * 100))-2-scrolled-in")
+        keep(refitted, "image-\(Int(z * 100))-3-double-clicked")
+        let held = apart(colour(fitted, window, p), colour(zoomed, window, p))
+        let grew = apart(colour(fitted, window, q), colour(zoomed, window, q))
+        let back = apart(colour(fitted, window, q), colour(refitted, window, q))
+        if !(held <= 6 && grew >= 15 && back <= 6 && leaked == 0 && pageScroll != nil) {
+            let (p0, p1, q0, q1, q2) = (colour(fitted, window, p), colour(zoomed, window, p), colour(fitted, window, q),
+                                        colour(zoomed, window, q), colour(refitted, window, q))
+            imageZooms.append("at \(Int(z * 100))%: under the pointer \(p0) → \(p1), beside it \(q0) → \(q1), double-clicked \(q2), the page handed \(leaked) of the zoom's scrolls")
+        }
+    }
+    UserDefaults.standard.removeObject(forKey: AppZoom.key)
+    await settle(1)
+    check("a scroll over a file's image zooms it at the pointer (the page under it doesn't scroll), at 100%, 150% and 75% app zoom, and a double-click fits it again",
+          imageZooms.isEmpty, imageZooms.joined(separator: "; "))
+
+    // ⌘+ and ⌘0 are the image's while its file has the focus, and leave the app at 100%
+    if let viewer = imageViewer() {
+        let r = viewer.convert(viewer.bounds, to: nil)
+        let q = NSPoint(x: r.minX + r.width * 0.1, y: r.midY)
+        let fitted = capture(window)
+        await press("cmd+=", window: window)
+        await settle(0.8)
+        let stepped = capture(window)
+        await press("cmd+0", window: window)
+        await settle(0.8)
+        let refitted = capture(window)
+        let (q0, q1, q2) = (colour(fitted, window, q), colour(stepped, window, q), colour(refitted, window, q))
+        let responder = window.firstResponder.map { String(describing: type(of: $0)) } ?? "nil"
+        let stepOK = apart(q0, q1) >= 15 && apart(q0, q2) <= 6 && AppZoom.current == 1
+        check("⌘+ zooms the file's image and ⌘0 fits it, the app's zoom untouched", stepOK,
+              "\(q0) → ⌘+ \(q1) → ⌘0 \(q2), app \(AppZoom.current), first responder \(responder), keys here \(viewer.keysHere)")
+    } else {
+        check("⌘+ zooms the file's image and ⌘0 fits it, the app's zoom untouched", false, "no image viewer")
+    }
+
+    // at fit, fingers up the trackpad (zooming out, which it can't) go to the page, to scroll it down to the notes, and the
+    // image stays fit; with the page scrolled down a little, fingers down over the image go to the page too, no zoom
+    if let viewer = imageViewer(), let page = viewer.enclosingScrollView {
+        var r = viewer.convert(viewer.bounds, to: nil)
+        var q = NSPoint(x: r.minX + r.width * 0.45, y: r.midY)
+        let fitted = capture(window), top = page.contentView.bounds.origin
+        let handed = scrollsTo[ObjectIdentifier(page), default: 0]
+        await swipe(window, NSPoint(x: r.minX + r.width * 0.3, y: r.midY), dy: -25)
+        let outGoesOn = scrollsTo[ObjectIdentifier(page), default: 0] - handed, outLeft = apart(colour(fitted, window, q), colour(capture(window), window, q))
+        page.contentView.scroll(to: NSPoint(x: top.x, y: top.y + 120))
+        page.reflectScrolledClipView(page.contentView)
+        await settle(1)
+        r = viewer.convert(viewer.bounds, to: nil)
+        q = NSPoint(x: r.minX + r.width * 0.45, y: r.midY)
+        let scrolledDown = capture(window), handedAgain = scrollsTo[ObjectIdentifier(page), default: 0]
+        await swipe(window, NSPoint(x: r.minX + r.width * 0.3, y: r.midY), dy: 25)
+        let inGoesOn = scrollsTo[ObjectIdentifier(page), default: 0] - handedAgain
+        let inLeft = apart(colour(scrolledDown, window, q), colour(capture(window), window, q))
+        page.contentView.scroll(to: top)
+        page.reflectScrolledClipView(page.contentView)
+        await settle(0.6)
+        let pageOK: Bool = outGoesOn >= 6 && outLeft <= 6 && inGoesOn >= 6 && inLeft <= 6
+        check("at fit a scroll the zoom-out way goes to the page (to the notes), and with the page scrolled one goes to it too, neither zooming",
+              pageOK, "the page was handed \(outGoesOn) of the zoom-out swipe's events (image changed by \(outLeft)), then \(inGoesOn) of the zoom-in swipe's with the page down 120 (image changed by \(inLeft))")
+    } else {
+        check("at fit a scroll the zoom-out way goes to the page (to the notes), and with the page scrolled one goes to it too, neither zooming",
+              false, "no image viewer in a scroll view (\(imageViewer() == nil ? "no viewer" : "no scroll view"))")
+    }
+
+    // a video's frame, paused: zooms at the pointer as the image does, and a double-click on the picture fits it
+    await openFile(91, seek: 0.5)
+    @MainActor func playerView() -> ZoomingPlayerView? { views(window.contentView!).lazy.compactMap { $0 as? ZoomingPlayerView }.first }
+    for _ in 0..<40 where (playerView()?.player?.currentItem?.status ?? .unknown) != .readyToPlay { await settle(0.25) }
+    await settle(1)
+    var videoZooms: [String] = []
+    for z in [1.0, 1.5] {
+        UserDefaults.standard.set(z, forKey: AppZoom.key)
+        await settle(1.5)
+        guard let video = playerView(), video.videoBounds.width > 0 else { videoZooms.append("at \(Int(z * 100))% no video shown"); continue }
+        let r = video.convert(video.videoBounds, to: nil)
+        let p = NSPoint(x: r.minX + r.width * 0.3, y: r.midY), q = NSPoint(x: r.minX + r.width * 0.45, y: r.midY)
+        let fitted = await steady(window, [p, q])
+        await wheel(window, p, 4)
+        let zoomed = capture(window), scale = video.zoom.scale
+        await click(window, p, 2)
+        let refitted = await steady(window, [p, q])
+        keep(fitted, "video-\(Int(z * 100))-1-fit")
+        keep(zoomed, "video-\(Int(z * 100))-2-scrolled-in")
+        let held = apart(colour(fitted, window, p), colour(zoomed, window, p))
+        let grew = apart(colour(fitted, window, q), colour(zoomed, window, q))
+        let back = apart(colour(fitted, window, q), colour(refitted, window, q))
+        let gap = apart(colour(fitted, window, q), colour(fitted, window, p)), left = apart(colour(zoomed, window, q), colour(fitted, window, p))
+        if !(scale > 2 && held <= 8 && gap >= 8 && left <= gap / 2 && grew >= 6 && back <= 10 && video.zoom == ImageZoom()) {
+            let (p0, p1, q0, q1, q2) = (colour(fitted, window, p), colour(zoomed, window, p), colour(fitted, window, q),
+                                        colour(zoomed, window, q), colour(refitted, window, q))
+            let (was, now) = (String(format: "%.2f", scale), String(format: "%.2f", video.zoom.scale))
+            videoZooms.append("at \(Int(z * 100))%: \(was)×, under the pointer \(p0) → \(p1), beside it \(q0) → \(q1), double-clicked \(q2) at \(now)×")
+        }
+    }
+    UserDefaults.standard.removeObject(forKey: AppZoom.key)
+    await settle(1)
+    check("a scroll over a file's video zooms its frame at the pointer, at 100% and 150% app zoom, and a double-click on it fits it",
+          videoZooms.isEmpty, videoZooms.joined(separator: "; "))
+
+    // a PDF scrolls; ⌘-scroll zooms it at the pointer, from fit to 12 times, and ⌘0 fits it again
+    let pdfData = NSMutableData()
+    var pdfBox = CGRect(x: 0, y: 0, width: 612, height: 792)
+    if let consumer = CGDataConsumer(data: pdfData), let ctx = CGContext(consumer: consumer, mediaBox: &pdfBox, nil), let art = gradient(612, 792) {
+        for _ in 0..<3 { ctx.beginPDFPage(nil); ctx.draw(art, in: pdfBox); ctx.endPDFPage() }
+        ctx.closePDF()
+    }
+    let pdfWindow = SmokeWindow(contentRect: NSRect(x: -9000, y: 1200, width: 600, height: 500), styleMask: [.borderless],
+                                backing: .buffered, defer: false)
+    pdfWindow.isReleasedWhenClosed = false
+    if let doc = PDFDocument(data: pdfData as Data) {
+        pdfWindow.contentView = NSHostingView(rootView: PDFKitView(document: doc).frame(width: 600, height: 500))
+    }
+    pdfWindow.orderFrontRegardless()
+    await settle(1.5)
+    if let pdf = views(pdfWindow.contentView!).lazy.compactMap({ $0 as? ZoomingPDFView }).first, let firstPage = pdf.document?.page(at: 0) {
+        let fit = pdf.scaleFactor
+        let at = NSPoint(x: 400, y: 300)                                        // window points, on the first page
+        let local = pdf.convert(at, from: nil), spot = pdf.convert(local, to: firstPage)
+        let pdfScroll = pdf.documentView?.enclosingScrollView.map(ObjectIdentifier.init)
+        let handed = pdfScroll.map { scrollsTo[$0, default: 0] } ?? 0
+        await wheel(pdfWindow, at, 3, command: true)                            // ⌘: zoomed at the pointer
+        let zoomed = pdf.scaleFactor, now = pdf.convert(pdf.convert(spot, from: firstPage), to: nil)
+        let leaked = (pdfScroll.map { scrollsTo[$0, default: 0] } ?? 0) - handed
+        await wheel(pdfWindow, at, 60, command: true)
+        let most = pdf.scaleFactor
+        let fitted = MediaZoom.zoom(0, in: pdfWindow)
+        await settle(0.6)
+        let refitScale = pdf.scaleFactor, refitAuto = pdf.autoScales
+        let clip = pdf.documentView?.enclosingScrollView?.contentView
+        let top = clip?.bounds.origin ?? .zero
+        await wheel(pdfWindow, at, -3)                                          // a plain scroll: the pages move, no zoom
+        let scrolled = clip?.bounds.origin ?? .zero, plainScale = pdf.scaleFactor
+        let scrolledNotZoomed: Bool = abs(plainScale - fit) < 0.001 && scrolled != top
+        let zoomedAtPointer: Bool = zoomed > fit * 1.5 && abs(now.x - at.x) < 3 && abs(now.y - at.y) < 3 && leaked == 0 && pdfScroll != nil
+        let heldAtMost: Bool = abs(most - fit * ImageZoom.most) < 0.01
+        let refit: Bool = fitted && refitAuto && abs(refitScale - fit) < 0.001
+        check("a PDF scrolls; ⌘-scroll zooms it at the pointer, up to 12 times its fit, and ⌘0 fits it",
+              scrolledNotZoomed && zoomedAtPointer && heldAtMost && refit,
+              String(format: "fit %.3f, plain scroll %.3f (moved %@), ⌘-scroll %.3f with the spot at %.1f,%.1f (wanted %.0f,%.0f), its pages handed %ld of the ⌘-scrolls, most %.3f, ⌘0 %.3f",
+                     fit, plainScale, "\(scrolled != top)", zoomed, now.x, now.y, at.x, at.y, leaked, most, refitScale))
+    } else {
+        check("a PDF scrolls; ⌘-scroll zooms it at the pointer, up to 12 times its fit, and ⌘0 fits it", false, "no PDF view")
+    }
+    pdfWindow.orderOut(nil)
+
+    // in a thread, a scroll over an inline image scrolls the thread (no zoom there): the image found by its colour
+    nav.detailPath = []
+    nav.show(thread: 107)
+    await settle(1.5)
+    MacActions(model: model, nav: nav).run("thread.jump_latest")             // it may open where it was last read
+    await settle(1.5)
+    @MainActor func threadScroll() -> NSScrollView? {
+        func scrolls(_ v: NSView) -> [NSScrollView] { ((v as? NSScrollView).map { [$0] } ?? []) + v.subviews.flatMap(scrolls) }
+        return scrolls(window.contentView!).max { ($0.documentView?.frame.height ?? 0) < ($1.documentView?.frame.height ?? 0) }
+    }
+    var inline: NSPoint?
+    let threadShot = capture(window)
+    keep(threadShot, "thread")
+    if let shot = threadShot {
+        let rep = NSBitmapImageRep(cgImage: shot), scale = Double(shot.width) / window.frame.width
+        var found: [NSPoint] = []
+        for y in stride(from: 0, to: shot.height, by: 6) { for x in stride(from: 0, to: shot.width, by: 6) {
+            guard let c = rep.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+            if c.redComponent > 0.8 && c.greenComponent < 0.35 && c.blueComponent > 0.8 {           // drawn about 235, 50, 235
+                found.append(NSPoint(x: Double(x) / scale, y: window.frame.height - Double(y) / scale))
+            }
+        } }
+        if found.count > 20 {
+            inline = NSPoint(x: found.map(\.x).reduce(0, +) / Double(found.count), y: found.map(\.y).reduce(0, +) / Double(found.count))
+        }
+    }
+    if let inline, let thread = threadScroll() {
+        let handed = scrollsTo[ObjectIdentifier(thread), default: 0]
+        await swipe(window, inline, dy: 30)
+        let goesOn = scrollsTo[ObjectIdentifier(thread), default: 0] - handed
+        check("over a thread's inline image a scroll goes to the thread, and nothing there zooms",
+              goesOn >= 6 && imageViewer() == nil && playerView() == nil,
+              "the thread was handed \(goesOn) of the swipe's 8 events, over the image at \(Int(inline.x)),\(Int(inline.y))")
+    } else {
+        check("over a thread's inline image a scroll goes to the thread, and nothing there zooms", false,
+              inline == nil ? "the inline image isn't on screen" : "no thread scroll view")
+    }
+    for file in [imageFile, inlineFile, videoFile] { try? FileManager.default.removeItem(at: file) }
+}
+
 Task { @MainActor in
     let now = Date().timeIntervalSince1970
     // its own settings only, and none from the last run (a draft kept in the reply box, panels, yours)
@@ -733,6 +1186,10 @@ Task { @MainActor in
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "drop" {          // just these: KEYS_SMOKE_ONLY=drop
         pulse.start()
         await dropsOnPages(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "media" {         // just these: KEYS_SMOKE_ONLY=media
+        await mediaZoomChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
 
@@ -2328,6 +2785,7 @@ Task { @MainActor in
 
     await dropsOnPages(model: model, nav: nav, window: window)
     await sidebarChecks(model)
+    await mediaZoomChecks(model: model, nav: nav, window: window)
 
     // zoomed in or out, a click acts on what's drawn under it (1e; James, thread 1018 [10811]: Other… opened the picture
     // under it). Clicked, where SwiftUI takes it: a decision card's Other… in a long thread opens its field, and a click in

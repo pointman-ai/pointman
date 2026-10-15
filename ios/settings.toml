@@ -32,7 +32,7 @@ backgroundMigrated = "the first backgrounds' settings moved once"
 catppuccin = "Catppuccin's flavour before theme files: moved once into `look` as catppuccin-<flavour> (MB-380)"
 "backgroundOn.catppuccin-<flavour>" = "each Catppuccin flavour's Background switch, set once from the old shared one (MB-380)"
 KEYS_SMOKE_STALL = "keys-smoke's environment, not the apps': a shorter stall to sample, in seconds, to see what one is in"
-KEYS_SMOKE_ONLY = "keys-smoke's environment, not the apps': `drop` runs only the panel-drop check"
+KEYS_SMOKE_ONLY = "keys-smoke's environment, not the apps': `drop` runs only the panel-drop check, `media` only the media zoom checks"
 
 [[group]]
 id = "app-theme"
