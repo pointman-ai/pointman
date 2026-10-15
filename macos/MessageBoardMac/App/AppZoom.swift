@@ -38,6 +38,11 @@ enum AppZoom {
         boxes.allObjects.first { $0.window === window && window != nil }?.host
     }
 
+    /// The window's content, while it's zoomed in or out.
+    @MainActor static func zoomed(_ window: NSWindow?) -> NSView? {
+        boxes.allObjects.first { $0.window === window && window != nil && $0.zoom != 1 }
+    }
+
     @MainActor fileprivate static let boxes = NSHashTable<ZoomBox>.weakObjects()
 }
 
@@ -146,6 +151,7 @@ private final class ZoomHost<Content: View>: NSHostingView<Content> {
     /// lists, the split view itself) at the point times the zoom, from the top left, so a click reached what was drawn
     /// that much further away and AppKit's views couldn't be clicked where they show (James, 1018 [10290]); 75% was
     /// right. The sharp text's scale (ZoomScale, zoomed in only) is in SwiftUI's sums: the point goes in over the zoom.
+    /// Not always (it sent a click in a thread to the thread list beside it): a click goes by ZoomedClicks.
     override func hitTest(_ point: NSPoint) -> NSView? {
         let zoom = (superview as? ZoomBox)?.zoom ?? 1
         guard zoom > 1 else { return super.hitTest(point) }
@@ -171,6 +177,7 @@ final class ZoomBox: NSView {
             ZoomScale.zoom(window, zoom)
             place()
             redraw(self)
+            if zoom != 1 { ZoomedClicks.install(in: window) }
         }
     }
 
@@ -199,7 +206,9 @@ final class ZoomBox: NSView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         ZoomScale.zoom(window, zoom)
+        if zoom != 1 { ZoomedClicks.install(in: window) }
     }
+
 
     private func place() {
         let size = NSSize(width: frame.width / zoom, height: frame.height / zoom)
@@ -214,6 +223,190 @@ final class ZoomBox: NSView {
         view.needsLayout = true
         view.needsDisplay = true
         for sub in view.subviews { redraw(sub) }
+    }
+}
+
+/// SwiftUI's hosts find what's under a click from where it is in the window, as far into them as it is from their top
+/// left, whatever scale they're drawn at (James, thread 1018 [10811]): zoomed, a click acted on what was drawn the zoom
+/// times further in, so Other… on a decision card opened the picture under it, and at 75% a click landed nearer the
+/// top left. Their hit tests are thrown off too, more or less as the sharp text's scale (ZoomScale) goes: 14 Oct's
+/// divide (ZoomHost) sent a click in a thread to the thread list beside it. So while the window is zoomed, a press goes
+/// to what's drawn under it by AppKit's sums alone: the view there that takes clicks itself (its own mouseDown: a text
+/// field, a list's table, a terminal, a page) gets it as it was; else the innermost SwiftUI host there (the window's, a
+/// split view column's, a list cell's) gets it moved in by its scale from its top left, where SwiftUI looks.
+enum ZoomedClicks {
+    private static let presses: Set<NSEvent.EventType> = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+    private static let held: Set<NSEvent.EventType> = [.leftMouseDragged, .leftMouseUp, .rightMouseDragged, .rightMouseUp,
+                                                       .otherMouseDragged, .otherMouseUp]
+    private static let releases: Set<NSEvent.EventType> = [.leftMouseUp, .rightMouseUp, .otherMouseUp]
+    /// the event going out (AppKit's current event stays the one that came in), moved, and the view drawn under it; and
+    /// the host a press is in, for its drags and release
+    @MainActor private static var moving: (event: NSEvent, moved: NSEvent, view: NSView)?
+    @MainActor private static var pressed: NSView?
+
+    /// the window and frame classes whose methods were taken (sendEvent moves a click, the frame's hit test answers it)
+    @MainActor private static var taken = Set<ObjectIdentifier>()
+
+    /// From the first zoom on, the window moves each pointer event as it sends it to its views (after the app's own
+    /// event monitors, PanelKeys', which read the click where it is), and its frame (NSThemeFrame, the root of its views)
+    /// answers a moved click with the view drawn under the pointer, wherever the moved point is (zoomed out, it can be
+    /// past the window's edge). AppKit asks the frame by the event (`_hitTestForEvent:`), not by its hitTest.
+    @MainActor static func install(in window: NSWindow?) {
+        guard let window, let root = window.contentView?.superview else { return }
+        let send = #selector(NSWindow.sendEvent(_:)), windowClass = own(window)
+        if taken.insert(ObjectIdentifier(windowClass)).inserted, let method = class_getInstanceMethod(windowClass, send) {
+            typealias Send = @convention(c) (NSWindow, Selector, NSEvent) -> Void
+            let original = unsafeBitCast(class_getMethodImplementation(windowClass, send), to: Send.self)
+            let sending: @convention(block) (NSWindow, NSEvent) -> Void = { window, event in
+                original(window, send, MainActor.assumeIsolated { moved(event) })
+                MainActor.assumeIsolated { moving = nil }          // sent: hit tests after it find what's there
+            }
+            class_replaceMethod(windowClass, send, imp_implementationWithBlock(sending), method_getTypeEncoding(method))   // its own only
+        }
+        let hit = NSSelectorFromString("_hitTestForEvent:"), frameClass = own(root)
+        if taken.insert(ObjectIdentifier(frameClass)).inserted, let method = class_getInstanceMethod(frameClass, hit) {
+            typealias Hit = @convention(c) (NSView, Selector, NSEvent) -> NSView?
+            let original = unsafeBitCast(class_getMethodImplementation(frameClass, hit), to: Hit.self)
+            let answering: @convention(block) (NSView, NSEvent) -> NSView? = { view, event in
+                MainActor.assumeIsolated { target(of: event, in: view.window) } ?? original(view, hit, event)
+            }
+            class_replaceMethod(frameClass, hit, imp_implementationWithBlock(answering), method_getTypeEncoding(method))
+        }
+    }
+
+    /// An object's class, not KVO's (it comes and goes).
+    private static func own(_ object: AnyObject) -> AnyClass {
+        var cls: AnyClass = object_getClass(object)!
+        while NSStringFromClass(cls).hasPrefix("NSKVONotifying_"), let real = class_getSuperclass(cls) { cls = real }
+        return cls
+    }
+
+    /// While a moved event goes out in `window`, the view drawn under it.
+    @MainActor private static func target(of event: NSEvent, in window: NSWindow?) -> NSView? {
+        guard let moving, event === moving.event || event === moving.moved, moving.view.window === window,
+              window != nil else { return nil }
+        return moving.view
+    }
+
+    @MainActor private static func moved(_ event: NSEvent) -> NSEvent {
+        guard presses.contains(event.type) || held.contains(event.type) || event.type == .mouseMoved, let window = event.window,
+              let box = AppZoom.zoomed(window), let root = window.contentView?.superview else { return event }
+        if held.contains(event.type) {                     // a press's drags and release: in the host it was pressed in
+            guard let host = pressed else { return event }
+            if releases.contains(event.type) { pressed = nil }
+            return move(event, in: host)
+        }
+        moving = nil
+        if presses.contains(event.type) { pressed = nil }
+        // the title bar's and the toolbar's clicks, over the content, as AppKit sends them
+        guard let found = root.hitTest(event.locationInWindow), found === box || found.isDescendant(of: box),
+              let under = drawn(at: event.locationInWindow, in: box) else { return event }
+        let out = under.control == nil ? move(event, in: under.host) : event
+        if presses.contains(event.type) {
+            pressed = under.control == nil ? under.host : nil
+            moving = (event, out, under.control ?? leaf(under.host, at: event.locationInWindow))
+        }
+        return out
+    }
+
+    /// The view a click at a point in the window goes to: while it's zoomed, what's drawn there (`drawn`); else AppKit's.
+    @MainActor static func target(at point: NSPoint, in window: NSWindow) -> NSView? {
+        guard let box = AppZoom.zoomed(window), let under = drawn(at: point, in: box) else {
+            return window.contentView?.superview?.hitTest(point)
+        }
+        return under.control ?? leaf(under.host, at: point)
+    }
+
+    /// The view in a host that SwiftUI gives a click to there (a scroll view's content, say): the host's own hit test,
+    /// right for a host in the box (a column's, a cell's), not for the box's own, which is off by the zoom (ZoomHost).
+    @MainActor private static func leaf(_ host: NSView, at point: NSPoint) -> NSView {
+        guard !(host.superview is ZoomBox), let outer = host.superview,
+              let hit = host.hitTest(outer.convert(point, from: nil)), hit === host || hit.isDescendant(of: host) else { return host }
+        return hit
+    }
+
+    /// What's drawn under a point in the window, inside the zoom box, by AppKit's sums alone: the innermost SwiftUI host
+    /// there, and in it the view that takes clicks itself, if there's one. A view over another that's neither (a focus
+    /// ring's, a picture's, a control's stand-in) is looked through.
+    @MainActor private static func drawn(at point: NSPoint, in box: NSView) -> (host: NSView, control: NSView?)? {
+        guard let outer = box.superview, let found = look(box, at: outer.convert(point, from: nil), (nil, nil)),
+              let host = found.host else { return nil }
+        return (host, found.control)
+    }
+
+    @MainActor private static func look(_ view: NSView, at point: NSPoint, _ outer: (host: NSView?, control: NSView?))
+        -> (host: NSView?, control: NSView?)? {
+        guard !view.isHidden, view.alphaValue > 0, view.frame.contains(point) else { return nil }
+        var here = outer
+        if isHost(view) { here = (view, nil) } else if takesClicks(view) { here.control = view }
+        let inner = view.convert(point, from: view.superview)
+        for sub in view.subviews.reversed() {
+            if let found = look(sub, at: inner, here), found.host !== here.host || found.control !== here.control { return found }
+        }
+        return here
+    }
+
+    /// A SwiftUI host: an NSHostingView (generic, so a class per content).
+    private static func isHost(_ view: NSView) -> Bool {
+        var cls: AnyClass? = object_getClass(view)
+        while let c = cls, c != NSView.self {
+            if NSStringFromClass(c).hasPrefix("_TtGC7SwiftUI13NSHostingView") { return true }
+            cls = class_getSuperclass(c)
+        }
+        return false
+    }
+
+    /// A view with a mouseDown of its own, as AppKit's controls have; SwiftUI's views hand a click to their host.
+    private static func takesClicks(_ view: NSView) -> Bool {
+        let sel = #selector(NSView.mouseDown(with:))
+        return class_getMethodImplementation(object_getClass(view), sel) != class_getMethodImplementation(NSView.self, sel)
+    }
+
+    /// The event as `host` reads it: from its top left, its distance in the window over its scale.
+    @MainActor private static func move(_ event: NSEvent, in host: NSView) -> NSEvent {
+        guard let window = host.window, host.bounds.width > 0 else { return event }
+        let drawn = host.convert(host.bounds, to: nil)
+        let scale = drawn.width / host.bounds.width
+        guard abs(scale - 1) > 0.001, let cg = event.cgEvent?.copy() else { return event }
+        let p = event.locationInWindow
+        let at = NSPoint(x: drawn.minX + (p.x - drawn.minX) / scale, y: drawn.maxY - (drawn.maxY - p.y) / scale)
+        let screen = window.convertPoint(toScreen: at)
+        cg.location = CGPoint(x: screen.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - screen.y)   // the display's, from the top
+        return NSEvent(cgEvent: cg) ?? event
+    }
+}
+
+/// Where a SwiftUI view sits in the window's zoomed content (its top left, in the content's points), as AppKit has it:
+/// SwiftUI's own `.global` frame takes a host's place in the window as its own (ZoomedClicks), so zoomed, in a split
+/// view's column it was off by the zoom. Put it behind the view, the same size.
+struct ContentOrigin: NSViewRepresentable {
+    let probe: ContentOriginProbe
+    func makeNSView(context: Context) -> ContentOriginProbe { probe }
+    func updateNSView(_ probe: ContentOriginProbe, context: Context) {}
+}
+
+final class ContentOriginProbe: NSView {
+    /// told where it is (nil while it isn't in a window with zoomed content) when given and as it's placed again
+    var report: ((CGPoint?) -> Void)? {
+        didSet { report?(origin) }
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        report?(origin)
+    }
+
+    override func layout() {
+        super.layout()
+        report?(origin)
+    }
+
+    private var origin: CGPoint? {
+        guard let content = AppZoom.content(in: window) else { return nil }
+        let r = convert(bounds, to: content)
+        return CGPoint(x: r.minX, y: content.isFlipped ? r.minY : content.bounds.height - r.maxY)
     }
 }
 

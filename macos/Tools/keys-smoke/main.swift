@@ -905,6 +905,107 @@ Task { @MainActor in
     nav.replyFocus = true
     await settle(0.6)
 
+    // 1e. a decision card's Other… over a post's pictures (James, thread 1018 [10811]: a click on Other… opened the
+    // picture under it): clicked where it's drawn, it opens the card's field and no file, in a thread too short to fill
+    // the panel here and at each zoom at the end; and in a thread of two posts a click on each one's face acts on that
+    // post. Controls are found by their focus proxies (KeyViewProxy, AppKit's stand-in for a SwiftUI control in the key
+    // view loop, in the thread's clip view): Other… is the short one with Already decided on its right
+    func picture(_ i: Int, _ w: Int, _ h: Int) -> [String: Any] {
+        let sha = String(format: "%064x", 0x5eed00 + i)                     // nothing to load (no core): placeholder tiles
+        let file: [String: Any] = ["role": "image", "name": "shot-\(i).jpg", "mime": "image/jpeg", "size": 1000, "width": w, "height": h,
+                                   "sha256": sha, "url": "/media/\(sha)/shot-\(i).jpg"]
+        let asset: [String: Any] = ["id": 700 + i, "path": "smoke/shot-\(i).jpg", "title": "shot \(i)", "kind": "image",
+                                    "project": ["slug": "smoke", "name": "Smoke"], "created_at": now, "updated_at": now,
+                                    "version_count": 1, "open_notes": 0]
+        let version: [String: Any] = ["id": 800 + i, "asset_id": 700 + i, "number": 1, "created_at": now, "meta": [String: Any](),
+                                      "note_count": 0, "files": [file]]
+        return ["asset": asset, "version": version]
+    }
+    let shots = [(1080, 1920)] + Array(repeating: (1920, 1080), count: 5)    // as in 10399 [10799]: one tall, five wide
+    let shotAttachments = shots.enumerated().map { picture($0.offset, $0.element.0, $0.element.1) }
+    func angles(_ id: Int) -> Message {
+        var m = decode(Message.self, ["id": id, "channel_id": 5, "thread_id": 400, "author": agent, "body": "Here are the angles, rendered from the loft set.",
+                                      "kind": "message", "meta": [String: Any](), "created_at": now - 60, "deleted": false, "reply_count": 0,
+                                      "attachments": shotAttachments, "attachment_count": shots.count, "reactions": [Any](), "mentions": [Any]()])
+        m.decision = Decision(options: ["Holographic panel", "Normal monitor"], pick: 1, for: [9], asker: "configurate", status: "open")
+        return m
+    }
+    func earlier(_ i: Int) -> Message {
+        let line = "A post earlier in the thread, a sentence or two long, about the beats and the angles for the recording."
+        let json: [String: Any] = ["id": 4000 + i, "channel_id": 5, "thread_id": 400, "author": i % 2 == 0 ? james : agent,
+                                   "body": Array(repeating: line, count: i % 3 + 1).joined(separator: "\n\n"), "kind": "message",
+                                   "meta": [String: Any](), "created_at": now - 3000 + Double(i * 60), "deleted": false, "reply_count": 0,
+                                   "attachments": [Any](), "attachment_count": 0, "reactions": [Any](), "mentions": [Any]()]
+        return decode(Message.self, json)
+    }
+    let anglesThread = decode(ForumThread.self, ["id": 400, "channel_id": 5, "title": "Angles", "author": james,
+                                                 "created_at": now - 3_600, "kind": "thread", "last_post_at": now - 60, "reply_count": 9,
+                                                 "unread": 0, "mentions": 0, "preview": "", "attachments": [Any](), "attachment_count": 0])
+    @MainActor func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+    var anglesId = 4100, clickNumber = 2000
+    /// The thread with these posts, opened afresh (a card's field, once open, stays open in its own view).
+    @MainActor func openAngles(_ posts: [Message]) async {
+        model.threadCache[400] = ThreadDetail(thread: anglesThread, posts: posts)
+        nav.detailPath = []
+        nav.show(thread: 100)
+        await settle(0.3)
+        nav.show(thread: 400)
+        await settle(1.5)
+    }
+    /// Where the thread's controls are drawn, in the window.
+    @MainActor func controls() -> [NSRect] {
+        all(window.contentView!).filter { "\(type(of: $0))" == "KeyViewProxy" && $0.superview is NSClipView }.map { $0.convert($0.bounds, to: nil) }
+    }
+    @MainActor func click(_ r: NSRect) async {
+        clickNumber += 1
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: r.midX, y: r.midY), modifierFlags: [],
+                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                                          eventNumber: clickNumber, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
+            await settle(0.05)
+        }
+        await settle(0.6)
+    }
+    /// What the click did: opened a file or a profile beside the thread, opened a card's field, or nothing.
+    @MainActor func clicked() -> String {
+        switch nav.detailPath.first {
+        case .asset(let id, _, _, _)?: return "opened shot \(id - 700)"
+        case .profile(let handle)?: return "opened @\(handle)"
+        case let route?: return "opened \(route)"
+        case nil: return all(window.contentView!).contains { ($0 as? NSTextField)?.placeholderString == "Your answer" } ? "its field" : "nothing"
+        }
+    }
+    /// What a click on Other… did, in the thread with `before` those posts.
+    @MainActor func clickOther(after before: [Message]) async -> String {
+        anglesId += 1
+        await openAngles(before + [angles(anglesId)])
+        let short = controls().filter { $0.height < 40 && $0.width < 200 }
+        guard let other = short.first(where: { r in short.contains { $0 != r && abs($0.minY - r.minY) < 1 && $0.minX > r.maxX } }) else {
+            return "no Other… found"
+        }
+        await click(other)
+        return clicked()
+    }
+    let shortThread = await clickOther(after: [])
+    check("a click on a decision card's Other… opens its field, not the picture under it, in a thread too short to fill the panel",
+          shortThread == "its field", shortThread)
+    // a 2-post thread: a click on each post's face opens its poster's profile, the top one's and then the lower one's
+    var faces: [String] = []
+    for (i, who) in [(0, "james"), (1, "configurate")] {
+        await openAngles([earlier(0), earlier(1)])
+        let face = controls().filter { abs($0.width - $0.height) < 1 && $0.width < 60 }.sorted { $0.maxY > $1.maxY }
+        guard face.count == 2 else { faces.append("\(face.count) faces"); break }
+        await click(face[i])
+        faces.append("\(i == 0 ? "top" : "lower") face: \(clicked())\(clicked() == "opened @\(who)" ? "" : ", not @\(who)")")
+    }
+    check("in a 2-post thread, a click on each post's face opens that poster's profile",
+          faces == ["top face: opened @james", "lower face: opened @configurate"], faces.joined(separator: "; "))
+    nav.detailPath = []
+    nav.show(thread: 100)
+    await settle(0.6)
+    nav.replyFocus = true
+    await settle(0.6)
+
     // 1d. pasting into the reply box (James, thread 1018 [4410]: the app froze on a paste there, most likely of the
     // install line below): long lines, a word wider than the box, many lines, at the end and mid-text, plain and as
     // a post's copied text (rich). Each goes in whole, and a long text is set in lines once for each width it's
@@ -2227,6 +2328,74 @@ Task { @MainActor in
 
     await dropsOnPages(model: model, nav: nav, window: window)
     await sidebarChecks(model)
+
+    // zoomed in or out, a click acts on what's drawn under it (1e; James, thread 1018 [10811]: Other… opened the picture
+    // under it). Clicked, where SwiftUI takes it: a decision card's Other… in a long thread opens its field, and a click in
+    // each of two thread panels focuses that one. Where an AppKit view takes it (the thread list's and the sidebar's
+    // tables), a click there goes to it (ZoomedClicks.target): posted clicks don't select a list's row in this background
+    // app even at 100%. A terminal's and a page's views take clicks the same way; drawn in a panel this late in the run
+    // only now and then, they're left out. One thread panel to start, so the zoom's room goes to it; here at the end, as
+    // the zoom narrows the window's content and can fold the sidebar away
+    @MainActor func panelsDown() async {
+        while nav.panels.count > 1, let other = nav.panels.tree.leaves.first(where: { $0.id != nav.panels.focused }) { nav.panels.close(other.id) }
+        await settle(0.6)
+    }
+    @MainActor func onScreen(_ v: NSView) -> NSRect { v.convert(v.bounds, to: nil) }
+    /// whether a click at the middle of `r` goes to `view` (or a view in it)
+    @MainActor func sends(_ r: NSRect, to view: NSView) -> Bool {
+        guard let hit = ZoomedClicks.target(at: NSPoint(x: r.midX, y: r.midY), in: window) else { return false }
+        return hit === view || hit.isDescendant(of: view)
+    }
+    let longer = (0..<8).map(earlier)
+    var zoomedClicks: [String] = []
+    for zoom: Double in [1, 1.25, 1.5, 0.75] {
+        UserDefaults.standard.set(zoom, forKey: AppZoom.key)
+        await settle(1.2)
+        await panelsDown()
+        var missed: [String] = []
+        let other = await clickOther(after: longer)
+        if other != "its field" { missed.append("Other… \(other)") }
+        // the thread list's fourth row and the sidebar's c4, where AppKit's tables take a click
+        nav.sidebar = .channel(3)
+        nav.show(thread: 100)
+        await settle(1.0)
+        let tables = all(window.contentView!).compactMap { $0 as? NSTableView }.filter { !$0.isHiddenOrHasHiddenAncestor }
+        if let list = tables.first(where: { $0.numberOfRows == 6 }) {
+            let row = list.convert(list.rect(ofRow: 3), to: nil)
+            if !sends(row, to: list) { missed.append("the thread list's row") }
+        } else { missed.append("no thread list") }
+        if let side = tables.max(by: { $0.numberOfRows < $1.numberOfRows }), side.numberOfRows > 6 {
+            let row = side.convert(side.rect(ofRow: side.numberOfRows - 3), to: nil)
+            if !sends(row, to: side) { missed.append("the sidebar's row") }
+        }                                                      // folded away when zoomed far in: nothing to click
+        // two thread panels: a click in the middle of the right one focuses it, then of the left one. Each panel's place
+        // in the window, from its room in the zoomed content (PanelKeys.frames, top-left origin) through AppKit
+        let left = nav.panels.focused
+        nav.panels.split(.h, content: .thread(102))
+        await settle(1.0)
+        let right = nav.panels.focused
+        nav.panels.focus(left)
+        await settle(0.4)
+        @MainActor func place(_ id: UUID) -> NSRect? {
+            guard let f = PanelKeys.frames[id], let content = AppZoom.content(in: window) else { return nil }
+            let r = content.isFlipped ? f : NSRect(x: f.minX, y: content.bounds.height - f.maxY, width: f.width, height: f.height)
+            return content.convert(r, to: nil)
+        }
+        if let r = place(right), let l = place(left) {
+            await click(r)
+            let toRight = nav.panels.focused == right
+            await click(l)
+            if !toRight || nav.panels.focused != left { missed.append("panels (right \(toRight), left \(nav.panels.focused == left))") }
+        } else { missed.append("panels' places") }
+        nav.panels.close(right)
+        await settle(0.6)
+        zoomedClicks.append("\(Int(zoom * 100))%: \(missed.isEmpty ? "all" : "missed " + missed.joined(separator: ", "))")
+    }
+    UserDefaults.standard.removeObject(forKey: AppZoom.key)
+    nav.sidebar = .channel(3)
+    await settle(0.8)
+    check("zoomed in or out (100%, 125%, 150%, 75%), a click acts on what's drawn under it: a decision card's Other…, a panel, the thread list, the sidebar",
+          zoomedClicks.allSatisfy { $0.hasSuffix(": all") }, zoomedClicks.joined(separator: "; "))
 
     // 14. an approval by keys (thread 10562; James, 5179 [5994]): j onto its card in Needs you, ↩ approves it after the
     // owner's check (Touch ID or the password; a stand-in here, as is the key, in memory), ⌫ denies the next, and e

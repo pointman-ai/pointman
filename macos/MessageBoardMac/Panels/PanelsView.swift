@@ -19,6 +19,8 @@ struct PanelsView: View {
     /// panels whose own sky is see-through (`app.panes.opacity`): the theme's backdrop is behind them
     private var seeThrough: Bool { multi && (model.config ?? AppConfig()).panesOpacity < 1 }
     static let gap: CGFloat = 6
+    /// where the panels sit in the window's content, as AppKit has it
+    @State private var origin = ContentOriginProbe()
 
     var body: some View {
         VStack(spacing: 0) {
@@ -72,16 +74,21 @@ struct PanelsView: View {
                     if multi { PanelMoveOverlay(panels: panels, frames: frames) }
                 }
                 .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+                .background(ContentOrigin(probe: origin))
                 .coordinateSpace(name: "panels")
                 .onDrop(of: [.pointmanThread], delegate: PanelDropDelegate(frames: frames, target: $dropTarget) { content, id, zone in
                     panels.drop(content, on: id, zone)
                 })
                 // the panels in the window's content, from this layout's frames and place together: the frames
-                // and the place set apart left them a change behind as the panels went up into the header and down
+                // and the place set apart left them a change behind as the panels went up into the header and down.
+                // The place as AppKit has it: zoomed, SwiftUI's global frame here, in a split view's column, was off by
+                // the zoom (ContentOrigin), so a click focused the panel beside the one under it
                 .onGeometryChange(for: [UUID: CGRect].self) { g in
                     let global = g.frame(in: .global)
                     return frames.mapValues { $0.offsetBy(dx: global.minX, dy: global.minY) }
-                } action: { PanelKeys.frames = $0 }
+                } action: { atGlobal in
+                    origin.report = { at in PanelKeys.frames = at.map { at in frames.mapValues { $0.offsetBy(dx: at.x, dy: at.y) } } ?? atGlobal }
+                }
                 .onChange(of: frames, initial: true) { _, now in
                     panels.moving.frames = now
                     // the held panel went mid-drag (a layout from core): its gesture never ends, so the drag does
