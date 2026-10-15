@@ -1931,14 +1931,16 @@ def test_an_ask_for_a_server_or_a_rule_outlasts_a_later_question(env):
     root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
                   json={"title": "Audit", "body": "@scene share the audit"}, headers=james).json()["id"]
     posts = lambda: c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"]  # noqa: E731
-    for tool, args in [("request_access", {"server": "spacesheep", "reason": "sharing the page"}),
+    assert c.post("/v1/workspaces/ws_1/mcp-servers", json={"name": "linear", "url": "https://mcp.linear.app/mcp"},
+                  headers=james).status_code == 201
+    for tool, args in [("request_access", {"server": "linear", "reason": "filing the bugs"}),
                        ("request_permission", {"rule": "Bash(gh pr merge:*)", "reason": "merging the PR"}),
                        ("post_message", {"text": "@james which way?", "options": ["Left", "Right"], "pick": 1})]:
         text, err = call(c, scene, tool, thread_id=root, **args)
         assert not err, text
     assert [p["decision"]["status"] for p in posts() if p["decision"]] == ["open", "open", "open"]
     # the server asked for again: only its first ask is replaced
-    text, err = call(c, scene, "request_access", server="spacesheep", reason="still sharing it", thread_id=root)
+    text, err = call(c, scene, "request_access", server="linear", reason="still filing them", thread_id=root)
     assert not err, text
     assert [p["decision"]["status"] for p in posts() if p["decision"]] == ["settled", "open", "open", "open"]
 

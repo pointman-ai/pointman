@@ -578,7 +578,7 @@ def test_a_move_from_another_machine_is_a_job_for_its_node(core):
         # core's session and folder for it, and the defaults for the settings of one that isn't registered
         assert job["params"] == {"handle": "spark-triage", "session_id": "S-spark", "folder": "/Users/j/spark",
                                  "dry_run": False, "model": None, "mcp": "board", "mcp_servers": [],
-                                 "permissions": [], "signed": None}
+                                 "mcp_records": [], "permissions": [], "signed": None}
         jid = int(job["id"].split("_")[1])
         cmd = command(ws)
         assert (cmd["id"], cmd["kind"], cmd["params"]["handle"]) == (jid, "agents.move", "spark-triage")
@@ -601,7 +601,7 @@ def test_a_move_from_another_machine_is_a_job_for_its_node(core):
     assert c.put(url.format("scene").replace("/move", "/registration"), headers=james,
                  json={"machine": "mini", "folder": "~/scene", "model": "opus"}).status_code == 200
     assert c.patch("/v1/workspaces/ws_1/agents/scene", headers=james,
-                   json={"mcp_servers": ["linear"], "permissions": ["Bash(ls:*)"]}).status_code == 200
+                   json={"mcp_servers": ["claude.ai Linear"], "permissions": ["Bash(ls:*)"]}).status_code == 200
     signed = {"device": "1A2B-3C4D-5E6F-7A8B", "payload": '{"op":"agents.move"}', "signature": "c2ln"}
     with node(c, mac, MOVER):
         r = move("scene", **{"from": "studio"}, dry_run=True, signed=signed)
@@ -609,7 +609,7 @@ def test_a_move_from_another_machine_is_a_job_for_its_node(core):
     params = r.json()["params"]
     assert r.json()["machine"] == "studio" and params["dry_run"] is True and params["signed"] == signed
     assert (params["folder"], params["model"], params["mcp"], params["mcp_servers"], params["permissions"]) == \
-        ("~/scene", "opus", "board", ["linear"], ["Bash(ls:*)"])
+        ("~/scene", "opus", "board", ["claude.ai Linear"], ["Bash(ls:*)"])
     # only this route makes one: not a member's job
     r = c.post("/v1/workspaces/ws_1/jobs", headers=james, json={"kind": "agents.move", "machine": "studio",
                                                                 "params": {"handle": "scene"}})
@@ -706,7 +706,8 @@ def test_a_move_to_another_machine_is_two_jobs_one_after_the_other(core):
             assert (one["machine"], one["requested_by"]) == ("studio", "james")
             assert one["params"] == {"handle": "spark-triage", "session_id": "S-spark", "folder": "/Users/j/spark",
                                      "dry_run": False, "model": None, "mcp": "board", "mcp_servers": [],
-                                     "permissions": [], "signed": None, "to": "nixos", "to_key": NIXOS_KEY,
+                                     "mcp_records": [], "permissions": [], "signed": None, "to": "nixos",
+                                     "to_key": NIXOS_KEY,
                                      "to_folder": "~/spark"}
             assert command(studio)["id"] == j1
             assert agent_moves.moving(conn) == {"spark-triage"}         # no wakes from here on
@@ -730,8 +731,8 @@ def test_a_move_to_another_machine_is_two_jobs_one_after_the_other(core):
             assert p["conversation"] == {"sha256": sha, "size": len(sealed), **OFFER}
             assert {k: v for k, v in p.items() if k != "conversation"} == {
                 "handle": "spark-triage", "session_id": "S-spark", "folder": "~/spark", "dry_run": False,
-                "model": None, "mcp": "board", "mcp_servers": [], "permissions": [], "signed": None,
-                "from": "studio", "from_folder": "/Users/j/spark", "from_home": "/Users/j"}
+                "model": None, "mcp": "board", "mcp_servers": [], "mcp_records": [], "permissions": [],
+                "signed": None, "from": "studio", "from_folder": "/Users/j/spark", "from_home": "/Users/j"}
             # the CLI follows both
             got = c.get(f"/v1/workspaces/ws_1/jobs/{one['id']}", headers=james).json()
             assert got["result"]["next"] == f"job_{second['id']}"
