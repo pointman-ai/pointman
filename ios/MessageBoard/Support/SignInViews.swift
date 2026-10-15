@@ -274,19 +274,23 @@ extension View {
     func switchesWorkspaceFromLinks() -> some View { modifier(SwitchesWorkspaceFromLinks()) }
 }
 
+/// A link comes in while the app is still coming forward, and AuthKit's web sheet started then fails
+/// (presentationContextInvalid, seen on the simulator): both of these take it once the window is active.
 private struct SignsInFromLinks: ViewModifier {
     let flow: SignInFlow?
     @Environment(AppModel.self) private var model
     @Environment(\.webAuthenticationSession) private var session
+    @Environment(\.scenePhase) private var phase
 
     func body(content: Content) -> some View {
         content
             .onChange(of: model.workspaceLink, initial: true) { take() }
             .onChange(of: flow == nil) { take() }        // a link that opened the app, before the flow was made
+            .onChange(of: phase) { take() }
     }
 
     private func take() {
-        guard !model.isPaired, let flow, !flow.busy, let link = model.workspaceLink else { return }
+        guard phase == .active, !model.isPaired, let flow, !flow.busy, let link = model.workspaceLink else { return }
         model.workspaceLink = nil
         Task {
             await flow.start(web: session.signIn, into: link.name)
@@ -297,17 +301,29 @@ private struct SignsInFromLinks: ViewModifier {
 
 private struct SwitchesWorkspaceFromLinks: ViewModifier {
     @Environment(AppModel.self) private var model
+    @Environment(\.scenePhase) private var phase
+    /// the link Switch Workspace is open on
+    @State private var shown: WorkspaceLink?
 
     func body(content: Content) -> some View {
-        content.sheet(item: Binding(get: { model.isPaired ? model.workspaceLink : nil }, set: { model.workspaceLink = $0 })) { link in
-            NavigationStack {
-                SwitchWorkspaceView(into: link.name)
-                    .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { model.workspaceLink = nil } } }
+        content
+            .onChange(of: model.workspaceLink, initial: true) { take() }
+            .onChange(of: phase) { take() }
+            .sheet(item: $shown) { link in
+                NavigationStack {
+                    SwitchWorkspaceView(into: link.name)
+                        .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { shown = nil } } }
+                }
+                #if os(macOS)
+                .frame(width: 460, height: 420)
+                #endif
             }
-            #if os(macOS)
-            .frame(width: 460, height: 420)
-            #endif
-        }
+    }
+
+    private func take() {
+        guard phase == .active, model.isPaired, let link = model.workspaceLink else { return }
+        model.workspaceLink = nil
+        shown = link
     }
 }
 
