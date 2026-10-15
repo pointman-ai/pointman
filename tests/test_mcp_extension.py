@@ -1,7 +1,10 @@
 """An `mcp` extension (pointman_mcp_remote; Spacesheep's shape before its CLI) against a stand-in OAuth MCP server: signing
-in with PKCE through a callback, tokens kept by the node, calls for one person, and refreshing."""
+in with PKCE through a callback, tokens kept by the node, calls for one person, and refreshing, from one machine only
+when there are several (thread 10562 [10805])."""
 
+import copy
 import textwrap
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -145,3 +148,132 @@ def test_a_revoked_sign_in_stops_working(tmp_path, upstream):
         assert host.call("mcp.list_tools", {"person": "james"}) == {"signed_in": False, "tools": []}
     finally:
         host.stop()
+
+
+class Core:
+    """Core's side of one refresher per token (thread 10562 [10805]), for several machines: each person's newest
+    version (resealed to every machine, so one copy here), and the machine that refreshes it. A sign-in's save (its
+    `state`), or the first, makes its machine the refresher; any other save is a refresh, which core turns down from
+    anyone else (409 `not_refresher`). `oauth.people` is whose a machine refreshes, once `looking`."""
+
+    def __init__(self):
+        self.items: dict[str, dict] = {}
+        self.refresher: dict[str, str] = {}
+        self.saves: list[tuple[str, str, str | None]] = []     # (machine, person, state) for each save core took
+        self.refused: list[str] = []                            # the machines whose save it turned down
+        self.loads: list[str] = []                              # the machines that loaded, in order
+        self.looking = False                                    # whether refreshers hear whose they refresh yet
+        self.move_on_save: str | None = None                    # where the lease goes as the next refresh comes
+
+    def methods(self, machine: str) -> dict:
+        def load(p):
+            self.loads.append(machine)
+            data = self.items.get(p["person"])
+            return {"data": copy.deepcopy(data), "refresh": self.refresher.get(p["person"]) == machine}
+
+        def save(p):
+            person = p["person"]
+            if not p.get("state") and self.move_on_save:
+                self.refresher[person], self.move_on_save = self.move_on_save, None
+            if not p.get("state") and self.refresher.get(person, machine) != machine:
+                self.refused.append(machine)
+                raise RuntimeError(f"{machine} doesn't refresh @{person}'s sheep sign-in (another machine does)")
+            self.refresher[person] = machine
+            self.saves.append((machine, person, p.get("state")))
+            self.items[person] = copy.deepcopy(p["data"])
+            return {}
+
+        def people(p):
+            return {"people": sorted(x for x, m in self.refresher.items() if m == machine and self.looking)}
+
+        return {"oauth.load": load, "oauth.save": save, "oauth.people": people}
+
+
+@pytest.fixture
+def two(tmp_path, upstream):
+    """studio and nixos on one core, each looking every 0.2 s; studio reads the vault every time."""
+    core, hosts = Core(), {}
+    for machine, env in (("studio", {"POINTMAN_MCP_RELOAD_SECONDS": "0"}), ("nixos", {})):
+        host = ExtensionHost(make_extension(tmp_path / machine, upstream.url), node=machine, machine=machine,
+                             state_dir=tmp_path / machine / "state", methods=core.methods(machine),
+                             env={"POINTMAN_MCP_REFRESH_EVERY": "0.2", **env})
+        host.start()
+        hosts[machine] = host
+    try:
+        for host in hosts.values():
+            assert host.wait_ready(), host.error
+        yield core, hosts["studio"], hosts["nixos"]
+    finally:
+        for host in hosts.values():
+            host.stop()
+
+
+def wait_for(done, secs: float = 20):
+    end = time.monotonic() + secs
+    while not done():
+        assert time.monotonic() < end, "it never happened"
+        time.sleep(0.05)
+
+
+def publish(ext, name: str) -> str:
+    out = ext.call("mcp.call_tool", {"person": "james", "name": "publish", "arguments": {"name": name, "html": ""}},
+                   timeout=60)
+    return out["content"][0]["text"]
+
+
+def test_only_the_refresher_refreshes_and_the_others_load_its_version(two, upstream):
+    core, studio, nixos = two
+    sign_in(studio)
+    (machine, person, state), = core.saves
+    assert (machine, person, core.refresher) == ("studio", "james", {"james": "studio"}) and state, core.saves
+    first = core.items["james"]["tokens"]["access_token"]
+    lapse = core.items["james"]["expires_at"] = time.time() + 3      # three seconds left, as kept
+
+    # nixos uses that version as it is, without its refresh token
+    assert "published one" in publish(nixos, "one")
+    assert upstream.authorized[-1] == f"Bearer {first}"
+
+    # studio refreshes it ahead of expiry, with no calls, once; nixos never does
+    core.looking = True
+    wait_for(lambda: len(core.saves) == 2)
+    assert core.saves[1] == ("studio", "james", None) and upstream.grants.count("refresh_token") == 1
+    newer = core.items["james"]["tokens"]["access_token"]
+    assert newer != first
+
+    # nixos's runs out: its next call loads again, and gets studio's version
+    loads = core.loads.count("nixos")
+    time.sleep(max(0.0, lapse - time.time()) + 0.1)
+    assert "published two" in publish(nixos, "two")
+    assert core.loads.count("nixos") == loads + 1 and upstream.authorized[-1] == f"Bearer {newer}"
+    time.sleep(1)                                                   # five more looks each
+    assert upstream.grants.count("refresh_token") == 1 and len(core.saves) == 2 and core.refused == []
+    assert {m for m, _, _ in core.saves} == {"studio"}
+
+
+def test_a_refresh_core_turns_down_is_said_and_not_tried_again(two, upstream, tmp_path):
+    core, studio, nixos = two
+    sign_in(studio)
+    kept = core.items["james"]["tokens"]["access_token"]
+    core.items["james"]["expires_at"] = time.time() + 60
+    core.move_on_save = "laptop"                    # another machine takes the lease just as studio refreshes
+    core.looking = True
+    wait_for(lambda: core.refused)
+    time.sleep(1)
+    assert core.refused == ["studio"] and upstream.grants.count("refresh_token") == 1 and len(core.saves) == 1
+    log = (tmp_path / "studio" / "state" / "extensions" / "sheep" / "extension.log").read_text()
+    assert "refreshing @james's sign-in" in log and "studio doesn't refresh @james's sheep sign-in" in log, log
+    # its next call loads the version core kept again, as a machine that doesn't refresh it
+    assert "published three" in publish(studio, "three")
+    assert upstream.authorized[-1] == f"Bearer {kept}" and core.refused == ["studio"]
+
+
+def test_a_sign_in_on_another_machine_makes_it_the_refresher(two, upstream):
+    core, studio, nixos = two
+    sign_in(studio)
+    sign_in(nixos)
+    assert [(m, s is not None) for m, _, s in core.saves] == [("studio", True), ("nixos", True)]
+    assert core.refresher == {"james": "nixos"}
+    core.items["james"]["expires_at"] = time.time() + 60
+    core.looking = True
+    wait_for(lambda: len(core.saves) == 3)
+    assert core.saves[2] == ("nixos", "james", None) and core.refused == []

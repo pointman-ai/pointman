@@ -624,6 +624,18 @@ and job kinds, so either `pointman` reaches either node.
   uses its person's sign-in: whoever spawned it, else the workspace's owner. On a shared machine,
   someone else's agents never ride your login. A refresh stores a new version; the two newest keep
   their seals.
+- **One refresher per token** (thread 10562 [10805]): providers rotate refresh tokens, so two machines
+  refreshing one person's would knock each other out. Core names one machine per person and server
+  (`oauth.load`'s `refresh`), and reseals each new version to the others.
+  - **The refresher** refreshes ahead of expiry, once less than 10 minutes are left. It looks every 3
+    minutes, with or without calls (`oauth.people`; `POINTMAN_MCP_REFRESH_EVERY` and `…_AHEAD`). Then it
+    saves as before.
+  - **Every other machine** gets the tokens without the refresh token, so it can't refresh. When they
+    run out, it loads them again and gets the refresher's newer version.
+  - **Saves:** a sign-in's save carries its `state`, so core takes it from any machine and makes that
+    machine the refresher. Any other save is a refresh, and from another machine it's a 409
+    `not_refresher`, said in the node's log and not tried again.
+  - **An older core** doesn't send `refresh`, so every machine refreshes its own, as before.
 - **Signing in,** from the apps (`POST /v1/workspaces/{ws}/extensions/{id}/sign-in` with the machine
   and no form, which answers `open` with the link within 20 seconds, else `starting` with the `job`
   to follow; with no machine, core picks the one running it, or of several the one you haven't
@@ -648,8 +660,9 @@ took over in 0.2.0):
 | `mcp.status` | node → ext | `person` | `{signed_in, url}` |
 | `mcp.list_tools` | node → ext | `person`, `fresh` | `{signed_in, tools}`, kept 5 minutes |
 | `mcp.call_tool` | node → ext | `person`, `name`, `arguments` | The tool's result |
-| `oauth.load` | ext → node | `person` | `{data}`: the person's tokens, unsealed from the vault (null: not signed in) |
-| `oauth.save` | ext → node | `person`, `data` | `{}`, once sealed as a new version |
+| `oauth.load` | ext → node | `person` | `{data, refresh}`: the person's tokens, unsealed from the vault (null: not signed in), and whether this machine refreshes them |
+| `oauth.save` | ext → node | `person`, `data`, `state` (a sign-in's) | `{}`, once sealed as a new version; an error when core takes saves from another machine (`not_refresher`) |
+| `oauth.people` | ext → node | | `{people}`: whose tokens this machine refreshes (core's `GET …/oauth/refreshes`; with an older core, whose it has used) |
 
 **Turning it on:** link the extension into the extensions folder, add its id to
 `extensions` in `agent.toml` (and in `moved` while a Python node runs
@@ -662,8 +675,9 @@ once by the right machine, another person's session refused, and no token or cod
 database, its log or anything a session sees. The Rust node's
 ([`node/tests/mcp.rs`](../../node/tests/mcp.rs)) run it against the mock core and a stand-in
 extension: signing in from core and from a session, the tokens sealed and opened again, calls over
-`mcp.sock` and through `pointman mcp --server` (told when the list changes), refusals, and node health's
-people.
+`mcp.sock` and through `pointman mcp --server` (told when the list changes), refusals, node health's
+people, and two machines with one refresher. The extension's own tests run two machines on one stand-in
+core: only the refresher refreshes, and the other loads its version once its own runs out.
 
 ### Publishing the docs to Spacesheep
 

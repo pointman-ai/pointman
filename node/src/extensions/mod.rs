@@ -1875,7 +1875,9 @@ impl NodeMethods for Extensions {
                     };
                     Ok(json!({"status": status, "body": body}))
                 }
-                "oauth.load" | "oauth.save" if manifest.mcp.is_some() => self.oauth(manifest, method, p).await,
+                "oauth.load" | "oauth.save" | "oauth.people" if manifest.mcp.is_some() => {
+                    self.oauth(manifest, method, p).await
+                }
                 other => Err(format!("no method {other}")),
             }
         })

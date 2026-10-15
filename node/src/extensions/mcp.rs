@@ -8,6 +8,10 @@
 //! - **Tokens:** the extension's `oauth.load` and `oauth.save`, sealed to this machine's key in the
 //!   vault, one item per person (`oauth.<extension>.<handle>`). Whose sign-ins this machine has used is
 //!   kept in `integrations/people.json`, for node health (`health.check`'s `people`).
+//! - **One refresher per token** (thread 10562 [10805]): core says which machine refreshes a person's tokens
+//!   (`oauth.load`'s `refresh`) and reseals each new version to the others. Only a sign-in's save (its
+//!   `state`) or the refresher's is taken; anyone else's is a 409 `not_refresher`, said and not tried again.
+//!   `oauth.people` is whose this machine refreshes, so the extension refreshes them ahead of expiry.
 //! - **Sessions:** `mcp.sock` in the state folder, owner-only. A session's end (`pointman mcp --server
 //!   <id>`, mcp_bridge.rs) sends `{"hello": {"token", "server"}}` once, and core says whose the token
 //!   is. Then `{"id", "method", "params"}` lines (tools/list, tools/call, status, sign_in) are answered
@@ -146,9 +150,10 @@ fn str_of<'a>(p: &'a Value, key: &str) -> &'a str {
     p.get(key).and_then(Value::as_str).unwrap_or("")
 }
 
-/// Core's `detail` in an error answer, short.
+/// Core's reason in an error answer (/v1's `error.message`, else `detail`), short.
 fn detail(body: &Value) -> String {
-    let d = body.get("detail").map(|d| d.as_str().map(str::to_string).unwrap_or_else(|| d.to_string()));
+    let d = body.pointer("/error/message").or_else(|| body.get("detail"));
+    let d = d.map(|d| d.as_str().map(str::to_string).unwrap_or_else(|| d.to_string()));
     d.unwrap_or_default().chars().take(200).collect()
 }
 
@@ -419,9 +424,13 @@ impl Extensions {
 
     // ------------------------------------------------------------ the person's tokens, in the vault
 
-    /// The extension's `oauth.load` and `oauth.save`: its person's tokens, sealed to this machine's key.
+    /// The extension's `oauth.load` and `oauth.save`: its person's tokens, sealed to this machine's key, and
+    /// whether this machine refreshes them. And `oauth.people`: whose this machine refreshes.
     pub(super) async fn oauth(&self, manifest: &Manifest, method: &str, p: Value) -> Result<Value, String> {
         let (ext, machine) = (manifest.id(), self.opts.machine.as_str());
+        if method == "oauth.people" {
+            return self.refreshes(ext).await.map(|people| json!({"people": people}));
+        }
         let person = str_of(&p, "person");
         if person.is_empty() {
             return Err(format!("{method}: whose? (no person)"));
@@ -448,10 +457,26 @@ impl Extensions {
             let data: Value =
                 serde_json::from_slice(&bytes).map_err(|_| format!("@{person}'s {ext} sign-in isn't JSON"))?;
             self.mcp_seen(ext, person);
-            return Ok(json!({"data": data}));
+            // a core from before one refresher per token doesn't say: every machine refreshes its own
+            let refresh = got.get("refresh").and_then(Value::as_bool).unwrap_or(true);
+            return Ok(json!({"data": data, "refresh": refresh}));
         }
-        let ask = json!({"extension": ext, "person": person, "machine": machine});
+        // a sign-in's first save says which sign-in it is (the state whose code this machine took), so core
+        // takes it from any machine; any other save is a refresh, which only the refresher may make
+        let mut ask = json!({"extension": ext, "person": person, "machine": machine});
+        if let Some(state) = p.get("state").and_then(Value::as_str).filter(|s| !s.is_empty()) {
+            ask["state"] = json!(state);
+        }
         let (status, got) = self.core("POST", "/v1/node/agent/oauth/tokens", Map::new(), Some(ask)).await?;
+        if status == 409 && got.pointer("/error/code").and_then(Value::as_str) == Some("not_refresher") {
+            let why = format!(
+                "{machine} doesn't refresh @{person}'s {ext} sign-in (another machine does), so core didn't take \
+                 this version: {}",
+                detail(&got)
+            );
+            warn!("{why}");
+            return Err(why);
+        }
         if status >= 300 {
             return Err(format!(
                 "core didn't make a new version of @{person}'s {ext} sign-in ({status}): {}",
@@ -475,6 +500,36 @@ impl Extensions {
         }
         self.mcp_seen(ext, person);
         Ok(json!({}))
+    }
+
+    /// The people whose tokens for an extension this machine refreshes, from core
+    /// (`GET …/oauth/refreshes`). A core from before that lets every machine refresh its own: the
+    /// people whose sign-ins this machine has used.
+    async fn refreshes(&self, ext: &str) -> Result<Vec<String>, String> {
+        let mut q = Map::new();
+        q.insert("machine".into(), json!(self.opts.machine));
+        let (status, got) = self.core("GET", "/v1/node/agent/oauth/refreshes", q, None).await?;
+        if status == 404 {
+            return Ok(self.mcp_people(ext));
+        }
+        if status >= 300 {
+            return Err(format!(
+                "core answered {status} asking whose sign-ins {} refreshes: {}",
+                self.opts.machine,
+                detail(&got)
+            ));
+        }
+        let mut people: Vec<String> = got
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|r| str_of(r, "extension") == ext)
+            .map(|r| str_of(r, "person").to_string())
+            .filter(|p| !p.is_empty())
+            .collect();
+        people.sort();
+        people.dedup();
+        Ok(people)
     }
 
     /// The people whose sign-in this machine has used for an extension.

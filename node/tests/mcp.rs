@@ -1,7 +1,7 @@
 //! MCP servers through the Rust node (MB-352), end to end against the mock core: a stand-in for an
 //! `[mcp]` extension (a small Python script answering as pointman_mcp_remote does, its tokens kept by
 //! the node with `oauth.load` and `oauth.save`), signed in from core and from a session, sessions'
-//! calls over `mcp.sock` and through `pointman mcp --server`.
+//! calls over `mcp.sock` and through `pointman mcp --server`, and two machines with one refresher.
 
 mod mock;
 
@@ -76,7 +76,7 @@ def handle(meth, p):
     if meth == "oauth.callback":
         person = p["state"][3:]
         token = "at-" + hashlib.sha256(p["code"].encode()).hexdigest()[:8]
-        ask("oauth.save", {"person": person, "data": {"access_token": token, "iss": p.get("iss")}})
+        ask("oauth.save", {"person": person, "data": {"access_token": token, "iss": p.get("iss")}, "state": p["state"]})
         return {"signed_in": True, "person": person, "tools": 2}
     if meth == "mcp.info":
         return {"name": "Sheep", "instructions": "Sheep publishes pages."}
@@ -85,6 +85,16 @@ def handle(meth, p):
     if meth == "mcp.list_tools":
         t = tokens(p["person"])
         return {"signed_in": bool(t), "tools": [{"name": "stage_begin"}, {"name": "deploy"}] if t else []}
+    if meth == "mcp.call_tool" and p["name"] in ("load", "save", "people"):
+        # the node's own methods, asked as the extension asks them, for its person
+        a = p.get("arguments") or {}
+        if p["name"] == "load":
+            out = ask("oauth.load", {"person": p["person"]})
+        elif p["name"] == "save":
+            out = ask("oauth.save", dict({"person": p["person"], "data": a["data"]}, **({"state": a["state"]} if a.get("state") else {})))
+        else:
+            out = ask("oauth.people", {})
+        return {"content": [{"type": "text", "text": json.dumps(out)}]}
     if meth == "mcp.call_tool":
         t = tokens(p["person"])
         if not t:
@@ -161,6 +171,17 @@ fn start(dir: &Scratch, core: &Mock, path: Option<&str>) -> Node {
 }
 
 fn start_with(dir: &Scratch, core: &Mock, path: Option<&str>, extra: &[&str], env: &[(&str, &Path)]) -> Node {
+    start_on(dir, core, "studio", path, extra, env)
+}
+
+fn start_on(
+    dir: &Scratch,
+    core: &Mock,
+    machine: &str,
+    path: Option<&str>,
+    extra: &[&str],
+    env: &[(&str, &Path)],
+) -> Node {
     let (config, allow, key) = (dir.path("agent.toml"), dir.path("allow.toml"), dir.path("secret.key"));
     let (state, sdk) = (dir.path("state"), dir.path("sdk"));
     let py = Path::new(python());
@@ -172,7 +193,7 @@ fn start_with(dir: &Scratch, core: &Mock, path: Option<&str>, extra: &[&str], en
         "--allow-file",
         allow.to_str().unwrap(),
         "--machine",
-        "studio",
+        machine,
         "--key-file",
         key.to_str().unwrap(),
     ];
@@ -863,6 +884,120 @@ async fn the_workspaces_servers_reach_the_agents_they_apply_to() {
     assert!(gone.is_some(), "figma still offered:\n{}", node.log_text());
     let bad = job(&mut core, &ctl, &node, 74, "mcp.changed", json!({"agents": ["Not A Handle"]})).await;
     assert_eq!(bad["status"], "failed");
+}
+
+/// One of the node's own methods (`load`, `save`, `people`), asked through the stand-in for the session's person.
+async fn node_method(s: &mut Session, name: &str, arguments: Value) -> Result<Value, String> {
+    let got = s.call("tools/call", json!({"name": name, "arguments": arguments})).await;
+    match got.get("result") {
+        Some(r) => Ok(serde_json::from_str(&tool_text(r)).unwrap_or_else(|_| panic!("{got}"))),
+        None => Err(got["error"].as_str().unwrap_or_else(|| panic!("{got}")).to_string()),
+    }
+}
+
+/// One refresher per token (thread 10562 [10805]): two machines signed in as one person to the same server through
+/// one core. Only the machine core names refreshes (`oauth.load`'s `refresh`). The other's save is a 409
+/// `not_refresher`, said once and nothing sealed, and it gets the refresher's version once core reseals it. A
+/// sign-in's save (its state) moves the refresher, `oauth.people` is whose a machine refreshes, and a core from
+/// before says nothing of it, so every machine refreshes its own.
+#[tokio::test]
+async fn one_machine_refreshes_a_persons_tokens_and_the_others_load_its_versions() {
+    let (studio_dir, nixos_dir) = (Scratch::new("mcp-r1"), Scratch::new("mcp-r2"));
+    let (studio_key, nixos_key) = (setup(&studio_dir, ""), setup(&nixos_dir, ""));
+    let opts = Opts::default();
+    {
+        let mut v = opts.vault.lock().unwrap();
+        v.keys.insert("studio".into(), json!({"key": studio_key, "opens": ["v1", "age"]}));
+        v.keys.insert("nixos".into(), json!({"key": nixos_key, "opens": ["v1", "age"]}));
+        let mut o = opts.oauth.lock().unwrap();
+        o.tokens.insert("tok-scene".into(), ("scene".into(), "james".into()));
+        o.refreshers = Some(Default::default());
+    }
+    let (oauth, vault) = (opts.oauth.clone(), opts.vault.clone());
+    let mut core = Mock::start(opts).await;
+    let studio = start_on(&studio_dir, &core, "studio", None, &[], &[]);
+    let (to_studio, _) = running(&mut core, &studio).await;
+    let nixos = start_on(&nixos_dir, &core, "nixos", None, &[], &[]);
+    let _ = running(&mut core, &nixos).await;
+    // what core does with each new version: opens nothing itself, but has it sealed to nixos too
+    let reseal = |sid: i64| {
+        let mut v = vault.lock().unwrap();
+        let key = pointman_vault::MachineKey::load(&studio_dir.path("secret.key")).unwrap();
+        let plain = pointman_vault::unseal(&v.seals[&(sid, "studio".to_string())], &key, sid).unwrap();
+        v.seals.insert((sid, "nixos".into()), pointman_vault::seal(&plain, &nixos_key, sid, true).unwrap());
+    };
+    let refresher =
+        |o: &mock::MockOAuth| o.refreshers.as_ref().unwrap().get(&("spacesheep".into(), "james".into())).cloned();
+
+    // signed in on studio: the save says which sign-in it is, so core takes it and studio refreshes these
+    oauth.lock().unwrap().codes.insert("st-james".into(), ("c0de-1".into(), None));
+    let done =
+        job(&mut core, &to_studio, &studio, 601, "oauth_code", json!({"extension": "spacesheep", "state": "st-james"}))
+            .await;
+    assert_eq!(done["message"], "Signed in to Sheep for @james", "{done}");
+    let post = core.seen(0, 1.0, |f| f["method"] == "POST" && f["path"] == "/v1/node/agent/oauth/tokens").await;
+    assert_eq!(
+        post.unwrap()["body"],
+        json!({"extension": "spacesheep", "person": "james", "machine": "studio", "state": "st-james"})
+    );
+    assert_eq!(refresher(&oauth.lock().unwrap()).as_deref(), Some("studio"));
+    reseal(41);
+
+    // both machines have that version; only studio is told it refreshes it, and whose it refreshes
+    let (_, mut on_studio) = session(&studio_dir.path("state/mcp.sock"), "tok-scene", "spacesheep").await;
+    let (_, mut on_nixos) = session(&nixos_dir.path("state/mcp.sock"), "tok-scene", "spacesheep").await;
+    let first = node_method(&mut on_studio, "load", json!({})).await.unwrap();
+    let theirs = node_method(&mut on_nixos, "load", json!({})).await.unwrap();
+    assert_eq!((&first["refresh"], &theirs["refresh"]), (&json!(true), &json!(false)));
+    assert!(first["data"]["access_token"].as_str().unwrap().starts_with("at-") && first["data"] == theirs["data"]);
+    assert_eq!(node_method(&mut on_studio, "people", json!({})).await.unwrap(), json!({"people": ["james"]}));
+    assert_eq!(node_method(&mut on_nixos, "people", json!({})).await.unwrap(), json!({"people": []}));
+    let asked = core.seen(0, 1.0, |f| f["path"] == "/v1/node/agent/oauth/refreshes").await.unwrap();
+    assert_eq!(asked["query"]["machine"], "studio");
+
+    // a refresh from nixos: core turns it down, the node says so plainly once, and nothing is sealed or sent again
+    let calls = core.history.lock().unwrap().len();
+    let refused = node_method(&mut on_nixos, "save", json!({"data": {"access_token": "at-nixos"}})).await.unwrap_err();
+    assert_eq!(
+        refused,
+        "nixos doesn't refresh @james's spacesheep sign-in (another machine does), so core didn't take this version: \
+         studio refreshes @james's spacesheep sign-in"
+    );
+    let sent: Vec<String> = core.history.lock().unwrap()[calls..]
+        .iter()
+        .filter(|f| f["path"].as_str().is_some_and(|p| p.contains("/oauth/tokens") || p.contains("/secrets/")))
+        .map(|f| format!("{} {}", f["method"].as_str().unwrap(), f["path"].as_str().unwrap()))
+        .collect();
+    assert_eq!(sent, ["POST /v1/node/agent/oauth/tokens"], "asked once, and nothing sealed");
+    assert_eq!(nixos.log_text().matches("nixos doesn't refresh @james's spacesheep sign-in").count(), 1);
+    assert_eq!(refresher(&oauth.lock().unwrap()).as_deref(), Some("studio"));
+
+    // studio's refresh is taken. nixos keeps loading the version before until core has resealed the new one
+    let saved = node_method(&mut on_studio, "save", json!({"data": {"access_token": "at-2"}})).await;
+    assert_eq!(saved.unwrap(), json!({}));
+    assert_eq!(oauth.lock().unwrap().versions[&("spacesheep".to_string(), "james".to_string())], [41, 42]);
+    let theirs = node_method(&mut on_nixos, "load", json!({})).await.unwrap();
+    assert_eq!(theirs["data"], first["data"]);
+    reseal(42);
+    let theirs = node_method(&mut on_nixos, "load", json!({})).await.unwrap();
+    assert_eq!(theirs, json!({"data": {"access_token": "at-2"}, "refresh": false}));
+
+    // a sign-in on nixos (its save has its state) moves the refresher there
+    let saved =
+        node_method(&mut on_nixos, "save", json!({"data": {"access_token": "at-3"}, "state": "st-again"})).await;
+    assert_eq!(saved.unwrap(), json!({}));
+    assert_eq!(refresher(&oauth.lock().unwrap()).as_deref(), Some("nixos"));
+    assert_eq!(node_method(&mut on_nixos, "people", json!({})).await.unwrap(), json!({"people": ["james"]}));
+    assert_eq!(node_method(&mut on_studio, "people", json!({})).await.unwrap(), json!({"people": []}));
+    let mine = node_method(&mut on_studio, "load", json!({})).await.unwrap();
+    assert_eq!(mine, json!({"data": {"access_token": "at-2"}, "refresh": false}));
+
+    // a core from before says nothing of refreshing: every machine refreshes its own, for the people it has used
+    oauth.lock().unwrap().refreshers = None;
+    assert_eq!(node_method(&mut on_studio, "load", json!({})).await.unwrap()["refresh"], true);
+    assert_eq!(node_method(&mut on_studio, "people", json!({})).await.unwrap(), json!({"people": ["james"]}));
+    let saved = node_method(&mut on_studio, "save", json!({"data": {"access_token": "at-4"}})).await;
+    assert_eq!(saved.unwrap(), json!({}));
 }
 
 #[tokio::test]

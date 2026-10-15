@@ -26,6 +26,7 @@ class Upstream:
         self.codes: dict[str, dict] = {}            # code -> {challenge, client_id, redirect_uri}
         self.access: dict[str, float] = {}          # access token -> expiry
         self.refresh: set[str] = set()
+        self.grants: list[str] = []                  # each token request's grant_type, in order
         self.calls: list[str] = []                   # tools called, in order
         self.authorized: list[str] = []              # Authorization headers /mcp accepted
         with socket.socket() as s:
@@ -78,6 +79,7 @@ class Upstream:
         @mcp.custom_route("/oauth/token", methods=["POST"])
         async def token(request: Request):
             form = await request.form()
+            up.grants.append(str(form["grant_type"]))
             if form["grant_type"] == "authorization_code":
                 c = up.codes.pop(form["code"], None)
                 digest = hashlib.sha256(str(form.get("code_verifier", "")).encode()).digest()
