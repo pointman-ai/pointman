@@ -2,6 +2,9 @@ import AuthenticationServices
 import CryptoKit
 import Foundation
 import Observation
+#if os(macOS)
+import AppKit
+#endif
 
 // Sign in with Pointman (thread 9927, shipwright's API shape [10443]): one WorkOS session per device, from
 // AuthKit's hosted pages, and a short grant from api.pointman.ai for the workspace you pick, which its core
@@ -104,11 +107,14 @@ struct AccountWorkspace: Codable, Equatable, Hashable, Identifiable {
     }
 }
 
-/// pointman://workspace/<name>, the console's Open (thread 9793 [10687]): the app, signed in to the workspace
-/// api.pointman.ai's /v1/me calls <name>. Signed out, the first screen signs in straight into it; signed in,
-/// Switch Workspace does, and says so if the app's in it already (SignInViews.swift).
+/// pointman://workspace/<name>?url=<its core>, the console's Open (thread 9793 [10687]): the app, signed in to the
+/// workspace api.pointman.ai's /v1/me calls <name>. Already signed in to its core, it says so and asks nothing
+/// (AppModel.openWorkspace; James, thread 9927 [10914]). Otherwise, signed out, the first screen signs in straight
+/// into it; signed in, Switch Workspace does (SignInViews.swift).
 struct WorkspaceLink: Identifiable, Equatable {
     let name: String
+    /// its core's address, as the console has it from /v1/me: only compared with the core this app's on, never called
+    var url: URL?
     var id: String { name }
 
     /// The link's workspace, if it's one: a name as api.pointman.ai gives them (cloud/names.py, a DNS label).
@@ -119,6 +125,14 @@ struct WorkspaceLink: Identifiable, Equatable {
         guard (3...30).contains(name.count), name.first?.isLetter == true, name.last != "-", !name.contains("--"),
               name.allSatisfy({ ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" }) else { return nil }
         self.name = name
+        let core = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "url" }?.value
+        self.url = core.flatMap(URL.init(string:)).flatMap { ["http", "https"].contains($0.scheme?.lowercased()) && $0.host() != nil ? $0 : nil }
+    }
+
+    /// The link's core is `current`, the one this app's signed in to: same host, same port. A link without one never is.
+    func isCore(_ current: URL?) -> Bool {
+        guard let url else { return false }
+        return AccountWorkspace(name: name, url: url).isCore(current)
     }
 }
 
@@ -528,3 +542,87 @@ final class SignInFlow {
         error is CancellationError || (error as? ASWebAuthenticationSessionError)?.code == .canceledLogin
     }
 }
+
+/// The Mac's way to AuthKit's page: your default browser, not Apple's web sheet, which keeps Safari's cookies, so a
+/// session you'd signed in to at the console in Opera asked again (James, thread 9927 [10914]; shipwright, [10918]).
+/// The page opens in the browser (RFC 8252, PKCE as before) and AuthKit's pointman://auth/callback comes back
+/// through the app's own link handling (Navigator.handle), to the sign-in waiting for it by its `state`. A callback
+/// no sign-in is waiting for (an older one's, or one this app never asked for) is dropped. The verifier never leaves
+/// SignInFlow.start. Platform-neutral so the iPhone's tests run it; only the Mac signs in this way.
+@MainActor @Observable
+final class BrowserSignIn {
+    /// opens a page in the default browser (the Mac: NSWorkspace; tests and harnesses: a stand-in browser)
+    @ObservationIgnored var open: @MainActor (URL) -> Bool
+    /// how long the browser has to come back before the sign-in stops, saying so
+    @ObservationIgnored var timeout: Duration
+    /// the sign-in waiting for the browser: its state, and where its callback goes
+    private var pending: (state: String, back: CheckedContinuation<URL, Error>)?
+    @ObservationIgnored private var timer: Task<Void, Never>?
+
+    init(timeout: Duration = .seconds(600), open: @escaping @MainActor (URL) -> Bool) {
+        self.timeout = timeout
+        self.open = open
+    }
+
+    /// A sign-in's waiting for the browser: "Finish signing in in your browser…", with Cancel.
+    var waiting: Bool { pending != nil }
+
+    /// AuthKit's page in the browser, and the callback it ended on once it's back: the Mac's SignInFlow.Web.
+    func web(_ url: URL) async throws -> URL {
+        guard let state = Self.state(in: url) else {
+            throw BoardV1.Failure(status: 0, code: "state", message: "That sign-in link has no state. Try again.")
+        }
+        cancel()                                         // one at a time: a sign-in still waiting gives way
+        return try await withTaskCancellationHandler {
+            try await withCheckedThrowingContinuation { back in
+                pending = (state, back)
+                timer = Task { @MainActor [weak self, timeout] in
+                    try? await Task.sleep(for: timeout)
+                    guard !Task.isCancelled else { return }
+                    self?.finish(state, .failure(BoardV1.Failure(status: 0, code: "timed_out",
+                        message: "Your browser didn't finish signing in, so Pointman stopped waiting. Try again.")))
+                }
+                if !open(url) {
+                    finish(state, .failure(BoardV1.Failure(status: 0, code: "no_browser", message: "Pointman couldn't open your browser to sign in.")))
+                }
+            }
+        } onCancel: {
+            Task { @MainActor in self.finish(state, .failure(CancellationError())) }
+        }
+    }
+
+    /// A link the app was handed: true if it's AuthKit's callback, so nothing else opens it. It goes to the sign-in
+    /// waiting with its state; any other is dropped.
+    func take(_ url: URL) -> Bool {
+        let redirect = AccountsConfig.redirect
+        guard url.scheme?.lowercased() == redirect.scheme, url.host()?.lowercased() == redirect.host(), url.path == redirect.path
+        else { return false }
+        if let state = Self.state(in: url) { finish(state, .success(url)) }
+        return true
+    }
+
+    /// Cancel while it waits: the sign-in stops with nothing to show, as closing Apple's sheet did.
+    func cancel() {
+        guard let pending else { return }
+        finish(pending.state, .failure(CancellationError()))
+    }
+
+    private func finish(_ state: String, _ result: Result<URL, Error>) {
+        guard let pending, pending.state == state else { return }
+        self.pending = nil
+        timer?.cancel()
+        timer = nil
+        pending.back.resume(with: result)
+    }
+
+    private static func state(in url: URL) -> String? {
+        URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "state" }?.value.flatMap { $0.isEmpty ? nil : $0 }
+    }
+}
+
+#if os(macOS)
+extension BrowserSignIn {
+    /// The Mac's: AuthKit's page in the default browser.
+    static let shared = BrowserSignIn { NSWorkspace.shared.open($0) }
+}
+#endif

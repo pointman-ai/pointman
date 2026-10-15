@@ -508,6 +508,211 @@ final class SignInTests: XCTestCase {
         XCTAssertEqual(model.workspaceLink?.name, "james", "the first screen, or Switch Workspace, takes it")
     }
 
+    func testWorkspaceLinksCarryTheirCore() {
+        func core(_ s: String) -> URL? { WorkspaceLink(URL(string: s)!)?.url }
+        XCTAssertEqual(core("pointman://workspace/james?url=https%3A%2F%2Fjames.pointman.network"), URL(string: "https://james.pointman.network"))
+        XCTAssertEqual(core("pointman://workspace/james?url=http://localhost:8941"), URL(string: "http://localhost:8941"))
+        XCTAssertNil(core("pointman://workspace/james"))
+        for bad in ["", "james.pointman.network", "javascript:alert(1)", "pointman://workspace/james", "file:///etc/hosts", "https://"] {
+            let link = WorkspaceLink(URL(string: "pointman://workspace/james?url=\(bad.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!)")!)
+            XCTAssertEqual(link?.name, "james", "the name still opens it: \(bad)")
+            XCTAssertNil(link?.url, bad)
+        }
+    }
+
+    /// The console's Open on the workspace this app's signed in to (James signed in twice, thread 9927 [10914]):
+    /// "You're in james", and no workspaceLink for the first screen or Switch Workspace to take, so no SignInFlow is
+    /// made at all: no web page, no call to api.pointman.ai, no grant.
+    func testALinkToTheCoreThisAppIsOnAsksNothing() {
+        let core = URL(string: "https://onesignin-\(UUID().uuidString.prefix(8).lowercased()).example")!
+        let model = AppModel(api: API(baseURL: core, token: "mb_test"))
+        let link = "pointman://workspace/james?url=" + core.absoluteString.addingPercentEncoding(withAllowedCharacters: .alphanumerics)!
+        XCTAssertNil(model.handle(url: URL(string: link)!))
+        XCTAssertEqual(model.notice, "You're in james")
+        XCTAssertNil(model.workspaceLink, "nothing to sign in to")
+    }
+
+    func testALinkToAnotherCoreStillSignsIn() {
+        let model = AppModel(api: API(baseURL: URL(string: "https://onesignin-a.example")!, token: "mb_test"))
+        for link in ["pointman://workspace/studio?url=https%3A%2F%2Fonesignin-b.example",
+                     "pointman://workspace/studio?url=https%3A%2F%2Fonesignin-a.example%3A8443",   // same host, another port
+                     "pointman://workspace/studio"] {                                               // an older console's
+            model.workspaceLink = nil
+            model.notice = nil
+            _ = model.handle(url: URL(string: link)!)
+            XCTAssertEqual(model.workspaceLink?.name, "studio", link)
+            XCTAssertNil(model.notice, link)
+        }
+        let signedOut = AppModel()
+        _ = signedOut.handle(url: URL(string: "pointman://workspace/james?url=https%3A%2F%2Fonesignin-a.example")!)
+        XCTAssertEqual(signedOut.workspaceLink?.name, "james", "signed out: the first screen signs in to it")
+    }
+
+    // MARK: the Mac's sign-in in the default browser (BrowserSignIn)
+
+    /// AuthKit's pages a BrowserSignIn opened, in order
+    final class Opened { var urls: [URL] = [] }
+
+    /// A browser that opens the page and leaves it there, for the test to finish (or not)
+    private func browser(timeout: Duration = .seconds(600)) -> (BrowserSignIn, Opened) {
+        let opened = Opened()
+        return (BrowserSignIn(timeout: timeout) { opened.urls.append($0); return true }, opened)
+    }
+
+    /// Until `done`, or two seconds: the flow's task gets to where it waits.
+    private func until(_ done: () -> Bool) async {
+        let end = Date().addingTimeInterval(2)
+        while !done(), Date() < end { try? await Task.sleep(for: .milliseconds(5)) }
+    }
+
+    func testTheBrowsersCallbackSignsIn() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james")])
+        let (flow, paired) = flow(standIn)
+        let browser = BrowserSignIn { _ in true }
+        browser.open = { [unowned browser] url in
+            Task { @MainActor in                         // you sign in there, and it sends you back to the app
+                do {
+                    let callback = try await standIn.web(url)
+                    XCTAssertTrue(browser.take(callback))
+                } catch {
+                    XCTFail("\(error)")
+                }
+            }
+            return true
+        }
+        await flow.start(web: browser.web)
+
+        XCTAssertEqual(flow.step, .signedIn(StandIn.workspace("james")))
+        XCTAssertNil(flow.problem)
+        XCTAssertFalse(browser.waiting)
+        XCTAssertEqual(paired.calls.map(\.token), ["mb_app_james"])
+        XCTAssertEqual(standIn.asked, ["POST /user_management/authenticate authorization_code", "GET /v1/me",
+                                       "POST /v1/workspaces/james/grant", "POST /v1/auth/grant"], "PKCE as before: the code and its verifier")
+    }
+
+    func testOnlyTheCallbackForTheSignInWaitingIsTaken() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james")])
+        let (flow, paired) = flow(standIn)
+        let (browser, opened) = browser()
+        let signingIn = Task { await flow.start(web: browser.web) }
+        await until { browser.waiting }
+        XCTAssertEqual(flow.step, .signingIn)
+        XCTAssertEqual(opened.urls.count, 1)
+
+        for foreign in ["pointman://auth/callback?code=c1&state=someone-else", "pointman://auth/callback?code=c1",
+                        "pointman://auth/callback?error=access_denied&state=other"] {
+            XCTAssertTrue(browser.take(URL(string: foreign)!), "a callback is taken, so nothing else opens it: \(foreign)")
+            XCTAssertTrue(browser.waiting, "and dropped: \(foreign)")
+        }
+        XCTAssertTrue(standIn.asked.isEmpty, "no code traded from a callback it didn't ask for")
+        XCTAssertEqual(flow.step, .signingIn)
+
+        let back = try await standIn.web(opened.urls[0])
+        XCTAssertTrue(browser.take(back))
+        await signingIn.value
+        XCTAssertEqual(flow.step, .signedIn(StandIn.workspace("james")))
+        XCTAssertEqual(paired.calls.count, 1)
+    }
+
+    func testAnOlderSignInsCallbackIsDropped() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james")])
+        let (flow, paired) = flow(standIn)
+        let (browser, opened) = browser()
+        let first = Task { await flow.start(web: browser.web) }
+        await until { browser.waiting }
+        browser.cancel()                                  // Cancel, then Sign in again
+        await first.value
+        XCTAssertEqual(flow.step, .start)
+        XCTAssertNil(flow.problem, "Cancel isn't an error")
+        XCTAssertFalse(browser.waiting)
+
+        let second = Task { await flow.start(web: browser.web) }
+        await until { browser.waiting }
+        XCTAssertEqual(opened.urls.count, 2)
+        let late = try await standIn.web(opened.urls[0])
+        XCTAssertTrue(browser.take(late), "the first page, finished late in the browser")
+        XCTAssertTrue(browser.waiting, "dropped: still waiting for the second")
+        XCTAssertTrue(standIn.asked.isEmpty)
+
+        let back = try await standIn.web(opened.urls[1])
+        XCTAssertTrue(browser.take(back))
+        await second.value
+        XCTAssertEqual(flow.step, .signedIn(StandIn.workspace("james")))
+        XCTAssertEqual(standIn.asked.filter { $0.hasSuffix("authorization_code") }.count, 1)
+        XCTAssertEqual(paired.calls.count, 1)
+
+        let again = try await standIn.web(opened.urls[1])
+        XCTAssertTrue(browser.take(again), "the same callback again")
+        XCTAssertEqual(standIn.asked.filter { $0.hasSuffix("authorization_code") }.count, 1, "nothing waiting for it: dropped")
+    }
+
+    func testANewSignInStopsOneStillWaiting() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james")])
+        let (one, _) = flow(standIn)
+        let (two, _) = flow(standIn)
+        let (browser, opened) = browser()
+        let first = Task { await one.start(web: browser.web) }
+        await until { browser.waiting }
+        let second = Task { await two.start(web: browser.web) }
+        await first.value
+        XCTAssertEqual(one.step, .start, "gave way, with nothing to show")
+        XCTAssertNil(one.problem)
+        await until { opened.urls.count == 2 }
+        let back = try await standIn.web(opened.urls[1])
+        XCTAssertTrue(browser.take(back))
+        await second.value
+        XCTAssertEqual(two.step, .signedIn(StandIn.workspace("james")))
+    }
+
+    func testTheBrowserTakingTooLongSaysSo() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james")])
+        let store = MemoryAccountStore()
+        let (flow, paired) = flow(standIn, store: store)
+        let (browser, _) = browser(timeout: .milliseconds(50))
+        await flow.start(web: browser.web)
+        XCTAssertEqual(flow.problem, .failed("Your browser didn't finish signing in, so Pointman stopped waiting. Try again."))
+        XCTAssertEqual(flow.step, .start)
+        XCTAssertFalse(browser.waiting)
+        XCTAssertNil(store.session)
+        XCTAssertTrue(standIn.asked.isEmpty)
+        XCTAssertTrue(paired.calls.isEmpty)
+    }
+
+    func testStoppingTheTaskStopsTheWait() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james")])
+        let (flow, _) = flow(standIn)
+        let (browser, opened) = browser()
+        let signingIn = Task { await flow.start(web: browser.web) }      // Switch Workspace's sheet, closed
+        await until { browser.waiting }
+        signingIn.cancel()
+        await signingIn.value
+        XCTAssertEqual(flow.step, .start)
+        XCTAssertNil(flow.problem)
+        await until { !browser.waiting }
+        XCTAssertFalse(browser.waiting)
+        let late = try await standIn.web(opened.urls[0])
+        XCTAssertTrue(browser.take(late))
+        XCTAssertTrue(standIn.asked.isEmpty, "its callback, late, is dropped")
+    }
+
+    func testABrowserThatWontOpenSaysSo() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james")])
+        let (flow, _) = flow(standIn)
+        let browser = BrowserSignIn { _ in false }
+        await flow.start(web: browser.web)
+        XCTAssertEqual(flow.problem, .failed("Pointman couldn't open your browser to sign in."))
+        XCTAssertFalse(browser.waiting)
+    }
+
+    func testOnlyAuthKitsCallbackIsTaken() {
+        let (browser, _) = browser()
+        for other in ["pointman://workspace/james", "pointman://thread/12", "pointman://auth/other?state=s", "pointman://pair?url=x&token=y",
+                      "messageboard://auth/callback?state=s", "https://auth.pointman.ai/callback?state=s"] {
+            XCTAssertFalse(browser.take(URL(string: other)!), other)
+        }
+        XCTAssertTrue(browser.take(URL(string: "POINTMAN://auth/callback?code=c&state=s")!), "the scheme isn't case-sensitive")
+    }
+
     // MARK: the parts
 
     /// RFC 7636's own example (appendix B).

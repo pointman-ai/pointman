@@ -18,9 +18,12 @@ extension SignInFlow {
         return flow
     }
 
-    /// What it's doing, for the button while it's busy.
+    /// What it's doing, for the button while it's busy: on the Mac, while AuthKit's page is in your browser, what to do there.
     var status: String? {
-        switch step {
+        #if os(macOS)
+        if step == .signingIn, BrowserSignIn.shared.waiting { return "Finish signing in in your browser…" }
+        #endif
+        return switch step {
         case .signingIn: "Signing in…"
         case .loading: "Finding your workspaces…"
         case .joining(let workspace): "Joining \(workspace.name)…"
@@ -39,9 +42,14 @@ extension SignInFlow {
 }
 
 extension WebAuthenticationSession {
-    /// AuthKit's page in the system's web sheet, back at pointman://auth/callback.
+    /// AuthKit's page in the system's web sheet, back at pointman://auth/callback. On the Mac, in your default browser
+    /// instead (BrowserSignIn), where you may well be signed in already: the sheet only has Safari's cookies.
     var signIn: SignInFlow.Web {
+        #if os(macOS)
+        { url in try await BrowserSignIn.shared.web(url) }
+        #else
         { url in try await self.authenticate(using: url, callbackURLScheme: AccountsConfig.callbackScheme) }
+        #endif
     }
 }
 
@@ -67,6 +75,13 @@ struct SignInWithPointman: View {
             .keyboardShortcut(.defaultAction)
             .disabled(flow.busy)
             .accessibilityIdentifier("sign-in-pointman")
+            #if os(macOS)
+            if BrowserSignIn.shared.waiting {
+                Button("Cancel") { BrowserSignIn.shared.cancel() }
+                    .buttonStyle(.link)
+                    .accessibilityIdentifier("sign-in-cancel")
+            }
+            #endif
             if let problem = flow.problem, !flow.picking {
                 SignInProblemView(flow: flow, problem: problem)
             }
@@ -231,6 +246,9 @@ struct SwitchWorkspaceView: View {
                         Button("Try Again") { Task { await flow.reload(web: session.signIn) } }
                     } else {
                         MarkLoader(label: flow?.status ?? "Loading")
+                        #if os(macOS)
+                        if BrowserSignIn.shared.waiting, let status = flow?.status { Text(status).foregroundStyle(.secondary) }
+                        #endif
                     }
                 }
                 .padding(Space.xl)
@@ -254,9 +272,15 @@ struct SwitchWorkspaceView: View {
 }
 
 extension AppModel {
-    /// A workspace's link opened (pointman://workspace/<name>, the console's Open): signed out, the first screen
-    /// signs in straight into it (signsInFromLinks); signed in, Switch Workspace does (switchesWorkspaceFromLinks).
+    /// A workspace's link opened (pointman://workspace/<name>, the console's Open): on its core already, just
+    /// "You're in <name>", with no web page and no call to api.pointman.ai (James, thread 9927 [10914]). Otherwise,
+    /// signed out, the first screen signs in straight into it (signsInFromLinks); signed in, Switch Workspace does
+    /// (switchesWorkspaceFromLinks).
     func openWorkspace(_ link: WorkspaceLink) {
+        if link.isCore(api?.baseURL) {
+            notice = "You're in \(link.name)"
+            return
+        }
         guard AccountsConfig.current != nil else {
             notice = "This build can't sign in with Pointman."
             return
