@@ -28,6 +28,7 @@ struct MessageBoardMacApp: App {
                 delegate.model = model
                 delegate.nav = nav
                 nav.threadOf = { [weak model] in await model?.threadOfPost($0) }   // a link to a post finds its thread
+                nav.workspaceLink = { [weak model] in model?.openWorkspace($0) }   // a workspace's signs in to it
                 nav.engagements = model.engagements
             }
         }

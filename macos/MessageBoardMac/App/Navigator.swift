@@ -87,6 +87,9 @@ final class Navigator {
     /// A terminal's link followed (`pointman://terminal/term_42`, a Needs you record's button; the app sets it):
     /// the terminal where this app has it, else why it can't.
     @ObservationIgnored var terminalLink: ((String) -> Void)?
+    /// A workspace's link followed (`pointman://workspace/<name>`, the console's Open; the app sets it): this app
+    /// signed in to that workspace (AppModel.openWorkspace).
+    @ObservationIgnored var workspaceLink: ((WorkspaceLink) -> Void)?
     /// The engagement log (the app sets it): a thread or a task a link opens was opened from a link.
     @ObservationIgnored weak var engagements: Engagements?
 
@@ -169,6 +172,10 @@ final class Navigator {
         if SettingsNav.shared.open(url) { return true }  // pointman://settings/<page>[#<item>]
         if let id = AppModel.terminalID(in: url) {       // pointman://terminal/term_42
             terminalLink?(id)
+            return true
+        }
+        if let link = WorkspaceLink(url) {               // pointman://workspace/<name>
+            workspaceLink?(link)
             return true
         }
         if let page = Docs.page(for: url) {              // our docs and Spacesheep's pages, in the app

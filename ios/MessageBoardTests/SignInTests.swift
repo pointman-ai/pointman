@@ -376,6 +376,138 @@ final class SignInTests: XCTestCase {
         XCTAssertEqual(flow.step, .start)
     }
 
+    // MARK: a workspace's link (pointman://workspace/<name>, the console's Open)
+
+    func testALinkJoinsItsWorkspaceWithNoPicker() async throws {
+        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio", role: "member")]
+        let standIn = StandIn(workspaces: all)
+        let (flow, paired) = flow(standIn)
+        await flow.start(web: standIn.web, into: "aurelio")
+
+        XCTAssertEqual(flow.step, .signedIn(all[1]), "two workspaces, but the link named one: no picker")
+        XCTAssertFalse(flow.picking)
+        XCTAssertNil(flow.problem)
+        XCTAssertEqual(paired.calls.map(\.url), [URL(string: "https://aurelio.cores.test")!])
+        XCTAssertEqual(standIn.asked, ["POST /user_management/authenticate authorization_code", "GET /v1/me",
+                                       "POST /v1/workspaces/aurelio/grant", "POST /v1/auth/grant"])
+    }
+
+    func testALinkToTheWorkspaceThisAppIsInJoinsNothing() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james"), StandIn.workspace("aurelio")])
+        let store = MemoryAccountStore(AccountSession(refresh: standIn.keptRefresh(), email: "james@example.com"))
+        let (flow, paired) = flow(standIn, store: store)
+        flow.current = URL(string: "https://james.cores.test/")       // the core this app's signed in to
+        await flow.reload(web: { _ in
+            XCTFail("no web page with a session kept")
+            throw CancellationError()
+        }, into: "james")
+
+        XCTAssertEqual(flow.step, .signedIn(StandIn.workspace("james")), "in it already: Switch Workspace closes, saying so")
+        XCTAssertNil(flow.problem)
+        XCTAssertTrue(paired.calls.isEmpty, "not paired again: no second device on the core")
+        XCTAssertFalse(standIn.asked.contains { $0.hasSuffix("/grant") }, "no grant asked for")
+    }
+
+    func testALinkFromAnotherWorkspaceSwitchesWithTheKeptSession() async throws {
+        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio")]
+        let standIn = StandIn(workspaces: all)
+        let store = MemoryAccountStore(AccountSession(refresh: standIn.keptRefresh(), email: "james@example.com"))
+        let (flow, paired) = flow(standIn, store: store)
+        flow.current = all[0].url
+        await flow.reload(web: { _ in
+            XCTFail("no web page with a session kept")
+            throw CancellationError()
+        }, into: "aurelio")
+
+        XCTAssertEqual(flow.step, .signedIn(all[1]))
+        XCTAssertEqual(paired.calls.map(\.token), ["mb_app_aurelio"])
+    }
+
+    func testALinkToAWorkspaceYoureNotInSaysSoInThePicker() async throws {
+        let all = [StandIn.workspace("james"), StandIn.workspace("aurelio")]
+        let standIn = StandIn(workspaces: all)
+        let (flow, paired) = flow(standIn)
+        await flow.start(web: standIn.web, into: "harbour")
+
+        XCTAssertEqual(flow.problem, .notIn(workspace: "harbour", email: "james@example.com"))
+        XCTAssertEqual(flow.step, .picking(all), "your own workspaces, to pick one instead")
+        XCTAssertTrue(flow.picking)
+        XCTAssertTrue(paired.calls.isEmpty)
+        XCTAssertFalse(standIn.asked.contains { $0.hasSuffix("/grant") })
+    }
+
+    func testALinkWhenYoureInNoWorkspaceSaysSo() async throws {
+        let standIn = StandIn(workspaces: [])
+        let (flow, paired) = flow(standIn)
+        await flow.start(web: standIn.web, into: "harbour")
+        XCTAssertEqual(flow.problem, .notIn(workspace: "harbour", email: "james@example.com"), "the link's workspace, not invite-only's words")
+        XCTAssertEqual(flow.step, .start, "no picker with nothing in it")
+        XCTAssertTrue(paired.calls.isEmpty)
+    }
+
+    func testAnotherAccountStillGoesIntoTheLinksWorkspace() async throws {
+        let standIn = StandIn(workspaces: [StandIn.workspace("james")])
+        let store = MemoryAccountStore()
+        let (flow, paired) = flow(standIn, store: store)
+        await flow.start(web: standIn.web, into: "harbour")
+        XCTAssertEqual(flow.problem, .notIn(workspace: "harbour", email: "james@example.com"))
+
+        standIn.workspaces.append(StandIn.workspace("harbour"))     // the account that is in it
+        await flow.another(web: standIn.web)
+        XCTAssertEqual(standIn.webOpened.count, 2, "signed out of the first account: AuthKit's page again")
+        XCTAssertEqual(flow.step, .signedIn(StandIn.workspace("harbour")))
+        XCTAssertNil(flow.problem)
+        XCTAssertEqual(paired.calls.map(\.token), ["mb_app_harbour"])
+    }
+
+    func testAnotherAccountWithNoLinkIsAPlainSignIn() async throws {
+        let standIn = StandIn(workspaces: [])
+        let (flow, _) = flow(standIn)
+        await flow.start(web: standIn.web)
+        XCTAssertEqual(flow.problem, .notInvited(email: "james@example.com"))
+        standIn.workspaces = [StandIn.workspace("james"), StandIn.workspace("aurelio")]
+        await flow.another(web: standIn.web)
+        XCTAssertEqual(flow.step, .picking(standIn.workspaces))
+    }
+
+    func testALinkToOneStillBeingMadeWaits() async throws {
+        let all = [StandIn.workspace("lab", state: "creating")]
+        let standIn = StandIn(workspaces: all)
+        let (flow, paired) = flow(standIn)
+        await flow.start(web: standIn.web, into: "lab")
+        XCTAssertEqual(flow.problem, .failed("lab is still being set up. Try again in a minute."))
+        XCTAssertEqual(flow.step, .picking(all))
+        XCTAssertTrue(paired.calls.isEmpty)
+    }
+
+    func testWorkspaceLinks() {
+        func name(_ s: String) -> String? { WorkspaceLink(URL(string: s)!)?.name }
+        XCTAssertEqual(name("pointman://workspace/james"), "james")
+        XCTAssertEqual(name("pointman://workspace/harbour-2/"), "harbour-2")
+        XCTAssertEqual(name("POINTMAN://Workspace/James"), "james", "names are lowercase; the scheme and host aren't case-sensitive")
+        for bad in ["pointman://workspace", "pointman://workspace/", "pointman://workspace/ab", "pointman://workspace/2lab",
+                    "pointman://workspace/lab-", "pointman://workspace/xn--lab", "pointman://workspace/la_b", "pointman://workspace/la%20b",
+                    "pointman://workspace/" + String(repeating: "a", count: 31), "pointman://workspace/james/threads",
+                    "messageboard://workspace/james", "https://workspace/james", "pointman://thread/james"] {
+            XCTAssertNil(name(bad), bad)
+        }
+        XCTAssertNil(AppModel.route(for: URL(string: "pointman://workspace/james")!), "not a board route: the two never clash")
+    }
+
+    func testAWorkspacesCoreIsByHostAndPort() {
+        let ws = AccountWorkspace(name: "james", url: URL(string: "https://james.pointman.network")!)
+        XCTAssertTrue(ws.isCore(URL(string: "https://james.pointman.network/")))
+        XCTAssertFalse(ws.isCore(URL(string: "https://james.pointman.network:8443")))
+        XCTAssertFalse(ws.isCore(URL(string: "https://aurelio.pointman.network")))
+        XCTAssertFalse(ws.isCore(nil))
+    }
+
+    func testAWorkspaceLinkOpenedWaitsForTheScreens() {
+        let model = AppModel()
+        XCTAssertNil(model.handle(url: URL(string: "pointman://workspace/james")!), "not a pairing")
+        XCTAssertEqual(model.workspaceLink?.name, "james", "the first screen, or Switch Workspace, takes it")
+    }
+
     // MARK: the parts
 
     /// RFC 7636's own example (appendix B).

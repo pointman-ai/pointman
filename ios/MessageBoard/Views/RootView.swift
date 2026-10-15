@@ -26,6 +26,7 @@ struct RootView: View {
         .sheet(item: $pairing) { request in
             ConfirmPairingView(request: request)
         }
+        .switchesWorkspaceFromLinks()                 // pointman://workspace/<name>, once signed in
         .overlay(alignment: .top) {
             if let notice = model.notice {
                 Text(notice).font(.footnote.weight(.medium)).multilineTextAlignment(.center)
@@ -51,6 +52,10 @@ struct RootView: View {
             if SettingsNav.shared.open(url) { return .handled }     // pointman://settings/<page>[#<item>]
             if let id = AppModel.terminalID(in: url) {    // pointman://terminal/term_42: a Needs you record's button
                 showTerminal(id)
+                return .handled
+            }
+            if let link = WorkspaceLink(url) {            // pointman://workspace/<name>: signed in to it
+                model.openWorkspace(link)
                 return .handled
             }
             if let page = Docs.page(for: url) {           // our docs, rendered in the app
