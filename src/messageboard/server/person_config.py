@@ -26,8 +26,8 @@ MOST_KEY = 128              # characters in a key
 MOST_STRING = 2000          # characters in a string value
 MOST_LIST = 64              # strings, or tables, in a list value
 MOST_ITEM = 200             # characters in each of them
-MOST_FIELDS = 16            # keys in each table (James, thread 649 [11146]: the sidebar's groups)
-MOST_FIELD = 32             # characters in each of those
+MOST_FIELDS = 16            # keys in each table (James, thread 649 [11146]: the sidebar's groups), ...
+FIELD = re.compile(r"[a-z][a-z0-9_]{0,31}")   # ... each like a part of a key, bare in app.toml ([11364])
 MOST_KEYS = 1000            # settings a person has
 MOST_BYTES = 64 << 10       # all of them, as JSON
 BUILT_IN = ("mobile", "desktop")
@@ -61,9 +61,9 @@ def check(key: str, value):
         if len(value) <= MOST_LIST and all(_table(v) for v in value):
             return value
         raise Refused(400, f"{key}: a list of at most {MOST_LIST} strings, each at most {MOST_ITEM} characters, or of "
-                           f"at most {MOST_LIST} tables (at most {MOST_FIELDS} keys of at most {MOST_FIELD} "
-                           f"characters, each true or false, a number, a string of at most {MOST_ITEM} characters "
-                           f"or a list of at most {MOST_LIST} of those)")
+                           f"at most {MOST_LIST} tables (at most {MOST_FIELDS} keys, each shaped like a part of a "
+                           f"setting's name, and each true or false, a number, a string of at most {MOST_ITEM} "
+                           f"characters or a list of at most {MOST_LIST} of those)")
     raise Refused(400, f"{key}: a setting is true or false, a number, a string, a list of strings or a list of tables")
 
 
@@ -77,10 +77,11 @@ def _scalar(v) -> bool:
 
 
 def _table(v) -> bool:
-    """One table of a list of them, like a sidebar group: at most MOST_FIELDS short keys, each a scalar or a list
-    of at most MOST_LIST of them; never a table in a table."""
+    """One table of a list of them, like a sidebar group: at most MOST_FIELDS keys shaped like a part of a setting's
+    name (so app.toml writes them bare), each a scalar or a list of at most MOST_LIST of them; never a table in a
+    table."""
     return (isinstance(v, dict) and len(v) <= MOST_FIELDS
-            and all(isinstance(k, str) and len(k) <= MOST_FIELD for k in v)
+            and all(isinstance(k, str) and FIELD.fullmatch(k) for k in v)
             and all(_scalar(x) or (isinstance(x, list) and len(x) <= MOST_LIST and all(map(_scalar, x)))
                     for x in v.values()))
 
