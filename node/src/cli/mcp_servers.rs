@@ -61,7 +61,7 @@ enum Cmd {
         /// Say what it would add and store, changing nothing
         #[arg(long)]
         dry_run: bool,
-        /// Which agents get them: all, or handles [default: those granted each today (`pointman agents grant`)]
+        /// Which agents get them: all, or handles [default: the agents that were granted each before]
         #[arg(long, value_delimiter = ',', value_name = "all|HANDLE,…")]
         agents: Vec<String>,
         /// Which nodes' agents get them: all, or names [default: this one, where ~/.claude.json is]
@@ -119,7 +119,7 @@ pub fn run(a: McpServersArgs) -> Result<()> {
     }
 }
 
-fn path(ws: &str, name: Option<&str>) -> String {
+pub(super) fn path(ws: &str, name: Option<&str>) -> String {
     match name {
         Some(n) => format!("/v1/workspaces/{ws}/mcp-servers/{}", encode(n)),
         None => format!("/v1/workspaces/{ws}/mcp-servers"),
@@ -127,7 +127,7 @@ fn path(ws: &str, name: Option<&str>) -> String {
 }
 
 /// Core's list, as a bare array or a page's `items`.
-fn servers(core: &Core, ws: &str) -> Result<Vec<Value>> {
+pub(super) fn servers(core: &Core, ws: &str) -> Result<Vec<Value>> {
     let got = core.get(&path(ws, None))?;
     let items = if got.is_array() { &got } else { &got["items"] };
     Ok(items.as_array().cloned().unwrap_or_default())

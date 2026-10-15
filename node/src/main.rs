@@ -358,7 +358,8 @@ enum AgentsCmd {
     },
     /// Out of this node's wake.toml
     Remove { handle: Option<String> },
-    /// HANDLE SERVER: an MCP server from your Claude Code config for its runs too
+    /// HANDLE SERVER: one of the workspace's MCP servers for it too (the agent goes on its agents), or a
+    /// claude.ai connector ("claude.ai Google Drive")
     Grant { handle: Option<String>, server: Option<String> },
     /// HANDLE SERVER: no longer
     Revoke { handle: Option<String>, server: Option<String> },

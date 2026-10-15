@@ -44,6 +44,8 @@ pub const PATHS: &[(&str, &str)] = &[
     // P2 (MB-331): spawn and despawn as you; an agent's behaviours, for one opened here
     ("POST", "/v1/workspaces/{ws}/commands/run"),
     ("GET", "/v1/workspaces/{ws}/agents/{handle}"),
+    // `agents grant|revoke` a claude.ai connector, for an agent only in core's registry (thread 9927 [10437])
+    ("PATCH", "/v1/workspaces/{ws}/agents/{handle}"),
     // P3: board and files (board.rs; files.rs's uploads and publish, over HTTPS from the CLI)
     ("GET", "/v1/node/syncs"),
     ("POST", "/v1/node/syncs"),

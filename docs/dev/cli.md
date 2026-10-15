@@ -354,12 +354,22 @@ pointman agents list
 pointman agents add scene --dir ~/Documents/youtube/scene
 pointman agents add editor --dir ~/Documents/youtube/automation --model claude-sonnet-5-5
 pointman agents remove scene
-pointman agents grant cairn linear    # an MCP server from your Claude Code config, for its runs too
-pointman agents revoke cairn linear
 ```
 
-The running node picks up a change within a few seconds. Agents ask for an MCP server themselves with
-`request_access`, which you allow in the apps.
+The running node picks up a change within a few seconds.
+
+**`pointman agents grant|revoke <agent> <server>`** gives an agent one of the workspace's MCP servers, or takes
+it away. It's the same as allowing the agent's `request_access` in the apps: the agent goes on the server's
+agents (as `pointman mcp-servers list` shows), and its session restarts with the change when it's next idle.
+A server the workspace doesn't have yet is added first, with `pointman mcp-servers add`. A claude.ai connector
+(one you connected on claude.ai) is named as Claude Code lists it, like `"claude.ai Google Drive"`, and goes on
+the agent's own list instead, for its runs from their next wake.
+
+```bash
+pointman agents grant cairn linear
+pointman agents revoke cairn linear
+pointman agents grant cairn "claude.ai Google Drive"
+```
 
 ### `pointman mcp-servers`
 
@@ -399,7 +409,8 @@ docs     https://docs.example/mcp    Authorization: secret:DOCS_TOKEN    all    
 - **Which agents and nodes.** `--agents all` or handles, `--nodes all` or node names. `add` gives a server
   to every agent on every node unless you say otherwise. `edit`'s options replace what the server had,
   except `--header` and `--env`, which change only the one named (`NAME=` drops it). `--args` goes last,
-  because every word after it is the program's.
+  because every word after it is the program's. `pointman agents grant|revoke <agent> <server>` adds or takes
+  away one agent.
 - **OAuth.** A server added with `--oauth` (a URL with no headers) signs in once on each machine its agents
   run on, since its tokens only work where they were made, and your agents use your sign-in. `sign-in`
   prints the link to open on any device, and `list`'s SIGNED IN column shows where it's done. Without
@@ -410,7 +421,7 @@ docs     https://docs.example/mcp    Authorization: secret:DOCS_TOKEN    all    
   like), those core has already, and those core can't keep: SSE, headers made by a command, or a `${VAR}`
   in a URL or a command, which you add by hand. Each header's value, and each program's variable, becomes
   a secret such as `MCP_LINEAR_AUTHORIZATION`, with any `${VAR}` filled in from your terminal as Claude
-  Code would, and none is printed. A server goes to the agents you granted it (`pointman agents grant`)
+  Code would, and none is printed. A server goes to the agents that were granted it before
   unless you give `--agents`, and to this node unless you give `--nodes`. A name core can't take is made
   lowercase (`Linear` becomes `linear`), and its line says the tools' new names. Claude Code keeps OAuth
   sign-ins outside the file, so an HTTP server with no headers may need `edit linear --oauth` and a
