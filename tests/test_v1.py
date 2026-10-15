@@ -868,22 +868,25 @@ def test_the_agent_registry(env):
 
 
 def test_behaviours_in_the_registry(env):
-    """An agent's behaviours (docs/dev/behaviors.md): in the registry, edited by owners and checked. Each
-    wake core sends carries them (test_behaviors), so its node adds those it has installed to the prompt."""
+    """An agent's behaviours (docs/dev/behaviors.md): in the registry, from its node's wake.toml or granted (PUT
+    …/extensions/{id}/agents/{handle}: test_agent_extensions), and checked. Each wake core sends carries them
+    (test_behaviors), so its node adds those it has installed to the prompt."""
+    import pytest
+
+    from messageboard.server import agent_registry
+
     c, james = env["client"], env["james"]
     on_node(env["data"], "scene", "studio", "/Users/j/scene", behaviors=["karpathy"])
     assert c.get("/v1/workspaces/ws_1/agents/scene", headers=james).json()["behaviors"] == ["karpathy"]
-    # an owner edits the list: the whole list, once each, audited; [] turns them all off
-    r = c.patch("/v1/workspaces/ws_1/agents/scene", json={"behaviors": ["karpathy", "terse", "karpathy"]},
-                headers=james)
-    assert r.status_code == 200 and r.json()["behaviors"] == ["karpathy", "terse"] and r.json()["source"] == "core"
-    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"][0]
-    assert audit["action"] == "agent.settings" and json.loads(audit["detail"]["after"]["behaviors"]) == ["karpathy", "terse"]
-    assert c.patch("/v1/workspaces/ws_1/agents/scene", json={"behaviors": []}, headers=james).json()["behaviors"] == []
-    # extension ids only (no hyphens, no paths), at most 16
+    # granted one by one, never set whole: the agent's PATCH doesn't take them (thread 10562 [10804])
+    r = c.patch("/v1/workspaces/ws_1/agents/scene", json={"behaviors": []}, headers=james)
+    assert r.status_code == 422, r.text
+    # extension ids only (no hyphens, no paths), at most 16, once each
     for bad in (["mb-karpathy"], ["../x"], [f"b{i:02d}" for i in range(17)]):
-        r = c.patch("/v1/workspaces/ws_1/agents/scene", json={"behaviors": bad}, headers=james)
-        assert r.status_code == 400 and r.json()["error"]["code"] == "invalid_request", bad
+        with pytest.raises(agent_registry.Invalid):
+            agent_registry.check({"behaviors": bad})
+    assert json.loads(agent_registry.check({"behaviors": ["karpathy", "terse", "karpathy"]})["behaviors"]) == \
+        ["karpathy", "terse"]
 
 
 def test_agents_that_never_posted_and_are_gone_arent_listed(env):
@@ -1931,8 +1934,8 @@ def test_an_ask_for_a_server_or_a_rule_outlasts_a_later_question(env):
     root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
                   json={"title": "Audit", "body": "@scene share the audit"}, headers=james).json()["id"]
     posts = lambda: c.get(f"/v1/workspaces/ws_1/threads/thr_{root}/posts", headers=james).json()["items"]  # noqa: E731
-    assert c.post("/v1/workspaces/ws_1/mcp-servers", json={"name": "linear", "url": "https://mcp.linear.app/mcp"},
-                  headers=james).status_code == 201
+    assert c.put("/v1/workspaces/ws_1/extensions/linear", json={"kind": "mcp", "url": "https://mcp.linear.app/mcp"},
+                 headers=james).status_code == 200
     for tool, args in [("request_access", {"server": "linear", "reason": "filing the bugs"}),
                        ("request_permission", {"rule": "Bash(gh pr merge:*)", "reason": "merging the PR"}),
                        ("post_message", {"text": "@james which way?", "options": ["Left", "Right"], "pick": 1})]:
