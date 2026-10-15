@@ -26,6 +26,7 @@ use sha2::{Digest, Sha256};
 use ureq::http::{HeaderMap, Method, Request};
 
 use super::api::{self, Core};
+use super::mcp_servers::{self, McpShape};
 use super::nodes::{self, NodesArg, Pick, Sent};
 use super::setup::{RUST_LABEL, RUST_UNIT};
 use super::Board;
@@ -38,10 +39,12 @@ use crate::extensions::version;
 #[derive(clap::Args)]
 pub struct AddArgs {
     /// Its name, with versions as uv has them: rota, rota==0.3.0, 'rota>=0.4,<1', rota@latest; or its repo
-    /// (owner/pointman-rota); or a folder, for development
+    /// (owner/pointman-rota); or a folder, for development; or, with --url or --command, an MCP server's name
     pub spec: String,
     #[command(flatten)]
     pub nodes: NodesArg,
+    #[command(flatten)]
+    pub mcp: McpShape,
 }
 
 #[derive(clap::Args)]
@@ -65,20 +68,10 @@ pub struct RemoveArgs {
 
 #[derive(clap::Args)]
 pub struct ListArgs {
-    /// Other nodes', as core last heard them
+    /// Those nodes' extensions, as core last heard them (this one's in full) [default: the workspace's catalogue,
+    /// with the nodes running each]
     #[command(flatten)]
     pub nodes: NodesArg,
-    /// Every extension in the workspace: where it runs, whether it's ready or needs signing in, the nodes
-    /// running it
-    #[arg(long, conflicts_with = "nodes")]
-    pub all: bool,
-}
-
-#[derive(clap::Args)]
-pub struct AgentArgs {
-    /// <name> [add|remove <extension>]
-    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
-    pub words: Vec<String>,
 }
 
 // ------------------------------------------------------------------------------- what goes wrong
@@ -212,11 +205,6 @@ impl<'a> Owner<'a> {
         self.call(what, "POST", "/v1/workspaces/{ws}/extensions", Some(&json!({"repo": repo, "tag": tag})))
     }
 
-    /// The workspace's nodes (`GET …/nodes`), to pick `--nodes` from.
-    fn nodes(&self, what: &str) -> Result<Vec<Value>> {
-        Ok(items(&self.call(what, "GET", "/v1/workspaces/{ws}/nodes", None)?).to_vec())
-    }
-
     /// Each job sent, followed until its node says how it went (a line each): how many didn't go well.
     fn follow(&self, sent: Vec<Sent>) -> Result<usize> {
         let mut get = |job: &str| {
@@ -227,13 +215,75 @@ impl<'a> Owner<'a> {
         nodes::follow(sent, &mut get, nodes::WAIT, nodes::TICK, &mut std::thread::sleep, &mut out)
     }
 
-    fn install_extension(&self, what: &str, ext: &str, machine: &str, want: Option<&str>) -> Result<Value> {
-        let mut body = json!({"machine": machine});
+    /// `POST …/extensions/{ext}/install {nodes, want?}` (thread 10562 [10804]): core's job for each node in
+    /// `nodes` (`"all"`, or names), as (node, job).
+    fn install(&self, what: &str, ext: &str, nodes: &Value, want: Option<&str>) -> Result<Vec<(String, String)>> {
+        let mut body = json!({"nodes": nodes});
         if let Some(w) = want {
             body["want"] = json!(w);
         }
         let path = format!("/v1/workspaces/{{ws}}/extensions/{}/install", super::health::encode(ext));
-        self.call(what, "POST", &path, Some(&body))
+        Ok(jobs_of(&self.call(what, "POST", &path, Some(&body))?))
+    }
+
+    /// `POST …/extensions/{ext}/uninstall {nodes}`: as [`Owner::install`].
+    fn uninstall(&self, what: &str, ext: &str, nodes: &Value) -> Result<Vec<(String, String)>> {
+        let path = format!("/v1/workspaces/{{ws}}/extensions/{}/uninstall", super::health::encode(ext));
+        Ok(jobs_of(&self.call(what, "POST", &path, Some(&json!({"nodes": nodes})))?))
+    }
+}
+
+/// Core's answer to an install or uninstall, `{extension, jobs: [{machine, job}]}`: (node, job) each.
+fn jobs_of(answer: &Value) -> Vec<(String, String)> {
+    items(&answer["jobs"]).iter().map(|j| (s(&j["machine"]).to_string(), py(&j["job"]))).collect()
+}
+
+/// The workspace's nodes (`GET …/nodes`, with this node's token), to pick `--nodes` from.
+fn workspace_nodes(here: &Here) -> Result<Vec<Value>> {
+    let core = here.board.core(None)?;
+    let ws = api::workspace(&core)?;
+    Ok(items(&core.get(&format!("/v1/workspaces/{ws}/nodes"))?).to_vec())
+}
+
+/// Where a change reaches, from `--nodes` (thread 10562 [10776]): this machine's node, done here, and what core
+/// is asked to send jobs to, `"all"` or the other nodes named. A node named that's offline or that core doesn't
+/// know says so on its own line and counts against the command; with `all`, one that's offline gets nothing
+/// now and doesn't.
+struct Reach {
+    here: bool,
+    send: Option<Value>,
+    bad: usize,
+}
+
+fn reach(here: &Here, pick: &Pick) -> Result<Reach> {
+    let (mut r, mut others) = (Reach { here: false, send: None, bad: 0 }, Vec::new());
+    for n in nodes::targets(pick, &here.board.name, &workspace_nodes(here)?) {
+        if let Some(line) = n.unreachable() {
+            println!("{line}");
+            if !matches!(pick, Pick::All) {
+                r.bad += 1;
+            }
+        } else if n.here {
+            r.here = true;
+        } else {
+            others.push(n.name);
+        }
+    }
+    r.send = match pick {
+        Pick::All => Some(json!(nodes::ALL)),
+        _ if others.is_empty() => None,
+        _ => Some(json!(others)),
+    };
+    Ok(r)
+}
+
+impl Owner<'_> {
+    /// Core's jobs as `Sent`s to follow, leaving out this node's (done here already).
+    fn sent(&self, jobs: Vec<(String, String)>, here: &str, doing: &str) -> Vec<Sent> {
+        jobs.into_iter()
+            .filter(|(m, _)| m != here)
+            .map(|(node, job)| Sent { node, doing: doing.to_string(), job })
+            .collect()
     }
 }
 
@@ -1175,15 +1225,34 @@ pub(crate) fn turn_off(state_dir: &Path, id: &str) -> Result<()> {
 /// development, a folder you have is copied in as it is.
 pub fn add(a: AddArgs) -> Result<()> {
     let here = Here::load()?;
-    let pick = nodes::pick(&a.nodes.nodes).unwrap_or_else(|e| exit(format!("pointman add: {e}")));
+    let said = |e: anyhow::Error| match e.downcast_ref::<Fail>() {
+        Some(Fail::Said(m)) => m.clone(),
+        Some(Fail::Unreachable(m)) => format!("pointman add: couldn't reach core: {m}"),
+        _ => format!("pointman add: {e:#}"),
+    };
+    let asked = nodes::pick(&a.nodes.nodes).unwrap_or_else(|e| exit(format!("pointman add: {e}")));
+    if a.mcp.given() {
+        // an MCP server, an extension of kind `mcp` (thread 10562 [10785]): no --nodes keeps where it is
+        let nodes = match asked {
+            Pick::Here => None,
+            Pick::All => Some(json!(nodes::ALL)),
+            Pick::Named(n) => Some(json!(n)),
+        };
+        mcp_servers::precheck(&a.mcp).unwrap_or_else(|e| exit(format!("pointman add: {e:#}")));
+        let owner = Owner::new(&here.board);
+        let (core, ws) = owner.get("`pointman add`").unwrap_or_else(|e| exit(said(e)));
+        return mcp_servers::add(core, ws, &a.spec, &a.mcp, nodes).or_else(|e| exit(said(e)));
+    }
+    // no --nodes: every node (James, thread 10562 [10776]), but a folder of yours goes on this one
+    let pick = match asked {
+        Pick::Here if config::expand(Path::new(&a.spec)).is_dir() => Pick::Here,
+        Pick::Here => Pick::All,
+        p => p,
+    };
     match add_here(&here, &a.spec, &pick) {
         Ok(false) => Ok(()),
         Ok(true) => std::process::exit(1),
-        Err(e) => exit(match e.downcast_ref::<Fail>() {
-            Some(Fail::Said(m)) => m.clone(),
-            Some(Fail::Unreachable(m)) => format!("pointman add: couldn't reach core: {m}"),
-            _ => format!("pointman add: {e:#}"),
-        }),
+        Err(e) => exit(said(e)),
     }
 }
 
@@ -1238,30 +1307,26 @@ fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
         add_on_this_node(here, &raw, &owner, &name, want, exact.as_deref())?;
         return Ok(false);
     }
-    // each node named, or every one (James, thread 6914 [9855]): a job each, followed to how it went
+    // each node named, or every one (James, thread 6914 [9855]; thread 10562 [10804]): this one here, the others by
+    // core's jobs, each followed to how it went
     const WHAT: &str = "Adding to other nodes";
-    let (mut bad, mut sent, mut local) = (0, Vec::new(), false);
-    let w = want.as_deref().filter(|w| !w.is_empty()).map(|w| format!(" {w}")).unwrap_or_default();
-    for n in nodes::targets(pick, &here.board.name, &owner.nodes(WHAT)?) {
-        if let Some(line) = n.unreachable() {
-            println!("{line}");
-            bad += 1;
-        } else if n.here {
-            local = true;
-        } else {
-            match owner.install_extension(WHAT, &name, &n.name, want.as_deref()) {
-                Ok(job) => sent.push(Sent { node: n.name, doing: format!("adding {name}{w}"), job: py(&job["job"]) }),
-                Err(e) => {
-                    println!("{}: {e}", n.name);
-                    bad += 1;
-                }
-            }
-        }
-    }
-    if local {
-        if let Err(e) = add_on_this_node(here, &raw, &owner, &name, want, exact.as_deref()) {
+    let r = reach(here, pick)?;
+    let mut bad = r.bad;
+    if r.here {
+        if let Err(e) = add_on_this_node(here, &raw, &owner, &name, want.clone(), exact.as_deref()) {
             println!("{}: {e:#}", here.board.name);
             bad += 1;
+        }
+    }
+    let mut sent = vec![];
+    if let Some(nodes) = &r.send {
+        let w = want.as_deref().filter(|w| !w.is_empty()).map(|w| format!(" {w}")).unwrap_or_default();
+        match owner.install(WHAT, &name, nodes, want.as_deref()) {
+            Ok(jobs) => sent = owner.sent(jobs, &here.board.name, &format!("adding {name}{w}")),
+            Err(e) => {
+                println!("{e}");
+                bad += 1;
+            }
         }
     }
     Ok(bad + owner.follow(sent)? > 0)
@@ -1319,6 +1384,35 @@ fn sign_in_in_core(owner: &Owner, ext: &Value) -> Result<()> {
     Ok(())
 }
 
+// ------------------------------------------------------------------------------- pointman sign-in
+
+/// `pointman sign-in <name> [--nodes a,b]` (thread 10562 [10781]): once for you, for an MCP server that signs in
+/// with OAuth or an extension that runs in core (GitHub); core seals the token to every node in scope, and to one
+/// that joins later. No `--nodes`: every node.
+pub fn sign_in(name: &str, nodes_given: &[String]) -> Result<()> {
+    let nodes = match nodes::pick_all(nodes_given).unwrap_or_else(|e| exit(format!("pointman sign-in: {e}"))) {
+        Pick::Named(n) => json!(n),
+        _ => json!(nodes::ALL),
+    };
+    let board = super::board()?;
+    let owner = Owner::new(&board);
+    let (core, ws) = owner.get("`pointman sign-in`").unwrap_or_else(|e| exit(e));
+    mcp_servers::sign_in(core, ws, name, nodes).or_else(|e| exit(format!("pointman sign-in: {e:#}")))
+}
+
+/// `pointman grant <name> <handle…>` (`on`), or `revoke` (thread 10562 [10781]): each agent given an extension, an
+/// MCP server or a claude.ai connector, or no longer, as you; a line each, and exit 1 if any didn't take.
+pub fn grant(name: &str, handles: &[String], on: bool) -> Result<()> {
+    let board = super::board()?;
+    let owner = Owner::new(&board);
+    let what = if on { "`pointman grant`" } else { "`pointman revoke`" };
+    let (core, ws) = owner.get(what).unwrap_or_else(|e| exit(e));
+    if mcp_servers::grant(core, ws, name, handles, on).unwrap_or_else(|e| exit(format!("{e:#}"))) > 0 {
+        std::process::exit(1);
+    }
+    Ok(())
+}
+
 // ------------------------------------------------------------------------------- pointman upgrade
 
 /// `pointman upgrade [<name>…]` (MB-230; James, thread 2255 [3342]): each extension, or every one
@@ -1346,10 +1440,9 @@ pub fn upgrade(a: UpgradeArgs) -> Result<()> {
     let mut trouble = false;
     if !here.only_here(&pick) {
         // the other nodes, by jobs followed to how each went; this one, if named, after them
-        const WHAT: &str = "Upgrading other nodes";
         let owner = Owner::new(&here.board);
         let (mut bad, mut sent, mut local) = (0, Vec::new(), false);
-        for n in nodes::targets(&pick, &here.board.name, &owner.nodes(WHAT).unwrap_or_else(|e| exit(e))) {
+        for n in nodes::targets(&pick, &here.board.name, &workspace_nodes(&here).unwrap_or_else(|e| exit(e))) {
             if let Some(line) = n.unreachable() {
                 println!("{line}");
                 bad += 1;
@@ -1505,8 +1598,8 @@ fn upgrade_there(owner: &Owner, node: &str, asked: &[String]) -> Result<Vec<Sent
     };
     let mut sent = Vec::new();
     for name in &names {
-        let job = owner.install_extension(WHAT, name, node, None)?;
-        sent.push(Sent { node: node.to_string(), doing: format!("upgrading {name}"), job: py(&job["job"]) });
+        let jobs = owner.install(WHAT, name, &json!([node]), None)?;
+        sent.extend(jobs.into_iter().map(|(n, job)| Sent { node: n, doing: format!("upgrading {name}"), job }));
     }
     if !asked.is_empty() {
         return Ok(sent);
@@ -1537,40 +1630,49 @@ fn upgrade_there(owner: &Owner, node: &str, asked: &[String]) -> Result<Vec<Sent
 
 // ------------------------------------------------------------------------------- pointman remove
 
-/// `pointman remove <name>` (James, thread 2255 [3341]): off this node, or each `--nodes` names (`all`: every
-/// one; a job each, followed to how it went). It's turned off and taken off the allowlist; its files and the
-/// workspace's catalogue stay, for a quick add back. An MCP server it had moved goes back to its client's config.
+/// `pointman remove <name>` (James, thread 2255 [3341]): off every node, or each `--nodes` names (thread 10562
+/// [10776]): this one here, the others by core's jobs, each followed to how it went. It's turned off and taken off
+/// this node's allowlist; its files and the workspace's catalogue stay, for a quick add back. An MCP server it had
+/// moved goes back to its client's config. An MCP server of the catalogue's (kind `mcp`) goes from every node.
 pub fn remove(a: RemoveArgs) -> Result<()> {
     let here = Here::load()?;
     let name = &a.name;
-    let pick = nodes::pick(&a.nodes.nodes).unwrap_or_else(|e| exit(format!("pointman remove: {e}")));
+    let core = here.board.core(None)?;
+    let ws = api::workspace(&core)?;
+    let catalogue = mcp_servers::catalogue(&core, &ws).unwrap_or_else(|e| exit(format!("pointman remove: {e:#}")));
+    if catalogue.iter().any(|e| e["id"] == name.as_str() && mcp_servers::is_mcp(e)) {
+        if !a.nodes.nodes.is_empty() {
+            exit(format!(
+                "pointman remove {name}: an MCP server goes from every node. To narrow where it runs: pm add {name} \
+                 --nodes a,b"
+            ));
+        }
+        let owner = Owner::new(&here.board);
+        let (person, ws) = owner.get("`pointman remove`").unwrap_or_else(|e| exit(e));
+        return mcp_servers::remove(person, ws, name).or_else(|e| exit(format!("pointman remove: {e:#}")));
+    }
+    let pick = nodes::pick_all(&a.nodes.nodes).unwrap_or_else(|e| exit(format!("pointman remove: {e}")));
     if here.only_here(&pick) {
         return remove_on_this_node(&here, name);
     }
     const WHAT: &str = "Removing from other nodes";
     let owner = Owner::new(&here.board);
-    let path = format!("/v1/workspaces/{{ws}}/extensions/{}/uninstall", super::health::encode(name));
-    let (mut bad, mut sent, mut local) = (0, Vec::new(), false);
-    for n in nodes::targets(&pick, &here.board.name, &owner.nodes(WHAT).unwrap_or_else(|e| exit(e))) {
-        if let Some(line) = n.unreachable() {
-            println!("{line}");
-            bad += 1;
-        } else if n.here {
-            local = true;
-        } else {
-            match owner.call(WHAT, "POST", &path, Some(&json!({"machine": n.name}))) {
-                Ok(job) => sent.push(Sent { node: n.name, doing: format!("turning {name} off"), job: py(&job["job"]) }),
-                Err(e) => {
-                    println!("{}: {e}", n.name);
-                    bad += 1;
-                }
-            }
-        }
-    }
-    if local {
+    let r = reach(&here, &pick).unwrap_or_else(|e| exit(e));
+    let mut bad = r.bad;
+    if r.here {
         if let Err(e) = remove_on_this_node(&here, name) {
             println!("{}: {e:#}", here.board.name);
             bad += 1;
+        }
+    }
+    let mut sent = vec![];
+    if let Some(nodes) = &r.send {
+        match owner.uninstall(WHAT, name, nodes) {
+            Ok(jobs) => sent = owner.sent(jobs, &here.board.name, &format!("turning {name} off")),
+            Err(e) => {
+                println!("{e}");
+                bad += 1;
+            }
         }
     }
     if bad + owner.follow(sent)? > 0 {
@@ -1612,21 +1714,28 @@ fn remove_local(here: &Here, id: &str) -> Result<String> {
 
 // ------------------------------------------------------------------------------- pointman list
 
-/// `pointman list`: this node's extensions, with core's newest beside each; `--nodes a,b|all`: each node's, as
-/// core last heard them (this one's as above); `--all`: every extension in the workspace, where it runs, whether
-/// it's ready or needs signing in, and the nodes running it (MB-238). Read with the node's own token.
+/// `pointman list` (thread 10562 [10776]): the workspace's catalogue, every node's (MB-238): each extension, where
+/// it runs, whether it's ready or needs signing in, and the nodes running it, then its MCP servers (kind `mcp`).
+/// `--nodes a,b`: each node's, as core last heard them, and this one's in full, with core's newest beside each.
+/// Read with the node's own token.
 pub fn list(a: ListArgs) -> Result<()> {
     let here = Here::load()?;
-    let pick = nodes::pick(&a.nodes.nodes).unwrap_or_else(|e| exit(format!("pointman list: {e}")));
-    if !a.all && here.only_here(&pick) {
+    let pick = nodes::pick_all(&a.nodes.nodes).unwrap_or_else(|e| exit(format!("pointman list: {e}")));
+    if here.only_here(&pick) {
         return list_here(&here);
     }
     let core = here.board.core(None)?;
     let ws = api::workspace(&core)?;
-    let every = core.get(&format!("/v1/workspaces/{ws}/extensions"))?;
-    if a.all {
-        let lines = super::admin::integration_lines(items(&every));
-        println!("{}", if lines.is_empty() { "no extensions yet".to_string() } else { lines.join("\n") });
+    let every = mcp_servers::catalogue(&core, &ws)?;
+    if pick == Pick::All {
+        let (mcp, rest): (Vec<&Value>, Vec<&Value>) = every.iter().partition(|e| mcp_servers::is_mcp(e));
+        let rest: Vec<Value> = rest.into_iter().cloned().collect();
+        let mut lines = super::admin::integration_lines(&rest);
+        lines.extend(mcp_servers::list_lines(&mcp));
+        println!(
+            "{}",
+            if lines.is_empty() { "no extensions yet: pointman add <name>".to_string() } else { lines.join("\n") }
+        );
         return Ok(());
     }
     let listed = core.get(&format!("/v1/workspaces/{ws}/nodes"))?;
@@ -1644,7 +1753,7 @@ pub fn list(a: ListArgs) -> Result<()> {
             nodes::Reach::Offline => println!("{}: offline; as it last reported", n.name),
             nodes::Reach::Online => println!("{}:", n.name),
         }
-        for line in node_rows(items(&every), &n.name) {
+        for line in node_rows(&every, &n.name) {
             println!("{line}");
         }
     }
@@ -1656,7 +1765,8 @@ fn node_rows(every: &[Value], node: &str) -> Vec<String> {
     let mut rows = vec![];
     for e in every {
         for n in items(&e["nodes"]).iter().filter(|n| n["machine"] == node || n["node"] == node) {
-            rows.push(format!("  {:<14} {:<10} {}", s(&e["id"]), or_q(&n["version"]), or_q(&n["state"])));
+            let version = if mcp_servers::is_mcp(e) { "mcp" } else { or_q(&n["version"]) };
+            rows.push(format!("  {:<14} {:<10} {}", s(&e["id"]), version, or_q(&n["state"])));
         }
     }
     if rows.is_empty() {
@@ -1778,29 +1888,6 @@ fn latest_column(r: &Row, latest: Option<&BTreeMap<String, String>>) -> String {
         Some(core) if *core == r.version => format!("up to date{kept}"),
         Some(core) => format!("{} → {core}{kept}", r.version),
     }
-}
-
-// ------------------------------------------------------------------------------- pointman agent
-
-/// `pointman agent <name> [add|remove <extension>]` (James, thread 2484 [3458]): an agent's own extensions,
-/// the same as `/agent` in a thread, as you and unposted.
-pub fn agent(a: AgentArgs) -> Result<()> {
-    let w = &a.words;
-    if !(w.len() == 1 || (w.len() == 3 && (w[1] == "add" || w[1] == "remove"))) || w[0].starts_with('-') {
-        exit("pointman agent <name> [add|remove <extension>]");
-    }
-    let board = super::board()?;
-    let owner = Owner::new(&board);
-    let got = owner
-        .call(
-            "this",
-            "POST",
-            "/v1/workspaces/{ws}/commands/run",
-            Some(&json!({"text": format!("/agent {}", w.join(" "))})),
-        )
-        .unwrap_or_else(|e| exit(e));
-    println!("{}", s(&got["reply"]).replace("**", ""));
-    Ok(())
 }
 
 // ------------------------------------------------------------------------------- the node itself

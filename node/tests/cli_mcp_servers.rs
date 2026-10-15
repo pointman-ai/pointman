@@ -1,7 +1,8 @@
-//! `pointman mcp-servers add | list | edit | remove | sign-in | import` (James, thread 9927 [10559]; thread
-//! 10562): the real binary against a stand-in core, as tests/cli_secrets.rs does for the vault. Each test
-//! has its own HOME, so `import` reads a ~/.claude.json made here, never the person's. What matters most:
-//! a header's value never reaches core's server record or the terminal, only a sealed secret.
+//! MCP servers as extensions (James, thread 10562 [10776]; the interface in [10785], [10804]): `pointman add <name>
+//! --url|--command`, `list`, `remove`, `sign-in`, `grant`, `revoke` and `import-mcp`, the real binary against a
+//! stand-in core, as tests/cli_secrets.rs does for the vault. Each test has its own HOME, so `import-mcp` reads a
+//! ~/.claude.json made here, never the person's. What matters most: a header's value never reaches core's record or
+//! the terminal, only a sealed secret.
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -121,37 +122,55 @@ fn me() -> (u16, Value) {
 }
 
 fn linear() -> Value {
-    json!({"name": "linear", "transport": "http", "url": "https://mcp.linear.app/mcp", "auth": "oauth",
-           "headers": {}, "agents": "all", "nodes": "all", "signed_in": {"studio": true, "nixos": false}})
+    json!({"id": "linear", "name": "linear", "kind": "mcp", "url": "https://mcp.linear.app/mcp", "oauth": true,
+           "headers": {}, "scope": "all", "agents": ["scene"], "nodes": [{"machine": "studio", "state": "running"}],
+           "signed_in": ["studio"]})
 }
 
 fn grafana() -> Value {
-    json!({"name": "grafana", "transport": "stdio", "command": "uvx", "args": ["mcp-grafana"], "auth": "none",
-           "headers": {}, "env": {"GRAFANA_API_KEY": "secret:GRAFANA_KEY"}, "agents": ["scene"],
-           "nodes": ["studio"], "signed_in": null})
+    json!({"id": "grafana", "name": "grafana", "kind": "mcp", "command": "uvx", "args": ["mcp-grafana"],
+           "oauth": false, "env": {"GRAFANA_API_KEY": "secret:GRAFANA_KEY"}, "scope": ["studio"], "agents": [],
+           "nodes": [], "signed_in": []})
+}
+
+fn docs() -> Value {
+    json!({"id": "docs", "name": "docs", "kind": "mcp", "url": "https://docs.example/mcp", "oauth": false,
+           "headers": {"Authorization": "secret:DOCS"}, "scope": "all", "agents": ["scene", "loupe"], "nodes": [],
+           "signed_in": []})
+}
+
+fn rota() -> Value {
+    json!({"id": "rota", "name": "Rota", "kind": "extension", "runs_in": "node", "state": "ready",
+           "nodes": [{"machine": "studio", "state": "running", "version": "0.13.0"}]})
 }
 
 #[test]
 fn add_a_url_and_a_program() {
-    let core = Core::start(vec![me(), (201, linear()), me(), (201, grafana())]);
+    let core = Core::start(vec![
+        me(),
+        (200, json!([rota()])),
+        (200, linear()),
+        me(),
+        (200, json!([rota()])),
+        (200, grafana()),
+        me(),
+        (200, json!([rota()])),
+    ]);
     let home = scratch("add", &core);
-    let out = pointman(&home, &["mcp-servers", "add", "linear", "https://mcp.linear.app/mcp", "--oauth"], &[]);
+    let out = pointman(&home, &["add", "linear", "--url", "https://mcp.linear.app/mcp", "--oauth"], &[]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(
         text(&out.stdout),
-        "Added linear: https://mcp.linear.app/mcp, oauth, for all agents on all nodes.\n\
-         Each of its agents restarts with it when it's next idle.\n\
-         Sign in on each machine its agents run on: pointman mcp-servers sign-in linear --machine <machine>\n"
+        "Added linear: https://mcp.linear.app/mcp, OAuth, on all nodes, for no agents yet.\n\
+         No agent has it yet: pm grant linear <handle…>\n\
+         Sign in once for every node it's on: pm sign-in linear\n"
     );
     // --args goes last: it takes every word after it, those that start with - too
     let out = pointman(
         &home,
         &[
-            "mcp-servers",
             "add",
             "grafana",
-            "--agents",
-            "@scene",
             "--nodes",
             "studio",
             "--env",
@@ -165,22 +184,42 @@ fn add_a_url_and_a_program() {
         &[],
     );
     assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        "Added grafana: uvx mcp-grafana --debug, GRAFANA_API_KEY=secret:GRAFANA_KEY, on studio, for no agents yet.\n\
+         No agent has it yet: pm grant grafana <handle…>\n"
+    );
+    // a name the catalogue has for an extension isn't an MCP server's
+    let out = pointman(&home, &["add", "rota", "--url", "https://x/mcp"], &[]);
+    assert!(!out.status.success());
+    assert!(
+        text(&out.stderr).contains("rota is one of the catalogue's extensions, not an MCP server"),
+        "{}",
+        text(&out.stderr)
+    );
     let got = core.got();
     assert_eq!(
         core.calls(),
-        ["GET /v1/me", "POST /v1/workspaces/ws_1/mcp-servers", "GET /v1/me", "POST /v1/workspaces/ws_1/mcp-servers"]
+        [
+            "GET /v1/me",
+            "GET /v1/workspaces/ws_1/extensions",
+            "PUT /v1/workspaces/ws_1/extensions/linear",
+            "GET /v1/me",
+            "GET /v1/workspaces/ws_1/extensions",
+            "PUT /v1/workspaces/ws_1/extensions/grafana",
+            "GET /v1/me",
+            "GET /v1/workspaces/ws_1/extensions",
+        ]
     );
     assert!(got.iter().all(|g| g.auth == format!("Bearer {PERSON}")), "as the person");
     assert_eq!(
-        got[1].body,
-        json!({"name": "linear", "transport": "http", "url": "https://mcp.linear.app/mcp", "headers": {},
-               "auth": "oauth", "agents": "all", "nodes": "all"})
+        got[2].body,
+        json!({"kind": "mcp", "oauth": true, "url": "https://mcp.linear.app/mcp", "headers": {}, "nodes": "all"})
     );
     assert_eq!(
-        got[3].body,
-        json!({"name": "grafana", "transport": "stdio", "command": "uvx", "args": ["mcp-grafana", "--debug"],
-               "env": {"GRAFANA_API_KEY": "secret:GRAFANA_KEY"}, "auth": "none", "agents": ["scene"],
-               "nodes": ["studio"]})
+        got[5].body,
+        json!({"kind": "mcp", "oauth": false, "command": "uvx", "args": ["mcp-grafana", "--debug"],
+               "env": {"GRAFANA_API_KEY": "secret:GRAFANA_KEY"}, "nodes": ["studio"]})
     );
     std::fs::remove_dir_all(home).unwrap();
 }
@@ -190,8 +229,7 @@ fn a_value_on_the_command_line_is_refused_unsent_and_unsaid() {
     let core = Core::start(vec![]);
     let home = scratch("refused", &core);
     let header = format!("Authorization=Bearer {VALUE}");
-    let out =
-        pointman(&home, &["mcp-servers", "add", "linear", "https://mcp.linear.app/mcp", "--header", &header], &[]);
+    let out = pointman(&home, &["add", "linear", "--url", "https://mcp.linear.app/mcp", "--header", &header], &[]);
     assert!(!out.status.success());
     let said = format!("{}{}", text(&out.stdout), text(&out.stderr));
     assert!(said.contains("--header Authorization: its value goes in the vault, never on the command line"), "{said}");
@@ -199,118 +237,150 @@ fn a_value_on_the_command_line_is_refused_unsent_and_unsaid() {
     // and what core would refuse is said before asking it
     let out = pointman(
         &home,
-        &["mcp-servers", "add", "linear", "https://mcp.linear.app/mcp", "--oauth", "--header", "A=secret:A"],
+        &["add", "linear", "--url", "https://mcp.linear.app/mcp", "--oauth", "--header", "A=secret:A"],
         &[],
     );
     assert!(!out.status.success());
     assert!(text(&out.stderr).contains("a server that signs in with OAuth has no headers"), "{}", text(&out.stderr));
+    let out = pointman(&home, &["add", "grafana", "--command", "uvx", "--header", "A=secret:A"], &[]);
+    assert!(text(&out.stderr).contains("a program has no headers"), "{}", text(&out.stderr));
     assert!(core.calls().is_empty(), "nothing sent: {:?}", core.calls());
     std::fs::remove_dir_all(home).unwrap();
 }
 
 #[test]
-fn list_edit_and_remove() {
-    let docs = json!({"name": "docs", "transport": "http", "url": "https://docs.example/mcp", "auth": "header",
-                      "headers": {"Authorization": "secret:DOCS"}, "agents": [], "nodes": "all", "signed_in": null});
-    let mut edited = docs.clone();
-    edited["headers"] = json!({"Authorization": "secret:DOCS", "X-Team": "secret:TEAM"});
-    edited["agents"] = json!(["scene", "loupe"]);
+fn listed_among_the_extensions_changed_granted_and_removed() {
     let core = Core::start(vec![
+        // list, with the node's token
         me(),
-        (200, json!([linear(), grafana(), docs.clone()])),
+        (200, json!([rota(), linear(), grafana()])),
+        // add again: a change
         me(),
-        (200, json!([linear(), grafana(), docs])),
-        (200, edited),
+        (200, json!([rota(), docs()])),
+        (200, docs()),
+        // grant, one that core turns down
         me(),
-        (200, Value::Null),
+        (200, json!({})),
+        (404, json!({"error": {"code": "not_found", "message": "no agent called nobody"}})),
+        // revoke a claude.ai connector
         me(),
-        (200, json!([])),
+        (204, Value::Null),
+        // remove: from every node, so --nodes is refused before you're asked
+        me(),
+        (200, json!([docs()])),
+        me(),
+        (200, json!([docs()])),
+        me(),
+        (204, Value::Null),
     ]);
     let home = scratch("list", &core);
-    let out = pointman(&home, &["mcp-servers", "list"], &[]);
+    let out = pointman(&home, &["list"], &[]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(
         text(&out.stdout),
-        "NAME     WHERE                       AUTH                                AGENTS  NODES   SIGNED IN\n\
-         linear   https://mcp.linear.app/mcp  oauth                               all     all     studio; not on nixos\n\
-         grafana  uvx mcp-grafana             GRAFANA_API_KEY=secret:GRAFANA_KEY  @scene  studio  -\n\
-         docs     https://docs.example/mcp    Authorization: secret:DOCS          none    all     -\n"
+        format!(
+            "{:<20} {:<10} ready\n{:<20} on studio: running (0.13.0)\n\
+             {:<20} {:<10} signed in\n{:<20} https://mcp.linear.app/mcp, OAuth, on all nodes, for @scene\n\
+             {:<20} your sign-in is on studio\n\
+             {:<20} {:<10} ready\n{:<20} uvx mcp-grafana, GRAFANA_API_KEY=secret:GRAFANA_KEY, on studio, for no agents yet\n",
+            "Rota", "node", "", "linear", "mcp", "", "", "grafana", "mcp", ""
+        )
     );
-    let out = pointman(
-        &home,
-        &["mcp-servers", "edit", "docs", "--header", "X-Team=secret:TEAM", "--agents", "scene,loupe"],
-        &[],
-    );
+    let out = pointman(&home, &["add", "docs", "--header", "X-Team=secret:TEAM"], &[]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(
         text(&out.stdout),
-        "Changed docs: https://docs.example/mcp, Authorization: secret:DOCS, X-Team: secret:TEAM, for @scene, @loupe on all nodes.\n\
-         Each of its agents restarts with it when it's next idle.\n"
+        "Changed docs: https://docs.example/mcp, Authorization: secret:DOCS, X-Team: secret:TEAM, on all nodes, for \
+         @scene, @loupe.\nEach agent it's for restarts with it when it's next idle.\n"
     );
-    let out = pointman(&home, &["mcp-servers", "remove", "docs"], &[]);
+    let out = pointman(&home, &["grant", "linear", "@Scene", "nobody"], &[]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        text(&out.stdout),
+        "@scene has linear now: its session restarts with it when it's next idle\n@nobody: no agent called nobody\n"
+    );
+    let out = pointman(&home, &["revoke", "claude.ai Gmail", "scene"], &[]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        "@scene no longer has claude.ai Gmail: its session restarts without it when it's next idle\n"
+    );
+    let out = pointman(&home, &["remove", "docs", "--nodes", "studio"], &[]);
+    assert!(!out.status.success());
+    assert!(text(&out.stderr).contains("an MCP server goes from every node"), "{}", text(&out.stderr));
+    let out = pointman(&home, &["remove", "docs"], &[]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(text(&out.stdout), "Removed docs. Each agent it was for restarts without it when it's next idle.\n");
-    let out = pointman(&home, &["mcp-servers", "list"], &[]);
-    assert!(text(&out.stdout).starts_with("no MCP servers yet"), "{}", text(&out.stdout));
     assert_eq!(
         core.calls(),
         [
             "GET /v1/me",
-            "GET /v1/workspaces/ws_1/mcp-servers",
+            "GET /v1/workspaces/ws_1/extensions",
             "GET /v1/me",
-            "GET /v1/workspaces/ws_1/mcp-servers",
-            "PATCH /v1/workspaces/ws_1/mcp-servers/docs",
+            "GET /v1/workspaces/ws_1/extensions",
+            "PUT /v1/workspaces/ws_1/extensions/docs",
             "GET /v1/me",
-            "DELETE /v1/workspaces/ws_1/mcp-servers/docs",
+            "PUT /v1/workspaces/ws_1/extensions/linear/agents/scene",
+            "PUT /v1/workspaces/ws_1/extensions/linear/agents/nobody",
             "GET /v1/me",
-            "GET /v1/workspaces/ws_1/mcp-servers",
+            "DELETE /v1/workspaces/ws_1/extensions/claude.ai%20Gmail/agents/scene",
+            "GET /v1/me",
+            "GET /v1/workspaces/ws_1/extensions",
+            "GET /v1/me",
+            "GET /v1/workspaces/ws_1/extensions",
+            "GET /v1/me",
+            "DELETE /v1/workspaces/ws_1/extensions/docs",
         ]
     );
+    let got = core.got();
     assert_eq!(
-        core.got()[4].body,
-        json!({"headers": {"Authorization": "secret:DOCS", "X-Team": "secret:TEAM"}, "agents": ["scene", "loupe"]}),
-        "only what changed, the headers whole"
+        (got[0].auth.as_str(), got[1].auth.as_str()),
+        ("Bearer machine-token", "Bearer machine-token"),
+        "list: the node's own"
     );
+    assert_eq!(
+        got[4].body,
+        json!({"kind": "mcp", "oauth": false, "url": "https://docs.example/mcp",
+               "headers": {"Authorization": "secret:DOCS", "X-Team": "secret:TEAM"}, "nodes": "all"}),
+        "the record whole, its grants left to core"
+    );
+    assert_eq!(got[15].auth, format!("Bearer {PERSON}"));
     std::fs::remove_dir_all(home).unwrap();
 }
 
 #[test]
-fn sign_in_prints_the_link() {
+fn sign_in_once_for_every_node() {
     let core = Core::start(vec![
         me(),
-        (201, json!({"state": "open", "url": "https://mcp.linear.app/authorize?x=1", "job": "job_7"})),
+        (201, json!({"state": "open", "url": "https://mcp.linear.app/authorize?x=1"})),
         me(),
-        (201, json!({"state": "starting", "job": "job_8"})),
+        (201, json!({"state": "starting"})),
         me(),
-        (201, json!({"state": "failed", "job": "job_9", "error": "no node runs on nixos"})),
+        (201, json!({"state": "failed", "error": "no node runs on nixos"})),
         me(),
         (409, json!({"error": {"code": "conflict", "message": "linear doesn't sign in with OAuth"}})),
     ]);
     let home = scratch("signin", &core);
-    let out = pointman(&home, &["mcp-servers", "sign-in", "linear", "--machine", "studio"], &[]);
+    let out = pointman(&home, &["sign-in", "linear"], &[]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(
         text(&out.stdout),
-        "Open this to sign in to linear on studio (on any device):\nhttps://mcp.linear.app/authorize?x=1\n\
-         Once the page says you're in, pointman mcp-servers list shows it signed in.\n"
+        "Open this to sign in to linear (on any device):\nhttps://mcp.linear.app/authorize?x=1\n\
+         Once the page says you're in, pm list shows it signed in.\n"
     );
-    let out = pointman(&home, &["mcp-servers", "sign-in", "linear"], &[]);
+    let out = pointman(&home, &["sign-in", "linear", "--nodes", "studio,nixos"], &[]);
     assert!(out.status.success());
-    assert_eq!(text(&out.stdout), "The node is still making linear's sign-in link: run this again in a moment\n");
-    let out = pointman(&home, &["mcp-servers", "sign-in", "linear", "--machine", "nixos"], &[]);
+    assert_eq!(text(&out.stdout), "linear's sign-in link is still being made: run this again in a moment\n");
+    let out = pointman(&home, &["sign-in", "linear", "--nodes", "nixos"], &[]);
     assert!(!out.status.success());
-    assert!(
-        text(&out.stderr).contains("linear's sign-in on nixos failed: no node runs on nixos"),
-        "{}",
-        text(&out.stderr)
-    );
-    let out = pointman(&home, &["mcp-servers", "sign-in", "linear"], &[]);
+    assert!(text(&out.stderr).contains("linear's sign-in failed: no node runs on nixos"), "{}", text(&out.stderr));
+    let out = pointman(&home, &["sign-in", "linear"], &[]);
     assert!(!out.status.success());
     assert!(text(&out.stderr).contains("409 linear doesn't sign in with OAuth"), "{}", text(&out.stderr));
     let got = core.got();
-    assert_eq!(got[1].path, "/v1/workspaces/ws_1/mcp-servers/linear/sign-in");
-    assert_eq!(got[1].body, json!({"machine": "studio"}));
-    assert_eq!(got[3].body, json!({}));
+    assert_eq!(got[1].path, "/v1/workspaces/ws_1/extensions/linear/sign-in");
+    assert_eq!(got[1].body, json!({"nodes": "all"}));
+    assert_eq!(got[3].body, json!({"nodes": ["studio", "nixos"]}));
     std::fs::remove_dir_all(home).unwrap();
 }
 
@@ -332,24 +402,24 @@ fn claude_json(home: &Path) {
 
 #[test]
 fn import_dry_run_changes_nothing() {
-    let core = Core::start(vec![me(), (200, json!([])), (200, json!([]))]);
+    let core = Core::start(vec![me(), (200, json!([rota()])), (200, json!([]))]);
     let home = scratch("import-dry", &core);
     claude_json(&home);
     let before = std::fs::read(home.join(".claude.json")).unwrap();
-    let out = pointman(&home, &["mcp-servers", "import", "--dry-run"], &[("LINEAR_KEY", VALUE)]);
+    let out = pointman(&home, &["import-mcp", "--dry-run"], &[("LINEAR_KEY", VALUE)]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(
         text(&out.stdout),
         "pointman: skipped, the board's own (every node gives it to its agents)\n\
          pointman-channel: skipped, the board's own (every node gives it to its agents)\n\
-         linear (from Linear): would add, https://mcp.linear.app/mcp, Authorization: secret:MCP_LINEAR_AUTHORIZATION, for the agents granted it today on studio\n\
+         linear (from Linear): would add, https://mcp.linear.app/mcp, Authorization: secret:MCP_LINEAR_AUTHORIZATION, on all nodes, for no agents yet\n\
          \x20 would store its Authorization header's value as the secret MCP_LINEAR_AUTHORIZATION (not shown)\n\
          \x20 Its tools are mcp__linear__… now, not mcp__Linear__…\n\
-         fs: would add, npx -y @modelcontextprotocol/server-filesystem /tmp, no sign-in, for the agents granted it today on studio\n\
+         fs: would add, npx -y @modelcontextprotocol/server-filesystem /tmp, no sign-in, on all nodes, for no agents yet\n\
          old: skipped, it's sse, and core's servers are http or stdio\n\
          Nothing was changed (--dry-run).\n"
     );
-    assert_eq!(core.calls(), ["GET /v1/me", "GET /v1/workspaces/ws_1/mcp-servers", "GET /v1/workspaces/ws_1/secrets"]);
+    assert_eq!(core.calls(), ["GET /v1/me", "GET /v1/workspaces/ws_1/extensions", "GET /v1/workspaces/ws_1/secrets"]);
     assert!(!text(&out.stdout).contains(VALUE) && !text(&out.stderr).contains(VALUE));
     assert_eq!(std::fs::read(home.join(".claude.json")).unwrap(), before);
     std::fs::remove_dir_all(home).unwrap();
@@ -362,7 +432,7 @@ fn import_seals_each_value_here_and_core_never_has_it() {
     let key = pointman_vault::MachineKey::load(&keys.join("studio.key")).unwrap();
     let core = Core::start(vec![
         me(),
-        (200, json!([{"name": "fs", "transport": "stdio", "command": "npx", "args": [], "auth": "none"}])),
+        (200, json!([{"id": "fs", "kind": "mcp", "command": "npx", "args": [], "oauth": false, "scope": "all"}])),
         (200, json!([{"name": "OTHER", "version": 1}])),
         (
             201,
@@ -370,20 +440,21 @@ fn import_seals_each_value_here_and_core_never_has_it() {
                      "seal_to": [{"machine": "studio", "key": key.public_key()}]}),
         ),
         (200, json!({})),
-        (201, json!({"name": "linear", "agents": ["cairn"]})),
+        (200, json!({"id": "linear", "kind": "mcp", "agents": []})),
     ]);
     let home = scratch("import", &core);
     claude_json(&home);
-    let out = pointman(&home, &["mcp-servers", "import"], &[("LINEAR_KEY", VALUE)]);
+    let out = pointman(&home, &["import-mcp"], &[("LINEAR_KEY", VALUE)]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(
         text(&out.stdout),
         "pointman: skipped, the board's own (every node gives it to its agents)\n\
          pointman-channel: skipped, the board's own (every node gives it to its agents)\n\
-         linear (from Linear): added, https://mcp.linear.app/mcp, Authorization: secret:MCP_LINEAR_AUTHORIZATION, for @cairn on studio\n\
+         linear (from Linear): added, https://mcp.linear.app/mcp, Authorization: secret:MCP_LINEAR_AUTHORIZATION, on all nodes, for no agents yet\n\
          \x20 Stored MCP_LINEAR_AUTHORIZATION (version 1), sealed to studio. Core never had the value.\n\
+         \x20 No agent has it yet: pm grant linear <handle…>\n\
          \x20 Its tools are mcp__linear__… now, not mcp__Linear__…\n\
-         fs: skipped, core has it already\n\
+         fs: skipped, the catalogue has one by that name already\n\
          old: skipped, it's sse, and core's servers are http or stdio\n\
          ~/.claude.json is as it was: your own Claude Code sessions still use it, and agents now get core's.\n"
     );
@@ -391,18 +462,18 @@ fn import_seals_each_value_here_and_core_never_has_it() {
         core.calls(),
         [
             "GET /v1/me",
-            "GET /v1/workspaces/ws_1/mcp-servers",
+            "GET /v1/workspaces/ws_1/extensions",
             "GET /v1/workspaces/ws_1/secrets",
             "POST /v1/workspaces/ws_1/secrets",
             "PUT /v1/workspaces/ws_1/secrets/sec_MCP_LINEAR_AUTHORIZATION_41/seals",
-            "POST /v1/workspaces/ws_1/mcp-servers",
+            "PUT /v1/workspaces/ws_1/extensions/linear",
         ]
     );
     let got = core.got();
     assert_eq!(
         got[3].body,
         json!({"name": "MCP_LINEAR_AUTHORIZATION", "access": [],
-               "note": "the Authorization header of the MCP server linear (pointman mcp-servers import)"})
+               "note": "the Authorization header of the MCP server linear (pm import-mcp)"})
     );
     // the sealed copy opens with the machine's key, bound to its version, to the whole header's value
     let sealed = got[4].body["seals"][0]["sealed"].as_str().unwrap();
@@ -413,9 +484,8 @@ fn import_seals_each_value_here_and_core_never_has_it() {
     );
     assert_eq!(
         got[5].body,
-        json!({"name": "linear", "transport": "http", "url": "https://mcp.linear.app/mcp", "auth": "header",
-               "headers": {"Authorization": "secret:MCP_LINEAR_AUTHORIZATION"}, "nodes": ["studio"]}),
-        "no agents: core gives it to those granted it today"
+        json!({"kind": "mcp", "url": "https://mcp.linear.app/mcp", "oauth": false,
+               "headers": {"Authorization": "secret:MCP_LINEAR_AUTHORIZATION"}, "nodes": "all"})
     );
     for g in &got {
         assert!(!g.raw.contains(VALUE), "{} {} carried the value", g.method, g.path);
@@ -432,7 +502,7 @@ fn import_says_what_core_refused_and_goes_on() {
         (200, json!([])),
         (200, json!([])),
         (409, json!({"error": {"code": "conflict", "message": "fs is an extension's name in this workspace"}})),
-        (201, json!({"name": "web", "agents": []})),
+        (200, json!({"id": "web", "kind": "mcp", "agents": []})),
     ]);
     let home = scratch("import-refused", &core);
     std::fs::write(
@@ -441,22 +511,22 @@ fn import_says_what_core_refused_and_goes_on() {
             .to_string(),
     )
     .unwrap();
-    let out = pointman(&home, &["mcp-servers", "import", "--nodes", "all"], &[]);
+    let out = pointman(&home, &["import-mcp"], &[]);
     assert_eq!(out.status.code(), Some(1), "{}", text(&out.stderr));
     assert!(
         text(&out.stdout).contains(
-            "fs: not added: POST /v1/workspaces/ws_1/mcp-servers: 409 fs is an extension's name in this workspace"
+            "fs: not added: PUT /v1/workspaces/ws_1/extensions/fs: 409 fs is an extension's name in this workspace"
         ),
         "{}",
         text(&out.stdout)
     );
-    assert_eq!(core.got()[3].body.get("agents"), None, "core gives it to those granted it");
+    assert_eq!(core.got()[3].body.get("agents"), None, "grants are their own");
     assert_eq!(core.got()[3].body["nodes"], "all");
-    // core gave the next one to nobody (no grants): said, with how to give it
     assert!(
         text(&out.stdout).contains(
-            "web: added, https://web.example/mcp, no sign-in, for no agents yet on all nodes\n  \
-             No agent was granted it: pointman mcp-servers edit web --agents all (or handles)\n"
+            "web: added, https://web.example/mcp, no sign-in, on all nodes, for no agents yet\n  \
+             No agent has it yet: pm grant web <handle…>\n  If it signs in with OAuth: pm add web --oauth, then pm \
+             sign-in web\n"
         ),
         "{}",
         text(&out.stdout)
@@ -468,10 +538,43 @@ fn import_says_what_core_refused_and_goes_on() {
 fn import_with_no_claude_json() {
     let core = Core::start(vec![]);
     let home = scratch("import-none", &core);
-    let out = pointman(&home, &["mcp-servers", "import"], &[]);
+    let out = pointman(&home, &["import-mcp"], &[]);
     assert!(out.status.success(), "{}", text(&out.stderr));
     assert_eq!(text(&out.stdout), "No ~/.claude.json here, so nothing to import\n");
     assert!(core.calls().is_empty());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// The old commands are gone, with no aliases (James's rule): `mcp-servers`, `agents grant|revoke`, `agent`.
+#[test]
+fn the_old_commands_are_gone() {
+    let core = Core::start(vec![]);
+    let home = scratch("old", &core);
+    for args in [
+        &["mcp-servers", "list"][..],
+        &["agents", "grant", "scene", "linear"],
+        &["agents", "revoke", "scene", "linear"],
+        &["agent", "scene", "add", "terse"],
+        &["list", "--all"],
+    ] {
+        let out = pointman(&home, args, &[]);
+        assert!(!out.status.success(), "{args:?} still runs");
+    }
+    assert!(core.calls().is_empty());
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+/// `pointman mcp` is the sessions' plumbing, which Claude Code starts: the help has one MCP word for people, `add
+/// --url` (irohnix, thread 10562 [10850]).
+#[test]
+fn the_help_says_mcp_once() {
+    let core = Core::start(vec![]);
+    let home = scratch("help", &core);
+    let help = text(&pointman(&home, &["--help"], &[]).stdout);
+    let commands: Vec<&str> = help.lines().filter_map(|l| l.trim_start().split_whitespace().next()).collect();
+    assert!(commands.contains(&"add") && commands.contains(&"sign-in"), "{help}");
+    assert!(!commands.contains(&"mcp") && !commands.contains(&"mcp-servers"), "{help}");
+    assert!(pointman(&home, &["mcp", "--help"], &[]).status.success(), "still there for Claude Code");
     std::fs::remove_dir_all(home).unwrap();
 }
 

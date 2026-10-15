@@ -43,7 +43,8 @@ cargo clippy --all-targets -- -D warnings
 pointman node run | allow             the node (pointman-node's `run` and `allow`, below)
 pointman init [--node N] [--trust-device FP]   a new node here: agent.toml, your first device, its service, its key
 pointman node service install | remove   the Rust node's background service (launchd, systemd)
-pointman agents add | list | remove | grant | revoke   the agents this node wakes (wake.toml)
+pointman agents add | list | remove   the agents this node wakes (wake.toml)
+pointman grant | revoke <name> <agent…>   an extension or MCP server for agents (as you)
 pointman spawn | despawn NAME …       /spawn and /despawn, as you; an agent that runs here opens here
 pointman status [--nodes N,…|all]     core and this node (or those named, or every one)
 pointman restart                      this machine's node services, Python's and Rust's

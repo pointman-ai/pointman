@@ -715,8 +715,8 @@ rather than Markdown on GitHub (James, thread 868 [1922]; the apps' side is loup
 - **Apps:** Settings › Extensions lists every extension with where it runs, the machines running it, and what
   could be added where. `GET /v1/workspaces/{ws}/nodes` gives each node's `extensions` (`{id, version, state}`, from the
   stream or the Python node's heartbeat), for a machine's own page.
-- **CLI:** `pointman list --all` prints the same list as Settings, running ones first, with each machine's
-  state, read with the node's own token (MB-238; `integrations` is its old name); `pointman nodes` adds a
+- **CLI:** `pointman list` prints the same list as Settings, running ones first, with each machine's
+  state and the workspace's MCP servers (kind `mcp`), read with the node's own token (MB-238; `integrations` is its old name); `pointman nodes` adds a
   `runs …` line per node:
 
   ```
