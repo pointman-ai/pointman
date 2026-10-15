@@ -296,7 +296,7 @@ const LONGEST_ITEM: usize = 200;
 const LONGEST: usize = 2000;
 /// Or a list of at most [`MOST_ITEMS`] tables (thread 649 [11146]), each of at most this many keys …
 const MOST_FIELDS: usize = 16;
-/// … of at most this many characters each.
+/// … each shaped like a part of a setting's name, of at most this many characters ([`field_name`]).
 const LONGEST_FIELD: usize = 32;
 /// A sidebar group's name, once trimmed: at most this many characters.
 const LONGEST_GROUP: usize = 64;
@@ -507,12 +507,13 @@ fn storable(key: &str, v: &Value) -> Result<(), String> {
     }
     Err(format!(
         "{key}: core keeps true or false, a number, a string of at most {LONGEST} characters, or a list of at most \
-         {MOST_ITEMS} strings of at most {LONGEST_ITEM} characters each or of at most {MOST_ITEMS} tables"
+         {MOST_ITEMS} strings of at most {LONGEST_ITEM} characters each or of at most {MOST_ITEMS} tables (their keys \
+         lowercase, like a setting name's parts)"
     ))
 }
 
-/// One table of a list of them, as core keeps it: at most 16 keys of at most 32 characters, each true or false,
-/// a finite number, a string of at most 200 characters, or a list of at most 64 of those; never a table in it.
+/// One table of a list of them, as core keeps it: at most 16 keys ([`field_name`]), each true or false, a finite
+/// number, a string of at most 200 characters, or a list of at most 64 of those; never a table in it.
 fn table(v: &Value) -> bool {
     fn scalar(x: &Value) -> bool {
         match x {
@@ -524,8 +525,16 @@ fn table(v: &Value) -> bool {
     }
     let field = |x: &Value| scalar(x) || x.as_array().is_some_and(|l| l.len() <= MOST_ITEMS && l.iter().all(scalar));
     v.as_object().is_some_and(|t| {
-        t.len() <= MOST_FIELDS && t.iter().all(|(k, x)| k.chars().count() <= LONGEST_FIELD && field(x))
+        t.len() <= MOST_FIELDS && t.iter().all(|(k, x)| field_name(k) && field(x))
     })
+}
+
+/// A table's key as core takes it (shipwright, thread 649 [11364]): shaped like a part of a setting's name,
+/// `[a-z][a-z0-9_]{0,31}`, so app.toml writes it bare.
+fn field_name(k: &str) -> bool {
+    (1..=LONGEST_FIELD).contains(&k.len())
+        && k.starts_with(|c: char| c.is_ascii_lowercase())
+        && k.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
 }
 
 /// A theme you can wear: a built-in one, or one in your themes folder (~/.config/pointman/themes/<id>.toml,
@@ -1810,12 +1819,13 @@ pub mod tests {
         assert!(check(groups, &lots(64)).is_ok() && check(groups, &lots(65)).unwrap_err().contains("at most 64 groups"));
     }
 
-    /// Core's rule for what it keeps (person_config.check): a list of strings, or of tables of short keys whose
-    /// values are true or false, numbers, short strings or lists of those; never a table in a table.
+    /// Core's rule for what it keeps (person_config.check): a list of strings, or of tables whose keys are shaped
+    /// like a setting name's parts (so app.toml writes them bare, [11364]) and whose values are true or false,
+    /// numbers, short strings or lists of those; never a table in a table.
     #[test]
     fn core_keeps_lists_of_strings_or_of_small_tables() {
         assert!(storable("app.x", &json!([{"name": "Work", "channels": [3, 5], "folded": true, "tags": ["a", 1, false]}])).is_ok());
-        assert!(storable("app.x", &json!([{"k".repeat(32): 1}])).is_ok());
+        assert!(storable("app.x", &json!([{"k".repeat(32): 1, "a_2": 1}])).is_ok());
         let fields = |n: usize| Value::Object((0..n).map(|i| (format!("k{i}"), json!(i))).collect());
         assert!(storable("app.x", &json!([fields(16)])).is_ok());
         for bad in [
@@ -1823,6 +1833,13 @@ pub mod tests {
             json!([{"channels": [[3]]}]),
             json!([{"name": "s".repeat(201)}]),
             json!([{"k".repeat(33): 1}]),
+            json!([{"": 1}]),
+            json!([{"a b": 1}]),
+            json!([{"a\"b": 1}]),
+            json!([{"Name": 1}]),
+            json!([{"1st": 1}]),
+            json!([{"a-b": 1}]),
+            json!([{"é": 1}]),
             json!([fields(17)]),
             json!([{"channels": (0..65).collect::<Vec<_>>()}]),
             Value::Array(vec![json!({"name": "Work"}); 65]),

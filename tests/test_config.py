@@ -71,10 +71,11 @@ def test_core_keeps_a_persons_settings_to_a_size(env):  # noqa: F811
 
 def test_a_list_of_tables_is_kept_as_sent(env):  # noqa: F811
     """James, thread 649 [11146]: app.sidebar.groups, the sidebar's groups of channels, is a list of tables; core
-    keeps one as it comes, to a size, as it keeps everything else (the clients check what the groups say)."""
+    keeps one as it comes, to a size, as it keeps everything else (the clients check what the groups say), its keys
+    shaped like a setting name's parts so app.toml writes them bare (shipwright, [11364])."""
     c, james = env["client"], env["james"]
     groups = [{"name": "Work", "channels": [3, 5], "folded": True}, {"name": "Later", "channels": [], "x": 0.5},
-              {"name": "s" * 200, "channels": [9], "tags": ["a", True, 1]}]
+              {"name": "s" * 200, "channels": [9], "tags": ["a", True, 1], "k" + "_2" * 15 + "x": 1}]  # 32 characters
     r = c.put("/v1/me/config", headers=james, json={"version": 0, "values": {"app.sidebar.groups": groups}})
     assert r.status_code == 200, r.text
     assert r.json()["values"]["app.sidebar.groups"] == groups
@@ -86,6 +87,7 @@ def test_a_list_of_tables_is_kept_as_sent(env):  # noqa: F811
                 [{"name": "s" * 201}],                                       # a string over 200
                 [{f"k{i}": 1 for i in range(17)}],                           # over 16 keys
                 [{"k" * 33: 1}],                                             # a key over 32 characters
+                *([{k: 1}] for k in ("", "a b", 'a"b', "Name", "1st", "a-b", "é")),  # not shaped like a key's part
                 [{"name": "Work", "channels": list(range(65))}],             # a list over 64
                 [one, "Work"]):                                              # tables and strings mixed
         r = c.put("/v1/me/config", headers=james, json={"version": 1, "values": {"app.sidebar.groups": bad}})
