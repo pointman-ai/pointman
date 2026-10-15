@@ -1,7 +1,9 @@
+import AVFoundation
 import Foundation
 import ImageIO
 import SwiftUI
 import UIKit
+import UniformTypeIdentifiers
 
 /// The sizes the server resizes images to (`/media/...?w=`), matching server/renditions.py.
 /// Asking for the size an image is shown at, instead of the original, makes a big render a
@@ -56,13 +58,14 @@ actor MediaCache {
         best.totalCostLimit = 120 * 1024 * 1024
     }
 
-    nonisolated static func key(_ file: FileRef, _ maxPixel: CGFloat?) -> String {
-        "\(file.sha256)-\(Int(maxPixel ?? 0))"
+    /// `still`: a video's first frame made here (`still(_:url:maxPixel:)`), not the file itself.
+    nonisolated static func key(_ file: FileRef, _ maxPixel: CGFloat?, still: Bool = false) -> String {
+        "\(file.sha256)\(still ? "-still" : "")-\(Int(maxPixel ?? 0))"
     }
 
     /// Already in memory at this size: no waiting.
-    nonisolated func cached(_ file: FileRef, maxPixel: CGFloat?) -> UIImage? {
-        memory.object(forKey: MediaCache.key(file, maxPixel) as NSString)
+    nonisolated func cached(_ file: FileRef, maxPixel: CGFloat?, still: Bool = false) -> UIImage? {
+        memory.object(forKey: MediaCache.key(file, maxPixel, still: still) as NSString)
     }
 
     /// The sharpest version of this file already in memory, at any size.
@@ -86,6 +89,45 @@ actor MediaCache {
         inflight[key] = nil
         if let image { remember(image, key: key, sha: file.sha256) }
         return image
+    }
+
+    /// A video's first frame, for a video shared as it is (no poster came with it: `Version.original`):
+    /// made here from the file (AVAssetImageGenerator reads just its start), kept beside the images as
+    /// `<hash>-still`, so each video's is made once.
+    func still(_ file: FileRef, url: URL, maxPixel: CGFloat?) async -> UIImage? {
+        let key = MediaCache.key(file, maxPixel, still: true)
+        if let hit = memory.object(forKey: key as NSString) { return hit }
+        if let task = inflight[key] { return await task.value }
+        let made = imageDir.appendingPathComponent("\(file.sha256)-still")
+        let task = Task.detached(priority: .userInitiated) { () -> UIImage? in
+            if !FileManager.default.fileExists(atPath: made.path) {
+                guard let frame = await MediaCache.firstFrame(url) else { return nil }
+                MediaCache.writeJPEG(frame, to: made)
+            }
+            return MediaCache.decode(made, maxPixel: maxPixel)
+        }
+        inflight[key] = task
+        let image = await task.value
+        inflight[key] = nil
+        if let image { remember(image, key: key, sha: "\(file.sha256)-still") }
+        return image
+    }
+
+    /// The frame a video starts on, at most 1280 px on its long side; nil when it can't be read.
+    nonisolated static func firstFrame(_ url: URL) async -> CGImage? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.appliesPreferredTrackTransform = true
+        generator.maximumSize = CGSize(width: 1280, height: 1280)
+        return try? await generator.image(at: .zero).image
+    }
+
+    /// Written aside and moved in, so a reader never decodes half a file.
+    private nonisolated static func writeJPEG(_ image: CGImage, to url: URL) {
+        let part = url.appendingPathExtension("part-\(UUID().uuidString)")
+        guard let dest = CGImageDestinationCreateWithURL(part as CFURL, UTType.jpeg.identifier as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.85] as CFDictionary)
+        if CGImageDestinationFinalize(dest) { try? FileManager.default.moveItem(at: part, to: url) }
+        try? FileManager.default.removeItem(at: part)
     }
 
     private nonisolated func remember(_ image: UIImage, key: String, sha: String) {
@@ -226,14 +268,18 @@ struct RemoteImage: View {
     var maxPixel: CGFloat? = 800
     var contentMode: ContentMode = .fill
     var placeholder: FileRef? = nil
+    /// `file` is a video: its first frame, made here (a video shared as it is has no poster)
+    var still = false
     @State private var loaded: (key: String, image: UIImage)?
     @State private var failed = false
 
-    private var key: String? { file.map { MediaCache.key($0, maxPixel) } }
+    private var key: String? { file.map { MediaCache.key($0, maxPixel, still: still) } }
 
     var body: some View {
-        let exact = (loaded?.key == key ? loaded?.image : nil) ?? file.flatMap { MediaCache.shared.cached($0, maxPixel: maxPixel) }
-        let shown = exact ?? MediaCache.shared.anyCached(file?.sha256) ?? MediaCache.shared.anyCached(placeholder?.sha256)
+        let exact = (loaded?.key == key ? loaded?.image : nil)
+            ?? file.flatMap { MediaCache.shared.cached($0, maxPixel: maxPixel, still: still) }
+        let shown = exact ?? MediaCache.shared.anyCached(file.map { still ? "\($0.sha256)-still" : $0.sha256 })
+            ?? MediaCache.shared.anyCached(placeholder?.sha256)
         ZStack {
             if let shown {
                 Image(uiImage: shown).resizable().aspectRatio(contentMode: contentMode)
@@ -248,7 +294,8 @@ struct RemoteImage: View {
         .task(id: key) {
             guard let file, let key, let api = model.api else { return }
             if exact != nil { return }
-            let image = await MediaCache.shared.image(file, url: api.url(file.url), maxPixel: maxPixel)
+            let image = still ? await MediaCache.shared.still(file, url: api.media(file), maxPixel: maxPixel)
+                              : await MediaCache.shared.image(file, url: api.url(file.url), maxPixel: maxPixel)
             if let image { loaded = (key, image) }
             failed = image == nil && shown == nil
         }

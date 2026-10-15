@@ -225,6 +225,12 @@ struct Attachment: Codable, Hashable {
     let version: Version?
 
     var thumb: FileRef? { version?.thumb }
+    /// What it's drawn as: its kind, or for a file shared as it is, what the file is (`Version.asIs`).
+    /// The version decides, not the asset: v1 of asset 1741 was an mp4 as is and v2 a video.
+    var shows: String { version?.asIs?.kind ?? asset.kind }
+    /// The file to show as a card (FileCard) when there's no picture: one shared as it is that's no image,
+    /// video or sound this device plays, or any other "other" file without a thumb. Never an empty box.
+    var fileCard: FileRef? { shows == "other" && thumb == nil ? (version?.original ?? version?.files.first) : nil }
 
     /// Opens the version that was attached; a note's message also jumps to the note's moment.
     /// Inside the thread, so swiping goes to the thread's other files.

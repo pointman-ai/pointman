@@ -1,4 +1,7 @@
+import AVFoundation
 import Foundation
+import ImageIO
+import UniformTypeIdentifiers
 
 // Mirrors the server's JSON (snake_case keys are converted by the decoder).
 
@@ -58,6 +61,58 @@ struct Version: Codable, Hashable, Identifiable {
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var duration: Double? {
         meta["duration"]?.double ?? file("video")?.duration ?? file("audio")?.duration
+    }
+
+    /// A file shared as it is (`share_file(as_is=True)`, `pointman share --as-is`): its one original,
+    /// role "file", in its real mime, with no thumb or player copy made from it. nil for anything else.
+    var original: FileRef? {
+        thumb == nil && file("video") == nil && file("audio") == nil ? file("file") : nil
+    }
+    /// How a file shared as it is shows (James, 1018 [10831]: an mp4 so shared was an empty box).
+    var asIs: AsIs? { original.map { AsIs.of(mime: $0.mime, name: $0.name) } }
+    /// What plays: the player's copy, or a video or sound shared as it is.
+    var videoFile: FileRef? { file("video") ?? (asIs == .video ? original : nil) }
+    var audioFile: FileRef? { file("audio") ?? (asIs == .audio ? original : nil) }
+    /// The picture to view: an image's, or one shared as it is.
+    var pictureFile: FileRef? { file("image") ?? (asIs == .image ? original : nil) }
+}
+
+/// What a file shared as it is shows as, from its mime (its name's extension when that's missing or
+/// generic): a video or sound only when this device plays that type, an image only when it draws it,
+/// and a file card for anything else (a .webm, a .zip), never an empty box.
+enum AsIs: Equatable {
+    /// a poster from its first frame, made here (MediaCache.still), and the video player
+    case video
+    /// the picture itself
+    case image
+    /// the audio player
+    case audio
+    /// its icon, name and size, and Open (Quick Look)
+    case file
+
+    static func of(mime: String?, name: String) -> AsIs {
+        var m = (mime ?? "").lowercased().split(separator: ";").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        if m.isEmpty || m == "application/octet-stream",
+           let byName = UTType(filenameExtension: (name as NSString).pathExtension)?.preferredMIMEType {
+            m = byName
+        }
+        if m.hasPrefix("video/") { return AVURLAsset.isPlayableExtendedMIMEType(m) ? .video : .file }
+        if m.hasPrefix("audio/") { return AVURLAsset.isPlayableExtendedMIMEType(m) ? .audio : .file }
+        if m.hasPrefix("image/"), let type = UTType(mimeType: m),
+           (CGImageSourceCopyTypeIdentifiers() as? [String] ?? []).contains(type.identifier) {
+            return .image
+        }
+        return .file
+    }
+
+    /// as an asset's kind: what the views draw it as
+    var kind: String {
+        switch self {
+        case .video: "video"
+        case .image: "image"
+        case .audio: "audio"
+        case .file: "other"
+        }
     }
 }
 

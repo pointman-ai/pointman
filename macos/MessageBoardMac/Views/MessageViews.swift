@@ -415,7 +415,7 @@ struct AttachmentsView: View {
         let atts = message.attachments
         if atts.count == 1, let only = atts.first {
             VStack(alignment: .leading, spacing: Space.s) {
-                if only.asset.kind == "video" {        // plays in the card (InlineVideo.swift)
+                if only.shows == "video" || only.fileCard != nil {   // plays in the card, or opens (InlineVideo.swift)
                     AttachmentCard(attachment: only, playing: message)
                         .modifier(AttachmentMenu(attachment: only, message: message, withOpen: true))
                 } else {
@@ -468,18 +468,20 @@ struct AttachmentTile: View {
     let attachment: Attachment
 
     var body: some View {
+        let shows = attachment.shows
         ZStack {
-            if attachment.asset.kind == "audio" {
-                RemoteImage(file: attachment.version?.file("waveform"), maxPixel: 320, contentMode: .fit)
-                    .padding(4).background(Color(white: 0.1))
+            if let file = attachment.fileCard {
+                FileCard(file: file, name: attachment.asset.title, tile: true)
+            } else if shows == "audio" {
+                Waveform(file: attachment.version?.file("waveform"), maxPixel: 320).padding(4).background(Color(white: 0.1))
             } else {
-                RemoteImage(file: attachment.thumb, maxPixel: 320)
+                FileStill(version: attachment.version, maxPixel: 320)
             }
         }
         .fillBox(1)
         .overlay(alignment: .bottomLeading) {
-            if attachment.asset.kind != "image" {
-                Image(systemName: Kind.icon(attachment.asset.kind)).font(.caption2.weight(.bold))
+            if shows != "image" && attachment.fileCard == nil {
+                Image(systemName: Kind.icon(shows)).font(.caption2.weight(.bold))
                     .foregroundStyle(.white).padding(4)
                     .background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 4)).padding(4)
             }
@@ -489,38 +491,20 @@ struct AttachmentTile: View {
 
 struct AttachmentCard: View {
     let attachment: Attachment
-    /// its post, for a video that plays in the card (InlineVideo.swift); the card opens the file otherwise
+    /// its post, for a card with buttons of its own (a video that plays in it, a file's Open: InlineVideo.swift):
+    /// its title bar opens the file then; the whole card does otherwise
     var playing: Message? = nil
 
     var body: some View {
         let a = attachment.asset, v = attachment.version
-        let inline = playing != nil && a.kind == "video"
-        let aspect = inline ? InlineVideo.aspect(attachment) : min(max((v?.thumb?.aspect ?? 16 / 9), 0.75), 2.2)
-        let started = playing.map { InlineVideo.shared.current == .init(message: $0.id, asset: a.id) } ?? false
+        let inline = playing != nil && attachment.shows == "video"
         VStack(alignment: .leading, spacing: 0) {
-            Group {
-                if inline, let playing {
-                    InlineVideoArea(attachment: attachment, message: playing) { RemoteImage(file: attachment.thumb, maxPixel: 900) }
-                        .clickable()
-                } else {
-                    picture(a, v)
-                }
+            if let file = attachment.fileCard {
+                FileCard(file: file)
+            } else {
+                media(inline: inline)
             }
-            .fillBox(a.kind == "audio" ? 3 : aspect)
-            .overlay(alignment: .topLeading) { if !started { KindBadge(kind: a.kind).padding(8) } }
-            .overlay(alignment: .topTrailing) {
-                if inline, let playing {
-                    ExpandFileButton(route: attachment.route(in: playing)).clickable().help("Open the file").padding(6)
-                }
-            }
-            .overlay(alignment: .bottomTrailing) {
-                if let d = v?.duration, a.kind != "image", !started {
-                    Text(Fmt.timecode(d)).font(.caption2.monospacedDigit().weight(.semibold))
-                        .padding(.horizontal, 6).padding(.vertical, 3)
-                        .background(.black.opacity(0.6), in: Capsule()).foregroundStyle(.white).padding(8)
-                }
-            }
-            if inline, let playing {
+            if let playing {
                 NavigationLink(value: attachment.route(in: playing)) { titleBar(a, v) }.buttonStyle(.plain).clickable()
             } else {
                 titleBar(a, v)
@@ -532,19 +516,48 @@ struct AttachmentCard: View {
         .frame(maxWidth: 420, alignment: .leading)
     }
 
+    /// The picture, or the video playing in its place, with its kind and length.
+    private func media(inline: Bool) -> some View {
+        let a = attachment.asset, v = attachment.version, shows = attachment.shows
+        let aspect = inline ? InlineVideo.aspect(attachment) : min(max((v?.thumb?.aspect ?? v?.original?.aspect ?? 16 / 9), 0.75), 2.2)
+        let started = playing.map { InlineVideo.shared.current == .init(message: $0.id, asset: a.id) } ?? false
+        return Group {
+            if inline, let playing {
+                InlineVideoArea(attachment: attachment, message: playing) { FileStill(version: v, maxPixel: 900) }
+                    .clickable()
+            } else {
+                picture(shows, v)
+            }
+        }
+        .fillBox(shows == "audio" ? 3 : aspect)
+        .overlay(alignment: .topLeading) { if !started { KindBadge(kind: shows).padding(8) } }
+        .overlay(alignment: .topTrailing) {
+            if inline, let playing {
+                ExpandFileButton(route: attachment.route(in: playing)).clickable().help("Open the file").padding(6)
+            }
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if let d = v?.duration, shows != "image", !started {
+                Text(Fmt.timecode(d)).font(.caption2.monospacedDigit().weight(.semibold))
+                    .padding(.horizontal, 6).padding(.vertical, 3)
+                    .background(.black.opacity(0.6), in: Capsule()).foregroundStyle(.white).padding(8)
+            }
+        }
+    }
+
     /// The still (or the waveform), with a play mark for what plays on the file page.
-    @ViewBuilder private func picture(_ a: Asset, _ v: Version?) -> some View {
+    @ViewBuilder private func picture(_ shows: String, _ v: Version?) -> some View {
         ZStack {
-            if a.kind == "audio" {
-                RemoteImage(file: v?.file("waveform"), maxPixel: 900, contentMode: .fit)
+            if shows == "audio" {
+                Waveform(file: v?.file("waveform"), maxPixel: 900, symbol: false)
                     .padding(.horizontal, 10).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(Color(white: 0.1))
             } else {
-                RemoteImage(file: attachment.thumb, maxPixel: 900)
+                FileStill(version: v, maxPixel: 900)
             }
         }
         .overlay {
-            if ["video", "timeline", "audio"].contains(a.kind) {
+            if ["video", "timeline", "audio"].contains(shows) {
                 Image(systemName: "play.fill").font(.title2).foregroundStyle(.white)
                     .padding(14).background(.black.opacity(0.45), in: Circle())
             }
