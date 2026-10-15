@@ -125,6 +125,26 @@ def test_an_agents_session_records_are_for_its_person(env):  # noqa: F811
     assert [r["id"] for r in mine(env)] == [other["id"]]
 
 
+def test_a_nodes_own_checks_are_for_the_machines_person(env):  # noqa: F811
+    bind(env)
+    ana = make_token(env["data"], "ana", "member", "human")
+    check = {"id": "studio/health/fseventsd", "state": "blocked", "kind": "setup", "app": "fseventsd",
+             "title": "fseventsd is at 13 GB: apps that watch files (dailies, Xcode, Spotlight) miss changes"}
+    # no person approved the machine's key: the workspace's owner's
+    assert report(env, check).json()["refused"] == []
+    assert [r["id"] for r in mine(env)] == [check["id"]]
+    assert mine({**env, "ana": ana}, "ana") == []
+    # Ana approved it: hers
+    sql(env, """INSERT INTO machine_keys (machine, public_key, token_name, updated_at, approved_key, approved_by)
+                VALUES ('studio', 'k', 'mac', 0, 'k', 'ana')""")
+    assert report(env, check).json()["refused"] == []
+    assert [r["id"] for r in mine({**env, "ana": ana}, "ana")] == [check["id"]]
+    assert mine(env) == []
+    # one that names its people keeps them
+    assert report(env, {**check, "for": ["james"]}).json()["refused"] == []
+    assert [r["id"] for r in mine(env)] == [check["id"]]
+
+
 def test_a_terminal_core_closed_hides_its_records_at_once(env):  # noqa: F811
     bind(env)
     sql(env, """INSERT INTO terminals (id, workspace_id, member_id, machine, kind, opened_at)

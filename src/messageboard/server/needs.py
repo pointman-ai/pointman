@@ -163,13 +163,25 @@ def agent_people(conn, workspace_id: int, handle: str) -> list[str]:
         (workspace_id,))]
 
 
+def machine_person(conn, machine: str) -> list[str]:
+    """Whose a node's own checks are: the machine's person, as its settings are (person_config.owner_of: who
+    approved its key, else its workspace's owner)."""
+    from . import person_config
+
+    member = person_config.owner_of(conn, machine)
+    row = conn.execute("SELECT handle FROM members WHERE id = ?", (member,)).fetchone() if member else None
+    return [row["handle"]] if row else []
+
+
 def fill_for(conn, workspace_id: int, machine: str, raws: list) -> list:
     """Who a node's records are for, where core knows better than the node: a terminal's
     (`<machine>/terminals/<term>/…`) are for whoever opened it, and one for a terminal core has closed is gone
-    already; an agent's session's (`<machine>/sessions/<handle>/…`) are for its person. Others say their own."""
+    already; an agent's session's (`<machine>/sessions/<handle>/…`) are for its person; the node's own checks
+    (`<machine>/health/…`, like fseventsd's memory) are the machine's person's unless they name theirs. Others
+    say their own."""
     if not isinstance(raws, list):
         return raws
-    opened = None
+    opened = checks = None
     out = []
     for raw in raws:
         parts = raw.get("id").split("/") if isinstance(raw, dict) and isinstance(raw.get("id"), str) else []
@@ -180,6 +192,10 @@ def fill_for(conn, workspace_id: int, machine: str, raws: list) -> list:
             raw = {**raw, "for": [opened[parts[2]]]}
         elif len(parts) >= 3 and parts[:2] == [machine, "sessions"]:
             raw = {**raw, "for": agent_people(conn, workspace_id, parts[2])}
+        elif len(parts) >= 3 and parts[:2] == [machine, "health"] and not raw.get("for"):
+            checks = machine_person(conn, machine) if checks is None else checks
+            if checks:
+                raw = {**raw, "for": checks}
         out.append(raw)
     return out
 
