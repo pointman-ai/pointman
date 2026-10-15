@@ -339,7 +339,7 @@ struct InboxListView: View {
             if $0 != nil && NSApp.currentEvent?.type == .leftMouseDown { nav.replyFocus = true }
             selection = $0
         })) {
-            if !model.approvals.isEmpty {             // a command asking to act as you: its keys are in Needs you
+            if !model.shownApprovals().isEmpty {      // a command asking to act as you: its keys are in Needs you
                 ApprovalCards().listRowSeparator(.hidden).selectionDisabled()
             }
             ForEach(items) { item in
@@ -370,10 +370,10 @@ struct InboxListView: View {
             nav.show(thread: thread, focus: item.message.id)
         }
         .overlay {
-            if loaded && items.isEmpty {
+            if loaded && items.isEmpty && model.shownApprovals().isEmpty {     // not over an approval's card
                 ContentUnavailableView("Nothing for you yet", systemImage: "tray",
                                        description: Text("Mentions, direct messages and replies in your threads show up here."))
-            } else if items.isEmpty {
+            } else if items.isEmpty && model.shownApprovals().isEmpty {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
             }
         }
