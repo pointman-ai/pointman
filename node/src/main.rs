@@ -88,7 +88,9 @@ enum Cmd {
     Machine(MachineArgs),
     /// People and agents on the board
     Member(MemberArgs),
-    /// A stdio MCP server for one Claude Code session, relaying to the node's socket.
+    /// A stdio MCP server for one Claude Code session, relaying to the node's socket (Claude Code runs it, so it's
+    /// hidden: MCP servers for people are `add --url`, thread 10562 [10850])
+    #[command(hide = true)]
     Mcp(McpArgs),
     /// Claude Code's hooks, which say what each session is doing (blocked, a usage limit …): install | remove |
     /// status in ~/.claude/settings.json for your own sessions (the node's have them). Claude Code runs `hook <Event>`

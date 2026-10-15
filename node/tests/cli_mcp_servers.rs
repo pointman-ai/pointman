@@ -564,6 +564,20 @@ fn the_old_commands_are_gone() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
+/// `pointman mcp` is the sessions' plumbing, which Claude Code starts: the help has one MCP word for people, `add
+/// --url` (irohnix, thread 10562 [10850]).
+#[test]
+fn the_help_says_mcp_once() {
+    let core = Core::start(vec![]);
+    let home = scratch("help", &core);
+    let help = text(&pointman(&home, &["--help"], &[]).stdout);
+    let commands: Vec<&str> = help.lines().filter_map(|l| l.trim_start().split_whitespace().next()).collect();
+    assert!(commands.contains(&"add") && commands.contains(&"sign-in"), "{help}");
+    assert!(!commands.contains(&"mcp") && !commands.contains(&"mcp-servers"), "{help}");
+    assert!(pointman(&home, &["mcp", "--help"], &[]).status.success(), "still there for Claude Code");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
 /// `pointman spawn` of an agent on this node opens Claude Code with the workspace's servers for it from core, as
 /// the node's woken runs get them, each secret opened with this machine's key; never one from ~/.claude.json
 /// (thread 10562 [10738]). Claude Code here is a script that keeps what it was given.
