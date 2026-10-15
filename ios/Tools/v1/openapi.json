@@ -2255,6 +2255,13 @@
        }
       ],
       "default": "all",
+      "description": "\"all\" (left out) or machines' names: your OAuth sign-in starts on one of them that the extension is on, and then works on every machine it's on. With `form`, they must come down to one machine",
+      "examples": [
+       "all",
+       [
+        "mac-m4"
+       ]
+      ],
       "title": "Nodes"
      }
     },
@@ -13031,7 +13038,7 @@
   },
   "/workspaces/{ws}/extensions/{ext}/sign-in": {
    "post": {
-    "description": "Sign in, for you (from an app). With `form`, one of an extension's accounts (MB-216): the machine's\nnode starts it; ask GET \u2026/sign-ins/{id} until it's `code`, open `url` (on any device), then send\nwhat the page shows to \u2026/sign-ins/{id}/code, and the value goes into the vault, sealed, never shown.\nWithout `form`, the extension's own sign-in (MB-237), `open` with its `url`: GitHub's App install,\nfor the whole workspace, or an MCP server's (Spacesheep), yours, whose link the machine's node makes\n(within 20 seconds; else follow `job`). With no machine, core picks the one running it (of several,\nthe one you haven't signed in on), since the tokens work only on the machine that signed in. Once\nit's done, the list's `sign_in` has that machine.",
+    "description": "Sign in, for you (from an app). With `form`, one of an extension's accounts (MB-216), on the one machine\n`nodes` comes down to: its node starts it; ask GET \u2026/sign-ins/{id} until it's `code`, open `url` (on any\ndevice), then send what the page shows to \u2026/sign-ins/{id}/code, and the value goes into the vault, sealed,\nnever shown. Without `form`, the extension's own sign-in (MB-237), `open` with its `url`: GitHub's App install,\nfor the whole workspace, or an OAuth MCP server's (one made with PUT, or a packaged one like Spacesheep), yours,\nwhose link a node makes (within 20 seconds; else follow `job`). Core picks that node from `nodes` (\"all\" when\nleft out): one the server is on, there now, and not signed in yet if it can. Once it's done, your tokens work\non every machine the server is on, those that join later too, and the list's `signed_in` has them.",
     "operationId": "startSignIn",
     "parameters": [
      {

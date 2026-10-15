@@ -407,6 +407,12 @@ final class McpServersTests: XCTestCase {
         XCTAssertEqual(replaced.nodes, .all)
         XCTAssertEqual(replaced.auth, .oauth)
         XCTAssertEqual(replaced.agents, ["loupe"], "a PUT keeps its grants")
+        // Sign In's body (`nodes`, once for every machine) is core's: with no node it says why, not 422
+        do {
+            _ = try await api.startSignIn(name)
+        } catch let e as BoardV1.Failure {
+            XCTAssertNotEqual(e.status, 422, e.message)
+        }
 
         try await api.revoke(name, from: "loupe")
         await model.refreshExtensions()
