@@ -665,6 +665,8 @@ final class SidebarCore: @unchecked Sendable {
 
 }
 
+Keychain.inMemory()                        // never the login Keychain: macOS asks James for each item a new build reads
+
 Task { @MainActor in
     let now = Date().timeIntervalSince1970
     // its own settings only, and none from the last run (a draft kept in the reply box, panels, yours)
