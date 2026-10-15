@@ -2007,14 +2007,14 @@
       "type": "string"
      },
      "state": {
-      "description": "running | starting | failed | off",
+      "description": "running | starting | failed | off; installed (a client)",
       "title": "State",
       "type": "string"
      },
      "status": {
       "additionalProperties": true,
       "default": {},
-      "description": "its latest status event, e.g. resolve.status or blender.status",
+      "description": "its latest status event, e.g. resolve.status or blender.status; a client's `how`: pointman (`pm add`'s copy), npm, cask, formula, native, nix, other",
       "title": "Status",
       "type": "object"
      },
@@ -9551,11 +9551,12 @@
      },
      "kind": {
       "default": "extension",
-      "description": "extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT \u2026/extensions/{id}, changed and removed the same way)",
+      "description": "extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT \u2026/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy)",
       "enum": [
        "extension",
        "behaviour",
-       "mcp"
+       "mcp",
+       "client"
       ],
       "title": "Kind",
       "type": "string"

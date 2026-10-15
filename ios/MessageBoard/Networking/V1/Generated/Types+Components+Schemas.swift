@@ -2874,11 +2874,11 @@ extension Components {
             internal var machine: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut/node`.
             internal var node: Swift.String
-            /// running | starting | failed | off
+            /// running | starting | failed | off; installed (a client)
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut/state`.
             internal var state: Swift.String?
-            /// its latest status event, e.g. resolve.status or blender.status
+            /// its latest status event, e.g. resolve.status or blender.status; a client's `how`: pointman (`pm add`'s copy), npm, cask, formula, native, nix, other
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut/status`.
             internal struct StatusPayload: Codable, Hashable, Sendable {
@@ -2898,7 +2898,7 @@ extension Components {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
-            /// its latest status event, e.g. resolve.status or blender.status
+            /// its latest status event, e.g. resolve.status or blender.status; a client's `how`: pointman (`pm add`'s copy), npm, cask, formula, native, nix, other
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionOnNodeOut/status`.
             internal var status: Components.Schemas.ExtensionOnNodeOut.StatusPayload?
@@ -2914,8 +2914,8 @@ extension Components {
             ///   - events: each event kind's latest, as the node last sent it, e.g. rota.accounts (Python nodes' heartbeats; loupe, thread 2255 [3517])
             ///   - machine:
             ///   - node:
-            ///   - state: running | starting | failed | off
-            ///   - status: its latest status event, e.g. resolve.status or blender.status
+            ///   - state: running | starting | failed | off; installed (a client)
+            ///   - status: its latest status event, e.g. resolve.status or blender.status; a client's `how`: pointman (`pm add`'s copy), npm, cask, formula, native, nix, other
             ///   - version:
             ///   - via: stream (the Rust node) | heartbeat (the Python node)
             internal init(
@@ -13094,15 +13094,16 @@ extension Components {
             internal var headers: Components.Schemas.WorkspaceExtensionOut.HeadersPayload?
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/id`.
             internal var id: Swift.String
-            /// extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way)
+            /// extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy)
             ///
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/kind`.
             internal enum KindPayload: String, Codable, Hashable, Sendable, CaseIterable {
                 case _extension = "extension"
                 case behaviour = "behaviour"
                 case mcp = "mcp"
+                case client = "client"
             }
-            /// extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way)
+            /// extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy)
             ///
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/kind`.
             internal var kind: Components.Schemas.WorkspaceExtensionOut.KindPayload?
@@ -13273,7 +13274,7 @@ extension Components {
             ///   - files: file types it understands
             ///   - headers: mcp: an http server's headers, each a vault secret (secret:NAME), never a value
             ///   - id:
-            ///   - kind: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way)
+            ///   - kind: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy)
             ///   - name:
             ///   - nodes: the workspace's nodes that have it
             ///   - oauth: mcp: signed in to, per person (POST …/extensions/{id}/sign-in)
