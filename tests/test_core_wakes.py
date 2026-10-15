@@ -341,6 +341,46 @@ def test_a_wake_or_prompt_its_node_refuses_gives_its_posts_back(core):
         assert "and the barn" not in again["params"]["prompt"]
 
 
+def test_posts_given_back_dont_hide_new_ones(core):
+    """James, thread 1018 [10709]: one refused wake (13 Oct) gave @rtx-render's posts back, and its waker read its
+    inbox from before them, 50 at a time: the same 50 old posts every look, so nothing new ever woke it, 85 posts
+    over two days. What's new wakes it, and the newest given-back posts go along with it."""
+    from messageboard.server import db
+    from messageboard.server.wake_prompts import PROMPT_ITEMS
+
+    c, mac, james = core["c"], core["mac"], core["james"]
+    ch = general(c, james)
+    with node(c, mac) as ws:
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"})   # first sight: baseline
+        time.sleep(0.3)
+        thread(c, james, ch, "Loft", "@scene relight the loft")
+        wake = command(ws)
+        assert wake["kind"] == "agent.wake", queue(core, wake)
+        why = "herdr session board didn't come up"
+        c.patch(f"/api/requests/{wake['id']}", headers=mac, json={"status": "failed", "message": why})
+        c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac, json={"status": "failed", "error": why})
+    # away from its node, 60 more posts for it, which its waker has looked past (as rtx-render's had, over posts
+    # in its threads that weren't for it): more than one window of 50 between what was given back and now
+    old = [thread(c, james, ch, f"Old {n}", f"@scene old {n}") for n in range(60)]
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        conn.execute("UPDATE core_wakes SET last_id = ? WHERE handle = 'scene'", (old[-1]["id"],))
+        assert conn.execute("SELECT given_back FROM core_wakes WHERE handle = 'scene'").fetchone()[0]
+    finally:
+        conn.close()
+
+    with node(c, mac) as ws:
+        new = thread(c, james, ch, "Ideas", "@scene lets brainstorm some ideas")
+        wake = command(ws)
+        assert wake["kind"] == "agent.wake", queue(core, wake)
+        prompt = wake["params"]["prompt"]
+        assert "lets brainstorm some ideas" in prompt and wake["params"]["thread"] == new["id"]
+        # the newest of what was given back fill the rest of its prompt; the older ones don't
+        newest = 60 - (PROMPT_ITEMS - 1)
+        assert "@scene old 59" in prompt and f"@scene old {newest}" in prompt, prompt
+        assert f"@scene old {newest - 1}" not in prompt and "relight the loft" not in prompt
+
+
 def test_a_mention_refused_because_the_session_is_stuck_on_a_question_is_said(core):
     """thread 7940 [9786]: shipwright, loupe and nodemove sat on Claude Code's start-up question for up to 31
     hours; their node refused every mention as "asking a question (blocked)", and the board said nothing. Now

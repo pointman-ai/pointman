@@ -155,9 +155,10 @@ def _queue(conn, kind: str, params: dict, machine: str | None, member_id: int | 
                         (kind, json.dumps(params), member_id, machine, first, t, t)).fetchone()[0]
 
 
-# where each agent's waking reads its inbox from: where it has got to, or before the posts given back, so
-# the next wake carries them (tick)
-FROM = "SELECT handle, LEAST(last_id, COALESCE(given_back - 1, last_id)) FROM core_wakes"
+# where each agent's waking reads its inbox from: where it has got to. Posts given back from before that are read
+# on their own, when something new wakes it (tick): read from before them, a window of 50 old posts hid every new
+# one, and @rtx-render didn't wake for two days after one refused wake (James, thread 1018 [10709])
+FROM = "SELECT handle, last_id FROM core_wakes"
 
 
 def give_back(conn, request) -> None:
@@ -270,9 +271,13 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
         woke = items[0]                 # what woke it: the run's thread
         if row["given_back"]:
             # what a refused wake or prompt gave back goes with what woke it now: it doesn't wake it alone
-            # (run_ended does, once), but the inbox moves past it with this one
-            items = [i for i in waiting if row["given_back"] <= i["id"] <= row["last_id"] and i["author"] not in daemons
-                     and not i.get("thanks") and not i.get("skip")] + items
+            # (run_ended does, once), but the inbox moves past it with this one. The newest of it fill what's left
+            # of the prompt after what's new; older ones leave the inbox with it, still in their threads
+            room = PROMPT_ITEMS - len(items)
+            back = [i for r, why in board.inbox(conn, m["id"], since=row["given_back"] - 1, limit=200)
+                    if r["id"] <= row["last_id"] and (i := board.wake_item(conn, r, why, handle))
+                    and i["author"] not in daemons and not i.get("thanks") and not i.get("skip")] if room > 0 else []
+            items = back[len(back) - room:] + items if back else items
         running = conn.execute("""SELECT id, status FROM agent_runs WHERE member_id = ?
                                   AND status IN ('running', 'cancelling') ORDER BY id DESC LIMIT 1""",
                                (m["id"],)).fetchone()
