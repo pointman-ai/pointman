@@ -94,3 +94,17 @@ key = "app.today.sections"
 type = "sections"
 default = ["rings", "needs_you", "todos", "done"]
 doc = "Today's sections, in the order shown: core's `rings`, `needs_you` (waiting on you), `todos` and `done` (done today), and an extension's as `ext:<extension>/<id>`. One that isn't listed isn't shown. Set it in app.toml (`[today] sections = [...]`) or with `pointman config set app.today.sections todos,needs_you,done`; `GET …/today?available=1` lists the ids you can use."
+
+# James, thread 649 [11146]: a sidebar you arrange: sections that fold, and channels in groups of your own
+[[setting]]
+key = "app.sidebar.folded"
+type = "enums"
+values = ["projects", "channels"]
+default = []
+doc = "The sidebar's sections you've folded, showing only their heading: `projects`, `channels`."
+
+[[setting]]
+key = "app.sidebar.groups"
+type = "channel_groups"
+default = []
+doc = "Your groups of channels in the sidebar, in order: each a `[[sidebar.groups]]` table with its `name`, its `channels` (their ids, in order) and whether it's `folded`. Channels in no group are listed under Channels after the groups. The Mac's sidebar sets it as you arrange it."

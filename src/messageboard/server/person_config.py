@@ -24,8 +24,10 @@ from . import audit, db
 KEY = re.compile(r"app(\.[a-z][a-z0-9_]{0,31}){1,6}")
 MOST_KEY = 128              # characters in a key
 MOST_STRING = 2000          # characters in a string value
-MOST_LIST = 64              # strings in a list value
+MOST_LIST = 64              # strings, or tables, in a list value
 MOST_ITEM = 200             # characters in each of them
+MOST_FIELDS = 16            # keys in each table (James, thread 649 [11146]: the sidebar's groups)
+MOST_FIELD = 32             # characters in each of those
 MOST_KEYS = 1000            # settings a person has
 MOST_BYTES = 64 << 10       # all of them, as JSON
 BUILT_IN = ("mobile", "desktop")
@@ -54,10 +56,33 @@ def check(key: str, value):
             raise Refused(400, f"{key}: a string of at most {MOST_STRING} characters")
         return value
     if isinstance(value, list):
-        if len(value) > MOST_LIST or not all(isinstance(v, str) and len(v) <= MOST_ITEM for v in value):
-            raise Refused(400, f"{key}: a list of at most {MOST_LIST} strings, each at most {MOST_ITEM} characters")
-        return value
-    raise Refused(400, f"{key}: a setting is true or false, a number, a string or a list of strings")
+        if len(value) <= MOST_LIST and all(isinstance(v, str) and len(v) <= MOST_ITEM for v in value):
+            return value
+        if len(value) <= MOST_LIST and all(_table(v) for v in value):
+            return value
+        raise Refused(400, f"{key}: a list of at most {MOST_LIST} strings, each at most {MOST_ITEM} characters, or of "
+                           f"at most {MOST_LIST} tables (at most {MOST_FIELDS} keys of at most {MOST_FIELD} "
+                           f"characters, each true or false, a number, a string of at most {MOST_ITEM} characters "
+                           f"or a list of at most {MOST_LIST} of those)")
+    raise Refused(400, f"{key}: a setting is true or false, a number, a string, a list of strings or a list of tables")
+
+
+def _scalar(v) -> bool:
+    """True or false, a finite number or a string of at most MOST_ITEM characters: what a table's values are."""
+    if isinstance(v, (bool, int)):
+        return True
+    if isinstance(v, float):
+        return math.isfinite(v)
+    return isinstance(v, str) and len(v) <= MOST_ITEM
+
+
+def _table(v) -> bool:
+    """One table of a list of them, like a sidebar group: at most MOST_FIELDS short keys, each a scalar or a list
+    of at most MOST_LIST of them; never a table in a table."""
+    return (isinstance(v, dict) and len(v) <= MOST_FIELDS
+            and all(isinstance(k, str) and len(k) <= MOST_FIELD for k in v)
+            and all(_scalar(x) or (isinstance(x, list) and len(x) <= MOST_LIST and all(map(_scalar, x)))
+                    for x in v.values()))
 
 
 def devices(conn, member_id: int) -> list[dict]:
