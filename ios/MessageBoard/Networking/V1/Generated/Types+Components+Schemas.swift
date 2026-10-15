@@ -1090,6 +1090,23 @@ extension Components {
                 case status
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ChannelChanges`.
+        internal struct ChannelChanges: Codable, Hashable, Sendable {
+            /// its new name: lower case, dashes for spaces
+            ///
+            /// - Remark: Generated from `#/components/schemas/ChannelChanges/name`.
+            internal var name: Swift.String
+            /// Creates a new `ChannelChanges`.
+            ///
+            /// - Parameters:
+            ///   - name: its new name: lower case, dashes for spaces
+            internal init(name: Swift.String) {
+                self.name = name
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case name
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ChannelOut`.
         internal struct ChannelOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ChannelOut/id`.
@@ -2179,7 +2196,7 @@ extension Components {
             internal var at: Swift.String
             /// - Remark: Generated from `#/components/schemas/EventOut/channel`.
             internal var channel: Swift.String?
-            /// channel.updated: the channel as GET …/channels lists it for you now (null: archived, or not one you see)
+            /// channel.updated, channel.restored: the channel as GET …/channels lists it for you now (null: archived, deleted, or not one you see)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/channel_info`.
             internal var channelInfo: Components.Schemas.ChannelOut?
@@ -2279,7 +2296,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/today`.
             internal var today: Components.Schemas.TodayUpdated?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`)
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -2295,7 +2312,7 @@ extension Components {
             ///   - agent: agent.updated: its settings as they are now
             ///   - at:
             ///   - channel:
-            ///   - channelInfo: channel.updated: the channel as GET …/channels lists it for you now (null: archived, or not one you see)
+            ///   - channelInfo: channel.updated, channel.restored: the channel as GET …/channels lists it for you now (null: archived, deleted, or not one you see)
             ///   - config: config.updated (yours): your settings as they are now
             ///   - counts: thread.created, post.created, post.deleted, thread.read: your badges after it, so the apps needn't ask
             ///   - cursor: pass back as `after` to continue from here
@@ -2321,7 +2338,7 @@ extension Components {
             ///   - themes: themes.updated (yours): your themes' version now; GET /v1/me/themes has them
             ///   - thread:
             ///   - today: today.updated: which of Today's sections changed, and its version now
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`)
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`)
             ///   - work: work.updated: that agent at work now, as GET …/at-work shows it (empty: it's stopped)
             ///   - workspace:
             internal init(

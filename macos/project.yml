@@ -175,6 +175,9 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/AppConfig.swift
         group: Shared
+      # your sidebar's folds and channel groups, app.sidebar.* (thread 649 [11146])
+      - path: ../ios/MessageBoard/Support/SidebarLayout.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/GitHub.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/LivePosts.swift
@@ -312,6 +315,8 @@ targets:
       - path: ../ios/MessageBoardTests/KeysTests.swift
       # settings/app.toml and AppConfig's defaults, the same settings (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/AppSettingsTests.swift
+      # the sidebar's folds and groups laid over the channels (shared with the iOS tests)
+      - path: ../ios/MessageBoardTests/SidebarLayoutTests.swift
       # a permission request's signed payload and card (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/PermissionCardTests.swift
       - path: ../ios/MessageBoardTests/FolderCardTests.swift

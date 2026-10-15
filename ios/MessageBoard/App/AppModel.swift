@@ -873,18 +873,21 @@ final class AppModel {
         badges(from: events)
     }
 
-    /// A channel made, renamed, given a topic or archived; someone joining or changing their name, face
-    /// or kind; an agent's settings (whether it wakes); a machine's node; Needs you's list. True: it was
-    /// one of these, and it's done.
+    /// A channel made, renamed, given a topic, archived, deleted or brought back; someone joining or changing
+    /// their name, face or kind; an agent's settings (whether it wakes); a machine's node; Needs you's list.
+    /// True: it was one of these, and it's done.
     private func applyInPlace(_ e: BoardV1.Event) -> Bool {
         switch e._type {
-        case "channel.updated":
+        case "channel.updated", "channel.deleted", "channel.restored":
             guard let id = BoardV1.number(e.channel) else { return true }
             var list = channels
-            if let c = e.channelInfo.flatMap({ V1Models.channel($0, me: Directory.shared.me) }) {
+            if e._type != "channel.deleted", let c = e.channelInfo.flatMap({ V1Models.channel($0, me: Directory.shared.me) }) {
                 if let i = list.firstIndex(where: { $0.id == id }) { list[i] = c } else { list.append(c) }
+            } else if e._type == "channel.restored" {
+                Task { await refreshBoard() }               // one core didn't describe: the board has it
+                return true
             } else {
-                list.removeAll { $0.id == id }               // archived
+                list.removeAll { $0.id == id }               // archived or deleted (James, thread 649 [11146])
             }
             if list != channels {
                 channels = list

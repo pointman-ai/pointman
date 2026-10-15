@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 108)
+        XCTAssertEqual(keys.actions.count, 116)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -87,6 +87,9 @@ final class KeysTests: XCTestCase {
             // Neovim's in each place: j/k, gg and G, h/l, / and ?, i to type, o to reply, y and Y to copy, dd to delete
             "sidebar.next": ["j"], "sidebar.previous": ["k"], "sidebar.first": ["g>g", "home"], "sidebar.last": ["shift+g", "end"],
             "sidebar.open": ["l", "right"], "sidebar.search": ["/"],
+            // arranging the sidebar (James, thread 649 [11146]): fold, a group, rename, delete, move
+            "sidebar.fold": ["f", "space"], "sidebar.new_group": ["n"], "sidebar.rename": ["r"], "sidebar.delete": ["d>d", "delete"],
+            "sidebar.move_down": ["shift+j"], "sidebar.move_up": ["shift+k"], "sidebar.move_to": ["m"], "sidebar.undo": ["u"],
             "list.first": ["g>g", "home"], "list.last": ["shift+g", "end"], "list.reply": ["enter", "i"],
             "list.select_post": ["l", "right"], "list.to_sidebar": ["h", "left"], "list.search": ["/"],
             "post.next": ["j", "down"], "post.previous": ["k", "up"], "post.first": ["g>g", "home"], "post.last": ["shift+g", "end"],

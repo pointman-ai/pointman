@@ -29,7 +29,7 @@ settings/app.toml and the app that reads it.**
 | Route | Who | What |
 |---|---|---|
 | `GET /v1/me/config` | you | `{version, values (the keys you set; the rest are at their defaults, which the clients know), set, updated_at, updated_by}` |
-| `PUT /v1/me/config` | you | `{version, values}`: only the keys given change, `null` puts one back to its default. 409 with `current` when another device saved since; 400 for a key that isn't `app.` then 1–6 lowercase parts (128 characters at most), or a value that isn't a bool, a finite number, a string (2000 characters at most) or a list of up to 64 strings (200 characters each); 400 past 1000 settings or 64 KiB in all |
+| `PUT /v1/me/config` | you | `{version, values}`: only the keys given change, `null` puts one back to its default. 409 with `current` when another device saved since; 400 for a key that isn't `app.` then 1–6 lowercase parts (128 characters at most), or a value that isn't a bool, a finite number, a string (2000 characters at most), a list of up to 64 strings (200 characters each) or a list of up to 64 tables (each up to 16 keys shaped like a setting name's parts, `[a-z][a-z0-9_]{0,31}`, so app.toml writes them bare, whose values are bools, finite numbers, strings of 200 characters at most or lists of up to 64 of those; no table in a table); 400 past 1000 settings or 64 KiB in all |
 | `GET`/`PUT /v1/node/config` | a node | the same, as the person who approved the node's machine key (404 until someone has) |
 
 A change is a `config.updated` event for your apps only (with `config`, your settings as they are now), an
@@ -132,6 +132,8 @@ its own. The devices from before this got theirs once from their names.
 | `app.vignette` | a number, 0 to 1 | `0` | How strongly the background darkens toward the window's edges, to black at 1 (for VR or AR glasses: no edges, just panels floating). Only the theme's sky and scene; panels, cards and text stay as they are |
 | `app.compose.vim` | true, false | false | Vim keys in the Mac's reply box: Esc for normal mode (motions, operators, counts, visual), `i` to type again, Return sends in either |
 | `app.today.sections` | Today's section ids, in order | `["rings", "needs_you", "todos", "done"]` | Today's sections in the order shown: core's `rings`, `needs_you`, `todos` and `done`, and an extension's as `ext:<extension>/<id>` (today.md). One not listed isn't shown. Set it here or with `pointman config set`; `GET …/today?available=1` lists the ids you can use. Core reads it to build Today (`GET …/today`) |
+| `app.sidebar.folded` | any of `projects`, `channels`, in order, each once | `[]` | The sidebar's sections you've folded, showing only their heading. On the command line `projects,channels`, `none` for none |
+| `app.sidebar.groups` | groups, in order: each a table of its `name` (1–64 characters, no two the same in any case), its `channels` (their ids, at most 64, a channel in one group only) and `folded` (true, false; left out is false), at most 64 | `[]` | Your groups of channels in the sidebar, in order; channels in no group are listed under Channels after the groups. In app.toml `[[sidebar.groups]]` tables (the node writes them inline, `groups = [{ name = "Work", channels = [3, 5] }]`); on the command line JSON only. The Mac's sidebar sets it as you arrange it |
 
 There are no other routes for these: the panes switch that was `/v1/me/panes` is these two settings, and its
 rows moved here once (James, [5634]: a full switch, no old routes).
@@ -145,7 +147,7 @@ any case, and a section that isn't there now (an extension no machine runs) is l
 ### The apps' keys: `app.keys.*`
 
 Every key the apps have is a setting of yours too (James, thread 5827 [6735], [6746]): one per action,
-`app.keys.<id>`, 98 of them, from the menus to the panel keys, ⌘1–9, the saved layouts, the sidebar, and the
+`app.keys.<id>`, 116 of them, from the menus to the panel keys, ⌘1–9, the saved layouts, the sidebar, and the
 thread list's, a post's and a file's own keys. `keys/keys.toml` lists them, each with its name, what it does and
 its keys by default, and the apps, the CLI and node and the Settings page read it. A new action is
 an entry there.
@@ -155,6 +157,7 @@ The defaults follow Neovim first, then Ghostty, then the keys most keyboard-firs
 | | Keys |
 |---|---|
 | Move in a list, the sidebar, the posts | `j` `k`, `h` `l` (back, in), `gg` `G` (top, bottom), `/` search, `?` the keys |
+| Arrange the sidebar | `f` or Space fold, `n` a new group, `r` rename, `dd` delete, `J` `K` with shift move, `m` move to a group, `u` undo a delete |
 | A post | `y` copy, `Y` copy its link, `o` reply, `i` back to typing, `e` edit, `dd` delete, `r` react |
 | Panels | Ghostty's ⌘D ⇧⌘D ⌘W ⌥⌘←↑↓→ ⌃⌘←↑↓→ ⌃⌘= ⇧⌘↩ ⌘[ ⌘], and Neovim's `ctrl+w` then `v` `s` `q` `h` `j` `k` `l` `w` `=` `o` `<` `>` `+` `-` `H` `J` `K` `L` |
 | The window | ⌘B (or ⌃⌘S) the sidebar, ⌘K or ⌘P jump to, ⌃\` the terminal, F2 rename, ⌘F search, ⌘1–9 channels |

@@ -495,7 +495,11 @@ fn describe(keys: &[Key]) -> String {
         for line in k.doc.lines().filter(|l| !l.trim().is_empty()) {
             out.push_str(&format!("# {}\n", line.trim()));
         }
-        if !k.values.is_empty() {
+        if k.kind == "enums" {
+            out.push_str(&format!("# any of {}, in order, like {}; [] for none\n", k.values.join(" | "), k.values.join(",")));
+        } else if k.kind == "channel_groups" {
+            out.push_str("# groups in order, each { name, channels = [their ids], folded = true|false }; JSON on the command line\n");
+        } else if !k.values.is_empty() {
             out.push_str(&format!("# {}\n", k.values.join(" | ")));
         } else if let (Some(lo), Some(hi)) = (k.min, k.max) {
             out.push_str(&format!("# a number from {lo} to {hi}\n"));
@@ -535,6 +539,8 @@ mod tests {
         assert!(every.contains("# close | retry\napp.panes.terminal.on_exit = \"close\"\n"), "{every}");
         assert!(every.contains("# a bool\napp.panes.agents = true\n"), "{every}");
         assert!(every.contains("\napp.keys.new.thread = [\"cmd+n\"]\n"), "{every}");
+        assert!(every.contains("# any of projects | channels, in order, like projects,channels; [] for none\napp.sidebar.folded = []\n"), "{every}");
+        assert!(every.contains("; JSON on the command line\napp.sidebar.groups = []\n"), "{every}");
         assert_eq!(plain(&json!("close")), "close");
         assert_eq!(plain(&json!(false)), "false");
     }

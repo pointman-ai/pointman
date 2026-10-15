@@ -45,6 +45,32 @@ extension BoardV1 {
         }
     }
 
+    /// Renames a channel for everyone (owners and admins, or whoever made it; James, thread 649 [11146]).
+    func renameChannel(_ ch: String, in ws: String, to name: String) async throws -> Channel {
+        switch try await client.editChannel(path: .init(ch: ch, ws: ws), body: .json(.init(name: name))) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("Core couldn't take that name.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Hides a channel and its threads from everyone; core keeps them, so `restoreChannel` undoes it.
+    func deleteChannel(_ ch: String, in ws: String) async throws {
+        switch try await client.deleteChannel(path: .init(ch: ch, ws: ws)) {
+        case .noContent: return
+        case .unprocessableContent: throw Failure.invalid("That isn't a channel's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    func restoreChannel(_ ch: String, in ws: String) async throws -> Channel {
+        switch try await client.restoreChannel(path: .init(ch: ch, ws: ws)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("That isn't a channel's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     /// The DM with these people, made the first time.
     func openDM(with handles: [String], in ws: String) async throws -> Channel {
         switch try await client.openDm(path: .init(ws: ws), body: .json(.init(with: handles))) {

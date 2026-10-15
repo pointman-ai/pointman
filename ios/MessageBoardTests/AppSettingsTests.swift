@@ -20,7 +20,7 @@ final class AppSettingsTests: XCTestCase {
         let max: Double?
     }
 
-    static let types: Set<String> = ["enum", "bool", "number", "handles", "theme", "sections"]
+    static let types: Set<String> = ["enum", "bool", "number", "handles", "theme", "sections", "enums", "channel_groups"]
 
     private func load() throws -> [Setting] {
         let folder = try XCTUnwrap(Bundle.main.url(forResource: "settings", withExtension: nil), "no settings/ in the app")
@@ -79,7 +79,10 @@ final class AppSettingsTests: XCTestCase {
                 let (lo, hi, d) = (try XCTUnwrap(s.min, s.key), try XCTUnwrap(s.max, s.key), try XCTUnwrap(s.value.double, s.key))
                 XCTAssertTrue(lo <= d && d <= hi, "\(s.key): \(d) from \(lo) to \(hi)")
             case "bool": XCTAssertNotNil(s.value.bool, s.key)
-            case "handles", "sections": if case .array = s.value {} else { XCTFail("\(s.key): a list") }
+            case "handles", "sections", "channel_groups": if case .array = s.value {} else { XCTFail("\(s.key): a list") }
+            case "enums":
+                guard case .array(let a) = s.value else { XCTFail("\(s.key): a list"); continue }
+                XCTAssertTrue(a.allSatisfy { $0.string.map(s.values.contains) ?? false }, "\(s.key): each of its values")
             default: XCTAssertNotNil(s.value.string, s.key)
             }
         }
@@ -119,6 +122,17 @@ final class AppSettingsTests: XCTestCase {
                 XCTAssertEqual(try read(s.key, .array([.string("todos"), .string("ext:github/reviews"), .string("rings"), .string("todos")])),
                                .array([.string("todos"), .string("ext:github/reviews"), .string("rings")]), s.key)
                 XCTAssertEqual(try read(s.key, .array([])), .array([]), "\(s.key): none shown is a choice")
+            case "enums":
+                // each once, in the file's order, and one that isn't of its values left out
+                let all = s.values.map(JSONValue.string)
+                XCTAssertEqual(try read(s.key, .array(all.reversed() + [.string("someday")] + all)), .array(all), s.key)
+                XCTAssertEqual(try read(s.key, .array([])), .array([]), s.key)
+            case "channel_groups":
+                // as written; a group left without `folded` is unfolded, and one with no name isn't a group
+                let spark: JSONValue = .object(["name": .string("Spark"), "channels": .array([.number(12), .number(40)]), "folded": .bool(true)])
+                let ops: JSONValue = .object(["name": .string("Ops"), "channels": .array([.number(3)])])
+                XCTAssertEqual(try read(s.key, .array([spark, ops, .object(["channels": .array([.number(5)])])])),
+                               .array([spark, .object(["name": .string("Ops"), "channels": .array([.number(3)]), "folded": .bool(false)])]), s.key)
             default:
                 XCTAssertEqual(try read(s.key, .string("miami")), .string("miami"), s.key)
             }

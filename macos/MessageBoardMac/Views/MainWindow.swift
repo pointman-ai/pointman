@@ -335,10 +335,10 @@ struct BoardSplitView: View {
         }
     }
 
-    /// The channel below (1) or above (-1) the open one in the sidebar, channels then direct messages;
-    /// from anything else there, the first (or the last).
+    /// The channel below (1) or above (-1) the open one in the sidebar, channels in its order (your groups first)
+    /// then direct messages; from anything else there, the first (or the last).
     private func stepChannel(_ by: Int) {
-        let order = model.channels.filter { !$0.isDM } + model.channels.filter(\.isDM)
+        let order = model.sidebarChannels + model.channels.filter(\.isDM)
         var here: Int?
         if case .channel(let id)? = nav.sidebar { here = order.firstIndex { $0.id == id } }
         let next = here.map { $0 + by } ?? (by > 0 ? 0 : order.count - 1)
@@ -616,43 +616,46 @@ struct DetailToolbarSection: ViewModifier {
 // MARK: - sidebar
 
 struct Sidebar: View {
-    @Environment(AppModel.self) private var model
-    @Environment(Navigator.self) private var nav
+    @Environment(AppModel.self) var model
+    @Environment(Navigator.self) var nav
     @Environment(\.appearsActive) private var inFront
     @FocusState private var focused: Bool
     /// New (+) over the sidebar, while it shows: folded away, its item went into the toolbar's overflow, a lone »
     /// at the window's right edge (⌘N, ⌥⌘N and ⇧⌘N, and the list's own New Thread, stay)
     var showsNew = true
+    /// the heading the keys are on, when they're on one (SidebarArrange): what's open stays open
+    @State var heading: SidebarHeading?
+    /// a group's or a channel's name being typed in place
+    @State var renaming: SidebarRename?
+    /// the channel Delete asks about
+    @State var deleting: Channel?
+    /// the channel Move to Group's picker is for
+    @State var moving: Channel?
+    @State var undo: SidebarUndo?
+    /// the row a dragged channel is over
+    @State var dropTarget: SidebarRow?
 
-    private var channels: [Channel] { model.channels.filter { !$0.isDM } }
-    private var dms: [Channel] { model.channels.filter(\.isDM) }
-
-    /// what it lists, top to bottom
-    private var items: [SidebarItem] {
-        var out: [SidebarItem] = [.today, .needsYou, .inbox, .usage, .machines]
-        if !model.projects.projects.isEmpty { out += [.roadmap] + model.projects.projects.map { .project($0.ref ?? $0.id) } }
-        return out + (channels + dms).map { .channel($0.id) }
-    }
+    var channels: [Channel] { model.channels.filter { !$0.isDM } }
+    var dms: [Channel] { model.channels.filter(\.isDM) }
 
     var body: some View {
-        @Bindable var nav = nav
-        List(selection: $nav.sidebar) {
+        List(selection: selection) {
             Label("Today", systemImage: "sun.horizon")
-                .themedRow(SidebarItem.today, selection: nav.sidebar)
+                .themedRow(SidebarRow.item(.today), selection: cursor)
             HStack {                              // red: it's waiting on you
                 Label("Needs you", systemImage: "hand.point.up.left")
                 Spacer(minLength: 4)
                 if model.needsYou > 0 { CountBadge(text: "\(model.needsYou)", tone: Tone.needsYou, label: "\(model.needsYou) waiting on you") }
             }
-            .themedRow(SidebarItem.needsYou, selection: nav.sidebar)
+            .themedRow(SidebarRow.item(.needsYou), selection: cursor)
             HStack {
                 Label("Inbox", systemImage: "tray")
                 Spacer(minLength: 4)
                 if model.inboxUnread > 0 { CountBadge(text: "\(model.inboxUnread)") }
             }
-            .themedRow(SidebarItem.inbox, selection: nav.sidebar)
+            .themedRow(SidebarRow.item(.inbox), selection: cursor)
             Label("Telemetry", systemImage: "chart.bar.xaxis")
-                .themedRow(SidebarItem.usage, selection: nav.sidebar)
+                .themedRow(SidebarRow.item(.usage), selection: cursor)
             HStack {                              // red while something's wrong with a machine
                 Label("Machines", systemImage: "desktopcomputer")
                 Spacer(minLength: 4)
@@ -661,32 +664,34 @@ struct Sidebar: View {
                                label: "\(model.machinesBadge) problem\(model.machinesBadge == 1 ? "" : "s")")
                 }
             }
-            .themedRow(SidebarItem.machines, selection: nav.sidebar)
+            .themedRow(SidebarRow.item(.machines), selection: cursor)
             if !model.projects.projects.isEmpty {
-                Section("Projects") {
+                headingRow(.projects, "Projects")
+                if showsRoadmap {
                     Label("Roadmap", systemImage: "chart.bar.doc.horizontal")     // every project's plan (MB-81)
-                        .themedRow(SidebarItem.roadmap, selection: nav.sidebar)
-                    ForEach(model.projects.projects, id: \.id) { p in
-                        Label { Text(p.title) } icon: { ProjectKey(key: p.ref ?? "?", size: 18) }
-                            .themedRow(SidebarItem.project(p.ref ?? p.id), selection: nav.sidebar)
-                    }
+                        .themedRow(SidebarRow.item(.roadmap), selection: cursor)
+                }
+                ForEach(shownProjects, id: \.id) { p in
+                    Label { Text(p.title) } icon: { ProjectKey(key: p.ref ?? "?", size: 18) }
+                        .themedRow(SidebarRow.item(.project(p.ref ?? p.id)), selection: cursor)
                 }
             }
-            Section("Channels") {
-                if channels.isEmpty, let error = model.boardError {     // a row here: over the list, it hid Inbox and the rest
-                    LoadFailedRow(failure: error) { await model.refreshBoard() }
-                }
-                ForEach(channels) { c in
-                    SidebarChannelRow(channel: c).themedRow(SidebarItem.channel(c.id), selection: nav.sidebar)
-                }
+            headingRow(.channels, "Channels")
+            if channels.isEmpty, let error = model.boardError {     // a row here: over the list, it hid Inbox and the rest
+                LoadFailedRow(failure: error) { await model.refreshBoard() }
+            }
+            ForEach(channelBlocks) { block in
+                if let g = block.group { headingRow(.group(g.name), g.name, channels: block.all) }
+                ForEach(block.shown) { c in channelRow(c, inGroup: block.group != nil) }
             }
             Section("Direct messages") {
                 ForEach(dms) { c in
-                    SidebarChannelRow(channel: c).themedRow(SidebarItem.channel(c.id), selection: nav.sidebar)
+                    SidebarChannelRow(channel: c).themedRow(SidebarRow.item(.channel(c.id)), selection: cursor)
                 }
             }
         }
         .listStyle(.sidebar)
+        .animation(.snappy(duration: 0.2), value: model.sidebarLayout)    // a fold, a group, a move
         .inFrontLook(inFront)
         .focused($focused)
         .environment(\.listHasKeys, focused)
@@ -697,12 +702,36 @@ struct Sidebar: View {
         }
         .onChange(of: focused) { _, now in nav.keys(in: .sidebar, now) }
         .onKeyPress(phases: [.down, .repeat]) { sidebarKey($0) }
-        .onChange(of: nav.sidebar) { _, _ in nav.search = "" }
+        .onChange(of: nav.sidebar) { _, _ in
+            nav.search = ""
+            heading = nil
+        }
+        .onChange(of: channels.map(\.id)) { was, now in             // the one open deleted (here, or by someone else)
+            if case .channel(let id)? = nav.sidebar, was.contains(id), !now.contains(id) { nav.sidebar = .inbox }
+        }
         .task {
             guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
             await model.projects.loadProjects(api, ws: ws)
         }
-        .safeAreaInset(edge: .bottom) { MacStatusFooter().inFrontLook(inFront, backdrop: false) }
+        .safeAreaInset(edge: .bottom) {
+            VStack(spacing: 0) {
+                if let undo {
+                    SidebarUndoNotice(undo: undo, run: { runUndo() }, close: { if self.undo?.id == undo.id { self.undo = nil } })
+                }
+                MacStatusFooter().inFrontLook(inFront, backdrop: false)
+            }
+            .animation(.snappy(duration: 0.2), value: undo?.id)
+        }
+        .alert(deleting.map { "Delete #\($0.name ?? $0.title)?" } ?? "", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }),
+               presenting: deleting) { c in
+            Button("Delete", role: .destructive) { deleteChannel(c) }.keyboardShortcut(.defaultAction)
+            Button("Cancel", role: .cancel) {}
+        } message: { c in
+            Text("It hides #\(c.name ?? c.title) and all its threads for everyone, from every list, the inbox and search. Core keeps them: Undo, or an admin, brings them back.")
+        }
+        .sheet(item: $moving) { c in
+            MoveToGroupSheet(channel: c, layout: layout, move: { moveChannel(c.id, to: $0) }, newGroup: { newGroup(with: c.id) })
+        }
         .toolbar {
             if showsNew { ToolbarItem {
                 Menu {
@@ -715,35 +744,137 @@ struct Sidebar: View {
             } }
         }
     }
+
+    /// A section's or group's heading: a row the keys select, F or a click folds it, and a channel dropped on a group's
+    /// goes into it (on Channels', out of every group).
+    @ViewBuilder private func headingRow(_ h: SidebarHeading, _ title: String, channels: [Channel] = []) -> some View {
+        let row = SidebarRow.heading(h)
+        Group {
+            if case .group(let name) = h, case .group(name)? = renaming?.target {
+                SidebarRenameField(text: Binding(get: { renaming?.text ?? "" }, set: { renaming?.text = $0 }),
+                                   keep: { keepRename() }, cancel: { cancelRename() })
+            } else {
+                SidebarHeadingRow(title: title, folded: isFolded(h), group: h.section == nil, channels: channels,
+                                  dropping: dropTarget == row) {
+                    heading = h
+                    toggle(h)
+                }
+            }
+        }
+        .themedRow(row, selection: cursor)
+        .contextMenu { headingMenu(h) }
+        .dropDestination(for: URL.self) { urls, _ in drop(urls, on: row) } isTargeted: { target(row, $0) }
+    }
+
+    @ViewBuilder private func headingMenu(_ h: SidebarHeading) -> some View {
+        Button(isFolded(h) ? "Unfold" : "Fold") { heading = h; toggle(h) }
+        if case .group(let name) = h {
+            Button("Rename Group") { heading = h; startRename() }
+            Button("Move Up") { heading = h; moveKey(-1) }
+            Button("Move Down") { heading = h; moveKey(1) }
+            Divider()
+            Button("Delete Group") { deleteGroup(name) }
+        }
+        if h == .channels || h.section == nil {
+            Divider()
+            Button("New Group") { newGroup() }
+        }
+    }
+
+    /// A channel (not a DM): it opens when selected, its menu renames, deletes and moves it, and it drags into a group
+    /// or along one, as its link.
+    @ViewBuilder private func channelRow(_ c: Channel, inGroup: Bool) -> some View {
+        let row = SidebarRow.item(.channel(c.id))
+        Group {
+            if case .channel(c.id)? = renaming?.target {
+                HStack(spacing: 8) {
+                    Image(systemName: "number").foregroundStyle(.secondary).frame(width: 18)
+                    SidebarRenameField(text: Binding(get: { renaming?.text ?? "" }, set: { renaming?.text = $0 }),
+                                       keep: { keepRename() }, cancel: { cancelRename() })
+                }
+            } else {
+                SidebarChannelRow(channel: c)
+            }
+        }
+        .padding(.leading, inGroup ? 14 : 0)
+        .overlay(alignment: .top) {
+            if dropTarget == row { Rectangle().fill(Tone.new).frame(height: 2).offset(y: -3) }   // it goes before this one
+        }
+        .themedRow(row, selection: cursor)
+        .draggable(URL(string: "pointman://channel/\(c.id)")!)
+        .dropDestination(for: URL.self) { urls, _ in drop(urls, on: row) } isTargeted: { target(row, $0) }
+        .contextMenu {
+            Button("Rename Channel…") { heading = nil; nav.sidebar = .channel(c.id); startRename() }
+            Button("Delete Channel…") { deleting = c }
+            Divider()
+            Menu("Move to Group") {
+                ForEach(layout.groups, id: \.name) { g in
+                    Button(g.name) { moveChannel(c.id, to: g.name) }.disabled(layout.group(of: c.id) == g.name)
+                }
+                if layout.group(of: c.id) != nil {
+                    Divider()
+                    Button("No Group") { moveChannel(c.id, to: nil) }
+                }
+                Divider()
+                Button("New Group") { newGroup(with: c.id) }
+            }
+            Button("Move Up") { heading = nil; nav.sidebar = .channel(c.id); moveKey(-1) }
+            Button("Move Down") { heading = nil; nav.sidebar = .channel(c.id); moveKey(1) }
+        }
+    }
+
+    private func target(_ row: SidebarRow, _ over: Bool) {
+        if over { dropTarget = row } else if dropTarget == row { dropTarget = nil }
+    }
+
+    func runUndo() {
+        guard let u = undo else { return }
+        undo = nil
+        Task { await u.run() }
+    }
 }
 
 extension Sidebar {
-    /// Its own keys while it has the focus (keys.toml's sidebar.*, yours over them): J/K and gg/G select,
-    /// which opens; L, → or Return goes on to the list (focus.threads), where there is one; / searches.
-    /// ↑↓ stay the list's own. Held down, only J/K go on.
+    /// Its own keys while it has the focus (keys.toml's sidebar.*, yours over them): J/K and gg/G select, which opens
+    /// (a heading only takes the keys); L, → or Return goes on to the list (focus.threads), where there is one, and on a
+    /// heading folds or unfolds it; / searches. F folds, N makes a group, R renames, DD deletes, ⇧J ⇧K move, M moves to
+    /// a group, U undoes a delete. ↑↓ stay the list's own. Held down, only J/K and ⇧J ⇧K go on.
     private func sidebarKey(_ press: KeyPress) -> KeyPress.Result {
+        guard renaming == nil else { return .ignored }              // the name's field has the keys
         let outcome = Keys.shared.pressed(in: "sidebar")
         guard case .act(let id) = outcome else {
             guard case .pass = outcome, press.key == .return, press.phase == .down else { return outcome.unacted }
-            open()
+            if let heading { toggle(heading) } else { open() }
             return .handled
         }
-        if press.phase == .repeat, id != "sidebar.next", id != "sidebar.previous" { return .handled }
-        let here = items.firstIndex { $0 == nav.sidebar }
+        let held = ["sidebar.next", "sidebar.previous", "sidebar.move_up", "sidebar.move_down"]
+        if press.phase == .repeat, !held.contains(id) { return .handled }
+        let rows = self.rows
+        let here = rows.firstIndex { $0 == cursor }
         switch id {
-        case "sidebar.next": pick(.next, from: here)
-        case "sidebar.previous": pick(.previous, from: here)
-        case "sidebar.first": pick(.first, from: here)
-        case "sidebar.last": pick(.last, from: here)
-        case "sidebar.open": open()
+        case "sidebar.next": pick(.next, from: here, in: rows)
+        case "sidebar.previous": pick(.previous, from: here, in: rows)
+        case "sidebar.first": pick(.first, from: here, in: rows)
+        case "sidebar.last": pick(.last, from: here, in: rows)
+        case "sidebar.open":
+            if let heading { if isFolded(heading) { toggle(heading) } } else { open() }
         case "sidebar.search": NotificationCenter.default.post(name: .focusSearch, object: nil)
+        case "sidebar.fold": foldKey()
+        case "sidebar.new_group": newGroup(with: selectedChannel?.id)
+        case "sidebar.rename": startRename()
+        case "sidebar.delete": deleteKey()
+        case "sidebar.move_up": moveKey(-1)
+        case "sidebar.move_down": moveKey(1)
+        case "sidebar.move_to": moving = selectedChannel
+        case "sidebar.undo": runUndo()
         default: return .ignored
         }
         return .handled
     }
 
-    private func pick(_ m: ListKeys.Move, from here: Int?) {
-        if let i = m.index(from: here, count: items.count) { nav.sidebar = items[i] }
+    private func pick(_ m: ListKeys.Move, from here: Int?, in rows: [SidebarRow]) {
+        guard let i = m.index(from: here, count: rows.count) else { return }
+        selection.wrappedValue = rows[i]
     }
 
     private func open() { NotificationCenter.default.post(name: .keyAction, object: "focus.threads") }

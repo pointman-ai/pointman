@@ -405,6 +405,25 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/channels`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/post(newChannel)`.
     func newChannel(_ input: Operations.NewChannel.Input) async throws -> Operations.NewChannel.Output
+    /// Edit Channel
+    ///
+    /// Rename a channel (owners, admins, or whoever made it), by the rules a new channel's name has. Its old
+    /// name still finds it where a name is taken (`#old` for agents, `in:#old` in search) until another channel
+    /// has it. A project's channel can be renamed: its project names it by id. Everyone gets a channel.updated.
+    ///
+    /// - Remark: HTTP `PATCH /workspaces/{ws}/channels/{ch}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/patch(editChannel)`.
+    func editChannel(_ input: Operations.EditChannel.Input) async throws -> Operations.EditChannel.Output
+    /// Delete Channel
+    ///
+    /// Delete a channel (owners, admins, or whoever made it). Soft: it and its threads go from every list, the
+    /// inbox, search and counts, and posting in it is a 404, until an owner or admin restores it (…/restore). Its
+    /// name is free for a new channel meanwhile. A project's channel isn't deleted while the project names it
+    /// (409): give the project another first. Everyone gets a channel.deleted.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/channels/{ch}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/delete(deleteChannel)`.
+    func deleteChannel(_ input: Operations.DeleteChannel.Input) async throws -> Operations.DeleteChannel.Output
     /// Read Channel
     ///
     /// Mark a channel read: every thread in it (or every thread started up to `through`), each to its
@@ -413,6 +432,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/channels/{ch}/read`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/read/post(readChannel)`.
     func readChannel(_ input: Operations.ReadChannel.Input) async throws -> Operations.ReadChannel.Output
+    /// Restore Channel
+    ///
+    /// Bring a deleted channel back, with its threads (owners and admins). 409 if another channel has taken its
+    /// name since: rename that one first. Everyone gets a channel.restored, with the channel in `channel_info`.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/channels/{ch}/restore`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/restore/post(restoreChannel)`.
+    func restoreChannel(_ input: Operations.RestoreChannel.Input) async throws -> Operations.RestoreChannel.Output
     /// List Threads
     ///
     /// A channel's threads, the latest activity first, each with what's unread for you.
@@ -2308,6 +2335,43 @@ extension APIProtocol {
             body: body
         ))
     }
+    /// Edit Channel
+    ///
+    /// Rename a channel (owners, admins, or whoever made it), by the rules a new channel's name has. Its old
+    /// name still finds it where a name is taken (`#old` for agents, `in:#old` in search) until another channel
+    /// has it. A project's channel can be renamed: its project names it by id. Everyone gets a channel.updated.
+    ///
+    /// - Remark: HTTP `PATCH /workspaces/{ws}/channels/{ch}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/patch(editChannel)`.
+    internal func editChannel(
+        path: Operations.EditChannel.Input.Path,
+        headers: Operations.EditChannel.Input.Headers = .init(),
+        body: Operations.EditChannel.Input.Body
+    ) async throws -> Operations.EditChannel.Output {
+        try await editChannel(Operations.EditChannel.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// Delete Channel
+    ///
+    /// Delete a channel (owners, admins, or whoever made it). Soft: it and its threads go from every list, the
+    /// inbox, search and counts, and posting in it is a 404, until an owner or admin restores it (…/restore). Its
+    /// name is free for a new channel meanwhile. A project's channel isn't deleted while the project names it
+    /// (409): give the project another first. Everyone gets a channel.deleted.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/channels/{ch}`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/delete(deleteChannel)`.
+    internal func deleteChannel(
+        path: Operations.DeleteChannel.Input.Path,
+        headers: Operations.DeleteChannel.Input.Headers = .init()
+    ) async throws -> Operations.DeleteChannel.Output {
+        try await deleteChannel(Operations.DeleteChannel.Input(
+            path: path,
+            headers: headers
+        ))
+    }
     /// Read Channel
     ///
     /// Mark a channel read: every thread in it (or every thread started up to `through`), each to its
@@ -2324,6 +2388,22 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// Restore Channel
+    ///
+    /// Bring a deleted channel back, with its threads (owners and admins). 409 if another channel has taken its
+    /// name since: rename that one first. Everyone gets a channel.restored, with the channel in `channel_info`.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/channels/{ch}/restore`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/channels/{ch}/restore/post(restoreChannel)`.
+    internal func restoreChannel(
+        path: Operations.RestoreChannel.Input.Path,
+        headers: Operations.RestoreChannel.Input.Headers = .init()
+    ) async throws -> Operations.RestoreChannel.Output {
+        try await restoreChannel(Operations.RestoreChannel.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// List Threads

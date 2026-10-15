@@ -11,7 +11,8 @@ struct MacActions {
     let model: AppModel
     let nav: Navigator
 
-    private var channels: [Channel] { model.channels.filter { !$0.isDM } }
+    /// in the sidebar's order, your groups first (SidebarLayout): ⌘1–9 go by it
+    private var channels: [Channel] { model.sidebarChannels }
 
     /// the terminal the keys act on: the focused panel's, else the one opened last
     var focusedTerminal: TerminalSession? {

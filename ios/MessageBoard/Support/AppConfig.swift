@@ -184,6 +184,8 @@ struct AppConfig: Codable, Equatable {
         vignetteKey: { .number($0.vignette) },
         vimKey: { .bool($0.composeVim) },
         todayKey: { .array($0.todaySections.map(JSONValue.string)) },
+        SidebarLayout.foldedKey: { .array($0.sidebar.foldedList) },
+        SidebarLayout.groupsKey: { .array($0.sidebar.groupsList) },
     ]
 }
 

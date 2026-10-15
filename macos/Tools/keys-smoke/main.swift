@@ -1,5 +1,6 @@
 import AppKit
 import GhosttyTerminal
+import Network
 import SwiftUI
 
 // A real-key smoke test of your keys on the Mac (configurate, thread 5827 [6887]; run.sh builds and runs it): the main window off screen
@@ -415,6 +416,252 @@ let copied = NSPasteboard(name: NSPasteboard.Name("ai.aurelio.keyssmoke.copied")
     await settle(0.8)
     check("Rota dropped on a page panel, at 100% and 150%: each panel's size changes once, and the page fills its panel",
           wrong.isEmpty, (wrong + said).joined(separator: "; "))
+
+/// A stand-in core for the sidebar's checks (James, thread 649 [11146]): over HTTP on a port of its own, as the app
+/// asks core. You (`/v1/me`), one project, your settings (PUT applies the keys sent), and a channel renamed, deleted and
+/// brought back (chanedit's routes); anything else is a 404. Each request is noted as "METHOD /path".
+final class SidebarCore: @unchecked Sendable {
+    private let listener: NWListener
+    private let lock = NSLock()
+    private var seen: [String] = []
+    private var values: [String: Any] = [:]
+    private var version = 1
+    private var names: [Int: String] = [:]
+
+    var port: UInt16 { listener.port?.rawValue ?? 0 }
+    var requests: [String] { lock.withLock { seen } }
+    var settings: [String: Any] { lock.withLock { values } }
+    func hits(_ prefix: String) -> Int { requests.filter { $0.hasPrefix(prefix) }.count }
+
+    private init(names: [Int: String]) throws {
+        listener = try NWListener(using: .tcp, on: .any)
+        self.names = names
+    }
+
+    static func start(names: [Int: String]) async -> SidebarCore? {
+        guard let core = try? SidebarCore(names: names) else { return nil }
+        core.listener.newConnectionHandler = { [core] c in
+            c.start(queue: .global())
+            core.read(c, Data())
+        }
+        let ready = AsyncStream<Bool> { go in
+            core.listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready: go.yield(true); go.finish()
+                case .failed, .waiting, .cancelled: go.yield(false); go.finish()
+                default: break
+                }
+            }
+        }
+        core.listener.start(queue: .global())
+        for await ok in ready { return ok ? core : nil }
+        return nil
+    }
+
+    func stop() { listener.cancel() }
+
+    private func read(_ c: NWConnection, _ got: Data) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 1 << 16) { [self] data, _, finished, error in
+            let all = got + (data ?? Data())
+            guard let head = all.range(of: Data("\r\n\r\n".utf8)) else {
+                if !finished, error == nil { read(c, all) }
+                return
+            }
+            let lines = String(decoding: all[..<head.lowerBound], as: UTF8.self).split(separator: "\r\n")
+            let length = lines.first { $0.lowercased().hasPrefix("content-length:") }
+                .flatMap { Int($0.dropFirst("content-length:".count).trimmingCharacters(in: .whitespaces)) } ?? 0
+            let body = all[head.upperBound...]
+            guard body.count >= length else {
+                if !finished, error == nil { read(c, all) }
+                return
+            }
+            let first = (lines.first ?? "").split(separator: " ")
+            let method = first.first.map(String.init) ?? "", target = first.dropFirst().first.map(String.init) ?? ""
+            let path = String(target.split(separator: "?").first ?? "")
+            let (status, json) = answer(method, path, (try? JSONSerialization.jsonObject(with: Data(body.prefix(length)))) as? [String: Any])
+            let out = json.flatMap { try? JSONSerialization.data(withJSONObject: $0) } ?? Data()
+            var reply = Data(("HTTP/1.1 \(status) \(status < 300 ? "OK" : "Not Found")\r\nContent-Type: application/json\r\n"
+                              + "Content-Length: \(out.count)\r\nConnection: close\r\n\r\n").utf8)
+            reply.append(out)
+            c.send(content: reply, completion: .contentProcessed { _ in c.cancel() })
+        }
+    }
+
+    private func config() -> [String: Any] {
+        ["version": version, "values": values, "set": Array(values.keys), "from": [:], "groups": [], "updated_by": "james"]
+    }
+
+    private func answer(_ method: String, _ path: String, _ body: [String: Any]?) -> (Int, Any?) {
+        lock.withLock {
+            seen.append("\(method) \(path)")
+            let channel = path.split(separator: "/").first { $0.hasPrefix("ch_") }.flatMap { Int($0.dropFirst(3)) }
+            switch (method, path) {
+            case ("GET", "/v1/me"):
+                return (200, ["id": "mem_9", "handle": "james", "name": "James", "kind": "human",
+                              "workspaces": [["id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"]]])
+            case ("GET", "/v1/workspaces/ws_1/items"):
+                return (200, ["items": [["id": "item_1", "ref": "MB", "level": "project", "kind": "project", "title": "Message Board",
+                                         "state": "Started", "category": "active", "rank": "a", "ready": true, "revision": 1,
+                                         "created_at": "2026-10-15T00:00:00Z", "updated_at": "2026-10-15T00:00:00Z"]]])
+            case ("GET", "/v1/me/config"):
+                return (200, config())
+            case ("PUT", "/v1/me/config"):
+                for (k, v) in body?["values"] as? [String: Any] ?? [:] {
+                    if v is NSNull { values[k] = nil } else { values[k] = v }
+                }
+                version += 1
+                return (200, config())
+            case ("PATCH", _) where channel != nil && path.hasPrefix("/v1/workspaces/ws_1/channels/"):
+                names[channel!] = body?["name"] as? String
+                return (200, ["id": "ch_\(channel!)", "kind": "channel", "name": names[channel!] ?? ""])
+            case ("DELETE", _) where channel != nil:
+                return (204, nil)
+            case ("POST", _) where channel != nil && path.hasSuffix("/restore"):
+                return (200, ["id": "ch_\(channel!)", "kind": "channel", "name": names[channel!] ?? ""])
+            default:
+                return (404, ["error": ["code": "not_found", "message": "Not Found"]])
+            }
+        }
+    }
+}
+
+/// 13. the sidebar as you arrange it (James, thread 649 [11146]), by keys alone against a stand-in core: F folds
+/// Projects and Channels (J then skips what's folded), N makes a group with the selected channel and types its name
+/// in place, ⇧J ⇧K move a channel out of a group and back, M moves one in by the picker, F folds a group, R renames
+/// a channel for everyone, DD asks and deletes it and U brings it back, DD takes a group away and U puts it back.
+/// A window of its own: the sidebar, its own model and navigator. Its own function, out of the run's one big
+/// closure, whose every await the compiler copies it for (keys-smoke's compile memory, 1018 [11376]).
+@MainActor func sidebarChecks(_ model: AppModel) async {
+    guard let sideCore = await SidebarCore.start(names: [3: "c3", 4: "c4", 5: "c5"]) else { stop("the sidebar's stand-in core didn't start") }
+    let sideModel = AppModel(api: API(baseURL: URL(string: "http://127.0.0.1:\(sideCore.port)")!, token: "keys-smoke-sidebar"))
+    sideModel.me = model.me
+    sideModel.members = model.members
+    sideModel.channels = model.channels.filter { [3, 4, 5].contains($0.id) }
+    sideModel.config = AppConfig(version: 1)
+    let sideNav = Navigator()
+    sideNav.sidebar = .channel(3)
+    let sideWindow = SmokeWindow(contentRect: NSRect(x: -9000, y: 300, width: 900, height: 760),
+                                 styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+    sideWindow.identifier = NSUserInterfaceItemIdentifier("sidebar-smoke")
+    sideWindow.isReleasedWhenClosed = false
+    sideWindow.contentView = NSHostingView(rootView: NavigationSplitView {
+        Sidebar().navigationSplitViewColumnWidth(260)
+    } detail: { Color.clear }.environment(sideModel).environment(sideNav).lookScheme())
+    sideWindow.orderFrontRegardless()
+    sideWindow.makeKey()
+    await settle(2.0)
+    sideNav.sidebarFocus = true
+    await settle(0.5)
+    var side: SidebarLayout { sideModel.sidebarLayout }
+    let projectShown = sideModel.projects.projects.map { $0.ref ?? "" }
+
+    // Today, then down past Needs you, Inbox, Telemetry and Machines to Projects' heading; F folds it, and J goes on to
+    // Channels' heading and the first channel, nothing of Projects between
+    await press("g", "g", window: sideWindow, gap: 0.2)
+    let sideTop = sideNav.sidebar
+    await press("j", "j", "j", "j", "j", window: sideWindow, gap: 0.2)
+    let sideOnHeading = sideNav.sidebar
+    await press("f", window: sideWindow, gap: 0.6)
+    let projectsFolded = side.isFolded(.projects)
+    await press("j", "j", window: sideWindow, gap: 0.3)
+    check("F on Projects' heading folds it; J then goes to Channels' heading and the first channel",
+          projectShown == ["MB"] && sideTop == .today && sideOnHeading == .machines && projectsFolded && sideNav.sidebar == .channel(3)
+          && (sideCore.settings[SidebarLayout.foldedKey] as? [String]) == ["projects"],
+          "projects \(projectShown), gg → \(String(describing: sideTop)), the heading (still \(String(describing: sideOnHeading)) open), folded \(projectsFolded), J J → \(String(describing: sideNav.sidebar)), core has \(String(describing: sideCore.settings[SidebarLayout.foldedKey]))")
+
+    // F on a channel folds the section it's in, which still shows it (it's open); F again unfolds it
+    await press("f", window: sideWindow, gap: 0.6)
+    let channelsFolded = side.isFolded(.channels)
+    await press("f", window: sideWindow, gap: 0.6)
+    check("F on a channel folds Channels, F again unfolds it, the channel staying open", channelsFolded && !side.isFolded(.channels)
+          && sideNav.sidebar == .channel(3), "folded \(channelsFolded), then \(side.isFolded(.channels)), open \(String(describing: sideNav.sidebar))")
+
+    // N on c3: a group with c3 in it, its name in a field with the keys; "spark" and Return name it
+    await press("j", window: sideWindow, gap: 0.3)                  // c3 again, from Channels' heading
+    await press("n", window: sideWindow, gap: 0.8)
+    let sideMade = side.groups
+    let sideNaming = textView(sideWindow) != nil
+    await press("s", "p", "a", "r", "k", "enter", window: sideWindow, gap: 0.15)
+    await settle(0.6)
+    check("N makes a group with the selected channel, its name typed in place and kept with Return",
+          sideMade == [SidebarLayout.Group(name: "New Group", channels: [3])] && sideNaming
+          && side.groups == [SidebarLayout.Group(name: "spark", channels: [3])]
+          && ((sideCore.settings[SidebarLayout.groupsKey] as? [[String: Any]])?.first?["name"] as? String) == "spark",
+          "made \(sideMade), the field had the keys \(sideNaming), then \(side.groups), core has \(String(describing: sideCore.settings[SidebarLayout.groupsKey]))")
+
+    // J to c3 in it; ⇧J moves it out to the plain list (the last group's last), ⇧K back in
+    await press("j", window: sideWindow, gap: 0.3)
+    let sideInGroup = sideNav.sidebar
+    await press("shift+j", window: sideWindow, gap: 0.6)
+    let sideOut = side.groups.first?.channels
+    await press("shift+k", window: sideWindow, gap: 0.6)
+    check("⇧J moves a channel out of the last group, ⇧K back into it", sideInGroup == .channel(3) && sideOut == [] && side.groups.first?.channels == [3],
+          "on \(String(describing: sideInGroup)), ⇧J → \(String(describing: sideOut)), ⇧K → \(String(describing: side.groups.first?.channels))")
+
+    // J to c4; M's sidePicker, 1 picks spark
+    await press("j", window: sideWindow, gap: 0.3)
+    let onC4 = sideNav.sidebar
+    await press("m", window: sideWindow, gap: 0.8)
+    let sidePicker = sideWindow.attachedSheet
+    if let sidePicker { await press("1", window: sidePicker, gap: 0.8) }
+    await settle(0.4)
+    check("M opens Move to Group, and 1 moves the channel into the first group", onC4 == .channel(4) && sidePicker != nil
+          && sideWindow.attachedSheet == nil && side.groups.first?.channels == [3, 4],
+          "on \(String(describing: onC4)), picker \(sidePicker != nil), closed \(sideWindow.attachedSheet == nil), spark \(String(describing: side.groups.first?.channels))")
+
+    // F on c4 folds spark (c4, open, still shows); F again on its heading unfolds it
+    sideWindow.makeKey()
+    sideNav.sidebarFocus = true
+    await settle(0.4)
+    await press("f", window: sideWindow, gap: 0.6)
+    let groupFolded = side.groups.first?.folded
+    await press("f", window: sideWindow, gap: 0.6)
+    check("F on a channel in a group folds the group, and on its heading unfolds it", groupFolded == true && side.groups.first?.folded == false,
+          "folded \(String(describing: groupFolded)), then \(String(describing: side.groups.first?.folded))")
+
+    // J J J from the heading: c3, c4, c5; R renames c5 in place, for everyone
+    await press("j", "j", "j", window: sideWindow, gap: 0.3)
+    let onC5 = sideNav.sidebar
+    await press("r", window: sideWindow, gap: 0.8)
+    let sideRenaming = textView(sideWindow)?.string
+    await press("f", "i", "v", "e", "enter", window: sideWindow, gap: 0.15)
+    await settle(0.8)
+    let sideRenamed = sideModel.channels.first { $0.id == 5 }?.name
+    check("R renames a channel in place, its name selected so typing replaces it: core's PATCH, and the sidebar has the new name", onC5 == .channel(5) && sideRenaming == "c5"
+          && sideCore.hits("PATCH /v1/workspaces/ws_1/channels/ch_5") == 1 && sideRenamed == "five",
+          "on \(String(describing: onC5)), the field said \(String(describing: sideRenaming)), PATCHes \(sideCore.hits("PATCH")), now \(String(describing: sideRenamed))")
+
+    // DD asks; Return deletes: core's DELETE, c5 gone, c4 open; U brings it back
+    sideNav.sidebarFocus = true
+    await settle(0.3)
+    await press("d", "d", window: sideWindow, gap: 0.15)
+    await settle(0.6)
+    let sideAsked = sideWindow.attachedSheet
+    if let sideAsked { await press("enter", window: sideAsked, gap: 1.0) }
+    await settle(0.6)
+    let sideDeleted = !sideModel.channels.contains { $0.id == 5 }
+    let sideAfter = sideNav.sidebar
+    sideWindow.makeKey()
+    sideNav.sidebarFocus = true
+    await settle(0.4)
+    await press("u", window: sideWindow, gap: 1.0)
+    check("DD asks before deleting a channel; Return deletes it (the one beside it opens) and U brings it back",
+          sideAsked != nil && sideCore.hits("DELETE /v1/workspaces/ws_1/channels/ch_5") == 1 && sideDeleted && sideAfter == .channel(4)
+          && sideCore.hits("POST /v1/workspaces/ws_1/channels/ch_5/restore") == 1 && sideModel.channels.contains { $0.id == 5 },
+          "asked \(sideAsked != nil), DELETEs \(sideCore.hits("DELETE")), gone \(sideDeleted), open \(String(describing: sideAfter)), restores \(sideCore.hits("POST")), back \(sideModel.channels.contains { $0.id == 5 })")
+
+    // K K from c4 to spark's heading (c3, then the heading); DD takes the group away, U puts it back
+    await press("k", "k", window: sideWindow, gap: 0.3)
+    await press("d", "d", window: sideWindow, gap: 0.15)
+    await settle(0.6)
+    let groupsGone = side.groups.isEmpty && sideWindow.attachedSheet == nil
+    await press("u", window: sideWindow, gap: 0.8)
+    check("DD on a group's heading takes the group away at once, its channels back in the list; U puts it back",
+          groupsGone && side.groups == [SidebarLayout.Group(name: "spark", channels: [3, 4])],
+          "gone \(groupsGone), then \(side.groups)")
+    sideWindow.orderOut(nil)
+    sideCore.stop()
+
 }
 
 Task { @MainActor in
@@ -1975,6 +2222,7 @@ Task { @MainActor in
     check("zoomed in or out, a click reaches the window's views where they're drawn", zoomMisses.isEmpty, zoomMisses.joined(separator: "; "))
 
     await dropsOnPages(model: model, nav: nav, window: window)
+    await sidebarChecks(model)
 
     let failed = results.filter { !$0.1 }
     print("\(results.count - failed.count) of \(results.count) passed")
