@@ -94,17 +94,19 @@ fn resets_at(words: &str, now: i64, here: &dyn Zone) -> Option<i64> {
     let after =
         re(&AFTER, r"(?i)try again in ((?:\s*\d+\s*(?:days?|hours?|minutes?|mins?|seconds?|secs?)[\s,]*(?:and)?)+)")
             .captures(words)?;
-    let mut secs = 0;
+    // checked: a while too long to say is no time at all
+    let mut secs: i64 = 0;
     for p in re(&PART, r"(\d+)\s*([a-z])").captures_iter(&after[1].to_lowercase()) {
         let n: i64 = p[1].parse().ok()?;
-        secs += n * match &p[2] {
+        let unit = match &p[2] {
             "d" => 86400,
             "h" => 3600,
             "m" => 60,
             _ => 1,
         };
+        secs = secs.checked_add(n.checked_mul(unit)?)?;
     }
-    Some(now + secs)
+    now.checked_add(secs)
 }
 
 /// A wall time the client said, here: the next one when it gave no year (or no date).
@@ -127,7 +129,7 @@ fn wall_time(c: &Captures, now: i64, here: &dyn Zone) -> Option<i64> {
         return if t < now - 3600 { here.epoch(Wall { year, month, day: day + 1, hour, minute }) } else { Some(t) };
     };
     let month = MONTHS.iter().position(|m| mon.as_str().eq_ignore_ascii_case(m))? as u32 + 1;
-    let day: u32 = c["day"].parse().ok()?;
+    let day: u32 = c["day"].parse().ok().filter(|d| (1..=31).contains(d))?;
     if let Some(y) = c.name("year") {
         return here.epoch(Wall { year: y.as_str().parse().ok()?, month, day, hour, minute });
     }
@@ -279,6 +281,11 @@ mod tests {
         let said = "You've hit your usage limit. Try again in 2 days 3 hours 4 minutes.";
         assert_eq!(resets_at(said, 1000, &ROME), Some(1000 + 2 * 86400 + 3 * 3600 + 4 * 60));
         assert_eq!(resets_at("You've hit your usage limit. Try again later.", 1000, &ROME), None);
+        // a while too long to say, or a day no month has: no time, never a panic or a wrapped one
+        let said = "You've hit your usage limit. Try again in 99999999999999999 days 9223372036854775807 seconds.";
+        assert_eq!(resets_at(said, 1000, &ROME), None);
+        assert_eq!(resets_at("You've hit your usage limit. Try again in 1 second.", i64::MAX, &ROME), None);
+        assert_eq!(resets_at("You've hit your usage limit. Try again at Oct 99th, 2026 8:00 AM.", 1000, &ROME), None);
     }
 
     #[test]

@@ -423,11 +423,12 @@ def test_a_mention_refused_because_the_session_is_stuck_on_a_question_is_said(co
         assert said(barn["id"]) == []
 
 
-# Claude Code's words as sr-nixos's runs failed (thread 11406), and when that is: Oct 17, 8am in Rome is 06:00 UTC
-# (in 2036, so the limit is still to come whenever this runs)
-LIMIT = {"client": "claude", "resets_at": 2107836000.0,
+# Claude Code's words as sr-nixos's runs failed (thread 11406), and when it resets: 06:00 UTC, two days on
+RESETS = (int(time.time()) // 86400 + 2) * 86400 + 6 * 3600
+LIMIT = {"client": "claude", "resets_at": float(RESETS),
          "message": "You've hit your org's monthly spend limit · run /usage-credits to raise it, or visit "
                     "claude.ai/admin-settings/usage · your weekly limit resets Oct 17, 8am (Europe/Rome)"}
+UNTIL = time.strftime("until %a %-d %b 06:00 UTC", time.gmtime(RESETS))      # "until Sat 17 Oct 06:00 UTC"
 
 
 def test_an_agent_out_of_usage_says_so_until_a_run_works(core):
@@ -469,7 +470,7 @@ def test_an_agent_out_of_usage_says_so_until_a_run_works(core):
         assert r.status_code == 200 and r.json()["status"] == "failed", r.text
 
     note = ("🔇 `@scene` can't answer: its Claude account on studio is out of usage (it hit its org's monthly spend "
-            "limit) until Fri 17 Oct 06:00 UTC. Sign studio in to another account or raise the limit "
+            f"limit) {UNTIL}. Sign studio in to another account or raise the limit "
             "(https://claude.ai/admin-settings/usage).")
     with node(c, mac) as ws:
         c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"})
@@ -481,7 +482,7 @@ def test_an_agent_out_of_usage_says_so_until_a_run_works(core):
         assert said(loft["id"]) == [note]
         # out of usage: who_is_available and the apps' list have it away, and until when
         text, _ = call(c, james, "who_is_available")
-        assert "@scene (out of usage until Fri 17 Oct 06:00 UTC · " in text, text
+        assert f"@scene (out of usage {UNTIL} · " in text, text
         assert "@scene · wakes when mentioned" not in text
         rows = {m["member"]["handle"]: m for m in c.get("/v1/workspaces/ws_1/available", headers=james).json()}
         assert rows["scene"]["status"] is None
@@ -510,6 +511,40 @@ def test_an_agent_out_of_usage_says_so_until_a_run_works(core):
     conn = db.connect(core["data"] / "board.db")
     assert unheard.limits(conn, LIMIT["resets_at"] + 1) == {}
     conn.close()
+
+
+def test_a_limits_reset_time_is_kept_only_when_sane_and_its_words_never_mention_anyone(core):
+    """shipwright's review (thread 11406 [11465]): a reset time from a node goes into gmtime for every
+    who_is_available, so one out of bounds (a misread, 1e15) is kept as "didn't say"; one that didn't say lapses
+    after a day; and only plain words of the client's go into @board's post."""
+    from messageboard.server import db, unheard
+
+    conn = db.connect(core["data"] / "board.db")
+    scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+    run = {"member_id": scene, "thread_id": None, "channel_id": None}
+    now = db.now()
+    for wild in (1e15, -5.0, now - 2 * 3600, now + 46 * 86400):
+        unheard.limited(conn, run, {**LIMIT, "resets_at": wild})
+        assert unheard.limits(conn, now)[scene]["resets_at"] is None, wild
+    text, _ = call_who(core)
+    assert "@scene (out of usage until it resets (it didn't say when) · " in text, text
+    # one that didn't say lapses after a day
+    conn.execute("UPDATE agent_limits SET at = ?", (now - 86400 - 1,))
+    assert unheard.limits(conn, now) == {}
+    unheard.limited(conn, run, {**LIMIT, "resets_at": now + 3600})
+    assert unheard.limits(conn, now)[scene]["resets_at"] == now + 3600
+    # the client's words: a phrase only of letters, and a client core knows, else neither
+    said = unheard._out_of_usage("scene", {"client": "claude", "message": "You've hit your @james limit"}, "studio")
+    assert "@james" not in said and "(it hit" not in said and "its Claude account" in said
+    said = unheard._out_of_usage("scene", {"client": "`@james`", "message": "You've hit your weekly limit"}, "studio")
+    assert "@james" not in said and "its account on studio is out of usage (it hit its weekly limit)" in said
+    conn.close()
+
+
+def call_who(core):
+    from tests.test_board import call
+
+    return call(core["c"], core["james"], "who_is_available")
 
 
 def test_the_agent_resumes_its_one_session_whatever_the_thread(core):

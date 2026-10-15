@@ -6,8 +6,8 @@ when it next checks doesn't count: nothing tells it to.
 
 An agent whose account is out of usage can't answer either (thread 11406: sr-nixos was silent for 3.5 h while
 every run its node started failed at once on Claude's spend limit, and nothing said so). Its node says so as the
-run ends (`limit` on PATCH …/runs/{id}: the client, when it resets, its words), kept here until then or until a
-run of the agent's works: the run's thread is told at once, a mention of it meanwhile is told too,
+run ends (`limit` on PATCH …/runs/{id}: the client, when it resets, its words), kept here until then (a day,
+when it didn't say) or until a run of the agent's works: the run's thread is told at once, a mention of it meanwhile is told too,
 who_is_available has it out of usage until then, and @board's ⏰ reminders leave it be.
 
 Said once a day per thread, agent and reason (a limit: again only after a run works in between); naming the agent
@@ -21,6 +21,9 @@ import time
 from . import board, db, spawning, thread_status, waking
 
 AGAIN = 86400        # seconds: the same thread, agent and reason aren't told again sooner
+# a reset time kept: from an hour ago (a node's clock, a limit just over) to 45 days on; any other is a misread,
+# kept as "didn't say"; one that didn't say lapses after a day, as nothing may ever tell it a run works
+RESET_BEFORE, RESET_AFTER, UNSAID_FOR = 3600, 45 * 86400, 86400
 CLIENTS = {"claude": "Claude", "codex": "Codex", "gemini": "Gemini"}
 # where a limit is raised: an org's admin page when Claude says it was the org's
 RAISE = {"claude": "https://claude.ai/settings/usage", "codex": "https://chatgpt.com/codex/settings/usage"}
@@ -34,7 +37,7 @@ def _day(t: float | None) -> str:
 def limits(conn, now: float) -> dict[int, dict]:
     """The agents out of usage now, by member id: {client, resets_at, message, at} as their node said."""
     return {r["member_id"]: dict(r) for r in conn.execute(
-        "SELECT * FROM agent_limits WHERE resets_at IS NULL OR resets_at > ?", (now,))}
+        "SELECT * FROM agent_limits WHERE resets_at > ? OR (resets_at IS NULL AND at > ?)", (now, now - UNSAID_FOR))}
 
 
 def until(limit: dict) -> str:
@@ -46,10 +49,13 @@ def until(limit: dict) -> str:
 def _out_of_usage(h: str, limit: dict, where: str) -> str:
     said = limit.get("message") or ""
     client = limit["client"]
-    hit = re.search(r"hit your (.{1,40}? limit)", said)            # "org's monthly spend limit", "weekly limit"
+    # "org's monthly spend limit", "weekly limit": words only, as they go into @board's post (never a mention, a
+    # link or code); the client's name only when it's one core knows
+    hit = re.search(r"hit your ([A-Za-z'’ ]{1,40}? limit)\b", said)
     which = f" (it hit its {hit[1]})" if hit and hit[1] != "usage limit" else ""
     link = ORG_RAISE if client == "claude" and ("org's" in said or "admin-settings" in said) else RAISE.get(client)
-    return (f"`@{h}` can't answer: its {CLIENTS.get(client, client)} account on {where} is out of usage{which} "
+    account = f"{CLIENTS[client]} account" if client in CLIENTS else "account"
+    return (f"`@{h}` can't answer: its {account} on {where} is out of usage{which} "
             f"{until(limit)}. Sign {where} in to another account or raise the limit"
             + (f" ({link})." if link else "."))
 
@@ -158,10 +164,13 @@ def limited(conn, run, limit: dict) -> int | None:
     PATCH …/runs/{id}): kept until it resets, or until a run of the agent's works (worked), and said in the run's
     thread. The post made, if one was."""
     now = db.now()
+    resets = limit.get("resets_at")
+    limit = {**limit, "resets_at": resets if resets is not None and now - RESET_BEFORE <= resets <= now + RESET_AFTER
+             else None}
     conn.execute("""INSERT INTO agent_limits (member_id, client, resets_at, message, at) VALUES (?, ?, ?, ?, ?)
                     ON CONFLICT (member_id) DO UPDATE SET client = excluded.client, resets_at = excluded.resets_at,
                                                          message = excluded.message, at = excluded.at""",
-                 (run["member_id"], limit["client"], limit.get("resets_at"), limit.get("message") or "", now))
+                 (run["member_id"], limit["client"], limit["resets_at"], limit.get("message") or "", now))
     m = conn.execute("SELECT handle, machine FROM members WHERE id = ?", (run["member_id"],)).fetchone()
     me = thread_status.board_member(conn)
     if m is None or me is None or not run["thread_id"]:
