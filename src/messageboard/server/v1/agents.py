@@ -34,7 +34,7 @@ MOVE_KIND = agent_moves.KIND            # a node moves an agent's session into i
 
 
 def runs_seen(w: Workspace, p) -> tuple[str, tuple]:
-    return ("""c.workspace_id = ? AND (c.kind = 'channel'
+    return ("""c.workspace_id = ? AND c.deleted_at IS NULL AND (c.kind = 'channel'
                OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""", (w.id, p.member_id))
 
 
@@ -154,7 +154,8 @@ def at_work(c: sqlite3.Connection, workspace_id: int, viewer_id: int, member_ids
     with none (a terminal's, or a resident pane's). Where one is in a channel the viewer can't see, its
     channel, thread, activity and item are left out. `member_ids` narrows it to those agents."""
     now = core_db.now()
-    seen = {r[0] for r in c.execute("""SELECT id FROM channels WHERE workspace_id = ? AND (kind = 'channel'
+    seen = {r[0] for r in c.execute("""SELECT id FROM channels WHERE workspace_id = ? AND deleted_at IS NULL
+                                       AND (kind = 'channel'
                                        OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""",
                                     (workspace_id, viewer_id))}
     only = f" AND m.id IN ({marks(member_ids)})" if member_ids else ""
@@ -296,7 +297,8 @@ def available_out(c: sqlite3.Connection, w: Workspace, p, thread_id: int | None,
     """GET …/available's answer for a thread and channel already found and checked (a thread's own answer
     carries it too: include=available)."""
     members = {r[0] for r in c.execute("SELECT member_id FROM workspace_members WHERE workspace_id = ?", (w.id,))}
-    channels = {r[0] for r in c.execute("SELECT id FROM channels WHERE workspace_id = ? AND kind = 'channel'", (w.id,))}
+    channels = {r[0] for r in c.execute("SELECT id FROM channels WHERE workspace_id = ? AND kind = 'channel' "
+                                        "AND deleted_at IS NULL", (w.id,))}
     out = []
     for m in board.available_members(c, p.member_id, thread_id=thread_id, channel_id=channel_id):
         if m["id"] not in members:

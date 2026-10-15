@@ -17,7 +17,8 @@ router = APIRouter()
 
 
 def seen_syncs(c: sqlite3.Connection, w: Workspace, p) -> list[dict]:
-    chans = {r[0] for r in c.execute("""SELECT id FROM channels WHERE workspace_id = ? AND (kind = 'channel'
+    chans = {r[0] for r in c.execute("""SELECT id FROM channels WHERE workspace_id = ? AND deleted_at IS NULL
+                                        AND (kind = 'channel'
                                         OR id IN (SELECT channel_id FROM channel_members WHERE member_id = ?))""",
                                      (w.id, p.member_id))}
     return [s for s in board.syncs(c) if s["channel_id"] in chans]

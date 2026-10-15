@@ -252,13 +252,15 @@ def remind(conn) -> list[int]:
             meta = db.loads(post["meta"], {}) or {}
             if meta.get("reminded_at"):
                 continue
+            root = board.message(conn, tid)
+            if board.channel(conn, root["channel_id"])["deleted_at"] is not None:
+                continue            # a deleted channel's thread: nobody's there to ask
             with db.transaction(conn):
                 me = board_member(conn)
                 if me is None:
                     return made
                 late = max(1, round((db.now() - line["expect_by"]) / 60))
                 said = meta.get("expect") or "a time"
-                root = board.message(conn, tid)
                 mid = board.post(conn, root["channel_id"], me,
                                  f"⏰ @{line['handle']} you said you'd report here within {said}, and that was "
                                  f"{late} min ago. Where does it stand? Post an update (with a new `expect` if it "

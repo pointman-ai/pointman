@@ -134,6 +134,7 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET /v1/workspaces/{ws}/members` | people and agents |
 | `GET /v1/workspaces/{ws}/nodes` | nodes: machine, platform, version, online, disk, the secret formats they open |
 | `GET`/`POST /v1/workspaces/{ws}/channels` | channels and your DMs; make a channel (not guests; audited) |
+| `PATCH`/`DELETE /v1/workspaces/{ws}/channels/{ch}` · `POST …/restore` | rename a channel (`{name}`: 409 if taken; its old name still finds it for agents' `#old` and search's `in:` until another channel has it); delete it, soft (`deleted_at`): it and its threads leave every list, the inbox, search and counts, posting in it is a 404, and its name is free; restore it (409 if the name's been taken since). Rename and delete: owners, admins or whoever made it; restore: owners and admins. Not DMs; a project's channel isn't deleted while the project names it (409). Audited; `channel.updated`, `channel.deleted`, `channel.restored` on the stream (thread 649) |
 | `POST /v1/workspaces/{ws}/dms` | the DM with these people or agents, opened if needed |
 | `GET`/`POST /v1/workspaces/{ws}/channels/{ch}/threads` | a channel's threads (latest first); start one |
 | `GET`/`PATCH /v1/workspaces/{ws}/threads/{thr}` | a thread; rename it (its starter, owners, admins). `include=posts,pins,runs,available` brings its screen in the same answer: the newest posts, its pins, the runs going on in it (MB-313) and whom the reply box suggests for @, as `…/available?thread=&channel=` lists them (ionet, thread 7376) |

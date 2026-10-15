@@ -61,7 +61,7 @@ def seen_where(w: Workspace, p) -> tuple[str, tuple]:
     return ("""p.workspace_id = ? AND (substr(a.path, 1, ?) = ?
                OR EXISTS (SELECT 1 FROM message_attachments x JOIN messages m ON m.id = x.message_id
                           JOIN channels c ON c.id = m.channel_id
-                          WHERE x.asset_id = a.id AND m.deleted = 0 AND (c.kind = 'channel'
+                          WHERE x.asset_id = a.id AND m.deleted = 0 AND c.deleted_at IS NULL AND (c.kind = 'channel'
                                 OR c.id IN (SELECT channel_id FROM channel_members WHERE member_id = ?)))
                OR (substr(a.path, 1, ?) != ? AND NOT EXISTS (SELECT 1 FROM message_attachments x
                                                             WHERE x.asset_id = a.id)))""",

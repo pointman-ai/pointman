@@ -404,7 +404,7 @@ def edit_item(item: str, body: ItemChanges, if_match: str | None = Header(None),
             raise ApiError(400, "invalid_request", "a project names the channel its items' threads go in")
         cid = decode("channel", body.channel) if body.channel else None
         if cid is not None and not c.execute("""SELECT 1 FROM channels WHERE id = ? AND workspace_id = ?
-                                                AND kind = 'channel'""", (cid, w.id)).fetchone():
+                                                AND kind = 'channel' AND deleted_at IS NULL""", (cid, w.id)).fetchone():
             raise ApiError(400, "invalid_request", "a channel in this workspace (not a DM)")
         changes["channel_id"] = cid
     people = {r: [member_id(c, w, h) for h in getattr(body, r + "s")] for r in ("doer", "reviewer") if r + "s" in sent}

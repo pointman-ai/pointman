@@ -782,6 +782,8 @@ class EventOut(BaseModel):
                                   "card allowed, declined or given up on) | project.updated (a project made, "
                                   "connected or gone: `projects` is the workspace's list now) | channel.updated (a "
                                   "channel made, renamed, given a topic or archived: `channel_info`) | "
+                                  "channel.deleted (a channel deleted: `channel`; take it and its threads away) | "
+                                  "channel.restored (a deleted channel brought back: `channel_info`) | "
                                   "member.created (someone joined the workspace: `member`) | member.updated (a "
                                   "member's name, handle, picture, description, kind or role changed, or an agent "
                                   "was taken away or brought back: `member`) | node.updated (a node came or went, "
@@ -821,8 +823,9 @@ class EventOut(BaseModel):
                                                       "GET /v1/me/themes has them")
     projects: "list[ConnectedProject] | None" = Field(None, description="project.updated: the workspace's projects "
                                                        "as GET /v1/workspaces/{ws}/projects lists them now")
-    channel_info: "ChannelOut | None" = Field(None, description="channel.updated: the channel as GET …/channels lists "
-                                                               "it for you now (null: archived, or not one you see)")
+    channel_info: "ChannelOut | None" = Field(None, description="channel.updated, channel.restored: the channel as GET "
+                                                               "…/channels lists it for you now (null: archived, "
+                                                               "deleted, or not one you see)")
     member: "MemberOut | None" = Field(None, description="member.created / member.updated: the member as GET "
                                                          "…/members lists them now (null: no longer listed, like an "
                                                          "agent taken away)")
@@ -1079,6 +1082,10 @@ class NewDM(BaseModel):
 
 class ThreadChanges(BaseModel):
     title: str = Field(min_length=1, max_length=200)
+
+
+class ChannelChanges(BaseModel):
+    name: str = Field(min_length=1, max_length=80, description="its new name: lower case, dashes for spaces")
 
 
 class PinOut(BaseModel):

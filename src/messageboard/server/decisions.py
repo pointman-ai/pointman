@@ -336,7 +336,8 @@ def by_workspace(conn, member_id: int) -> dict[int, list[tuple[dict, str]]]:
     found = needs_you(conn, member_id)
     chans = list({r["channel_id"] for r, _ in found})
     spaces = {r[0]: r[1] for r in conn.execute(
-        f"SELECT id, workspace_id FROM channels WHERE id IN ({','.join('?' * len(chans))})", chans)} if chans else {}
+        f"SELECT id, workspace_id FROM channels WHERE id IN ({','.join('?' * len(chans))}) AND deleted_at IS NULL",
+        chans)} if chans else {}
     out: dict[int, list[tuple[dict, str]]] = {}
     for r, kind in found:
         if r["channel_id"] in spaces:

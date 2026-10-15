@@ -756,6 +756,22 @@
     "title": "AvailableOut",
     "type": "object"
    },
+   "ChannelChanges": {
+    "properties": {
+     "name": {
+      "description": "its new name: lower case, dashes for spaces",
+      "maxLength": 80,
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "ChannelChanges",
+    "type": "object"
+   },
    "ChannelOut": {
     "properties": {
      "id": {
@@ -1575,7 +1591,7 @@
      },
      "channel_info": {
       "$ref": "#/components/schemas/ChannelOut",
-      "description": "channel.updated: the channel as GET \u2026/channels lists it for you now (null: archived, or not one you see)"
+      "description": "channel.updated, channel.restored: the channel as GET \u2026/channels lists it for you now (null: archived, deleted, or not one you see)"
      },
      "config": {
       "$ref": "#/components/schemas/ConfigOut",
@@ -1703,7 +1719,7 @@
       "description": "today.updated: which of Today's sections changed, and its version now"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`)",
       "examples": [
        "post.created"
       ],
@@ -12079,6 +12095,121 @@
     ]
    }
   },
+  "/workspaces/{ws}/channels/{ch}": {
+   "delete": {
+    "description": "Delete a channel (owners, admins, or whoever made it). Soft: it and its threads go from every list, the\ninbox, search and counts, and posting in it is a 404, until an owner or admin restores it (\u2026/restore). Its\nname is free for a new channel meanwhile. A project's channel isn't deleted while the project names it\n(409): give the project another first. Everyone gets a channel.deleted.",
+    "operationId": "deleteChannel",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ch",
+      "required": true,
+      "schema": {
+       "title": "Ch",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Delete Channel",
+    "tags": [
+     "conversations"
+    ]
+   },
+   "patch": {
+    "description": "Rename a channel (owners, admins, or whoever made it), by the rules a new channel's name has. Its old\nname still finds it where a name is taken (`#old` for agents, `in:#old` in search) until another channel\nhas it. A project's channel can be renamed: its project names it by id. Everyone gets a channel.updated.",
+    "operationId": "editChannel",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ch",
+      "required": true,
+      "schema": {
+       "title": "Ch",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/ChannelChanges"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChannelOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Edit Channel",
+    "tags": [
+     "conversations"
+    ]
+   }
+  },
   "/workspaces/{ws}/channels/{ch}/read": {
    "post": {
     "description": "Mark a channel read: every thread in it (or every thread started up to `through`), each to its\nnewest post.",
@@ -12136,6 +12267,63 @@
     "summary": "Read Channel",
     "tags": [
      "attention"
+    ]
+   }
+  },
+  "/workspaces/{ws}/channels/{ch}/restore": {
+   "post": {
+    "description": "Bring a deleted channel back, with its threads (owners and admins). 409 if another channel has taken its\nname since: rename that one first. Everyone gets a channel.restored, with the channel in `channel_info`.",
+    "operationId": "restoreChannel",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ch",
+      "required": true,
+      "schema": {
+       "title": "Ch",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ChannelOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Restore Channel",
+    "tags": [
+     "conversations"
     ]
    }
   },
