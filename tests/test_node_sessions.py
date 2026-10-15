@@ -601,7 +601,8 @@ def test_a_move_from_another_machine_is_a_job_for_its_node(core):
     assert c.put(url.format("scene").replace("/move", "/registration"), headers=james,
                  json={"machine": "mini", "folder": "~/scene", "model": "opus"}).status_code == 200
     assert c.patch("/v1/workspaces/ws_1/agents/scene", headers=james,
-                   json={"mcp_servers": ["claude.ai Linear"], "permissions": ["Bash(ls:*)"]}).status_code == 200
+                   json={"permissions": ["Bash(ls:*)"]}).status_code == 200
+    assert c.put("/v1/workspaces/ws_1/extensions/claude.ai Linear/agents/scene", headers=james).status_code == 204
     signed = {"device": "1A2B-3C4D-5E6F-7A8B", "payload": '{"op":"agents.move"}', "signature": "c2ln"}
     with node(c, mac, MOVER):
         r = move("scene", **{"from": "studio"}, dry_run=True, signed=signed)
