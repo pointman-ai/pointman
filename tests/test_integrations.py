@@ -2,6 +2,7 @@
 and the old integrations list (v1/integrations.py), which answers as it did until the apps move."""
 
 from messageboard.extensions.manifest import parse
+from messageboard.server import db
 from tests.fake_waker import on_node
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
@@ -148,22 +149,28 @@ def test_the_old_list_answers_as_before(env, monkeypatch):  # noqa: F811
     assert listed()["github"]["state"] == "ready"
 
 
-def test_an_extension_without_a_sign_in_of_its_own(env):  # noqa: F811
+def test_an_extension_without_a_sign_in_of_its_own(env, monkeypatch):  # noqa: F811
+    from messageboard.server import ext_scope
+    from messageboard.server.v1 import extensions as routes
+
+    monkeypatch.setattr(routes, "SIGN_IN_WAIT", 0.1)
     c = env["client"]
     with_sheep(env)
     james = app_token(env["data"], "james", "iPhone")
     for ext in ("blender", "spacesheep"):     # Spacesheep's CLI signs in on the machine itself
-        r = c.post(f"/v1/workspaces/ws_1/extensions/{ext}/sign-in", json={"machine": "studio"}, headers=james)
+        r = c.post(f"/v1/workspaces/ws_1/extensions/{ext}/sign-in", json={"nodes": ["studio"]}, headers=james)
         assert r.status_code == 400 and "no sign-in of its own" in r.text
     r = c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", json={}, headers=james)
-    assert r.status_code == 409 and "no machine runs sheep" in r.text
-    # two machines run it and you've signed in on neither: say which
+    assert r.status_code == 409 and "sheep is on no machine" in r.text
+    # two machines run it, and you've signed in on neither: core starts it on one whose node is there
+    monkeypatch.setattr(ext_scope, "running_on", lambda ws, ext: {"laptop", "studio"} if ext == "sheep" else set())
     laptop = make_token(env["data"], "laptop", "daemon", "agent")
-    for name, node in (("studio", env["mac"]), ("laptop", laptop)):
-        c.post("/api/agent/heartbeat", json={"info": {"hostname": name, "extensions": [
-            {"id": "sheep", "version": "0.1.0", "state": "running"}]}}, headers=node)
+    c.post("/api/agent/heartbeat", json={"info": {"hostname": "laptop"}}, headers=laptop)
     r = c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", json={}, headers=james)
-    assert r.status_code == 400 and "runs on laptop, studio; say which" in r.text
+    assert r.status_code == 201 and r.json()["state"] == "starting", r.text
+    conn = db.connect(env["data"] / "board.db")
+    assert [r[0] for r in conn.execute("SELECT machine FROM requests WHERE kind = 'oauth_start'")] == ["laptop"]
+    conn.close()
     # agents don't sign in for a person
-    assert c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", json={"machine": "studio"},
+    assert c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", json={"nodes": ["studio"]},
                   headers=env["scene"]).status_code == 403

@@ -5,6 +5,7 @@ opens. Core's routes, with tests/fake_vault_node.py making the node's calls and 
 extension against tests/oauth_upstream.py; the session's bridge is the Rust node's."""
 
 import logging
+import time
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
@@ -12,7 +13,7 @@ import httpx
 import pytest
 from fastapi.testclient import TestClient
 
-from messageboard.server import db, oauth
+from messageboard.server import db, ext_scope, oauth, vault
 
 from .fake_vault_node import McpSignIn, Pump
 from .oauth_upstream import Upstream
@@ -22,19 +23,36 @@ from .test_v1 import app_token
 
 
 @pytest.fixture
-def node(board):  # noqa: F811
+def node(board, monkeypatch):  # noqa: F811
     """studio's node running the sheep extension against a stand-in server, doing its jobs in the
-    background, and @scene, an agent James spawned, with a session on it."""
+    background, and @scene, an agent James spawned, with a session on it. `running`: the machines the
+    stream says run sheep (ext_scope.running_on), where a sign-in to it can go."""
     with Upstream() as up:
         conn = db.connect(board["data"] / "board.db")
         conn.execute("UPDATE members SET spawned_by = (SELECT id FROM members WHERE handle = 'james') "
                      "WHERE handle = 'scene'")
         conn.close()
+        running = {"studio"}
+        monkeypatch.setattr(ext_scope, "running_on", lambda ws, ext: set(running) if ext == "sheep" else set())
         studio = board["node"]()
         studio.mcp = McpSignIn("sheep", up)
         with Pump(studio, heartbeats=False) as pump:
-            yield {**board, "studio": studio, "up": up, "pump": pump,
+            yield {**board, "studio": studio, "up": up, "pump": pump, "running": running,
                    "scene_token": board["t"]["scene"]["Authorization"].split()[1]}
+
+
+@pytest.fixture
+def two(node):
+    """And laptop's node, with its own token and approved key, running sheep too: both nodes doing their jobs,
+    and sending heartbeats, so each is there to reseal."""
+    laptop = node["node"]("laptop", token=make_token(node["data"], "laptop", "agent"))
+    laptop.mcp = McpSignIn("sheep", node["up"])
+    node["running"].add("laptop")
+    node["pump"].__exit__(None, None, None)
+    for n in (node["studio"], laptop):
+        n.heartbeat()
+    with Pump(node["studio"], laptop) as pump:
+        yield {**node, "laptop": laptop, "pump": pump, "app": app_token(node["data"], "james", "iPhone")}
 
 
 def follow_sign_in(up: Upstream, c: TestClient, url: str) -> str:
@@ -103,7 +121,7 @@ def test_the_app_signs_in_through_the_extensions_route(node):
     which machines you've signed in on."""
     c, up = node["c"], node["up"]
     app = app_token(node["data"], "james", "iPhone")
-    r = c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", headers=app, json={"machine": "studio"})
+    r = c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", headers=app, json={"nodes": ["studio"]})
     assert r.status_code == 201, r.text
     got = r.json()
     assert got["state"] == "open" and got["id"] is None and got["job"].startswith("job_")
@@ -118,13 +136,13 @@ def test_the_app_signs_in_through_the_extensions_route(node):
         conn.close()
 
 
-def test_with_no_machine_core_picks_the_one_running_it(node):
-    c, up, mac = node["c"], node["up"], node["mac"]
+def test_with_no_nodes_core_picks_one_running_it(node):
+    c, up = node["c"], node["up"]
     app = app_token(node["data"], "james", "iPhone")
+    node["running"].clear()
     r = c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", headers=app, json={})
-    assert r.status_code == 409 and "no machine runs sheep" in r.text
-    c.post("/api/agent/heartbeat", json={"info": {"hostname": "studio", "extensions": [
-        {"id": "sheep", "version": "0.1.0", "state": "running"}]}}, headers=mac)
+    assert r.status_code == 409 and "sheep is on no machine" in r.text
+    node["running"].add("studio")
     r = c.post("/v1/workspaces/ws_1/extensions/sheep/sign-in", headers=app, json={})
     assert r.status_code == 201, r.text
     assert r.json()["state"] == "open" and "Signed in to Sheep" in follow_sign_in(up, c, r.json()["url"])
@@ -189,3 +207,193 @@ def test_the_access_log_never_has_a_code():
                             ("1.2.3.4", "GET", "/oauth/callback?code=secret&state=x", "1.1", 200), None)
     _NoOAuthCodes().filter(rec)
     assert "secret" not in rec.getMessage() and "/oauth/callback" in rec.getMessage()
+
+
+# ---------------------------------------------------------------- sign in once, one refresher (thread 10562 [10805])
+
+
+def tokens(n, person: str = "james") -> dict | None:
+    """What GET …/oauth/tokens answers a node: {secret_id, sealed, refresh}, or None (404)."""
+    r = n.call("GET", "/v1/node/agent/oauth/tokens", params={"extension": "sheep", "person": person,
+                                                             "machine": n.machine})
+    if r.status_code == 404:
+        return None
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def eventually(check, seconds: float = 10):
+    deadline = time.monotonic() + seconds
+    while not (got := check()):
+        assert time.monotonic() < deadline, "timed out"
+        time.sleep(0.05)
+    return got
+
+
+def sign_in(t, nodes="all") -> str:
+    """James signs in to sheep from the app; the machine core started it on."""
+    r = t["c"].post("/v1/workspaces/ws_1/extensions/sheep/sign-in", headers=t["app"], json={"nodes": nodes})
+    assert r.status_code == 201 and r.json()["state"] == "open", r.text
+    assert "Signed in to Sheep" in follow_sign_in(t["up"], t["c"], r.json()["url"])
+    return t["conn"].execute("SELECT machine FROM requests WHERE id = ?", (int(r.json()["job"][4:]),)).fetchone()[0]
+
+
+def save(n, state: str | None = None, person: str = "james"):
+    """A node's POST of a new version of someone's sheep tokens (a refresh without a state)."""
+    return n.call("POST", "/v1/node/agent/oauth/tokens", json={"extension": "sheep", "person": person,
+                                                               "machine": n.machine, "state": state})
+
+
+@pytest.fixture
+def conn(two):
+    c = db.connect(two["data"] / "board.db")
+    yield c
+    c.close()
+
+
+def test_one_sign_in_works_on_every_node_its_on(two, conn):
+    studio, laptop = two["studio"], two["laptop"]
+    t = {**two, "conn": conn}
+    # both there and neither signed in: the first; its node seals the tokens to itself, and is asked to reseal
+    # them to studio, the other machine sheep is on with an approved key
+    assert sign_in(t) == "laptop"
+    asked = [(r["machine"], db.loads(r["params"])["machines"]) for r in
+             conn.execute("SELECT machine, params FROM requests WHERE kind = 'secret_reseal' ORDER BY id")]
+    assert asked == [("laptop", ["studio"])]
+    got = eventually(lambda: tokens(studio))
+    assert got["secret_id"] == tokens(laptop)["secret_id"]
+    assert studio.mcp.load(studio, "james") == laptop.mcp.load(laptop, "james")
+    assert studio.mcp.load(studio, "james")["access_token"] in two["up"].access
+    # laptop signed in, so it refreshes them; studio uses what laptop stores
+    assert (tokens(laptop)["refresh"], got["refresh"]) == (True, False)
+    james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    assert oauth.signed_in_on(conn, "sheep", james) == ["laptop", "studio"]
+    # the apps heard twice: signed in on laptop, then on studio
+    changes = [r[0] for r in conn.execute("SELECT change FROM extension_changes WHERE extension = 'sheep' ORDER BY id")]
+    assert changes == ["signed_in", "signed_in"]
+
+
+def test_only_the_refresher_stores_a_new_version(two, conn):
+    studio, laptop = two["studio"], two["laptop"]
+    assert sign_in({**two, "conn": conn}) == "laptop"
+    first = eventually(lambda: tokens(studio))["secret_id"]
+    # studio's refresh is refused, on /v1/node and on /api alike, and a state that isn't its sign-in's doesn't help
+    for path, state in (("/v1/node/agent/oauth/tokens", None), ("/api/agent/oauth/tokens", None),
+                        ("/v1/node/agent/oauth/tokens", "s" * 24)):
+        r = studio.call("POST", path, json={"extension": "sheep", "person": "james", "machine": "studio",
+                                            "state": state})
+        assert r.status_code == 409 and r.json()["error"]["code"] == "not_refresher", r.text
+        assert "laptop refreshes @james's sheep sign-in" in r.json()["error"]["message"]
+    # laptop refreshes: the new version reaches studio, still not its to refresh
+    laptop.mcp.save(laptop, "james", {"access_token": "at-new", "refresh_token": "rt-new"})
+    newest = tokens(laptop)["secret_id"]
+    assert newest != first
+    eventually(lambda: tokens(studio)["secret_id"] == newest)
+    assert studio.mcp.load(studio, "james")["access_token"] == "at-new" and tokens(studio)["refresh"] is False
+    # someone's first save, with nobody refreshing theirs yet, makes that machine their refresher
+    assert save(studio, person="scene").status_code == 200
+    assert oauth.refresher(conn, "oauth.sheep.scene") == "studio"
+
+
+def test_a_sign_in_moves_the_refresher_to_its_machine(two, conn):
+    studio, laptop = two["studio"], two["laptop"]
+    t = {**two, "conn": conn}
+    assert sign_in(t) == "laptop"
+    eventually(lambda: tokens(studio))
+    # James signs in again, on studio: that save carries its sign-in's state, so studio refreshes from now on
+    assert sign_in(t, ["studio"]) == "studio"
+    assert tokens(studio)["refresh"] is True and oauth.refresher(conn, "oauth.sheep.james") == "studio"
+    eventually(lambda: tokens(laptop)["secret_id"] == tokens(studio)["secret_id"])
+    assert tokens(laptop)["refresh"] is False
+    assert save(laptop).status_code == 409
+    # a state counts only once its machine took the code, and for 15 minutes
+    two["pump"].__exit__(None, None, None)
+    james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    with db.transaction(conn):
+        oauth.register(conn, state="l" * 20, extension="sheep", machine="laptop", person_id=james, started_by=None)
+        oauth.callback(conn, "l" * 20, "the-code")
+    assert save(laptop, "l" * 20).status_code == 409                  # not taken yet
+    took = studio.call("POST", "/v1/node/agent/oauth/code", json={"state": "l" * 20, "machine": "studio"})
+    assert took.status_code == 404                                    # laptop's code, not studio's
+    assert laptop.ask("POST", "/v1/node/agent/oauth/code", json={"state": "l" * 20, "machine": "laptop"})["code"]
+    conn.execute("UPDATE oauth_states SET taken_at = taken_at - 901")
+    assert save(laptop, "l" * 20).status_code == 409                  # taken over 15 minutes ago
+    conn.execute("UPDATE oauth_states SET taken_at = ?", (db.now(),))
+    assert save(laptop, "l" * 20).status_code == 200
+    assert oauth.refresher(conn, "oauth.sheep.james") == "laptop" and save(studio).status_code == 409
+    # each save the sign-in makes carries its state, so it counts again, for those 15 minutes
+    assert save(laptop, "l" * 20).status_code == 200
+
+
+def test_a_refresher_away_15_minutes_hands_on(two, conn, monkeypatch):
+    studio, laptop = two["studio"], two["laptop"]
+    assert sign_in({**two, "conn": conn}) == "laptop"
+    first = eventually(lambda: tokens(studio))["secret_id"]
+    two["pump"].__exit__(None, None, None)
+    # laptop refreshes, and goes before it reseals the new version to studio, which still gets the one before
+    laptop.mcp.save(laptop, "james", {"access_token": "at-2", "refresh_token": "rt-2"})
+    assert tokens(studio)["secret_id"] == first and tokens(laptop)["secret_id"] != first
+    off = {"laptop": db.now() - 600}                   # studio's node is on the stream (None)
+    monkeypatch.setattr(oauth, "off_since", lambda machine: off.get(machine))
+    conn.execute("UPDATE agents SET last_seen = last_seen - 1000")
+    # off 10 minutes: laptop still refreshes
+    refreshes = lambda n: n.ask("GET", "/v1/node/agent/oauth/refreshes", params={"machine": n.machine})  # noqa: E731
+    assert tokens(studio)["refresh"] is False and refreshes(studio) == []
+    # off 15 minutes, but a heartbeat since: still there
+    off["laptop"] = db.now() - 901
+    laptop.heartbeat()
+    assert tokens(studio)["refresh"] is False
+    # off 15 minutes and no heartbeat: studio would take over, but it hasn't the newest version yet
+    conn.execute("UPDATE agents SET last_seen = last_seen - 1000")
+    assert tokens(studio)["refresh"] is False and refreshes(studio) == []
+    assert oauth.refresher(conn, "oauth.sheep.james") == "laptop"
+    # once it has, studio refreshes, and laptop, back, uses what studio stores
+    assert laptop.poll() >= 1                          # the reseal it was asked for
+    assert refreshes(studio) == [{"extension": "sheep", "person": "james"}]
+    assert tokens(studio)["refresh"] is True and oauth.refresher(conn, "oauth.sheep.james") == "studio"
+    off.pop("laptop")
+    assert refreshes(laptop) == [] and tokens(laptop)["refresh"] is False and save(laptop).status_code == 409
+    # the route is a node's, for its own machine
+    monkeypatch.setenv("MB_NODE_BINDING", "enforce")
+    assert two["c"].get("/v1/node/agent/oauth/refreshes", params={"machine": "studio"},
+                        headers=two["james"]).status_code == 403
+    assert laptop.call("GET", "/v1/node/agent/oauth/refreshes", params={"machine": "studio"}).status_code == 403
+
+
+def test_a_sign_in_starts_on_one_of_its_nodes(two, conn, monkeypatch):
+    from messageboard.server.v1 import extensions as routes
+
+    monkeypatch.setattr(routes, "SIGN_IN_WAIT", 0.1)
+    c, app = two["c"], two["app"]
+    two["pump"].__exit__(None, None, None)             # its jobs stay queued, to see where each went
+    r = c.put("/v1/workspaces/ws_1/extensions/notion", headers=app,
+              json={"kind": "mcp", "url": "https://mcp.notion.com/mcp", "oauth": True, "nodes": ["studio", "laptop"]})
+    assert r.status_code == 200, r.text
+
+    def start(nodes):
+        r = c.post("/v1/workspaces/ws_1/extensions/notion/sign-in", json={"nodes": nodes}, headers=app)
+        if r.status_code != 201:
+            return r.status_code, r.json()["error"]["message"]
+        assert r.json()["state"] == "starting"
+        return conn.execute("SELECT machine FROM requests WHERE id = ?", (int(r.json()["job"][4:]),)).fetchone()[0]
+
+    # both there, signed in on neither: the first; or the one named
+    assert start("all") == "studio" and start(["laptop"]) == "laptop"
+    # signed in on studio: laptop
+    with db.transaction(conn):
+        james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+        sid = oauth.new_tokens(conn, extension="notion", person_id=james, machine="studio")
+        vault.ready(conn, sid, {"studio": "sealed"}, {"kind": "oauth"})
+    assert start("all") == "laptop"
+    # laptop's node not there: studio, though signed in there
+    conn.execute(f"UPDATE agents SET last_seen = 0 WHERE {db.json_text('info', 'hostname')} = 'laptop'")
+    assert start("all") == "studio"
+    assert start(["nixos"]) == (400, "nodes: notion is on studio, laptop, not nixos")
+    assert start([]) == (400, 'nodes: "all", or at least one machine')
+    # a server whose auth isn't oauth, and one on no machine
+    c.put("/v1/workspaces/ws_1/extensions/plain", headers=app, json={"kind": "mcp", "url": "https://plain.dev/mcp"})
+    r = c.post("/v1/workspaces/ws_1/extensions/plain/sign-in", json={}, headers=app)
+    assert r.status_code == 400 and "its auth is none" in r.text
+    c.put("/v1/workspaces/ws_1/extensions/notion", headers=app,
+          json={"kind": "mcp", "url": "https://mcp.notion.com/mcp", "oauth": True, "nodes": []})
+    assert start("all") == (409, "notion is on no machine: give it nodes first")

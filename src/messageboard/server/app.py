@@ -228,6 +228,7 @@ class OAuthTokensIn(BaseModel):
     extension: str
     person: str
     machine: str
+    state: str | None = None        # a sign-in's (its code taken here): this machine refreshes them from now on
 
 
 class SignInIn(BaseModel):
@@ -2184,7 +2185,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         """The code the provider sent back, once, to the machine whose sign-in it is."""
         speaks_for(conn, p, body.machine)
         try:
-            code, iss = oauth.take_code(conn, body.state, body.machine)
+            with db.transaction(conn):
+                code, iss = oauth.take_code(conn, body.state, body.machine)
         except oauth.OAuthError as e:
             raise HTTPException(404, str(e)) from e
         return {"code": code, "iss": iss}
@@ -2192,31 +2194,38 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.get("/api/agent/oauth/tokens")
     def oauth_tokens(extension: str, person: str, machine: str, p: Principal = Depends(agent),
                      conn=Depends(get_db)):
-        """This machine's seal of a person's tokens for an extension (404: not signed in here)."""
+        """The newest version of a person's tokens sealed to this machine, and whether it refreshes them
+        (`refresh`: only one machine does; the others load what it stores). 404: not signed in here."""
+        speaks_for(conn, p, machine)
         person_row = _member_or_404(conn, person)
         try:
-            got = oauth.tokens_seal(conn, extension=extension, person_id=person_row["id"], machine=machine)
+            with db.transaction(conn):
+                got = oauth.tokens_seal(conn, extension=extension, person_id=person_row["id"], machine=machine)
+                if got is not None:
+                    vault.log(conn, "run", secret=vault.get(conn, got["secret_id"]), member_id=person_row["id"],
+                              machine=machine, detail=f"{extension}, by its node")
         except oauth.OAuthError as e:
             raise HTTPException(400, str(e)) from e
         if got is None:
             raise HTTPException(404, f"@{person_row['handle']} isn't signed in to {extension} on {machine}")
-        with db.transaction(conn):
-            vault.log(conn, "run", secret=vault.get(conn, got[0]), member_id=person_row["id"], machine=machine,
-                      detail=f"{extension}, by its node")
-        return {"secret_id": got[0], "sealed": got[1]}
+        return got
 
     @app.post("/api/agent/oauth/tokens")
     def oauth_new_tokens(body: OAuthTokensIn, p: Principal = Depends(agent), conn=Depends(get_db)):
-        """A new version of a person's tokens (a sign-in or a refresh): its id, and the key to seal
-        it to; the node then hands over the seal (PUT /api/agent/secrets/{id})."""
+        """A new version of a person's tokens (a sign-in, with its `state`, or a refresh): its id, and the
+        key to seal it to; the node then hands over the seal (PUT /api/agent/secrets/{id}). A refresh from
+        a machine that doesn't refresh them is 409 `not_refresher`, on /api as on /v1/node."""
+        speaks_for(conn, p, body.machine)
         person_row = _member_or_404(conn, body.person)
         try:
             with db.transaction(conn):
                 sid = oauth.new_tokens(conn, extension=body.extension, person_id=person_row["id"],
-                                       machine=body.machine)
+                                       machine=body.machine, state=body.state)
                 oauth.forget_old_versions(conn, body.extension, person_row["id"])
                 vault.log(conn, "stored", secret=vault.get(conn, sid), member_id=person_row["id"],
                           machine=body.machine, detail=f"{body.extension} sign-in, by its node")
+        except oauth.NotRefresher as e:
+            return JSONResponse({"error": {"code": "not_refresher", "message": str(e)}}, status_code=409)
         except (oauth.OAuthError, board.BoardError) as e:
             raise HTTPException(400, str(e)) from e
         return {"secret_id": sid, "keys": vault.machine_keys(conn, [body.machine], formats=True)}
@@ -3431,6 +3440,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     app.state.streams = streams
     ctx.streams = streams      # for /v1's nodes: who's on the stream now (Streams.list())
     vault.stream_kinds = streams.kinds_on   # a machine whose node is on the stream is there to reseal
+    oauth.off_since = streams.off_since     # and to refresh people's OAuth tokens (one machine does)
     # and its Needs you records show (needs.py): the machines whose nodes are on the stream, bound to them
     needs.streaming = lambda: {n.machine for n in streams.nodes.values() if n.bound and n.machine}
     waking.stream_kinds = streams.kinds_on  # and who a mention wakes (who_is_available)

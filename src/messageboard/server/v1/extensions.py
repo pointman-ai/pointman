@@ -28,8 +28,8 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from ...extensions import manifest
-from .. import (agent_extensions, audit, ext_scope, extension_releases, github, github_app, mcp_servers, oauth,
-               sessions, sign_ins)
+from .. import (agent_extensions, audit, ext_scope, extension_releases, github, github_app, mcp_servers,
+               node_binding, oauth, sessions, sign_ins, vault)
 from .. import db as core_db
 from .common import CODES, ApiError, Workspace, caller, conn, encode, iso, not_found, person, workspace
 from .conversations import actor
@@ -481,15 +481,34 @@ def _in_own_conn(db_path, fn):
     return asyncio.to_thread(run)
 
 
+def _signing_on(c, w: Workspace, ext: str, nodes) -> list[str]:
+    """The machines `nodes` names ("all": every one) that the extension is on (ext_scope.machines)."""
+    on = ext_scope.machines(c, w.id, ext)
+    if nodes == ext_scope.ALL:
+        return on
+    try:
+        named = mcp_servers._where(nodes, "nodes")
+    except mcp_servers.Invalid as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    if not named:
+        raise ApiError(400, "invalid_request", "nodes: \"all\", or at least one machine")
+    if on and not (both := [m for m in on if m in named]):
+        raise ApiError(400, "invalid_request", f"nodes: {ext} is on {', '.join(on)}, not {', '.join(named)}")
+    return both if on else []
+
+
 def _account_sign_in(c, w: Workspace, p, ext: str, body: ExtensionSignInStart) -> ExtensionSignInOut:
-    if not body.machine:
-        raise ApiError(400, "invalid_request", "machine: where the extension runs")
+    named = body.nodes if isinstance(body.nodes, list) and len(body.nodes) == 1 else None
+    machines = named or _signing_on(c, w, ext, body.nodes)
+    if len(machines) != 1:
+        raise ApiError(400, "invalid_request", f"nodes: the one machine whose node signs in to the account ({ext} is "
+                                               f"on {', '.join(ext_scope.machines(c, w.id, ext)) or 'no machine'})")
     if not c.execute("SELECT 1 FROM machine_keys WHERE approved_key IS NOT NULL").fetchone():
         raise ApiError(409, "conflict", "no machine's key is approved yet: approve one (Machines) so the value "
                                         "has somewhere to be sealed")
     try:
         with core_db.transaction(c):
-            sid = sign_ins.start(c, w.id, p.member_id, ext, body.form, body.label, sessions.clean_machine(body.machine))
+            sid = sign_ins.start(c, w.id, p.member_id, ext, body.form, body.label, sessions.clean_machine(machines[0]))
     except sign_ins.SignInError as e:
         raise sign_in_error(e) from None
     return sign_in_out(c, sign_ins.row(c, sid))
@@ -505,58 +524,62 @@ def _github_sign_in(c, w: Workspace, p) -> ExtensionSignInOut:
         raise github_error(e) from None
 
 
-def _pick_machine(request: Request, c, w: Workspace, p, ext: str) -> str:
-    """No machine named: the one running the extension, else the one of those you haven't signed in on."""
-    running = sorted({n.machine for n in nodes_running(request, c, w).get(ext, []) if n.state == "running"} - {None})
-    if not running:
-        raise ApiError(409, "conflict", f"no machine runs {ext}: add it to one first")
-    if len(running) > 1:
-        left = [m for m in running if m not in oauth.signed_in_on(c, ext, oauth.person_of(c, p.member_id))]
-        if len(left) != 1:
-            raise ApiError(400, "invalid_request", f"machine: {ext} runs on {', '.join(running)}; say which")
-        return left[0]
-    return running[0]
-
-
-def _queue_oauth(request: Request, c, w: Workspace, p, ext: str, machine: str | None) -> int:
+def _queue_sign_in(request: Request, c, w: Workspace, p, ext: str, nodes) -> int:
+    """Your OAuth sign-in to an MCP server (its record's auth oauth) or a packaged `[mcp]` extension: `oauth_start`
+    on one machine of `nodes` that it's on, one whose node is there now and you aren't signed in on yet if there's
+    such a one. Its tokens are resealed to the others from there (oauth.py)."""
+    try:
+        server = mcp_servers.get(c, w.id, ext)
+    except mcp_servers.NotFound:
+        server = None
+    if server is not None and w.role == "guest":
+        raise ApiError(403, "forbidden", "a guest doesn't sign in to the workspace's MCP servers")
+    if server is not None and server["auth"] != "oauth":
+        raise ApiError(400, "invalid_request", f"{ext} isn't signed in to: its auth is {server['auth']}")
     known = extension_releases.manifests(getattr(request.app.state.ctx, "registry", None), c,
-                                         workspace_id=w.id).get(ext)
+                                         workspace_id=w.id).get(ext) if server is None else None
     if known is not None and known[0].mcp is None:
         raise ApiError(400, "invalid_request", f"{ext} has no sign-in of its own: pass `form` for one of its accounts")
-    if not machine:
-        machine = _pick_machine(request, c, w, p, ext)
     try:
         oauth.check_extension(ext)
     except oauth.OAuthError as e:
         raise ApiError(400, "invalid_request", str(e)) from None
+    on = _signing_on(c, w, ext, nodes)
+    if not on:
+        raise ApiError(409, "conflict", f"{ext} is on no machine: " +
+                       ("give it nodes first" if server is not None else "add it to one first"))
+    yours = set(oauth.signed_in_on(c, ext, oauth.person_of(c, p.member_id)))
+    machine = min(on, key=lambda m: (not vault.online(c, m), m in yours))
     t = core_db.now()
     with core_db.transaction(c):
-        return c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
-                                                  created_at, updated_at)
-                            VALUES ('oauth_start', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                         (core_db.dumps({"extension": ext, "person": p.handle, "started_by": p.handle}),
-                          p.handle, p.member_id, machine, w.id, t, t)).fetchone()[0]
+        rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
+                                                 created_at, updated_at)
+                           VALUES ('oauth_start', ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                        (core_db.dumps({"extension": ext, "person": p.handle, "started_by": p.handle}),
+                         p.handle, p.member_id, machine, w.id, t, t)).fetchone()[0]
+        audit.by(c, p, "extension.sign_in", ext, {"machine": machine, "nodes": nodes}, w.id)
+    return rid
 
 
 @router.post("/workspaces/{ws}/extensions/{ext}/sign-in", response_model=ExtensionSignInOut, status_code=201,
              tags=["extensions"])
 async def start_sign_in(ext: str, body: ExtensionSignInStart, request: Request, w: Workspace = Depends(workspace),
                         p=Depends(actor)):
-    """Sign in, for you (from an app). With `form`, one of an extension's accounts (MB-216): the machine's
-    node starts it; ask GET …/sign-ins/{id} until it's `code`, open `url` (on any device), then send
-    what the page shows to …/sign-ins/{id}/code, and the value goes into the vault, sealed, never shown.
-    Without `form`, the extension's own sign-in (MB-237), `open` with its `url`: GitHub's App install,
-    for the whole workspace, or an MCP server's (Spacesheep), yours, whose link the machine's node makes
-    (within 20 seconds; else follow `job`). With no machine, core picks the one running it (of several,
-    the one you haven't signed in on), since the tokens work only on the machine that signed in. Once
-    it's done, the list's `sign_in` has that machine."""
+    """Sign in, for you (from an app). With `form`, one of an extension's accounts (MB-216), on the one machine
+    `nodes` comes down to: its node starts it; ask GET …/sign-ins/{id} until it's `code`, open `url` (on any
+    device), then send what the page shows to …/sign-ins/{id}/code, and the value goes into the vault, sealed,
+    never shown. Without `form`, the extension's own sign-in (MB-237), `open` with its `url`: GitHub's App install,
+    for the whole workspace, or an OAuth MCP server's (one made with PUT, or a packaged one like Spacesheep), yours,
+    whose link a node makes (within 20 seconds; else follow `job`). Core picks that node from `nodes` ("all" when
+    left out): one the server is on, there now, and not signed in yet if it can. Once it's done, your tokens work
+    on every machine the server is on, those that join later too, and the list's `signed_in` has them."""
     person_in_app(p)
     ctx = request.app.state.ctx
     if body.form is not None:
         return await _in_own_conn(ctx.db_path, lambda c: _account_sign_in(c, w, p, ext, body))
     if ext == "github":
         return await _in_own_conn(ctx.db_path, lambda c: _github_sign_in(c, w, p))
-    rid = await _in_own_conn(ctx.db_path, lambda c: _queue_oauth(request, c, w, p, ext, (body.machine or "").strip()))
+    rid = await _in_own_conn(ctx.db_path, lambda c: _queue_sign_in(request, c, w, p, ext, body.nodes))
     get = lambda c: c.execute("SELECT status, message, result FROM requests WHERE id = ?", (rid,)).fetchone()  # noqa: E731
     deadline = time.monotonic() + SIGN_IN_WAIT
     while True:
@@ -569,6 +592,26 @@ async def start_sign_in(ext: str, body: ExtensionSignInStart, request: Request, 
         "failed" if req["status"] in ("done", "failed", "cancelled") else "starting"
     return ExtensionSignInOut(state=state, job=encode("job", rid), url=url,
                               error=(req["message"] or "the node gave no link") if state == "failed" else None)
+
+
+# ---------------------------------------------------------------- a node's: whose tokens it refreshes
+
+
+@router.get("/node/agent/oauth/refreshes", include_in_schema=False)
+def node_oauth_refreshes(machine: str = Query(min_length=1, max_length=64), p=Depends(caller),
+                         c: sqlite3.Connection = Depends(conn)):
+    """`[{extension, person}]`: whose OAuth tokens this node's machine refreshes (one machine does each person's;
+    the others load what it stores). It takes on any whose refresher has been away 15 minutes, or that the
+    extension isn't on any more, when it holds their newest version."""
+    if not node_binding.is_node(p):
+        raise ApiError(403, "forbidden", "this is a node's, with its node's token")
+    machine = sessions.clean_machine(machine)
+    try:
+        node_binding.check(c, p, machine)
+    except node_binding.Mismatch as e:
+        raise ApiError(403, "forbidden", str(e)) from None
+    with core_db.transaction(c):
+        return oauth.refreshed_by(c, node_binding.workspace_of_machine(c, machine), machine)
 
 
 # ---------------------------------------------------------------- the catalogue: from their own repos (MB-37)

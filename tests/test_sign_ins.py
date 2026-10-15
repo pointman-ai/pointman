@@ -32,12 +32,12 @@ def finish(c, mac, req, result=None, status="done", message="ok"):
 def test_signed_in_from_the_app_stored_by_the_node(env):  # noqa: F811
     c, james, mac = env["client"], env["james"], env["mac"]
     conn, app = setup(env)
-    r = c.post(f"{BASE}/extensions/rota/sign-in", json={"machine": "studio", "form": "claude", "label": "Work"},
+    r = c.post(f"{BASE}/extensions/rota/sign-in", json={"nodes": ["studio"], "form": "claude", "label": "Work"},
                headers=app)
     assert r.status_code == 201, r.text
     s = r.json()
     assert s["id"].startswith("sgn_") and s["state"] == "starting"
-    assert c.post(f"{BASE}/extensions/rota/sign-in", json={"machine": "studio", "form": "claude"},
+    assert c.post(f"{BASE}/extensions/rota/sign-in", json={"nodes": ["studio"], "form": "claude"},
                   headers=env["scene"]).status_code == 403              # a person's, never an agent's
     # the node starts it: its job says which sign-in, form and label; its result is the link
     start = claim(c, mac, "credential.sign_in")
@@ -85,7 +85,7 @@ def test_signed_in_from_the_app_stored_by_the_node(env):  # noqa: F811
 def test_a_failed_start_or_a_stranger_gets_nothing(env):  # noqa: F811
     c, mac = env["client"], env["mac"]
     conn, app = setup(env)
-    s = c.post(f"{BASE}/extensions/rota/sign-in", json={"machine": "studio", "form": "claude", "label": "x"},
+    s = c.post(f"{BASE}/extensions/rota/sign-in", json={"nodes": ["studio"], "form": "claude", "label": "x"},
                headers=app).json()
     other = app_token(env["data"], "scene", "scene-app")
     assert c.get(f"{BASE}/sign-ins/{s['id']}", headers=other).status_code == 404        # only who started it
@@ -95,9 +95,10 @@ def test_a_failed_start_or_a_stranger_gets_nothing(env):  # noqa: F811
     got = c.get(f"{BASE}/sign-ins/{s['id']}", headers=app).json()
     assert got["state"] == "failed" and "isn't running" in got["error"]
     # one left alone for over 10 minutes has failed
-    s2 = c.post(f"{BASE}/extensions/rota/sign-in", json={"machine": "studio", "form": "claude", "label": "y"},
+    s2 = c.post(f"{BASE}/extensions/rota/sign-in", json={"nodes": ["studio"], "form": "claude", "label": "y"},
                 headers=app).json()
     conn.execute("UPDATE sign_ins SET created_at = created_at - 700 WHERE id = ?", (int(s2["id"][4:]),))
     assert c.get(f"{BASE}/sign-ins/{s2['id']}", headers=app).json()["state"] == "failed"
-    for bad in ({"machine": "studio", "form": "Claude!"}, {"machine": "studio", "form": "claude", "label": "a b"}):
+    for bad in ({"nodes": ["studio"], "form": "Claude!"}, {"nodes": ["studio"], "form": "claude", "label": "a b"},
+                {"form": "claude"}, {"nodes": ["studio", "laptop"], "form": "claude"}):     # one machine, not "all"
         assert c.post(f"{BASE}/extensions/rota/sign-in", json=bad, headers=app).status_code == 400
