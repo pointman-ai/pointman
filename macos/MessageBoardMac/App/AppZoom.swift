@@ -239,10 +239,14 @@ enum ZoomedClicks {
     private static let held: Set<NSEvent.EventType> = [.leftMouseDragged, .leftMouseUp, .rightMouseDragged, .rightMouseUp,
                                                        .otherMouseDragged, .otherMouseUp]
     private static let releases: Set<NSEvent.EventType> = [.leftMouseUp, .rightMouseUp, .otherMouseUp]
-    /// the event going out (AppKit's current event stays the one that came in), moved, and the view drawn under it; and
-    /// the host a press is in, for its drags and release
+    /// the last press (AppKit's current event stays the one that came in), moved, and the view drawn under it, till the
+    /// next; and the host a press is in, for its drags and release
     @MainActor private static var moving: (event: NSEvent, moved: NSEvent, view: NSView)?
     @MainActor private static var pressed: NSView?
+    /// the events moved here lately: AppKit sends a press it held back (in a window that isn't in front, over a view that
+    /// asks it to) through sendEvent again, new events at the moved place, and they were moved twice (an image's
+    /// double-click at 150% panned it instead of fitting it again)
+    @MainActor private static var sent: [NSEvent] = []
 
     /// the window and frame classes whose methods were taken (sendEvent moves a click, the frame's hit test answers it)
     @MainActor private static var taken = Set<ObjectIdentifier>()
@@ -259,7 +263,6 @@ enum ZoomedClicks {
             let original = unsafeBitCast(class_getMethodImplementation(windowClass, send), to: Send.self)
             let sending: @convention(block) (NSWindow, NSEvent) -> Void = { window, event in
                 original(window, send, MainActor.assumeIsolated { moved(event) })
-                MainActor.assumeIsolated { moving = nil }          // sent: hit tests after it find what's there
             }
             class_replaceMethod(windowClass, send, imp_implementationWithBlock(sending), method_getTypeEncoding(method))   // its own only
         }
@@ -281,15 +284,23 @@ enum ZoomedClicks {
         return cls
     }
 
-    /// While a moved event goes out in `window`, the view drawn under it.
+    /// While a moved event goes out in `window` (or again, held back), the view drawn under it.
     @MainActor private static func target(of event: NSEvent, in window: NSWindow?) -> NSView? {
-        guard let moving, event === moving.event || event === moving.moved, moving.view.window === window,
+        guard let moving, event === moving.event || same(event, moving.moved), moving.view.window === window,
               window != nil else { return nil }
         return moving.view
     }
 
+    /// One of AppKit's copies of a moved event: at its place in the window, within a second of it (a held-back press
+    /// comes back as a press and a release at the moved place, with a later time).
+    private static func same(_ a: NSEvent, _ b: NSEvent) -> Bool {
+        a === b || a.window === b.window && abs(a.timestamp - b.timestamp) < 1
+            && abs(a.locationInWindow.x - b.locationInWindow.x) < 0.5 && abs(a.locationInWindow.y - b.locationInWindow.y) < 0.5
+    }
+
     @MainActor private static func moved(_ event: NSEvent) -> NSEvent {
-        guard presses.contains(event.type) || held.contains(event.type) || event.type == .mouseMoved, let window = event.window,
+        guard presses.contains(event.type) || held.contains(event.type) || event.type == .mouseMoved,
+              !sent.contains(where: { same($0, event) }), let window = event.window,
               let box = AppZoom.zoomed(window), let root = window.contentView?.superview else { return event }
         if held.contains(event.type) {                     // a press's drags and release: in the host it was pressed in
             guard let host = pressed else { return event }
@@ -372,7 +383,9 @@ enum ZoomedClicks {
         let at = NSPoint(x: drawn.minX + (p.x - drawn.minX) / scale, y: drawn.maxY - (drawn.maxY - p.y) / scale)
         let screen = window.convertPoint(toScreen: at)
         cg.location = CGPoint(x: screen.x, y: (NSScreen.screens.first?.frame.maxY ?? 0) - screen.y)   // the display's, from the top
-        return NSEvent(cgEvent: cg) ?? event
+        guard let out = NSEvent(cgEvent: cg) else { return event }
+        if event.type != .mouseMoved { sent = Array(sent.suffix(7)) + [out] }
+        return out
     }
 }
 
