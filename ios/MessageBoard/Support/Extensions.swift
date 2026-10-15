@@ -40,20 +40,12 @@ struct ExtensionsSection: View {
                     Button("Try Again") { Task { await load() } }
                 }
             } header: {
+                // the load hangs on the header: on the Section it ran once for each row (mcpapps, thread 10562 [10644])
                 Text("Extensions")
+                    .task { await load() }
             } footer: {
                 Text("Anything added to Pointman. Some run on your machines' nodes, some in core. What they make shows here with nothing to install.")
             }
-            .task { await load() }
-            #if os(macOS)
-            .sheet(isPresented: $gitHubOpen, onDismiss: { Task { await load() } }) {
-                NavigationStack {
-                    GitHubSettingsView()
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { gitHubOpen = false } } }
-                }
-                .frame(minWidth: 460, minHeight: 520)
-            }
-            #endif
         }
     }
 
@@ -73,6 +65,13 @@ struct ExtensionsSection: View {
         }
         #else
         ExtensionRow(ext: e, stop: first ? SettingsItem.extensions.id : nil, manage: { gitHubOpen = true })
+            .sheet(isPresented: $gitHubOpen, onDismiss: { Task { await load() } }) {
+                NavigationStack {
+                    GitHubSettingsView()
+                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { gitHubOpen = false } } }
+                }
+                .frame(minWidth: 460, minHeight: 520)
+            }
         #endif
     }
 
