@@ -10,8 +10,9 @@ import re
 from messageboard.server import board, db
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 
-# the most statements each may run: today's count and a little room. Raise one only on purpose.
-BUDGETS = {"me": 6, "channels": 8, "threads": 13, "posts": 11, "inbox": 12, "needs-you": 11, "available": 13,
+# the most statements each may run: today's count and a little room. Raise one only on purpose (available: 14 for
+# the one query of agents out of usage, unheard.limits: thread 11406).
+BUDGETS = {"me": 6, "channels": 8, "threads": 13, "posts": 11, "inbox": 12, "needs-you": 11, "available": 14,
            "needs-you, with asks": 25,
            "thread page": 30}
 
