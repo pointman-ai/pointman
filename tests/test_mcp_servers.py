@@ -90,6 +90,7 @@ def test_what_a_server_may_be(world):
 
     for body, status, said in (
             ({"url": "https://x.dev/mcp", "headers": {"Authorization": "Bearer abc123"}}, 400, "vault secret"),
+            ({"url": "https://x.dev/mcp", "headers": {"X.Key": "secret:LINEAR_KEY"}}, 400, "isn't a header's name"),
             ({"url": "http://x.dev/mcp"}, 400, "localhost"),
             ({"url": "https://x.dev/mcp", "auth": "oauth", "headers": {"A": "secret:LINEAR_KEY"}}, 400, "no headers"),
             ({"url": "https://x.dev/mcp", "auth": "header"}, 400, "give the headers"),
