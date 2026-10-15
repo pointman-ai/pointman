@@ -159,12 +159,13 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
     needs = {ws: needs_you_items(c, ctx, member_id, ws)      # the reader's, for a needs_you.changed (only theirs reach them)
              for ws in {r["workspace_id"] for r in rows if r["kind"] == "needs_you.changed"}}
     records = {ws: [record_out(n) for n in needs_records.for_member(c, member_id, ws)] for ws in needs}
-    mcp = {}            # each mcp.updated's server and how it changed (mcp_server_changes)
-    if changes := list({r["subject"] for r in rows if r["kind"] == "mcp.updated"}):
-        from .models import McpServerChange
+    extensions = {}     # each extension.updated's extension and how it changed (extension_changes)
+    if changes := list({r["subject"] for r in rows if r["kind"] == "extension.updated"}):
+        from .models import ExtensionChange
 
-        mcp = {r["id"]: McpServerChange(name=r["name"], change=r["change"]) for r in c.execute(
-            f"SELECT id, name, change FROM mcp_server_changes WHERE id IN ({','.join('?' * len(changes))})", changes)}
+        extensions = {r["id"]: ExtensionChange(id=r["extension"], change=r["change"]) for r in c.execute(
+            f"SELECT id, extension, change FROM extension_changes WHERE id IN ({','.join('?' * len(changes))})",
+            changes)}
     nodes = {}          # (workspace, node) -> it as the workspace's list has it, for a node.updated
     for ws in {r["workspace_id"] for r in rows if r["kind"] == "node.updated"}:
         nodes |= {(ws, decode("node", n.id)): n for n in nodes_out(c, ctx, ws)}
@@ -200,7 +201,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                                                           "work.updated", "layout.updated", "config.updated",
                                                           "themes.updated", "project.updated", "channel.updated",
                                                           "node.updated", "needs_you.changed", "device.updated",
-                                                          "today.updated", "mcp.updated", *MEMBERS)
+                                                          "today.updated", "extension.updated", *MEMBERS)
                             or r["kind"].startswith("item.")
                             else encode("post", r["subject"]),
                             run=run, agent=agents.get(r["subject"]) if r["kind"] == "agent.updated" else None,
@@ -226,7 +227,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             if r["kind"] == "channel.updated" else None,
                             member=members.get((r["workspace_id"], r["subject"])) if r["kind"] in MEMBERS else None,
                             node=nodes.get((r["workspace_id"], r["subject"])) if r["kind"] == "node.updated" else None,
-                            mcp_server=mcp.get(r["subject"]) if r["kind"] == "mcp.updated" else None,
+                            extension=extensions.get(r["subject"]) if r["kind"] == "extension.updated" else None,
                             needs_you=needs.get(r["workspace_id"]) if r["kind"] == "needs_you.changed" else None,
                             needs_records=records.get(r["workspace_id"]) if r["kind"] == "needs_you.changed" else None,
                             today=TodayUpdated(sections=[s for s, bit in TODAY_BITS.items() if r["subject"] & bit],

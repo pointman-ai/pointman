@@ -24,7 +24,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 
-from . import board, db, sessions, vault
+from . import board, db, ext_scope, sessions, vault
 
 NAME = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")      # oauth.<name>.<handle> stays a vault item's name
 BOARD = ("pointman", "message-board")
@@ -355,8 +355,7 @@ def changed(conn, before: dict | None, after: dict | None, change: str) -> list[
     """A server added, changed or removed: the apps' event, its secrets sealed where it's on now, and each node
     with an agent it changes for told which (one `mcp.changed` job per machine). Returns the jobs."""
     s = after or before
-    conn.execute("INSERT INTO mcp_server_changes (workspace_id, name, change, at) VALUES (?, ?, ?, ?)",
-                 (s["workspace_id"], s["name"], change, db.now()))
+    ext_scope.changed(conn, s["workspace_id"], s["name"], change)
     if after is not None:
         seal_where_needed(conn, after)
     if before is not None and after is not None and {k: before[k] for k in FIELDS} == {k: after[k] for k in FIELDS}:

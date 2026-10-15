@@ -719,8 +719,9 @@ class EventOut(BaseModel):
                                   "needs_you.changed (yours: what's waiting on you changed: `needs_you`) | "
                                   "device.updated (yours: a device of yours registered, renamed, let in, taken out "
                                   "or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | "
-                                  "today.updated (Today's sections changed: `today` names them) | mcp.updated (one "
-                                  "of the workspace's MCP servers added, changed or removed: `mcp_server`)")
+                                  "today.updated (Today's sections changed: `today` names them) | extension.updated "
+                                  "(one of the workspace's extensions added, changed, removed, granted to an agent "
+                                  "or taken off one, installed, uninstalled or signed in to: `extension`)")
     at: str
     workspace: str
     channel: str | None = None
@@ -756,8 +757,8 @@ class EventOut(BaseModel):
                                                          "…/members lists them now (null: no longer listed, like an "
                                                          "agent taken away)")
     node: "NodeOut | None" = Field(None, description="node.updated: the node as GET …/nodes lists it now")
-    mcp_server: "McpServerChange | None" = Field(None, description="mcp.updated: which server, and how it changed "
-                                                                    "(GET …/mcp-servers has the list)")
+    extension: "ExtensionChange | None" = Field(None, description="extension.updated: which extension, and how it "
+                                                                  "changed (GET …/extensions has the list)")
     needs_you: "list[NeedsYouItem] | None" = Field(None, description="needs_you.changed (yours): what's waiting on "
                                                                     "you now, as GET …/needs-you lists it")
     needs_records: "list[NeedRecordOut] | None" = Field(None, description="needs_you.changed (yours): the records "
@@ -966,9 +967,9 @@ class McpServerOut(BaseModel):
     updated_at: str
 
 
-class McpServerChange(BaseModel):
-    name: str
-    change: Literal["added", "changed", "removed"]
+class ExtensionChange(BaseModel):
+    id: str = Field(examples=["linear"], description="the extension's id (an MCP server's name)")
+    change: Literal["added", "changed", "removed", "granted", "revoked", "installed", "uninstalled", "signed_in"]
 
 
 class McpServerSignIn(BaseModel):
