@@ -248,8 +248,13 @@ const ANSWERED_SETTLES: Duration = Duration::from_millis(1500);
 /// else `up` or `down` toward it. None when the screen shows no cursor or no such line.
 pub fn key_toward(screen: &str, yes: &str) -> Option<&'static str> {
     let lines: Vec<&str> = screen.lines().collect();
-    let at = lines.iter().position(|l| l.trim_start().starts_with('❯'))?;
-    let want = lines.iter().position(|l| l.contains(yes))?;
+    // the dialog's own lines: the last "yes" on screen, and the cursor nearest it. A pane a restart reuses still
+    // shows the old session's prompt box (`❯ …`) above the dialog, and taking that for the cursor pressed "down"
+    // past "yes" and never Enter (thread 10873 [11300]: rtx-render, after a81c03b's idle restart)
+    let want = lines.iter().rposition(|l| l.contains(yes))?;
+    let at = (0..lines.len())
+        .filter(|&i| lines[i].trim_start().starts_with('❯'))
+        .min_by_key(|&i| i.abs_diff(want))?;
     Some(match want.cmp(&at) {
         std::cmp::Ordering::Equal => "enter",
         std::cmp::Ordering::Less => "up",
@@ -1376,6 +1381,11 @@ mod tests {
         // no cursor, or no such line: nothing is pressed
         assert_eq!(key_toward(&dialog(true).replace('❯', " "), q.yes), None);
         assert_eq!(key_toward("❯ 1. Exit", q.yes), None);
+        // a pane a restart reused: the old session's prompt box above the dialog isn't its cursor
+        let reused = format!("❯ /exit\n  ⎿  Bye!\n$ claude …\n{}", dialog(true));
+        assert_eq!(key_toward(&reused, q.yes), Some("enter"));
+        let reused = format!("❯ /exit\n  ⎿  Bye!\n$ claude …\n{}", dialog(false));
+        assert_eq!(key_toward(&reused, q.yes), Some("up"));
         // the words without the warning aren't it
         assert!(startup_question("I am using this for local development\nExit").is_none());
     }
