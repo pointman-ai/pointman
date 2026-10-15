@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, engage, ext_commands, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -3434,6 +3434,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     # and its Needs you records show (needs.py): the machines whose nodes are on the stream, bound to them
     needs.streaming = lambda: {n.machine for n in streams.nodes.values() if n.bound and n.machine}
     waking.stream_kinds = streams.kinds_on  # and who a mention wakes (who_is_available)
+    # and the machines running each extension now, for one installed before it had a scope (ext_scope.py)
+    ext_scope.running_on = lambda ws, ext: {n.machine for n in streams.nodes.values() if n.workspace_id == ws
+                                            and n.machine and any(e.get("id") == ext for e in n.extensions)}
 
     @app.get("/api/nodes")
     def nodes(p: Principal = Depends(viewer), conn=Depends(get_db)):

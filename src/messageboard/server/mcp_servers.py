@@ -1,22 +1,23 @@
-"""The workspace's MCP servers (James, thread 9927 [10559]; loupe's plan, thread 10562): set up in the apps and
-with `pointman mcp-servers`, and the only place an agent's servers come from besides the board's own, the
+"""The workspace's MCP servers (James, thread 9927 [10559]), extensions of kind `mcp` (James, thread 10562 [10780]):
+set up in the apps and with `pm add`, and the only place an agent's servers come from besides the board's own, the
 extensions installed on its node and the claude.ai connectors it was granted (those stay on its registry entry:
 they're Claude Code's, with nothing core could describe).
 
 - **A server** is `{name, transport, url | command + args, headers, env, auth, agents, nodes}`. A header's or an
   env variable's value names a vault item (`secret:LINEAR_KEY`) and never holds one: whoever adds a reference
   must be on that item's access list, since every agent the server applies to can read what it resolves to.
-- **Applies to** an agent when `agents` is "all" or names it, and `nodes` is "all" or names its machine.
+- **Applies to** an agent when `agents` names it (granted, one by one) and `nodes` is "all" or names its machine.
 - **Its nodes** resolve the secrets themselves: core seals each referenced item to the machines the server is on
   (vault.machines counts them), and sends each seal with the server, to that machine only.
-- **A change** is an `mcp.updated` event for the apps (mcp_server_changes: which server, and how), and an
+- **A change** is an `extension.updated` event for the apps (ext_scope.changed: which server, and how), and an
   `mcp.changed {agents}` job for each node with an agent it changes for: the node writes those agents' MCP
   configs again and restarts each session when it's next idle. A new version of a referenced secret, or one
   sealed for a node at last, sends the same job.
 - **OAuth** servers sign in as `mcp` extensions do (oauth.py): the node runs one as an `[mcp]` extension named as
   the server, so `oauth_start`, `oauth_code` and the person's `oauth.<name>.<handle>` tokens work unchanged.
-- **Allow and request_access** (mcp_access.py) put the agent on a server's `agents`. The per-agent grants from
-  before move into a server when it's made under their name (`take_grants`): that's the migration, once.
+- **Grants** (PUT …/extensions/{name}/agents/{handle}, Allow, request_access) put the agent on a server's
+  `agents`; a PUT of the server itself never changes them. The per-agent grants from before move into a server
+  when it's made under their name (`take_grants`): that's the migration, once.
 """
 
 from __future__ import annotations
@@ -81,11 +82,9 @@ def _pairs(value, field: str, key: re.Pattern, what: str) -> dict:
 
 
 def _who(conn, workspace_id: int, value, field: str, had=()):
-    """agents: "all" or the workspace's agents, by handle (one it had stays, despawned since or not)."""
-    if value == "all":
-        return "all"
+    """agents: the workspace's agents, by handle (one it had stays, despawned since or not)."""
     if not isinstance(value, list) or len(value) > MAX_AGENTS or not all(isinstance(h, str) for h in value):
-        raise Invalid(f"{field}: \"all\", or a list of agents' handles")
+        raise Invalid(f"{field}: a list of agents' handles")
     handles = list(dict.fromkeys(h.strip().lstrip("@").lower() for h in value if h.strip()))
     have = set(agents_of(conn, workspace_id)) | set(had if isinstance(had, list) else ())
     if missing := [h for h in handles if h not in have]:
@@ -175,7 +174,7 @@ def _row(r) -> dict:
     return {"id": r["id"], "workspace_id": r["workspace_id"], "name": r["name"], "transport": r["transport"],
             "url": r["url"], "command": r["command"], "args": db.loads(r["args"], []) or [],
             "headers": db.loads(r["headers"], {}) or {}, "env": db.loads(r["env"], {}) or {}, "auth": r["auth"],
-            "agents": db.loads(r["agents"], []), "nodes": db.loads(r["nodes"], "all"),
+            "agents": db.loads(r["agents"], []) or [], "nodes": db.loads(r["nodes"], "all"),
             "created_at": r["created_at"], "updated_at": r["updated_at"]}
 
 
@@ -215,18 +214,17 @@ def nodes_of(conn, s: dict) -> list[str]:
 
 
 def applies(s: dict, handle: str, machine: str | None) -> bool:
-    return bool(machine) and (s["agents"] == "all" or handle in s["agents"]) and \
-        (s["nodes"] == "all" or machine in s["nodes"])
+    return bool(machine) and handle in s["agents"] and (s["nodes"] == "all" or machine in s["nodes"])
 
 
-def signed_in(conn, s: dict, person_id: int) -> dict[str, bool] | None:
-    """An OAuth server's sign-in, the person's, on each machine it's on (their agents use it); None for others."""
+def signed_in(conn, s: dict, person_id: int) -> list[str]:
+    """The machines it's on that hold the person's tokens (an OAuth server's; their agents use them)."""
     if s["auth"] != "oauth":
-        return None
+        return []
     from . import oauth
 
     on = set(oauth.signed_in_on(conn, s["name"], person_id))
-    return {m: m in on for m in nodes_of(conn, s)}
+    return [m for m in nodes_of(conn, s) if m in on]
 
 
 def for_node(conn, s: dict, machine: str) -> dict:
@@ -301,8 +299,7 @@ def create(conn, workspace_id: int, by: int, name: str, given: dict, *, taken: s
     s = check(conn, workspace_id, given)
     check_items(conn, workspace_id, items_of(s), by)
     granted = take_grants(conn, workspace_id, name)
-    if granted and s["agents"] != "all":
-        s["agents"] = list(dict.fromkeys([*s["agents"], *granted]))
+    s["agents"] = list(dict.fromkeys([*s["agents"], *granted]))
     t = db.now()
     sid = conn.execute("""INSERT INTO mcp_servers (workspace_id, name, transport, url, command, args, headers, env,
                                                    auth, agents, nodes, created_by, created_at, updated_by, updated_at)
@@ -313,7 +310,7 @@ def create(conn, workspace_id: int, by: int, name: str, given: dict, *, taken: s
     return after | {"granted": granted, "id": sid}
 
 
-def edit(conn, workspace_id: int, by: int, name: str, given: dict) -> dict:
+def edit(conn, workspace_id: int, by: int, name: str, given: dict, change: str = "changed") -> dict:
     """Each field given replaces the one there whole (the name stays: it's how agents' sessions know it)."""
     before = get(conn, workspace_id, name)
     s = check(conn, workspace_id, given, {k: before[k] for k in FIELDS})
@@ -322,8 +319,29 @@ def edit(conn, workspace_id: int, by: int, name: str, given: dict) -> dict:
                                            auth = ?, agents = ?, nodes = ?, updated_by = ?, updated_at = ?
                     WHERE id = ?""", (*_store(s), by, db.now(), before["id"]))
     after = get(conn, workspace_id, name)
-    changed(conn, before, after, "changed")
+    changed(conn, before, after, change)
     return after
+
+
+def from_put(body: dict) -> dict:
+    """A PUT's body (`{url | command + args, oauth, headers, env, nodes}`) as a server's fields, whole: whatever
+    it leaves out is the default (no headers, no env, nodes "all"). Never its agents: grants are their own."""
+    headers = body.get("headers") or {}
+    return {"transport": "stdio" if body.get("command") and not body.get("url") else "http",
+            "url": body.get("url"), "command": body.get("command"), "args": body.get("args") or [],
+            "headers": headers, "env": body.get("env") or {},
+            "auth": "oauth" if body.get("oauth") else "header" if headers else "none",
+            "nodes": "all" if body.get("nodes") is None else body["nodes"]}
+
+
+def put(conn, workspace_id: int, by: int, name: str, fields: dict, *, taken: set[str] = frozenset()) -> tuple[dict, bool]:
+    """A server as a PUT says, made or replaced whole, its grants kept (a new one has those its name had before:
+    take_grants). Returns it, and whether it's new."""
+    try:
+        get(conn, workspace_id, name)
+    except NotFound:
+        return create(conn, workspace_id, by, name, fields, taken=taken), True
+    return edit(conn, workspace_id, by, name, fields), False
 
 
 def remove(conn, workspace_id: int, name: str) -> dict:
@@ -334,20 +352,21 @@ def remove(conn, workspace_id: int, name: str) -> dict:
 
 
 def add_agent(conn, workspace_id: int, by: int, name: str, handle: str) -> bool:
-    """Allow, request_access, `/agent <name> add <server>`: the agent on the server's `agents`. False if it had it."""
+    """A grant (PUT …/extensions/{name}/agents/{handle}, Allow, request_access): the agent on the server's
+    `agents`. False if it had it."""
     s = get(conn, workspace_id, name)
-    if s["agents"] == "all" or handle in s["agents"]:
+    if handle in s["agents"]:
         return False
-    edit(conn, workspace_id, by, name, {"agents": [*s["agents"], handle]})
+    edit(conn, workspace_id, by, name, {"agents": [*s["agents"], handle]}, "granted")
     return True
 
 
 def remove_agent(conn, workspace_id: int, by: int, name: str, handle: str) -> bool:
-    """The agent off a server's list of agents. False if it wasn't on it (or the server is every agent's)."""
+    """The agent off a server's list of agents. False if it wasn't on it."""
     s = get(conn, workspace_id, name)
-    if s["agents"] == "all" or handle not in s["agents"]:
+    if handle not in s["agents"]:
         return False
-    edit(conn, workspace_id, by, name, {"agents": [h for h in s["agents"] if h != handle]})
+    edit(conn, workspace_id, by, name, {"agents": [h for h in s["agents"] if h != handle]}, "revoked")
     return True
 
 

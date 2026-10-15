@@ -139,18 +139,4 @@ def list_integrations(request: Request, w: Workspace = Depends(workspace), p=Dep
                       c: sqlite3.Connection = Depends(conn)):
     """The workspace's extensions as the old list said them: now GET …/extensions."""
     ws = encode("workspace", w.id)
-    return [_old(e, ws) for e in extensions.workspace_extensions(request, c, w, p)]
-
-
-@router.post("/workspaces/{ws}/integrations/{ext}/install", status_code=202, tags=["integrations"], deprecated=True)
-def install_integration(ext: str, body: extensions.MachineIn, request: Request, w: Workspace = Depends(workspace),
-                        p=Depends(person), c: sqlite3.Connection = Depends(conn)) -> dict:
-    """Now POST …/extensions/{id}/install."""
-    return extensions.machine_request(request, c, w, p, ext, body.machine, "extension.install")
-
-
-@router.post("/workspaces/{ws}/integrations/{ext}/remove", status_code=202, tags=["integrations"], deprecated=True)
-def remove_extension(ext: str, body: extensions.MachineIn, request: Request, w: Workspace = Depends(workspace),
-                     p=Depends(person), c: sqlite3.Connection = Depends(conn)) -> dict:
-    """Now POST …/extensions/{id}/uninstall."""
-    return extensions.machine_request(request, c, w, p, ext, body.machine, "extension.remove")
+    return [_old(e, ws) for e in extensions.workspace_extensions(request, c, w, p) if e.kind != "mcp"]

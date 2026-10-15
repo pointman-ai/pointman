@@ -46,8 +46,6 @@ def drop(conn, workspace_id: int, extension: str) -> None:
 def scope(conn, workspace_id: int, extension: str):
     """What the list shows as an entry's `scope`: an MCP server's nodes, a packaged one's scope, else the machines
     running it now (sorted)."""
-    from . import mcp_servers
-
     r = conn.execute("SELECT nodes FROM mcp_servers WHERE workspace_id = ? AND name = ?",
                      (workspace_id, extension)).fetchone()
     if r is not None:

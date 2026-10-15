@@ -1,20 +1,24 @@
-"""Each agent's extensions, from a thread or a terminal (James, thread 2484 [3458]): `/agent <name>
-add|remove <extension>` in a thread, and `pointman agent <name> add|remove <extension>` in a terminal,
-which runs it through POST …/commands/run and posts nothing. `/agent <name>` alone says what it has.
+"""Each agent's extensions (James, thread 2484 [3458]; grants for every kind, thread 10562 [10785]): granted with
+PUT /v1/workspaces/{ws}/extensions/{name}/agents/{handle} (`pm grant`), taken away with its DELETE (`pm revoke`), or
+`/agent <name> add|remove <extension>` in a thread. `/agent <name>` alone says what it has.
 
-An agent's own are its behaviours (guidance its node adds to that agent's runs: the registry's `behaviors`)
-and the workspace's MCP servers (mcp_servers.py: `/agent <name> add linear` puts it on that server's `agents`,
-as Allow does). Any extension else (Blender, Rota, GitHub, an `[mcp]` one like Spacesheep, which every agent on
-its node gets) is for a whole node or the workspace: `pointman add`. Only a workspace's owners and admins change
-an agent's extensions, as with its other settings; each change is audited. The agent's node still adds only what
-it has installed and allowed.
+An agent's own are its behaviours (guidance its node adds to that agent's runs: the registry's `behaviors`), the
+workspace's MCP servers (mcp_servers.py: a grant puts it on that server's `agents`, as Allow does) and claude.ai
+connectors (Claude Code's own, `claude.ai Gmail`: on its registry entry's `mcp_servers`, with nothing core could
+describe). Any extension else (Blender, Rota, GitHub, an `[mcp]` one like Spacesheep, which every agent on its node
+gets) is for whole nodes or the workspace: `pm add`. Only a workspace's owners and admins grant, as they change an
+agent's other settings; each change is audited. The agent's node still adds only what it has installed and allowed.
 """
 
 from __future__ import annotations
 
-from . import agent_registry, audit, board, extension_releases, mcp_servers
+from . import agent_registry, audit, board, ext_scope, extension_releases, mcp_servers
 
 USAGE = "/agent <name> [add|remove <extension>]"
+
+
+class Missing(LookupError):
+    """No such agent, or no extension of a kind an agent is granted (a 404)."""
 
 
 def parse(text: str) -> tuple[str, str, str | None] | None:
@@ -30,15 +34,10 @@ def parse(text: str) -> tuple[str, str, str | None] | None:
     return parts[1].lstrip("@").lower(), parts[2].lower(), parts[3].lower()
 
 
-def per_agent(registry, conn, workspace_id: int) -> dict[str, str]:
-    """The workspace's extensions an agent can have, by id: 'behavior' or 'mcp'."""
-    out = {}
-    for i, (m, _source) in extension_releases.manifests(registry, conn, workspace_id=workspace_id).items():
-        if m.behavior is not None:
-            out[i] = "behavior"
-        elif m.mcp:
-            out[i] = "mcp"
-    return out
+def behaviours(registry, conn, workspace_id: int) -> list[str]:
+    """The workspace's behaviours, by id: the packaged extensions an agent is granted."""
+    return sorted(i for i, (m, _source) in extension_releases.manifests(registry, conn, workspace_id=workspace_id).items()
+                  if m.behavior is not None)
 
 
 def agents(conn, workspace_id: int) -> list[str]:
@@ -53,61 +52,77 @@ def may(conn, p, workspace_id: int) -> None:
     role = conn.execute("SELECT role FROM workspace_members WHERE workspace_id = ? AND member_id = ?",
                         (workspace_id, p.member_id)).fetchone()
     if p.kind != "human" or role is None or role["role"] not in ("owner", "admin"):
-        raise board.BoardError("only a workspace's owners and admins change an agent's extensions "
-                               "(an agent asks for a server with request_access)")
+        raise PermissionError("only a workspace's owners and admins grant an agent extensions (an agent asks for "
+                              "an MCP server with request_access)")
+
+
+def kind_of(registry, conn, workspace_id: int, name: str) -> str | None:
+    """What granting `name` to an agent means: mcp (a server's agents), behaviour, connector, or None."""
+    if name.startswith(agent_registry.CONNECTOR):
+        return "connector"
+    if conn.execute("SELECT 1 FROM mcp_servers WHERE workspace_id = ? AND name = ?", (workspace_id, name)).fetchone():
+        return "mcp"
+    if name in behaviours(registry, conn, workspace_id):
+        return "behaviour"
+    return None
+
+
+def grant(conn, registry, p, workspace_id: int, name: str, handle: str, on: bool) -> bool:
+    """Give an agent an extension (`on`) or take it away, as person `p`, inside the caller's transaction. False when
+    it had it already (or didn't). PermissionError for anyone but an owner or admin; Missing for an agent or an
+    extension that isn't there; board.BoardError for a name that's no extension of an agent's kind."""
+    may(conn, p, workspace_id)
+    handle = handle.strip().lstrip("@").lower()
+    if handle not in agents(conn, workspace_id):
+        raise Missing(f"there's no agent @{handle} here")
+    kind = kind_of(registry, conn, workspace_id, name)
+    if kind is None:
+        if name in extension_releases.manifests(registry, conn, workspace_id=workspace_id) or name == "github":
+            raise board.BoardError(f"{name} is for whole nodes or the workspace, not one agent: `pm add {name}` (or "
+                                   "Add in the app's Extensions)")
+        raise Missing(f"there's no behaviour or MCP server {name} in the workspace")
+    agent_id = board.member_by_handle(conn, handle)["id"]
+    if kind == "mcp":
+        done = (mcp_servers.add_agent if on else mcp_servers.remove_agent)(conn, workspace_id, p.member_id, name,
+                                                                           handle)
+    else:
+        field = "behaviors" if kind == "behaviour" else "mcp_servers"
+        have = agent_registry.behaviors_of(conn, agent_id) if kind == "behaviour" \
+            else agent_registry.mcp_servers_of(conn, agent_id)
+        done = (name in have) != on
+        if done:
+            agent_registry.edit(conn, agent_id, workspace_id, p.member_id,
+                                {field: [*have, name] if on else [x for x in have if x != name]})
+            if kind == "behaviour":       # its entry's agents changed
+                ext_scope.changed(conn, workspace_id, name, "granted" if on else "revoked")
+    if done:
+        audit.by(conn, p, "agent.extension", f"@{handle}", {"action": "add" if on else "remove", "extension": name,
+                                                            "kind": kind}, workspace_id)
+    return done
 
 
 def change(conn, registry, p, workspace_id: int, handle: str, action: str, ext: str | None) -> str:
-    """Do it, as person `p` (inside the caller's transaction): what to tell them, in markdown."""
-    may(conn, p, workspace_id)
-    if handle not in agents(conn, workspace_id):
-        raise board.BoardError(f"there's no agent @{handle} here")
-    agent_id = board.member_by_handle(conn, handle)["id"]
-    behaviors = agent_registry.behaviors_of(conn, agent_id)
-    granted = agent_registry.mcp_servers_of(conn, agent_id)      # claude.ai connectors (and names from before)
-    servers = {s["name"]: s for s in mcp_servers.listing(conn, workspace_id)}
-    if action == "list":
-        has = [n for n, s in servers.items() if s["agents"] == "all" or handle in s["agents"]]
-        return (f"**{handle}** has behaviours: {', '.join(behaviors) or 'none'}; "
-                f"MCP servers: {', '.join([*has, *granted]) or 'none'}")
-    if ext in servers:
-        if action == "remove" and servers[ext]["agents"] == "all":
-            raise board.BoardError(f"{ext} is for every agent: change its agents in Settings › MCP servers")
-        done = (mcp_servers.add_agent if action == "add" else mcp_servers.remove_agent)(
-            conn, workspace_id, p.member_id, ext, handle)
-        if not done:
-            return f"**{handle}** {'already has' if action == 'add' else 'has no'} {ext}."
-        audit.by(conn, p, "agent.extension", f"@{handle}", {"action": action, "extension": ext, "kind": "server"},
-                 workspace_id)
-        if action == "remove":
-            return f"**{handle}** no longer has {ext}: its session restarts without it once it's idle."
-        return f"**{handle}** has the {ext} MCP server now: its session restarts with it once it's idle."
-    kinds = per_agent(registry, conn, workspace_id)
-    kind = kinds.get(ext) or ("behavior" if ext in behaviors else "granted" if ext in granted else None)
-    if kind == "mcp":
-        raise board.BoardError(f"{ext} serves every agent on a node it's installed on: `pointman add {ext}` (or Add "
-                               "in the app's Extensions)")
-    if kind is None:
-        every = extension_releases.manifests(registry, conn, workspace_id=workspace_id)
-        if ext in every or ext == "github":
-            raise board.BoardError(f"{ext} is for a whole node or the workspace, not one agent: "
-                                   f"`pointman add {ext}` (or Add in the app's Extensions)")
-        own = sorted([k for k, v in kinds.items() if v == "behavior"] + list(servers))
-        raise board.BoardError(f"there's no behaviour or MCP server {ext} in the workspace "
-                               f"(an agent's own: {', '.join(own) or 'none yet'})")
-    if kind == "granted" and action == "add":
-        raise board.BoardError(f"there's no MCP server {ext} in the workspace: add it in Settings › MCP servers")
-    have = behaviors if kind == "behavior" else granted
-    if (ext in have) == (action == "add"):
-        return f"**{handle}** {'already has' if action == 'add' else 'has no'} {ext}."
-    field = "behaviors" if kind == "behavior" else "mcp_servers"
-    new = [*have, ext] if action == "add" else [x for x in have if x != ext]
-    agent_registry.edit(conn, agent_id, workspace_id, p.member_id, {field: new})
-    audit.by(conn, p, "agent.extension", f"@{handle}", {"action": action, "extension": ext, "kind": kind},
-             workspace_id)
-    if action == "remove":
-        return f"**{handle}** no longer has {ext}: its next runs go without it."
-    return f"**{handle}** has {ext} now: its node adds its guidance to every run it starts for it."
+    """/agent, as person `p` (inside the caller's transaction): what to tell them, in markdown."""
+    try:
+        if action == "list":
+            may(conn, p, workspace_id)
+            if handle not in agents(conn, workspace_id):
+                raise Missing(f"there's no agent @{handle} here")
+            agent_id = board.member_by_handle(conn, handle)["id"]
+            servers = [s["name"] for s in mcp_servers.listing(conn, workspace_id) if handle in s["agents"]]
+            return (f"**{handle}** has behaviours: {', '.join(agent_registry.behaviors_of(conn, agent_id)) or 'none'}; "
+                    f"MCP servers: {', '.join([*servers, *agent_registry.mcp_servers_of(conn, agent_id)]) or 'none'}")
+        on = action == "add"
+        kind = kind_of(registry, conn, workspace_id, ext)
+        if not grant(conn, registry, p, workspace_id, ext, handle, on):
+            return f"**{handle}** {'already has' if on else 'has no'} {ext}."
+    except (PermissionError, Missing) as e:
+        raise board.BoardError(str(e)) from None
+    if kind == "behaviour":
+        return f"**{handle}** has {ext} now: its node adds its guidance to every run it starts for it." if on else \
+            f"**{handle}** no longer has {ext}: its next runs go without it."
+    return f"**{handle}** has the {ext} MCP server now: its session restarts with it once it's idle." if on else \
+        f"**{handle}** no longer has {ext}: its session restarts without it once it's idle."
 
 
 def run(conn, registry, p, text: str, *, thread_id: int | None, workspace_id: int) -> int | None:
@@ -127,8 +142,7 @@ def run(conn, registry, p, text: str, *, thread_id: int | None, workspace_id: in
 def listing(conn, registry, workspace_id: int) -> dict:
     """/agent in the "/" menu, for owners and admins: its agents, then what each can add or remove."""
     names = agents(conn, workspace_id)
-    exts = sorted([k for k, v in per_agent(registry, conn, workspace_id).items() if v == "behavior"]
-                  + [s["name"] for s in mcp_servers.listing(conn, workspace_id)])
+    exts = sorted(behaviours(registry, conn, workspace_id) + [s["name"] for s in mcp_servers.listing(conn, workspace_id)])
     return {"name": "agent", "usage": "/agent <name> add|remove <extension> · /agent <name>",
             "summary": "An agent's own extensions: a behaviour's guidance in its runs, or an MCP server for them",
             "args": [{"name": "name", "choices": names},

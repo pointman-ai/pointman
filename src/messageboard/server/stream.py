@@ -24,7 +24,7 @@ import httpx
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
 from .. import __version__
-from . import audit, board, db, node_binding, numbers, otel, panes, terminals
+from . import audit, board, db, ext_scope, node_binding, numbers, otel, panes, terminals
 from .v1 import events as v1_events
 
 log = logging.getLogger("messageboard.stream")
@@ -407,6 +407,19 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
         streams.panes.node_back(node)       # its machine's waiting panes: claimed soon, or closed (panes.py)
         streams.terminals.node_back(node)   # and its terminals (terminals.py, Resume)
         otel.connected("node", 1)
+        if "extension.install" in node.kinds:
+            # the installs its workspace's extensions say it's missing (ext_scope.py), once per change of scope
+            def missing_installs() -> list[int]:
+                conn = db.connect(db_path)
+                try:
+                    return ext_scope.connected(conn, workspace_id, node.machine, {e["id"] for e in node.extensions})
+                finally:
+                    conn.close()
+            try:
+                if queued := await asyncio.to_thread(missing_installs):
+                    log.info("stream: %s is missing %d extension(s): installs queued", node.name, len(queued))
+            except Exception:  # noqa: BLE001 - its installs wait for the next connect
+                log.exception("stream: queueing %s's missing installs failed", node.name)
         # pane_resume: how long its panes wait for it to claim them back after a drop (panes.py), so a node
         # holds them only for a core that takes them back
         await send({"t": "welcome", "protocol": PROTOCOL, "core": __version__, "node": node.name,

@@ -577,10 +577,20 @@ class ExtensionSignInStateOut(BaseModel):
                                                 "machine that runs it needs its own")
 
 
+Scope = Literal["all"] | list[str]
+
+
 class WorkspaceExtensionOut(ExtensionOut):
     """One of the workspace's extensions (MB-237; James, thread 2650 [3287]): anything added to Pointman,
-    whether it runs in core (GitHub) or on nodes (Resolve, Rota, Spacesheep, and behaviours, whose text
-    the node adds to its runs' prompts)."""
+    whether it runs in core (GitHub) or on nodes (Resolve, Rota, Spacesheep, behaviours, whose text the node
+    adds to its runs' prompts, and the workspace's MCP servers: James, thread 10562 [10780])."""
+    kind: Literal["extension", "behaviour", "mcp"] = Field(
+        "extension", description="extension (packaged: from core or its own repo) | behaviour (guidance an agent is "
+                                 "granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed "
+                                 "the same way)")
+    scope: Scope = Field("all", examples=["all", ["mac-m4"]],
+                         description="where it's meant to be: \"all\" (every node, ones that join later too) or "
+                                     "machines' names. A packaged one installed before scopes: where it runs now")
     runs_in: str = Field("node", description="core | node")
     adds: list[str] = Field([], description="what it adds, in this order: commands | tools (for agents) | events | "
                                             "mcp (an MCP server for sessions) | guidance (a behaviour) | links "
@@ -592,13 +602,67 @@ class WorkspaceExtensionOut(ExtensionOut):
     nodes: list[ExtensionOnNodeOut] = Field([], description="the workspace's nodes that have it")
     could_add: list[str] = Field([], description="machines that have the app it drives (from its manifest's "
                                                   "detect) but don't run it: \"Blender is installed here: add it?\"")
-    agents: list[str] = Field([], description="a behaviour: the agents it's on for (handles), whose runs get "
-                                              "its text")
+    agents: list[str] = Field([], description="a behaviour or an MCP server: the agents granted it (handles), "
+                                              "PUT/DELETE …/extensions/{id}/agents/{handle}")
     outputs: list[str] = Field([], description="the kinds of output it makes, which every app already draws")
     files: list[ExtensionFilesOut] = Field([], description="file types it understands")
     detail: dict = Field({}, description="its own: GitHub's follows, installations, app, links and hook_url; "
-                                         "an MCP server's `server`")
+                                         "an `[mcp]` extension's `server`")
+    url: str | None = Field(None, description="mcp: an http server's address")
+    command: str | None = Field(None, description="mcp: a stdio server's program")
+    args: list[str] = Field([], description="mcp: a stdio server's arguments")
+    oauth: bool = Field(False, description="mcp: signed in to, per person (POST …/extensions/{id}/sign-in)")
+    headers: dict[str, str] = Field({}, description="mcp: an http server's headers, each a vault secret "
+                                                    "(secret:NAME), never a value")
+    env: dict[str, str] = Field({}, description="mcp: a stdio server's environment, each a vault secret (secret:NAME)")
+    signed_in: list[str] = Field([], examples=[["mac-m4"]],
+                                 description="mcp (oauth): the nodes in its scope that hold your tokens (your "
+                                             "agents use them)")
 
+
+class McpExtensionIn(BaseModel):
+    """An MCP server, whole (PUT …/extensions/{name}): a new one, or one that's there replaced, its grants kept.
+    What it leaves out is the default: no headers or env, not OAuth, every node."""
+    model_config = ConfigDict(extra="forbid")
+    kind: Literal["mcp"]
+    url: str | None = Field(None, max_length=2000, examples=["https://mcp.linear.app/mcp"],
+                            description="an http server: https://, or http:// on the node's own machine (localhost)")
+    command: str | None = Field(None, max_length=500, examples=["npx"], description="a stdio server's program")
+    args: list[str] | None = Field(None, max_length=64, examples=[["-y", "@sentry/mcp-server"]])
+    oauth: bool = Field(False, description="signed in to (POST …/sign-in), each person once: an http server "
+                                           "with no headers")
+    headers: dict[str, str] | None = Field(None, examples=[{"Authorization": "secret:LINEAR_KEY"}],
+                                           description="http: each value a vault secret as secret:NAME (the whole "
+                                                       "value, like `Bearer …`); anything else is refused")
+    env: dict[str, str] | None = Field(None, examples=[{"SENTRY_TOKEN": "secret:SENTRY_TOKEN"}],
+                                       description="stdio: each value a vault secret (secret:NAME)")
+    nodes: Scope | None = Field(None, examples=["all", ["mac-m4"]],
+                                description="\"all\" (left out: every node, ones that join later too) or machines' "
+                                            "names")
+
+
+class ExtensionNodesIn(BaseModel):
+    nodes: Scope | None = Field(None, examples=["all", ["mac-m4", "nixos"]],
+                                description="\"all\" (left out: every node, ones that join later too) or machines' "
+                                            "names")
+
+
+class ExtensionInstallIn(ExtensionNodesIn):
+    want: str | None = Field(None, max_length=64, examples=[">=0.4,<1"],
+                             description="the versions those nodes keep to (`pm add rota==0.3.0`), as uv's; empty: "
+                                         "any, the newest. Left out: what each kept to before")
+
+
+class ExtensionJobOut(BaseModel):
+    machine: str
+    job: str = Field(examples=["job_12"], description="its job.updated events say when that node is done")
+
+
+class ExtensionJobsOut(BaseModel):
+    extension: str
+    scope: Scope = Field(description="where it's meant to be now")
+    jobs: list[ExtensionJobOut] = Field(description="one per node asked now; a node that's off, or joins later, is "
+                                                    "asked when it connects")
 
 class RenditionOut(BaseModel):
     """One of a version's files: the original, or what goes with it (a poster, a page's files)."""
@@ -899,11 +963,12 @@ class AgentOut(BaseModel):
     mcp: str = Field("board", description="board: the board's tools only (faster) | all: every connector")
     resident: bool = Field(False, description="lives in an open session (herdr) instead of a run per wake")
     limits: AgentLimits = AgentLimits()
-    behaviors: list[str] = Field([], description="behaviours switched on for it (extension ids): its node adds "
-                                                 "those it has installed to each wake prompt")
-    mcp_servers: list[str] = Field([], description="claude.ai connectors granted to it (\"claude.ai Google Drive\"). "
-                                                   "The workspace's MCP servers say which agents they're for "
-                                                   "(GET …/mcp-servers)")
+    behaviors: list[str] = Field([], description="behaviours granted it (extension ids): its node adds those it has "
+                                                 "installed to each wake prompt. PUT/DELETE …/extensions/{id}/agents/"
+                                                 "{handle} change them")
+    mcp_servers: list[str] = Field([], description="claude.ai connectors granted to it (\"claude.ai Google Drive\"), "
+                                                   "the same way. The workspace's MCP servers list their agents (GET "
+                                                   "…/extensions)")
     permissions: list[str] = Field([], description="Claude Code permission rules a person granted it "
                                                    "(\"Bash(gh pr merge:*)\"): its runs may do these without asking")
     source: str | None = Field(None, description="node: as its machine's wake.toml says | core: edited here | "
@@ -913,73 +978,15 @@ class AgentOut(BaseModel):
     updated_by: str | None = Field(None, description="who last edited it (handle); none when imported")
 
 
-McpWho = Literal["all"] | list[str]
-
-
-class McpServerFields(BaseModel):
-    """What an MCP server is (mcp_servers.py). Header and env values name vault secrets, never hold one."""
-    model_config = ConfigDict(extra="forbid")
-    transport: Literal["http", "stdio"] | None = Field(None, description="http (a url) | stdio (a command); left "
-                                                                         "out, what the rest says")
-    url: str | None = Field(None, max_length=2000, examples=["https://mcp.linear.app/mcp"],
-                            description="http: https://, or http:// on the node's own machine (localhost)")
-    command: str | None = Field(None, max_length=500, examples=["npx"], description="stdio: the program it runs")
-    args: list[str] | None = Field(None, max_length=64, examples=[["-y", "@sentry/mcp-server"]],
-                                   description="stdio: its arguments")
-    headers: dict[str, str] | None = Field(None, examples=[{"Authorization": "secret:LINEAR_KEY"}],
-                                           description="http: each header's value a vault secret, as secret:NAME "
-                                                       "(the whole value, like `Bearer …`); anything else is refused")
-    env: dict[str, str] | None = Field(None, examples=[{"SENTRY_TOKEN": "secret:SENTRY_TOKEN"}],
-                                       description="stdio: environment variables, each a vault secret (secret:NAME)")
-    auth: Literal["none", "header", "oauth"] | None = Field(None, description="none | header (its headers) | oauth "
-                                                                              "(Sign in, per person and machine); "
-                                                                              "left out, header if it has headers")
-    agents: McpWho | None = Field(None, examples=["all", ["shipwright", "loupe"]],
-                                  description="\"all\", or the agents it's for, by handle")
-    nodes: McpWho | None = Field(None, examples=["all", ["mac-m4"]],
-                                 description="\"all\", or the machines whose nodes run it for their agents")
-
-
-class McpServerIn(McpServerFields):
-    """A new MCP server. Left out, `nodes` is "all", and `agents` the agents granted its name before servers were
-    the workspace's (Allow, request_access), else none: today's grants carry over, once."""
-    name: str = Field(min_length=1, max_length=32, examples=["linear"],
-                      description="lower case: letters, digits, - and _; how agents' sessions name it. Not "
-                                  "pointman, message-board, pointman-…, nor an extension's id")
-
-
-class McpServerOut(BaseModel):
-    """One of the workspace's MCP servers."""
-    name: str = Field(examples=["linear"])
-    transport: str = Field(description="http | stdio")
-    url: str | None = None
-    command: str | None = None
-    args: list[str] = []
-    headers: dict[str, str] = Field({}, description="each a vault secret, as secret:NAME")
-    env: dict[str, str] = Field({}, description="each a vault secret, as secret:NAME")
-    auth: str = Field(description="none | header | oauth")
-    agents: McpWho = Field(description="\"all\", or the agents it's for, by handle")
-    nodes: McpWho = Field(description="\"all\", or the machines it's on")
-    signed_in: dict[str, bool] | None = Field(None, examples=[{"mac-m4": True, "nixos": False}],
-                                              description="oauth: whether you're signed in to it on each machine "
-                                                          "it's on (your agents use your sign-in); null otherwise")
-    created_at: str
-    updated_at: str
-
-
 class ExtensionChange(BaseModel):
     id: str = Field(examples=["linear"], description="the extension's id (an MCP server's name)")
     change: Literal["added", "changed", "removed", "granted", "revoked", "installed", "uninstalled", "signed_in"]
 
 
-class McpServerSignIn(BaseModel):
-    machine: str | None = Field(None, min_length=1, max_length=64,
-                                description="whose node signs in (the tokens work only there); none: the one it's on, "
-                                            "of several, the one you're not signed in on yet")
-
-
 class AgentChanges(BaseModel):
-    """Only what's sent changes; null clears a setting."""
+    """Only what's sent changes; null clears a setting. An agent's behaviours and connectors are granted, not set
+    here: PUT/DELETE …/extensions/{id}/agents/{handle}."""
+    model_config = ConfigDict(extra="forbid")
     machine: str | None = None
     folder: str | None = None
     client: str | None = None
@@ -987,9 +994,6 @@ class AgentChanges(BaseModel):
     mcp: str | None = None
     resident: bool | None = None
     limits: AgentLimits | None = None
-    behaviors: list[str] | None = Field(None, description="extension ids, the whole list; [] or null for none")
-    mcp_servers: list[str] | None = Field(None, description="claude.ai connectors, the whole list; [] or null for "
-                                                            "none (the workspace's MCP servers say their agents)")
     permissions: list[str] | None = Field(None, description="Claude Code permission rules, the whole list; [] or null "
                                                             "for none")
 

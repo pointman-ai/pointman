@@ -4,10 +4,13 @@ Spacesheep, and behaviours, whose text a node adds to its runs' prompts; James, 
 have a sign-in of their own. Here:
 
 - **The workspace's list,** what Settings › Extensions shows: core's catalogue (registry.py, and the
-  workspace's from their own repos, extension_releases.py), the nodes that run each, from the stream
-  and from the Python nodes' heartbeats, whether it's signed in, and what tells an app how to show a
-  file (loupe, thread 868 [1763]).
-- **Installing one on a machine,** and the package a node installs from.
+  workspace's from their own repos, extension_releases.py), the workspace's MCP servers (kind `mcp`,
+  mcp_servers.py; James, thread 10562 [10780]), the nodes that run each, from the stream and from the Python
+  nodes' heartbeats, where each is meant to be (`scope`, ext_scope.py), whether it's signed in, and what
+  tells an app how to show a file (loupe, thread 868 [1763]).
+- **An MCP server** made, replaced or removed (PUT and DELETE …/extensions/{name}), and **grants**: an
+  agent given a behaviour, an MCP server or a claude.ai connector (…/extensions/{name}/agents/{handle}).
+- **Installing one on nodes** (every node unless it says which), and the package a node installs from.
 - **Signing in:** an extension's own (GitHub's App, an MCP server's OAuth) or one of its accounts (MB-216).
 
 The old `…/integrations` paths answer until the apps and the CLI move (integrations.py).
@@ -25,14 +28,15 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from ...extensions import manifest
-from .. import audit, extension_releases, github, github_app, oauth, sessions, sign_ins
+from .. import (agent_extensions, audit, ext_scope, extension_releases, github, github_app, mcp_servers, oauth,
+               sessions, sign_ins)
 from .. import db as core_db
 from .common import CODES, ApiError, Workspace, caller, conn, encode, iso, not_found, person, workspace
 from .conversations import actor
 from .github import _error as github_error
-from .models import (ExtensionCommandOut, ExtensionFilesOut, ExtensionOnNodeOut, ExtensionOut, ExtensionPaneOut,
-                     ExtensionSignInOut,
-                     ExtensionSignInStart, ExtensionSignInStateOut, WorkspaceExtensionOut)
+from .models import (ExtensionCommandOut, ExtensionFilesOut, ExtensionInstallIn, ExtensionJobOut, ExtensionJobsOut,
+                     ExtensionNodesIn, ExtensionOnNodeOut, ExtensionOut, ExtensionPaneOut, ExtensionSignInOut,
+                     ExtensionSignInStart, ExtensionSignInStateOut, McpExtensionIn, WorkspaceExtensionOut)
 from .secrets import person_in_app, sign_in_error, sign_in_out
 
 router = APIRouter()
@@ -152,6 +156,7 @@ def _github(request: Request, c: sqlite3.Connection, w: Workspace, m, half=None,
         added = sorted(set(added) | set(adds(half)), key=ADDS_ORDER.index)
     return WorkspaceExtensionOut(
         **base, runs_in="core", adds=added, nodes=nodes or [], could_add=could_add or [],
+        scope=ext_scope.scope(c, w.id, "github") if half is not None else "all",
         state="ready" if connected else "needs_sign_in",
         sign_in=ExtensionSignInStateOut(per="workspace", signed_in=connected),
         detail={"connected": connected, "hook_url": f"{str(request.base_url).rstrip('/')}/v1/hooks/github",
@@ -189,7 +194,8 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
         if m.links:                         # its links in posts, drawn as pills where it runs (649 [3299])
             detail["links"] = [x.model_dump() for x in m.links]
         out.append(WorkspaceExtensionOut(
-            **extension_out(m, source).model_dump(), runs_in=runs_in(m), adds=adds(m), state=state, sign_in=sign_in,
+            **extension_out(m, source).model_dump(), kind="behaviour" if m.behavior is not None else "extension",
+            scope=ext_scope.scope(c, w.id, i), runs_in=runs_in(m), adds=adds(m), state=state, sign_in=sign_in,
             nodes=nodes,
             could_add=sorted({h for h, ids in detected.items() if i in ids} - running - {None}),
             agents=agents.get(i, []) if m.behavior is not None else [],
@@ -205,7 +211,30 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
     running = {n.machine for n in nodes if n.state == "running"}
     could = sorted({h for h, ids in detected.items() if "github" in ids} - running - {None}) if half else []
     out.append(_github(request, c, w, services.get("github"), half, nodes, could))
-    return out
+    return out + [mcp_out(c, s, you) for s in mcp_servers.listing(c, w.id)]
+
+
+EMPTY_SETTINGS = {"type": "object", "properties": {}}
+
+
+def mcp_out(c: sqlite3.Connection, s: dict, person_id: int) -> WorkspaceExtensionOut:
+    """One of the workspace's MCP servers as an extension of kind `mcp`: `id` its name."""
+    on = mcp_servers.signed_in(c, s, person_id)
+    oauth_ = s["auth"] == "oauth"
+    return WorkspaceExtensionOut(
+        id=s["name"], name=s["name"], version="", settings=EMPTY_SETTINGS, kind="mcp", scope=s["nodes"],
+        summary=s["url"] or " ".join([s["command"], *s["args"]]), runs_in="node", adds=["mcp"],
+        state="needs_sign_in" if oauth_ and not on else "ready",
+        sign_in=ExtensionSignInStateOut(per="person", signed_in=bool(on), machines=on) if oauth_ else None,
+        agents=s["agents"], url=s["url"], command=s["command"], args=s["args"], oauth=oauth_, headers=s["headers"],
+        env=s["env"], signed_in=on)
+
+
+def entry(request: Request, c: sqlite3.Connection, w: Workspace, p, ext: str) -> WorkspaceExtensionOut:
+    got = next((e for e in workspace_extensions(request, c, w, p) if e.id == ext), None)
+    if got is None:
+        raise not_found("extension")
+    return got
 
 
 @router.get("/workspaces/{ws}/extensions", response_model=list[WorkspaceExtensionOut], tags=["extensions"])
@@ -308,61 +337,142 @@ def extensions_detect(request: Request, p=Depends(caller), c: sqlite3.Connection
             for i, (m, _) in extension_releases.manifests(registry, c, member_id=p.member_id).items()}
 
 
-class MachineIn(BaseModel):
-    machine: str = Field(examples=["M4 Max MacBook Pro 128GB RAM"])
+def online_machines(request: Request, c: sqlite3.Connection, w: Workspace) -> set[str]:
+    """The machines whose nodes are there now: on the stream, or a Python node's heartbeat."""
+    tokens = {r["name"] for r in c.execute(
+        """SELECT t.name FROM tokens t JOIN workspace_members m ON m.member_id = t.member_id
+           AND m.workspace_id = ? WHERE t.kind = 'node'""", (w.id,))}
+    streams = getattr(request.app.state.ctx, "streams", None)
+    on = {n.machine for n in (streams.nodes.values() if streams is not None else []) if n.token_name in tokens}
+    return {m for m in on | {pn["info"].get("hostname") for pn in python_nodes(c, w)} if m}
 
 
-class InstallIn(MachineIn):
-    want: str | None = Field(None, max_length=64, examples=[">=0.4,<1"],
-                             description="install: the versions that machine keeps to (`pointman add "
-                                         "rota==0.3.0 --node mac`), as uv's; empty: any, the newest. Left out: "
-                                         "what it kept to before")
+def _named(request: Request, c: sqlite3.Connection, w: Workspace, nodes) -> list[str]:
+    """Machines a request names, each one with a node in the workspace (or there now)."""
+    try:
+        names = mcp_servers._where(nodes, "nodes")
+    except mcp_servers.Invalid as e:
+        raise ApiError(400, "invalid_request", str(e)) from None
+    known = set(mcp_servers.machines_of(c, w.id)) | online_machines(request, c, w)
+    if missing := [m for m in names if m not in known]:
+        raise ApiError(404, "not_found", f"no node on {', '.join(missing)} in this workspace")
+    return names
 
 
-def machine_request(request: Request, c: sqlite3.Connection, w: Workspace, p, ext: str, machine: str,
-                    kind: str, want: str | None = None) -> dict:
+def _packaged(request: Request, c: sqlite3.Connection, w: Workspace, ext: str):
     if w.role not in ("owner", "admin"):
         raise ApiError(403, "forbidden", "only the workspace's owners and admins add or remove extensions")
+    if c.execute("SELECT 1 FROM mcp_servers WHERE workspace_id = ? AND name = ?", (w.id, ext)).fetchone():
+        raise ApiError(400, "invalid_request", f"{ext} is an MCP server: its nodes are in its own record "
+                                               f"(PUT …/extensions/{ext} with `nodes`)")
     got = extension_releases.manifests(getattr(request.app.state.ctx, "registry", None), c, workspace_id=w.id).get(ext)
     if got is None:
         raise not_found("extension")
-    m = got[0]
-    if want:
+    return got[0]
+
+
+def _jobs(c: sqlite3.Connection, w: Workspace, p, ext: str, kind: str, machines, want=None, version=None):
+    return [ExtensionJobOut(machine=m, job=encode("job", ext_scope.queue(c, w.id, m, ext, kind, want, version,
+                                                                         by=(p.handle, p.member_id))))
+            for m in sorted(machines)]
+
+
+@router.post("/workspaces/{ws}/extensions/{ext}/install", response_model=ExtensionJobsOut, status_code=202,
+             tags=["extensions"])
+def install_extension(ext: str, body: ExtensionInstallIn, request: Request, w: Workspace = Depends(workspace),
+                      p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """Add an extension to nodes (owners and admins): every node unless `nodes` names some. Each node there now is
+    sent a job: it fetches the package from core (the newest within `want`, which it keeps to from then on),
+    checks it, installs it in its own folder and starts it, if its own allowlist names it. A node that's off, or
+    joins later, is sent one when it connects. Follow each job."""
+    m = _packaged(request, c, w, ext)
+    if body.want:
         try:
-            manifest.in_range("0.0.0", want)
+            manifest.in_range("0.0.0", body.want)
         except manifest.ManifestError:
-            raise ApiError(400, "invalid_request", f"want: {want!r} isn't a version range, like >=0.4,<1") from None
-    machines = {pn["info"].get("hostname") for pn in python_nodes(c, w)}
-    if machine not in machines:
-        raise ApiError(404, "not_found", f"no machine called {machine!r} is online")
+            raise ApiError(400, "invalid_request", f"want: {body.want!r} isn't a version range, like >=0.4,<1") \
+                from None
+    every = body.nodes is None or body.nodes == ext_scope.ALL
+    named = [] if every else _named(request, c, w, body.nodes)
+    was = ext_scope.scope(c, w.id, ext)
+    scope = ext_scope.ALL if every or was == ext_scope.ALL else sorted({*was, *named})
     with core_db.transaction(c):
-        t = core_db.now()
-        rid = c.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,
-                                                 created_at, updated_at)
-                           VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
-                        (kind, core_db.dumps({"id": ext, "version": m.extension.version,
-                                              **({"want": want} if want is not None else {})}),
-                         p.handle, p.member_id, machine, w.id, t, t)).fetchone()[0]
-        audit.by(c, p, kind, ext, {"machine": machine, "request": rid}, w.id)
-    # `job`: its job.updated events say when the node is done (the list has it by the node's next heartbeat)
-    return {"request": rid, "job": encode("job", rid), "kind": kind, "extension": ext, "machine": machine}
+        ext_scope.put(c, w.id, ext, scope, body.want, p.member_id)
+        jobs = _jobs(c, w, p, ext, "extension.install", online_machines(request, c, w) if every else named,
+                     body.want, m.extension.version)
+        ext_scope.changed(c, w.id, ext, "installed")
+        audit.by(c, p, "extension.install", ext, {"nodes": body.nodes or ext_scope.ALL, "scope": scope,
+                                                  "jobs": [j.job for j in jobs]}, w.id)
+    return ExtensionJobsOut(extension=ext, scope=scope, jobs=jobs)
 
 
-@router.post("/workspaces/{ws}/extensions/{ext}/install", status_code=202, tags=["extensions"])
-def install_extension(ext: str, body: InstallIn, request: Request, w: Workspace = Depends(workspace),
-                      p=Depends(person), c: sqlite3.Connection = Depends(conn)) -> dict:
-    """Add an extension to a machine (owners and admins): its node fetches the package from core (the
-    newest within `want`, which it keeps to from then on), checks it, installs it in its own folder and
-    starts it. Follow the returned request."""
-    return machine_request(request, c, w, p, ext, body.machine, "extension.install", body.want)
+@router.post("/workspaces/{ws}/extensions/{ext}/uninstall", response_model=ExtensionJobsOut, status_code=202,
+             tags=["extensions"])
+def uninstall_extension(ext: str, body: ExtensionNodesIn, request: Request, w: Workspace = Depends(workspace),
+                        p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """Stop an extension on nodes and turn it off there (owners and admins): every node unless `nodes` names some.
+    It stays in the workspace's catalogue."""
+    _packaged(request, c, w, ext)
+    every = body.nodes is None or body.nodes == ext_scope.ALL
+    named = [] if every else _named(request, c, w, body.nodes)
+    was = ext_scope.machines(c, w.id, ext)
+    running = {n.machine for n in nodes_running(request, c, w).get(ext, []) if n.machine}
+    with core_db.transaction(c):
+        if every:
+            ext_scope.drop(c, w.id, ext)
+            scope, targets = [], {*was, *running}
+        else:
+            scope = sorted(set(was) - set(named))
+            ext_scope.put(c, w.id, ext, scope, (ext_scope.get(c, w.id, ext) or {}).get("want"), p.member_id)
+            targets = set(named)
+        jobs = _jobs(c, w, p, ext, "extension.remove", targets)
+        ext_scope.changed(c, w.id, ext, "uninstalled")
+        audit.by(c, p, "extension.remove", ext, {"nodes": body.nodes or ext_scope.ALL, "scope": scope,
+                                                 "jobs": [j.job for j in jobs]}, w.id)
+    return ExtensionJobsOut(extension=ext, scope=scope, jobs=jobs)
 
 
-@router.post("/workspaces/{ws}/extensions/{ext}/uninstall", status_code=202, tags=["extensions"])
-def uninstall_extension(ext: str, body: MachineIn, request: Request, w: Workspace = Depends(workspace),
-                        p=Depends(person), c: sqlite3.Connection = Depends(conn)) -> dict:
-    """Stop an extension on a machine and turn it off there (owners and admins). It stays in the
-    workspace's catalogue."""
-    return machine_request(request, c, w, p, ext, body.machine, "extension.remove")
+# ---------------------------------------------------------------- MCP servers, and grants
+
+
+def _owner_of_servers(w: Workspace, p) -> None:
+    if w.role not in ("owner", "admin") or p.kind != "human":
+        raise ApiError(403, "forbidden", "only a workspace's owners and admins set up its MCP servers (an agent asks "
+                                         "for one with request_access)")
+
+
+def _refused(e: Exception) -> ApiError:
+    if isinstance(e, mcp_servers.NotFound):
+        return ApiError(404, "not_found", str(e))
+    if isinstance(e, mcp_servers.Conflict):
+        return ApiError(409, "conflict", str(e))
+    return ApiError(400, "invalid_request", str(e))
+
+
+@router.put("/workspaces/{ws}/extensions/{name}", response_model=WorkspaceExtensionOut, tags=["extensions"])
+def put_mcp_server(name: str, body: McpExtensionIn, request: Request, w: Workspace = Depends(workspace),
+                   p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """An MCP server for the workspace's agents (owners and admins), whole: a new one, or the one of that name
+    replaced. Its headers (http) or env (stdio) name vault secrets you may use (secret:NAME), never values. Left
+    out, `nodes` is "all". Never its agents: a replaced one keeps its grants, and a new one has those its name was
+    granted before (Allow, request_access), else none until PUT …/agents/{handle}. Each node with an agent it
+    changes for writes that agent's MCP config again and restarts its session when it's next idle."""
+    _owner_of_servers(w, p)
+    registry = getattr(request.app.state.ctx, "registry", None)
+    taken = set(extension_releases.manifests(registry, c, workspace_id=w.id)) | {"github"}
+    try:
+        with core_db.transaction(c):
+            before = next((s for s in mcp_servers.listing(c, w.id) if s["name"] == name), None)
+            s, new = mcp_servers.put(c, w.id, p.member_id, name, mcp_servers.from_put(body.model_dump()), taken=taken)
+            if new:
+                audit.by(c, p, "mcp_server.add", s["name"], {"transport": s["transport"], "auth": s["auth"],
+                                                             "nodes": s["nodes"], "from_grants": s["granted"]}, w.id)
+            else:
+                audit.by(c, p, "mcp_server.edit", name, {k: {"was": before[k], "now": s[k]}
+                                                         for k in mcp_servers.FIELDS if before[k] != s[k]}, w.id)
+    except (mcp_servers.Invalid, mcp_servers.Conflict) as e:
+        raise _refused(e) from None
+    return mcp_out(c, mcp_servers.get(c, w.id, name), oauth.person_of(c, p.member_id))
 
 
 # ---------------------------------------------------------------- signing in
@@ -500,16 +610,58 @@ def add_to_catalogue(body: ReleaseIn, request: Request, w: Workspace = Depends(w
     return extension_out(got.manifest, got.source)
 
 
-@router.delete("/workspaces/{ws}/extensions/{ext}", tags=["extensions"])
-def remove_from_catalogue(ext: str, request: Request, w: Workspace = Depends(workspace), p=Depends(person),
+@router.delete("/workspaces/{ws}/extensions/{ext}", tags=["extensions"],
+               responses={204: {"description": "an MCP server, removed"}})
+def remove_extension(ext: str, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
                      c: sqlite3.Connection = Depends(conn)) -> dict:
-    """Take an extension from its own repo out of the workspace's catalogue, every version (owners and
-    admins). Nodes that have it keep it until it's removed there; GitHub's next release adds it again."""
+    """Remove one of the workspace's MCP servers (204): the agents it was for restart without it when each is next
+    idle; its secrets stay in the vault, and sign-ins with it. Or take an extension from its own repo out of the
+    workspace's catalogue, every version (`{removed, versions}`): nodes that have it keep it until it's removed
+    there, and GitHub's next release adds it again. Owners and admins."""
+    if c.execute("SELECT 1 FROM mcp_servers WHERE workspace_id = ? AND name = ?", (w.id, ext)).fetchone():
+        _owner_of_servers(w, p)
+        with core_db.transaction(c):
+            s = mcp_servers.remove(c, w.id, ext)
+            audit.by(c, p, "mcp_server.remove", ext, {"transport": s["transport"], "agents": s["agents"],
+                                                      "nodes": s["nodes"]}, w.id)
+        return Response(status_code=204)
     _owner(w)
+    if p.kind != "human":
+        raise ApiError(403, "forbidden", "a person changes the workspace's catalogue, not an agent")
     with core_db.transaction(c):
         n = extension_releases.remove(c, w.id, ext)
         if n:
+            ext_scope.drop(c, w.id, ext)
             audit.by(c, p, "extension.unlisted", ext, {"versions": n}, w.id)
     if not n:
         raise not_found("extension")
     return {"removed": ext, "versions": n}
+
+
+@router.put("/workspaces/{ws}/extensions/{name}/agents/{handle}", status_code=204, tags=["extensions"])
+def grant_extension(name: str, handle: str, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
+                    c: sqlite3.Connection = Depends(conn)):
+    """Give an agent an extension (owners and admins): a behaviour (its guidance in the agent's runs), one of the
+    workspace's MCP servers, or a claude.ai connector (`claude.ai Gmail`). Its session restarts with a server once
+    it's idle. 404 for a name that's none of those."""
+    return _grant(name, handle, request, w, p, c, True)
+
+
+@router.delete("/workspaces/{ws}/extensions/{name}/agents/{handle}", status_code=204, tags=["extensions"])
+def revoke_extension(name: str, handle: str, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
+                     c: sqlite3.Connection = Depends(conn)):
+    """Take an extension away from an agent (owners and admins), as PUT gives it."""
+    return _grant(name, handle, request, w, p, c, False)
+
+
+def _grant(name: str, handle: str, request: Request, w: Workspace, p, c: sqlite3.Connection, on: bool) -> Response:
+    try:
+        with core_db.transaction(c):
+            agent_extensions.grant(c, getattr(request.app.state.ctx, "registry", None), p, w.id, name, handle, on)
+    except PermissionError as e:
+        raise ApiError(403, "forbidden", str(e)) from None
+    except agent_extensions.Missing as e:
+        raise ApiError(404, "not_found", str(e)) from None
+    except (mcp_servers.Invalid, mcp_servers.NotFound) as e:
+        raise _refused(e) from None
+    return Response(status_code=204)
