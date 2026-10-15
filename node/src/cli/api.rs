@@ -46,6 +46,8 @@ pub const PATHS: &[(&str, &str)] = &[
     ("GET", "/v1/workspaces/{ws}/agents/{handle}"),
     // `agents grant|revoke` a claude.ai connector, for an agent only in core's registry (thread 9927 [10437])
     ("PATCH", "/v1/workspaces/{ws}/agents/{handle}"),
+    // `pointman spawn` opening an agent here: the workspace's MCP servers for it, as the node gets them (thread 10562)
+    ("GET", "/v1/node/agent/mcp-servers"),
     // P3: board and files (board.rs; files.rs's uploads and publish, over HTTPS from the CLI)
     ("GET", "/v1/node/syncs"),
     ("POST", "/v1/node/syncs"),

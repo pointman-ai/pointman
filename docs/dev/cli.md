@@ -266,7 +266,8 @@ pointman despawn thumbs                                          # no more sessi
 A new agent says what it runs (`claude`, `codex` or `gemini`), which node (this one by default) and its
 folder (default `~/agents/<name>`). One brought back keeps its own type, machine and folder unless you
 name others. When the agent runs on this machine, `spawn` then opens Claude Code as that agent in your
-terminal. `--no-open` only spawns it.
+terminal, with the MCP servers its runs get here: the workspace's for it, from core (`pointman mcp-servers
+list`), never your own Claude Code config's. `--no-open` only spawns it.
 
 ### `pointman agents`
 

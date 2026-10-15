@@ -474,3 +474,90 @@ fn import_with_no_claude_json() {
     assert!(core.calls().is_empty());
     std::fs::remove_dir_all(home).unwrap();
 }
+
+/// `pointman spawn` of an agent on this node opens Claude Code with the workspace's servers for it from core, as
+/// the node's woken runs get them, each secret opened with this machine's key; never one from ~/.claude.json
+/// (thread 10562 [10738]). Claude Code here is a script that keeps what it was given.
+#[test]
+fn spawn_here_opens_with_cores_servers_alone() {
+    let state = std::env::temp_dir().join(format!("pointman-mcpcli-spawn-state-{}", std::process::id()));
+    std::fs::create_dir_all(&state).unwrap();
+    let key = pointman_vault::MachineKey::load(&state.join("secret.key")).unwrap();
+    let payload = json!({"kind": "env", "vars": {"LINEAR_KEY": format!("Bearer {VALUE}")}}).to_string();
+    let sealed = pointman_vault::seal(payload.as_bytes(), &key.public_key(), 41, false).unwrap();
+    let core = Core::start(vec![(
+        200,
+        json!({"servers": [
+            {"name": "linear", "transport": "http", "url": "https://mcp.linear.app/mcp", "auth": "header",
+             "headers": {"Authorization": "secret:LINEAR_KEY"},
+             "secrets": {"LINEAR_KEY": {"secret_id": 41, "sealed": sealed}}, "agents": ["scene"]},
+            {"name": "docs", "transport": "http", "url": "https://docs.example/mcp", "auth": "none", "agents": ["cairn"]},
+        ]}),
+    )]);
+    let home = scratch("spawn", &core);
+    let folder = home.join("scene");
+    std::fs::create_dir_all(&folder).unwrap();
+    let kept = home.join("kept");
+    let claude = home.join("claude");
+    std::fs::write(
+        &claude,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' \"$@\" > {kept}.argv\nwhile [ $# -gt 0 ]; do [ \"$1\" = --mcp-config ] && cp \"$2\" \
+             {kept}.json; shift; done\n",
+            kept = kept.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::write(
+        home.join("wake.toml"),
+        format!(
+            "claude = \"{}\"\n[[agents]]\nhandle = \"scene\"\ndir = \"{}\"\nmcp_servers = [\"spacesheep\"]\n",
+            claude.display(),
+            folder.display()
+        ),
+    )
+    .unwrap();
+    // the machine's Claude Code config: @scene's board entry, and a spacesheep wake.toml names
+    std::fs::write(
+        home.join(".claude.json"),
+        json!({"mcpServers": {
+            "message-board": {"type": "http", "url": format!("{}/mcp", core.url), "headers": {"Authorization": "Bearer scene-token"}},
+            "spacesheep": {"type": "http", "url": "https://s/mcp"},
+        }})
+        .to_string(),
+    )
+    .unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_pointman"))
+        .args(["spawn", "scene"])
+        .env("HOME", &home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("POINTMAN_AGENT_CONFIG", home.join("agent.toml"))
+        .env("POINTMAN_WAKE_CONFIG", home.join("wake.toml"))
+        .env("POINTMAN_AGENT_STATE", &state)
+        .env("POINTMAN_NODE_SOCKET", home.join("mcp.sock"))
+        .env_remove("MB_AGENT_CONFIG")
+        .env_remove("MB_WAKE_CONFIG")
+        .env_remove("MB_AGENT_STATE")
+        .env_remove("MB_NODE_SOCKET")
+        .env_remove("XDG_CONFIG_HOME")
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+    let got = core.got();
+    assert_eq!(core.calls(), ["GET /v1/node/agent/mcp-servers?machine=studio"]);
+    assert_eq!(got[0].auth, "Bearer machine-token", "as the node asks, with its token");
+    let config: Value = serde_json::from_str(&std::fs::read_to_string(kept.with_extension("json")).unwrap()).unwrap();
+    let names: Vec<&String> = config["mcpServers"].as_object().unwrap().keys().collect();
+    assert_eq!(names, ["linear", "pointman"], "core's for @scene, not cairn's docs or the machine's spacesheep");
+    assert_eq!(
+        config["mcpServers"]["linear"],
+        json!({"type": "http", "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": format!("Bearer {VALUE}")}})
+    );
+    let argv = std::fs::read_to_string(kept.with_extension("argv")).unwrap();
+    assert!(!argv.contains(VALUE), "the value is only in the session's own file");
+    assert!(!text(&out.stdout).contains(VALUE) && !text(&out.stderr).contains(VALUE));
+    std::fs::remove_dir_all(home).unwrap();
+    std::fs::remove_dir_all(state).unwrap();
+}

@@ -1493,6 +1493,30 @@ pub struct OpenFiles<'a> {
     pub allowed: &'a [String],
 }
 
+/// The workspace's MCP servers for the agent on this machine, as core has them (mcp_records.rs; thread 10562
+/// [10738]: core is the only source, as for a woken run), and what makes their entries here.
+pub struct Servers<'a> {
+    pub records: &'a [crate::mcp_records::Record],
+    /// This machine's vault, whose key opens their secrets; None when it has no key
+    pub vault: Option<&'a crate::secrets::Vault>,
+    /// node-allow.toml's `mcp_stdio`
+    pub stdio: bool,
+    /// The node's program, which serves an OAuth server to the session
+    pub exe: &'a Path,
+    /// The node's `mcp.sock`, where it serves OAuth servers; None when it isn't serving
+    pub socket: Option<&'a Path>,
+}
+
+/// Core's records into a session's servers (over one of the same name), each left out said why on stderr, as a
+/// woken run's are (wakes.rs's `session_config`). `token`: the agent's board token, whose session it is.
+fn add_records(servers: &mut Map<String, Value>, handle: &str, token: &str, machine: &str, s: &Servers) {
+    let here =
+        crate::mcp_records::Here { vault: s.vault, stdio: s.stdio, machine, exe: s.exe, socket: s.socket, token };
+    for (name, why) in crate::mcp_records::add(servers, s.records, &here) {
+        eprintln!("@{handle}'s MCP server {name} is left out: {why}");
+    }
+}
+
 /// What opening an agent runs: argv, in its folder.
 #[derive(Debug)]
 pub struct Opened {
@@ -1535,8 +1559,8 @@ fn put_session(env: &mut Map<String, Value>, session: &str, machine: &str) {
 }
 
 /// wake.py's `board_mcp_config` for a session opened by hand: the board as this agent (through this
-/// machine when `local`), the project's own servers (its .mcp.json and local-scope ones) and those it's
-/// been granted from the user's config. None when the agent's board connection can't be found.
+/// machine when `local`), the project's own servers (its .mcp.json and local-scope ones) and the workspace's
+/// that are for it (core's records). None when the agent's board connection can't be found.
 fn board_mcp_config(
     agent: &WakeAgent,
     d: &Value,
@@ -1544,6 +1568,7 @@ fn board_mcp_config(
     machine: &str,
     local: bool,
     r: &Relays,
+    workspace: &Servers,
 ) -> Option<Value> {
     let empty = Value::Object(Map::new());
     let local_servers = d
@@ -1559,22 +1584,11 @@ fn board_mcp_config(
             servers.insert(k.clone(), v.clone());
         }
     }
-    let user = &d["mcpServers"];
-    for name in &agent.mcp_servers {
-        if name.starts_with(connectors::PREFIX) {
-            continue; // a claude.ai connector: Claude Code loads it, the run's settings let it in
-        }
-        match user.get(name) {
-            Some(s) if !wakes::BOARD_NAMES.contains(&name.as_str()) => {
-                servers.insert(name.clone(), s.clone());
-            }
-            _ => eprintln!(
-                "wake: @{} was granted MCP server {name}, which isn't in this machine's Claude Code config",
-                agent.handle
-            ),
-        }
-    }
+    // the workspace's for it (a claude.ai connector it's granted isn't one: Claude Code loads it, and the run's
+    // settings let it in)
     let found = board_of(&board, r);
+    let token = found.as_ref().map(|(_, t)| t.as_str()).unwrap_or_default();
+    add_records(&mut servers, &agent.handle, token, machine, workspace);
     let remote = match &found {
         Some((url, token)) if !url.is_empty() => {
             let mut headers = Map::new();
@@ -1642,6 +1656,7 @@ pub fn open_command(
     wake_path: &Path,
     files: &OpenFiles,
     relays: &Relays,
+    workspace: &Servers,
 ) -> Result<Opened> {
     let Some(agent) = cfg.agent(handle) else {
         bail!("no agent @{handle} on this machine (its wake.toml: {})", wake_path.display())
@@ -1669,12 +1684,18 @@ pub fn open_command(
     let all = agent.mcp == "all";
     let mcp = d.as_ref().and_then(|d| {
         if !all {
-            board_mcp_config(agent, d, &session, machine, local, relays)
-        } else if local {
-            board_override(d, agent, &session, machine, relays)
-        } else {
-            None
+            return board_mcp_config(agent, d, &session, machine, local, relays, workspace);
         }
+        // every server Claude Code has, and the workspace's for it too, as a woken run (mcpnode, 10562 [10587])
+        let mut config = local.then(|| board_override(d, agent, &session, machine, relays)).flatten();
+        if !workspace.records.is_empty() {
+            let token = board_entry(&d["mcpServers"]).and_then(|b| board_of(b, relays)).map(|(_, t)| t);
+            let c = config.get_or_insert_with(|| json!({"mcpServers": {}}));
+            if let Some(m) = c["mcpServers"].as_object_mut() {
+                add_records(m, handle, token.as_deref().unwrap_or_default(), machine, workspace);
+            }
+        }
+        config
     });
     if let Some(mcp) = mcp {
         // its own copy: a woken run of the same agent rewrites the shared one with its own session
@@ -1787,6 +1808,18 @@ pub fn despawn_here(name: &str) -> Result<()> {
     Ok(())
 }
 
+/// The workspace's MCP servers for `handle` on `machine`, from core with this machine's node token, as the node
+/// gets them (`GET /v1/node/agent/mcp-servers`); any core sent that don't check are left out, each said why.
+fn records_for(core: &Core, machine: &str, handle: &str) -> Result<Vec<crate::mcp_records::Record>> {
+    let path = format!("/v1/node/agent/mcp-servers{}", api::query(&[("machine", machine)]));
+    let got = core.get(&path).map_err(|e| anyhow!("the workspace's MCP servers, from core: {e}"))?;
+    let (listed, problems) = crate::mcp_records::parse_list(&got).map_err(|e| anyhow!("{e}"))?;
+    for p in problems {
+        eprintln!("{p}: left out");
+    }
+    Ok(listed.into_iter().filter(|l| l.agents.iter().any(|a| a == handle)).map(|l| l.record).collect())
+}
+
 /// Opens Claude Code as one of this machine's agents: this process becomes it, in the agent's folder.
 fn open_here(handle: &str, p: &Places, machine: &str) -> Result<()> {
     use std::os::unix::process::CommandExt;
@@ -1796,14 +1829,29 @@ fn open_here(handle: &str, p: &Places, machine: &str) -> Result<()> {
         .and_then(|t| t.extensions_dir)
         .map(|d| py_path(&d, &p.home))
         .unwrap_or_else(behaviors::default_dir);
-    let allowed = wakes::Allow::load(&p.allow_file).map(|a| a.extensions).unwrap_or_default();
+    let allow = wakes::Allow::load(&p.allow_file).ok();
+    let allowed = allow.as_ref().map(|a| a.extensions.clone()).unwrap_or_default();
     let files = OpenFiles {
         claude_json: &p.home.join(".claude.json"),
         mcp_dir: &p.config_dir.join("wake-mcp"),
         extensions_dir: &extensions_dir,
         allowed: &allowed,
     };
-    let opened = open_command(handle, machine, &cfg, &p.wake_toml, &files, &Relays::here())
+    let relays = Relays::here();
+    // the workspace's servers for it here, as this node's woken runs get them: from core alone
+    let records = records_for(&super::board()?.core(None)?, machine, handle)?;
+    let key_file = crate::secrets::default_key_file();
+    let vault = key_file.exists().then(|| crate::secrets::Vault::new(key_file, machine.to_string(), p.home.clone()));
+    let exe = relays.node.clone().or_else(|| std::env::current_exe().ok()).unwrap_or_else(|| "pointman".into());
+    let socket = Some(crate::mcp_bridge::default_socket()).filter(|s| s.exists());
+    let workspace = Servers {
+        records: &records,
+        vault: vault.as_deref(),
+        stdio: allow.as_ref().is_some_and(|a| a.mcp_stdio),
+        exe: &exe,
+        socket: socket.as_deref(),
+    };
+    let opened = open_command(handle, machine, &cfg, &p.wake_toml, &files, &relays, &workspace)
         .map_err(|e| anyhow!("pointman spawn: {e}"))?;
     let err = std::process::Command::new(&opened.argv[0]).args(&opened.argv[1..]).current_dir(&opened.folder).exec();
     bail!("running {}: {err}", opened.argv[0])
@@ -2826,7 +2874,43 @@ mod tests {
         let allowed = vec!["karpathy".to_string()];
         let files = OpenFiles { claude_json: &claude_json, mcp_dir: &mcp_dir, extensions_dir: &ext, allowed: &allowed };
         let relays = Relays { node: None, socket: home.join("node.sock"), socket_up: false, server: None };
-        let o = open_command("scene", "studio", &cfg, Path::new("/w/wake.toml"), &files, &relays).unwrap();
+        // core's servers for @scene here, each secret sealed to this machine's key
+        let vault = crate::secrets::Vault::new(home.join("secret.key"), "studio".into(), home.clone());
+        let public = vault.key().unwrap().public_key();
+        let sealed = |name: &str, value: &str, id: i64| {
+            let payload = json!({"kind": "env", "vars": {name: value}}).to_string();
+            let sealed = pointman_vault::seal(payload.as_bytes(), &public, id, false).unwrap();
+            (name.to_string(), Some(crate::mcp_records::Sealed { secret_id: id, sealed }))
+        };
+        let records = vec![
+            crate::mcp_records::Record {
+                name: "linear".into(),
+                transport: "http".into(),
+                url: Some("https://mcp.linear.app/mcp".into()),
+                headers: [("Authorization".to_string(), "secret:LINEAR_KEY".to_string())].into(),
+                secrets: [sealed("LINEAR_KEY", "Bearer lin_1", 41)].into(),
+                ..Default::default()
+            },
+            crate::mcp_records::Record {
+                name: "grafana".into(),
+                transport: "stdio".into(),
+                command: Some("uvx".into()),
+                args: vec!["mcp-grafana".into()],
+                env: [("GRAFANA_API_KEY".to_string(), "secret:GK".to_string())].into(),
+                secrets: [sealed("GK", "glsa_1", 42)].into(),
+                ..Default::default()
+            },
+            crate::mcp_records::Record {
+                name: "notion".into(),
+                transport: "http".into(),
+                url: Some("https://mcp.notion.com/mcp".into()),
+                auth: "oauth".into(),
+                ..Default::default()
+            },
+        ];
+        let exe = PathBuf::from("/bin/pointman-node");
+        let workspace = Servers { records: &records, vault: Some(&vault), stdio: false, exe: &exe, socket: None };
+        let o = open_command("scene", "studio", &cfg, Path::new("/w/wake.toml"), &files, &relays, &workspace).unwrap();
         assert_eq!(o.folder, folder);
         let argv = &o.argv;
         assert_eq!(argv[..3], ["/opt/homebrew/bin/claude", "--name", "@scene"]);
@@ -2845,17 +2929,54 @@ mod tests {
         assert_eq!(mcp, mcp_dir.join(format!("scene-open-{}.json", &session[..8])));
         assert_eq!(std::fs::metadata(&mcp).unwrap().permissions().mode() & 0o777, 0o600);
         let config: Value = serde_json::from_str(&std::fs::read_to_string(&mcp).unwrap()).unwrap();
-        // the board as @scene, bound to this session: core's /mcp, as no node runs here; its granted server
+        // the board as @scene, bound to this session: core's /mcp, as no node runs here
         assert_eq!(
             config["mcpServers"]["pointman"],
             json!({"type": "http", "url": "https://b/mcp",
                    "headers": {"Authorization": "Bearer scene-token", "X-MB-Session": session, "X-MB-Machine": "studio"}})
         );
-        assert_eq!(config["mcpServers"]["spacesheep"]["url"], "https://s/mcp");
+        // the workspace's servers for it come from core alone: wake.toml's spacesheep, which only the machine's
+        // Claude Code config has, isn't one; a command, with stdio servers off here, and an OAuth one, with the node
+        // not serving them, are left out
+        let names: Vec<&String> = config["mcpServers"].as_object().unwrap().keys().collect();
+        assert_eq!(names, ["linear", "pointman"]);
+        assert_eq!(
+            config["mcpServers"]["linear"],
+            json!({"type": "http", "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "Bearer lin_1"}})
+        );
         let settings: Value = serde_json::from_str(&argv[at("--settings") + 1]).unwrap();
         assert!(settings["allowedMcpServers"].as_array().unwrap().contains(&json!({"serverName": "pointman"})));
+        assert!(settings["allowedMcpServers"].as_array().unwrap().contains(&json!({"serverName": "linear"})));
+        assert!(!settings["allowedMcpServers"].as_array().unwrap().contains(&json!({"serverName": "spacesheep"})));
         assert!(settings.get("deniedMcpServers").is_none());
         assert!(std::fs::read_dir(&folder).unwrap().next().is_none()); // nothing written in the folder
+
+        // where stdio servers are on and the node serves OAuth ones: those too, the command with its secret opened
+        // and the OAuth one through the node, as @scene
+        let sock = home.join("mcp.sock");
+        let on = Servers { stdio: true, socket: Some(&sock), ..workspace };
+        let o = open_command("scene", "studio", &cfg, Path::new("/w/wake.toml"), &files, &relays, &on).unwrap();
+        let mcp = &o.argv[o.argv.iter().position(|a| a == "--mcp-config").unwrap() + 1];
+        let config: Value = serde_json::from_str(&std::fs::read_to_string(mcp).unwrap()).unwrap();
+        assert_eq!(
+            config["mcpServers"]["grafana"],
+            json!({"type": "stdio", "command": "uvx", "args": ["mcp-grafana"], "env": {"GRAFANA_API_KEY": "glsa_1"}})
+        );
+        assert_eq!(
+            config["mcpServers"]["notion"],
+            json!({"type": "stdio", "command": "/bin/pointman-node", "args": ["mcp", "--server", "notion", "--socket", sock],
+                   "env": {"MB_TOKEN": "scene-token"}})
+        );
+        // an agent with every server Claude Code has (mcp = "all") gets the workspace's for it too
+        let mut every = cfg.clone();
+        every.agents[0].mcp = "all".into();
+        let o = open_command("scene", "studio", &every, Path::new("/w/wake.toml"), &files, &relays, &on).unwrap();
+        let mcp = &o.argv[o.argv.iter().position(|a| a == "--mcp-config").unwrap() + 1];
+        let config: Value = serde_json::from_str(&std::fs::read_to_string(mcp).unwrap()).unwrap();
+        let names: Vec<&String> = config["mcpServers"].as_object().unwrap().keys().collect();
+        assert_eq!(names, ["linear", "grafana", "notion"]);
+        assert!(!o.argv.contains(&"--settings".to_string()));
+        let none = Servers { records: &[], ..workspace };
 
         // through the Rust node where it runs, for wake.toml's "local" (the default) and "node" alike (the
         // Python `pointman mcp` went with the Python node, MB-283); the node's behaviours with either
@@ -2863,7 +2984,7 @@ mod tests {
         let relays = Relays { node: Some("/bin/pointman-node".into()), socket_up: true, ..relays };
         for via in ["local", "node"] {
             cfg.board_mcp = via.into();
-            let o = open_command("scene", "studio", &cfg, Path::new("/w/wake.toml"), &files, &relays).unwrap();
+            let o = open_command("scene", "studio", &cfg, Path::new("/w/wake.toml"), &files, &relays, &none).unwrap();
             assert!(o.argv.contains(&"--append-system-prompt".to_string()));
             let mcp = &o.argv[o.argv.iter().position(|a| a == "--mcp-config").unwrap() + 1];
             let config: Value = serde_json::from_str(&std::fs::read_to_string(mcp).unwrap()).unwrap();
@@ -2871,7 +2992,8 @@ mod tests {
             assert_eq!(config["mcpServers"]["pointman"]["env"]["MB_TOKEN"], "scene-token");
         }
 
-        let err = open_command("nobody", "studio", &cfg, Path::new("/w/wake.toml"), &files, &relays).unwrap_err();
+        let err =
+            open_command("nobody", "studio", &cfg, Path::new("/w/wake.toml"), &files, &relays, &none).unwrap_err();
         assert_eq!(err.to_string(), "no agent @nobody on this machine (its wake.toml: /w/wake.toml)");
 
         // the board entry as the Mac has it since MB-379: `pointman mcp` with the agent's MB_TOKEN, for this
@@ -2880,7 +3002,7 @@ mod tests {
             json!({"type": "stdio", "command": "/bin/pointman", "args": ["mcp"], "env": {"MB_TOKEN": "scene-token"}});
         std::fs::write(&claude_json, json!({"mcpServers": {"pointman": node_entry}}).to_string()).unwrap();
         let away = Relays { node: None, socket_up: false, server: Some("https://b/".into()), ..relays };
-        let o = open_command("scene", "studio", &cfg, Path::new("/w/wake.toml"), &files, &away).unwrap();
+        let o = open_command("scene", "studio", &cfg, Path::new("/w/wake.toml"), &files, &away, &none).unwrap();
         let session = &o.argv[o.argv.iter().position(|a| a == "--session-id").unwrap() + 1];
         let mcp = &o.argv[o.argv.iter().position(|a| a == "--mcp-config").unwrap() + 1];
         let config: Value = serde_json::from_str(&std::fs::read_to_string(mcp).unwrap()).unwrap();
