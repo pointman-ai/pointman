@@ -75,8 +75,8 @@ def node_ask(body: ApprovalAsk, request: Request, p=Depends(caller), c: sqlite3.
     except approvals.Refused as e:
         raise refused(e) from None
     ctx.notifier.send_async(conn_factory=lambda: core_db.connect(ctx.db_path), title=f"{machine} asks to act as you",
-                            body=a["summary"], member_id=a["person_id"],
-                            data={"approval": encode("approval", a["id"]), "aps": {"category": "approval"}})
+                            body=a["summary"], member_id=a["person_id"], category="approval",
+                            data={"approval": encode("approval", a["id"])})
     return out(c, a)
 
 

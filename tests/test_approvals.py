@@ -168,3 +168,16 @@ def test_a_call_never_climbs_out_of_its_route():
                  "/v1/workspaces/ws_1/extensions/a/b", "/v1/workspaces/ws_1/extensions/{name}"):
         assert not approvals.on_card(routes, "GET", path), path
     assert not approvals.on_card(routes, "PUT", "/v1/workspaces/ws_1/extensions/linear")
+
+
+def test_the_push_keeps_its_alert_with_a_category():
+    """approveapps, [11254]: an approval's push has its title, body and sound, and the category the apps' Deny
+    action hangs off, all under `aps`."""
+    from messageboard.server.push import Notifier
+
+    got = json.loads(Notifier.payload("mac-m4 asks to act as you", "Bring in 6 MCP servers", {"approval": "apr_3"},
+                                      "approval"))
+    assert got == {"approval": "apr_3", "aps": {"alert": {"title": "mac-m4 asks to act as you",
+                                                          "body": "Bring in 6 MCP servers"},
+                                                "sound": "default", "thread-id": "board", "category": "approval"}}
+    assert "category" not in json.loads(Notifier.payload("t", "b", {}))["aps"]
