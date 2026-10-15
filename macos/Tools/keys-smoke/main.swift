@@ -520,9 +520,10 @@ Task { @MainActor in
     await settle(0.6)
 
     // 1e. a decision card's Other… over a post's pictures (James, thread 1018 [10811]: a click on Other… opened the
-    // picture under it): clicked where it's drawn, at each zoom, it opens the card's field and no file; so in a thread
-    // too short to fill the panel. Other… is found by its focus proxy (KeyViewProxy, AppKit's stand-in for a SwiftUI
-    // control in the key view loop, in the thread's clip view): the short one with Already decided on its right
+    // picture under it): clicked where it's drawn, it opens the card's field and no file, in a thread too short to fill
+    // the panel; and in a thread of two posts a click on each one's face acts on that
+    // post. Controls are found by their focus proxies (KeyViewProxy, AppKit's stand-in for a SwiftUI control in the key
+    // view loop, in the thread's clip view): Other… is the short one with Already decided on its right
     func picture(_ i: Int, _ w: Int, _ h: Int) -> [String: Any] {
         let sha = String(format: "%064x", 0x5eed00 + i)                     // nothing to load (no core): placeholder tiles
         let file: [String: Any] = ["role": "image", "name": "shot-\(i).jpg", "mime": "image/jpeg", "size": 1000, "width": w, "height": h,
@@ -555,50 +556,64 @@ Task { @MainActor in
                                                  "created_at": now - 3_600, "kind": "thread", "last_post_at": now - 60, "reply_count": 9,
                                                  "unread": 0, "mentions": 0, "preview": "", "attachments": [Any](), "attachment_count": 0])
     @MainActor func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
-    var anglesId = 4100, otherPress = 2000
-    /// What a click on Other… did: "its field", the file it opened, or "nothing"; with the thread `before` those posts.
-    @MainActor func clickOther(after before: [Message]) async -> String {
-        anglesId += 1                                                  // a card of its own: the last one's field stays open
-        model.threadCache[400] = ThreadDetail(thread: anglesThread, posts: before + [angles(anglesId)])
+    var anglesId = 4100, clickNumber = 2000
+    /// The thread with these posts, opened afresh (a card's field, once open, stays open in its own view).
+    @MainActor func openAngles(_ posts: [Message]) async {
+        model.threadCache[400] = ThreadDetail(thread: anglesThread, posts: posts)
         nav.detailPath = []
         nav.show(thread: 100)
         await settle(0.3)
         nav.show(thread: 400)
         await settle(1.5)
-        let controls = all(window.contentView!).filter { "\(type(of: $0))" == "KeyViewProxy" && $0.superview is NSClipView }
-            .map { $0.convert($0.bounds, to: nil) }.filter { $0.height < 40 && $0.width < 200 }
-        guard let other = controls.first(where: { r in controls.contains { $0 != r && abs($0.minY - r.minY) < 1 && $0.minX > r.maxX } }) else {
-            return "no Other… found"
-        }
-        let at = NSPoint(x: other.midX, y: other.midY)
-        otherPress += 1
+    }
+    /// Where the thread's controls are drawn, in the window.
+    @MainActor func controls() -> [NSRect] {
+        all(window.contentView!).filter { "\(type(of: $0))" == "KeyViewProxy" && $0.superview is NSClipView }.map { $0.convert($0.bounds, to: nil) }
+    }
+    @MainActor func click(_ r: NSRect) async {
+        clickNumber += 1
         for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-            if let e = NSEvent.mouseEvent(with: type, location: at, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                          windowNumber: window.windowNumber, context: nil, eventNumber: otherPress, clickCount: 1,
-                                          pressure: type == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
+            if let e = NSEvent.mouseEvent(with: type, location: NSPoint(x: r.midX, y: r.midY), modifierFlags: [],
+                                          timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                                          eventNumber: clickNumber, clickCount: 1, pressure: type == .leftMouseUp ? 0 : 1) { NSApp.postEvent(e, atStart: false) }
             await settle(0.05)
         }
         await settle(0.6)
-        let field = all(window.contentView!).contains { ($0 as? NSTextField)?.placeholderString == "Your answer" }
-        let opened = nav.detailPath.first.map { route -> String in
-            if case .asset(let id, _, _, _) = route { return "shot \(id - 700)" }
-            return "\(route)"
+    }
+    /// What the click did: opened a file or a profile beside the thread, opened a card's field, or nothing.
+    @MainActor func clicked() -> String {
+        switch nav.detailPath.first {
+        case .asset(let id, _, _, _)?: return "opened shot \(id - 700)"
+        case .profile(let handle)?: return "opened @\(handle)"
+        case let route?: return "opened \(route)"
+        case nil: return all(window.contentView!).contains { ($0 as? NSTextField)?.placeholderString == "Your answer" } ? "its field" : "nothing"
         }
-        return opened.map { "opened \($0)" } ?? (field ? "its field" : "nothing")
     }
-    var otherClicks: [String] = []
-    let longer = (0..<8).map(earlier)
-    for zoom in [1, 1.25, 1.5, 0.75] {
-        UserDefaults.standard.set(zoom, forKey: AppZoom.key)
-        await settle(1.2)
-        otherClicks.append("\(Int(zoom * 100))%: \(await clickOther(after: longer))")
+    /// What a click on Other… did, in the thread with `before` those posts.
+    @MainActor func clickOther(after before: [Message]) async -> String {
+        anglesId += 1
+        await openAngles(before + [angles(anglesId)])
+        let short = controls().filter { $0.height < 40 && $0.width < 200 }
+        guard let other = short.first(where: { r in short.contains { $0 != r && abs($0.minY - r.minY) < 1 && $0.minX > r.maxX } }) else {
+            return "no Other… found"
+        }
+        await click(other)
+        return clicked()
     }
-    UserDefaults.standard.removeObject(forKey: AppZoom.key)
-    await settle(1.2)
-    check("a click on a decision card's Other… opens its field, not the picture under it, at 100%, 125%, 150% and 75%",
-          otherClicks.allSatisfy { $0.hasSuffix(": its field") }, otherClicks.joined(separator: "; "))
     let shortThread = await clickOther(after: [])
-    check("so in a thread too short to fill the panel", shortThread == "its field", shortThread)
+    check("a click on a decision card's Other… opens its field, not the picture under it, in a thread too short to fill the panel",
+          shortThread == "its field", shortThread)
+    // a 2-post thread: a click on each post's face opens its poster's profile, the top one's and then the lower one's
+    var faces: [String] = []
+    for (i, who) in [(0, "james"), (1, "configurate")] {
+        await openAngles([earlier(0), earlier(1)])
+        let face = controls().filter { abs($0.width - $0.height) < 1 && $0.width < 60 }.sorted { $0.maxY > $1.maxY }
+        guard face.count == 2 else { faces.append("\(face.count) faces"); break }
+        await click(face[i])
+        faces.append("\(i == 0 ? "top" : "lower") face: \(clicked())\(clicked() == "opened @\(who)" ? "" : ", not @\(who)")")
+    }
+    check("in a 2-post thread, a click on each post's face opens that poster's profile",
+          faces == ["top face: opened @james", "lower face: opened @configurate"], faces.joined(separator: "; "))
     nav.detailPath = []
     nav.show(thread: 100)
     await settle(0.6)

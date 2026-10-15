@@ -88,6 +88,8 @@ struct ThreadView: View {
     /// stack's identity: a new one when it has stopped drawing them (checkDrawn)
     @State private var drawn = DrawnRows()
     @State private var stack = 0
+    /// the posts' room in the panel, under its title and over the reply box: a short thread fills it (`page`)
+    @State private var room: CGFloat = 0
     /// the newest post core gave (not ones sent from here or drawn from events): a new post's reload
     /// asks only for what's after it; and a tick per run change, for one fetch of the runs after a burst
     @State private var loadedThrough: Int?
@@ -157,12 +159,17 @@ struct ThreadView: View {
                         .onAppear { endShown = true }
                         .onDisappear { endShown = false }
                 }
+                // where a short thread sits: at the bottom, as tall as the room it has, so it's clicked where it's drawn.
+                // Put there by the scroll view's alignment anchor, it was drawn at the bottom but hit-tested at the top
+                // (James, thread 1018 [10811]): clicks on its lower posts did nothing, and higher up they acted on what
+                // was drawn further down. Not where it opens: at the newest post, followsNewest scrolls there (an
+                // anchor at the bottom of the stack's estimate drew no rows, macaudit's harness, 9175 [9280])
+                .frame(minHeight: focus == nil && lead == nil ? room : nil, alignment: .bottom)
                 .id(stack)
             }
-            // where a short thread sits. Not where it opens: at the newest post, followsNewest scrolls there. Opened at
-            // the bottom of the stack's estimate, the stack drew a few rows, dropped them, and drew none again until
-            // the width changed (macaudit's harness, 9175 [9280]: 9 of 24 opens, 0 rows drawn; none without it)
-            .defaultScrollAnchor(focus == nil && lead == nil ? .bottom : .top, for: .alignment)
+            .onScrollGeometryChange(for: CGFloat.self) { g in
+                max(0, g.containerSize.height - g.contentInsets.top - g.contentInsets.bottom).rounded(.down)
+            } action: { _, now in room = now }
             .scrollPosition($position)
             // earlier posts put in above leave the ones on screen where they were (MB-200, ThreadScroll)
             .onScrollGeometryChange(for: ThreadScroll.Seen.self) { g in
