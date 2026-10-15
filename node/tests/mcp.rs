@@ -557,6 +557,7 @@ async fn node_health_signs_a_person_in_to_a_server_the_node_serves() {
 /// ends. Kept waiting for more, it and its run-keep outlived every run of the test (thread 868 [5838]).
 const CLAUDE: &str = r#"#!/bin/sh
 here="$(dirname "$0")"
+printf '%s\n' "$@" > "$here/argv.txt"
 prev=
 for a in "$@"; do
   [ "$prev" = "--mcp-config" ] && cp "$a" "$here/mcp.json"
@@ -568,9 +569,10 @@ echo '{"type":"result","is_error":false,"result":"ok","total_cost_usd":0}'
 "#;
 
 #[tokio::test]
-async fn a_woken_run_granted_a_server_the_node_serves_gets_it_through_the_node() {
+async fn a_woken_run_gets_what_the_node_serves_and_none_of_claude_codes_own() {
     // MB-256 (cairn, thread 2800 [3711]): Claude Code's own Spacesheep entry may never have been signed in,
-    // while the node serves Spacesheep itself, signed in as each session's person
+    // while the node serves Spacesheep itself, signed in as each session's person. And a name granted from
+    // Claude Code's config no longer brings that server in: the workspace's servers are core's (thread 10562)
     let dir = Scratch::new("mcp-wake");
     setup(&dir, "");
     let folder = dir.path("scene");
@@ -637,8 +639,10 @@ async fn a_woken_run_granted_a_server_the_node_serves_gets_it_through_the_node()
     let servers = config["mcpServers"].as_object().unwrap();
     let mut names: Vec<&String> = servers.keys().collect();
     names.sort();
-    assert_eq!(names, ["grafana", "pointman", "spacesheep"], "a granted name the config lacks is left out");
-    assert_eq!(servers["grafana"], grafana, "one the node doesn't serve: as it is");
+    assert_eq!(names, ["pointman", "spacesheep"], "Claude Code's own servers stay out, granted or not");
+    assert!(!servers.contains_key("grafana"));
+    let argv = std::fs::read_to_string(bin.join("argv.txt")).unwrap();
+    assert!(argv.lines().any(|a| a == "--strict-mcp-config"), "no other config loads: {argv}");
     assert_eq!(servers["pointman"]["env"]["MB_SESSION"], "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "the board stays");
     let entry = &servers["spacesheep"];
     let sock = dir.path("state/mcp.sock");
@@ -669,6 +673,196 @@ async fn a_woken_run_granted_a_server_the_node_serves_gets_it_through_the_node()
     let init: Value = serde_json::from_str(&line).unwrap();
     assert_eq!(init["result"]["serverInfo"]["name"], "spacesheep", "{init}");
     assert_eq!(init["result"]["instructions"], "Sheep publishes pages.");
+}
+
+/// The workspace's MCP servers, from core (thread 10562): a woken run gets those that apply to it, each secret
+/// opened here from its seal, an OAuth one through the node as a made-up extension, and a stdio one only where
+/// the node allows them; tool calls on that extension are only for the agents core lists; `mcp.changed` gets the
+/// list again, and a server that's gone stops.
+#[tokio::test]
+async fn the_workspaces_servers_reach_the_agents_they_apply_to() {
+    let dir = Scratch::new("mcp-records");
+    let public = setup(&dir, "");
+    // the made-up extension runs the SDK's pointman_mcp_remote: the stand-in plays it here
+    std::fs::write(dir.path("sdk/pointman_mcp_remote.py"), SCRIPT).unwrap();
+    let folder = dir.path("scene");
+    std::fs::create_dir_all(&folder).unwrap();
+    let folder = folder.canonicalize().unwrap();
+    let allow = |stdio: bool| {
+        let extra = if stdio { "mcp_stdio = true\n" } else { "" };
+        std::fs::write(
+            dir.path("allow.toml"),
+            format!("extensions = []\nfolders = [{:?}]\nclients = [\"claude\"]\n{extra}", folder.to_string_lossy()),
+        )
+        .unwrap();
+    };
+    allow(false);
+    let claude = dir.path("bin/claude");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    std::fs::write(&claude, CLAUDE).unwrap();
+    std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+    std::fs::create_dir_all(dir.path("agents")).unwrap();
+    std::fs::write(dir.path("agents/scene.token"), "tok-scene\n").unwrap();
+    let claude_json = dir.path("claude.json");
+    std::fs::write(&claude_json, json!({"mcpServers": {"linear": {"command": "old-linear"}}}).to_string()).unwrap();
+
+    let seal = |id: i64, payload: Value| json!({"secret_id": id, "sealed": pointman_vault::seal(payload.to_string().as_bytes(), &public, id, true).unwrap()});
+    let linear = json!({"name": "linear", "transport": "http", "url": "https://mcp.linear.example/mcp",
+                        "headers": {"Authorization": "secret:LINEAR_KEY"}, "env": {}, "auth": "header",
+                        "secrets": {"LINEAR_KEY": seal(41, json!({"kind": "env", "vars": {"LINEAR_KEY": "Bearer lin_123"}}))}});
+    let notes = json!({"name": "notes", "transport": "stdio", "command": "notes-mcp", "args": ["--quiet"],
+                       "env": {"NOTES_TOKEN": "secret:NOTES"}, "headers": {}, "auth": "none",
+                       "secrets": {"NOTES": seal(42, json!({"kind": "env", "vars": {"NOTES": "n-456"}}))}});
+    let figma = json!({"name": "figma", "transport": "http", "url": "https://mcp.figma.example/mcp", "auth": "oauth",
+                       "headers": {}, "env": {}, "secrets": {}});
+    let unsealed = json!({"name": "drive-x", "transport": "http", "url": "https://x.example/mcp", "auth": "header",
+                          "headers": {"X-Key": "secret:X_KEY"}, "secrets": {"X_KEY": null}});
+    let listed = |r: &Value, agents: &[&str]| {
+        let mut r = r.clone();
+        r["agents"] = json!(agents);
+        r
+    };
+
+    let opts = Opts::default();
+    {
+        let mut o = opts.oauth.lock().unwrap();
+        o.tokens.insert("tok-scene".into(), ("scene".into(), "james".into()));
+        o.tokens.insert("tok-other".into(), ("other".into(), "james".into()));
+    }
+    *opts.mcp_servers.lock().unwrap() =
+        json!([listed(&figma, &["scene"]), listed(&linear, &["scene"]), listed(&notes, &["scene"])]);
+    let mut core = Mock::start(opts.clone()).await;
+    let (claude_s, claude_json_s, agents_s) = (
+        claude.to_string_lossy().into_owned(),
+        claude_json.to_string_lossy().into_owned(),
+        dir.path("agents").to_string_lossy().into_owned(),
+    );
+    let node = start_with(
+        &dir,
+        &core,
+        None,
+        &[
+            "--kinds",
+            "agent.wake,agent.prompt,agent.stop,agent.run,mcp.changed",
+            "--claude-bin",
+            &claude_s,
+            "--claude-json",
+            &claude_json_s,
+            "--agents-dir",
+            &agents_s,
+        ],
+        &[],
+    );
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    // the list at the start: the OAuth server runs here as an extension of its own, beside the installed one
+    let both = frame(&mut core, 40.0, |f| {
+        let running = |id: &str| {
+            f["extensions"].as_array().is_some_and(|x| x.iter().any(|e| e["id"] == id && e["state"] == "running"))
+        };
+        f["t"] == "update" && running("figma") && running("spacesheep")
+    })
+    .await;
+    assert!(both.is_some(), "no update with figma and spacesheep running:\n{}", node.log_text());
+    let asked = core.history.lock().unwrap().iter().find(|c| c["path"] == "/v1/node/agent/mcp-servers").cloned();
+    assert_eq!(asked.unwrap()["query"]["machine"], "studio");
+    let package = dir.path("state/mcp-servers/figma");
+    assert!(package.join("extension.toml").is_file() && package.join("uv.lock").is_file());
+
+    let wake = |run: i64, records: Value| {
+        json!({"run_id": run, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+               "client": "claude", "mcp": "board", "permission_mode": "auto",
+               "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
+               "prompt": "You are @scene.", "resident": false, "mcp_servers": ["linear"], "mcp_records": records})
+    };
+    let bin = claude.parent().unwrap();
+    // what the stand-in claude was started with, once it has a config with `name` in it
+    let started_with = |name: &'static str| {
+        let (file, argv) = (bin.join("mcp.json"), bin.join("argv.txt"));
+        async move {
+            for _ in 0..400 {
+                let config = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+                if let Some(servers) = config.and_then(|c| c["mcpServers"].as_object().cloned()) {
+                    if servers.contains_key(name) {
+                        return Some((servers, std::fs::read_to_string(&argv).unwrap_or_default()));
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+            None
+        }
+    };
+    let records = json!([figma, linear, notes, unsealed]);
+    let done = job(&mut core, &ctl, &node, 71, "agent.wake", wake(5, records.clone())).await;
+    assert_eq!(done["status"], "done", "{done}");
+    let (servers, argv) = started_with("figma").await.unwrap_or_else(|| panic!("no run:\n{}", node.log_text()));
+    let mut names: Vec<&String> = servers.keys().collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["figma", "linear", "pointman", "spacesheep"],
+        "stdio off here, and one whose secret isn't sealed"
+    );
+    assert_eq!(
+        servers["linear"],
+        json!({"type": "http", "url": "https://mcp.linear.example/mcp", "headers": {"Authorization": "Bearer lin_123"}}),
+        "core's linear, not Claude Code's own of the same name, its secret opened here"
+    );
+    let sock = dir.path("state/mcp.sock");
+    assert_eq!(
+        (&servers["figma"]["args"], &servers["figma"]["env"]),
+        (&json!(["mcp", "--server", "figma", "--socket", sock]), &json!({"MB_TOKEN": "tok-scene"}))
+    );
+    assert!(argv.lines().any(|a| a == "--strict-mcp-config"), "{argv}");
+    let log = node.log_text();
+    assert!(log.contains("MCP server notes is left out") && log.contains("pointman allow --mcp-stdio on"), "{log}");
+    assert!(
+        log.contains("MCP server drive-x is left out") && log.contains("X_KEY isn't sealed to studio yet"),
+        "{log}"
+    );
+    assert!(!log.contains("lin_123") && !log.contains("n-456"), "no secret's value in the log");
+
+    // the made-up extension's tools are for the agents core lists; its sign-in is anyone's to start
+    let (hello, mut ours) = session(&sock, "tok-scene", "figma").await;
+    assert_eq!((hello["ok"].clone(), hello["member"].clone()), (json!(true), json!("scene")), "{hello}");
+    let listed_tools = ours.call("tools/list", json!({})).await;
+    assert_eq!(listed_tools["result"]["signed_in"], false, "{listed_tools}");
+    let (_, mut theirs) = session(&sock, "tok-other", "figma").await;
+    let refused = theirs.call("tools/list", json!({})).await;
+    assert!(
+        refused["error"].as_str().unwrap_or_default().contains("@other isn't given the MCP server figma"),
+        "{refused}"
+    );
+    let call = theirs.call("tools/call", json!({"name": "x"})).await;
+    assert!(call["error"].as_str().is_some(), "{call}");
+    let status = theirs.call("status", json!({})).await;
+    assert!(status.get("result").is_some(), "{status}");
+    // spacesheep, installed here, still answers anyone
+    let (_, mut sheep) = session(&sock, "tok-other", "spacesheep").await;
+    assert!(sheep.call("tools/list", json!({})).await.get("result").is_some());
+
+    // stdio allowed here now: the next run has it, its env opened here
+    allow(true);
+    let done = job(&mut core, &ctl, &node, 72, "agent.wake", wake(6, records)).await;
+    assert_eq!(done["status"], "done", "{done}");
+    let (servers, _) = started_with("notes").await.unwrap_or_else(|| panic!("notes never came:\n{}", node.log_text()));
+    assert_eq!(
+        servers["notes"],
+        json!({"type": "stdio", "command": "notes-mcp", "args": ["--quiet"], "env": {"NOTES_TOKEN": "n-456"}})
+    );
+
+    // figma goes: mcp.changed gets the list again, and its extension stops
+    *opts.mcp_servers.lock().unwrap() = json!([listed(&linear, &["scene"])]);
+    let changed = job(&mut core, &ctl, &node, 73, "mcp.changed", json!({"agents": ["scene"]})).await;
+    assert_eq!(changed["status"], "done", "{changed}");
+    assert!(changed["message"].as_str().unwrap().contains("stopped MCP server figma"), "{changed}");
+    assert!(!package.exists(), "its package goes with it");
+    let gone = frame(&mut core, 20.0, |f| {
+        f["t"] == "update" && f["extensions"].as_array().is_some_and(|x| !x.iter().any(|e| e["id"] == "figma"))
+    })
+    .await;
+    assert!(gone.is_some(), "figma still offered:\n{}", node.log_text());
+    let bad = job(&mut core, &ctl, &node, 74, "mcp.changed", json!({"agents": ["Not A Handle"]})).await;
+    assert_eq!(bad["status"], "failed");
 }
 
 #[tokio::test]

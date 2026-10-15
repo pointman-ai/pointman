@@ -10,7 +10,9 @@
 //!   `--allowedTools` (tool names only), `--session-id` or `--resume` (a UUID), `--model` (a model
 //!   name), and an owner-only MCP config with the board through this node's relay and the agent's own
 //!   token (its token file, else its project's entry in `~/.claude.json`, else the user's), plus the
-//!   project's own servers for `mcp = "board"`. A field that doesn't pass refuses the whole wake.
+//!   project's own servers for `mcp = "board"`, and the workspace's servers core sends for it (`mcp_records`,
+//!   mcp_records.rs), with `--strict-mcp-config` unless it's granted a claude.ai connector. A field that
+//!   doesn't pass refuses the whole wake.
 //! - **One session per agent** (James, thread 1018 [5655]): sessions, runs and the commands are keyed by
 //!   handle. A wake's `thread` is only the post that woke it, for the run's record; `agent.prompt`
 //!   (`{run_id, handle, text}`) goes into the agent's session or run whatever the thread, and
@@ -33,7 +35,8 @@
 //!   endpoint (404) is carried on past.
 //! - **Restarts** (restarts.rs): a resident session keeps the command line it started with, so one an earlier
 //!   build of the node started has that build's settings. [`Waker::restart`] ends an idle one in its pane and
-//!   resumes its conversation there with this build's.
+//!   resumes its conversation there with this build's, and its MCP file and flags made again from the newest
+//!   records core gave it (thread 9927 [10555]: a restart had kept the old list).
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
@@ -156,6 +159,10 @@ pub struct Allow {
     /// ["update", "restart"]`. A sign-in needs no entry: it only makes a link for its own person.
     #[serde(default)]
     pub upkeep: Vec<String>,
+    /// Whether the workspace's `stdio` MCP servers run here (mcp_records.rs): each is a command core names, so
+    /// off unless this file says `mcp_stdio = true` (mcpcore, thread 10562 [10601]).
+    #[serde(default)]
+    pub mcp_stdio: bool,
     #[serde(skip)]
     file: PathBuf,
 }
@@ -390,6 +397,19 @@ pub fn allow_questions(file: &Path, on: bool) -> Result<bool, String> {
     Ok(on)
 }
 
+/// `pointman allow --mcp-stdio on|off`: whether the workspace's stdio MCP servers run here. Returns it.
+pub fn allow_mcp_stdio(file: &Path, on: bool) -> Result<bool, String> {
+    Allow::load(file)?;
+    edit_allow(file, |t| {
+        if on {
+            t.insert("mcp_stdio".into(), toml::Value::Boolean(true));
+        } else {
+            t.remove("mcp_stdio");
+        }
+    })?;
+    Ok(on)
+}
+
 fn devices_value(devices: &[crate::signed::Device]) -> Result<toml::Value, String> {
     toml::Value::try_from(devices).map_err(|e| e.to_string())
 }
@@ -521,8 +541,10 @@ pub struct Wake {
     pub prompt: String,
     /// Folders the session may read: behaviours' files (`--add-dir`).
     pub add_dirs: Vec<PathBuf>,
-    /// MCP servers granted to the agent (mcp_access.py): here, the claude.ai connectors it may load.
+    /// MCP servers granted to the agent (mcp_access.py): the claude.ai connectors it may load.
     pub mcp_servers: Vec<String>,
+    /// The workspace's MCP servers that apply to it on this machine, from core (mcp_records.rs).
+    pub mcp_records: Vec<crate::mcp_records::Record>,
     /// Claude Code permission rules a person granted it (agent_registry.rule_problem): its runs may do these.
     pub permissions: Vec<String>,
     /// A resident agent's session lives in a herdr pane; any other's runs as `claude -p` and ends with
@@ -606,6 +628,10 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
         Some(_) => return Err("mcp_servers: a list of server names".into()),
     };
+    let (mcp_records, left_out) = crate::mcp_records::parse(p.get("mcp_records"))?;
+    for why in left_out {
+        warn!("agent.wake: @{handle}'s {why}: left out");
+    }
     let resident = p.get("resident").and_then(Value::as_bool).unwrap_or(true);
     let permissions: Vec<String> = match p.get("permissions") {
         None | Some(Value::Null) => Vec::new(),
@@ -627,6 +653,7 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         prompt,
         add_dirs: Vec::new(),
         mcp_servers,
+        mcp_records,
         permissions,
         resident,
     })
@@ -744,19 +771,12 @@ pub fn mcp_config(
     }
 }
 
-/// The servers a run gets beside the board's. Every one this node serves itself, an installed extension's
-/// MCP server, goes to every run (James, thread 6914 [9828]: with Spacesheep installed, every agent uses it,
-/// and its instructions with it), through the node as the agent: its person's sign-in, or a sign-in tool
-/// until there is one (MB-256; cairn, thread 2800 [3711]). Then those granted from this machine's Claude
-/// Code config, by name (wake.py's board_mcp_config; thread 2255 [2780]): the user-scope entry as it is.
-/// claude.ai connectors are Claude Code's own (connectors.rs), and a name the config lacks is left out.
-pub fn granted_servers(
-    wake: &Wake,
-    token: &str,
-    exe: &Path,
-    user: &Map<String, Value>,
-    (served, socket): &(Vec<String>, PathBuf),
-) -> Map<String, Value> {
+/// The servers this node serves itself, an installed extension's MCP server each: every run gets them beside the
+/// board's (James, thread 6914 [9828]: with Spacesheep installed, every agent uses it, and its instructions with it),
+/// through the node as the agent: its person's sign-in, or a sign-in tool until there is one (MB-256; cairn, thread
+/// 2800 [3711]). The workspace's own servers come from core's records (mcp_records.rs), never from this machine's
+/// Claude Code config.
+pub fn served_servers(token: &str, exe: &Path, (served, socket): &(Vec<String>, PathBuf)) -> Map<String, Value> {
     let mut out = Map::new();
     for name in served {
         if !BOARD_NAMES.contains(&name.as_str()) {
@@ -767,29 +787,7 @@ pub fn granted_servers(
             );
         }
     }
-    for name in &wake.mcp_servers {
-        if name.starts_with(crate::connectors::PREFIX) || BOARD_NAMES.contains(&name.as_str()) || out.contains_key(name) {
-            continue;
-        }
-        if let Some(entry) = user.get(name) {
-            out.insert(name.clone(), entry.clone());
-        } else {
-            warn!(
-                "agent.wake: @{} was granted MCP server {name}, which isn't in this machine's Claude Code config",
-                wake.handle
-            );
-        }
-    }
     out
-}
-
-/// The user-scope MCP servers in Claude Code's config.
-pub fn user_servers(claude_json: &Path) -> Map<String, Value> {
-    std::fs::read(claude_json)
-        .ok()
-        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
-        .and_then(|d| d.get("mcpServers").and_then(Value::as_object).cloned())
-        .unwrap_or_default()
 }
 
 /// The MCP servers this machine's own config gives a session in `folder`: user scope, the folder's local
@@ -875,6 +873,9 @@ pub const CLI_COMMANDS: [&str; 11] = [
     "status",
 ];
 
+/// Claude Code's flag that loads only the `--mcp-config` given, none of its own config's servers.
+pub const STRICT: &str = "--strict-mcp-config";
+
 /// The board's MCP server, by its new name and its old one (MB-115; James, thread 2650 [2703]).
 pub const BOARD_NAMES: [&str; 2] = ["pointman", "message-board"];
 
@@ -887,10 +888,19 @@ pub fn cli_tools() -> Vec<String> {
     CLI_COMMANDS.iter().map(|c| format!("Bash(pointman {c}:*)")).collect() // `mb` is gone (MB-232)
 }
 
-/// `settings`, when a session's servers are kept to its config: Claude Code's settings that do it in place
-/// of `--strict-mcp-config`, which would drop its granted claude.ai connectors too (connectors.rs).
-/// `channel`: a resident session loads the board's channel ([`CHANNEL`], in its MCP config).
-pub fn argv(claude: &Path, wake: &Wake, mcp_file: &Path, settings: Option<&Value>, channel: bool) -> Vec<String> {
+/// `settings`: the session's, its hooks and (when its servers are kept to its config) the rules that keep it to
+/// them. `strict`: `--strict-mcp-config` too, so no other MCP config loads (`~/.claude.json`'s user scope among
+/// them); not for a session granted a claude.ai connector, which strict mode would drop (connectors.rs), so its
+/// settings keep it to its servers instead. `channel`: a resident session loads the board's channel
+/// ([`CHANNEL`], in its MCP config).
+pub fn argv(
+    claude: &Path,
+    wake: &Wake,
+    mcp_file: &Path,
+    settings: Option<&Value>,
+    channel: bool,
+    strict: bool,
+) -> Vec<String> {
     // a prompt is never read as a flag
     let prompt = if wake.prompt.starts_with('-') { format!(" {}", wake.prompt) } else { wake.prompt.clone() };
     let mut a = vec![
@@ -912,6 +922,9 @@ pub fn argv(claude: &Path, wake: &Wake, mcp_file: &Path, settings: Option<&Value
     a.push(format!("--allowedTools={}", tools.join(",")));
     a.push("--mcp-config".into());
     a.push(mcp_file.to_string_lossy().into_owned());
+    if strict {
+        a.push(STRICT.into());
+    }
     if let Some(s) = settings {
         a.push("--settings".into());
         a.push(s.to_string());
@@ -1043,6 +1056,13 @@ struct Launched {
     /// The build of the node that started it ([`build_of`]): "" for one from before builds were kept.
     #[serde(default)]
     build: String,
+    /// `board` or `all`, as its wake said; None from before it was kept (its command line says).
+    #[serde(default)]
+    mcp: Option<String>,
+    /// The workspace's MCP servers for it as core last gave them (mcp_records.rs): its MCP file and flags are
+    /// made again from these whenever it starts again (a restart, or a move to another account).
+    #[serde(default)]
+    records: Vec<crate::mcp_records::Record>,
 }
 
 impl Launched {
@@ -1051,6 +1071,53 @@ impl Launched {
         json!({"handle": self.handle, "client": self.client, "folder": self.folder, "model": self.model,
                "connectors": self.connectors})
     }
+
+    /// Its servers, as its wake said: `board` unless it said `all`. One kept from before this was kept says by its
+    /// command line, whose `--settings` kept a `board` session to its servers.
+    fn mcp(&self) -> Mcp {
+        match self.mcp.as_deref() {
+            Some("all") => Mcp::All,
+            Some(_) => Mcp::Board,
+            None => {
+                let settings = self.argv.windows(2).find(|w| w[0] == "--settings").map(|w| w[1].as_str());
+                let kept = settings
+                    .and_then(|s| serde_json::from_str::<Value>(s).ok())
+                    .is_some_and(|s| s.get("allowedMcpServers").is_some());
+                if kept {
+                    Mcp::Board
+                } else {
+                    Mcp::All
+                }
+            }
+        }
+    }
+
+    /// As a wake to resume it, for its MCP config: what it was started with, and core's records for it now.
+    fn as_wake(&self, session_id: &str) -> Wake {
+        Wake {
+            run_id: 0,
+            handle: self.handle.clone(),
+            thread: 0,
+            folder: self.folder.clone(),
+            client: self.client.clone(),
+            model: self.model.clone(),
+            mcp: self.mcp(),
+            permission_mode: "auto".into(),
+            allowed_tools: Vec::new(),
+            session_id: session_id.to_string(),
+            resume: true,
+            prompt: "(restarted)".into(),
+            add_dirs: Vec::new(),
+            mcp_servers: self.connectors.clone(),
+            mcp_records: self.records.clone(),
+            permissions: Vec::new(),
+            resident: true,
+        }
+    }
+}
+
+fn mcp_word(mcp: Mcp) -> String {
+    if mcp == Mcp::All { "all" } else { "board" }.into()
 }
 
 /// A session as [`Waker::configure`] makes it: the wake as the node takes it, its folder resolved, its
@@ -1075,6 +1142,8 @@ pub struct MoveSpec {
     /// `board` or `all`, as the registry says
     pub mcp: String,
     pub mcp_servers: Vec<String>,
+    /// The workspace's MCP servers for it on this machine, in core's answer (mcp_records.rs).
+    pub mcp_records: Vec<crate::mcp_records::Record>,
     pub permissions: Vec<String>,
     /// A conversation that's never been: started with `--session-id`, not resumed.
     pub fresh: bool,
@@ -1116,6 +1185,7 @@ impl MoveSpec {
             prompt: "(moved)".into(),
             add_dirs: Vec::new(),
             mcp_servers: self.mcp_servers.clone(),
+            mcp_records: self.mcp_records.clone(),
             permissions: self.permissions.clone(),
             resident: true,
         })
@@ -1172,6 +1242,17 @@ fn with_settings(argv: &[String], settings: impl FnOnce(Option<Value>) -> Value)
     a
 }
 
+/// A kept command line with `settings` as its `--settings` and `--strict-mcp-config` after its `--mcp-config` when
+/// `strict` (and nowhere when not).
+fn with_mcp_flags(argv: &[String], settings: &Value, strict: bool) -> Vec<String> {
+    let mut a: Vec<String> = with_settings(argv, |_| settings.clone()).into_iter().filter(|x| x != STRICT).collect();
+    if strict {
+        let at = a.iter().position(|x| x == "--mcp-config").map_or(a.len(), |i| (i + 2).min(a.len()));
+        a.insert(at, STRICT.into());
+    }
+    a
+}
+
 /// Which build of the node a program file is: its inode, size and modification time, so an install (a new
 /// file renamed over the old) or a build written in place is another. None when it can't be read.
 pub fn build_of(exe: &Path) -> Option<String> {
@@ -1198,6 +1279,8 @@ const SLOW_WAKE: Duration = Duration::from_secs(1);
 const RESTART_EXIT_WAIT: Duration = Duration::from_secs(30);
 /// A subagent that ran a tool this lately may still be working in the background: its session isn't restarted.
 const SUBAGENT_QUIET: f64 = 120.0;
+/// The longest a wake or prompt waits on an `mcp.changed` for its agent: a restart's `/exit`, and its start.
+const MCP_GATE_WAIT: Duration = Duration::from_secs(120);
 
 /// Where a `claude -p` run's stream and errors are kept: the Python node's place on a Mac, so what reads
 /// them (bench/wake_split.py) still finds them; the node's state elsewhere.
@@ -1228,6 +1311,8 @@ pub struct Options {
     pub poll: Duration,
     /// Core's URL (agent.toml's `server`), for the board's channel in resident sessions.
     pub board_url: String,
+    /// This machine's vault, whose key opens the secrets core's MCP servers name (mcp_records.rs).
+    pub vault: Option<Arc<crate::secrets::Vault>>,
 }
 
 /// A run in the list of those being started, until its wake is done.
@@ -1280,6 +1365,9 @@ pub struct Waker {
     held: Mutex<HashMap<String, Vec<Held>>>,
     /// What sessions' hooks say: told which agent each session it starts is.
     status: std::sync::OnceLock<Arc<crate::status::Status>>,
+    /// By handle, held by an `mcp.changed` for the agent from the moment the node takes the job until its session has
+    /// the new servers (or is left to restart when idle): a post core sent after it waits ([`Waker::hold_for_mcp`]).
+    mcp_gates: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
     /// This node's build ([`build_of`] its program as it started), kept with each session it starts.
     build: String,
 }
@@ -1300,7 +1388,7 @@ pub enum Restarted {
 
 /// A wake or prompt for an agent being moved into the node, kept until it's here.
 enum Held {
-    Wake(Wake),
+    Wake(Box<Wake>),
     Prompt { run: Option<i64>, text: String },
 }
 
@@ -1358,6 +1446,7 @@ impl Waker {
             moving: Mutex::default(),
             following: std::sync::atomic::AtomicBool::new(false),
             status: std::sync::OnceLock::new(),
+            mcp_gates: Mutex::default(),
         };
         // the per-thread MCP configs from before one session per agent (`mcp/<handle>-<thread>.json`, each
         // with an agent's token): nothing starts from them any more
@@ -1482,12 +1571,13 @@ impl Waker {
     async fn wake(&self, params: &Value) -> Result<(String, Value), String> {
         let begun = std::time::Instant::now();
         let wake = parse_wake(params)?;
+        self.mcp_settled(&wake.handle).await;
         // an agent being moved into the node: this waits for it, and goes into its session once it's here (its
         // session elsewhere is still open: a wake now would run its conversation twice; thread 8162 [8297])
         if let Some(held) = self.held.lock().unwrap().get_mut(&wake.handle) {
             info!("agent.wake: @{} is being moved into the node: run {} waits for it", wake.handle, wake.run_id);
             let said = format!("@{} is being moved into the node: its posts go in once it's there", wake.handle);
-            held.push(Held::Wake(wake));
+            held.push(Held::Wake(Box::new(wake)));
             return Ok((said, json!({"state": "working"})));
         }
         // while it starts, a prompt core sends for it (its posts came meanwhile) is refused without failing it
@@ -1618,6 +1708,8 @@ impl Waker {
             account: None,
             moved_at: 0.0,
             build: self.build.clone(),
+            mcp: Some(mcp_word(wake.mcp)),
+            records: wake.mcp_records.clone(),
         };
         // the account it runs on (rota), as a run's: the hooks' env goes in the owner-only launch file
         let mut env = base;
@@ -1728,26 +1820,8 @@ impl Waker {
                 self.opts.board.claude_json.display()
             )
         })?;
-        let machine = machine_servers(&self.opts.board.claude_json, &folder);
-        let (mut config, strict) = mcp_config(&wake, &token, &self.opts.relay, dot_mcp(&folder), local);
-        if strict {
-            // what this node serves goes to every run; a grant from Claude Code's own config, where there is one
-            let served = self.served.lock().unwrap().clone().map(|f| f()).unwrap_or_default();
-            let user = if wake.mcp_servers.iter().any(|g| !g.starts_with(crate::connectors::PREFIX)) {
-                user_servers(&self.opts.board.claude_json)
-            } else {
-                Map::new()
-            };
-            if let Some(m) = config["mcpServers"].as_object_mut() {
-                m.extend(granted_servers(&wake, &token, &self.opts.relay.exe, &user, &served));
-            }
-        }
-        if wake.resident {
-            // the board's channel, as the agent: in settings' allowedMcpServers with the rest of its own
-            if let Some(m) = config["mcpServers"].as_object_mut() {
-                m.insert(CHANNEL.into(), channel_server(&self.opts.relay.exe, &self.opts.board_url, &token));
-            }
-        }
+        let stdio = allow.mcp_stdio;
+        let (config, kept) = self.session_config(&wake, &folder, &token, local, stdio);
         let servers: Vec<String> =
             config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
         if wake.client == "codex" {
@@ -1759,18 +1833,88 @@ impl Waker {
         } else {
             mcp_dir(&self.opts.state_dir).join(format!("{}.json", wake.handle))
         };
-        let settings = strict.then(|| {
-            let wants = wake.mcp_servers.iter().any(|g| crate::connectors::is_connector(g));
-            let account = if wants { crate::connectors::listed(&cli) } else { Some(Vec::new()) };
+        let (settings, strict) = self.session_flags(&wake, &config, &folder, &cli, kept);
+        let argv = argv(&cli, &wake, &file, Some(&settings), wake.resident, strict);
+        Ok(Configured { wake, folder, argv, env: Vec::new(), servers })
+    }
+
+    /// A session's MCP config: the board through the relay as the agent and (for `mcp = "board"`) the project's own
+    /// servers and those this node serves; then core's records for it (mcp_records.rs), each one left out here
+    /// warned of; and a resident one's channel. True when it's kept to these (`mcp = "board"`).
+    fn session_config(
+        &self,
+        wake: &Wake,
+        folder: &Path,
+        token: &str,
+        local: Map<String, Value>,
+        stdio: bool,
+    ) -> (Value, bool) {
+        let (mut config, kept) = mcp_config(wake, token, &self.opts.relay, dot_mcp(folder), local);
+        let served = self.served.lock().unwrap().clone().map(|f| f());
+        if let Some(m) = config["mcpServers"].as_object_mut() {
+            if let Some(served) = served.as_ref().filter(|_| kept) {
+                // what this node serves goes to every run
+                m.extend(served_servers(token, &self.opts.relay.exe, served));
+            }
+            let here = crate::mcp_records::Here {
+                vault: self.opts.vault.as_deref(),
+                stdio,
+                machine: &self.opts.relay.machine,
+                exe: &self.opts.relay.exe,
+                socket: served.as_ref().map(|(_, socket)| socket.as_path()),
+                token,
+            };
+            for (name, why) in crate::mcp_records::add(m, &wake.mcp_records, &here) {
+                warn!("@{}'s MCP server {name} is left out: {why}", wake.handle);
+            }
+            if wake.resident {
+                // the board's channel, as the agent: in settings' allowedMcpServers with the rest of its own
+                m.insert(CHANNEL.into(), channel_server(&self.opts.relay.exe, &self.opts.board_url, token));
+            }
+        }
+        (config, kept)
+    }
+
+    /// A session's `--settings` (its hooks, and when it's kept to its servers the rules that keep it to them) and
+    /// whether it starts with `--strict-mcp-config`: every one kept to its servers that isn't granted a claude.ai
+    /// connector, which strict mode would drop (connectors.rs). Asks Claude Code for the account's connectors when
+    /// it's granted one, so it runs off the runtime.
+    fn session_flags(&self, wake: &Wake, config: &Value, folder: &Path, cli: &Path, kept: bool) -> (Value, bool) {
+        let wants = wake.mcp_servers.iter().any(|g| crate::connectors::is_connector(g));
+        let rules = kept.then(|| {
+            let servers: Vec<String> =
+                config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
+            let machine = machine_servers(&self.opts.board.claude_json, folder);
+            let account = if wants { crate::connectors::listed(cli) } else { Some(Vec::new()) };
             let urls: Vec<String> = config["mcpServers"]
                 .as_object()
                 .map(|m| m.values().filter_map(|v| v["url"].as_str().map(str::to_string)).collect())
                 .unwrap_or_default();
             crate::connectors::settings(&servers, &wake.mcp_servers, account.as_deref(), &machine, &urls)
         });
-        let settings = self.session_settings(settings);
-        let argv = argv(&cli, &wake, &file, Some(&settings), wake.resident);
-        Ok(Configured { wake, folder, argv, env: Vec::new(), servers })
+        (self.session_settings(rules), kept && !wants)
+    }
+
+    /// A kept session's command line to start it again, with its MCP file written again from its newest records and
+    /// its flags to match: `--settings` (this build's hooks and its servers' rules) and `--strict-mcp-config`. Reads
+    /// files, so it runs off the runtime's threads.
+    fn rebuilt(&self, l: &Launched, session_id: &str) -> Result<Vec<String>, String> {
+        let wake = l.as_wake(session_id);
+        let folder = PathBuf::from(&l.folder);
+        let allow = Allow::load(&self.opts.allow_file)?;
+        let (token, local) = self.opts.board.find(&l.handle, &[folder.as_path()]);
+        let token = token.ok_or_else(|| {
+            format!(
+                "no board token for @{} (its token file, {})",
+                l.handle,
+                self.opts.board.agents_dir.join(format!("{}.token", l.handle)).display()
+            )
+        })?;
+        let (config, kept) = self.session_config(&wake, &folder, &token, local, allow.mcp_stdio);
+        write_mcp_config(&mcp_dir(&self.opts.state_dir), &l.handle, &config)?;
+        let cli = PathBuf::from(l.argv.first().cloned().unwrap_or_default());
+        let (settings, strict) = self.session_flags(&wake, &config, &folder, &cli, kept);
+        Ok(with_mcp_flags(&l.argv, &settings, strict))
     }
 
     /// Whether the session that just exited in this pane said Claude Code has no conversation to resume.
@@ -1790,6 +1934,7 @@ impl Waker {
 
     async fn prompt(&self, params: &Value) -> Result<(String, Value), String> {
         let handle = Self::handle_of(params)?;
+        self.mcp_settled(&handle).await;
         if let Some(held) = self.held.lock().unwrap().get_mut(&handle) {
             let run = params.get("run_id").and_then(Value::as_i64);
             let text = str_field(params, "text").unwrap_or_default().to_string();
@@ -1986,7 +2131,7 @@ impl Waker {
         let list = held.get_mut(handle)?;
         let at = list.iter().position(|h| matches!(h, Held::Wake(_)))?;
         match list.remove(at) {
-            Held::Wake(w) => Some(w),
+            Held::Wake(w) => Some(*w),
             Held::Prompt { .. } => None,
         }
     }
@@ -2023,6 +2168,8 @@ impl Waker {
             account: None,
             moved_at: 0.0,
             build: self.build.clone(),
+            mcp: Some(mcp_word(c.wake.mcp)),
+            records: c.wake.mcp_records.clone(),
         };
         // the account it runs on (rota), as a wake's
         let mut env = base;
@@ -2088,6 +2235,29 @@ impl Waker {
         self.moving.lock().unwrap().entry(handle.to_string()).or_default().clone()
     }
 
+    fn mcp_gate(&self, handle: &str) -> Arc<tokio::sync::Mutex<()>> {
+        self.mcp_gates.lock().unwrap().entry(handle.to_string()).or_default().clone()
+    }
+
+    /// Holds these agents' wakes and prompts until what's given back is dropped: an `mcp.changed` takes it as the
+    /// node takes the job (jobs.rs), before any post core sent after it, so the post reaches the session once it has
+    /// its new servers (mcpcore, thread 10562 [10619]). One another change holds already is left to that one.
+    pub fn hold_for_mcp(&self, handles: &[String]) -> Vec<tokio::sync::OwnedMutexGuard<()>> {
+        handles.iter().filter_map(|h| self.mcp_gate(h).try_lock_owned().ok()).collect()
+    }
+
+    /// Waits while an `mcp.changed` holds the agent's posts, at most [`MCP_GATE_WAIT`].
+    async fn mcp_settled(&self, handle: &str) {
+        let gate = self.mcp_gate(handle);
+        if gate.try_lock().is_ok() {
+            return;
+        }
+        info!("@{handle}'s MCP servers are changing: this waits for its session to have them");
+        if tokio::time::timeout(MCP_GATE_WAIT, gate.lock()).await.is_err() {
+            warn!("@{handle}'s MCP servers took over {MCP_GATE_WAIT:?} to change: this goes on");
+        }
+    }
+
     /// An idle resident session the node started, on the account the hooks (rota) pick now: if that's
     /// another, it's stopped and resumed there, its conversation kept (`--resume`), unless it runs something
     /// in the background ([`Waker::in_background`]). Ok(None) when it stays. The caller holds the handle's move
@@ -2117,6 +2287,10 @@ impl Waker {
         let Some(prepared) = self.runs.prepare(l.info()).await else { return Ok(None) };
         let Some(to) = move_to(l.account.as_deref(), prepared.account.as_deref()) else { return Ok(None) };
         let from = l.account.clone().unwrap_or_else(|| "default".into());
+        // resumed with this build's settings and its MCP servers as core gives them now, as a restart resumes it:
+        // made before it's stopped, so one that can't be made leaves it going
+        let id = self.session_of(&l).ok_or("no conversation kept for it")?;
+        let argv = crate::runs::off_runtime(|| self.rebuilt(&l, &id))?;
         self.sessions
             .handle(sessions::Request {
                 op: "session.stop".into(),
@@ -2126,8 +2300,6 @@ impl Waker {
             .await?;
         let mut env = l.env.clone();
         env.extend(prepared.env);
-        // resumed with this build's settings, as a restart resumes it
-        let argv = self.current_argv(&l.argv);
         let answer = self
             .sessions
             .handle(sessions::Request {
@@ -2236,9 +2408,43 @@ impl Waker {
         }
     }
 
-    /// A kept command line with this build's `--settings`: its hooks, and its servers' rules as they were.
-    fn current_argv(&self, argv: &[String]) -> Vec<String> {
-        with_settings(argv, |had| self.session_settings(had))
+    /// The conversation a kept session resumes: the id it was woken with, else its command line's `--resume`.
+    fn session_of(&self, l: &Launched) -> Option<String> {
+        self.known.lock().unwrap().get(&l.handle).cloned().or_else(|| {
+            l.argv.windows(2).find(|w| w[0] == "--resume").map(|w| w[1].clone()).filter(|id| valid_uuid(id))
+        })
+    }
+
+    /// The agents whose sessions the node keeps (it started them, and they're open as far as it knows).
+    pub fn kept_handles(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.launched.lock().unwrap().keys().cloned().collect();
+        out.sort();
+        out
+    }
+
+    /// Core's MCP servers for an agent now (mcp_records.rs): kept with its session, and its MCP file written again
+    /// from them when they changed. Whether they changed; None when the node keeps no session of it.
+    pub async fn set_records(&self, handle: &str, records: Vec<crate::mcp_records::Record>) -> Option<bool> {
+        // after a restart or move that's going, which keeps the session as it started it
+        let lock = self.move_lock(handle);
+        let _held = lock.lock().await;
+        let l = {
+            let mut launched = self.launched.lock().unwrap();
+            let l = launched.get_mut(handle)?;
+            if l.records == records {
+                return Some(false);
+            }
+            l.records = records;
+            l.clone()
+        };
+        self.keep();
+        if let Some(id) = self.session_of(&l) {
+            // its file now; its flags change as it starts again
+            if let Err(e) = crate::runs::off_runtime(|| self.rebuilt(&l, &id)) {
+                warn!("@{handle}'s MCP file wasn't written again: {e}");
+            }
+        }
+        Some(true)
     }
 
     /// An idle resident session started again in its own pane with this build's settings, its conversation
@@ -2288,9 +2494,14 @@ impl Waker {
             );
             return Ok(Restarted::PutAway);
         };
-        let id = self.known.lock().unwrap().get(handle).cloned().or_else(|| {
-            l.argv.windows(2).find(|w| w[0] == "--resume").map(|w| w[1].clone()).filter(|id| valid_uuid(id))
-        });
+        let id = self.session_of(&l);
+        // its MCP file and flags made again from its newest records (thread 9927 [10555]: a restart kept the old
+        // list), before it's ended: one that can't be made leaves it going, and the restart fails saying why
+        let argv = match &id {
+            Some(id) => crate::runs::off_runtime(|| self.rebuilt(&l, id))
+                .map_err(|e| format!("its MCP servers couldn't be set up again, so it goes on as it was: {e}"))?,
+            None => return Err("no conversation kept for it, so it goes on as it was".into()),
+        };
         // the account it goes on (rota), asked before it's ended
         let prepared = self.runs.prepare(l.info()).await;
         let pane = self.sessions.end(handle, RESTART_EXIT_WAIT).await?;
@@ -2302,7 +2513,6 @@ impl Waker {
         if let Some(p) = &prepared {
             env.extend(p.env.clone());
         }
-        let argv = self.current_argv(&l.argv);
         let start = |argv: Vec<String>| sessions::Request {
             op: "session.start".into(),
             handle: Some(handle.to_string()),
@@ -2603,6 +2813,7 @@ mod tests {
             model: Some("opus".into()),
             mcp: "board".into(),
             mcp_servers: vec!["linear".into()],
+            mcp_records: vec![],
             permissions: vec![],
             fresh: false,
             token_later: false,
@@ -2610,7 +2821,8 @@ mod tests {
         let w = spec.wake().unwrap();
         assert!(w.resident && w.resume && w.client == "claude" && w.mcp == Mcp::Board);
         assert_eq!((w.mcp_servers.clone(), w.model.clone()), (vec!["linear".to_string()], Some("opus".to_string())));
-        let a = resume_argv(&argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/m.json"), None, true));
+        let a =
+            resume_argv(&argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/m.json"), None, true, false));
         assert_eq!(&a[..5], ["/opt/homebrew/bin/claude", "--permission-mode", "auto", "--name", "board @spark-triage"]);
         assert!(!a.contains(&w.prompt), "no prompt: it starts idle");
         assert!(a.windows(2).any(|p| p == ["--resume", "14ccd2b8-af5c-45ec-94fa-803e8a4f1f81"]));
@@ -2634,8 +2846,14 @@ mod tests {
     fn argv_has_the_prompt_first_and_only_built_flags() {
         let mut w = parse_wake(&with("model", json!("opus"))).unwrap();
         let kept = json!({"allowedMcpServers": [{"serverName": "pointman"}]});
-        let a =
-            argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/agents-mcp/scene.json"), Some(&kept), false);
+        let a = argv(
+            Path::new("/opt/homebrew/bin/claude"),
+            &w,
+            Path::new("/s/agents-mcp/scene.json"),
+            Some(&kept),
+            false,
+            false,
+        );
         assert_eq!(
             a,
             [
@@ -2657,22 +2875,28 @@ mod tests {
             ]
         );
         // a resident session loads the board's channel, after its settings
-        let r =
-            argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/agents-mcp/scene.json"), Some(&kept), true);
+        let r = argv(
+            Path::new("/opt/homebrew/bin/claude"),
+            &w,
+            Path::new("/s/agents-mcp/scene.json"),
+            Some(&kept),
+            true,
+            false,
+        );
         let at = r.iter().position(|x| x == "--dangerously-load-development-channels").unwrap();
         assert_eq!((r[at - 2].as_str(), r[at + 1].as_str()), ("--settings", "server:pointman-agent-channel"));
         assert_eq!(r.len(), a.len() + 2);
         w.resume = true;
         w.prompt = "--dangerously-skip-permissions".into();
         w.allowed_tools.clear();
-        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), None, false);
+        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), None, false, false);
         assert_eq!(a[1], " --dangerously-skip-permissions", "a prompt never reads as a flag");
         // with none configured, the board (under either name, MB-115) and Pointman's CLI are still allowed;
         // and only once when they're configured too
         assert!(a.contains(&format!("--allowedTools=mcp__pointman,mcp__message-board,{}", cli_tools().join(","))));
         assert!(!a.contains(&"--strict-mcp-config".to_string()) && !a.contains(&"--settings".to_string()));
         w.allowed_tools = vec!["mcp__message-board".into(), "Read".into(), "Bash(mb post:*)".into()];
-        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), None, false);
+        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), None, false, false);
         let tools = a.iter().find_map(|x| x.strip_prefix("--allowedTools=")).unwrap();
         assert!(tools.starts_with("mcp__message-board,Read,Bash(mb post:*),mcp__pointman,Bash(pointman post:*),"));
         assert_eq!(tools.matches("mcp__message-board,").count(), 1);
@@ -2680,7 +2904,7 @@ mod tests {
         assert!(a.windows(2).any(|p| p[0] == "--resume" && p[1] == w.session_id));
         // a behaviour's files: one argument each, so --add-dir can't take in the flags after it
         w.add_dirs = vec![PathBuf::from("/x/ext/youtube/0.1.0")];
-        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), None, false);
+        let a = argv(Path::new("claude"), &w, Path::new("/m.json"), None, false, false);
         let at = a.iter().position(|x| x == "--add-dir=/x/ext/youtube/0.1.0").unwrap();
         assert_eq!(a[at + 1], "--resume");
     }
@@ -2689,7 +2913,8 @@ mod tests {
     fn a_resident_session_resumes_on_another_account() {
         // its command line to resume it: the first prompt out, --resume in place of --session-id
         let w = parse_wake(&with("model", json!("opus"))).unwrap();
-        let a = argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/agents-mcp/scene.json"), None, true);
+        let a =
+            argv(Path::new("/opt/homebrew/bin/claude"), &w, Path::new("/s/agents-mcp/scene.json"), None, true, false);
         let r = resume_argv(&a);
         assert_eq!(r.len(), a.len() - 1);
         assert_eq!(r[0], "/opt/homebrew/bin/claude");
@@ -2720,6 +2945,8 @@ mod tests {
             account: Some("aurelio-team".into()),
             moved_at: 0.0,
             build: "1a2b-3c-4d.0".into(),
+            mcp: Some("board".into()),
+            records: vec![],
         };
         assert_eq!(
             l.info(),
@@ -2749,6 +2976,63 @@ mod tests {
         assert_eq!(kept.residents[0].build, "");
     }
 
+    /// Thread 9927 [10555]: a restart kept the command line's old `--settings` and never wrote the MCP file again.
+    /// Now its flags come from what its servers are now: `--strict-mcp-config` unless it's granted a connector.
+    #[test]
+    fn a_session_is_strict_unless_granted_a_connector_and_its_flags_follow_its_servers() {
+        let w = parse_wake(&with("session", json!({"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "resume"})))
+            .unwrap();
+        let mcp = Path::new("/s/agents-mcp/scene.json");
+        let a = argv(Path::new("/b/claude"), &w, mcp, None, true, true);
+        let at = a.iter().position(|x| x == "--mcp-config").unwrap();
+        assert_eq!((a[at + 1].as_str(), a[at + 2].as_str()), ("/s/agents-mcp/scene.json", STRICT));
+        assert!(!argv(Path::new("/b/claude"), &w, mcp, None, true, false).contains(&STRICT.to_string()));
+
+        let old_rules = json!({"allowedMcpServers": [{"serverName": "pointman"}, {"serverName": "figma"}]});
+        let kept = resume_argv(&argv(Path::new("/b/claude"), &w, mcp, Some(&old_rules), true, false));
+        let now = json!({"allowedMcpServers": [{"serverName": "pointman"}, {"serverName": "linear"}],
+                         "hooks": {"Stop": "pointman hook Stop"}});
+        let strict = with_mcp_flags(&kept, &now, true);
+        let at = strict.iter().position(|x| x == "--settings").unwrap();
+        assert_eq!(serde_json::from_str::<Value>(&strict[at + 1]).unwrap(), now, "its servers' rules as they are now");
+        assert_eq!(strict.iter().filter(|x| *x == STRICT).count(), 1);
+        assert_eq!(strict[strict.iter().position(|x| x == "--mcp-config").unwrap() + 2], STRICT);
+        // granted a connector since: strict again goes, once
+        let loose = with_mcp_flags(&with_mcp_flags(&strict, &now, true), &now, false);
+        assert!(!loose.contains(&STRICT.to_string()));
+        assert_eq!(loose.len(), kept.len());
+        assert!(loose.windows(2).any(|p| p[0] == "--resume" && p[1] == w.session_id));
+
+        // what a session kept from before its servers were kept says by its command line
+        let l = Launched {
+            handle: "scene".into(),
+            argv: kept.clone(),
+            folder: "/w/scene".into(),
+            label: "@scene".into(),
+            env: BTreeMap::new(),
+            client: "claude".into(),
+            model: None,
+            connectors: vec!["claude.ai Google Drive".into()],
+            account: None,
+            moved_at: 0.0,
+            build: String::new(),
+            mcp: None,
+            records: vec![],
+        };
+        assert_eq!(l.mcp(), Mcp::Board);
+        let all =
+            Launched { argv: resume_argv(&argv(Path::new("/b/claude"), &w, mcp, None, true, false)), ..l.clone() };
+        assert_eq!(all.mcp(), Mcp::All);
+        assert_eq!(Launched { mcp: Some("all".into()), ..l.clone() }.mcp(), Mcp::All);
+        let mut earlier = serde_json::to_value(&l).unwrap();
+        earlier.as_object_mut().unwrap().remove("records");
+        earlier.as_object_mut().unwrap().remove("mcp");
+        let kept: Kept = serde_json::from_value(json!({"runs": [], "residents": [earlier]})).unwrap();
+        assert_eq!(kept.residents[0], l);
+        let again = l.as_wake("3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c");
+        assert_eq!((again.mcp, again.mcp_servers.clone(), again.resident), (Mcp::Board, l.connectors.clone(), true));
+    }
+
     #[test]
     fn a_restart_resumes_with_this_builds_settings() {
         let hooks = |had: Option<Value>| {
@@ -2765,7 +3049,7 @@ mod tests {
         };
         // started by a node with no hooks, but its servers' rules: those stay, this build's hooks go in
         let rules = json!({"allowedMcpServers": [{"serverName": "pointman"}], "hooks": {"Stop": "old"}});
-        let old = resume_argv(&argv(Path::new("/b/claude"), &w, mcp, Some(&rules), true));
+        let old = resume_argv(&argv(Path::new("/b/claude"), &w, mcp, Some(&rules), true, false));
         let new = with_settings(&old, hooks);
         assert_eq!(new.len(), old.len(), "nothing else added or dropped");
         assert_eq!(
@@ -2776,7 +3060,7 @@ mod tests {
         assert_eq!(others(&new), others(&old), "the same conversation, flags and channel");
         assert!(new.windows(2).any(|p| p[0] == "--resume" && p[1] == w.session_id));
         // started with no --settings at all: they go in after its MCP config, where a wake's go
-        let bare = resume_argv(&argv(Path::new("/b/claude"), &w, mcp, None, true));
+        let bare = resume_argv(&argv(Path::new("/b/claude"), &w, mcp, None, true, false));
         let new = with_settings(&bare, hooks);
         assert_eq!(new.len(), bare.len() + 2);
         let at = new.iter().position(|x| x == "--mcp-config").unwrap();
@@ -2812,29 +3096,35 @@ mod tests {
         assert_eq!(machine_servers(&cj, &folder), vec!["pointman", "spacesheep", "figma", "blender"]);
     }
 
-    /// James, thread 6914 [9828]: an extension's MCP server this node serves (Spacesheep) goes to every run,
-    /// granted or not; a grant from Claude Code's own config comes as its entry, and nothing twice.
+    /// James, thread 6914 [9828]: an extension's MCP server this node serves (Spacesheep) goes to every run, granted
+    /// or not. A name granted from Claude Code's own config no longer reaches it: core's records are the only source.
     #[test]
-    fn every_run_gets_what_the_node_serves_and_its_grants() {
+    fn every_run_gets_what_the_node_serves() {
         let (exe, socket) = (Path::new("/bin/pointman"), PathBuf::from("/s/node.sock"));
-        let served = (vec!["spacesheep".to_string()], socket.clone());
-        let none = parse_wake(&wake_params()).unwrap();
-        let got = granted_servers(&none, "tok", exe, &Map::new(), &served);
+        let served = (vec!["spacesheep".to_string(), "pointman".to_string()], socket.clone());
+        let got = served_servers("tok", exe, &served);
         assert_eq!(
             Value::Object(got),
             json!({"spacesheep": {"type": "stdio", "command": "/bin/pointman",
                                   "args": ["mcp", "--server", "spacesheep", "--socket", "/s/node.sock"],
                                   "env": {"MB_TOKEN": "tok"}}})
         );
-        let granted = parse_wake(&with("mcp_servers", json!(["spacesheep", "figma", "claude.ai Google Drive"]))).unwrap();
-        let user = json!({"figma": {"type": "http", "url": "https://figma.example/mcp"}});
-        let got = granted_servers(&granted, "tok", exe, user.as_object().unwrap(), &served);
-        assert_eq!(got.keys().collect::<Vec<_>>(), ["spacesheep", "figma"], "what the node serves first");
-        assert_eq!(got["figma"]["url"], "https://figma.example/mcp");
-        assert_eq!(got["spacesheep"]["args"][2], "spacesheep", "the node's, not Claude Code's own entry");
-        // a node that serves none: grants only, as before
-        let got = granted_servers(&granted, "tok", exe, user.as_object().unwrap(), &(vec![], socket));
-        assert_eq!(got.keys().collect::<Vec<_>>(), ["figma"]);
+        assert!(served_servers("tok", exe, &(vec![], socket)).is_empty());
+    }
+
+    #[test]
+    fn a_wake_carries_cores_records_for_it() {
+        assert!(parse_wake(&wake_params()).unwrap().mcp_records.is_empty());
+        let w = parse_wake(&with(
+            "mcp_records",
+            json!([{"name": "linear", "transport": "http", "url": "https://mcp.linear.app/mcp",
+                    "headers": {"Authorization": "secret:LINEAR_KEY"}, "auth": "header", "secrets": {"LINEAR_KEY": null}},
+                   {"name": "bad", "transport": "http", "url": "https://x", "headers": {"A": "plain"}}]),
+        ))
+        .unwrap();
+        // one that doesn't check is left out, the wake isn't refused for it
+        assert_eq!(w.mcp_records.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), ["linear"]);
+        assert!(parse_wake(&with("mcp_records", json!("linear"))).is_err());
     }
 
     #[test]

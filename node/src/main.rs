@@ -26,6 +26,7 @@ mod jobs;
 mod logs;
 mod lookups;
 mod mcp_bridge;
+mod mcp_records;
 mod media;
 mod moveoffer;
 mod moves;
@@ -516,7 +517,7 @@ enum VaultCmd {
 
 #[derive(Args)]
 #[command(group = clap::ArgGroup::new("what").required(true).multiple(true)
-    .args(["folder", "terminals", "questions", "require_signed"]))]
+    .args(["folder", "terminals", "questions", "require_signed", "mcp_stdio"]))]
 struct AllowArgs {
     /// The folder to allow (a root: agents may run in it and anywhere inside it)
     #[arg(long)]
@@ -527,6 +528,10 @@ struct AllowArgs {
     /// Whether agents' questions here go to the apps as cards, and their answers come back: on or off
     #[arg(long, value_parser = ["on", "off"])]
     questions: Option<String>,
+    /// Whether the workspace's stdio MCP servers run here (each is a command someone set in the apps or the CLI):
+    /// on or off
+    #[arg(long, value_parser = ["on", "off"])]
+    mcp_stdio: Option<String>,
     /// What needs a trusted device's signature: shell, session, keys, answer, or default (shell, keys and
     /// answer once a device is trusted here: pointman init)
     #[arg(long, value_delimiter = ',')]
@@ -945,6 +950,15 @@ fn allow(a: AllowArgs) -> Result<()> {
         let how = if on { "sends agents' questions to the apps as cards" } else { "keeps agents' questions here" };
         println!("{} {how}", file.display());
     }
+    if let Some(m) = &a.mcp_stdio {
+        let on = wakes::allow_mcp_stdio(&file, m == "on").map_err(anyhow::Error::msg)?;
+        let how = if on {
+            "runs the workspace's stdio MCP servers (from agents' next start)"
+        } else {
+            "leaves the workspace's stdio MCP servers out (from agents' next start)"
+        };
+        println!("{} {how}", file.display());
+    }
     if let Some(what) = &a.require_signed {
         match wakes::set_require_signed(&file, what).map_err(anyhow::Error::msg)? {
             Some(list) => println!("{} needs a signature for: {}", file.display(), list.join(", ")),
@@ -1075,6 +1089,7 @@ async fn run(a: RunArgs) -> Result<()> {
             extensions_dir: extensions_dir.clone(),
             poll: Duration::from_millis(a.wake_poll_ms.max(50)),
             board_url: server.clone(),
+            vault: Some(vault.clone()),
         },
         sessions.clone(),
         stream.clone(),
@@ -1121,6 +1136,20 @@ async fn run(a: RunArgs) -> Result<()> {
         let served = x.clone();
         waker.set_served(std::sync::Arc::new(move || served.mcp_served()));
         x
+    });
+    // restarted when each is next idle (`pointman agents restart`, `pointman upgrade`, the workspace's MCP servers
+    // changing)
+    let restarts =
+        restarts::Restarts::new(waker.clone(), sessions.clone(), Duration::from_millis(a.wake_poll_ms.max(50)));
+    // the workspace's MCP servers, from core (mcp_records.rs): OAuth ones run here, sessions restarted on a change
+    let mcp_servers = mcp_records::McpServers::new(mcp_records::Options {
+        stream: stream.clone(),
+        machine: machine_name.clone(),
+        waker: waker.clone(),
+        restarts: restarts.clone(),
+        extensions: extensions.clone(),
+        vault: vault.clone(),
+        allow_file: allow_file.clone(),
     });
     // beside the Python node, which sends the heartbeat with these extensions' status in it (`node.extensions`
     // on the socket): two heartbeats on one token would each replace the other's
@@ -1189,6 +1218,11 @@ async fn run(a: RunArgs) -> Result<()> {
                 let w = waker.clone();
                 let other: health::report::OtherAccounts = std::sync::Arc::new(move || w.sessions_on_other_accounts());
                 other
+            }),
+            workspace_mcp: Some({
+                let m = mcp_servers.clone();
+                let parts: health::report::WorkspaceMcp = std::sync::Arc::new(move || m.health_parts());
+                parts
             }),
         });
         h.start();
@@ -1284,19 +1318,24 @@ async fn run(a: RunArgs) -> Result<()> {
         health,
         register: Some(register::Register::new(allow_file.clone(), machine_name.clone(), stream.clone())),
         moves: Some(moves.clone()),
+        mcp_servers: Some(mcp_servers.clone()),
     };
     tokio::spawn(jobs::run(ctx, cmd_rx));
     if takes_secrets {
         vault.announce(stream.clone());
     }
     {
-        // a restarted node finds the sessions it left running
+        // a restarted node finds the sessions it left running; then the workspace's MCP servers, so those of them
+        // whose servers changed while it was down are found to restart
         let sessions = sessions.clone();
-        tokio::spawn(async move { sessions.rebuild().await });
+        let mcp = base_kinds.iter().any(|k| k == "agent.wake").then_some(mcp_servers);
+        tokio::spawn(async move {
+            sessions.rebuild().await;
+            if let Some(m) = mcp {
+                m.start();
+            }
+        });
     }
-    // and restarted when each is next idle (`pointman agents restart`, `pointman upgrade`)
-    let restarts =
-        restarts::Restarts::new(waker.clone(), sessions.clone(), Duration::from_millis(a.wake_poll_ms.max(50)));
     let ctx = std::sync::Arc::new(socket::Ctx {
         stream,
         vault,

@@ -494,7 +494,7 @@ pub fn move_agent(
     let settings = registered.unwrap_or_default();
     ask["op"] = json!("agent.move");
     // what the registry gives; an agent that isn't registered gives nothing, and the node's own defaults apply
-    for k in ["model", "mcp", "mcp_servers", "permissions"] {
+    for k in ["model", "mcp", "mcp_servers", "mcp_records", "permissions"] {
         if !settings[k].is_null() {
             ask[k] = settings[k].clone();
         }

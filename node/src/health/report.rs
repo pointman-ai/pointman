@@ -70,10 +70,15 @@ pub struct Options {
     /// The sessions this node started on another account than the machine's own login (rota's), by session
     /// id: their channel logs say nothing of this login's org.
     pub other_accounts: Option<OtherAccounts>,
+    /// The workspace's MCP servers on this machine, one part each (mcp_records.rs): `mcp-server/<name>`.
+    pub workspace_mcp: Option<WorkspaceMcp>,
 }
 
 /// [`Options::other_accounts`]: the waker's.
 pub type OtherAccounts = Arc<dyn Fn() -> std::collections::HashSet<String> + Send + Sync>;
+
+/// [`Options::workspace_mcp`]: their parts, read off the runtime (it reads node-allow.toml and opens secrets).
+pub type WorkspaceMcp = Arc<dyn Fn() -> Vec<Part> + Send + Sync>;
 
 /// What the last check found of the machine's own login, for its records (accounts.rs).
 #[derive(Default, Clone)]
@@ -260,12 +265,15 @@ impl Health {
         let (mut env, folders) = (self.env(), self.agent_folders());
         let (dir, allow) = (self.o.extensions_dir.clone(), self.o.allow_file.clone());
         let (logs, other) = (self.o.claude_logs.clone(), self.o.other_accounts.clone());
+        let workspace = self.o.workspace_mcp.clone();
         let (clients, behaviors, servers, seen) = tokio::task::spawn_blocking(move || {
             env.folders = folders();
             let behaviors = behavior_parts(&dir, &allow);
             let (clients, login) = clients::parts_and_login(&env);
             let seen = AccountsSeen { heard: channels_heard(&logs, login.as_ref(), other), login };
-            (clients, behaviors, mcp::parts(&env), seen)
+            let mut servers = mcp::parts(&env);
+            servers.extend(workspace.map(|w| w()).unwrap_or_default());
+            (clients, behaviors, servers, seen)
         })
         .await
         .unwrap_or_default();
@@ -779,6 +787,7 @@ mod tests {
                 exe,
                 claude_logs: d.join("claude-cli-nodejs"),
                 other_accounts: None,
+                workspace_mcp: None,
             },
             Arc::new(common::System),
             Arc::new(common::Registry::new(Arc::new(|_: &str| None))),

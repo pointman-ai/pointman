@@ -94,6 +94,8 @@ pub struct Ctx {
     pub register: Option<Arc<crate::register::Register>>,
     /// Moves of agents into this node that a person asked for from another machine (`agents.move`).
     pub moves: Option<Arc<crate::moves::Moves>>,
+    /// The workspace's MCP servers changing (`mcp.changed`).
+    pub mcp_servers: Option<Arc<crate::mcp_records::McpServers>>,
 }
 
 /// What a job ended as: PATCHed to core as is.
@@ -157,6 +159,12 @@ pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
     }
     if crate::moves::is_move_kind(&cmd.kind) {
         return match &ctx.moves {
+            Some(m) => m.perform(cmd).await,
+            None => missing(),
+        };
+    }
+    if crate::mcp_records::is_mcp_kind(&cmd.kind) {
+        return match &ctx.mcp_servers {
             Some(m) => m.perform(cmd).await,
             None => missing(),
         };
@@ -244,9 +252,15 @@ pub async fn run(ctx: Ctx, mut orders: mpsc::UnboundedReceiver<Order>) {
 fn start(ctx: &Ctx, running: &Running, seen: &Arc<Mutex<Seen>>, cmd: Command) {
     let started = Instant::now();
     let (id, kind) = (cmd.id, cmd.kind.clone());
+    // `mcp.changed` holds its agents' posts until their sessions have the new servers (mcp_records.rs): taken here,
+    // as the job is taken, so a post core sent after it can't go in first; let go as the job ends, however it ends
+    let held = ctx.mcp_servers.as_ref().filter(|_| crate::mcp_records::is_mcp_kind(&kind)).map(|m| m.hold(&cmd));
     let job = {
         let ctx = ctx.clone();
-        tokio::spawn(async move { perform(&ctx, &cmd).await })
+        tokio::spawn(async move {
+            let _held = held;
+            perform(&ctx, &cmd).await
+        })
     };
     // in `running` before the job can take itself out: its supervisor only starts after this
     running.lock().unwrap().insert(id, job.abort_handle());
@@ -358,6 +372,7 @@ mod tests {
             health: None,
             register: None,
             moves: None,
+            mcp_servers: None,
         }
     }
 

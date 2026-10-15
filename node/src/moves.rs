@@ -82,6 +82,22 @@ fn none_as_empty<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, 
     Option::<Vec<String>>::deserialize(d).map(Option::unwrap_or_default)
 }
 
+/// Core's records in a move's ask, those that check; each other one is left out, with a warning.
+fn records(ask: &Ask) -> Vec<crate::mcp_records::Record> {
+    match crate::mcp_records::parse(ask.mcp_records.as_ref()) {
+        Ok((records, left_out)) => {
+            for why in left_out {
+                warn!("moving @{}: its {why}: left out", ask.handle);
+            }
+            records
+        }
+        Err(e) => {
+            warn!("moving @{}: {e}: none of them", ask.handle);
+            vec![]
+        }
+    }
+}
+
 /// A move as the CLI asks for it: the agent, the pane its session is in, and the registry's settings for it.
 #[derive(Deserialize, Debug, Default, Clone)]
 pub struct Ask {
@@ -101,6 +117,9 @@ pub struct Ask {
     pub mcp: Option<String>,
     #[serde(default, deserialize_with = "none_as_empty")]
     pub mcp_servers: Vec<String>,
+    /// The workspace's MCP servers for it on this machine, as core's registry gives them (mcp_records.rs).
+    #[serde(default)]
+    pub mcp_records: Option<Value>,
     #[serde(default, deserialize_with = "none_as_empty")]
     pub permissions: Vec<String>,
     /// How long to wait for it to be idle, in seconds [default: 4 hours].
@@ -601,6 +620,7 @@ impl Moves {
             model: ask.model.clone().filter(|m| !m.is_empty()),
             mcp: ask.mcp.clone().unwrap_or_default(),
             mcp_servers: ask.mcp_servers.clone(),
+            mcp_records: records(ask),
             permissions: ask.permissions.clone(),
             fresh: found.fresh,
             token_later: false,
@@ -941,6 +961,7 @@ impl Moves {
                 model: text("model"),
                 mcp: text("mcp"),
                 mcp_servers: strings("mcp_servers"),
+                mcp_records: p.get("mcp_records").cloned(),
                 permissions: strings("permissions"),
                 ..Default::default()
             };
@@ -960,6 +981,7 @@ impl Moves {
             model: text("model"),
             mcp: text("mcp"),
             mcp_servers: strings("mcp_servers"),
+            mcp_records: p.get("mcp_records").cloned(),
             permissions: strings("permissions"),
             ..Default::default()
         };

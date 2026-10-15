@@ -127,6 +127,7 @@ What this machine lets the apps and agents do. Give one or more of:
 | `--folder DIR` | A folder agents may run in, and anywhere inside it |
 | `--terminals session,shell` | Which terminals the apps may open here: `session` (an agent's), `shell`, both, or `off` |
 | `--questions on\|off` | Whether agents' questions come to the apps as cards, with your answers going back |
+| `--mcp-stdio on\|off` | Whether the workspace's stdio MCP servers run here. Each one is a command someone set in the apps or with `pointman mcp-servers`, so they're off until you turn them on. Agents get the change at their next start |
 | `--require-signed shell,session,keys,answer` | What needs a trusted device's signature; `default` is shell, keys and answer |
 
 ```bash

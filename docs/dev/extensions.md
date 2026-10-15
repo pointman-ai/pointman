@@ -595,8 +595,20 @@ and job kinds, so either `pointman` reaches either node.
 
 - **Every run gets it:** a node puts each `[mcp]` extension it runs into every woken run's MCP config, beside
   the board, granted or not (James, thread 6914 [9835]: a node's extensions apply to every agent on it, and
-  the manifest's `instructions` reach every session with it). `request_access` is for servers the node
-  doesn't serve: Claude Code's own user-scope ones and claude.ai connectors.
+  the manifest's `instructions` reach every session with it). `request_access` is for the workspace's own
+  servers (below) and claude.ai connectors.
+- **The workspace's own** (thread 10562; [agents-mcp.md](agents-mcp.md#14-the-workspaces-mcp-servers-thread-10562)):
+  core keeps the workspace's MCP servers. An OAuth one runs on each node it's on as an `[mcp]` extension the node
+  makes up from its record:
+  - **The extension:** its id is the server's name and its `[mcp] url` the server's URL. Its package lives in
+    `mcp-servers/<name>` in the state folder. It runs on `pointman_mcp_remote`, in an environment of its own
+    made from `node/src/extensions/record/uv.lock`.
+  - **What works unchanged:** core's `oauth_start` and `oauth_code` (`extension: <name>`), the
+    `oauth.<name>.<person>` vault items and `mcp.sock`.
+  - **Who gets it:** only the agents the server applies to, from their records, not every run. Its tools
+    answer only those agents; anyone may start a sign-in.
+  - **Its lifetime:** the node starts it from core's list at its own start and after each `mcp.changed`, and
+    stops it (removing its package and environment) when the server goes.
 - **A session's config** says `pointman mcp --server <id>`. It gives the node the session's own
   board token once (`MB_TOKEN` in a woken run's entry, else the board's entry in Claude Code's config
   for its folder), and core says whose session it is. The extension only ever hears the person's

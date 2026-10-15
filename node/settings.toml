@@ -299,6 +299,13 @@ values = ["update", "restart"]
 doc = "The fixes others may ask of this machine from the apps' node health; `update` also lets it keep up to date by itself."
 source = "node/src/wakes.rs"
 
+[[group.setting]]
+key = "mcp_stdio"
+type = "bool"
+default = false
+doc = "Whether the workspace's stdio MCP servers run here. Each one is a command someone set in the apps or the CLI, so they're off until this machine's owner turns them on. `pointman allow --mcp-stdio`."
+source = "node/src/wakes.rs"
+
 # ------------------------------------------------------------------------------------------- wake.toml
 
 [[group]]

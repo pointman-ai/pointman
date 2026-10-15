@@ -13,8 +13,15 @@
 //!   is. Then `{"id", "method", "params"}` lines (tools/list, tools/call, status, sign_in) are answered
 //!   for that person. The extension only hears the person's handle, and a session never sees an OAuth
 //!   token.
+//! - **The workspace's own** (mcp_records.rs): a server core keeps that signs in with OAuth runs here as an
+//!   `[mcp]` extension the node makes up from its record ([`Extensions::set_record_servers`]): id the server's
+//!   name, `[mcp] url` its URL, run by the SDK's `pointman_mcp_remote` on an environment of its own (pyenv.rs, from
+//!   `record/uv.lock`). So core's sign-in jobs, the `oauth.<name>.<person>` vault items and `mcp.sock` work as for
+//!   an installed one. Its tools answer only the agents core's list gives it; sign-ins are a person's, so those go
+//!   through for anyone (mcpcore, thread 10562 [10594]). It isn't in every run, as an installed one is: only the
+//!   agents it applies to get it, from their records.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -26,9 +33,9 @@ use tokio::net::UnixStream;
 use tokio::sync::mpsc;
 use tracing::{debug, info, warn};
 
-use super::host::Host;
+use super::host::{Host, Launch, NodeMethods};
 use super::manifest::Manifest;
-use super::{read_json, write_json, Extensions};
+use super::{read_json, stop_and_wait, write_json, Extensions};
 use crate::jobs::Outcome;
 use crate::proto::Command;
 
@@ -41,6 +48,54 @@ const WHO_FOR: Duration = Duration::from_secs(600);
 const CALL_WAIT: Duration = Duration::from_secs(660);
 /// How long a call waits for its extension to be running (one starting again).
 const START_WAIT: Duration = Duration::from_secs(30);
+
+/// A workspace MCP server that signs in with OAuth, as the node runs it: its URL, and the agents on this machine
+/// it answers tools for.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct RecordServer {
+    pub url: String,
+    pub agents: Vec<String>,
+}
+
+/// What its made-up extension is written from: its packages, and the module it runs.
+const RECORD_PYPROJECT: &str = include_str!("record/pyproject.toml");
+const RECORD_LOCK: &str = include_str!("record/uv.lock");
+const RECORD_MAIN: &str = "\"\"\"A workspace MCP server through the node: its extension, made up from core's record (node/src/extensions/mcp.rs).\"\"\"\n\nfrom pointman_mcp_remote import main\n\nmain()\n";
+/// What every made-up one's manifest says of its version.
+const RECORD_VERSION: &str = "1.0.0";
+
+/// A record's package in `dir`, each file written only when it isn't already as it should be, and its manifest.
+fn record_package(dir: &Path, name: &str, url: &str) -> Result<Manifest, String> {
+    let manifest = json!({
+        "extension": {"id": name, "name": name, "version": RECORD_VERSION, "publisher": "pointman",
+                      "summary": format!("The workspace's MCP server {name}, through the node")},
+        "run": {"command": ["python", "-m", "pointman_mcp_record"], "runtime": "python3.12"},
+        "permissions": {"network": true},
+        "mcp": {"url": url},
+    });
+    let text = toml::Value::try_from(&manifest).and_then(|v| toml::to_string(&v)).map_err(|e| e.to_string())?;
+    let files: [(&str, &str); 5] = [
+        ("extension.toml", &text),
+        ("pyproject.toml", RECORD_PYPROJECT),
+        ("uv.lock", RECORD_LOCK),
+        ("pointman_mcp_record/__init__.py", ""),
+        ("pointman_mcp_record/__main__.py", RECORD_MAIN),
+    ];
+    for (file, body) in files {
+        let path = dir.join(file);
+        if std::fs::read_to_string(&path).is_ok_and(|t| t == body) {
+            continue;
+        }
+        std::fs::create_dir_all(path.parent().unwrap_or(dir)).map_err(|e| format!("{}: {e}", path.display()))?;
+        std::fs::write(&path, body).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    // core's names aren't extension ids (a `-`, a digit first): read as a record's, not with Manifest::load's check
+    let m: Manifest = toml::from_str(&text).map_err(|e| format!("its manifest: {e}"))?;
+    if !crate::mcp_records::valid_name(m.id()) {
+        return Err(format!("{name:?} isn't an MCP server's name"));
+    }
+    Ok(m)
+}
 
 #[derive(Clone)]
 struct Who {
@@ -58,6 +113,8 @@ pub struct Mcp {
     /// the socket is being served; else the last reason it couldn't be (said once)
     listening: Mutex<Result<(), String>>,
     people_lock: Mutex<()>,
+    /// the workspace's OAuth servers this node runs as made-up extensions, by name
+    records: Mutex<BTreeMap<String, RecordServer>>,
 }
 
 impl Mcp {
@@ -71,6 +128,7 @@ impl Mcp {
             who: Mutex::new(HashMap::new()),
             listening: Mutex::new(Err(String::new())),
             people_lock: Mutex::new(()),
+            records: Mutex::default(),
         }
     }
 }
@@ -117,12 +175,129 @@ impl Extensions {
         self.hosts.lock().unwrap().values().filter(|h| h.manifest.mcp.is_some()).map(|h| h.id.clone()).collect()
     }
 
-    /// The MCP servers running here, and the socket sessions reach them on: a woken run granted one gets it
-    /// through the node (MB-256, wakes.rs's granted_servers).
+    /// The installed MCP servers running here, which every woken run gets through the node (MB-256, wakes.rs's
+    /// served_servers), and the socket sessions reach them on. The workspace's own aren't among them: only their
+    /// agents get those, from their records.
     pub fn mcp_served(&self) -> (Vec<String>, PathBuf) {
+        let records = self.mcp.records.lock().unwrap();
         let hosts = self.hosts.lock().unwrap();
-        let running = hosts.values().filter(|h| h.manifest.mcp.is_some() && h.state() == "running");
+        let running = hosts
+            .values()
+            .filter(|h| h.manifest.mcp.is_some() && h.state() == "running" && !records.contains_key(&h.id));
         (running.map(|h| h.id.clone()).collect(), self.mcp.socket.clone())
+    }
+
+    /// Whether `id` is one of the workspace's servers this node runs as a made-up extension.
+    pub fn is_record(&self, id: &str) -> bool {
+        self.mcp.records.lock().unwrap().contains_key(id)
+    }
+
+    fn records_dir(&self) -> PathBuf {
+        self.opts.state_dir.join("mcp-servers")
+    }
+
+    /// A made-up extension's host, from its package in `root`.
+    fn record_host(self: &Arc<Self>, root: PathBuf, manifest: Manifest) -> Arc<Host> {
+        let launch = Launch {
+            node: self.opts.node.clone(),
+            machine: self.opts.machine.clone(),
+            settings: json!({}),
+            config_dir: self.opts.config_dir.join(manifest.id()),
+            roots: vec![],
+            env: vec![],
+            python: self.opts.python.clone(),
+            sdk: self.opts.sdk.clone(),
+            uv: self.opts.uv.clone(),
+        };
+        let methods: Arc<dyn NodeMethods> = self.clone();
+        let events = self.events.lock().unwrap().clone();
+        Host::new(root, manifest, &self.ext_state(), launch, methods, events)
+    }
+
+    /// The workspace's OAuth servers on this machine (core's list, mcp_records.rs), each run as a made-up `[mcp]`
+    /// extension: one new or with a new URL started (its package written first), one gone stopped and its package
+    /// and environment removed, one whose agents changed only told. One with an installed extension's id is left to
+    /// that (core refuses those names). What it did.
+    pub async fn set_record_servers(self: &Arc<Self>, want: BTreeMap<String, RecordServer>) -> Vec<String> {
+        let _moving = self.moving.lock().await;
+        let installed = self.wanted();
+        let had = self.mcp.records.lock().unwrap().clone();
+        let mut done = vec![];
+        for id in had.keys().filter(|id| !want.contains_key(*id)) {
+            self.mcp.records.lock().unwrap().remove(id);
+            let host = self.hosts.lock().unwrap().remove(id);
+            if let Some(h) = host {
+                stop_and_wait(&h).await;
+            }
+            let (package, env) = (self.records_dir().join(id), self.ext_state().join(id).join("venv"));
+            let _ = tokio::task::spawn_blocking(move || {
+                let _ = std::fs::remove_dir_all(package);
+                let _ = std::fs::remove_dir_all(env);
+            })
+            .await;
+            done.push(format!("stopped MCP server {id}"));
+        }
+        for (id, server) in &want {
+            if installed.contains(id) {
+                warn!("MCP server {id} is left to the extension {id} installed here");
+                self.mcp.records.lock().unwrap().remove(id);
+                continue;
+            }
+            let running = self.hosts.lock().unwrap().contains_key(id);
+            self.mcp.records.lock().unwrap().insert(id.clone(), server.clone());
+            if running && had.get(id).is_some_and(|h| h.url == server.url) {
+                continue;
+            }
+            let dir = self.records_dir().join(id);
+            let (d, i, u) = (dir.clone(), id.clone(), server.url.clone());
+            let manifest = match tokio::task::spawn_blocking(move || record_package(&d, &i, &u)).await {
+                Ok(Ok(m)) => m,
+                Ok(Err(e)) => {
+                    warn!("MCP server {id} can't start: {e}");
+                    continue;
+                }
+                Err(e) => {
+                    warn!("MCP server {id} can't start: {e}");
+                    continue;
+                }
+            };
+            let old = self.hosts.lock().unwrap().remove(id);
+            if let Some(old) = old {
+                stop_and_wait(&old).await;
+            }
+            let host = self.record_host(dir, manifest);
+            host.start();
+            self.hosts.lock().unwrap().insert(id.clone(), host);
+            done.push(format!("started MCP server {id}"));
+        }
+        if !done.is_empty() {
+            self.offer();
+            self.changed.notify_one();
+        }
+        self.mcp_listen();
+        done
+    }
+
+    /// One of the workspace's servers started again (node health's restart fix).
+    pub(super) async fn restart_record(self: &Arc<Self>, id: &str) -> Vec<String> {
+        let _moving = self.moving.lock().await;
+        let Some(server) = self.mcp.records.lock().unwrap().get(id).cloned() else { return vec![] };
+        let dir = self.records_dir().join(id);
+        let (d, i, u) = (dir.clone(), id.to_string(), server.url.clone());
+        let manifest = match tokio::task::spawn_blocking(move || record_package(&d, &i, &u)).await {
+            Ok(Ok(m)) => m,
+            Ok(Err(e)) => return vec![format!("MCP server {id} can't start: {e}")],
+            Err(e) => return vec![format!("MCP server {id} can't start: {e}")],
+        };
+        let old = self.hosts.lock().unwrap().remove(id);
+        if let Some(old) = old {
+            stop_and_wait(&old).await;
+        }
+        let host = self.record_host(dir, manifest);
+        host.start();
+        self.hosts.lock().unwrap().insert(id.to_string(), host);
+        self.offer();
+        vec![format!("started MCP server {id} again")]
     }
 
     /// What core may send for them: the sign-in kinds while one runs.
@@ -486,6 +661,14 @@ impl Extensions {
             self.mcp_host(server).ok_or_else(|| format!("{} doesn't have {server} on any more", self.opts.machine))?;
         let p = msg.get("params").cloned().unwrap_or(Value::Null);
         let person = who.person.as_str();
+        // the workspace's own answer tools only for the agents core gives them to
+        let method = str_of(msg, "method");
+        if matches!(method, "tools/list" | "tools/call") {
+            let refused = self.mcp.records.lock().unwrap().get(server).is_some_and(|s| !s.agents.contains(&who.member));
+            if refused {
+                return Err(format!("@{} isn't given the MCP server {server} in the workspace's settings", who.member));
+            }
+        }
         let call = |method: &'static str, params: Value, wait: Duration| {
             let host = host.clone();
             async move { host.call(method, params, wait, START_WAIT).await.map_err(|e| e.message) }

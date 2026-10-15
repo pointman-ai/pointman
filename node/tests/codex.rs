@@ -74,7 +74,8 @@ fn start(dir: &Scratch, core: &Mock) -> Node {
 fn wake(dir: &Scratch, run: i64, prompt: &str) -> Value {
     json!({"run_id": run, "handle": "astra", "thread": 2800, "client": "codex",
         "folder": dir.path("workspace"), "session": {"id": SESSION, "how": "resume"},
-        "prompt": prompt, "resident": true, "model": "test-model"})
+        "prompt": prompt, "resident": true, "model": "test-model",
+        "mcp_records": [{"name": "docs", "transport": "http", "url": "https://docs.example/mcp", "auth": "none"}]})
 }
 
 fn send(ctl: &tokio::sync::mpsc::UnboundedSender<Ctl>, id: i64, kind: &str, params: Value) {
@@ -139,6 +140,9 @@ async fn codex_spawn_runs_and_resumes_queued_posts_across_a_node_restart() {
         assert_eq!(config["approval_policy"].as_str(), Some("never"));
         assert_eq!(config["sandbox_mode"].as_str(), Some("workspace-write"));
         assert_eq!(config["mcp_servers"]["pointman"]["env"]["MB_SESSION"].as_str(), Some(SESSION));
+        // the workspace's servers, as Codex's config says them (thread 10562)
+        let docs = &config["mcp_servers"]["docs"];
+        assert_eq!((docs["url"].as_str(), docs.get("type")), (Some("https://docs.example/mcp"), None));
     }
 
     // A later wake resumes the same Codex conversation using core's stable identity.

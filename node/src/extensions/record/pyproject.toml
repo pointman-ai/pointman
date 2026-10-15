@@ -1,0 +1,8 @@
+# The packages a workspace MCP server that signs in with OAuth runs on (node/src/extensions/mcp.rs makes its
+# extension from core's record): the SDK's pointman_mcp_remote needs mcp and httpx2. The node makes each such server
+# an environment of its own from uv.lock, as any Python extension's (pyenv.rs).
+[project]
+name = "pointman-mcp-record"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = ["mcp>=2.2,<3", "httpx2>=2.13,<3"]

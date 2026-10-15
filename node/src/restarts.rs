@@ -115,6 +115,43 @@ impl Restarts {
         json!({"ok": true, "cancelled": cancelled})
     }
 
+    /// The workspace's MCP servers changed for these agents (core's `mcp.changed`, mcp_records.rs): each open
+    /// session of them restarts, those idle now at once (core sends the post that told the agent after the change,
+    /// which waits meanwhile: mcpcore, thread 10562 [10619]) and the others when each is next idle. How each went:
+    /// `@h restarted`, `@h waits (working)`, and so on.
+    pub async fn mark_changed(self: &Arc<Self>, handles: &[String]) -> Vec<String> {
+        if handles.is_empty() {
+            return vec![]; // none named isn't every one, as it is for `agent.restart`
+        }
+        let marked: Vec<String> = match self.mark(handles, false, false).await {
+            Ok(said) => said["sessions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter(|s| s["will"] != "none")
+                .filter_map(|s| s["handle"].as_str().map(str::to_string))
+                .collect(),
+            Err(e) => {
+                warn!("restarting sessions for their MCP servers: {e}");
+                vec![]
+            }
+        };
+        if !marked.is_empty() {
+            self.pass_over(Some(&marked)).await;
+        }
+        let list = self.list.lock().unwrap();
+        marked
+            .iter()
+            .map(|h| match list.get(h) {
+                Some(r) if r.state == "waiting" => {
+                    format!("@{h} waits ({})", r.waiting_on.as_deref().unwrap_or("not idle yet"))
+                }
+                Some(r) => format!("@{h} {}", r.state),
+                None => format!("@{h} waits"),
+            })
+            .collect()
+    }
+
     /// The node's sessions (those named; with `outdated`, only another build's), each with what happens to it;
     /// marked to restart unless it's a dry run.
     async fn mark(self: &Arc<Self>, handles: &[String], dry_run: bool, outdated: bool) -> Answer {
@@ -200,9 +237,15 @@ impl Restarts {
 
     /// One look at every waiting session, restarting those that are idle. Whether any still waits.
     async fn pass(&self) -> bool {
-        let waiting = self.waiting();
+        self.pass_over(None).await
+    }
+
+    /// One look at the waiting sessions (`only` those, when it's given), restarting those that are idle. Whether any
+    /// still waits.
+    async fn pass_over(&self, only: Option<&[String]>) -> bool {
+        let waiting: Vec<String> = self.waiting().into_iter().filter(|h| only.is_none_or(|o| o.contains(h))).collect();
         if waiting.is_empty() {
-            return false;
+            return !self.waiting().is_empty();
         }
         let views = match self.sessions.views().await {
             Ok(v) => v,

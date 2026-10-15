@@ -727,7 +727,8 @@ impl Extensions {
         let current: Vec<(String, Arc<Host>)> =
             self.hosts.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         for (id, host) in &current {
-            if !want.contains(id) {
+            // the workspace's OAuth servers are core's list's, not agent.toml's (mcp.rs)
+            if !want.contains(id) && !self.is_record(id) {
                 host.stop();
                 self.hosts.lock().unwrap().remove(id);
                 self.tried.lock().unwrap().remove(id); // stopped, not broken: wanted again, it starts again
@@ -827,6 +828,9 @@ impl Extensions {
     /// stopped before the new one starts. A newest version that won't take the settings leaves the older
     /// one that's running going, with them, as [`Extensions::follow`] does. What it did.
     async fn restart(self: &Arc<Self>, id: &str) -> Vec<String> {
+        if self.is_record(id) {
+            return self.restart_record(id).await;
+        }
         let _moving = self.moving.lock().await;
         let old = self.hosts.lock().unwrap().get(id).cloned();
         if !self.wanted().iter().any(|w| w == id) {

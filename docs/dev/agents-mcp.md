@@ -788,6 +788,43 @@ asked to run it by hand. Now an agent calls `request_permission(rule, reason, th
   the machine's `~/.claude/settings.json`, for every session there, approved signed by an owner's device;
   `list_permissions(machine=None)` reads those lists ([permissions.md](permissions.md), MB-335).
 
+## 14. The workspace's MCP servers (thread 10562)
+
+James, thread 9927 [10559]: MCP servers are set up in the app and with `pointman mcp-servers`, and every agent a
+server applies to picks up a change on its own. Core keeps the servers; the node's side is
+[`node/src/mcp_records.rs`](../../node/src/mcp_records.rs).
+
+- **What a session gets:** the board and, for `mcp = "board"`, its project's own servers and the node's
+  `[mcp]` extensions. Then core's servers for it, from `agent.wake`'s `mcp_records`. Nothing comes from
+  `~/.claude.json`'s user scope any more, and a name granted from there (`mcp_servers`) brings nothing in.
+  `mcp_servers` now carries only claude.ai connectors.
+- **`--strict-mcp-config`** is back for every `mcp = "board"` session that isn't granted a connector. Strict mode
+  drops connectors ([section 12](#12-claudeai-connectors-in-agents-runs)), so a session granted one keeps the
+  `--settings` allow and deny lists. `mcp = "all"` sessions still load the machine's own config, with the
+  workspace's servers added.
+- **Entries:**
+  - `http` becomes `{type: http, url, headers}` and `stdio` becomes `{type: stdio, command, args, env}`. Each
+    `secret:NAME` is opened on the node from its seal to the machine: a `.env` secret's variable `NAME` (or its
+    only one), or a file's text, trimmed.
+  - An OAuth server goes through the node (`pointman-node mcp --server <name>`), as an `[mcp]` extension the node
+    makes up from the record ([extensions.md](extensions.md#mcp-servers-through-the-node)).
+  - A server whose secret is missing or won't open is left out. The node logs a warning naming the server and
+    the secret, never the value.
+  - Codex gets the same entries in its per-agent `config.toml`.
+- **stdio servers** run only where node-allow.toml has `mcp_stdio = true` (`pointman allow --mcp-stdio on`):
+  each is a command core names. Elsewhere they're left out.
+- **Changes:** core's job `mcp.changed {agents}`. The node asks for `GET /v1/node/agent/mcp-servers?machine=` again,
+  keeps each agent's records with its session (wakes.json), and writes its MCP file again.
+  - Each open session of those agents restarts: at once if it's idle, else when it's next idle (restarts.rs).
+  - Core sends the post that tells the agent after the change. That post waits while the restart happens, so it
+    reaches the session that has the new servers.
+  - A restart or a move to another account always builds the file and flags from the newest records. Before,
+    a restart reused the old `--settings` and never wrote the file again (thread 9927 [10555]).
+  - At the node's start, the same list starts OAuth servers. Sessions whose records changed while the node was
+    down are restarted the same way.
+- **Node health:** a part `mcp-server/<name>` per server on the machine. It's `ok`, or `stopped` for a stdio
+  server the machine doesn't allow, or `failing` with why.
+
 ## Caveats and known gaps
 
 - **The 2,048-character limit** comes from the code and the bench README, not from Claude

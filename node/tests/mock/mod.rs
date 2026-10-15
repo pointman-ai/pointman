@@ -76,6 +76,9 @@ pub struct Opts {
     pub themes: Arc<Mutex<Value>>,
     /// How long a `PUT`/`DELETE /v1/node/themes/{id}` waits before it answers (the change is made at once).
     pub themes_delay: Duration,
+    /// The workspace's MCP servers on the node's machine, as `GET /v1/node/agent/mcp-servers` lists them (each a
+    /// record with its `agents`); null answers 404, as a core from before them.
+    pub mcp_servers: Arc<Mutex<Value>>,
 }
 
 /// Core's OAuth sign-ins for extensions (server/oauth.py), as far as the node uses them.
@@ -121,6 +124,7 @@ impl Default for Opts {
             config: Arc::new(Mutex::new(Value::Null)),
             themes: Arc::new(Mutex::new(Value::Null)),
             themes_delay: Duration::ZERO,
+            mcp_servers: Arc::new(Mutex::new(Value::Null)),
         }
     }
 }
@@ -285,11 +289,13 @@ async fn connection(
                         let config = opts.config.clone();
                         let themes = opts.themes.clone();
                         let themes_delay = opts.themes_delay;
+                        let mcp_servers = opts.mcp_servers.clone();
                         tokio::spawn(async move {
                             if hang {
                                 return;
                             }
-                            let got = config_answer(&f, &config)
+                            let got = mcp_servers_answer(&f, &mcp_servers)
+                                .or_else(|| config_answer(&f, &config))
                                 .or_else(|| themes_answer(&f, &themes, themes_delay))
                                 .or_else(|| answer(&f, &vault, &questions, &notes, &oauth, &assets));
                             if let Some((delay, status, body)) = got {
@@ -582,6 +588,19 @@ fn answer(
 /// keys it gives, null takes one out. Each value is on a layer (thread 7945, core's person_config): app.toml's
 /// in `values`, a group's or a device's in `layers` (`[{on, values}]`, an empty one left out), with `groups`
 /// and `devices` beside them; `?layers=1` gives them all, `?on=` a device's or a group's view.
+/// `GET /v1/node/agent/mcp-servers?machine=`: the servers a test set, on the machine `studio` only.
+pub fn mcp_servers_answer(call: &Value, servers: &Mutex<Value>) -> Option<(Duration, u16, Value)> {
+    if call["method"] != "GET" || call["path"] != "/v1/node/agent/mcp-servers" {
+        return None;
+    }
+    let servers = servers.lock().unwrap().clone();
+    Some(match (servers.is_null(), call["query"]["machine"].as_str()) {
+        (true, _) => (Duration::ZERO, 404, json!({"detail": "Not Found"})),
+        (false, Some("studio")) => (Duration::ZERO, 200, json!({"servers": servers})),
+        (false, m) => (Duration::ZERO, 403, json!({"detail": format!("this token isn't {m:?}'s")})),
+    })
+}
+
 pub fn config_answer(call: &Value, config: &Mutex<Value>) -> Option<(Duration, u16, Value)> {
     let (method, full) = (call["method"].as_str()?, call["path"].as_str()?);
     let (path, asked) = full.split_once('?').unwrap_or((full, ""));
