@@ -167,6 +167,7 @@ final class Navigator {
     /// browser (`links`, app.links.open; James, thread 5404 [7152]): our docs' pages, a link an extension's
     /// pane opens in that pane, any other https page (GitHub's too) in a page panel. Anything else isn't ours.
     func handle(_ url: URL, links: AppConfig.LinksOpen = .pane) -> Bool {
+        if BrowserSignIn.shared.take(url) { return true }   // pointman://auth/callback: back from signing in in the browser
         let scheme = url.scheme?.lowercased()
         if scheme == "http" || scheme == "https", links == .browser { return false }
         if SettingsNav.shared.open(url) { return true }  // pointman://settings/<page>[#<item>]

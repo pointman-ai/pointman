@@ -551,9 +551,13 @@ workspace on pointman.ai. It shows only when the build has an accounts client: `
 Info.plist (empty until staging has one; `MBAuthURL` only if AuthKit gets a domain of its own, api.workos.com otherwise).
 `Support/SignIn.swift` has the flow, `Support/SignInViews.swift` its screens, both shared with the Mac:
 
-1. **AuthKit** in the system's web sheet (`ASWebAuthenticationSession`, SwiftUI's `webAuthenticationSession`):
-   `{auth}/user_management/authorize` with PKCE (S256) and a state, back at `pointman://auth/callback?code&state`.
-   Closing the sheet is Cancel, with nothing to say.
+1. **AuthKit** at `{auth}/user_management/authorize` with PKCE (S256) and a state, back at
+   `pointman://auth/callback?code&state`. On iPhone and iPad it opens in the system's web sheet (`ASWebAuthenticationSession`,
+   SwiftUI's `webAuthenticationSession`), and closing the sheet is Cancel, with nothing to say. On the Mac it opens in
+   your default browser (`BrowserSignIn`, RFC 8252), since the sheet only has Safari's cookies and you may have signed in
+   at the console in another browser (James, thread 9927 [10914]). The callback comes back through the app's own link
+   handling (`Navigator.handle`, first), to the sign-in waiting for it by its state; any other callback is dropped. The
+   first screen says "Finish signing in in your browser…" with Cancel, and it stops after 10 minutes, saying so.
 2. **The code** goes to `POST {auth}/user_management/authenticate` as a public client (`client_id`, `code`,
    `code_verifier`; no secret). The refresh token goes in the Keychain (`pointman-account`, with your email); the
    access token stays in memory. A device that kept one skips the web page: it trades it for a new pair (WorkOS turns
@@ -567,7 +571,9 @@ Info.plist (empty until staging has one; `MBAuthURL` only if AuthKit gets a doma
    already a paired device, so no Let in.
 
 Settings › Account & devices › **Switch Workspace** (where a session is kept) lists them again with the kept session,
-the current one ticked. Sign Out forgets the session too. QR pairing stays for adding your own devices, and **Use a
+the current one ticked. The console's **Open** is `pointman://workspace/<name>?url=<its core>` (`WorkspaceLink`): an app
+on that core already just says "You're in <name>", with no web page and no call to api.pointman.ai; otherwise it signs in
+straight into that workspace (the first screen, or Switch Workspace). Sign Out forgets the session too. QR pairing stays for adding your own devices, and **Use a
 self-hosted core** keeps today's address-and-token form for cores not on pointman.ai.
 
 **Until staging:** `ios/Tools/signin-standin.py` stands in for AuthKit, api.pointman.ai and each workspace's grant, in
