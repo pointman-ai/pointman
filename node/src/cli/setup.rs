@@ -1151,87 +1151,13 @@ fn py_json(v: &Value) -> String {
 pub struct Agents<'a> {
     pub action: &'a str,
     pub handle: Option<&'a str>,
-    pub server: Option<&'a str>,
     pub dir: Option<&'a str>,
     pub model: Option<&'a str>,
 }
 
-/// Core as you, for `grant` and `revoke`: the same change as allowing an agent's `request_access`. A claude.ai
-/// connector goes on the agent's own list in the registry (for one that lives in the node, MB-418, and so isn't in
-/// wake.toml: James, thread 9927 [10437]); any other server is one of the workspace's, and the agent goes on its
-/// `agents` (thread 10562 [10719]).
-pub trait AgentRegistry {
-    /// Its claude.ai connectors there; None when core has no agent by that name.
-    fn servers(&mut self, handle: &str) -> Result<Option<Vec<String>>>;
-    /// Its claude.ai connectors, the whole list.
-    fn set_servers(&mut self, handle: &str, servers: &[String]) -> Result<()>;
-    /// The workspace's MCP servers, as `pointman mcp-servers list` has them.
-    fn workspace_servers(&mut self) -> Result<Vec<Value>>;
-    /// A workspace server's `agents`, the whole list.
-    fn set_server_agents(&mut self, server: &str, agents: &[String]) -> Result<()>;
-}
-
-/// [`AgentRegistry`] on this machine's core, made at its first use: it may ask you (the Keychain) to allow it.
-struct CoreAgents(Option<(Core, String)>);
-
-impl CoreAgents {
-    fn core(&mut self) -> Result<&(Core, String)> {
-        if self.0.is_none() {
-            let c = super::board()?.as_person()?;
-            let ws = api::workspace(&c)?;
-            self.0 = Some((c, ws));
-        }
-        Ok(self.0.as_ref().expect("made above"))
-    }
-}
-
-impl AgentRegistry for CoreAgents {
-    fn servers(&mut self, handle: &str) -> Result<Option<Vec<String>>> {
-        let (c, ws) = self.core()?;
-        let path = format!("/v1/workspaces/{ws}/agents/{}", super::health::encode(handle));
-        match c.request("GET", &path, None, &[])? {
-            (404, _) => Ok(None),
-            (s, e) if s >= 400 => bail!("GET {path}: {s} {}", e["message"].as_str().unwrap_or_default()),
-            (_, v) => Ok(Some(
-                v["mcp_servers"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|s| s.as_str().map(str::to_string))
-                    .collect(),
-            )),
-        }
-    }
-
-    fn set_servers(&mut self, handle: &str, servers: &[String]) -> Result<()> {
-        let (c, ws) = self.core()?;
-        let path = format!("/v1/workspaces/{ws}/agents/{}", super::health::encode(handle));
-        c.call("PATCH", &path, Some(&json!({"mcp_servers": servers})))?;
-        Ok(())
-    }
-
-    fn workspace_servers(&mut self) -> Result<Vec<Value>> {
-        let (c, ws) = self.core()?;
-        super::mcp_servers::servers(c, ws)
-    }
-
-    fn set_server_agents(&mut self, server: &str, agents: &[String]) -> Result<()> {
-        let (c, ws) = self.core()?;
-        c.call("PATCH", &super::mcp_servers::path(ws, Some(server)), Some(&json!({"agents": agents})))?;
-        Ok(())
-    }
-}
-
-/// `pointman agents add|list|remove|grant|revoke` (cmd_wake): which agents this machine starts a session
-/// for when they're mentioned, in wake.toml. `grant` and `revoke` change core: a workspace MCP server's
-/// `agents`, or a claude.ai connector's way, wake.toml's list (or core's registry, for one only there).
-pub fn agents(
-    a: &Agents,
-    path: &Path,
-    home: &Path,
-    registry: &mut dyn AgentRegistry,
-    out: &mut dyn Write,
-) -> Result<()> {
+/// `pointman agents add|list|remove` (cmd_wake): which agents this machine starts a session for when they're
+/// mentioned, in wake.toml. What an agent gets is `pointman grant` (thread 10562 [10781]).
+pub fn agents(a: &Agents, path: &Path, home: &Path, out: &mut dyn Write) -> Result<()> {
     let mut cfg = load_wake(path, home)?;
     if a.action == "list" {
         for line in cfg.list_lines(path) {
@@ -1244,53 +1170,6 @@ pub fn agents(
     };
     let handle = handle.trim_start_matches('@').to_lowercase();
     let old = cfg.agent(&handle).cloned();
-    if matches!(a.action, "grant" | "revoke") {
-        let Some(server) = a.server.filter(|s| !s.is_empty()) else {
-            bail!("which server? e.g. pointman agents {} {handle} linear", a.action)
-        };
-        let grant = a.action == "grant";
-        if !server.starts_with(connectors::PREFIX) {
-            // one of the workspace's MCP servers: the agent on its `agents`, as Allow does; a name left in wake.toml
-            // from before reaches no run, and goes with a revoke
-            let said = grant_server(&handle, server, grant, registry)?;
-            if !grant && old.as_ref().is_some_and(|o| o.mcp_servers.iter().any(|s| s == server)) {
-                if let Some(agent) = cfg.agents.iter_mut().find(|x| x.handle == handle) {
-                    agent.mcp_servers.retain(|s| s != server);
-                }
-                save_wake(&cfg, path)?;
-            }
-            writeln!(out, "{said}")?;
-            return Ok(());
-        }
-        // a claude.ai connector, the person's own (thread 1018 [4229]): this file seeds core's registry, unless
-        // someone has edited it in the apps since (then change it there)
-        let said = format!(
-            "@{handle}'s runs {} {server}, from their next wake, resuming where they were.",
-            if grant { "now get" } else { "no longer get" }
-        );
-        if old.is_none() {
-            // one that lives in the node is only in core's registry
-            let Some(mut servers) = registry.servers(&handle)? else {
-                bail!("@{handle} isn't in the wake list or core's agents: pointman agents add {handle} --dir <folder> first");
-            };
-            servers.retain(|s| s != server);
-            if grant {
-                servers.push(server.to_string());
-            }
-            registry.set_servers(&handle, &servers)?;
-            writeln!(out, "{said}")?;
-            return Ok(());
-        }
-        if let Some(agent) = cfg.agents.iter_mut().find(|x| x.handle == handle) {
-            agent.mcp_servers.retain(|s| s != server);
-            if grant {
-                agent.mcp_servers.push(server.to_string());
-            }
-        }
-        save_wake(&cfg, path)?;
-        writeln!(out, "{said}")?;
-        return Ok(());
-    }
     cfg.agents.retain(|x| x.handle != handle);
     if a.action == "add" {
         let Some(dir) = a.dir.filter(|d| !d.is_empty()) else {
@@ -1316,48 +1195,6 @@ pub fn agents(
     save_wake(&cfg, path)?;
     writeln!(out, "The Mac agent picks this up within a few seconds.")?;
     Ok(())
-}
-
-/// The agent put on a workspace server's `agents` (`grant`), or taken off: what to say. Its node restarts its
-/// session with the change when it's next idle.
-fn grant_server(handle: &str, server: &str, grant: bool, registry: &mut dyn AgentRegistry) -> Result<String> {
-    let all = registry.workspace_servers()?;
-    let Some(s) = all.iter().find(|s| s["name"] == server) else {
-        let mut names: Vec<&str> = all.iter().filter_map(|s| s["name"].as_str()).collect();
-        names.sort_unstable();
-        let has = if names.is_empty() { "none yet".to_string() } else { names.join(", ") };
-        bail!(
-            "the workspace has no MCP server called {server} (it has: {has}). Add it with `pointman mcp-servers add \
-             {server} <url>`, or name a claude.ai connector as \"claude.ai <its name>\""
-        )
-    };
-    let only = match s["nodes"].as_array() {
-        Some(n) => {
-            format!(" ({server} is only on {})", n.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "))
-        }
-        None => String::new(),
-    };
-    let Some(agents) = s["agents"].as_array() else {
-        if grant {
-            return Ok(format!("{server} is for every agent already, @{handle} too{only}."));
-        }
-        bail!("{server} is for every agent: name those it's for with `pointman mcp-servers edit {server} --agents <handles>`")
-    };
-    let mut agents: Vec<String> = agents.iter().filter_map(Value::as_str).map(str::to_string).collect();
-    let had = agents.iter().any(|a| a == handle);
-    if had == grant {
-        return Ok(format!("@{handle} {} {server} already{only}.", if grant { "has" } else { "doesn't have" }));
-    }
-    agents.retain(|a| a != handle);
-    if grant {
-        agents.push(handle.to_string());
-    }
-    registry.set_server_agents(server, &agents)?;
-    Ok(format!(
-        "@{handle} {} {server}{only}: its session restarts {} it when it's next idle.",
-        if grant { "now gets" } else { "no longer gets" },
-        if grant { "with" } else { "without" }
-    ))
 }
 
 // ------------------------------------------------------------------------------- spawn, despawn
@@ -1779,7 +1616,7 @@ pub fn status_here(nodes: &[String]) -> Result<()> {
 
 pub fn agents_here(a: &Agents) -> Result<()> {
     let p = Places::here();
-    agents(a, &p.wake_toml, &p.home, &mut CoreAgents(None), &mut std::io::stdout())
+    agents(a, &p.wake_toml, &p.home, &mut std::io::stdout())
 }
 
 pub fn spawn_here(a: &Spawn) -> Result<()> {
@@ -1860,7 +1697,6 @@ fn open_here(handle: &str, p: &Places, machine: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashMap;
 
     fn scratch(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("pointman-setup-{tag}-{}", std::process::id()));
@@ -1965,52 +1801,18 @@ mod tests {
         assert_eq!(py_repr("it's"), "\"it's\"");
     }
 
-    /// Core in memory: the registry (handle → its claude.ai connectors) and the workspace's MCP servers.
-    struct Registry(HashMap<String, Vec<String>>, Vec<Value>);
-
-    impl AgentRegistry for Registry {
-        fn servers(&mut self, handle: &str) -> Result<Option<Vec<String>>> {
-            Ok(self.0.get(handle).cloned())
-        }
-
-        fn set_servers(&mut self, handle: &str, servers: &[String]) -> Result<()> {
-            self.0.insert(handle.to_string(), servers.to_vec());
-            Ok(())
-        }
-
-        fn workspace_servers(&mut self) -> Result<Vec<Value>> {
-            Ok(self.1.clone())
-        }
-
-        fn set_server_agents(&mut self, server: &str, agents: &[String]) -> Result<()> {
-            let s = self.1.iter_mut().find(|s| s["name"] == server).expect("a server it listed");
-            s["agents"] = json!(agents);
-            Ok(())
-        }
-    }
-
     #[test]
-    fn agents_are_added_moved_granted_and_removed() {
+    fn agents_are_added_moved_and_removed() {
         let home = scratch("agents");
         let path = home.join("wake.toml");
         let (old, new) = (home.join("old"), home.join("new"));
         std::fs::create_dir_all(&old).unwrap();
         std::fs::create_dir_all(&new).unwrap();
-        // core's registry: @shipwright lives in the node, so it isn't in wake.toml; and the workspace's servers
-        let registry = std::cell::RefCell::new(Registry(
-            HashMap::from([("shipwright".to_string(), vec!["claude.ai Gmail".to_string()])]),
-            vec![
-                json!({"name": "linear", "agents": ["cairn"], "nodes": "all"}),
-                json!({"name": "spacesheep", "agents": "all", "nodes": "all"}),
-                json!({"name": "grafana", "agents": [], "nodes": ["mac-m4"]}),
-            ],
-        ));
-        let run = |action: &str, handle: Option<&str>, server: Option<&str>, dir: Option<&str>, model: Option<&str>| {
+        let run = |action: &str, handle: Option<&str>, dir: Option<&str>, model: Option<&str>| {
             let mut out = Vec::new();
-            agents(&Agents { action, handle, server, dir, model }, &path, &home, &mut *registry.borrow_mut(), &mut out)
-                .map(|_| text(out))
+            agents(&Agents { action, handle, dir, model }, &path, &home, &mut out).map(|_| text(out))
         };
-        let said = run("add", Some("@Thumbs"), None, Some(old.to_str().unwrap()), Some("opus")).unwrap();
+        let said = run("add", Some("@Thumbs"), Some(old.to_str().unwrap()), Some("opus")).unwrap();
         assert_eq!(
             said,
             format!(
@@ -2024,8 +1826,8 @@ mod tests {
         cfg.agents[0].kind = "codex".into();
         cfg.agents[0].mcp = "all".into();
         save_wake(&cfg, &path).unwrap();
-        run("add", Some("scene"), None, Some("~/new"), None).unwrap();
-        run("add", Some("thumbs"), None, Some(new.to_str().unwrap()), None).unwrap();
+        run("add", Some("scene"), Some("~/new"), None).unwrap();
+        run("add", Some("thumbs"), Some(new.to_str().unwrap()), None).unwrap();
         let cfg = load_wake(&path, &home).unwrap();
         let t = cfg.agent("thumbs").unwrap();
         assert_eq!((&t.dir, t.model.as_deref(), t.mcp.as_str(), t.kind.as_str()), (&new, Some("opus"), "all", "codex"));
@@ -2033,99 +1835,21 @@ mod tests {
         let s = cfg.agent("scene").unwrap();
         assert_eq!((&s.dir, s.mcp.as_str(), s.kind.as_str()), (&new, "board", "claude"));
 
-        // a claude.ai connector: wake.toml's list, as before
-        assert_eq!(
-            run("grant", Some("scene"), Some("claude.ai Google Drive"), None, None).unwrap(),
-            "@scene's runs now get claude.ai Google Drive, from their next wake, resuming where they were.\n"
-        );
-        run("grant", Some("scene"), Some("claude.ai Gmail"), None, None).unwrap();
-        run("grant", Some("scene"), Some("claude.ai Google Drive"), None, None).unwrap();
-        let connectors = |h: &str| load_wake(&path, &home).unwrap().agent(h).unwrap().mcp_servers.clone();
-        assert_eq!(connectors("scene"), ["claude.ai Gmail", "claude.ai Google Drive"]);
-        assert_eq!(
-            run("revoke", Some("scene"), Some("claude.ai Gmail"), None, None).unwrap(),
-            "@scene's runs no longer get claude.ai Gmail, from their next wake, resuming where they were.\n"
-        );
-        assert_eq!(connectors("scene"), ["claude.ai Google Drive"]);
-
-        // one of the workspace's servers: the agent on its `agents`, wake.toml untouched
-        let before = std::fs::read_to_string(&path).unwrap();
-        let agents_of =
-            |name: &str| registry.borrow().1.iter().find(|s| s["name"] == name).map(|s| s["agents"].clone()).unwrap();
-        assert_eq!(
-            run("grant", Some("scene"), Some("linear"), None, None).unwrap(),
-            "@scene now gets linear: its session restarts with it when it's next idle.\n"
-        );
-        assert_eq!(agents_of("linear"), json!(["cairn", "scene"]));
-        assert_eq!(run("grant", Some("scene"), Some("linear"), None, None).unwrap(), "@scene has linear already.\n");
-        assert_eq!(
-            run("revoke", Some("@Scene"), Some("linear"), None, None).unwrap(),
-            "@scene no longer gets linear: its session restarts without it when it's next idle.\n"
-        );
-        assert_eq!(agents_of("linear"), json!(["cairn"]));
-        assert_eq!(
-            run("revoke", Some("scene"), Some("linear"), None, None).unwrap(),
-            "@scene doesn't have linear already.\n"
-        );
-        assert_eq!(
-            run("grant", Some("scene"), Some("grafana"), None, None).unwrap(),
-            "@scene now gets grafana (grafana is only on mac-m4): its session restarts with it when it's next idle.\n"
-        );
-        assert_eq!(
-            run("grant", Some("scene"), Some("spacesheep"), None, None).unwrap(),
-            "spacesheep is for every agent already, @scene too.\n"
-        );
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
         let err = |r: Result<String>| r.unwrap_err().to_string();
         assert_eq!(
-            err(run("revoke", Some("scene"), Some("spacesheep"), None, None)),
-            "spacesheep is for every agent: name those it's for with `pointman mcp-servers edit spacesheep --agents \
-             <handles>`"
-        );
-        assert_eq!(
-            err(run("grant", Some("scene"), Some("notion"), None, None)),
-            "the workspace has no MCP server called notion (it has: grafana, linear, spacesheep). Add it with \
-             `pointman mcp-servers add notion <url>`, or name a claude.ai connector as \"claude.ai <its name>\""
-        );
-        // a name wake.toml kept from before reaches no run: a revoke takes it out there too
-        let mut cfg = load_wake(&path, &home).unwrap();
-        cfg.agents.iter_mut().find(|a| a.handle == "scene").unwrap().mcp_servers.push("grafana".into());
-        save_wake(&cfg, &path).unwrap();
-        run("revoke", Some("scene"), Some("grafana"), None, None).unwrap();
-        assert_eq!(connectors("scene"), ["claude.ai Google Drive"]);
-        assert_eq!(agents_of("grafana"), json!([]));
-
-        assert_eq!(
-            err(run("grant", Some("nobody"), Some("claude.ai Gmail"), None, None)),
-            "@nobody isn't in the wake list or core's agents: pointman agents add nobody --dir <folder> first"
-        );
-        // a connector for one that's only in core's registry: changed there, wake.toml untouched
-        let before = std::fs::read_to_string(&path).unwrap();
-        assert_eq!(
-            run("grant", Some("@shipwright"), Some("claude.ai Notion"), None, None).unwrap(),
-            "@shipwright's runs now get claude.ai Notion, from their next wake, resuming where they were.\n"
-        );
-        run("revoke", Some("shipwright"), Some("claude.ai Gmail"), None, None).unwrap();
-        assert_eq!(registry.borrow().0["shipwright"], ["claude.ai Notion"]);
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), before);
-        assert_eq!(
-            err(run("revoke", Some("scene"), None, None, None)),
-            "which server? e.g. pointman agents revoke scene linear"
-        );
-        assert_eq!(
-            err(run("add", None, None, None, None)),
+            err(run("add", None, None, None)),
             "which agent? e.g. pointman agents add scene --dir ~/Documents/youtube/scene"
         );
-        assert!(err(run("add", Some("x"), None, None, None)).starts_with("--dir: the folder its sessions run in"));
+        assert!(err(run("add", Some("x"), None, None)).starts_with("--dir: the folder its sessions run in"));
         assert_eq!(
-            err(run("add", Some("x"), None, Some(home.join("gone").to_str().unwrap()), None)),
+            err(run("add", Some("x"), Some(home.join("gone").to_str().unwrap()), None)),
             format!("{} isn't a folder", home.join("gone").display())
         );
         assert_eq!(
-            run("remove", Some("scene"), None, None, None).unwrap(),
+            run("remove", Some("scene"), None, None).unwrap(),
             "@scene no longer wakes by itself.\nThe Mac agent picks this up within a few seconds.\n"
         );
-        let listed = run("list", None, None, None, None).unwrap();
+        let listed = run("list", None, None, None).unwrap();
         assert!(listed.contains("  @thumbs ") && !listed.contains("@scene"), "{listed}");
         assert!(listed.ends_with(&format!("config: {}\n", path.display())));
     }

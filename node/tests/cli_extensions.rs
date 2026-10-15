@@ -269,7 +269,7 @@ fn add_writes_its_settings_file() {
         "0.2.0",
         "[settings]\ntype = \"object\"\n[settings.properties.count]\ntype = \"integer\"\ndefault = 3\n",
     );
-    let out = m.ok(&["add", "demo"]);
+    let out = m.ok(&["add", "demo", "--nodes", "studio"]);
     assert!(out.contains("\nits settings: ~/.config/pointman/extensions/demo/config.toml\n"), "{out}");
     let text = std::fs::read_to_string(m.dir.join("home/.config/pointman/extensions/demo/config.toml")).unwrap();
     assert!(text.contains("# extension demo 0.2.0 ") && text.contains("\n# count = 3\n"), "{text}");
@@ -288,7 +288,7 @@ fn add_list_and_upgrade_from_cores_package() {
         "[[credentials]]\nid = \"work\"\ntitle = \"work account\"\nitem = \"demo.work\"\n",
     );
 
-    let out = m.ok(&["add", "demo"]);
+    let out = m.ok(&["add", "demo", "--nodes", "studio"]);
     let dest = m.installed("demo").join("0.2.0");
     let allow = m.dir.join("node-allow.toml");
     assert_eq!(
@@ -308,11 +308,14 @@ fn add_list_and_upgrade_from_cores_package() {
     assert!(core.got.lock().unwrap().is_empty());
     assert_eq!(std::fs::read_to_string(&allow).unwrap(), "extensions = [\"demo\"]\n");
     assert_eq!(m.state("enabled.json"), json!({"on": ["demo"], "off": []}));
-    assert_eq!(m.ok(&["list"]), format!("  {:<14} {:<10} {:<9} {:<12} up to date\n", "demo", "0.2.0", "process", "on"));
+    assert_eq!(
+        m.ok(&["list", "--nodes", "studio"]),
+        format!("  {:<14} {:<10} {:<9} {:<12} up to date\n", "demo", "0.2.0", "process", "on")
+    );
 
     // an older release installed: list says so, upgrade fetches core's beside it
     m.older("demo", "0.2.0", "0.1.0");
-    assert!(m.ok(&["list"]).ends_with(" 0.1.0 → 0.2.0\n"));
+    assert!(m.ok(&["list", "--nodes", "studio"]).ends_with(" 0.1.0 → 0.2.0\n"));
     assert_eq!(
         m.ok(&["upgrade", "demo"]),
         "demo 0.1.0 → 0.2.0\n  the node starts it within 10 s, and stops the old version once it's running\n"
@@ -327,7 +330,7 @@ fn add_list_and_upgrade_from_cores_package() {
 
     // a version that didn't start is skipped by the node; upgrade asks for it again
     std::fs::write(m.dir.join("state/extensions/failed.json"), r#"{"demo": {"0.2.0": "exited with code 1"}}"#).unwrap();
-    let out = m.ok(&["list"]);
+    let out = m.ok(&["list", "--nodes", "studio"]);
     assert!(out.contains(" 0.1.0 → 0.2.0\n") && out.contains("0.2.0 didn't start here: exited with code 1"), "{out}");
     let out = m.ok(&["upgrade", "demo"]);
     assert!(out.starts_with("demo 0.1.0 → 0.2.0 (it didn't start here before: exited with code 1; trying it again)\n"));
@@ -337,7 +340,7 @@ fn add_list_and_upgrade_from_cores_package() {
     assert_eq!((code, out.as_str()), (1, "nope isn't installed here: pointman add nope\n"));
 
     // not in core's catalogue, and no token of yours here: it says how, and nothing is fetched
-    let (code, _, err) = m.pointman(&["add", "rota"]);
+    let (code, _, err) = m.pointman(&["add", "rota", "--nodes", "studio"]);
     assert_eq!(code, 1);
     assert!(err.contains("`pointman add rota` acts as you"), "{err}");
     assert!(!m.installed("rota").exists());
@@ -346,11 +349,11 @@ fn add_list_and_upgrade_from_cores_package() {
     let mut bad = bytes(package("demo", "Demo", "0.3.0", ""), "0.3.0", "x");
     bad.headers[0].1 = "0".repeat(64);
     core.set("GET /v1/extensions/demo/package", bad);
-    let (code, _, err) = m.pointman(&["add", "demo@latest"]);
+    let (code, _, err) = m.pointman(&["add", "demo@latest", "--nodes", "studio"]);
     assert_eq!((code, err.as_str()), (1, "pointman add: the package doesn't match its hash; not installed\n"));
     assert!(!m.installed("demo").join("0.3.0").exists() && !m.installed("demo").join(".0.3.0.partial").exists());
 
-    let (code, _, err) = m.pointman(&["add", "Demo"]);
+    let (code, _, err) = m.pointman(&["add", "Demo", "--nodes", "studio"]);
     assert_eq!(code, 1);
     assert!(err.starts_with("'Demo' isn't an extension's name (rota)"), "{err}");
 }
@@ -372,7 +375,7 @@ fn add_keeps_to_versions_as_uv_does() {
     core.set("GET /v1/extensions/rota/versions", answer(200, json!({"versions": ["0.6.0"]})));
     serve_package(&core, "rota", "Rota", "0.6.0", "");
 
-    let (code, out, err) = m.pointman(&["add", "rota==0.6.0"]);
+    let (code, out, err) = m.pointman(&["add", "rota==0.6.0", "--nodes", "studio"]);
     assert_eq!(code, 0, "{err}");
     assert!(out.starts_with(
         "Rota 0.6.0 is in the workspace's catalogue, from pointman-ai/pointman-rota\nRota 0.6.0 added on studio"
@@ -396,24 +399,24 @@ fn add_keeps_to_versions_as_uv_does() {
         "pointman upgrade takes names. A range is set with add, as uv tool install does: pointman add rota>=0.7\n"
     );
 
-    let out = m.ok(&["add", "rota"]); // added again with no range: it keeps the one it had
+    let out = m.ok(&["add", "rota", "--nodes", "studio"]); // added again with no range: it keeps the one it had
     assert!(core.calls().iter().any(|c| c.ends_with("&version=0.6.0")), "{out}");
     assert_eq!(m.state("requirements.json"), json!({"rota": "==0.6.0"}));
     serve_package(&core, "rota", "Rota", "0.7.0", "");
-    let out = m.ok(&["add", "rota@latest"]); // lets it go: core's newest
+    let out = m.ok(&["add", "rota@latest", "--nodes", "studio"]); // lets it go: core's newest
     assert!(out.contains("Rota 0.7.0 added on studio") && !out.contains("Kept to"), "{out}");
     assert_eq!(m.state("requirements.json"), json!({}));
-    let (code, _, err) = m.pointman(&["add", "rota>=0.5,<0.6"]);
+    let (code, _, err) = m.pointman(&["add", "rota>=0.5,<0.6", "--nodes", "studio"]);
     assert_eq!((code, err.as_str()), (1, "pointman add: core has no rota >=0.5,<0.6: it has 0.7.0, 0.6.0\n"));
     assert_eq!(m.state("requirements.json"), json!({}));
 
     assert_eq!(
-        m.ok(&["remove", "rota"]),
+        m.ok(&["remove", "rota", "--nodes", "studio"]),
         "rota is off and no longer allowed on studio: the node stops it within 10 s\n"
     );
     assert_eq!(m.state("enabled.json"), json!({"on": [], "off": ["rota"]}));
     assert_eq!(std::fs::read_to_string(m.dir.join("node-allow.toml")).unwrap(), "extensions = []\n");
-    assert_eq!(m.ok(&["remove", "rota"]), "rota isn't on studio's node\n");
+    assert_eq!(m.ok(&["remove", "rota", "--nodes", "studio"]), "rota isn't on studio's node\n");
 }
 
 #[test]
@@ -450,7 +453,8 @@ fn add_goes_where_the_extension_runs() {
                    {"name": "nixos", "machine": "nixos", "online": false}]),
         ),
     );
-    core.set("POST /v1/workspaces/ws_1/extensions/rota/install", answer(202, json!({"job": "job_7"})));
+    let jobs = |js: Value| answer(202, json!({"extension": "rota", "jobs": js}));
+    core.set("POST /v1/workspaces/ws_1/extensions/rota/install", jobs(json!([{"machine": "mac", "job": "job_7"}])));
     core.set(
         "GET /v1/workspaces/ws_1/jobs/job_7",
         answer(200, json!({"status": "done", "message": "Rota 0.6.0 is running on mac"})),
@@ -458,7 +462,7 @@ fn add_goes_where_the_extension_runs() {
     assert_eq!(m.ok(&["add", "rota==0.6.0", "--nodes", "mac"]), "mac: Rota 0.6.0 is running on mac\n");
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/extensions/rota/install").body,
-        json!({"machine": "mac", "want": "==0.6.0"})
+        json!({"nodes": ["mac"], "want": "==0.6.0"})
     );
     // one offline and one core doesn't know say so; the rest go on, and it exits 1
     let (code, out, _) = m.pointman(&["add", "rota==0.6.0", "--nodes", "mac,nixos,laptop"]);
@@ -481,22 +485,51 @@ fn add_goes_where_the_extension_runs() {
     let (code, _, err) = m.pointman(&["add", "rota", "--nodes", "all,mac"]);
     assert_eq!((code, err.as_str()), (1, "pointman add: --nodes all is every node: give it on its own\n"));
 
-    // every node: this one here, the others by jobs
-    core.set("POST /v1/workspaces/ws_1/extensions/rota/uninstall", answer(202, json!({"job": "job_8"})));
+    // every node, the default (thread 10562 [10776]): this one here, the others by core's jobs (this one's left to
+    // what was done here); one that's offline gets nothing now, and isn't a failure
+    serve_package(&core, "rota", "Rota", "0.6.0", "");
+    core.set("GET /v1/extensions/rota/versions", answer(200, json!({"versions": ["0.6.0"]})));
+    core.set(
+        "POST /v1/workspaces/ws_1/extensions/rota/install",
+        jobs(json!([{"machine": "studio", "job": "job_6"}, {"machine": "mac", "job": "job_7"}])),
+    );
+    core.set(
+        "GET /v1/workspaces/ws_1/jobs/job_7",
+        answer(200, json!({"status": "done", "message": "Rota 0.6.0 is running on mac"})),
+    );
+    let (code, out, err) = m.pointman(&["add", "rota==0.6.0"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert!(out.starts_with("nixos: offline, so nothing was sent\nRota 0.6.0 added on studio"), "{out}");
+    assert!(out.ends_with("mac: Rota 0.6.0 is running on mac\n"), "{out}");
+    assert_eq!(
+        core.last("POST /v1/workspaces/ws_1/extensions/rota/install").body,
+        json!({"nodes": "all", "want": "==0.6.0"})
+    );
+    assert!(!core.calls().iter().any(|c| c == "GET /v1/workspaces/ws_1/jobs/job_6"), "this node's: done here");
+
+    core.set(
+        "POST /v1/workspaces/ws_1/extensions/rota/uninstall",
+        answer(202, json!({"extension": "rota", "jobs": [{"machine": "studio", "job": "job_9"}, {"machine": "mac", "job": "job_8"}]})),
+    );
     core.set(
         "GET /v1/workspaces/ws_1/jobs/job_8",
         answer(200, json!({"status": "done", "message": "rota is off on mac"})),
     );
-    let (code, out, _) = m.pointman(&["remove", "rota", "--nodes", "all"]);
-    assert_eq!(code, 1);
-    assert_eq!(out, "nixos: offline, so nothing was sent\nrota isn't on studio's node\nmac: rota is off on mac\n");
-    assert_eq!(core.last("POST /v1/workspaces/ws_1/extensions/rota/uninstall").body, json!({"machine": "mac"}));
+    let (code, out, _) = m.pointman(&["remove", "rota"]);
+    assert_eq!(code, 0);
+    assert_eq!(
+        out,
+        "nixos: offline, so nothing was sent\nrota is off and no longer allowed on studio: the node stops it within 10 \
+         s\nmac: rota is off on mac\n"
+    );
+    assert_eq!(core.last("POST /v1/workspaces/ws_1/extensions/rota/uninstall").body, json!({"nodes": "all"}));
 
     core.set(
         "GET /v1/workspaces/ws_1/health",
         answer(200, json!([{"machine": "mac", "parts": [{"id": "node", "needs": ["update"], "version": "aaaaaaaaa", "latest": "bbbbbbbbb"}]}])),
     );
     core.set("POST /v1/workspaces/ws_1/health/fix", answer(201, json!([{"job": "job_10"}])));
+    core.set("POST /v1/workspaces/ws_1/extensions/rota/install", jobs(json!([{"machine": "mac", "job": "job_7"}])));
     core.set(
         "GET /v1/workspaces/ws_1/jobs/job_7",
         answer(200, json!({"status": "done", "message": "Rota 0.7.0 is running on mac"})),
@@ -509,7 +542,7 @@ fn add_goes_where_the_extension_runs() {
         m.ok(&["upgrade", "--nodes", "mac"]),
         "mac: Rota 0.7.0 is running on mac\nmac: node bbbbbbb installed\n"
     );
-    assert_eq!(core.last("POST /v1/workspaces/ws_1/extensions/rota/install").body, json!({"machine": "mac"}));
+    assert_eq!(core.last("POST /v1/workspaces/ws_1/extensions/rota/install").body, json!({"nodes": ["mac"]}));
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/health/fix").body,
         json!({"items": [{"machine": "mac", "part": "node", "action": "update", "force": false}]})
@@ -518,7 +551,7 @@ fn add_goes_where_the_extension_runs() {
 }
 
 #[test]
-fn lists_the_workspace_and_another_node_and_an_agents_own() {
+fn lists_the_workspace_and_other_nodes() {
     let core = Core::start();
     let m = Machine::new("lists", &core, true);
     core.set("GET /v1/me", answer(200, json!({"workspaces": [{"id": "ws_1"}]})));
@@ -531,7 +564,7 @@ fn lists_the_workspace_and_another_node_and_an_agents_own() {
                    {"id": "github", "name": "GitHub", "runs_in": "core", "state": "needs sign-in", "nodes": []}]),
         ),
     );
-    let every = m.ok(&["list", "--all"]);
+    let every = m.ok(&["list"]);
     assert!(
         every.contains(&format!("{:<20} {:<10} ready", "Blender", "node"))
             && every.contains("on laptop: running (0.1.0)")
@@ -552,22 +585,17 @@ fn lists_the_workspace_and_another_node_and_an_agents_own() {
         m.ok(&["list", "--nodes", "mac"]),
         "mac: core knows no node called that (pointman status --nodes all)\n"
     );
-    let every_node = m.ok(&["list", "--nodes", "all"]);
-    assert!(
-        every_node.starts_with("studio:\n  nothing added yet: pointman add <name>\nlaptop: offline"),
-        "{every_node}"
+    // all, said or not, is the catalogue with the nodes running each
+    assert_eq!(m.ok(&["list", "--nodes", "all"]), every);
+    assert_eq!(
+        m.ok(&["list", "--nodes", "studio,laptop"]).split_whitespace().collect::<Vec<_>>(),
+        [
+            "studio:", "nothing", "added", "yet:", "pointman", "add", "<name>", "laptop:", "offline;", "as", "it",
+            "last", "reported", "blender", "0.1.0", "running"
+        ]
     );
-    let (code, _, err) = m.pointman(&["list", "--all", "--nodes", "laptop"]);
-    assert!(code == 2 && err.contains("cannot be used with"), "{err}");
     assert!(core.got.lock().unwrap().iter().all(|g| g.auth == format!("Bearer {TOKEN}"))); // the node's own token
-    assert_eq!(m.ok(&["list"]), "  nothing added yet: pointman add <name>\n");
-
-    core.set("POST /v1/workspaces/ws_1/commands/run", answer(200, json!({"reply": "**scene** has terse now"})));
-    assert_eq!(m.ok(&["agent", "scene", "add", "terse"]), "scene has terse now\n");
-    let ran = core.last("POST /v1/workspaces/ws_1/commands/run");
-    assert_eq!((ran.auth.as_str(), &ran.body), ("Bearer james", &json!({"text": "/agent scene add terse"})));
-    let (code, _, err) = m.pointman(&["agent", "scene", "frob"]);
-    assert_eq!((code, err.as_str()), (1, "pointman agent <name> [add|remove <extension>]\n"));
+    assert_eq!(m.ok(&["list", "--nodes", "studio"]), "  nothing added yet: pointman add <name>\n");
 }
 
 #[test]

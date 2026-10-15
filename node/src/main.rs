@@ -90,9 +90,6 @@ enum Cmd {
     Member(MemberArgs),
     /// A stdio MCP server for one Claude Code session, relaying to the node's socket.
     Mcp(McpArgs),
-    /// The workspace's MCP servers, for its agents: add, list, edit, remove, sign-in, import yours from Claude Code (as you)
-    #[command(name = "mcp-servers")]
-    McpServers(cli::mcp_servers::McpServersArgs),
     /// Claude Code's hooks, which say what each session is doing (blocked, a usage limit …): install | remove |
     /// status in ~/.claude/settings.json for your own sessions (the node's have them). Claude Code runs `hook <Event>`
     Hook {
@@ -217,19 +214,44 @@ enum Cmd {
     Channel(cli::board::ChannelArgs),
     // end P3
     // P1 (MB-330): extensions, cli/extensions.rs
-    /// Add an extension: on this node, or each --nodes names (all: every one); one that runs in core (GitHub)
-    /// signs in. Not in the workspace's catalogue yet: an owner's add brings it in
+    /// Add an extension, on every node or each --nodes names; one that runs in core (GitHub) signs in. Not in the
+    /// workspace's catalogue yet: an owner's add brings it in. With --url or --command, an MCP server (added
+    /// again: changed)
     Add(cli::extensions::AddArgs),
     /// Move extensions to the newest version within their range (the old one runs until the new one has
     /// started), then the node to the build core runs, and restart agents' sessions an earlier build of it
     /// started, each when it's next idle
     Upgrade(cli::extensions::UpgradeArgs),
-    /// Stop an extension on this node, or each --nodes names, and take it off its allowlist (the catalogue keeps it)
+    /// Stop an extension on every node or each --nodes names (the catalogue keeps it); an MCP server goes everywhere
     Remove(cli::extensions::RemoveArgs),
-    /// This node's extensions, with core's newest beside each (--nodes: others', or all)
+    /// The workspace's extensions and MCP servers, with the nodes running each (--nodes: those nodes')
     List(cli::extensions::ListArgs),
-    /// agent <name> [add|remove <extension>]: an agent's own extensions (behaviours, MCP servers)
-    Agent(cli::extensions::AgentArgs),
+    /// Sign in to an MCP server (OAuth) or an extension that runs in core, once for you, for every node or --nodes'
+    SignIn {
+        name: String,
+        #[command(flatten)]
+        nodes: cli::nodes::NodesArg,
+    },
+    /// Give agents an extension or an MCP server (or a claude.ai connector: "claude.ai Gmail")
+    Grant {
+        name: String,
+        #[arg(required = true, value_name = "HANDLE")]
+        handles: Vec<String>,
+    },
+    /// Take an extension or an MCP server (or a claude.ai connector) from agents
+    Revoke {
+        name: String,
+        #[arg(required = true, value_name = "HANDLE")]
+        handles: Vec<String>,
+    },
+    /// Bring in your Claude Code MCP servers (~/.claude.json's own, not a project's) once, as MCP servers of the
+    /// workspace's, leaving the board's own
+    #[command(name = "import-mcp")]
+    ImportMcp {
+        /// Say what it would add and store, changing nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
     // end P1
     /// The server, for its admins: tokens and the catalogue of extensions, as you (serve, backups: where core is)
     Core(cli::core::CoreArgs), // MB-379
@@ -358,11 +380,6 @@ enum AgentsCmd {
     },
     /// Out of this node's wake.toml
     Remove { handle: Option<String> },
-    /// HANDLE SERVER: one of the workspace's MCP servers for it too (the agent goes on its agents), or a
-    /// claude.ai connector ("claude.ai Google Drive")
-    Grant { handle: Option<String>, server: Option<String> },
-    /// HANDLE SERVER: no longer
-    Revoke { handle: Option<String>, server: Option<String> },
 }
 // (end of P2)
 
@@ -836,19 +853,15 @@ fn main() -> Result<()> {
             )
         }
         Cmd::Agents(AgentsArgs { cmd }) => {
-            let (action, handle, server, dir, model) = match &cmd {
-                AgentsCmd::List => ("list", None, None, None, None),
-                AgentsCmd::Add { handle, dir, model } => {
-                    ("add", handle.as_deref(), None, dir.as_deref(), model.as_deref())
-                }
-                AgentsCmd::Remove { handle } => ("remove", handle.as_deref(), None, None, None),
-                AgentsCmd::Grant { handle, server } => ("grant", handle.as_deref(), server.as_deref(), None, None),
-                AgentsCmd::Revoke { handle, server } => ("revoke", handle.as_deref(), server.as_deref(), None, None),
+            let (action, handle, dir, model) = match &cmd {
+                AgentsCmd::List => ("list", None, None, None),
+                AgentsCmd::Add { handle, dir, model } => ("add", handle.as_deref(), dir.as_deref(), model.as_deref()),
+                AgentsCmd::Remove { handle } => ("remove", handle.as_deref(), None, None),
                 AgentsCmd::Register { .. } | AgentsCmd::Move { .. } | AgentsCmd::Restart { .. } => {
                     unreachable!("matched above")
                 }
             };
-            cli::setup::agents_here(&cli::setup::Agents { action, handle, server, dir, model })
+            cli::setup::agents_here(&cli::setup::Agents { action, handle, dir, model })
         }
         Cmd::Spawn { name, rest, node, no_open } => {
             cli::setup::spawn_here(&cli::setup::Spawn { name: &name, rest: &rest, node: node.as_deref(), no_open })
@@ -873,10 +886,19 @@ fn main() -> Result<()> {
         Cmd::Upgrade(a) => cli::extensions::upgrade(a),
         Cmd::Remove(a) => cli::extensions::remove(a),
         Cmd::List(a) => cli::extensions::list(a),
-        Cmd::Agent(a) => cli::extensions::agent(a),
+        Cmd::SignIn { name, nodes } => cli::extensions::sign_in(&name, &nodes.nodes),
+        Cmd::Grant { name, handles } => cli::extensions::grant(&name, &handles, true),
+        Cmd::Revoke { name, handles } => cli::extensions::grant(&name, &handles, false),
         // end P1
         Cmd::Core(a) => cli::core::run(a), // MB-379
-        Cmd::McpServers(a) => cli::mcp_servers::run(a),
+        Cmd::ImportMcp { dry_run } => {
+            let core = cli::board()?.as_person()?;
+            let file = config::home().join(".claude.json");
+            if cli::mcp_servers::import(&core, &file, dry_run)? > 0 {
+                std::process::exit(1);
+            }
+            Ok(())
+        }
         Cmd::Mcp(a) => {
             logging(LevelFilter::WARN);
             if let Some(server) = a.server {

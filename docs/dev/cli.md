@@ -20,7 +20,7 @@ and manage people, tokens and machines. `pointman --help` lists the commands, an
 | Start an agent, or bring one back | `pointman spawn scene` |
 | Find a task | `pointman tasks search MB-28` |
 | Store a secret for agents to use | `pointman secrets add GRAFANA_API_KEY` |
-| Give agents an MCP server | `pointman mcp-servers add linear https://mcp.linear.app/mcp --oauth` |
+| Give agents an MCP server | `pointman add linear --url https://mcp.linear.app/mcp --oauth`, then `pointman grant linear scene` |
 | Restart this machine's node | `pointman restart` |
 
 ## Every command
@@ -35,9 +35,11 @@ Your machine
   pointman devices list|add|remove      your devices and machines, in or waiting; sudo … add lets one in
   pointman permissions …                Claude Code permission rules for agents' runs
 
-Extensions
+Extensions (MCP servers too)
   pointman add | upgrade | remove | list
-  pointman agent <name> [add|remove <extension>]
+  pointman sign-in <name>               once for you, for every node it's on
+  pointman grant | revoke <name> <agent…>
+  pointman import-mcp                   your Claude Code MCP servers, once
   pointman core ext list|remove         the workspace's catalogue
 
 Agents
@@ -45,8 +47,7 @@ Agents
   pointman agents register [handle…]    register agents nothing wakes, where they run
   pointman agents move <name>           bring a session running elsewhere into this node
   pointman agents restart [name…]       restart sessions in this node when each is next idle
-  pointman agents add|list|remove|grant|revoke
-  pointman mcp-servers add|list|edit|remove|sign-in|import   the MCP servers agents get
+  pointman agents add|list|remove
   pointman health · nodes
 
 Posting and publishing
@@ -129,7 +130,7 @@ What this machine lets the apps and agents do. Give one or more of:
 | `--folder DIR` | A folder agents may run in, and anywhere inside it |
 | `--terminals session,shell` | Which terminals the apps may open here: `session` (an agent's), `shell`, both, or `off` |
 | `--questions on\|off` | Whether agents' questions come to the apps as cards, with your answers going back |
-| `--mcp-stdio on\|off` | Whether the workspace's stdio MCP servers run here. Each one is a command someone set in the apps or with `pointman mcp-servers`, so they're off until you turn them on. Agents get the change at their next start |
+| `--mcp-stdio on\|off` | Whether the workspace's stdio MCP servers run here. Each one is a command someone set in the apps or with `pointman add <name> --command`, so they're off until you turn them on. Agents get the change at their next start |
 | `--require-signed shell,session,keys,answer` | What needs a trusted device's signature; `default` is shell, keys and answer |
 
 ```bash
@@ -187,27 +188,29 @@ pointman permissions remove allow 'Bash(gh pr merge:*)'
 ### `pointman add`, `upgrade`, `remove`
 
 ```bash
-pointman add rota                    # from the workspace's catalogue, onto this node
-pointman add rota --nodes studio     # onto another machine's node
+pointman add rota                    # from the workspace's catalogue, onto every node
+pointman add rota --nodes studio     # onto that node only
 pointman add rota --nodes mac-m4,nixos   # onto each of those, a line each
-pointman add rota --nodes all        # onto every node in the workspace
 pointman add 'rota>=0.4,<1'          # and keep it to that range
 pointman add rota@latest             # let the range go
 pointman add github                  # runs in core: prints its sign-in link
 pointman upgrade                     # every extension here, within its range, then the node
 pointman upgrade rota                # just one
-pointman remove rota
-pointman remove rota --nodes all
+pointman remove rota                 # off every node
+pointman remove rota --nodes nixos
 ```
 
-- **Where it goes is the extension's call.** One that runs on nodes (Rota, Blender, a behaviour, an MCP
-  server like Spacesheep) goes onto this machine's node, or each one `--nodes` names. One that runs in core
-  (GitHub) has no node: adding it prints the link to sign in.
-- **`--nodes a,b` or `--nodes all`** (James, thread 6914 [9855]): each node gets a job, and its own line once
-  it says how it went, within 2 minutes. A node that's offline, one core doesn't know, or one whose own
-  allowlist doesn't name the extension says so on its line, and the rest go on. The command exits 1 if any
-  node didn't take it. `add`, `upgrade`, `remove`, `list`, `status` and `restart` all take `--nodes`. Since
-  `all` means every node, no node can be called that.
+- **Every node, unless you say** (James, thread 10562 [10776]): `add`, `remove`, `list` and `sign-in` act on
+  every node in the workspace, and `--nodes a,b` narrows them. Core keeps where each extension is meant to be
+  (its `scope`), so a node that joins later gets one meant for all. `upgrade`, `status` and `restart` still
+  act on this node unless `--nodes` says otherwise.
+- **A line per node** (thread 6914 [9855]): this machine's node does it here, and every other one gets a job
+  from core, and its own line once it says how it went, within 2 minutes. A node named that's offline, or that
+  core doesn't know, says so on its line and the rest go on; the command exits 1 if any node named didn't take
+  it. With every node, one that's offline gets nothing now, and that isn't a failure. `all` means every node,
+  so no node can be called that.
+- **Where it goes is the extension's call.** One that runs on nodes (Rota, Blender, a behaviour) goes onto the
+  nodes. One that runs in core (GitHub) has no node: adding it prints the link to sign in.
 - **It starts by itself.** An extension with a process starts on the running node within 10 seconds, and
   a behaviour applies from its agents' next run. `add` then says what the extension needs from you,
   such as an account to sign in to.
@@ -223,31 +226,93 @@ pointman remove rota --nodes all
   carry on. Then each agent session an earlier build of the node started restarts when it's next idle,
   so it has this build's settings (`pointman agents restart --outdated`, below); its last line says
   which. `--keep-sessions` leaves them as they are.
-- **`pointman remove`** stops the extension and takes it off this node. Its files stay, so adding it back
+- **`pointman remove`** stops the extension and takes it off the nodes. Its files stay, so adding it back
   is quick, and the workspace's catalogue keeps it.
-- **For development,** `pointman add ~/src/pointman-rota` installs a folder you have (a clone). Run it
-  again after an edit.
+- **For development,** `pointman add ~/src/pointman-rota` installs a folder you have (a clone) on this
+  machine. Run it again after an edit.
+
+### MCP servers
+
+An MCP server is an extension of kind `mcp` (James, thread 10562 [10776]): one at a URL, or a program each node
+runs. Core keeps it in the workspace's catalogue, and each node gives it to the agents granted it. After a change,
+each of those agents' sessions restarts with it when it's next idle. Agents don't get the servers in your Claude
+Code config (`~/.claude.json`): `import-mcp` brings those in once. Only owners and admins change them, so these act
+as you.
+
+```bash
+pointman add linear --url https://mcp.linear.app/mcp --oauth
+pointman sign-in linear                                     # once, for every node; prints the link to open
+pointman grant linear scene loupe
+pointman secrets add DOCS_TOKEN                             # the header's whole value, like "Bearer …"
+pointman add docs --url https://docs.example/mcp --header Authorization=secret:DOCS_TOKEN
+pointman add grafana --nodes mac-m4 --env GRAFANA_API_KEY=secret:GRAFANA_KEY --command uvx --args mcp-grafana
+pointman add docs --header Authorization=                   # added again: changed (this drops that header)
+pointman revoke linear loupe
+pointman remove docs                                        # from every node
+pointman import-mcp --dry-run                               # what it would bring in, changing nothing
+pointman import-mcp
+```
+
+- **Secrets, never values.** A header's value, or a program's variable's, is a secret in the vault, written
+  `secret:NAME`. The secret holds the whole value, such as `Bearer lin_api_…`: store it first with
+  `pointman secrets add NAME`. A value typed where `secret:NAME` should be is refused, before core is asked,
+  and isn't repeated back. The node reads the secret from the vault itself, so agents never see it and don't
+  need access to it. The URL, the program and its arguments are kept as typed, so nothing secret goes in them.
+- **Adding again changes it.** Each option given replaces what the server had; `--header` and `--env` change
+  only the one named (`NAME=` drops it), and `--no-oauth` stops OAuth. `--nodes` narrows where it runs; left
+  out, it keeps where it was (every node, for a new one). `--args` goes last, because every word after it is
+  the program's. A change keeps the server's grants.
+- **Grants.** A new server is for no agent until `pointman grant <name> <agent…>`; `revoke` takes it away.
+  Grants are per extension, so behaviours and MCP servers are granted the same way. A claude.ai connector (one
+  you connected on claude.ai) is named as Claude Code lists it, like `"claude.ai Google Drive"`, and goes on
+  the agent's own list.
+- **OAuth.** A server added with `--oauth` (a URL with no headers) signs in once, for you: `sign-in` prints
+  the link to open on any device, and core seals the token to every node it's for, and to a node that joins
+  later. `--nodes a,b` narrows that. `pointman list` shows where your sign-in is. If the link is still being
+  made, run it again in a moment.
+- **`import-mcp`** brings in your own servers from `~/.claude.json` (not a project's), once, and leaves the file
+  as it was. Each server gets a line. It skips the board's own (`pointman`, `pointman-channel` and the like),
+  names the catalogue has already, and those core can't keep: SSE, headers made by a command, or a `${VAR}` in a
+  URL or a command, which you add by hand. Each header's value, and each program's variable, becomes a secret
+  such as `MCP_LINEAR_AUTHORIZATION`, with any `${VAR}` filled in from your terminal as Claude Code would, and
+  none is printed. Each goes on every node, for no agent until you grant it. A name core can't take is made
+  lowercase (`Linear` becomes `linear`), and its line says the tools' new names. Claude Code keeps OAuth
+  sign-ins outside the file, so an HTTP server with no headers may need `pointman add linear --oauth` and a
+  `sign-in`.
+
+```text
+$ pointman import-mcp --dry-run
+pointman: skipped, the board's own (every node gives it to its agents)
+linear (from Linear): would add, https://mcp.linear.app/mcp, Authorization: secret:MCP_LINEAR_AUTHORIZATION, on all nodes, for no agents yet
+  would store its Authorization header's value as the secret MCP_LINEAR_AUTHORIZATION (not shown)
+  Its tools are mcp__linear__… now, not mcp__Linear__…
+old: skipped, it's sse, and core's servers are http or stdio
+Nothing was changed (--dry-run).
+```
+
+`pointman mcp` (under For Claude Code) is something else: the board's own tools in a session.
 
 ### `pointman list`
 
 ```bash
-pointman list                 # this node's: version, kind, on or off, and core's newest
-pointman list --nodes studio  # another node's, as core last heard (--nodes all: each one's)
-pointman list --all           # the workspace's: where each runs, ready or needs signing in, which nodes
+pointman list                 # the workspace's: each extension and MCP server, where it runs, ready or needs signing in
+pointman list --nodes studio  # that node's, as core last heard (this one's in full)
 ```
 
-Each line ends `up to date`, `0.5.1 → 0.6.0`, `not in core's catalogue` or `development copy`, with
-any version range it's kept to, and any version that didn't start and why.
-
-### `pointman agent <name>`
-
-An agent's own extensions (behaviours, MCP servers), the same as `/agent` in a thread.
-
-```bash
-pointman agent scene                    # what scene has
-pointman agent scene add karpathy
-pointman agent scene remove karpathy
+```text
+$ pointman list
+Rota                 node       ready
+                     on mac-m4: running (0.13.0)
+linear               mcp        signed in
+                     https://mcp.linear.app/mcp, OAuth, on all nodes, for @scene, @loupe
+                     your sign-in is on mac-m4, nixos
+grafana              mcp        ready
+                     uvx mcp-grafana, GRAFANA_API_KEY=secret:GRAFANA_KEY, on mac-m4, for @scene
 ```
+
+This node's own list (`--nodes` naming it) ends each line `up to date`, `0.5.1 → 0.6.0`, `not in core's
+catalogue` or `development copy`, with any version range it's kept to, and any version that didn't start and
+why.
 
 ---
 
@@ -266,8 +331,8 @@ pointman despawn thumbs                                          # no more sessi
 A new agent says what it runs (`claude`, `codex` or `gemini`), which node (this one by default) and its
 folder (default `~/agents/<name>`). One brought back keeps its own type, machine and folder unless you
 name others. When the agent runs on this machine, `spawn` then opens Claude Code as that agent in your
-terminal, with the MCP servers its runs get here: the workspace's for it, from core (`pointman mcp-servers
-list`), never your own Claude Code config's. `--no-open` only spawns it.
+terminal, with the MCP servers its runs get here: the workspace's granted it, from core (`pointman list`), never
+your own Claude Code config's. `--no-open` only spawns it.
 
 ### `pointman agents`
 
@@ -358,87 +423,6 @@ pointman agents remove scene
 ```
 
 The running node picks up a change within a few seconds.
-
-**`pointman agents grant|revoke <agent> <server>`** gives an agent one of the workspace's MCP servers, or takes
-it away. It's the same as allowing the agent's `request_access` in the apps: the agent goes on the server's
-agents (as `pointman mcp-servers list` shows), and its session restarts with the change when it's next idle.
-A server the workspace doesn't have yet is added first, with `pointman mcp-servers add`. A claude.ai connector
-(one you connected on claude.ai) is named as Claude Code lists it, like `"claude.ai Google Drive"`, and goes on
-the agent's own list instead, for its runs from their next wake.
-
-```bash
-pointman agents grant cairn linear
-pointman agents revoke cairn linear
-pointman agents grant cairn "claude.ai Google Drive"
-```
-
-### `pointman mcp-servers`
-
-The MCP servers your agents get, which core keeps for the workspace: the same as Settings › MCP servers in
-the apps. Each node gives a server to the agents it's for, and after a change each of those agents' sessions
-restarts with it when it's next idle. Agents no longer get the servers in your Claude Code config
-(`~/.claude.json`): `import` brings those in once. Only owners and admins change them, so these act as you.
-
-```bash
-pointman mcp-servers add linear https://mcp.linear.app/mcp --oauth
-pointman mcp-servers sign-in linear --machine mac-m4      # prints the link to open, on any device
-pointman secrets add DOCS_TOKEN                            # the header's whole value, like "Bearer …"
-pointman mcp-servers add docs https://docs.example/mcp --header Authorization=secret:DOCS_TOKEN
-pointman mcp-servers add grafana --agents scene,loupe --nodes mac-m4 \
-  --env GRAFANA_API_KEY=secret:GRAFANA_KEY --command uvx --args mcp-grafana
-pointman mcp-servers list
-pointman mcp-servers edit docs --agents all
-pointman mcp-servers edit docs --header Authorization=    # drops that header
-pointman mcp-servers remove docs
-pointman mcp-servers import --dry-run                      # what it would bring in, changing nothing
-pointman mcp-servers import
-```
-
-```text
-$ pointman mcp-servers list
-NAME     WHERE                       AUTH                                AGENTS          NODES   SIGNED IN
-linear   https://mcp.linear.app/mcp  oauth                               all             all     mac-m4; not on nixos
-grafana  uvx mcp-grafana             GRAFANA_API_KEY=secret:GRAFANA_KEY  @scene, @loupe  mac-m4  -
-docs     https://docs.example/mcp    Authorization: secret:DOCS_TOKEN    all             all     -
-```
-
-- **Secrets, never values.** A header's value, or a program's variable's, is a secret in the vault, written
-  `secret:NAME`. The secret holds the whole value, such as `Bearer lin_api_…`: store it first with
-  `pointman secrets add NAME`. A value typed where `secret:NAME` should be is refused, and isn't repeated
-  back. The node reads the secret from the vault itself, so agents never see it and don't need access to it.
-  The URL, the program and its arguments are kept as typed, so nothing secret goes in them.
-- **Which agents and nodes.** `--agents all` or handles, `--nodes all` or node names. `add` gives a server
-  to every agent on every node unless you say otherwise. `edit`'s options replace what the server had,
-  except `--header` and `--env`, which change only the one named (`NAME=` drops it). `--args` goes last,
-  because every word after it is the program's. `pointman agents grant|revoke <agent> <server>` adds or takes
-  away one agent.
-- **OAuth.** A server added with `--oauth` (a URL with no headers) signs in once on each machine its agents
-  run on, since its tokens only work where they were made, and your agents use your sign-in. `sign-in`
-  prints the link to open on any device, and `list`'s SIGNED IN column shows where it's done. Without
-  `--machine`, core picks a machine that hasn't signed in yet. If the node is still making the link, run
-  it again in a moment.
-- **`import`** brings in your own servers from `~/.claude.json` (not a project's), once, and leaves the file
-  as it was. Each server gets a line. It skips the board's own (`pointman`, `pointman-channel` and the
-  like), those core has already, and those core can't keep: SSE, headers made by a command, or a `${VAR}`
-  in a URL or a command, which you add by hand. Each header's value, and each program's variable, becomes
-  a secret such as `MCP_LINEAR_AUTHORIZATION`, with any `${VAR}` filled in from your terminal as Claude
-  Code would, and none is printed. A server goes to the agents that were granted it before
-  unless you give `--agents`, and to this node unless you give `--nodes`. A name core can't take is made
-  lowercase (`Linear` becomes `linear`), and its line says the tools' new names. Claude Code keeps OAuth
-  sign-ins outside the file, so an HTTP server with no headers may need `edit linear --oauth` and a
-  `sign-in`.
-
-```text
-$ pointman mcp-servers import --dry-run
-pointman: skipped, the board's own (every node gives it to its agents)
-linear (from Linear): would add, https://mcp.linear.app/mcp, Authorization: secret:MCP_LINEAR_AUTHORIZATION, for the agents granted it today on mac-m4
-  would store its Authorization header's value as the secret MCP_LINEAR_AUTHORIZATION (not shown)
-  Its tools are mcp__linear__… now, not mcp__Linear__…
-old: skipped, it's sse, and core's servers are http or stdio
-Nothing was changed (--dry-run).
-```
-
-`pointman mcp` (under For Claude Code) is something else: the board's own tools in a session.
 
 ### `pointman health`, `nodes`
 

@@ -44,8 +44,6 @@ pub const PATHS: &[(&str, &str)] = &[
     // P2 (MB-331): spawn and despawn as you; an agent's behaviours, for one opened here
     ("POST", "/v1/workspaces/{ws}/commands/run"),
     ("GET", "/v1/workspaces/{ws}/agents/{handle}"),
-    // `agents grant|revoke` a claude.ai connector, for an agent only in core's registry (thread 9927 [10437])
-    ("PATCH", "/v1/workspaces/{ws}/agents/{handle}"),
     // `pointman spawn` opening an agent here: the workspace's MCP servers for it, as the node gets them (thread 10562)
     ("GET", "/v1/node/agent/mcp-servers"),
     // P3: board and files (board.rs; files.rs's uploads and publish, over HTTPS from the CLI)
@@ -104,12 +102,10 @@ pub const PATHS: &[(&str, &str)] = &[
     ("PUT", "/v1/me/config"),
     ("GET", "/v1/node/config"),
     ("PUT", "/v1/node/config"),
-    // James, thread 9927 [10559]: the workspace's MCP servers (`pointman mcp-servers`), as you
-    ("GET", "/v1/workspaces/{ws}/mcp-servers"),
-    ("POST", "/v1/workspaces/{ws}/mcp-servers"),
-    ("PATCH", "/v1/workspaces/{ws}/mcp-servers/{name}"),
-    ("DELETE", "/v1/workspaces/{ws}/mcp-servers/{name}"),
-    ("POST", "/v1/workspaces/{ws}/mcp-servers/{name}/sign-in"),
+    // thread 10562 [10785]: MCP servers are extensions of kind `mcp`, and grants are per extension, as you
+    ("PUT", "/v1/workspaces/{ws}/extensions/{ext}"),
+    ("PUT", "/v1/workspaces/{ws}/extensions/{ext}/agents/{handle}"),
+    ("DELETE", "/v1/workspaces/{ws}/extensions/{ext}/agents/{handle}"),
 ];
 
 /// How many times a call is tried, and the wait before the second try (doubled each time).

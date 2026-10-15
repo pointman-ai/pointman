@@ -47,6 +47,14 @@ pub fn pick(nodes: &[String]) -> Result<Pick> {
     Ok(Pick::Named(names))
 }
 
+/// `--nodes` where none means every node (James, thread 10562 [10776]): `add`, `remove`, `list`, `sign-in`.
+pub fn pick_all(nodes: &[String]) -> Result<Pick> {
+    Ok(match pick(nodes)? {
+        Pick::Here => Pick::All,
+        p => p,
+    })
+}
+
 impl Pick {
     /// Only this machine's node, whether or not it was named.
     pub fn only_here(&self, here: &str) -> bool {
