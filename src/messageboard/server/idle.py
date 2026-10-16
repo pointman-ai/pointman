@@ -53,13 +53,11 @@ class Watch:
 
 def next_due(conn, now: float | None = None) -> float | None:
     """The earliest time after now that core's own clock has something to do with nobody asking: a promised report
-    that goes overdue (thread_status.remind), a spawn card that expires (spawn_folders.expire), a GitHub watch that
-    falls due (github_watch.sync_once). What's already past was core's to do while it was awake."""
+    that goes overdue (thread_status.remind), a GitHub watch that falls due (github_watch.sync_once). What's already
+    past was core's to do while it was awake."""
     now = db.now() if now is None else now
-    due = []
-    for sql in ("SELECT MIN(due_at) FROM github_watches WHERE done_at IS NULL AND due_at > ?",
-                "SELECT MIN(deadline) FROM spawn_folders WHERE state = 'open' AND deadline > ?"):
-        due.extend(r[0] for r in conn.execute(sql, (now,)) if r[0] is not None)
+    due = [r[0] for r in conn.execute("SELECT MIN(due_at) FROM github_watches WHERE done_at IS NULL AND due_at > ?",
+                                      (now,)) if r[0] is not None]
     for r in conn.execute("""SELECT meta FROM messages WHERE created_at > ? AND deleted = 0
                              AND meta LIKE '%"expect_by"%'""", (now - thread_status.RECENT,)):
         meta = db.loads(r[0], {}) or {}

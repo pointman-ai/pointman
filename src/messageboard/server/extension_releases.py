@@ -11,7 +11,7 @@ covers joins that workspace's catalogue, beside the extensions core ships with.
   if its tag is moved.
 - **Served only to that workspace:** `GET /v1/extensions/{id}/package` gives a caller its workspaces'
   newest version (or the one `?version=` names: every version is kept), after core's own (a repo can't
-  take the name of one core ships). Nodes check the hash and their own allowlist as before, and this
+  take the name of one core ships). Nodes check the hash as before, and this
   version is the `latest` node health compares with.
 - **Compiled ones** (`[run] runtime = "binary"`, James, thread 2255 [3563]): the release carries one
   asset per platform its manifest lists, `<id>-<version>-<platform>.tar.gz`, with the extension's

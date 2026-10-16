@@ -560,11 +560,8 @@ spawning.ready: the spawner posts "@h you've just been spawned …" → the card
 A failure (CLI missing, a path that climbs out) sets the card to `failed` with the reason
 (`spawning.failed`).
 
-**A folder the node doesn't allow** (James, thread 1018 [6064]; `spawn_folders.py`) doesn't fail the spawn:
-- **The refusal:** the node refuses it with `result: {folder_not_allowed: <folder>}`, and core posts a card of kind `folder` in the spawn's thread, by the spawner, mentioning the workspace's owners. The spawn's own card says `waiting`.
-- **Allow:** an owner's Allow is signed by their device (`folder.allow`, as permission cards are). Core sends it to the node, which checks the signature, makes the folder and adds it to `node-allow.toml`'s `folders`. The agent is then spawned there.
-- **Otherwise:** after Not now, after 3 minutes with no answer (core's clock), or when the node couldn't add it, the agent is spawned in `~/agents/<name>` instead.
-- **`~/agents`:** every node makes it at start and allows it (`wakes::ensure_agents_home`). Nodes never allow `/` or the home folder itself.
+**Any folder:** a node spawns an agent in any absolute folder, and makes it if it isn't there (James, thread 649
+[12181]); with none named, in `~/agents/<name>`.
 
 **Parallel work** is what spawning is for, and the agents are told so in four places: the MCP
 instructions (`INSTRUCTIONS_V3`), the wake prompt (`prompt_v4`), the skill ("Work in parallel") and

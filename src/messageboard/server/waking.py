@@ -4,7 +4,7 @@ rest too on a machine whose node takes RUNS (the Rust node, which runs them as `
 For an agent the registry marks resident, core decides when it wakes, makes the run, and sends the
 node on its machine a command over the stream: `agent.wake` to start or resume its session,
 `agent.prompt` to point new posts out to one that's open, `agent.stop` to put an idle one away. The
-node is the last word on what runs (its own allowlist) and builds the command line itself.
+node is the last word on how it runs (its own permission settings) and builds the command line itself.
 
 One agent is one session (James, thread 1018 [5655]): one Claude session id per agent (agent_sessions),
 whatever thread a post is in, so what it knows never depends on where it was asked. It has at most one

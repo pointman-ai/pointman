@@ -258,24 +258,6 @@ class Permission(BaseModel):
     result: str | None = Field(None, description="what the node said: added, or why it couldn't")
 
 
-class SpawnFolder(BaseModel):
-    """A spawn into a folder its machine's node doesn't let agents run in (spawn_folders.py; James, thread 1018
-    [6064]): an owner allows it, signed by their device (POST …/folders/{id}/allow), and the node adds the
-    folder and the agent starts there. Not now, or nobody by `deadline`: it starts in `instead`."""
-    id: str = Field(examples=["fold_3"], description="a signed approval names it as `request`")
-    machine: str = Field(description="whose node: a signed approval names it")
-    folder: str = Field(examples=["~/Documents/sheepbench"], description="as the spawn asked: a signed approval names it")
-    agent: str = Field(examples=["synth-nixos"], description="the agent being spawned (handle)")
-    asked_by: str | None = Field(None, description="who spawned it (handle)")
-    state: str = Field(description="open | approved (its node is adding it) | added (the agent starts there) | "
-                                   "declined | expired | failed (each: the agent starts in `instead`)")
-    deadline: str = Field(description="when, unanswered, the agent starts in `instead` (ISO 8601)")
-    instead: str = Field(examples=["~/agents/synth-nixos"], description="the node's own folder for it")
-    decided_by: str | None = Field(None, description="who allowed it or said not now (handle)")
-    device: str | None = Field(None, description="the device that signed the approval (its fingerprint)")
-    result: str | None = Field(None, description="why it starts in `instead`, once it does")
-
-
 class PostOut(BaseModel):
     id: str = Field(examples=["post_1803"])
     thread: str = Field(examples=["thr_868"])
@@ -307,9 +289,6 @@ class PostOut(BaseModel):
     permission: Permission | None = Field(None, description="a permission rule asked for in a machine's settings "
                                                             "(kind permission): the apps draw it as a card an owner "
                                                             "approves, signed")
-    folder: SpawnFolder | None = Field(None, description="a spawn into a folder its node doesn't allow yet (kind "
-                                                          "folder): the apps draw it as a card an owner allows, "
-                                                          "signed, or not")
 
 
 class LastPostOut(BaseModel):
@@ -778,8 +757,7 @@ class EventOut(BaseModel):
                                   "that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on "
                                   "another device, by the CLI or in app.toml) | themes.updated (yours: a theme of "
                                   "yours added, changed or deleted, on another device or in "
-                                  "~/.config/pointman/themes/) | folder.updated (a spawn's folder "
-                                  "card allowed, declined or given up on) | project.updated (a project made, "
+                                  "~/.config/pointman/themes/) | project.updated (a project made, "
                                   "connected or gone: `projects` is the workspace's list now) | channel.updated (a "
                                   "channel made, renamed, given a topic or archived: `channel_info`) | "
                                   "channel.deleted (a channel deleted: `channel`; take it and its threads away) | "
@@ -816,7 +794,6 @@ class EventOut(BaseModel):
                                                            "in `post`)")
     permission: Permission | None = Field(None, description="permission.updated: the request as it is now (also "
                                                             "in `post`)")
-    folder: SpawnFolder | None = Field(None, description="folder.updated: the card as it is now (also in `post`)")
     counts: "EventCounts | None" = Field(None, description="thread.created, post.created, post.deleted, thread.read: "
                                                            "your badges after it, so the apps needn't ask")
     layout: "LayoutOut | None" = Field(None, description="layout.updated: this device's layout as it is now")
@@ -2207,10 +2184,6 @@ class NewPermission(BaseModel):
 
 class PermissionApproval(BaseModel):
     signed: Signed = Field(description='op "permission.add", request, rule, list, machine and file, as on the card')
-
-
-class FolderApproval(BaseModel):
-    signed: Signed = Field(description='op "folder.allow", request, machine and folder, as on the card')
 
 
 class PermissionLists(BaseModel):

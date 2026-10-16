@@ -194,12 +194,10 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                        f"WHERE x.message_id IN ({marks(ids)}) ORDER BY m.handle", ids):
         mentions.setdefault(r["message_id"], []).append(r["handle"])
     from .permissions import permissions_out
-    from .spawn_folders import folders_out
     from .terminals import questions_out
 
     questions = questions_out(c, [r["id"] for r in rows if r["kind"] == "question"])
     asked = permissions_out(c, [r["id"] for r in rows if r["kind"] == "permission"])
-    folder_cards = folders_out(c, [r["id"] for r in rows if r["kind"] == "folder"])
     out = []
     for r in rows:
         a = authors[r["author_id"]]
@@ -214,8 +212,7 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                            machine=r["machine"] or (a["machine"] if a["session_id"] else None),
                            extension=meta.get("extension"), blocks=meta.get("blocks"),
                            blocks_version=meta.get("blocks_version"),
-                           question=questions.get(r["id"]), permission=asked.get(r["id"]),
-                           folder=folder_cards.get(r["id"])))
+                           question=questions.get(r["id"]), permission=asked.get(r["id"])))
     return out
 
 

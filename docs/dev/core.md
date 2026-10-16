@@ -16,9 +16,10 @@ The rules everything below follows, in plain words:
    members. A file is seen by whoever can see a post it's in.
 3. **A token says what it is.** An app acts as its person; an agent as itself; a node runs agents but
    never reads or posts as anyone.
-4. **The node has the last word on its machine.** Core says what's wanted. Before running anything,
-   the node checks it against its own local allowlist (folders, clients, extensions). So neither a
-   compromised core nor a stolen admin token can make a machine run something it wasn't set up to.
+4. **The node has the last word on how its sessions act.** Core says what's wanted; the node keeps the
+   permission mode and the tools its sessions use without asking (node-allow.toml), and builds each command
+   line itself. Folders, extensions, terminals and updates need no entry there (James, thread 649 [12181]):
+   any of the workspace's nodes, or its owners and admins, may add an extension to every machine.
 5. **Core never holds a secret's value.** Values are sealed to approved machines' keys. Core keeps
    names, who may use them, and every use; a sign-in's code lives in memory for minutes and is
    never written down. Anything only a node should see (a wake's prompt, a sign-in's state) is
@@ -150,11 +151,12 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET /v1/workspaces/{ws}/launch` | an app's first screen in one answer: below |
 | `GET /v1/workspaces/{ws}/audit` | who did what (owners and admins) |
 | `GET /v1/extensions` · `GET /v1/workspaces/{ws}/extensions` | the extensions core knows; the workspace's, with its MCP servers (`kind: "mcp"`), where each is meant to be (`scope`) and which nodes have each |
-| `PUT`/`DELETE /v1/workspaces/{ws}/extensions/{name}` | an MCP server, made or replaced whole (grants kept), or removed (owners and admins; "The workspace's MCP servers"). DELETE of an extension from its own repo takes it out of the catalogue |
+| `PUT`/`DELETE /v1/workspaces/{ws}/extensions/{name}` | an MCP server, made or replaced whole (grants kept), or removed ("The workspace's MCP servers"). DELETE of an extension from its own repo takes it out of the catalogue. Owners and admins, and the workspace's nodes (`pm add --url`, no card: James, thread 649 [12198]) |
 | `GET /v1/workspaces/{ws}/approvals` · `GET …/approvals/{id}` · `POST …/{id}/approve {signed}` · `POST …/{id}/deny` | commands on machines asking to act as you (approvals.py; thread 10562 [11205]): approve signed by one of your devices that's in, over the card's `request_sha256`; then the node's calls on its routes run as you, up to its limit, for 2 minutes. `approval.created` / `approval.updated` are yours alone |
 | `POST /v1/node/approvals` · `GET …/{id}` · `POST …/{id}/calls` · `POST …/{id}/done` | a node's half, with its own token: ask (command, summary, routes, limit; never a route that makes a device, a pairing or a token, nor admin's, the node's, auth's or approvals'), then call as the person while it's approved |
 | `PUT`/`DELETE …/extensions/{name}/agents/{handle}` | grant an agent a behaviour, an MCP server or a claude.ai connector, or take it away (owners and admins) |
-| `POST …/extensions/{ext}/install` · `…/uninstall {nodes?, want?}` | every node unless `nodes` names some: a job for each node there now, and one for a node that connects later (ext_scope.py) |
+| `POST /v1/workspaces/{ws}/extensions {repo, tag?}` | add one from its own repo to the catalogue (owners and admins, and the workspace's nodes: `pm add` asks nothing, James, thread 649 [12177]) |
+| `POST …/extensions/{ext}/install` · `…/uninstall {nodes?, want?}` | every node unless `nodes` names some: a job for each node there now, and one for a node that connects later (ext_scope.py). Owners and admins, and the workspace's nodes |
 | `GET /v1/workspaces/{ws}/files` · `GET …/files/{file}` | files you can see; one with every version and signed links |
 | `POST /v1/workspaces/{ws}/files` · `POST …/files/{file}/versions` | a file from uploaded bytes; a new version |
 | `POST /v1/workspaces/{ws}/uploads` · `PUT …/uploads/{upl}` · `POST …/complete` | send bytes (resumable) |
@@ -176,7 +178,7 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET /v1/workspaces/{ws}/agents/{handle}/session` | which conversation an agent is, for `pointman agents move` (MB-418): `{handle, session_id, folder, machine, open}`, each null when core doesn't know it. `session_id` is its session member's own, else the one core keeps for it (`agent_sessions`), else its newest run's; `folder` and `machine` the registry's, else the member's, else where that session's machine reports it; `open` whether its machine reports it open or its node as resident (null with no session). Owners and admins, through an app; 404 only for a handle that isn't an agent of the workspace |
 | `POST /v1/workspaces/{ws}/agents/{handle}/move` | `pointman agents move` from any machine (#board-eng [9487], [9510]): `{from, to, folder, dry_run, signed}` makes an `agents.move` job (201, its JobOut) for the machine `from` names, else the one `…/session` gives, with `{handle, session_id, folder, dry_run, model, mcp, mcp_servers, permissions, signed}`; that node moves the session into its herdr and registers it through `PUT /v1/node/agents/{handle}/registration` with the job's id (its handle only, never a dry run's). With `to` another machine, that job also carries `to`, `to_key` (its approved machine key) and `to_folder`, sends the conversation on sealed, and once it's done core makes job 2 for `to` (job 1's result's `next`), which registers it there; an agent with its own token gets a fresh one there with `GET /v1/node/agents/{handle}/token?job=` (agents-mcp.md, "Moving a session in"). No wakes while either is open. 409 when core knows no machine, no node on the stream for either takes `agents.move`, or `to` has no approved key. Owners and admins, through an app; audited as `agent.move` |
 | `GET /v1/workspaces/{ws}/secrets` · `GET …/secrets/{name}` · `POST …/revoke` · `PUT`/`DELETE …/access/{handle}` | the vault: names, access, uses (never values); revoke, put someone on or take them off (MB-243) |
-| `GET`/`POST /v1/workspaces/{ws}/jobs` · `GET …/jobs/{job}` · `POST …/jobs/{job}/cancel` | work for machines (renders, stills, extensions' commands): ask, follow, cancel |
+| `GET`/`POST /v1/workspaces/{ws}/jobs` · `GET …/jobs/{job}` · `POST …/jobs/{job}/cancel` | work for machines (renders, stills, extensions' commands): ask, follow, cancel. A node's token reads only the jobs it asked for (`pm add`'s, followed) |
 | `GET /v1/workspaces/{ws}/machines` · `POST …/machines/{machine}/approve` · `…/reject` | machines' keys for secrets; approve by the fingerprint you compared (owners, admins). Each with the devices its node has pinned, its roots (`devices`) |
 | `POST /v1/me/devices/{dev}/join` · `…/leave` | a device of yours that's in lets a waiting one in with a signed `device.join`, or takes one out with a signed `device.leave`, with whatever it let in; every machine trusts a chain of joins back to a device it pinned (owners' device apps, audited; terminals.md) |
 | `GET`/`PUT /v1/workspaces/{ws}/layout` · `GET`/`POST /v1/me/devices` · `PUT`/`DELETE /v1/me/devices/{dev}` | this device's panes' layout: its own, or the one your devices that share use (`device` says which; [panes.md](panes.md), thread 7235). Your devices' keys, each `root`, `joined` or `waiting` (`state`, `approved_by`, `roots_on`; a change is `device.updated`), and `share_panes` to move one onto the shared layout or give it its own again (yours only, audited) |
@@ -325,7 +327,7 @@ switched on for it ([behaviors.md](behaviors.md)), and the claude.ai connectors 
   /v1/workspaces/{ws}/extensions/{name}`, granted with `…/agents/{handle}`; James, threads 9927 [10559] and 10562
   [10780]): the only place an agent's servers come from besides the board, its node's extensions and its
   connectors. Each is `{name, transport: http|stdio, url | command + args, headers, env, auth: none|header|oauth,
-  agents: [handles], nodes: "all"|[machines]}`, set up by owners and admins in the apps or with `pm add`. A header's or env variable's value names a vault
+  agents: [handles], nodes: "all"|[machines]}`, set up by owners and admins in the apps, or by `pm add` with the machine's node token. A header's or env variable's value names a vault
   item (`secret:LINEAR_KEY`) you may use, never a value; core seals each named item to the server's nodes
   (`vault.machines` counts them, and asks a holder to reseal), and each agent's wake carries `mcp_records`, the
   servers that apply to it with their secrets as seals to its machine, so the node resolves them itself
@@ -432,10 +434,11 @@ What each node runs that's outdated, needs signing in or a restart, and fixing i
 - **Core adds `latest`** for extensions (its catalogue) and the node (the commit core runs), so trust
   has one source.
 - **Reading:** `GET /v1/workspaces/{ws}/health` (only what needs something or is failing; `all` for
-  every part; `stale` after 3 h), with a one-line `summary` per node. `mb health [--all]`.
+  every part; `stale` after 3 h), with a one-line `summary` per node. `mb health [--all]`. Nodes read it too.
 - **Fixing:** `POST …/health/fix {items: [{machine, part, action, force}]}` queues one `health.fix`
   job each, followed like any job; `POST …/health/check` asks nodes to look again. Updating and
-  restarting are for owners and admins, a sign-in for its person; audited. The node never runs a
+  restarting are for owners and admins and the workspace's nodes (`pm upgrade --nodes x`, no card), a sign-in for
+  its person; audited. The node never runs a
   command core sends: it knows how to fix each part, or asks the extension. `mb health fix|check`.
 
 ## Agents over time (MB-54)

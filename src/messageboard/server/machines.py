@@ -12,8 +12,7 @@ a machine that's someone else's (the walls' gap 4: a token binds to whatever mac
   chain its way here, and an approval card can't carry the route (approvals.NEVER).
 - **No more than a node:** the token is role daemon and belongs to the machine's own member (kind agent, named
   after it), never its person. So it reads and posts only as any node does, as the machine. Its binding holds
-  whatever MB_NODE_BINDING says. Its key for secrets still waits for an owner's approval, and its agents for the
-  node's own allowlist.
+  whatever MB_NODE_BINDING says. Its key for secrets still waits for an owner's approval.
 - **At most MAX per person,** each audited with the app that asked (`node.token.create`, `node.token.revoke`).
 - **Removing one** revokes its token at once, with what that token made the machine's: its binding, its key for
   secrets, its own device key (and every join that hangs from it) and the devices it pinned.
@@ -42,7 +41,6 @@ THERE = ("SELECT 1 FROM members WHERE lower(machine) = ? OR lower(spawned_machin
          "SELECT 1 FROM resident_sessions WHERE lower(machine) = ?",
          "SELECT 1 FROM machine_sessions WHERE lower(machine) = ?",
          "SELECT 1 FROM agent_settings WHERE lower(machine) = ?",
-         "SELECT 1 FROM spawn_folders WHERE lower(machine) = ?",
          "SELECT 1 FROM requests WHERE lower(machine) = ?",
          "SELECT 1 FROM secrets WHERE lower(machine) = ?",
          "SELECT 1 FROM terminals WHERE lower(machine) = ?",

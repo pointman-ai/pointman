@@ -544,7 +544,8 @@ shipwright's part; what it needs from the manifest:
   kept once, so a moved tag can't change what a version is. Each workspace sees only its own:
   `GET /v1/extensions` lists them with their `source` (repo, tag, commit, sha256), and health's
   `latest` is their newest version. Owners and admins add one with
-  `POST /v1/workspaces/{ws}/extensions {repo, tag?}` (`pointman add`; `repo` may be only the id, for
+  `POST /v1/workspaces/{ws}/extensions {repo, tag?}`, and so does any of the workspace's nodes with its own token
+  (`pointman add` asks nothing on anyone's device: James, thread 649 [12177]; `repo` may be only the id, for
   its `pointman-<id>` repo on any of the workspace's accounts) and take one out with `DELETE
   …/extensions/{id}`. Every version stays: `GET /v1/extensions/{id}/versions` lists them, newest
   first, and `?version=` on the package gives one, for a node kept to a range (`rota==0.3.0`).
@@ -567,7 +568,8 @@ shipwright's part; what it needs from the manifest:
   again even after a restart, and node health and `pointman node list` say so. Installing that
   version again tries it again. So for a moment both versions run, sharing the extension's state
   folder: an extension must cope with that (no exclusive locks or fixed ports held across it).
-- **Adding one from the apps** (owners and admins): `POST /v1/workspaces/{ws}/extensions/{id}/install`
+- **Adding one from the apps** (owners and admins, and the workspace's nodes: `pointman add`, `remove` and
+  `upgrade` with the machine's own token, no card): `POST /v1/workspaces/{ws}/extensions/{id}/install`
   with `{machine}` queues `extension.install` for that machine's node, which fetches, checks,
   installs and starts it, and says so on the request ("Blender 0.1.0 is running on studio"). The
   answer's `job` has `job.updated` events, so an app knows when it's done without asking.

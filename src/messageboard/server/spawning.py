@@ -331,16 +331,6 @@ def update_card(conn, message_id: int | None, **changes) -> None:
                  (db.dumps(meta), body, db.now(), message_id))
 
 
-def moved(conn, p: dict, machine: str, folder: str) -> None:
-    """Its spawn goes again in another folder (spawn_folders.py): its card and description say where."""
-    update_card(conn, p.get("card_id"), status="spawning", dir=folder, note=None)
-    m = board.member_by_handle(conn, p["handle"])
-    label = TYPES.get(p.get("type"), p.get("type") or "") + (f" ({p['model']})" if p.get("model") else "")
-    by = board.member(conn, p["spawned_by"])["handle"]
-    conn.execute("UPDATE members SET description = ? WHERE id = ?",
-                 (f"{label} on {machine}, in {folder} (spawned by @{by})", m["id"]))
-
-
 def despawn(conn, actor_id: int, name: str, *, thread_id: int | None = None, channel_id: int | None = None) -> dict:
     """Take a spawned agent away: no more sessions (its machine drops it from wake.toml), its token
     revoked, its posts kept. A person can despawn any spawned agent; an agent only those it spawned."""
