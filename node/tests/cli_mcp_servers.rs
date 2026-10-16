@@ -215,19 +215,9 @@ fn add_a_url_and_a_program() {
             "GET /v1/workspaces/ws_1/extensions",
         ]
     );
-    let auths: Vec<String> = got.iter().map(|g| g.auth.replace("Bearer ", "")).collect();
-    assert_eq!(auths, [TOKEN, TOKEN, PERSON, TOKEN, TOKEN, PERSON, TOKEN, TOKEN], "only the change as the person");
-    // a card for each change, after the catalogue's checks: none for the one refused
-    let cards = node.cards();
-    assert_eq!(cards.len(), 2);
-    assert_eq!(cards[0]["command"], "pointman add linear --url https://mcp.linear.app/mcp --oauth");
-    assert_eq!(cards[0]["summary"], "Add the MCP server linear");
-    assert_eq!(cards[0]["routes"], json!([{"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/{ext}"}]));
-    assert_eq!(cards[0]["limit"], 1);
-    assert_eq!(
-        cards[1]["command"],
-        "pointman add grafana --nodes studio --env GRAFANA_API_KEY=secret:GRAFANA_KEY --command uvx --args mcp-grafana --debug"
-    );
+    // every call this machine's node's, the changes too: nothing to approve (James, thread 649 [12177])
+    assert!(got.iter().all(|g| g.auth == format!("Bearer {TOKEN}")), "{:?}", got.iter().map(|g| &g.auth).collect::<Vec<_>>());
+    assert!(node.cards().is_empty(), "{:?}", node.cards());
     assert_eq!(
         got[2].body,
         json!({"kind": "mcp", "oauth": true, "url": "https://mcp.linear.app/mcp", "headers": {}, "nodes": "all"})
@@ -358,7 +348,8 @@ fn listed_among_the_extensions_changed_granted_and_removed() {
                "headers": {"Authorization": "secret:DOCS", "X-Team": "secret:TEAM"}, "nodes": "all"}),
         "the record whole, its grants left to core"
     );
-    assert_eq!(got[14].auth, format!("Bearer {PERSON}"));
+    assert_eq!(got[14].auth, format!("Bearer {TOKEN}"), "removed as this machine's node");
+    assert_eq!(got[6].auth, format!("Bearer {PERSON}"), "a grant is yours");
     std::fs::remove_dir_all(home).unwrap();
 }
 

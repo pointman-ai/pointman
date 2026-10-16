@@ -160,7 +160,7 @@ fn setup(dir: &Scratch, extra: &str) -> String {
         format!("extensions = [\"spacesheep\"]\nextensions_dir = \"{}\"\n{extra}", dir.path("ext").display()),
     )
     .unwrap();
-    std::fs::write(dir.path("allow.toml"), "extensions = []\n").unwrap();
+    std::fs::write(dir.path("allow.toml"), "").unwrap();
     std::fs::create_dir_all(dir.path("state")).unwrap();
     std::fs::create_dir_all(dir.path("sdk")).unwrap();
     pointman_vault::MachineKey::load(&dir.path("secret.key")).unwrap().public_key()
@@ -599,8 +599,7 @@ async fn a_woken_run_gets_what_the_node_serves_and_none_of_claude_codes_own() {
     let folder = dir.path("scene");
     std::fs::create_dir_all(&folder).unwrap();
     let folder = folder.canonicalize().unwrap();
-    std::fs::write(dir.path("allow.toml"), format!("extensions = []\nfolders = [{:?}]\n", folder.to_string_lossy()))
-        .unwrap();
+    std::fs::write(dir.path("allow.toml"), "").unwrap();
     let claude = dir.path("bin/claude");
     std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
     std::fs::write(&claude, CLAUDE).unwrap();
@@ -694,9 +693,9 @@ async fn a_woken_run_gets_what_the_node_serves_and_none_of_claude_codes_own() {
 }
 
 /// The workspace's MCP servers, from core (thread 10562): a woken run gets those that apply to it, each secret
-/// opened here from its seal, an OAuth one through the node as a made-up extension, and a stdio one only where
-/// the node allows them; tool calls on that extension are only for the agents core lists; `mcp.changed` gets the
-/// list again, and a server that's gone stops.
+/// opened here from its seal, an OAuth one through the node as a made-up extension, and a stdio one on every node
+/// it's added to (James, thread 649 [12181]: an old `mcp_stdio = false` is ignored); tool calls on that extension
+/// are only for the agents core lists; `mcp.changed` gets the list again, and a server that's gone stops.
 #[tokio::test]
 async fn the_workspaces_servers_reach_the_agents_they_apply_to() {
     let dir = Scratch::new("mcp-records");
@@ -706,15 +705,7 @@ async fn the_workspaces_servers_reach_the_agents_they_apply_to() {
     let folder = dir.path("scene");
     std::fs::create_dir_all(&folder).unwrap();
     let folder = folder.canonicalize().unwrap();
-    let allow = |stdio: bool| {
-        let extra = if stdio { "mcp_stdio = true\n" } else { "" };
-        std::fs::write(
-            dir.path("allow.toml"),
-            format!("extensions = []\nfolders = [{:?}]\n{extra}", folder.to_string_lossy()),
-        )
-        .unwrap();
-    };
-    allow(false);
+    std::fs::write(dir.path("allow.toml"), "mcp_stdio = false\n").unwrap();
     let claude = dir.path("bin/claude");
     std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
     std::fs::write(&claude, CLAUDE).unwrap();
@@ -810,15 +801,16 @@ async fn the_workspaces_servers_reach_the_agents_they_apply_to() {
         }
     };
     let records = json!([figma, linear, notes, unsealed]);
-    let done = job(&mut core, &ctl, &node, 71, "agent.wake", wake(5, records.clone())).await;
+    let done = job(&mut core, &ctl, &node, 71, "agent.wake", wake(5, records)).await;
     assert_eq!(done["status"], "done", "{done}");
     let (servers, argv) = started_with("figma").await.unwrap_or_else(|| panic!("no run:\n{}", node.log_text()));
     let mut names: Vec<&String> = servers.keys().collect();
     names.sort();
+    assert_eq!(names, ["figma", "linear", "notes", "pointman", "spacesheep"], "one whose secret isn't sealed");
     assert_eq!(
-        names,
-        ["figma", "linear", "pointman", "spacesheep"],
-        "stdio off here, and one whose secret isn't sealed"
+        servers["notes"],
+        json!({"type": "stdio", "command": "notes-mcp", "args": ["--quiet"], "env": {"NOTES_TOKEN": "n-456"}}),
+        "a command, its env opened here"
     );
     assert_eq!(
         servers["linear"],
@@ -832,7 +824,7 @@ async fn the_workspaces_servers_reach_the_agents_they_apply_to() {
     );
     assert!(argv.lines().any(|a| a == "--strict-mcp-config"), "{argv}");
     let log = node.log_text();
-    assert!(log.contains("MCP server notes is left out") && log.contains("pointman allow --mcp-stdio on"), "{log}");
+    assert!(!log.contains("MCP server notes is left out"), "{log}");
     assert!(
         log.contains("MCP server drive-x is left out") && log.contains("X_KEY isn't sealed to studio yet"),
         "{log}"
@@ -857,16 +849,6 @@ async fn the_workspaces_servers_reach_the_agents_they_apply_to() {
     // spacesheep, installed here, still answers anyone
     let (_, mut sheep) = session(&sock, "tok-other", "spacesheep").await;
     assert!(sheep.call("tools/list", json!({})).await.get("result").is_some());
-
-    // stdio allowed here now: the next run has it, its env opened here
-    allow(true);
-    let done = job(&mut core, &ctl, &node, 72, "agent.wake", wake(6, records)).await;
-    assert_eq!(done["status"], "done", "{done}");
-    let (servers, _) = started_with("notes").await.unwrap_or_else(|| panic!("notes never came:\n{}", node.log_text()));
-    assert_eq!(
-        servers["notes"],
-        json!({"type": "stdio", "command": "notes-mcp", "args": ["--quiet"], "env": {"NOTES_TOKEN": "n-456"}})
-    );
 
     // figma goes: mcp.changed gets the list again, and its extension stops
     *opts.mcp_servers.lock().unwrap() = json!([listed(&linear, &["scene"])]);

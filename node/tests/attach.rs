@@ -55,11 +55,11 @@ fn node(dir: &Scratch, core: &Mock, phone: Option<&Phone>) -> Node {
     let allow = dir.path("allow.toml");
     let text = match phone {
         Some(p) => format!(
-            "terminals = [\"shell\"]\nquestions = false\nworkspace = \"ws_1\"\n[[devices]]\nname = \"phone\"\nkey = \"{}\"\n\
+            "questions = false\nworkspace = \"ws_1\"\n[[devices]]\nname = \"phone\"\nkey = \"{}\"\n\
              fingerprint = \"{}\"\nhandle = \"james\"\n",
             p.key, p.fp
         ),
-        None => "folders = []\nterminals = [\"shell\"]\nquestions = false\n".into(),
+        None => "questions = false\n".into(),
     };
     std::fs::write(&allow, text).unwrap();
     let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow.to_string_lossy().into_owned());

@@ -52,8 +52,9 @@ node/packaging/install-macos.sh --with-wakes --with-terminals
   alone: `node/packaging/install-linux.sh --with-terminals node_ping`. Log: `journalctl --user -u
   pointman-rust-node -f`. Undo: `--uninstall`.
 - Undo: `node/packaging/install-macos.sh --uninstall`; the Python node takes every job back at once.
-- The allowlist is `~/.config/pointman/node-allow.toml`: the folders agents may run in, the
-  clients, and (optionally) `permission_mode` and `allowed_tools`, which only this file sets.
+- The allowlist is `~/.config/pointman/node-allow.toml`: (optionally) `permission_mode` and
+  `allowed_tools`, which only this file sets. Agents run in any folder, on any client installed (James,
+  thread 649 [12181]).
 
 ## 3. Core wakes resident agents
 

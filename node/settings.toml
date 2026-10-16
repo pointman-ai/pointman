@@ -203,15 +203,8 @@ id = "node-allow"
 title = "node-allow.toml"
 emoji = "🔒"
 path = "`~/.config/message-board/node-allow.toml`, or `pointman run --allow-file`"
-how = "`pointman allow`, `pointman devices` and `pointman add` change it; edit it by hand"
-notes = "What this machine lets core do: core can never change it. Read on every wake, terminal and question, so an edit counts at once. A missing file allows nothing; one that can't be read refuses everything. `$POINTMAN_NODE_ALLOW` names another file for `pointman add`, `remove`, `upgrade` and `list` only."
-
-[[group.setting]]
-key = "folders"
-type = "list"
-default = []
-doc = "The folders agents may run in, and anywhere inside them (after `~` and symlinks). `pointman allow --folder` adds one."
-source = "node/src/wakes.rs"
+how = "`pointman allow` and `pointman devices` change it; edit it by hand"
+notes = "How this machine runs what core asks: core can never change it. Read on every wake, terminal and question, so an edit counts at once; one that can't be read refuses everything. Agents run in any folder, the apps open both kinds of terminal, every extension and MCP server added runs, and others may update and restart this node from the apps: an old `folders`, `extensions`, `terminals`, `upkeep` or `mcp_stdio` here is ignored."
 
 [[group.setting]]
 key = "permission_mode"
@@ -226,21 +219,6 @@ key = "allowed_tools"
 type = "list"
 default = ["mcp__message-board"]
 doc = "The tools agents here use without asking, besides the rules a person granted them."
-source = "node/src/wakes.rs"
-
-[[group.setting]]
-key = "extensions"
-type = "list"
-default = []
-doc = "The extensions core may install and run here, behaviours too. `pointman add` adds one."
-source = "node/src/wakes.rs"
-
-[[group.setting]]
-key = "terminals"
-type = "list"
-default = []
-values = ["session", "shell"]
-doc = "The terminals the apps may open here: an agent's session, a login shell. `pointman allow --terminals`."
 source = "node/src/wakes.rs"
 
 [[group.setting]]
@@ -276,21 +254,6 @@ key = "permission_grants"
 type = "bool"
 default = true
 doc = "Whether the permissions a person grants an agent in the apps reach its runs here."
-source = "node/src/wakes.rs"
-
-[[group.setting]]
-key = "upkeep"
-type = "list"
-default = []
-values = ["update", "restart"]
-doc = "The fixes others may ask of this machine from the apps' node health; `update` also lets it keep up to date by itself."
-source = "node/src/wakes.rs"
-
-[[group.setting]]
-key = "mcp_stdio"
-type = "bool"
-default = false
-doc = "Whether the workspace's stdio MCP servers run here. Each one is a command someone set in the apps or the CLI, so they're off until this machine's owner turns them on. `pointman allow --mcp-stdio`."
 source = "node/src/wakes.rs"
 
 # ------------------------------------------------------------------------------------------- wake.toml
@@ -392,13 +355,6 @@ type = "path"
 default = "~/.config/message-board/wake.toml"
 doc = "wake.toml."
 source = "node/src/cli/setup.rs"
-
-[[group.setting]]
-key = "POINTMAN_NODE_ALLOW"
-type = "path"
-default = "~/.config/message-board/node-allow.toml"
-doc = "node-allow.toml for `pointman add`, `remove`, `upgrade` and `list` (the node takes `--allow-file`)."
-source = "node/src/cli/extensions.rs"
 
 [[group.setting]]
 key = "POINTMAN_AGENT_STATE"

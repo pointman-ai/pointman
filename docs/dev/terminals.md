@@ -116,8 +116,8 @@ POST /v1/workspaces/{ws}/terminals
 - **Who:** owners only, through a device's app (below); anyone else gets 403. At most 8 terminals
   open per person (429), counted under the open's own write lock.
 - **409** when the machine has no node on the stream taking `terminal.open` that is bound to it and the
-  workspace's. A node takes it only once its `node-allow.toml` has `terminals = ["session", "shell"]`
-  (or one of them). It's off by default.
+  workspace's. Every node that takes it opens both kinds (James, thread 649 [12181]): there's no list of
+  terminals in `node-allow.toml`.
 - Core records the terminal (the `terminals` table), audits `terminal.opened` (who, machine, kind,
   target), and queues the node command `terminal.open`:
   `{terminal, kind, handle, folder, cols, rows, sealed_key, keys}`. `keys` is false for a
@@ -410,8 +410,8 @@ way. The node started next adopts the keepers it finds.
 - **A terminal the node doesn't carry on is hung up,** its keeper with it, rather than left for 120 s.
 - **While a terminal is away, the node takes no app frames for it.** An adopted terminal starts in its next
   epoch, never its last, so nothing from before can be replayed into it.
-- **On adopting, the node checks again** that `node-allow.toml` still allows terminals and that the device
-  that opened it is still trusted, and closes it otherwise.
+- **On adopting, the node checks again** that the device that opened it is still trusted, and closes it
+  otherwise.
 
 **Claiming.** Straight after its hello, with the panes' `resume`, the node sends:
 
@@ -605,7 +605,8 @@ checked once, when it joins; after that every machine trusts it:
 - **Machines are their workspace's:** a machine belongs to the workspace of the node token bound to it
   (or that sent its key). `GET …/machines` lists the workspace's machines only, approving or rejecting
   another's is 404, and a terminal or answer needs a node of the workspace.
-- **Per machine, at the node:** `node-allow.toml`'s `terminals` switches it on, off by default (MB-263).
+- **Per machine, at the node:** the node takes `terminal.open` or doesn't (its `--kinds`); one that does opens
+  both kinds (James, thread 649 [12181]).
 - **A device that's in** signs the open: pinned on the machine, or let in by one that is (N3; terminals-signing.md).
 - **Core never sees content:** the key is sealed to the machine, frames are encrypted end to end, and
   core keeps no frame, logs none, and checks none beyond its shape.

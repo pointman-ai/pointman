@@ -12,12 +12,10 @@
 # (static, so NixOS runs it as it is). --build builds this checkout with cargo instead (on NixOS:
 # nix-shell -p cargo rustc gcc --run "node/packaging/install-linux.sh --build …") and puts it there.
 # --with-wakes: it also takes core's wakes (agent.wake/prompt/stop, docs/dev/sessions.md), for every agent
-# on this machine (agent.run: one that isn't resident runs as `claude -p`, node/src/runs.rs),
-# and its allowlist gets each folder in this machine's wake.toml.
+# on this machine (agent.run: one that isn't resident runs as `claude -p`, node/src/runs.rs), in any folder.
 # --with-terminals: it also takes the apps' terminals and agents' questions (terminal.open, terminal.drive, session.answer;
-# MB-259), and its allowlist switches on both kinds of terminal (session, shell) and agents' questions.
-# Undo them with `pointman allow --terminals off --questions off`: the node then refuses every terminal and
-# answer, whatever core sends.
+# MB-259), and its allowlist switches on agents' questions. Undo that with `pointman allow --questions off`; run
+# this again without it, and the node takes no terminals.
 # --print: only print the unit it would write.
 # kinds default to the jobs it has taken over so far. While it runs, the Python node on this machine
 # isn't given those kinds; stop it and they go back to the Python node at once.
@@ -67,7 +65,7 @@ if [ "$ALONE" = yes ] && [ -z "${POINTMAN_SWITCHING:-}" ] && grep -qE '(pointman
 fi
 KINDS=${1:-node_ping,secret_read,secret_save,secret_reseal}
 if [ "$WAKES" = yes ]; then KINDS="$KINDS,agent.wake,agent.prompt,agent.stop,agent.run"; fi
-if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,terminal.drive,session.answer,permission.add,permission.list,folder.allow"; fi
+if [ "$TERMINALS" = yes ]; then KINDS="$KINDS,terminal.open,terminal.drive,session.answer,permission.add,permission.list"; fi
 FLAGS=""
 if [ "$ALONE" = yes ]; then
     KINDS="$KINDS,spawn,despawn,rename_agent,health.check,health.fix,extension.install,extension.remove"
@@ -126,24 +124,8 @@ if [ -d "$OLD_CONF" ]; then
     rmdir "$OLD_CONF" 2>/dev/null && echo "moved $OLD_CONF to $NEW_CONF"
 fi
 
-if [ "$WAKES" = yes ]; then
-    # the node's allowlist: the folders this machine's agents already run in (wake.toml), nothing more
-    if command -v python3 >/dev/null 2>&1; then
-        python3 - "$NEW_CONF/wake.toml" <<'PY' | while IFS= read -r dir; do "$BIN" allow --folder "$dir"; done
-import sys, tomllib
-from pathlib import Path
-p = Path(sys.argv[1])
-for a in (tomllib.loads(p.read_text()).get("agents", []) if p.exists() else []):
-    d = Path(a["dir"]).expanduser()
-    if d.is_dir():
-        print(d)
-PY
-    else
-        echo "no python3 to read wake.toml: add each agent's folder with \`$BIN allow --folder <path>\` (or run this with python3 on PATH)" >&2
-    fi
-fi
 if [ "$TERMINALS" = yes ]; then
-    "$BIN" allow --terminals session,shell --questions on
+    "$BIN" allow --questions on
 fi
 
 if [ "$ALONE" = yes ]; then

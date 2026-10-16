@@ -53,14 +53,14 @@ For a terminal open and for an answer, the node refuses unless every one of thes
 2. `machine` is this node's own name, and `ws` is its workspace.
 3. `ts` is within 60 s of the node's clock, and the `nonce` hasn't been seen in the last 10 minutes.
 4. The rest matches the job exactly: `kind`, `target`, `sha256(sealed_key)`, `open_id`; or `question`, `pane`, `key`.
-5. The kind is allowed in node-allow.toml (as today).
+5. The node takes the kind (both kinds open on every node since James, thread 649 [12181]).
 
 Refusals are logged with the reason and the device fingerprint (never content) and answered to core as an
 error, so the app says why ("this device hasn't joined: let it in from James's Mac").
 
 ### 5. Turning it on
 - node-allow.toml gets `require_signed = ["shell", "keys", "answer", "session"]`. Once the node has a pinned
-  device, `shell`, `keys` and `answer` are in that list by default, and `pointman allow --terminals` adds it.
+  device, `shell`, `keys` and `answer` are in that list by default, and `pointman allow --require-signed` sets it.
 - Watching a session read-only (`session`) also reveals the screen to whoever holds the key, so it joins the
   list once both apps sign opens. Until then a node may leave it out.
 - There's no unsigned fallback for `shell`, `keys` or `answer` once it's on. A node with no pinned device

@@ -61,8 +61,9 @@ What it collects:
   beside `Build/Intermediates.noindex`) untouched for a day, unless a process works in it: in the scratch
   folders, /tmp, agents' git worktrees and the `.noindex` folders beside them (James, thread 4555 [10025]:
   on 14 October those held about 130 GB, and mac-m4's disk ran out). Agents' worktrees are the linked
-  worktrees of the git repositories among the folders node-allow.toml lets agents work in. A repository's
-  own checkout is never one, so its builds stay.
+  worktrees of the git repositories agents run in: wake.toml's agents' folders, the open sessions' and
+  `~/agents` (there's no list of folders since James, thread 649 [12181]). A repository's own checkout is
+  never one, so its builds stay.
 
 A folder goes only while it's a real one (never a link) inside one of those places, and never one of them
 itself. Source, git folders and the worktrees themselves aren't touched: only the builds in them.

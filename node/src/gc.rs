@@ -96,9 +96,32 @@ pub fn linked_worktrees(porcelain: &str) -> Vec<PathBuf> {
     porcelain.lines().filter_map(|l| l.strip_prefix("worktree ")).skip(1).map(PathBuf::from).collect()
 }
 
+/// The repositories' own checkouts that `folders` (where agents run: a checkout, a folder inside one, or a linked
+/// worktree) are in, each once: what [`worktree_roots`] looks in. There's no list of folders agents may run in
+/// (James, thread 649 [12181]), so these are found from where they do.
+pub fn checkouts(folders: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = vec![];
+    for f in folders.iter().filter(|f| f.is_dir()) {
+        let Ok(o) = std::process::Command::new("git")
+            .args(["-C", &f.to_string_lossy(), "rev-parse", "--path-format=absolute", "--git-common-dir"])
+            .stderr(std::process::Stdio::null())
+            .output()
+        else {
+            continue;
+        };
+        let common = PathBuf::from(String::from_utf8_lossy(&o.stdout).trim());
+        // `<checkout>/.git`: a bare repository has no checkout
+        let checkout = common.parent().filter(|_| o.status.success() && common.ends_with(".git"));
+        if let Some(c) = checkout.filter(|c| !out.iter().any(|o| o == c)) {
+            out.push(c.to_path_buf());
+        }
+    }
+    out
+}
+
 /// Where agents' builds are kept outside the scratch folders: the linked worktrees of the git repositories
-/// among `folders` (those agents may work in; a repository's own checkout is never one), and the `.noindex`
-/// folders beside those worktrees, where agents keep Xcode's builds for one.
+/// among `folders` (their own checkouts, [`checkouts`]; a repository's own checkout is never one), and the
+/// `.noindex` folders beside those worktrees, where agents keep Xcode's builds for one.
 pub fn worktree_roots(folders: &[PathBuf]) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = vec![];
     for f in folders {
@@ -389,6 +412,10 @@ mod tests {
         let docs = wt.parent().unwrap().to_path_buf();
         let roots = worktree_roots(&[repo.clone(), d.join("docs"), d.join("missing")]);
         assert_eq!(roots, vec![wt.clone(), docs.join("mb-feature-dd.noindex"), docs.join("notes.noindex")]);
+        // where agents run (the worktree, a folder in the checkout, a folder in neither): the checkout, once
+        std::fs::create_dir_all(repo.join("node")).unwrap();
+        let found = checkouts(&[wt.clone(), repo.join("node"), d.join("docs"), d.join("missing")]);
+        assert_eq!(found, vec![repo.canonicalize().unwrap()]);
         let got = plan(&[], &d.join("no-scratch"), &[], &roots, &HashSet::new(), SystemTime::now());
         let removes: Vec<&Path> = got
             .iter()

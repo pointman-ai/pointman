@@ -59,7 +59,7 @@ which logs and leaves out one it refuses.
 
 | Step | Where | What |
 |---|---|---|
-| Installed | the node | [`pointman add <id>`](cli.md#pointman-add-upgrade-remove) unpacks it into the node's extensions folder and names it in `node-allow.toml`'s `extensions` ([below](#who-installs-it)) |
+| Installed | the node | [`pointman add <id>`](cli.md#pointman-add-upgrade-remove) unpacks it into the node's extensions folder and turns it on ([below](#who-installs-it)) |
 | Applied | the node | To every run on the node, whatever its agent (James, thread 6914 [9835]): each behaviour's `SKILL.md` body, without its frontmatter, after the wake prompt, by id, and each installed extension's `[permissions] rules` in its `--allowedTools` |
 
 Core's registry still keeps a `behaviors` list per agent (`agent_registry.py`, `/agent <name> add`) and
@@ -85,20 +85,19 @@ prompt carries the guidance, as a woken run's does. A session started with plain
 ## Who installs it
 
 Text is as powerful as code: our agents run without permission prompts (Claude `auto`, Codex
-`workspace-write`, Gemini yolo), so an always-on instruction needs the same OK as code. The line is
-who installs it (patchbay, [2512]):
-- **Sent from elsewhere** (an app, core): only as core's package, checked against the node's own
-  `node-allow.toml`. A node never fetches from outside (thread 2255).
-- **The owner at the machine:** [`pointman add <id>`](cli.md#pointman-add-upgrade-remove), from
-  core's catalogue, as core's package. It checks the hash and the manifest, unpacks it into
-  `<extensions_dir>/<id>/<version>/` and adds the id to `node-allow.toml`; `pointman upgrade`
-  moves it to core's latest release, and wakes use the newest from then on. For development,
-  `pointman add <folder>` copies a clone in instead, which core has no release of to upgrade.
+`workspace-write`, Gemini yolo). It comes only as core's package, from the workspace's catalogue, whose
+repos are pointman-ai's; a node never fetches from outside (thread 2255). There's no list of allowed
+extensions on a machine (James, thread 649 [12181]):
+- **From the apps or `pointman add <id>`** ([cli.md](cli.md#pointman-add-upgrade-remove)), on any machine
+  of the workspace: each node it's for checks the package's hash and manifest, unpacks it into
+  `<extensions_dir>/<id>/<version>/` and turns it on; `pointman upgrade` moves it to core's latest
+  release, and wakes use the newest from then on. For development, `pointman add <folder>` copies a clone
+  in instead, which core has no release of to upgrade. `pointman remove <id>` turns it off.
 
-On the node ([`node/src/behaviors.rs`](../../node/src/behaviors.rs)): a behaviour is added only if it's
-installed under the node's extensions folder and named in `node-allow.toml`'s `extensions`, and then to
-every run. Node health lists each one installed as `extension/<id>`, kind `behavior`, with its version:
-ok when allowed, stopped when it isn't. No agent asks for one, so none is ever missing.
+On the node ([`node/src/behaviors.rs`](../../node/src/behaviors.rs)): every behaviour installed under the
+node's extensions folder and not turned off goes into every run. Node health lists each one installed as
+`extension/<id>`, kind `behavior`, with its version: ok when it's on, stopped when it's turned off. No agent
+asks for one, so none is ever missing.
 
 What a hosted core's catalogue allows is James's call, for later.
 

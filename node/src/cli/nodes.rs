@@ -135,7 +135,8 @@ pub struct Sent {
 }
 
 /// Follows jobs sent to nodes (`get`: `GET …/jobs/{job}`) until each is done, failed or cancelled, or `wait`
-/// passes: a line each, as each ends. How many didn't go well (failed, cancelled, or still going).
+/// passes: a line each, as each ends, but with `done` a node whose job is done goes there instead (for one line
+/// after). How many didn't go well (failed, cancelled, or still going).
 pub fn follow(
     sent: Vec<Sent>,
     get: &mut dyn FnMut(&str) -> Result<Value>,
@@ -143,6 +144,7 @@ pub fn follow(
     tick: Duration,
     sleep: &mut dyn FnMut(Duration),
     out: &mut dyn Write,
+    mut done: Option<&mut Vec<String>>,
 ) -> Result<usize> {
     let mut left = sent;
     let mut bad = 0;
@@ -160,9 +162,15 @@ pub fn follow(
             };
             let said = got["message"].as_str().filter(|m| !m.is_empty());
             match got["status"].as_str().unwrap_or_default() {
-                "done" => {
-                    writeln!(out, "{}: {}", s.node, said.map_or_else(|| format!("{}: done", s.doing), str::to_string))?
-                }
+                "done" => match done.as_deref_mut() {
+                    Some(nodes) => nodes.push(s.node),
+                    None => writeln!(
+                        out,
+                        "{}: {}",
+                        s.node,
+                        said.map_or_else(|| format!("{}: done", s.doing), str::to_string)
+                    )?,
+                },
                 "failed" => {
                     writeln!(out, "{}: {} failed: {}", s.node, s.doing, said.unwrap_or("it didn't say why"))?;
                     bad += 1;
@@ -244,29 +252,41 @@ mod tests {
     fn each_node_says_how_it_went() {
         let sent =
             |node: &str, job: &str| Sent { node: node.into(), doing: "adding spacesheep".into(), job: job.into() };
+        let jobs =
+            || vec![sent("nixos", "job_1"), sent("studio", "job_2"), sent("laptop", "job_3"), sent("old", "job_4")];
+        let answer = |job: &str, asked: u32| match (job, asked) {
+            ("job_1", _) => json!({"status": "done", "message": "spacesheep 0.2.0 is running"}),
+            ("job_2", n) if n < 5 => json!({"status": "running"}),
+            ("job_2", _) => json!({"status": "failed", "message": "core has no spacesheep for linux-arm64"}),
+            ("job_3", _) => json!({"status": "queued"}),
+            _ => json!({"status": "cancelled"}),
+        };
         let mut asked = 0;
         let mut get = |job: &str| -> Result<Value> {
             asked += 1;
-            Ok(match (job, asked) {
-                ("job_1", _) => json!({"status": "done", "message": "spacesheep 0.2.0 is running"}),
-                ("job_2", n) if n < 5 => json!({"status": "running"}),
-                ("job_2", _) => json!({"status": "failed", "message": "not allowed on this machine"}),
-                ("job_3", _) => json!({"status": "queued"}),
-                _ => json!({"status": "cancelled"}),
-            })
+            Ok(answer(job, asked))
         };
         let mut slept = Duration::ZERO;
         let mut out = Vec::new();
-        let jobs = vec![sent("nixos", "job_1"), sent("studio", "job_2"), sent("laptop", "job_3"), sent("old", "job_4")];
         let tick = Duration::from_secs(1);
-        let bad = follow(jobs, &mut get, Duration::from_secs(5), tick, &mut |d| slept += d, &mut out).unwrap();
+        let bad = follow(jobs(), &mut get, Duration::from_secs(5), tick, &mut |d| slept += d, &mut out, None).unwrap();
         assert_eq!(bad, 3);
         assert_eq!(slept, Duration::from_secs(5));
-        assert_eq!(
-            String::from_utf8(out).unwrap(),
-            "nixos: spacesheep 0.2.0 is running\nold: adding spacesheep was cancelled\nstudio: adding spacesheep failed: \
-             not allowed on this machine\nlaptop: still adding spacesheep after 5 s (job_3): pointman list --nodes \
-             laptop shows it once it's done\n"
-        );
+        let said =
+            "old: adding spacesheep was cancelled\nstudio: adding spacesheep failed: core has no spacesheep for \
+                    linux-arm64\nlaptop: still adding spacesheep after 5 s (job_3): pointman list --nodes laptop shows \
+                    it once it's done\n";
+        assert_eq!(String::from_utf8(out).unwrap(), format!("nixos: spacesheep 0.2.0 is running\n{said}"));
+        // the nodes that took it, for one line after (`pointman add`'s): only the others say how they went
+        let mut asked = 0;
+        let mut get = |job: &str| -> Result<Value> {
+            asked += 1;
+            Ok(answer(job, asked))
+        };
+        let (mut out, mut done) = (Vec::new(), Vec::new());
+        let bad =
+            follow(jobs(), &mut get, Duration::from_secs(5), tick, &mut |_| {}, &mut out, Some(&mut done)).unwrap();
+        assert_eq!((bad, done), (3, vec!["nixos".to_string()]));
+        assert_eq!(String::from_utf8(out).unwrap(), said);
     }
 }

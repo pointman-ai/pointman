@@ -2,8 +2,7 @@
 //! nothing wakes (a session that chose its name, like shipwright, or an agent with its own token that no
 //! machine runs), registered where they run so a mention wakes them there. Core lists them with where each
 //! seems to run (`GET …/agents/unregistered`); registering is an owner's or admin's, as you
-//! (`PUT …/agents/{handle}/registration`). A folder on this machine is checked against its allowlist first,
-//! as its node checks every wake.
+//! (`PUT …/agents/{handle}/registration`). Its folder is any absolute one, as a wake's is.
 //!
 //! `pointman agents move <name>` (MB-418; loupe, thread 8162): a Claude Code session running anywhere else on this
 //! machine (James's own herdr session) brought into the node, which detects only the sessions it runs in its
@@ -19,8 +18,6 @@ use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use serde_json::{json, Value};
-
-use crate::wakes::Allow;
 
 /// Core as the command needs it (a test's own stands in).
 pub trait Registry {
@@ -65,12 +62,10 @@ fn line(a: &Value) -> String {
     format!("  @{h:<20} {where_}  ({what})")
 }
 
-/// `here`: this machine's name, whose allowlist (`allow_file`) a folder here must pass; `ask` says yes or no.
+/// `ask` says yes or no.
 pub fn register(
     a: &Register,
     core: &dyn Registry,
-    here: &str,
-    allow_file: &Path,
     ask: &mut dyn FnMut(&str) -> bool,
     out: &mut dyn Write,
 ) -> Result<()> {
@@ -126,13 +121,11 @@ pub fn register(
     }
     let mut failed = 0;
     for (h, machine, folder) in plan {
-        if machine == here {
-            // this machine's node would refuse every wake outside its allowlist: say so now
-            if let Err(e) = Allow::load(allow_file).and_then(|al| al.check_folder(&folder)) {
-                writeln!(out, "@{h} not registered: {e}")?;
-                failed += 1;
-                continue;
-            }
+        // a node wakes it in any absolute folder (James, thread 649 [12181])
+        if !crate::config::expand(Path::new(&folder)).is_absolute() {
+            writeln!(out, "@{h} not registered: the folder {folder} isn't an absolute path")?;
+            failed += 1;
+            continue;
         }
         match core.register(&h, &json!({"machine": machine, "folder": folder})) {
             Ok(_) => writeln!(out, "@{h} registered on {machine} in {folder}: a mention wakes it there.")?,
@@ -178,17 +171,13 @@ pub fn register_here(a: &Register) -> Result<()> {
         .as_person(card)
         .map_err(|e| anyhow::anyhow!(e.to_string().replacen("this acts", "registering an agent acts", 1)))?;
     let ws = super::api::workspace(&core)?;
-    let allow = match crate::config::env("NODE_ALLOW") {
-        Some(p) => crate::config::expand(Path::new(&p)),
-        None => crate::wakes::default_allow_file(),
-    };
     let mut ask = |prompt: &str| {
         print!("{prompt}");
         let _ = std::io::stdout().flush();
         let mut line = String::new();
         std::io::stdin().read_line(&mut line).is_ok() && matches!(line.trim().to_lowercase().as_str(), "y" | "yes")
     };
-    register(a, &AsPerson { core, ws }, &board.name, &allow, &mut ask, &mut std::io::stdout())
+    register(a, &AsPerson { core, ws }, &mut ask, &mut std::io::stdout())
 }
 
 // ---------------------------------------------------------------- `agents move` (MB-418)
@@ -891,13 +880,11 @@ mod tests {
         }
     }
 
-    fn scratch(tag: &str) -> (PathBuf, PathBuf) {
+    fn scratch(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("mbn-cli-agents-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("agents/ship")).unwrap();
-        let root = d.join("agents").canonicalize().unwrap();
-        std::fs::write(d.join("node-allow.toml"), format!("folders = [{:?}]\n", root.to_string_lossy())).unwrap();
-        (d.clone(), d.join("node-allow.toml"))
+        d
     }
 
     fn listed(d: &Path) -> Vec<Value> {
@@ -909,13 +896,11 @@ mod tests {
         ]
     }
 
-    fn run(a: &Register, fake: &Fake, allow: &Path, answer: bool) -> (Result<()>, String, Vec<String>) {
+    fn run(a: &Register, fake: &Fake, answer: bool) -> (Result<()>, String, Vec<String>) {
         let (mut out, mut asked) = (Vec::new(), vec![]);
         let r = register(
             a,
             fake,
-            "studio",
-            allow,
             &mut |p: &str| {
                 asked.push(p.to_string());
                 answer
@@ -927,10 +912,10 @@ mod tests {
 
     #[test]
     fn with_no_handle_it_lists_them_and_asks_first() {
-        let (d, allow) = scratch("list");
+        let d = scratch("list");
         let fake = Fake { listed: listed(&d), put: RefCell::default() };
         let none = Register { handles: &[], machine: None, folder: None, yes: false };
-        let (r, said, asked) = run(&none, &fake, &allow, false);
+        let (r, said, asked) = run(&none, &fake, false);
         assert!(r.is_ok());
         assert!(said.contains("Agents that post under a name nothing wakes (3):"), "{said}");
         assert!(said.contains("  @spark-triage         laptop  /Users/j/spark  (a named session, open now)"), "{said}");
@@ -940,7 +925,7 @@ mod tests {
         assert_eq!(asked, ["Register 2 where each runs, so a mention wakes it there? [y/N] "]);
         assert!(said.ends_with("Nothing registered.\n") && fake.put.borrow().is_empty());
         // yes: both where they run (spark-triage's folder is another machine's, its node checks it)
-        let (r, said, _) = run(&none, &fake, &allow, true);
+        let (r, said, _) = run(&none, &fake, true);
         assert!(r.is_ok(), "{said}");
         let put = fake.put.borrow();
         assert_eq!(
@@ -953,54 +938,49 @@ mod tests {
 
     #[test]
     fn named_ones_and_a_folder_here_this_node_wouldn_t_wake_in() {
-        let (d, allow) = scratch("named");
+        let d = scratch("named");
         let fake = Fake { listed: listed(&d), put: RefCell::default() };
         let ship = vec!["@shipwright".to_string()];
-        let (r, said, asked) =
-            run(&Register { handles: &ship, machine: None, folder: None, yes: false }, &fake, &allow, false);
+        let (r, said, asked) = run(&Register { handles: &ship, machine: None, folder: None, yes: false }, &fake, false);
         assert!(r.is_ok() && asked.is_empty(), "{said}");
         assert_eq!(fake.put.borrow()[0].0, "shipwright");
-        // on this machine, outside its allowlist: refused here, never sent
+        // a folder that isn't absolute: refused here, never sent; any other goes (James, thread 649 [12181])
         let night = vec!["nightly".to_string()];
         let (r, said, _) = run(
-            &Register { handles: &night, machine: Some("studio"), folder: Some("/tmp"), yes: false },
+            &Register { handles: &night, machine: Some("studio"), folder: Some("tmp/x"), yes: false },
             &fake,
-            &allow,
             false,
         );
-        assert!(r.is_err() && said.contains("@nightly not registered: the folder /tmp"), "{said}");
+        assert!(r.is_err() && said.contains("@nightly not registered: the folder tmp/x isn't an absolute"), "{said}");
         assert_eq!(fake.put.borrow().len(), 1);
+        let (r, said, _) =
+            run(&Register { handles: &night, machine: Some("studio"), folder: Some("/tmp"), yes: false }, &fake, false);
+        assert!(r.is_ok() && said.contains("@nightly registered on studio in /tmp"), "{said}");
+        assert_eq!(fake.put.borrow().len(), 2);
         // where it runs unknown, or not listed at all
-        let (r, _, _) =
-            run(&Register { handles: &night, machine: None, folder: None, yes: false }, &fake, &allow, false);
+        let (r, _, _) = run(&Register { handles: &night, machine: None, folder: None, yes: false }, &fake, false);
         assert!(r.unwrap_err().to_string().contains("where @nightly runs is unknown"));
         let ghost = vec!["ghost".to_string()];
-        let (r, _, _) =
-            run(&Register { handles: &ghost, machine: None, folder: None, yes: false }, &fake, &allow, false);
+        let (r, _, _) = run(&Register { handles: &ghost, machine: None, folder: None, yes: false }, &fake, false);
         assert!(r.unwrap_err().to_string().contains("isn't an agent core lists as unregistered"));
         // --machine and --folder name one agent
         let two = vec!["a".to_string(), "b".to_string()];
         let (r, _, _) =
-            run(&Register { handles: &two, machine: Some("studio"), folder: None, yes: false }, &fake, &allow, false);
+            run(&Register { handles: &two, machine: Some("studio"), folder: None, yes: false }, &fake, false);
         assert!(r.unwrap_err().to_string().starts_with("--machine and --folder are for one agent"));
         // core refuses: said, and the command fails
         let taken = vec!["taken".to_string()];
-        let (r, said, _) = run(
-            &Register { handles: &taken, machine: Some("laptop"), folder: Some("/x"), yes: false },
-            &fake,
-            &allow,
-            false,
-        );
+        let (r, said, _) =
+            run(&Register { handles: &taken, machine: Some("laptop"), folder: Some("/x"), yes: false }, &fake, false);
         assert!(r.is_err() && said.contains("@taken not registered: PUT"), "{said}");
         std::fs::remove_dir_all(&d).ok();
     }
 
     #[test]
     fn nothing_to_register() {
-        let (d, allow) = scratch("none");
+        let d = scratch("none");
         let fake = Fake { listed: vec![], put: RefCell::default() };
-        let (r, said, asked) =
-            run(&Register { handles: &[], machine: None, folder: None, yes: false }, &fake, &allow, true);
+        let (r, said, asked) = run(&Register { handles: &[], machine: None, folder: None, yes: false }, &fake, true);
         assert!(r.is_ok() && asked.is_empty());
         assert_eq!(said, "Every agent that posts is registered: a mention wakes each where it runs.\n");
         std::fs::remove_dir_all(&d).ok();

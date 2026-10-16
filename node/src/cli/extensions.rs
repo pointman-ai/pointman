@@ -12,9 +12,9 @@
 //! by the same commands (James, thread 10399 [10869]): npm's package in the node's own folder (clients.rs), never
 //! core's, with no allowlist to edit.
 //!
-//! The files are the Python node's, as they are, so both nodes and both CLIs read the same: node-allow.toml's
-//! `extensions` (edited as tomlkit does, comments kept), and in the node's state folder
-//! `extensions/enabled.json`, `requirements.json`, `failed.json`, and `mcp-moved.json`.
+//! Adding, removing and upgrading ask core as this machine's node, with nothing to approve and no list of
+//! extensions on any machine (James, thread 649 [12177]). The files are the Python node's, as they were: in the
+//! node's state folder `extensions/enabled.json`, `requirements.json`, `failed.json`, and `mcp-moved.json`.
 
 use std::collections::BTreeMap;
 use std::fmt::Display;
@@ -120,12 +120,11 @@ fn exit(msg: impl Display) -> ! {
 // ------------------------------------------------------------------------------- this machine
 
 /// What the commands read here: agent.toml (core, the tokens, the node's name, its `extensions` and
-/// `extensions_dir`), the node's state folder, and its allowlist.
+/// `extensions_dir`) and the node's state folder.
 struct Here {
     board: Board,
     extensions_dir: PathBuf,
     state_dir: PathBuf,
-    allow_file: PathBuf,
     /// agent.toml's `extensions`
     configured: Vec<String>,
 }
@@ -141,7 +140,6 @@ impl Here {
             board,
             extensions_dir: config::extensions_dir(None),
             state_dir: crate::extensions::default_state_dir(),
-            allow_file: allow_file(),
             configured: toml_strings(table.get("extensions")),
         })
     }
@@ -162,118 +160,105 @@ fn toml_strings(v: Option<&toml::Value>) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The node's own allowlist (extensions.py's allow_file): `$POINTMAN_NODE_ALLOW`, else node-allow.toml.
-fn allow_file() -> PathBuf {
-    match config::env("NODE_ALLOW") {
-        Some(p) => config::expand(Path::new(&p)),
-        None => crate::wakes::default_allow_file(),
-    }
-}
-
-/// Core as this machine's person, asked for once and only when a command needs it (cli.py's `_as_owner`), with
-/// the workspace it acts in: the command's card, approved on their device.
-struct Owner<'a> {
+/// Core as this machine's node, in its workspace, asked for once and only when a command needs it: what adds,
+/// removes and upgrades extensions, with nothing to approve (James, thread 649 [12181]).
+struct Node<'a> {
     board: &'a Board,
-    card: Card,
     got: std::cell::OnceCell<(Core, String)>,
 }
 
-impl<'a> Owner<'a> {
-    fn new(board: &'a Board, card: Card) -> Owner<'a> {
-        Owner { board, card, got: std::cell::OnceCell::new() }
+impl<'a> Node<'a> {
+    fn new(board: &'a Board) -> Node<'a> {
+        Node { board, got: std::cell::OnceCell::new() }
     }
 
-    /// `what` is said if it couldn't be approved: "`pointman add rota` acts as you, and …".
-    fn get(&self, what: &str) -> Result<(&Core, &str)> {
+    fn get(&self) -> Result<(&Core, &str)> {
         if self.got.get().is_none() {
-            let core = self
-                .board
-                .as_person(self.card.clone())
-                .map_err(|e| said(e.to_string().replacen("this acts as you", &format!("{what} acts as you"), 1)))?;
-            let ws = api::workspace(&core)?;
-            let _ = self.got.set((core, ws));
+            let _ = self.got.set((self.board.core(None)?, self.board.workspace()?));
         }
         let (core, ws) = self.got.get().expect("set above");
         Ok((core, ws.as_str()))
     }
 
-    /// A call as them; what core refused is said as RemoteAdmin's SystemExit says it.
-    fn call(&self, what: &str, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
-        let (core, ws) = self.get(what)?;
+    /// A call as this node; what core refused is said as RemoteAdmin's SystemExit says it.
+    fn call(&self, method: &str, path: &str, body: Option<&Value>) -> Result<Value> {
+        let (core, ws) = self.get()?;
         let path = path.replace("{ws}", ws);
         core.call(method, &path, body).map_err(|e| said(server_said(&e, method, &path)))
     }
 
-    /// The workspace's catalogue, read with this machine's token: nothing to approve.
+    /// The workspace's catalogue.
     fn extensions(&self) -> Result<Vec<Value>> {
-        mcp_servers::catalogue(&self.board.core(None)?, &self.board.workspace()?)
+        let (core, ws) = self.get()?;
+        mcp_servers::catalogue(core, ws)
     }
 
-    fn add_extension(&self, what: &str, repo: &str, tag: Option<&str>) -> Result<Value> {
-        self.call(what, "POST", "/v1/workspaces/{ws}/extensions", Some(&json!({"repo": repo, "tag": tag})))
+    fn add_extension(&self, repo: &str, tag: Option<&str>) -> Result<Value> {
+        self.call("POST", "/v1/workspaces/{ws}/extensions", Some(&json!({"repo": repo, "tag": tag})))
     }
 
-    /// Each job sent, followed until its node says how it went (a line each): how many didn't go well. A look
-    /// at the workspace's open jobs each round, and each job that's left them asked after once, so a card's
-    /// 100 calls follow any number of nodes for its 2 minutes (thread 10562 [11221]).
-    fn follow(&self, sent: Vec<Sent>) -> Result<usize> {
+    /// Each job sent, followed until its node says how it went (a line each, or with `done` each node that took
+    /// it, for one line after): how many didn't go well. A look at the workspace's open jobs each round, and each
+    /// job that's left them asked after once (thread 10562 [11221]).
+    fn follow(&self, sent: Vec<Sent>, done: Option<&mut Vec<String>>) -> Result<usize> {
         if sent.is_empty() {
             return Ok(0);
         }
         let mut open: Option<(Instant, Vec<Value>)> = None;
         let mut get = |job: &str| -> Result<Value> {
             if open.as_ref().is_none_or(|(at, _)| at.elapsed() >= FOLLOW_TICK / 2) {
-                let page = self.call(FOLLOWING, "GET", "/v1/workspaces/{ws}/jobs?status=open&limit=200", None)?;
+                let page = self.call("GET", "/v1/workspaces/{ws}/jobs?status=open&limit=200", None)?;
                 open = Some((Instant::now(), items(&page["items"]).to_vec()));
             }
             if let Some(j) = open.as_ref().and_then(|(_, o)| o.iter().find(|j| j["id"] == job)) {
                 return Ok(j.clone());
             }
             let path = format!("/v1/workspaces/{{ws}}/jobs/{}", super::health::encode(job));
-            self.call(FOLLOWING, "GET", &path, None)
+            self.call("GET", &path, None)
         };
         let mut out = std::io::stdout();
-        nodes::follow(sent, &mut get, FOLLOW_WAIT, FOLLOW_TICK, &mut std::thread::sleep, &mut out)
+        nodes::follow(sent, &mut get, FOLLOW_WAIT, FOLLOW_TICK, &mut std::thread::sleep, &mut out, done)
     }
 
     /// `POST …/extensions/{ext}/install {nodes, want?}` (thread 10562 [10804]): core's job for each node in
     /// `nodes` (`"all"`, or names), as (node, job).
-    fn install(&self, what: &str, ext: &str, nodes: &Value, want: Option<&str>) -> Result<Vec<(String, String)>> {
+    fn install(&self, ext: &str, nodes: &Value, want: Option<&str>) -> Result<Vec<(String, String)>> {
         let mut body = json!({"nodes": nodes});
         if let Some(w) = want {
             body["want"] = json!(w);
         }
         let path = format!("/v1/workspaces/{{ws}}/extensions/{}/install", super::health::encode(ext));
-        Ok(jobs_of(&self.call(what, "POST", &path, Some(&body))?))
+        Ok(jobs_of(&self.call("POST", &path, Some(&body))?))
     }
 
-    /// `POST …/extensions/{ext}/uninstall {nodes}`: as [`Owner::install`].
-    fn uninstall(&self, what: &str, ext: &str, nodes: &Value) -> Result<Vec<(String, String)>> {
+    /// `POST …/extensions/{ext}/uninstall {nodes}`: as [`Node::install`].
+    fn uninstall(&self, ext: &str, nodes: &Value) -> Result<Vec<(String, String)>> {
         let path = format!("/v1/workspaces/{{ws}}/extensions/{}/uninstall", super::health::encode(ext));
-        Ok(jobs_of(&self.call(what, "POST", &path, Some(&json!({"nodes": nodes})))?))
+        Ok(jobs_of(&self.call("POST", &path, Some(&json!({"nodes": nodes})))?))
+    }
+
+    /// Core's jobs as `Sent`s to follow, leaving out this node's (done here already).
+    fn sent(&self, jobs: Vec<(String, String)>, here: &str, doing: &str) -> Vec<Sent> {
+        jobs.into_iter()
+            .filter(|(m, _)| m != here)
+            .map(|(node, job)| Sent { node, doing: doing.to_string(), job })
+            .collect()
     }
 }
 
-const FOLLOWING: &str = "Following its node";
-/// How long jobs are followed, and how often: within a card's 2 minutes, after what came before.
+/// Core as you, for what only you may do (sign-ins, grants): the command's card, approved on your device, and the
+/// workspace. `what` is said if it couldn't be: "`pointman grant` acts as you, and …".
+fn as_you(board: &Board, card: Card, what: &str) -> Result<(Core, String)> {
+    let core = board
+        .as_person(card)
+        .map_err(|e| said(e.to_string().replacen("this acts as you", &format!("{what} acts as you"), 1)))?;
+    let ws = api::workspace(&core)?;
+    Ok((core, ws))
+}
+
+/// How long jobs are followed, and how often.
 const FOLLOW_WAIT: Duration = Duration::from_secs(60);
 const FOLLOW_TICK: Duration = Duration::from_secs(2);
-
-/// A command's card for changing extensions on nodes: what it does, the routes for that (`changes`), and
-/// following the jobs core sends, up to a card's 100 calls.
-fn nodes_card(summary: String, changes: &[(&str, &str)]) -> Card {
-    let card = changes.iter().fold(Card::new(summary, 100), |c, (m, p)| c.route(m, p));
-    card.route("GET", "/v1/workspaces/{ws}/jobs").route("GET", "/v1/workspaces/{ws}/jobs/{job}")
-}
-
-/// Where `--nodes` reaches, as a card says it.
-fn where_to(pick: &Pick, here: &str) -> String {
-    match pick {
-        Pick::Here => format!("this node ({here})"),
-        Pick::All => "every node".into(),
-        Pick::Named(n) => n.join(", "),
-    }
-}
 
 /// Core's answer to an install or uninstall, `{extension, jobs: [{machine, job}]}`: (node, job) each.
 fn jobs_of(answer: &Value) -> Vec<(String, String)> {
@@ -317,16 +302,6 @@ fn reach(here: &Here, pick: &Pick) -> Result<Reach> {
         _ => Some(json!(others)),
     };
     Ok(r)
-}
-
-impl Owner<'_> {
-    /// Core's jobs as `Sent`s to follow, leaving out this node's (done here already).
-    fn sent(&self, jobs: Vec<(String, String)>, here: &str, doing: &str) -> Vec<Sent> {
-        jobs.into_iter()
-            .filter(|(m, _)| m != here)
-            .map(|(node, job)| Sent { node, doing: doing.to_string(), job })
-            .collect()
-    }
 }
 
 /// What core refused, as RemoteAdmin says it: "server: <core's message>" (api::Core says "<method> <path>:
@@ -418,8 +393,9 @@ impl Raw {
     }
 }
 
-/// Core's newest version of every extension this node may install (cli.py's `_catalogue`): {id: version}.
-fn catalogue(raw: &Raw) -> Result<BTreeMap<String, String>> {
+/// Core's newest version of every extension this node may install, with its name (cli.py's `_catalogue`): {id:
+/// (name, version)}.
+fn catalogue(raw: &Raw) -> Result<BTreeMap<String, (String, String)>> {
     let r = raw.get("/v1/extensions", Duration::from_secs(60), true)?;
     if r.status != 200 {
         return Err(Fail::Unreachable(format!(
@@ -432,9 +408,11 @@ fn catalogue(raw: &Raw) -> Result<BTreeMap<String, String>> {
     Ok(items(&r.json())
         .iter()
         .filter_map(|e| {
-            Some((e["id"].as_str().filter(|s| !s.is_empty())?.to_string(), e["version"].as_str()?.to_string()))
+            let id = e["id"].as_str().filter(|s| !s.is_empty())?.to_string();
+            let version = e["version"].as_str().filter(|v| !v.is_empty())?.to_string();
+            let name = e["name"].as_str().filter(|n| !n.is_empty()).unwrap_or(&id).to_string();
+            Some((id, (name, version)))
         })
-        .filter(|(_, v)| !v.is_empty())
         .collect())
 }
 
@@ -673,67 +651,9 @@ fn turn(state_dir: &Path, id: &str, on: bool) -> Result<()> {
     write_json(&state_dir.join("extensions/enabled.json"), &Value::Object(t))
 }
 
-/// node-allow.toml's `extensions`: what core may install here. Missing or unreadable allows none.
-fn allowed(file: &Path) -> Vec<String> {
-    std::fs::read_to_string(file)
-        .ok()
-        .and_then(|t| t.parse::<toml::Table>().ok())
-        .map(|t| toml_strings(t.get("extensions")))
-        .unwrap_or_default()
-}
-
-/// The extensions this node runs (extensions.py's `wanted`): agent.toml's, plus those added since that
-/// are still allowed, less those turned off.
+/// The extensions this node runs: every one installed, and agent.toml's, less those turned off.
 fn wanted(here: &Here) -> Vec<String> {
-    let t = turned(&here.state_dir);
-    let off = strings(t.get("off"));
-    let mut out: Vec<String> = here.configured.iter().filter(|e| !off.contains(e)).cloned().collect();
-    let ok = allowed(&here.allow_file);
-    for e in strings(t.get("on")) {
-        if !out.contains(&e) && ok.contains(&e) {
-            out.push(e);
-        }
-    }
-    out
-}
-
-/// The allowlist as toml_edit has it (tomlkit's, there), so the rest of the file stays as it was.
-fn allow_doc(file: &Path) -> Result<Option<toml_edit::DocumentMut>> {
-    match std::fs::read_to_string(file) {
-        Ok(t) => Ok(Some(t.parse().with_context(|| format!("{} isn't valid TOML", file.display()))?)),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(e) => Err(e).with_context(|| format!("reading {}", file.display())),
-    }
-}
-
-/// Add an id to the allowlist's `extensions` (only `pointman add`, run by the machine's owner on the
-/// machine, does this: core and the apps never can). False if it was there already.
-fn allow(file: &Path, id: &str) -> Result<bool> {
-    let mut doc = allow_doc(file)?.unwrap_or_default();
-    match doc.get_mut("extensions") {
-        None => {
-            doc["extensions"] = toml_edit::value(toml_edit::Array::from_iter([id]));
-        }
-        Some(item) => {
-            let Some(ids) = item.as_array_mut() else { bail!("extensions in {} isn't a list", file.display()) };
-            if ids.iter().any(|x| x.as_str() == Some(id)) {
-                return Ok(false);
-            }
-            ids.push(id);
-        }
-    }
-    write_keeping(file, &doc.to_string(), 0o600)?;
-    Ok(true)
-}
-
-/// Take an id off the allowlist's `extensions`. False if it wasn't there.
-fn disallow(file: &Path, id: &str) -> Result<bool> {
-    let Some(mut doc) = allow_doc(file)? else { return Ok(false) };
-    let Some(ids) = doc.get_mut("extensions").and_then(|i| i.as_array_mut()) else { return Ok(false) };
-    let Some(at) = ids.iter().position(|x| x.as_str() == Some(id)) else { return Ok(false) };
-    ids.remove(at);
-    write_keeping(file, &doc.to_string(), 0o600)?;
-    Ok(true)
+    crate::extensions::turned_on(&here.extensions_dir, &here.state_dir.join("extensions"), &here.configured)
 }
 
 /// Replace a file in one step, keeping its permissions (health.py's `_write`); a new one gets `mode`.
@@ -893,7 +813,7 @@ fn resolve(raw: &Raw, id: &str, want: Option<&str>) -> Result<Option<String>> {
 /// The one way an extension is installed or upgraded on a node (MB-230; extensions.py's `from_core`): core's
 /// package (its newest, or `version`), fetched with the node's token, its hash checked, and unpacked into
 /// `<extensions_dir>/<id>/<version>` beside any version already there, which goes on running until the node
-/// has started this one. Nothing is allowed or turned on here. A version that didn't start here before is
+/// has started this one. Nothing is turned on here. A version that didn't start here before is
 /// tried again: installing it is asking for that.
 fn from_core(
     raw: &Raw,
@@ -1090,9 +1010,9 @@ fn safe_path(name: &str) -> Option<PathBuf> {
 }
 
 /// `pointman add <folder>`, for development: the owner adds an extension they have (a clone, say) on this
-/// machine (thread 2484 [2512]). Its manifest is read, the folder copied to
-/// `<extensions_dir>/<id>/<version>`, the id put on the allowlist, and it's turned on. Nothing is fetched.
-fn add_local(here: &Here, folder: &Path) -> Result<String> {
+/// machine (thread 2484 [2512]). Its manifest is read, the folder copied to `<extensions_dir>/<id>/<version>`,
+/// and it's turned on. Nothing is fetched.
+fn add_local(here: &Here, folder: &Path) -> Result<(Manifest, PathBuf)> {
     let folder = folder.canonicalize().with_context(|| format!("{}", folder.display()))?;
     let got = Manifest::load(&folder)?;
     let (id, version) = (got.id().to_string(), got.version().to_string());
@@ -1114,7 +1034,8 @@ fn add_local(here: &Here, folder: &Path) -> Result<String> {
     let _ = std::fs::remove_dir_all(&dest);
     std::fs::rename(&tmp, &dest).with_context(|| format!("moving it to {}", dest.display()))?;
     clear_failed(&here.state_dir, &id, &version)?;
-    added(here, &got, &dest)
+    turn(&here.state_dir, &id, true)?;
+    Ok((got, dest))
 }
 
 /// A folder's copy, without .git, __pycache__ or .venv (shutil.copytree with those ignored: links are
@@ -1137,28 +1058,29 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
     Ok(())
 }
 
-/// Allow what was just installed here and turn it on (the owner at the machine), and say so.
-fn added(here: &Here, got: &Manifest, dest: &Path) -> Result<String> {
-    let id = got.id();
-    let allowed_now = allow(&here.allow_file, id)?;
-    turn(&here.state_dir, id, true)?;
-    let mut lines =
-        vec![format!("{} {} added on {}, in {}", got.extension.name, got.version(), here.board.name, dest.display())];
-    if allowed_now {
-        lines.push(format!("{id} is now in extensions in {}", here.allow_file.display()));
-    }
+/// `pointman add`'s line once it's done (James, thread 649 [12177]): the nodes that took it, people-first.
+fn added_line(name: &str, version: &str, nodes: &[String]) -> String {
+    let on = match nodes {
+        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => nodes.join(""),
+    };
+    format!("{name} {version} added on {on}")
+}
+
+/// What this machine says of the copy just added here, after that line: a development copy that's used instead,
+/// and its settings' file (written, every key commented out at its default: MB-383).
+fn notes_here(got: &Manifest, dest: &Path) -> Result<Vec<String>> {
+    let mut lines = vec![];
     let base = dest.parent().unwrap_or(dest);
     if base.join("extension.toml").exists() {
         lines.push(format!("a development copy at {} is used instead", base.display()));
     }
     if got.runs_here() && !crate::extensions::settings::properties(got).is_empty() {
-        // every key in it, commented out at its default (MB-383)
         let root = crate::extensions::settings::default_root();
         let file = crate::extensions::settings::ensure(&root, got).map_err(anyhow::Error::msg)?;
         lines.push(format!("its settings: {}", crate::extensions::settings::tilde(&file)));
     }
-    lines.push(when_it_runs(got, false).into());
-    Ok(lines.join("\n"))
+    Ok(lines)
 }
 
 /// The manifest this machine's node runs `id` from (a development copy, else the newest version it may
@@ -1211,7 +1133,7 @@ fn needs_you(got: &Manifest) {
 /// The apps' install (`extension.install`, MB-351) as the running node does it, up to starting it: the newest
 /// within `want` (None: the range it kept to before; "": any), core's package fetched with the node's token,
 /// checked and unpacked as `pointman add` does, the range kept from then on, and turned on (extensions.py's
-/// `install`). The node has checked its own allowlist first. Blocking: the node runs it off its runtime.
+/// `install`). Blocking: the node runs it off its runtime.
 pub(crate) fn install_for_node(
     server: &str,
     token: &str,
@@ -1241,10 +1163,11 @@ pub(crate) fn turn_off(state_dir: &Path, id: &str) -> Result<()> {
 
 /// `pointman add <name>` (James, thread 2255 [3341]): one command where `pointman core ext add` and
 /// `pointman node add` were, and the extension decides where it goes. Not in the workspace's catalogue
-/// yet: an owner's add brings in its pointman-<name> repo through the GitHub App first. One that runs on
-/// nodes is installed on this one, or on each `--nodes` names (`all`: every one; a job each, that machine's own
-/// allowlist deciding, and each node's line says how it went). One that runs in core (GitHub) has no node: its
-/// sign-in starts, and `--nodes` is ignored. Versions are uv's
+/// yet: its pointman-<name> repo comes in through the GitHub App first. One that runs on nodes is installed on
+/// this one, or on each `--nodes` names (`all`: every one; a job each), and one line says where it went; a node
+/// that didn't take it says why on its own. It's this machine's node that asks core, so there's nothing to
+/// approve, and no machine has a list of extensions to edit (James, thread 649 [12177]). One that runs in core
+/// (GitHub) has no node: its sign-in starts, and `--nodes` is ignored. Versions are uv's
 /// ([3342]): `rota==0.3.0`, `rota>=0.4,<1`, `rota@latest`; the node keeps to the range from then on. For
 /// development, a folder you have is copied in as it is.
 pub fn add(a: AddArgs) -> Result<()> {
@@ -1280,101 +1203,107 @@ pub fn add(a: AddArgs) -> Result<()> {
 
 /// True when a node named didn't take it (each has said why, on its own line).
 fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
-    let this_node = here.only_here(pick);
     let folder = config::expand(Path::new(spec));
     if folder.is_dir() {
-        if !this_node {
+        if !here.only_here(pick) {
             return Err(said("pointman add: a folder is added on this machine only: run it on that one"));
         }
-        println!("{}", add_local(here, &folder)?);
-        needs_you(&Manifest::load(&folder)?);
+        let (got, dest) = add_local(here, &folder)?;
+        println!("{}", added_line(&got.extension.name, got.version(), &[here.board.name.clone()]));
+        for line in notes_here(&got, &dest)? {
+            println!("{line}");
+        }
+        needs_you(&got);
         return Ok(false);
     }
-    let card = nodes_card(
-        format!("Add {spec} to {}", where_to(pick, &here.board.name)),
-        &[
-            ("POST", "/v1/workspaces/{ws}/extensions"),
-            ("POST", "/v1/workspaces/{ws}/extensions/{ext}/sign-in"),
-            ("POST", "/v1/workspaces/{ws}/extensions/{ext}/install"),
-        ],
-    );
-    let owner = Owner::new(&here.board, card);
+    let node = Node::new(&here.board);
     let (name, want) = match github(spec) {
-        Some((o, r)) => {
-            let got = owner.add_extension("Adding a repo", &format!("{o}/{r}"), None)?;
-            println!(
-                "{} {} is in the workspace's catalogue, from {}",
-                py(&got["name"]),
-                py(&got["version"]),
-                py(&got["source"]["repo"])
-            );
-            (s(&got["id"]).to_string(), None)
-        }
+        Some((o, r)) => (s(&node.add_extension(&format!("{o}/{r}"), None)?["id"]).to_string(), None),
         None => parse_spec(spec)?,
     };
     if crate::clients::named(&name).is_some() {
-        return add_client(here, &owner, &name, want.as_deref(), pick);
+        return add_client(here, &node, &name, want.as_deref(), pick);
     }
     // one version asked for: its release, if core hasn't kept it yet (core keeps what it's given)
     let exact = want.as_deref().filter(|w| w.starts_with("==") && !w.contains(',')).map(|w| format!("v{}", &w[2..]));
     let raw = here.raw()?;
-    if !catalogue(&raw)?.contains_key(&name) {
-        let what = format!("{name} isn't one this node can install yet, so `pointman add {name}`");
-        let known = owner.extensions()?;
+    let mut listed = catalogue(&raw)?;
+    if !listed.contains_key(&name) {
+        let known = node.extensions()?;
         let entry = known.iter().find(|e| e["id"] == name.as_str());
         if let Some(e) = entry.filter(|e| e["runs_in"] == "core") {
-            sign_in_in_core(&owner, e)?;
+            sign_in_in_core(&here.board, e)?;
             return Ok(false);
         }
         if entry.is_none() {
-            let got = owner.add_extension(&what, &name, exact.as_deref())?;
-            println!(
-                "{} {} is in the workspace's catalogue, from {}",
-                py(&got["name"]),
-                py(&got["version"]),
-                py(&got["source"]["repo"])
-            );
+            node.add_extension(&name, exact.as_deref())?;
+            listed = catalogue(&raw)?;
         }
     }
-    if this_node {
-        add_on_this_node(here, &raw, &owner, &name, want, exact.as_deref())?;
-        return Ok(false);
-    }
-    // each node named, or every one (James, thread 6914 [9855]; thread 10562 [10804]): this one here, the others by
-    // core's jobs, each followed to how it went
-    const WHAT: &str = "Adding to other nodes";
-    let r = reach(here, pick)?;
-    let mut bad = r.bad;
+    // this one here, the others by core's jobs, each followed to how it went (James, thread 6914 [9855]; thread
+    // 10562 [10804])
+    let r = if here.only_here(pick) { Reach { here: true, send: None, bad: 0 } } else { reach(here, pick)? };
+    let (mut bad, mut took, mut local) = (r.bad, vec![], None);
     if r.here {
-        if let Err(e) = add_on_this_node(here, &raw, &owner, &name, want.clone(), exact.as_deref()) {
-            println!("{}: {e:#}", here.board.name);
-            bad += 1;
+        match add_on_this_node(here, &raw, &node, &name, want.clone(), exact.as_deref()) {
+            Ok(got) => {
+                took.push(here.board.name.clone());
+                local = Some(got);
+            }
+            Err(e) if here.only_here(pick) => return Err(e),
+            Err(e) => {
+                println!("{}: {e:#}", here.board.name);
+                bad += 1;
+            }
         }
     }
-    let mut sent = vec![];
     if let Some(nodes) = &r.send {
         let w = want.as_deref().filter(|w| !w.is_empty()).map(|w| format!(" {w}")).unwrap_or_default();
-        match owner.install(WHAT, &name, nodes, want.as_deref()) {
-            Ok(jobs) => sent = owner.sent(jobs, &here.board.name, &format!("adding {name}{w}")),
+        match node.install(&name, nodes, want.as_deref()) {
+            Ok(jobs) => {
+                bad += node.follow(node.sent(jobs, &here.board.name, &format!("adding {name}{w}")), Some(&mut took))?
+            }
             Err(e) => {
                 println!("{e}");
                 bad += 1;
             }
         }
     }
-    Ok(bad + owner.follow(sent)? > 0)
+    if !took.is_empty() {
+        // this node's copy says what it is; else core's newest within the range, as the others fetch it
+        let (title, version) = match &local {
+            Some((got, _)) => (got.extension.name.clone(), got.version().to_string()),
+            None => {
+                let (title, newest) = listed.get(&name).cloned().unwrap_or_else(|| (name.clone(), "?".into()));
+                (title, resolve(&raw, &name, want.as_deref()).ok().flatten().unwrap_or(newest))
+            }
+        };
+        println!("{}", added_line(&title, &version, &took));
+    }
+    if let Some((got, dest)) = &local {
+        for line in notes_here(got, dest)? {
+            println!("{line}");
+        }
+    }
+    if let Some((got, _)) = &local {
+        if let Some(w) = want.as_deref().filter(|w| !w.is_empty()) {
+            println!("Kept to {name}{w}: pointman upgrade moves it within that, pointman add {name}@latest lets it go");
+        }
+        needs_you(got);
+    }
+    Ok(bad > 0)
 }
 
 /// `pointman add <name>` on this machine's node: core's package, the newest within `want`, checked and
-/// unpacked here, and turned on.
+/// unpacked here, kept to `want` from then on, and turned on.
 fn add_on_this_node(
     here: &Here,
     raw: &Raw,
-    owner: &Owner,
+    node: &Node,
     name: &str,
     mut want: Option<String>,
     exact: Option<&str>,
-) -> Result<()> {
+) -> Result<(Manifest, PathBuf)> {
     if want.is_none() {
         // added again: it keeps the range it had
         want = requirements(&here.state_dir).remove(name);
@@ -1384,18 +1313,14 @@ fn add_on_this_node(
         Err(e) if is(&e, |f| matches!(f, Fail::Unreachable(_) | Fail::Said(_))) => return Err(e),
         Err(e) => {
             let Some(tag) = exact else { return Err(e) };
-            owner.add_extension("Fetching that release", name, Some(tag))?; // kept from now on
+            node.add_extension(name, Some(tag))?; // kept from now on
             resolve(raw, name, want.as_deref())?
         }
     };
     let (got, dest) = from_core(raw, name, &here.extensions_dir, &here.state_dir, pick.as_deref())?;
     set_requirement(&here.state_dir, name, want.as_deref())?;
-    println!("{}", added(here, &got, &dest)?);
-    if let Some(w) = want.as_deref().filter(|w| !w.is_empty()) {
-        println!("Kept to {name}{w}: pointman upgrade moves it within that, pointman add {name}@latest lets it go");
-    }
-    needs_you(&got);
-    Ok(())
+    turn(&here.state_dir, name, true)?;
+    Ok((got, dest))
 }
 
 // ------------------------------------------------------------------------------- clients
@@ -1407,7 +1332,7 @@ const CLIENT_HEARD: &str = "this node tells core within 10 s, and agents on it c
 /// names. Every node: core sends each one a job, this one too, and remembers it for a node that joins later. One
 /// named here is installed by this command; the others by core's jobs. A node where the person installed it
 /// themselves keeps theirs. True when a node didn't take it.
-fn add_client(here: &Here, owner: &Owner, name: &str, want: Option<&str>, pick: &Pick) -> Result<bool> {
+fn add_client(here: &Here, node: &Node, name: &str, want: Option<&str>, pick: &Pick) -> Result<bool> {
     if want.is_some_and(|w| !w.is_empty()) {
         return Err(said(format!(
             "pointman add: {} is installed at npm's newest, so it takes no version: pointman add {name}",
@@ -1433,7 +1358,7 @@ fn add_client(here: &Here, owner: &Owner, name: &str, want: Option<&str>, pick: 
         }
     }
     let Some(nodes) = &r.send else { return Ok(bad > 0) };
-    let sent = match owner.install("Adding to nodes", name, nodes, None) {
+    let sent = match node.install(name, nodes, None) {
         // every node's job is followed, this one's among them
         Ok(jobs) => jobs.into_iter().map(|(node, job)| Sent { node, doing: format!("adding {name}"), job }).collect(),
         Err(e) => {
@@ -1442,7 +1367,7 @@ fn add_client(here: &Here, owner: &Owner, name: &str, want: Option<&str>, pick: 
             vec![]
         }
     };
-    Ok(bad + owner.follow(sent)? > 0)
+    Ok(bad + node.follow(sent, None)? > 0)
 }
 
 /// `pointman remove codex`: the copy `pointman add` installed, off every node or each `--nodes` names, as
@@ -1466,12 +1391,8 @@ fn remove_client(here: &Here, name: &str, pick: &Pick) -> Result<bool> {
         }
     }
     let Some(nodes) = &r.send else { return Ok(bad > 0) };
-    let card = nodes_card(
-        format!("Remove {name} from {}", where_to(pick, &here.board.name)),
-        &[("POST", "/v1/workspaces/{ws}/extensions/{ext}/uninstall")],
-    );
-    let owner = Owner::new(&here.board, card);
-    let sent = match owner.uninstall("Removing from nodes", name, nodes) {
+    let node = Node::new(&here.board);
+    let sent = match node.uninstall(name, nodes) {
         Ok(jobs) => jobs.into_iter().map(|(node, job)| Sent { node, doing: format!("removing {name}"), job }).collect(),
         Err(e) => {
             println!("{e}");
@@ -1479,18 +1400,22 @@ fn remove_client(here: &Here, name: &str, pick: &Pick) -> Result<bool> {
             vec![]
         }
     };
-    Ok(bad + owner.follow(sent)? > 0)
+    Ok(bad + node.follow(sent, None)? > 0)
 }
 
-/// `pointman add github`: it runs in core for the whole workspace, so adding it is signing it in.
-fn sign_in_in_core(owner: &Owner, ext: &Value) -> Result<()> {
+/// `pointman add github`: it runs in core for the whole workspace, so adding it is signing it in, as you: that
+/// one asks on your device.
+fn sign_in_in_core(board: &Board, ext: &Value) -> Result<()> {
     let name = py(&ext["name"]);
     if ext["state"] == "ready" {
         println!("{name} runs in core, for the whole workspace, and it's ready");
         return Ok(());
     }
-    let path = format!("/v1/workspaces/{{ws}}/extensions/{}/sign-in", super::health::encode(s(&ext["id"])));
-    let got = owner.call("this", "POST", &path, Some(&json!({})))?;
+    let card = Card::new(format!("Sign {name} in, for the whole workspace"), 1)
+        .route("POST", "/v1/workspaces/{ws}/extensions/{ext}/sign-in");
+    let (core, ws) = as_you(board, card, "signing it in")?;
+    let path = format!("/v1/workspaces/{ws}/extensions/{}/sign-in", super::health::encode(s(&ext["id"])));
+    let got = core.call("POST", &path, Some(&json!({}))).map_err(|e| said(server_said(&e, "POST", &path)))?;
     match got["url"].as_str().filter(|u| !u.is_empty()) {
         Some(url) => println!("{name} runs in core, for the whole workspace. Sign it in: {url}"),
         None => {
@@ -1512,19 +1437,18 @@ pub fn sign_in(name: &str, nodes_given: &[String]) -> Result<()> {
         _ => json!(nodes::ALL),
     };
     let board = super::board()?;
-    let owner = Owner::new(&board, mcp_servers::sign_in_card(name, &nodes));
-    let (core, ws) = owner.get("`pointman sign-in`").unwrap_or_else(|e| exit(e));
-    mcp_servers::sign_in(core, ws, name, nodes).or_else(|e| exit(format!("pointman sign-in: {e:#}")))
+    let card = mcp_servers::sign_in_card(name, &nodes);
+    let (core, ws) = as_you(&board, card, "`pointman sign-in`").unwrap_or_else(|e| exit(e));
+    mcp_servers::sign_in(&core, &ws, name, nodes).or_else(|e| exit(format!("pointman sign-in: {e:#}")))
 }
 
 /// `pointman grant <name> <handle…>` (`on`), or `revoke` (thread 10562 [10781]): each agent given an extension, an
 /// MCP server or a claude.ai connector, or no longer, as you; a line each, and exit 1 if any didn't take.
 pub fn grant(name: &str, handles: &[String], on: bool) -> Result<()> {
     let board = super::board()?;
-    let owner = Owner::new(&board, mcp_servers::grant_card(name, handles, on));
     let what = if on { "`pointman grant`" } else { "`pointman revoke`" };
-    let (core, ws) = owner.get(what).unwrap_or_else(|e| exit(e));
-    if mcp_servers::grant(core, ws, name, handles, on).unwrap_or_else(|e| exit(format!("{e:#}"))) > 0 {
+    let (core, ws) = as_you(&board, mcp_servers::grant_card(name, handles, on), what).unwrap_or_else(|e| exit(e));
+    if mcp_servers::grant(&core, &ws, name, handles, on).unwrap_or_else(|e| exit(format!("{e:#}"))) > 0 {
         std::process::exit(1);
     }
     Ok(())
@@ -1557,16 +1481,7 @@ pub fn upgrade(a: UpgradeArgs) -> Result<()> {
     let mut trouble = false;
     if !here.only_here(&pick) {
         // the other nodes, by jobs followed to how each went; this one, if named, after them
-        let what = if a.names.is_empty() { "its extensions and the node".to_string() } else { a.names.join(", ") };
-        let card = nodes_card(
-            format!("Upgrade {what} on {}", where_to(&pick, &here.board.name)),
-            &[
-                ("POST", "/v1/workspaces/{ws}/extensions/{ext}/install"),
-                ("GET", "/v1/workspaces/{ws}/health"),
-                ("POST", "/v1/workspaces/{ws}/health/fix"),
-            ],
-        );
-        let owner = Owner::new(&here.board, card);
+        let node = Node::new(&here.board);
         let (mut bad, mut sent, mut local) = (0, Vec::new(), false);
         for n in nodes::targets(&pick, &here.board.name, &workspace_nodes(&here).unwrap_or_else(|e| exit(e))) {
             if let Some(line) = n.unreachable() {
@@ -1575,7 +1490,7 @@ pub fn upgrade(a: UpgradeArgs) -> Result<()> {
             } else if n.here {
                 local = true;
             } else {
-                match upgrade_there(&owner, &n.name, &a.names) {
+                match upgrade_there(&node, &n.name, &a.names) {
                     Ok(mut jobs) => sent.append(&mut jobs),
                     Err(e) => {
                         println!("{}: {e}", n.name);
@@ -1584,7 +1499,7 @@ pub fn upgrade(a: UpgradeArgs) -> Result<()> {
                 }
             }
         }
-        trouble = bad + owner.follow(sent)? > 0;
+        trouble = bad + node.follow(sent, None)? > 0;
         if !local {
             if trouble {
                 std::process::exit(1);
@@ -1690,7 +1605,7 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
             .ok()
             .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
         let shown = now.as_deref().unwrap_or("?");
-        let Some(newest) = latest.get(id) else {
+        let Some((_, newest)) = latest.get(id) else {
             println!("{id} {shown}: not in core's catalogue");
             trouble = trouble || !asked.is_empty();
             continue;
@@ -1733,12 +1648,11 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
 /// `pointman upgrade --nodes studio`: a job for each extension that node runs (or those named), and its node
 /// fetches the newest within the range it keeps to. With no names, the node too, last: an update job (as
 /// Machines' Update button) when its health says it's behind core. The jobs sent, to follow.
-fn upgrade_there(owner: &Owner, node: &str, asked: &[String]) -> Result<Vec<Sent>> {
-    const WHAT: &str = "Upgrading other nodes";
+fn upgrade_there(core: &Node, node: &str, asked: &[String]) -> Result<Vec<Sent>> {
     let names: Vec<String> = if !asked.is_empty() {
         asked.to_vec()
     } else {
-        let mut runs: Vec<String> = owner
+        let mut runs: Vec<String> = core
             .extensions()?
             .iter()
             .filter(|e| items(&e["nodes"]).iter().any(|n| n["machine"] == node))
@@ -1749,7 +1663,7 @@ fn upgrade_there(owner: &Owner, node: &str, asked: &[String]) -> Result<Vec<Sent
     };
     let mut sent = Vec::new();
     for name in &names {
-        let jobs = owner.install(WHAT, name, &json!([node]), None)?;
+        let jobs = core.install(name, &json!([node]), None)?;
         sent.extend(jobs.into_iter().map(|(n, job)| Sent { node: n, doing: format!("upgrading {name}"), job }));
     }
     if !asked.is_empty() {
@@ -1757,7 +1671,7 @@ fn upgrade_there(owner: &Owner, node: &str, asked: &[String]) -> Result<Vec<Sent
     }
     let path = format!("/v1/workspaces/{{ws}}/health?machine={}", super::health::encode(node));
     let health: Vec<Value> =
-        items(&owner.call(WHAT, "GET", &path, None)?).iter().filter(|n| n["machine"] == node).cloned().collect();
+        items(&core.call("GET", &path, None)?).iter().filter(|n| n["machine"] == node).cloned().collect();
     let part = health.iter().flat_map(|n| items(&n["parts"])).find(|p| p["id"] == "node");
     if health.is_empty() {
         println!("{node}: its node hasn't reported its health, so it isn't updated from here: pointman upgrade on it");
@@ -1768,13 +1682,9 @@ fn upgrade_there(owner: &Owner, node: &str, asked: &[String]) -> Result<Vec<Sent
         return Ok(sent);
     };
     let fix = json!({"items": [{"machine": node, "part": "node", "action": "update", "force": false}]});
-    let jobs = owner.call(WHAT, "POST", "/v1/workspaces/{ws}/health/fix", Some(&fix))?;
+    let jobs = core.call("POST", "/v1/workspaces/{ws}/health/fix", Some(&fix))?;
     let [job] = items(&jobs) else { bail!("core answered {} jobs for one fix", items(&jobs).len()) };
-    let doing = format!(
-        "updating its node {} → {} (if its node-allow.toml has upkeep = [\"update\"])",
-        first7(or_q(&part["version"])),
-        first7(or_q(&part["latest"]))
-    );
+    let doing = format!("updating its node {} → {}", first7(or_q(&part["version"])), first7(or_q(&part["latest"])));
     sent.push(Sent { node: node.to_string(), doing, job: py(&job["job"]) });
     Ok(sent)
 }
@@ -1782,9 +1692,10 @@ fn upgrade_there(owner: &Owner, node: &str, asked: &[String]) -> Result<Vec<Sent
 // ------------------------------------------------------------------------------- pointman remove
 
 /// `pointman remove <name>` (James, thread 2255 [3341]): off every node, or each `--nodes` names (thread 10562
-/// [10776]): this one here, the others by core's jobs, each followed to how it went. It's turned off and taken off
-/// this node's allowlist; its files and the workspace's catalogue stay, for a quick add back. An MCP server it had
-/// moved goes back to its client's config. An MCP server of the catalogue's (kind `mcp`) goes from every node.
+/// [10776]): this one here, the others by core's jobs, each followed to how it went, with nothing to approve (James,
+/// thread 649 [12177]). It's turned off; its files and the workspace's catalogue stay, for a quick add back. An MCP
+/// server it had moved goes back to its client's config. An MCP server of the catalogue's (kind `mcp`) goes from
+/// every node.
 pub fn remove(a: RemoveArgs) -> Result<()> {
     let here = Here::load()?;
     let name = &a.name;
@@ -1798,9 +1709,7 @@ pub fn remove(a: RemoveArgs) -> Result<()> {
                  --nodes a,b"
             ));
         }
-        let owner = Owner::new(&here.board, mcp_servers::remove_card(name));
-        let (person, ws) = owner.get("`pointman remove`").unwrap_or_else(|e| exit(e));
-        return mcp_servers::remove(person, ws, name).or_else(|e| exit(format!("pointman remove: {e:#}")));
+        return mcp_servers::remove(&core, &ws, name).or_else(|e| exit(format!("pointman remove: {e:#}")));
     }
     let pick = nodes::pick_all(&a.nodes.nodes).unwrap_or_else(|e| exit(format!("pointman remove: {e}")));
     if crate::clients::named(name).is_some() {
@@ -1813,12 +1722,7 @@ pub fn remove(a: RemoveArgs) -> Result<()> {
     if here.only_here(&pick) {
         return remove_on_this_node(&here, name);
     }
-    const WHAT: &str = "Removing from other nodes";
-    let card = nodes_card(
-        format!("Remove {name} from {}", where_to(&pick, &here.board.name)),
-        &[("POST", "/v1/workspaces/{ws}/extensions/{ext}/uninstall")],
-    );
-    let owner = Owner::new(&here.board, card);
+    let node = Node::new(&here.board);
     let r = reach(&here, &pick).unwrap_or_else(|e| exit(e));
     let mut bad = r.bad;
     if r.here {
@@ -1829,15 +1733,15 @@ pub fn remove(a: RemoveArgs) -> Result<()> {
     }
     let mut sent = vec![];
     if let Some(nodes) = &r.send {
-        match owner.uninstall(WHAT, name, nodes) {
-            Ok(jobs) => sent = owner.sent(jobs, &here.board.name, &format!("turning {name} off")),
+        match node.uninstall(name, nodes) {
+            Ok(jobs) => sent = node.sent(jobs, &here.board.name, &format!("turning {name} off")),
             Err(e) => {
                 println!("{e}");
                 bad += 1;
             }
         }
     }
-    if bad + owner.follow(sent)? > 0 {
+    if bad + node.follow(sent, None)? > 0 {
         std::process::exit(1);
     }
     Ok(())
@@ -1855,22 +1759,21 @@ fn remove_on_this_node(here: &Here, name: &str) -> Result<()> {
     set_requirement(&here.state_dir, name, None)
 }
 
-/// Turned off (the node stops it within 10 s) and off the allowlist, so neither the owner's copy nor core's
-/// package runs here until it's added again. Its files stay, for a quick add back.
+/// Turned off (the node stops it within 10 s), so neither the owner's copy nor core's package runs here until it's
+/// added again. Its files stay, for a quick add back.
 fn remove_local(here: &Here, id: &str) -> Result<String> {
     let was_on = wanted(here).iter().any(|e| e == id);
     turn(&here.state_dir, id, false)?;
-    let was_allowed = disallow(&here.allow_file, id)?;
     let name = &here.board.name;
-    Ok(if !(was_on || was_allowed) {
+    Ok(if !was_on {
         format!("{id} isn't on {name}'s node")
     } else if here.configured.iter().any(|e| e == id) {
         format!(
-            "{id} is off and no longer allowed on {name}. agent.toml's extensions still names it: take it out there \
-             too, then `pointman restart`"
+            "{id} is off on {name}. agent.toml's extensions still names it: take it out there too, then `pointman \
+             restart`"
         )
     } else {
-        format!("{id} is off and no longer allowed on {name}: the node stops it within 10 s")
+        format!("{id} is off on {name}: the node stops it within 10 s")
     })
 }
 
@@ -1943,7 +1846,6 @@ struct Row {
     version: String,
     kind: &'static str,
     on: bool,
-    allowed: bool,
     dev: bool,
     failed: BTreeMap<String, String>,
     want: Option<String>,
@@ -1953,8 +1855,7 @@ struct Row {
 /// didn't fail to start here, or the development copy; a copy that can't be read is listed as broken.
 fn installed_list(here: &Here) -> Vec<Row> {
     let base = &here.extensions_dir;
-    let (on, ok, failed, want) =
-        (wanted(here), allowed(&here.allow_file), failed_versions(&here.state_dir), requirements(&here.state_dir));
+    let (on, failed, want) = (wanted(here), failed_versions(&here.state_dir), requirements(&here.state_dir));
     let mut dirs: Vec<String> = std::fs::read_dir(base)
         .map(|d| {
             d.filter_map(Result::ok)
@@ -1974,7 +1875,6 @@ fn installed_list(here: &Here) -> Vec<Row> {
                 version: "?".into(),
                 kind: "broken",
                 on: false,
-                allowed: ok.contains(&d),
                 dev,
                 failed: bad,
                 want: want.get(&d).cloned(),
@@ -1996,7 +1896,6 @@ fn installed_list(here: &Here) -> Vec<Row> {
             version: m.version().to_string(),
             kind,
             on: on.contains(&id),
-            allowed: ok.contains(&id),
             dev,
             failed: bad,
             want: want.get(&id).cloned(),
@@ -2016,13 +1915,7 @@ fn list_here(here: &Here) -> Result<()> {
         }
     }
     for r in &rows {
-        let state = if r.on {
-            "on"
-        } else if r.allowed {
-            "off"
-        } else {
-            "not allowed"
-        };
+        let state = if r.on { "on" } else { "off" };
         println!("  {:<14} {:<10} {:<9} {state:<12} {}", r.id, r.version, r.kind, latest_column(r, latest.as_ref()));
         for (v, failed) in &r.failed {
             println!("  {:<14} {v} didn't start here: {failed}", "");
@@ -2048,13 +1941,13 @@ fn list_here(here: &Here) -> Result<()> {
 
 /// `pointman list`'s last column: the installed version against core's latest (and the range it's kept
 /// to, which `pointman upgrade` keeps within).
-fn latest_column(r: &Row, latest: Option<&BTreeMap<String, String>>) -> String {
+fn latest_column(r: &Row, latest: Option<&BTreeMap<String, (String, String)>>) -> String {
     if r.dev {
         return "development copy".into();
     }
     let kept = r.want.as_deref().map(|w| format!(" (kept to {w})")).unwrap_or_default();
     let Some(latest) = latest else { return kept.trim().to_string() };
-    match latest.get(&r.id) {
+    match latest.get(&r.id).map(|(_, v)| v) {
         None => "not in core's catalogue".into(),
         Some(core) if *core == r.version => format!("up to date{kept}"),
         Some(core) => format!("{} → {core}{kept}", r.version),
@@ -2434,7 +2327,6 @@ mod tests {
             },
             extensions_dir: dir.join("installed"),
             state_dir: dir.join("state"),
-            allow_file: dir.join("node-allow.toml"),
             configured: vec![],
         }
     }
@@ -2516,14 +2408,16 @@ mod tests {
     }
 
     #[test]
-    fn an_allowlist_behind_a_link_stays_a_link_and_updates_get_their_own_folder() {
+    fn a_file_behind_a_link_stays_a_link() {
         let d = scratch("links");
-        let (real, link) = (d.join("dotfiles-allow.toml"), d.join("node-allow.toml"));
-        std::fs::write(&real, "# mine\nextensions = [\"blender\"]\n").unwrap();
+        let (real, link) = (d.join("dotfiles-config.toml"), d.join("config.toml"));
+        std::fs::write(&real, "# mine\n").unwrap();
+        std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o640)).unwrap();
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        assert!(allow(&link, "resolve").unwrap());
+        write_keeping(&link, "# mine\nmodel = \"o3\"\n", 0o600).unwrap();
         assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
-        assert_eq!(std::fs::read_to_string(&real).unwrap(), "# mine\nextensions = [\"blender\", \"resolve\"]\n");
+        assert_eq!(std::fs::read_to_string(&real).unwrap(), "# mine\nmodel = \"o3\"\n");
+        assert_eq!(std::fs::metadata(&real).unwrap().permissions().mode() & 0o777, 0o640);
         std::fs::remove_dir_all(d).unwrap();
     }
 
@@ -2602,19 +2496,13 @@ mod tests {
         turn(&h.state_dir, "alpha", true).unwrap();
         turn(&h.state_dir, "alpha", false).unwrap();
         assert_eq!(read_json(&h.state_dir.join("extensions/enabled.json")), json!({"on": ["rota"], "off": ["alpha"]}));
-        assert!(wanted(&h).is_empty()); // turned on, but not allowed
-        std::fs::write(&h.allow_file, "# mine\nfolders = [\"/x\"]  # keep\n").unwrap();
-        assert!(allow(&h.allow_file, "rota").unwrap());
-        assert!(!allow(&h.allow_file, "rota").unwrap());
-        assert_eq!(
-            std::fs::read_to_string(&h.allow_file).unwrap(),
-            "# mine\nfolders = [\"/x\"]  # keep\nextensions = [\"rota\"]\n"
-        );
+        // what's installed runs, less what's turned off, with no allowlist (James, thread 649 [12181])
+        manifest(&h.extensions_dir.join("alpha/1.0.0"), "alpha", "1.0.0", RUNS);
         assert_eq!(wanted(&h), ["rota"]);
-        assert!(disallow(&h.allow_file, "rota").unwrap() && !disallow(&h.allow_file, "rota").unwrap());
-        assert!(std::fs::read_to_string(&h.allow_file).unwrap().starts_with("# mine\nfolders = [\"/x\"]  # keep\n"));
-        std::fs::write(&h.allow_file, "extensions = \"rota\"\n").unwrap();
-        assert!(allow(&h.allow_file, "x").unwrap_err().to_string().contains("isn't a list"));
+        turn(&h.state_dir, "rota", false).unwrap();
+        assert!(wanted(&h).is_empty());
+        turn(&h.state_dir, "alpha", true).unwrap();
+        assert_eq!(wanted(&h), ["alpha"]);
         std::fs::remove_dir_all(dir).ok();
     }
 
@@ -2628,26 +2516,24 @@ mod tests {
         manifest(&h.extensions_dir.join("resolve"), "resolve", "0.1.0", RUNS);
         std::fs::create_dir_all(h.extensions_dir.join("broken/0.1.0")).unwrap();
         std::fs::write(h.extensions_dir.join("broken/0.1.0/extension.toml"), "not toml [").unwrap();
-        std::fs::write(&h.allow_file, "extensions = [\"karpathy\"]\n").unwrap();
+        turn(&h.state_dir, "karpathy", false).unwrap(); // `pointman remove karpathy`
         write_json(&h.state_dir.join("extensions/failed.json"), &json!({"blender": {"0.2.0": "no answer in 30 s"}}))
             .unwrap();
         let rows = installed_list(&h);
-        let shown: Vec<String> = rows
-            .iter()
-            .map(|r| format!("{} {} {} {} {} {}", r.id, r.version, r.kind, r.on, r.allowed, r.dev))
-            .collect();
+        let shown: Vec<String> =
+            rows.iter().map(|r| format!("{} {} {} {} {}", r.id, r.version, r.kind, r.on, r.dev)).collect();
         assert_eq!(
             shown,
             [
-                "blender 0.1.0 process true false false",
-                "broken ? broken false false false",
-                "karpathy 0.2.0 behavior false true false",
-                "resolve 0.1.0 process false false true"
+                "blender 0.1.0 process true false",
+                "broken ? broken false false",
+                "karpathy 0.2.0 behavior false false",
+                "resolve 0.1.0 process true true"
             ]
         );
         assert_eq!(rows[0].failed["0.2.0"], "no answer in 30 s");
-        let latest =
-            BTreeMap::from([("blender".to_string(), "0.2.0".to_string()), ("karpathy".into(), "0.2.0".into())]);
+        let entry = |v: &str| ("Blender".to_string(), v.to_string());
+        let latest = BTreeMap::from([("blender".to_string(), entry("0.2.0")), ("karpathy".into(), entry("0.2.0"))]);
         let col: Vec<String> = rows.iter().map(|r| latest_column(r, Some(&latest))).collect();
         assert_eq!(col, ["0.1.0 → 0.2.0", "not in core's catalogue", "up to date", "development copy"]);
         let kept = Row { want: Some("==0.1.0".into()), ..rows.into_iter().next().unwrap() };
@@ -2656,7 +2542,7 @@ mod tests {
     }
 
     #[test]
-    fn a_development_copy_is_copied_in_and_allowed() {
+    fn a_development_copy_is_copied_in_and_turned_on() {
         let dir = scratch("dev");
         let h = here(&dir);
         let src = dir.join("src/mine");
@@ -2664,17 +2550,11 @@ mod tests {
         std::fs::write(src.join("SKILL.md"), "Be brief.").unwrap();
         std::fs::create_dir_all(src.join(".git")).unwrap();
         std::fs::create_dir_all(src.join("__pycache__")).unwrap();
-        let said = add_local(&h, &src).unwrap();
-        let dest = h.extensions_dir.join("mine/0.3.0");
-        assert_eq!(
-            said,
-            format!(
-                "MINE 0.3.0 added on studio, in {}\nmine is now in extensions in {}\nevery agent on this node gets it \
-                 from its next wake",
-                dest.display(),
-                h.allow_file.display()
-            )
-        );
+        let (got, dest) = add_local(&h, &src).unwrap();
+        assert_eq!(dest, h.extensions_dir.join("mine/0.3.0"));
+        assert_eq!(added_line(&got.extension.name, got.version(), &["studio".into()]), "MINE 0.3.0 added on studio");
+        assert!(notes_here(&got, &dest).unwrap().is_empty(), "a behaviour has no settings");
+        assert_eq!(wanted(&h), ["mine"]);
         assert!(dest.join("SKILL.md").exists() && !dest.join(".git").exists() && !dest.join("__pycache__").exists());
         let again = add_local(&h, &dest).unwrap_err().to_string();
         assert!(again.ends_with("is already where mine 0.3.0 is installed"), "{again}");
@@ -2821,6 +2701,13 @@ mod tests {
         assert_eq!(repr("a'b\"c\\"), "'a\\'b\"c\\\\'");
         assert_eq!(first7("ccccccccccc"), "ccccccc");
         assert_eq!(first7("?"), "?");
+        // James, thread 649 [12177]: one line, people-first
+        let nodes = |n: &[&str]| n.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            added_line("Camera", "0.1.0", &nodes(&["mac-m4", "nixos"])),
+            "Camera 0.1.0 added on mac-m4 and nixos"
+        );
+        assert_eq!(added_line("Camera", "0.1.0", &nodes(&["a", "b", "c"])), "Camera 0.1.0 added on a, b and c");
         assert_eq!(py(&json!(null)), "None");
         assert_eq!(py(&json!("job_1")), "job_1");
         assert!(

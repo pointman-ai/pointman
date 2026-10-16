@@ -120,7 +120,7 @@ async fn the_docs_are_published_with_the_spacesheep_cli() {
         ),
     )
     .unwrap();
-    std::fs::write(dir.path("allow.toml"), "extensions = []\n").unwrap();
+    std::fs::write(dir.path("allow.toml"), "").unwrap();
     for d in ["ext", "state", "sdk"] {
         std::fs::create_dir_all(dir.path(d)).unwrap();
     }

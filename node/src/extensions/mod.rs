@@ -2,10 +2,10 @@
 //! one): which run here, their processes, the jobs core sends them, what they add to agents' runs,
 //! and what the node reports of them.
 //!
-//! - **The Python node's files, as they are:** agent.toml's `extensions`, node-allow.toml's
-//!   `extensions`, and in the node's state folder `extensions/enabled.json`, `requirements.json` and
-//!   `failed.json`, and each extension's own folder (its state, log and checkpoints). So the switch from
-//!   one node to the other changes nothing an extension keeps.
+//! - **Which run:** every one installed, and agent.toml's `extensions`, less those turned off
+//!   ([`turned_on`]; James, thread 649 [12181]: there's no allowlist). The node's state folder keeps
+//!   `extensions/enabled.json`, `requirements.json` and `failed.json`, and each extension's own folder (its
+//!   state, log and checkpoints), as the Python node kept them.
 //! - **Settings, a folder each** ([`settings`], MB-383): `~/.config/pointman/extensions/<id>/config.toml`,
 //!   written and checked as it starts (one that's wrong is kept stopped, and node health says why), and
 //!   looked at every 2 s: an edit starts it again. agent.toml's `[extension_settings]` moved there once.
@@ -24,8 +24,8 @@
 //!   extensions with `[sessions]` (rota) around every run the waker starts.
 //! - **Panes** (docs/dev/panes.md): `pane.open` is taken while a running extension has `[[panes]]`, and
 //!   each pane is fed from its extension ([`panes`]).
-//! - **Added and removed from the apps** (`extension.install`, `extension.remove`), when the node's own
-//!   allowlist names the extension ([`install`]).
+//! - **Added and removed from the apps** and by `pointman add` (`extension.install`, `extension.remove`;
+//!   [`install`]).
 //! - **MCP servers for sessions** (`[mcp]`): their sign-ins, tokens and sessions ([`mcp`]).
 //! - **The docs:** core's `docs.publish`, while agent.toml's `docs_repo` says this node publishes them
 //!   with the Spacesheep CLI ([`crate::docs_publish`]).
@@ -154,7 +154,6 @@ pub struct Options {
     /// the Python node's state folder (STATE_DIR): `extensions/…` in it
     pub state_dir: PathBuf,
     pub agent_config: PathBuf,
-    pub allow_file: PathBuf,
     /// every extension's settings folder is in this (`~/.config/pointman/extensions`, settings.rs)
     pub config_dir: PathBuf,
     pub node: String,
@@ -306,6 +305,28 @@ fn read_json(path: &Path) -> Value {
 
 /// The folder an extension runs from, in `dir` with the node's extensions state in `state`: a development
 /// copy, else the newest installed version within its range that hasn't failed to start here.
+/// The extensions that run here, and whose behaviours and `[permissions] rules` every run here gets (James, thread
+/// 649 [12181]: no allowlist): `configured` (agent.toml's `extensions`), then every one installed in `dir`, less
+/// those turned off in `state` (`enabled.json`'s `off`: `pointman remove` and the apps' remove), each once. Only
+/// `dir`'s names are read, never a development copy linked from elsewhere.
+pub fn turned_on(dir: &Path, state: &Path, configured: &[String]) -> Vec<String> {
+    let off = strings(read_json(&state.join("enabled.json")).get("off"));
+    let mut installed: Vec<String> = std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .collect();
+    installed.sort();
+    let mut out: Vec<String> = Vec::new();
+    for id in configured.iter().chain(&installed) {
+        if crate::behaviors::valid_id(id) && !off.contains(id) && !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
 fn root_in(dir: &Path, state: &Path, id: &str) -> Option<PathBuf> {
     let base = dir.join(id);
     if base.join("extension.toml").exists() {
@@ -458,35 +479,15 @@ impl Extensions {
             .unwrap_or_default()
     }
 
-    /// node-allow.toml's `extensions`: what core may install here. Missing or unreadable allows none.
-    fn allowed(&self) -> Vec<String> {
-        std::fs::read_to_string(&self.opts.allow_file)
-            .ok()
-            .and_then(|t| t.parse::<toml::Table>().ok())
-            .and_then(|t| t.get("extensions").and_then(|e| e.as_array()).cloned())
-            .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
-            .unwrap_or_default()
-    }
-
-    /// The extensions this node runs: agent.toml's `extensions`, plus those added since that are
-    /// still allowed, less those turned off (extensions.py's `wanted`).
+    /// The extensions this node runs ([`turned_on`]).
     pub fn wanted(&self) -> Vec<String> {
-        let turned = read_json(&self.ext_state().join("enabled.json"));
-        let off = strings(turned.get("off"));
         let configured: Vec<String> = self
             .agent_toml()
             .get("extensions")
             .and_then(|e| e.as_array())
             .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
             .unwrap_or_default();
-        let mut out: Vec<String> = configured.into_iter().filter(|e| !off.contains(e)).collect();
-        let ok = self.allowed();
-        for e in strings(turned.get("on")) {
-            if !out.contains(&e) && ok.contains(&e) {
-                out.push(e);
-            }
-        }
-        out.retain(|e| crate::behaviors::valid_id(e));
+        let mut out = turned_on(&self.opts.extensions_dir, &self.ext_state(), &configured);
         // beside the Python node, only what agent.toml's `moved` gives this one (config.py's `moved`):
         // the rest it still runs, and two processes mustn't share one extension's state
         if let Some(moved) = self.agent_toml().get("moved").and_then(|m| m.as_array()).cloned() {
@@ -2055,7 +2056,6 @@ for line in sys.stdin:
                 extensions_dir: dir.join("ext"),
                 state_dir: dir.join("state"),
                 agent_config: dir.join("agent.toml"),
-                allow_file: dir.join("allow.toml"),
                 config_dir: dir.join("config"),
                 node: "studio".into(),
                 machine: "studio".into(),
@@ -2222,7 +2222,6 @@ for line in sys.stdin:
                 extensions_dir: dir.join("ext"),
                 state_dir: dir.join("state"),
                 agent_config: dir.join("agent.toml"),
-                allow_file: dir.join("allow.toml"),
                 config_dir: dir.join("config"),
                 node: "studio".into(),
                 machine: "studio".into(),
@@ -2306,7 +2305,6 @@ for line in sys.stdin:
                 extensions_dir: dir.join("ext"),
                 state_dir: dir.join("state"),
                 agent_config: dir.join("agent.toml"),
-                allow_file: dir.join("allow.toml"),
                 config_dir: dir.join("config"),
                 node: "studio".into(),
                 machine: "studio".into(),

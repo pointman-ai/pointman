@@ -1,8 +1,8 @@
 //! Agents spawned, renamed and despawned on the board (MB-349; the Python node's `handle_spawn`,
 //! `handle_rename` and `handle_despawn`): the jobs `spawn`, `rename_agent` and `despawn`.
 //!
-//! - **spawn** (a /spawn post): the agent's folder, made inside a root this node allows (node-allow.toml,
-//!   never core's word), and its own board token in `<agents_dir>/<handle>.token`, where wakes find it.
+//! - **spawn** (a /spawn post): the agent's folder, any absolute one, made if it isn't there (James, thread 649
+//!   [12181]: no list of folders), and its own board token in `<agents_dir>/<handle>.token`, where wakes find it.
 //!   Then core's `ready` says hello to it in the thread, and closes the job itself: the node doesn't
 //!   report it again. Core keeps the agent's type, model and folder for its wakes, so there's no
 //!   wake.toml here.
@@ -29,7 +29,7 @@ use crate::proto::Command;
 use crate::runs::off_runtime;
 use crate::sessions;
 use crate::stream::Stream;
-use crate::wakes::{Allow, Waker};
+use crate::wakes::Waker;
 
 /// The job kinds this module answers.
 pub const KINDS: [&str; 3] = ["spawn", "despawn", "rename_agent"];
@@ -48,8 +48,6 @@ fn board_handle(h: &str) -> bool {
 }
 
 pub struct Options {
-    /// node-allow.toml: the roots a spawned agent's folder must be inside.
-    pub allow_file: PathBuf,
     /// Where a spawn's client is found (clients.rs), as wakes find it.
     pub clients: clients::Search,
     /// This machine, as `pm add <client> --nodes` names it when its client isn't installed.
@@ -105,14 +103,7 @@ impl Spawns {
         }
         let folder = match off_runtime(|| self.make_folder(kind, dir)) {
             Ok(f) => f,
-            Err(e) => {
-                // only outside the folders allowed here: core asks a person, else starts it in ~/agents
-                let outside = off_runtime(|| {
-                    Allow::load(&self.opts.allow_file).map(|a| a.outside_roots(dir)).unwrap_or(false)
-                });
-                let result = outside.then(|| serde_json::json!({"folder_not_allowed": dir}));
-                return Outcome { status: "failed", message: e, result };
-            }
+            Err(e) => return failed(e),
         };
         let (status, body) = match self.core(&format!("/v1/node/agent/spawns/{id}/token")).await {
             Ok(r) => r,
@@ -137,19 +128,13 @@ impl Spawns {
         Outcome { status: FINISHED_IN_CORE, message: format!("@{handle} is ready"), result: None }
     }
 
-    /// The agent's folder, made where this node allows one, once the node can run its kind here: its client
-    /// installed (clients.rs).
+    /// The agent's folder, made, once the node can run its kind here: its client installed (clients.rs).
     fn make_folder(&self, kind: &str, dir: &str) -> Result<PathBuf, String> {
-        let allow = Allow::load(&self.opts.allow_file)?;
         clients::check(&self.opts.clients, kind, &self.opts.machine)?;
         if dir.trim().is_empty() {
             return Err("the spawn doesn't say which folder".into());
         }
-        let folder = allow.check_new_folder(dir)?;
-        std::fs::create_dir_all(&folder).map_err(|e| format!("making {}: {e}", folder.display()))?;
-        // made: now the check every wake makes
-        allow.check_folder(dir)?;
-        Ok(folder)
+        crate::wakes::agent_folder(dir)
     }
 
     fn rename(&self, old: &str, new: &str) -> Outcome {
@@ -302,44 +287,21 @@ mod tests {
         d.canonicalize().unwrap()
     }
 
-    fn allow(d: &Path, roots: &[&Path]) -> Allow {
-        let file = d.join("node-allow.toml");
-        let folders: Vec<String> = roots.iter().map(|r| format!("{:?}", r.to_string_lossy())).collect();
-        std::fs::write(&file, format!("folders = [{}]\n", folders.join(", "))).unwrap();
-        Allow::load(&file).unwrap()
-    }
-
+    /// James, thread 649 [12181]: no list of folders. Any absolute folder, made if it isn't there, and through a
+    /// symlink as it resolves; never a relative one.
     #[test]
-    fn a_new_folder_is_checked_at_its_nearest_ancestor() {
+    fn a_spawn_goes_in_any_absolute_folder_made_if_need_be() {
         let d = scratch("new");
-        let root = d.join("agents");
-        std::fs::create_dir_all(&root).unwrap();
         std::fs::create_dir_all(d.join("outside")).unwrap();
-        std::os::unix::fs::symlink(d.join("outside"), root.join("link")).unwrap();
-        let a = allow(&d, &[&root]);
+        std::os::unix::fs::symlink(d.join("outside"), d.join("link")).unwrap();
         let s = |p: &Path| p.to_string_lossy().into_owned();
-        // inside, two levels that don't exist yet
-        assert_eq!(a.check_new_folder(&s(&root.join("scout/work"))).unwrap(), root.join("scout/work"));
-        // the root itself
-        assert_eq!(a.check_new_folder(&s(&root)).unwrap(), root);
-        // outside: named with what to run
-        let e = a.check_new_folder(&s(&d.join("elsewhere/x"))).unwrap_err();
-        assert!(e.contains("isn't inside a folder this node allows") && e.contains("pointman allow --folder"), "{e}");
-        // through a symlink out of the root
-        let e = a.check_new_folder(&s(&root.join("link/x"))).unwrap_err();
-        assert!(e.contains("resolves to") && e.contains("outside"), "{e}");
-        // climbing out below what exists
-        let e = a.check_new_folder(&s(&root.join("new/../../outside/x"))).unwrap_err();
-        assert!(e.contains("climbs out"), "{e}");
-        // relative
-        assert!(a.check_new_folder("agents/x").unwrap_err().contains("isn't an absolute path"));
-        // what core asks a person about: only outside the roots, never a bad path
-        assert!(a.outside_roots(&s(&d.join("elsewhere/x"))) && a.outside_roots(&s(&root.join("link/x"))));
-        assert!(!a.outside_roots(&s(&root.join("scout/work"))) && !a.outside_roots("agents/x"));
-        assert!(!a.outside_roots(&s(&root.join("new/../../outside/x"))));
-        // no roots at all
-        let none = Allow::load(&d.join("missing.toml")).unwrap();
-        assert!(none.check_new_folder(&s(&root.join("x"))).unwrap_err().starts_with("this node allows no folders"));
+        let made = crate::wakes::agent_folder(&s(&d.join("elsewhere/scout/work"))).unwrap();
+        assert_eq!(made, d.join("elsewhere/scout/work"));
+        assert!(made.is_dir());
+        assert_eq!(crate::wakes::agent_folder(&s(&d.join("link/x"))).unwrap(), d.join("outside/x"));
+        assert!(crate::wakes::agent_folder("agents/x").unwrap_err().contains("isn't an absolute path"));
+        std::fs::write(d.join("file"), "").unwrap();
+        assert!(crate::wakes::agent_folder(&s(&d.join("file"))).is_err());
         std::fs::remove_dir_all(&d).ok();
     }
 
@@ -377,7 +339,6 @@ mod tests {
         }
         let s = Spawns::new(
             Options {
-                allow_file: d.join("node-allow.toml"),
                 clients: clients::Search::here(None),
                 machine: "studio".into(),
                 agents_dir: d.join("agents"),

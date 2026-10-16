@@ -142,31 +142,27 @@ async fn report(core: &mut Mock, job: i64) -> Value {
         .clone()
 }
 
-fn allow_with(dir: &Scratch, terminals: &str, questions: bool) -> String {
+/// Its allowlist: both kinds of terminal open with none (James, thread 649 [12181]); only questions are in it.
+fn allow_with(dir: &Scratch, questions: bool) -> String {
     let file = dir.path("allow.toml");
-    std::fs::write(&file, format!("folders = []\nterminals = {terminals}\nquestions = {questions}\n")).unwrap();
+    std::fs::write(&file, format!("questions = {questions}\n")).unwrap();
     file.to_string_lossy().into_owned()
 }
 
-fn allow(dir: &Scratch, terminals: &str) -> String {
-    allow_with(dir, terminals, false)
+fn allow(dir: &Scratch) -> String {
+    allow_with(dir, false)
 }
 
 /// The node, taking terminals and questions, with its own key, allowlist and /bin/sh.
-fn node(dir: &Scratch, core: &Mock, terminals: &str, extra: &[&str]) -> Node {
-    let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(dir, terminals));
-    let mut args = vec![
-        "--kinds",
-        "node_ping,terminal.open,session.answer",
-        "--machine",
-        MACHINE,
-        "--key-file",
-        &key,
-        "--allow-file",
-        &allow,
-        "--shell",
-        "/bin/sh",
-    ];
+fn node(dir: &Scratch, core: &Mock, extra: &[&str]) -> Node {
+    node_taking(dir, core, "node_ping,terminal.open,session.answer", extra)
+}
+
+/// As [`node`], taking `kinds`.
+fn node_taking(dir: &Scratch, core: &Mock, kinds: &str, extra: &[&str]) -> Node {
+    let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(dir));
+    let mut args =
+        vec!["--kinds", kinds, "--machine", MACHINE, "--key-file", &key, "--allow-file", &allow, "--shell", "/bin/sh"];
     args.extend_from_slice(extra);
     Node::start(dir, &core.url(), TOKEN, &args)
 }
@@ -188,7 +184,7 @@ fn alive(pid: i32) -> bool {
 async fn a_shell_types_resizes_and_closes_without_logging_a_byte() {
     let dir = Scratch::new("tshell");
     let mut core = Mock::start(Opts::default()).await;
-    let node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let node = node(&dir, &core, &[]);
     let (_, hello, _, ctl) = core.hello(5.0).await.expect("hello");
     assert_eq!(hello["kinds"], json!(["node_ping", "terminal.open", "session.answer"]));
     let mut app = App::new(&dir.path("secret.key"), 1, "shell");
@@ -274,7 +270,7 @@ async fn records(core: &mut Mock, want: &[(&str, &str)]) -> Vec<Value> {
 async fn osc_7501_in_a_shell_reaches_core_as_records() {
     let dir = Scratch::new("tneeds");
     let mut core = Mock::start(Opts::default()).await;
-    let _node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let _node = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
     // first, once shells left by a node before are carried on (10 s), the empty set: what it had is gone
     let first = core.call(20.0, |f| f["method"] == "PUT" && f["path"] == "/v1/node/needs").await.expect("a report");
@@ -330,7 +326,7 @@ async fn osc_7501_in_a_shell_reaches_core_as_records() {
 async fn frames_are_taken_once_in_order_and_only_under_the_key() {
     let dir = Scratch::new("tturn");
     let mut core = Mock::start(Opts::default()).await;
-    let node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let node = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
 
     // the same frame again: typed once
@@ -378,33 +374,20 @@ async fn frames_are_taken_once_in_order_and_only_under_the_key() {
 }
 
 #[tokio::test]
-async fn terminals_are_refused_unless_allowed_and_keys_are_one_use() {
+async fn terminals_open_with_no_allowlist_and_keys_are_one_use() {
     let dir = Scratch::new("trefuse");
     let mut core = Mock::start(Opts::default()).await;
-    let _node = node(&dir, &core, r#"["session"]"#, &[]);
+    let _node = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let app = App::new(&dir.path("secret.key"), 4, "shell");
 
-    // shells aren't allowed here: refused, and the app hears why
-    ctl.send(Ctl::Send(open_shell(601, "term_r1", &app, &dir.0))).unwrap();
-    let closed = ctl_frame(&mut core, "term_r1", "closed", 5.0).await;
-    assert!(closed["reason"].as_str().unwrap().contains("doesn't open shell terminals"));
-    let failed = report(&mut core, 601).await;
-    assert_eq!(failed["status"], "failed");
-    assert!(failed["message"].as_str().unwrap().contains("doesn't open shell terminals"), "{failed}");
-    // nor sessions when only shells are; nor anything when the file isn't valid
-    allow(&dir, r#"["shell"]"#);
-    let s = App::new(&dir.path("secret.key"), 30, "session");
-    ctl.send(Ctl::Send(json!({"t": "command", "id": 611, "kind": "terminal.open", "params": {
-        "terminal": "term_r11", "kind": "session", "handle": "scene", "sealed_key": s.sealed}})))
-        .unwrap();
-    assert!(report(&mut core, 611).await["message"].as_str().unwrap().contains("doesn't open session terminals"));
+    // an allowlist that isn't valid refuses everything (the file is read at each open)
     std::fs::write(dir.path("allow.toml"), "terminals = [\"shell\"\n").unwrap();
     ctl.send(Ctl::Send(open_shell(612, "term_r12", &App::new(&dir.path("secret.key"), 31, "shell"), &dir.0))).unwrap();
     assert!(report(&mut core, 612).await["message"].as_str().unwrap().contains("isn't valid"));
 
-    // allowed now (the file is read at each open)
-    allow(&dir, r#"["session", "shell"]"#);
+    // an old `terminals` that names no kind is ignored: both open on every node (James, thread 649 [12181])
+    std::fs::write(dir.path("allow.toml"), "terminals = []\n").unwrap();
     ctl.send(Ctl::Send(open_shell(602, "term_r2", &app, &dir.0))).unwrap();
     ctl_frame(&mut core, "term_r2", "opened", 5.0).await;
     // the same key again, even for another id: refused
@@ -470,7 +453,7 @@ async fn closes_within(core: &mut Mock, id: &str, secs: f64) -> bool {
 async fn a_shell_stays_while_no_app_looks_and_a_lost_stream_closes_the_rest() {
     let dir = Scratch::new("tidle");
     let mut core = Mock::start(Opts::default()).await;
-    let node = node(&dir, &core, r#"["shell"]"#, &["--terminal-idle-secs", "2"]);
+    let node = node(&dir, &core, &["--terminal-idle-secs", "2"]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
 
     // nothing from the app for twice the idle time, printing all the while: still open
@@ -513,7 +496,7 @@ async fn a_session_still_closes_as_idle() {
         h.screen = "> ".into();
     }
     let mut core = Mock::start(Opts::default()).await;
-    let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(&dir, r#"["session"]"#));
+    let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(&dir));
     let args = ["--kinds", "terminal.open", "--machine", MACHINE, "--key-file", &key, "--allow-file", &allow];
     let more = ["--herdr-session", "fk", "--terminal-idle-secs", "2"];
     let _node =
@@ -536,7 +519,7 @@ async fn a_session_still_closes_as_idle() {
 async fn an_app_comes_back_to_the_shell_it_left() {
     let dir = Scratch::new("treattach");
     let mut core = Mock::start(Opts::default()).await;
-    let node = node(&dir, &core, r#"["shell"]"#, &["--terminal-idle-secs", "1"]);
+    let node = node(&dir, &core, &["--terminal-idle-secs", "1"]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let (id, byte) = ("term_b1", 107);
     let mut app = App::new(&dir.path("secret.key"), byte, "shell");
@@ -573,7 +556,7 @@ async fn an_app_comes_back_to_the_shell_it_left() {
 async fn closing_ends_every_job_the_shell_started() {
     let dir = Scratch::new("tjobs");
     let mut core = Mock::start(Opts::default()).await;
-    let _node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let _node = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let mut app = App::new(&dir.path("secret.key"), 70, "shell");
     ctl.send(Ctl::Send(open_shell(720, "term_j1", &app, &dir.0))).unwrap();
@@ -722,7 +705,7 @@ async fn questions_become_cards_and_answers_choose_on_screen() {
         h.screen = ASKING.into();
     }
     let mut core = Mock::start(Opts::default()).await;
-    let allow = allow_with(&dir, r#"["session"]"#, false);
+    let allow = allow_with(&dir, false);
     let node = node_on_herdr(&dir, &core, &xdg, "terminal.open,session.answer", &allow);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
 
@@ -731,7 +714,7 @@ async fn questions_become_cards_and_answers_choose_on_screen() {
     assert!(core.history.lock().unwrap().iter().all(|f| f["path"] != "/v1/node/questions"));
     ctl.send(Ctl::Send(answer(800, "q_1", "1"))).unwrap();
     assert!(report(&mut core, 800).await["message"].as_str().unwrap().contains("questions = true"));
-    allow_with(&dir, r#"["session"]"#, true);
+    allow_with(&dir, true);
 
     // the question comes to core once, as read off the screen, without the option that stops it asking
     let posted =
@@ -809,7 +792,7 @@ async fn questions_become_cards_and_answers_choose_on_screen() {
     // switched off: what's on a card is gone
     let next = core.call(10.0, |f| f["path"] == "/v1/node/questions").await.unwrap();
     assert!(next["body"]["text"].as_str().unwrap().contains("rm -rf /"));
-    allow_with(&dir, r#"["session"]"#, false);
+    allow_with(&dir, false);
     let gone = core.call(10.0, |f| f["path"] == "/v1/node/questions/q_4").await.unwrap();
     assert_eq!(gone["body"], json!({"state": "gone"}));
     // the question is never in the log
@@ -826,7 +809,7 @@ async fn a_session_is_watched_then_typed_into_after_keys_on() {
         h.screen = "⏺ Reading the files\n  Yes, three of them\n> ".into();
     }
     let mut core = Mock::start(Opts::default()).await;
-    let allow = allow(&dir, r#"["session"]"#);
+    let allow = allow(&dir);
     let node = node_on_herdr(&dir, &core, &xdg, "terminal.open", &allow);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let mut app = App::new(&dir.path("secret.key"), 9, "session");
@@ -919,7 +902,7 @@ fn sha256_hex(b: &[u8]) -> String {
 }
 
 /// An allowlist with these devices pinned for ws_1 (so shell, keys and answer need a signature).
-fn pinned(dir: &Scratch, terminals: &str, questions: bool, phones: &[&Phone]) -> String {
+fn pinned(dir: &Scratch, questions: bool, phones: &[&Phone]) -> String {
     let file = dir.path("allow.toml");
     let devices: String = phones
         .iter()
@@ -930,8 +913,7 @@ fn pinned(dir: &Scratch, terminals: &str, questions: bool, phones: &[&Phone]) ->
             )
         })
         .collect();
-    std::fs::write(&file, format!("terminals = {terminals}\nquestions = {questions}\nworkspace = \"ws_1\"\n{devices}"))
-        .unwrap();
+    std::fs::write(&file, format!("questions = {questions}\nworkspace = \"ws_1\"\n{devices}")).unwrap();
     file.to_string_lossy().into_owned()
 }
 
@@ -966,8 +948,7 @@ async fn shells_open_only_when_a_pinned_device_signs() {
     let mut core = Mock::start(Opts::default()).await;
     let phone = Phone::new(11);
     let stranger = Phone::new(12);
-    let (key, allow) =
-        (dir.path("secret.key").to_string_lossy().into_owned(), pinned(&dir, r#"["shell"]"#, false, &[&phone]));
+    let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), pinned(&dir, false, &[&phone]));
     let _node = Node::start(
         &dir,
         &core.url(),
@@ -1109,7 +1090,7 @@ async fn answers_need_a_pinned_devices_signature() {
     }
     let mut core = Mock::start(Opts::default()).await;
     let phone = Phone::new(21);
-    let allow = pinned(&dir, r#"["session"]"#, true, &[&phone]);
+    let allow = pinned(&dir, true, &[&phone]);
     let _node = node_on_herdr(&dir, &core, &xdg, "session.answer", &allow);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     core.call(10.0, |f| f["path"] == "/v1/node/questions").await.unwrap();
@@ -1144,8 +1125,7 @@ async fn a_device_that_joined_opens_a_shell_and_one_core_made_up_doesnt() {
     let vault = opts.vault.clone();
     let mut core = Mock::start(opts).await;
     let (mac, phone, stranger) = (Phone::new(21), Phone::new(22), Phone::new(23));
-    let (key, allow) =
-        (dir.path("secret.key").to_string_lossy().into_owned(), pinned(&dir, r#"["shell"]"#, false, &[&mac]));
+    let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), pinned(&dir, false, &[&mac]));
     let _node = Node::start(
         &dir,
         &core.url(),
@@ -1192,8 +1172,7 @@ async fn a_permission_rule_goes_in_only_when_a_pinned_device_signs_it() {
     std::fs::write(&settings, "{\"model\": \"opus\", \"permissions\": {\"deny\": [\"Bash(rm:*)\"]}}\n").unwrap();
     let mut core = Mock::start(Opts::default()).await;
     let (mac, stranger) = (Phone::new(31), Phone::new(32));
-    let (key, allow) =
-        (dir.path("secret.key").to_string_lossy().into_owned(), pinned(&dir, r#"["shell"]"#, false, &[&mac]));
+    let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), pinned(&dir, false, &[&mac]));
     let _node = Node::start_with_env(
         &dir,
         &core.url(),
@@ -1451,7 +1430,7 @@ async fn open_direct(
 async fn a_direct_path_attaches_and_carries_the_frames_both_ways() {
     let dir = Scratch::new("tdirect");
     let mut core = Mock::start(Opts::default()).await;
-    let node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let node = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let mut app = App::new(&dir.path("secret.key"), 70, "shell");
     let port = open_direct(&mut core, &ctl, 801, "term_d1", &app, &dir).await;
@@ -1509,7 +1488,7 @@ async fn a_direct_path_attaches_and_carries_the_frames_both_ways() {
 async fn attaches_that_dont_prove_the_key_are_closed_without_a_word() {
     let dir = Scratch::new("tdirectno");
     let mut core = Mock::start(Opts::default()).await;
-    let _node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let _node = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let app = App::new(&dir.path("secret.key"), 71, "shell");
     let port = open_direct(&mut core, &ctl, 802, "term_d2", &app, &dir).await;
@@ -1581,7 +1560,7 @@ async fn attaches_that_dont_prove_the_key_are_closed_without_a_word() {
 async fn the_apps_frames_are_taken_once_and_in_order_whichever_path_they_take() {
     let dir = Scratch::new("tdirectseq");
     let mut core = Mock::start(Opts::default()).await;
-    let node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let node = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let app = App::new(&dir.path("secret.key"), 73, "shell");
     let id = "term_d3";
@@ -1626,7 +1605,7 @@ async fn the_apps_frames_are_taken_once_and_in_order_whichever_path_they_take() 
 async fn when_its_direct_path_goes_the_node_goes_back_through_core() {
     let dir = Scratch::new("tdirectdrop");
     let mut core = Mock::start(Opts::default()).await;
-    let node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let node = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let mut app = App::new(&dir.path("secret.key"), 74, "shell");
     let id = "term_d4";
@@ -1677,7 +1656,7 @@ async fn when_its_direct_path_goes_the_node_goes_back_through_core() {
 async fn the_listener_holds_its_limits() {
     let dir = Scratch::new("tdirectmax");
     let mut core = Mock::start(Opts::default()).await;
-    let _node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let _node = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let app = App::new(&dir.path("secret.key"), 75, "shell");
     let id = "term_d5";
@@ -1714,7 +1693,7 @@ async fn a_slow_path_keeps_its_terminal_to_the_last_line() {
     use futures_util::StreamExt;
     let dir = Scratch::new("tslow");
     let mut core = Mock::start(Opts::default()).await;
-    let node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let node = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let mut app = App::new(&dir.path("secret.key"), 91, "shell");
     let id = "term_sl";
@@ -1761,7 +1740,7 @@ async fn a_slow_path_keeps_its_terminal_to_the_last_line() {
 async fn a_silent_path_is_dropped() {
     let dir = Scratch::new("tsilent");
     let mut core = Mock::start(Opts::default()).await;
-    let node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let node = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let app = App::new(&dir.path("secret.key"), 92, "shell");
     let id = "term_si";
@@ -1789,7 +1768,7 @@ async fn the_listener_comes_back_on_its_port() {
     let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let listen = format!("127.0.0.1:{port}");
     let mut core = Mock::start(Opts::default()).await;
-    let _node = node(&dir, &core, r#"["shell"]"#, &["--direct-listen", &listen]);
+    let _node = node(&dir, &core, &["--direct-listen", &listen]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     for (n, id) in ["term_p1", "term_p2", "term_p3"].iter().enumerate() {
         let app = App::new(&dir.path("secret.key"), 93 + n as u8, "shell");
@@ -1844,7 +1823,7 @@ async fn a_path_over_iroh_attaches_and_carries_the_frames() {
     let dir = Scratch::new("tiroh");
     let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let mut core = Mock::start(Opts::default()).await;
-    let node = node(&dir, &core, r#"["shell"]"#, &["--iroh", &format!("127.0.0.1:{port}")]);
+    let node = node(&dir, &core, &["--iroh", &format!("127.0.0.1:{port}")]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     // a node that takes terminals has it up from the start, before any is opened
     for _ in 0..50 {
@@ -1906,17 +1885,24 @@ async fn with_iroh(core: &mut Mock, id: &str, opened: &Value) -> Value {
 }
 
 /// panels (7347 [7522]): `opened` never waits for iroh. A node that takes terminals only once it's running
-/// starts iroh with its first one: `opened` goes at once with the listener, and once iroh is up the app
-/// hears the lot as `term_ctl direct`, and attaches over iroh.
+/// (`pointman update --kinds`) starts iroh with its first one: `opened` goes at once with the listener, and once
+/// iroh is up the app hears the lot as `term_ctl direct`, and attaches over iroh.
 #[tokio::test]
 async fn opened_doesnt_wait_for_iroh() {
     let dir = Scratch::new("tirohlate");
     let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let mut core = Mock::start(Opts::default()).await;
-    let node = node(&dir, &core, "[]", &["--iroh", &format!("127.0.0.1:{port}")]);
+    let node = node_taking(&dir, &core, "node_ping,session.answer", &["--iroh", &format!("127.0.0.1:{port}")]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
     assert!(!node.log_text().contains("iroh: up as"), "no terminals yet, so no iroh: {}", node.log_text());
-    allow(&dir, r#"["shell"]"#);
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
+        .args(["update", "--kinds", "node_ping,terminal.open,session.answer", "--socket"])
+        .arg(&node.socket)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(!node.log_text().contains("iroh: up as"), "still none: {}", node.log_text());
     let (id, app) = ("term_q4", App::new(&dir.path("secret.key"), 106, "shell"));
     ctl.send(Ctl::Send(open_shell(919, id, &app, &dir.0))).unwrap();
     let opened = ctl_frame(&mut core, id, "opened", 10.0).await;
@@ -1971,7 +1957,7 @@ async fn a_stranger_on_iroh_cant_grow_the_node() {
     let dir = Scratch::new("trmem");
     let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let core = Mock::start(Opts::default()).await;
-    let node = node(&dir, &core, r#"["shell"]"#, &["--iroh", &format!("127.0.0.1:{port}")]);
+    let node = node(&dir, &core, &["--iroh", &format!("127.0.0.1:{port}")]);
     let id = iroh_id(&node).await;
     tokio::time::sleep(Duration::from_millis(500)).await;
     let before = rss_kb(node.child.id());
@@ -2009,7 +1995,7 @@ async fn a_stranger_on_iroh_cant_block_the_home_path() {
     let dir = Scratch::new("trslot");
     let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let mut core = Mock::start(Opts::default()).await;
-    let node = node(&dir, &core, r#"["shell"]"#, &["--iroh", &format!("127.0.0.1:{port}")]);
+    let node = node(&dir, &core, &["--iroh", &format!("127.0.0.1:{port}")]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let nid = iroh_id(&node).await;
     let (id, app) = ("term_r1", App::new(&dir.path("secret.key"), 96, "shell"));
@@ -2047,7 +2033,7 @@ async fn iroh_alone_is_said_and_attaches() {
     let dir = Scratch::new("tirohonly");
     let port = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
     let mut core = Mock::start(Opts::default()).await;
-    let _node = node(&dir, &core, r#"["shell"]"#, &["--direct-listen", "off", "--iroh", &format!("127.0.0.1:{port}")]);
+    let _node = node(&dir, &core, &["--direct-listen", "off", "--iroh", &format!("127.0.0.1:{port}")]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let (id, app) = ("term_q2", App::new(&dir.path("secret.key"), 97, "shell"));
     ctl.send(Ctl::Send(open_shell(917, id, &app, &dir.0))).unwrap();
@@ -2065,7 +2051,7 @@ async fn iroh_alone_is_said_and_attaches() {
     // and with iroh off and the listener on, only the listener is said
     let dir = Scratch::new("tlistenonly");
     let mut core = Mock::start(Opts::default()).await;
-    let _node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let _node = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let app = App::new(&dir.path("secret.key"), 98, "shell");
     ctl.send(Ctl::Send(open_shell(918, "term_q3", &app, &dir.0))).unwrap();
@@ -2093,7 +2079,7 @@ async fn claim(core: &mut Mock, secs: f64) -> Value {
 async fn a_shell_carries_on_when_the_stream_comes_back() {
     let dir = Scratch::new("tback");
     let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
-    let node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let node = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let (id, byte) = ("term_b1", 76u8);
     let mut app = App::new(&dir.path("secret.key"), byte, "shell");
@@ -2145,7 +2131,7 @@ async fn zsh_marks_its_prompts_and_still_reads_your_files() {
     std::fs::write(home.join(".zshenv"), "export FROM_ZSHENV=yes\n").unwrap();
     std::fs::write(home.join(".zshrc"), "export FROM_ZSHRC=yes\n").unwrap();
     let mut core = Mock::start(Opts::default()).await;
-    let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(&dir, r#"["shell"]"#));
+    let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(&dir));
     let args = ["--kinds", "node_ping,terminal.open", "--machine", MACHINE, "--key-file", &key, "--allow-file", &allow,
         "--shell", &zsh];
     let _node = Node::start_with_env(&dir, &core.url(), TOKEN, &args, &[("HOME", home.as_path())]);
@@ -2197,7 +2183,7 @@ async fn bash_case(prompt_command: &str, id: &str, byte: u8) {
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(home.join(".bash_profile"), format!("export FROM_PROFILE=yes\n{prompt_command}\n")).unwrap();
     let mut core = Mock::start(Opts::default()).await;
-    let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(&dir, r#"["shell"]"#));
+    let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(&dir));
     let args = ["--kinds", "node_ping,terminal.open", "--machine", MACHINE, "--key-file", &key, "--allow-file", &allow,
         "--shell", &bash];
     let _node = Node::start_with_env(&dir, &core.url(), TOKEN, &args, &[("HOME", home.as_path())]);
@@ -2226,7 +2212,7 @@ async fn bash_case(prompt_command: &str, id: &str, byte: u8) {
 async fn a_shells_records_outlive_its_node() {
     let dir = Scratch::new("tneedskeep");
     let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
-    let mut first = node(&dir, &core, r#"["shell"]"#, &[]);
+    let mut first = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let (id, byte) = ("term_r1", 78u8);
     let mut app = App::new(&dir.path("secret.key"), byte, "shell");
@@ -2245,7 +2231,7 @@ async fn a_shells_records_outlive_its_node() {
     // the node stops (an update); the next one carries the shell on, and its first set still has the record
     unsafe { libc::kill(first.child.id() as i32, libc::SIGTERM) };
     first.exited(10.0).await;
-    let second = node(&dir, &core, r#"["shell"]"#, &[]);
+    let second = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(10.0).await.expect("the next node");
     let next = core
         .call(25.0, |f| f["path"] == "/v1/node/needs" && f["body"]["incarnation"].as_u64() != Some(was))
@@ -2264,7 +2250,7 @@ async fn a_shells_records_outlive_its_node() {
 async fn a_shell_outlives_its_node() {
     let dir = Scratch::new("tkeep");
     let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
-    let mut first = node(&dir, &core, r#"["shell"]"#, &[]);
+    let mut first = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let (id, byte) = ("term_k1", 77u8);
     let mut app = App::new(&dir.path("secret.key"), byte, "shell");
@@ -2277,7 +2263,7 @@ async fn a_shell_outlives_its_node() {
     unsafe { libc::kill(first.child.id() as i32, libc::SIGTERM) };
     first.exited(10.0).await;
     // what the shell prints meanwhile is kept for the next node
-    let second = node(&dir, &core, r#"["shell"]"#, &[]);
+    let second = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(10.0).await.expect("the next node");
     assert_eq!(claim(&mut core, 10.0).await["terminals"], json!([{"id": id, "epoch": 1}]));
     app.enter_epoch(&[byte; 32], 1);
@@ -2306,7 +2292,7 @@ async fn a_shell_outlives_an_update_that_moves_a_new_file_in() {
     std::fs::copy(env!("CARGO_BIN_EXE_pointman"), &exe).unwrap();
     let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
     let from = |dir: &Scratch, core: &Mock| {
-        let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(dir, r#"["shell"]"#));
+        let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(dir));
         let args = [
             "--kinds",
             "node_ping,terminal.open",
@@ -2376,7 +2362,7 @@ async fn a_keeper_a_node_left_before_setting_it_up_is_hung_up_at_once() {
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
     let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
-    let node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let node = node(&dir, &core, &[]);
     core.hello(5.0).await.unwrap();
     // the next node finds it, hears nothing of it, and hangs it up rather than leave it 120 s
     let mut ended = None;
@@ -2404,7 +2390,7 @@ async fn a_shell_core_wont_take_back_is_closed() {
     let dir = Scratch::new("tnothere");
     let gone = |id: &str| !dir.path(&format!("terms/{id}.sock")).exists();
     let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
-    let mut first = node(&dir, &core, r#"["shell"]"#, &[]);
+    let mut first = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let app = App::new(&dir.path("secret.key"), 78, "shell");
     ctl.send(Ctl::Send(open_shell(903, "term_n1", &app, &dir.0))).unwrap();
@@ -2414,7 +2400,7 @@ async fn a_shell_core_wont_take_back_is_closed() {
 
     // a core that doesn't take terminals back: the next node closes what it found, its keeper and all
     let mut other = Mock::start(Opts::default()).await;
-    let mut second = node(&dir, &other, r#"["shell"]"#, &[]);
+    let mut second = node(&dir, &other, &[]);
     other.hello(10.0).await.expect("the next node");
     let closed = ctl_frame(&mut other, "term_n1", "closed", 10.0).await;
     assert_eq!(closed["reason"], "core doesn't take terminals back");
@@ -2429,14 +2415,14 @@ async fn a_shell_core_wont_take_back_is_closed() {
     second.exited(10.0).await;
 
     // one core says it doesn't hold (its 60 s gone, say) is closed when it answers so
-    let mut third = node(&dir, &core, r#"["shell"]"#, &[]);
+    let mut third = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(10.0).await.unwrap();
     let app = App::new(&dir.path("secret.key"), 79, "shell");
     ctl.send(Ctl::Send(open_shell(904, "term_n2", &app, &dir.0))).unwrap();
     ctl_frame(&mut core, "term_n2", "opened", 5.0).await;
     unsafe { libc::kill(third.child.id() as i32, libc::SIGTERM) };
     third.exited(10.0).await;
-    let fourth = node(&dir, &core, r#"["shell"]"#, &[]);
+    let fourth = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(10.0).await.unwrap();
     assert_eq!(claim(&mut core, 10.0).await["terminals"], json!([{"id": "term_n2", "epoch": 1}]));
     ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": "term_n2", "op": "close", "reason": "not held"}))).unwrap();
@@ -2457,7 +2443,7 @@ async fn a_session_terminal_outlives_its_node() {
     let (herdr, xdg) = serve_herdr(&dir);
     herdr.lock().unwrap().screen = "one\ntwo\n> ".into();
     let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
-    let allow = allow(&dir, r#"["session"]"#);
+    let allow = allow(&dir);
     let mut first = node_on_herdr(&dir, &core, &xdg, "terminal.open", &allow);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let (id, byte) = ("term_w2", 81u8);
@@ -2498,7 +2484,7 @@ async fn a_local_process_cant_take_a_keepers_shell() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let dir = Scratch::new("thijk");
     let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
-    let _node = node(&dir, &core, r#"["shell"]"#, &[]);
+    let _node = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let id = "term_h1";
     let mut app = App::new(&dir.path("secret.key"), 92, "shell");
@@ -2538,7 +2524,7 @@ async fn a_local_process_cant_take_a_keepers_shell() {
 async fn an_epoch_is_never_used_twice() {
     let dir = Scratch::new("tepoch");
     let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
-    let mut first = node(&dir, &core, r#"["shell"]"#, &[]);
+    let mut first = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let id = "term_e1";
     let app = App::new(&dir.path("secret.key"), 93, "shell");
@@ -2554,18 +2540,19 @@ async fn an_epoch_is_never_used_twice() {
     }
     unsafe { libc::kill(first.child.id() as i32, libc::SIGTERM) };
     first.exited(10.0).await;
-    let _second = node(&dir, &core, r#"["shell"]"#, &[]);
+    let _second = node(&dir, &core, &[]);
     core.hello(10.0).await.expect("the next node");
     seen.push(claim(&mut core, 10.0).await["terminals"][0]["epoch"].as_u64().unwrap());
     assert_eq!(seen, [1, 2, 3]);
 }
 
-/// Review (6653 [6840]): a node started next carries a terminal on only while node-allow.toml still allows it.
+/// Review (6653 [6840]): a node started next carries a terminal on only while this machine would still open it as
+/// it was opened: an unsigned shell isn't, once node-allow.toml says shells need a device's signature.
 #[tokio::test]
-async fn adopting_checks_this_machine_still_allows_it() {
+async fn adopting_checks_this_machine_still_opens_it() {
     let dir = Scratch::new("tallow");
     let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
-    let mut first = node(&dir, &core, r#"["shell"]"#, &[]);
+    let mut first = node(&dir, &core, &[]);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let id = "term_a1";
     let app = App::new(&dir.path("secret.key"), 94, "shell");
@@ -2573,13 +2560,19 @@ async fn adopting_checks_this_machine_still_allows_it() {
     ctl_frame(&mut core, id, "opened", 5.0).await;
     unsafe { libc::kill(first.child.id() as i32, libc::SIGTERM) };
     first.exited(10.0).await;
-    // shells aren't allowed here any more
-    let second = node(&dir, &core, r#"["session"]"#, &[]);
+    // shells need a device's signature here now
+    let (key, strict) = (dir.path("secret.key").to_string_lossy().into_owned(), dir.path("strict.toml"));
+    std::fs::write(&strict, "require_signed = [\"shell\"]\n").unwrap();
+    let strict = strict.to_string_lossy().into_owned();
+    let args =
+        ["--kinds", "node_ping,terminal.open", "--machine", MACHINE, "--key-file", &key, "--allow-file", &strict];
+    let second = Node::start(&dir, &core.url(), TOKEN, &args);
     core.hello(10.0).await.expect("the next node");
     for _ in 0..50 {
         if !dir.path("terms/term_a1.sock").exists() {
             let log = second.log_text();
             assert!(log.contains("terminal term_a1 not carried on"), "{log}");
+            assert!(log.contains("only when a device signs it"), "{log}");
             return;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
@@ -2591,8 +2584,7 @@ async fn adopting_checks_this_machine_still_allows_it() {
 
 /// A node taking terminals and agents' drives, its shells signed by `phone`.
 fn driving_node(dir: &Scratch, core: &Mock, phone: &Phone, extra: &[&str]) -> Node {
-    let (key, allow) =
-        (dir.path("secret.key").to_string_lossy().into_owned(), pinned(dir, r#"["shell"]"#, false, &[phone]));
+    let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), pinned(dir, false, &[phone]));
     let mut args = vec![
         "--kinds",
         "terminal.open,terminal.drive",

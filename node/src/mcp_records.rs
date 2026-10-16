@@ -12,8 +12,8 @@
 //!   mcp --server <name>`), whose extension the node makes up from the record (extensions/mcp.rs). A server whose
 //!   secret is missing or won't open is left out, with a warning that names the server and the secret, never a
 //!   value.
-//! - **stdio** runs only where node-allow.toml has `mcp_stdio = true` (`pointman allow --mcp-stdio on`): it's a
-//!   command core names, and the node never ran one of those before (mcpcore, thread 10562 [10601]).
+//! - **stdio** runs on every node it's added to: its command is the workspace's, as an extension's is (James,
+//!   thread 649 [12181]).
 //! - **Changes:** core's job `mcp.changed {agents}`. The node gets `GET /v1/node/agent/mcp-servers` again, keeps
 //!   each agent's records with its session (wakes.json), rewrites its MCP file, and restarts it when it's next idle
 //!   (restarts.rs). The same at the node's start, for any whose records changed while it was down.
@@ -198,8 +198,6 @@ pub fn parse(v: Option<&Value>) -> Result<(Vec<Record>, Vec<String>), String> {
 pub struct Here<'a> {
     /// This machine's vault, whose key opens the secrets
     pub vault: Option<&'a Vault>,
-    /// node-allow.toml's `mcp_stdio`
-    pub stdio: bool,
     pub machine: &'a str,
     /// This node's own program, for an OAuth server through it
     pub exe: &'a Path,
@@ -286,10 +284,6 @@ pub fn entry(r: &Record, here: &Here) -> Result<Value, String> {
             }
             Ok(e)
         }
-        ("stdio", _) if !here.stdio => Err(format!(
-            "it's a command, and stdio servers are off on {}: `pointman allow --mcp-stdio on` there",
-            here.machine
-        )),
         ("stdio", _) => {
             let mut e = json!({"type": "stdio", "command": r.command, "args": r.args});
             if !r.env.is_empty() {
@@ -354,7 +348,6 @@ pub struct McpServers {
     restarts: Arc<Restarts>,
     extensions: Option<Arc<crate::extensions::Extensions>>,
     vault: Arc<Vault>,
-    allow_file: std::path::PathBuf,
     /// The last list core gave (None: none yet), for node health
     last: Mutex<Option<Vec<Listed>>>,
     /// One GET and what follows it at a time
@@ -368,7 +361,6 @@ pub struct Options {
     pub restarts: Arc<Restarts>,
     pub extensions: Option<Arc<crate::extensions::Extensions>>,
     pub vault: Arc<Vault>,
-    pub allow_file: std::path::PathBuf,
 }
 
 impl McpServers {
@@ -380,7 +372,6 @@ impl McpServers {
             restarts: o.restarts,
             extensions: o.extensions,
             vault: o.vault,
-            allow_file: o.allow_file,
             last: Mutex::default(),
             one: tokio::sync::Mutex::default(),
         })
@@ -517,23 +508,16 @@ impl McpServers {
     /// Node health's parts: one for each server on this machine, `mcp-server/<name>`, with why it's left out here.
     pub fn health_parts(&self) -> Vec<Part> {
         let Some(list) = self.last.lock().unwrap().clone() else { return vec![] };
-        let stdio = crate::wakes::Allow::load(&self.allow_file).map(|a| a.mcp_stdio).unwrap_or(false);
         let exe = std::env::current_exe().unwrap_or_default();
         let socket = self.extensions.as_ref().map(|x| x.mcp_served().1);
-        let here = Here {
-            vault: Some(&self.vault),
-            stdio,
-            machine: &self.machine,
-            exe: &exe,
-            socket: socket.as_deref(),
-            token: "",
-        };
+        let here =
+            Here { vault: Some(&self.vault), machine: &self.machine, exe: &exe, socket: socket.as_deref(), token: "" };
         parts(&list, &here)
     }
 }
 
-/// A part for each server in core's list: `ok` when it goes into its agents' sessions here, `stopped` when it's a
-/// stdio one and this node doesn't run them, `failing` with why for any other left out.
+/// A part for each server in core's list: `ok` when it goes into its agents' sessions here, `failing` with why when
+/// it's left out.
 pub fn parts(list: &[Listed], here: &Here) -> Vec<Part> {
     list.iter()
         .map(|s| {
@@ -541,7 +525,6 @@ pub fn parts(list: &[Listed], here: &Here) -> Vec<Part> {
             let part = Part::new(format!("mcp-server/{}", r.name), "mcp").name(r.name.clone());
             match entry(r, here) {
                 Ok(_) => part,
-                Err(why) if r.transport == "stdio" && !here.stdio => part.state("stopped").why(Some(why)),
                 Err(why) => part.state("failing").why(Some(why)),
             }
         })
@@ -628,8 +611,7 @@ mod tests {
         let vault = Vault::new(dir.join("secret.key"), "studio".into(), dir.clone());
         let key = sealed(&vault, 7, &json!({"kind": "env", "vars": {"LINEAR_KEY": "Bearer lin_123"}}));
         let (exe, sock) = (Path::new("/n/pointman-node"), Path::new("/s/mcp.sock"));
-        let here =
-            Here { vault: Some(&vault), stdio: false, machine: "studio", exe, socket: Some(sock), token: "tok-a" };
+        let here = Here { vault: Some(&vault), machine: "studio", exe, socket: Some(sock), token: "tok-a" };
         let linear = record(json!({"name": "linear", "transport": "http", "url": "https://mcp.linear.app/mcp",
                                    "headers": {"Authorization": "secret:LINEAR_KEY"}, "secrets": {"LINEAR_KEY": key}}));
         assert_eq!(
@@ -657,27 +639,25 @@ mod tests {
             let why = entry(r, &here).unwrap_err();
             assert!(why.contains(says) && why.contains("LINEAR_KEY") && !why.contains("lin_123"), "{why}");
         }
-        // stdio: only where the node allows it
+        // stdio: on every node it's added to, with no allowlist (James, thread 649 [12181])
         let notes = record(json!({"name": "notes", "transport": "stdio", "command": "notes-mcp", "args": ["-q"],
                                   "env": {"NOTES_TOKEN": "secret:LINEAR_KEY"}, "secrets": {"LINEAR_KEY": key}}));
-        assert!(entry(&notes, &here).unwrap_err().contains("pointman allow --mcp-stdio on"));
-        let allowed = Here { stdio: true, ..here };
         assert_eq!(
-            entry(&notes, &allowed).unwrap(),
+            entry(&notes, &here).unwrap(),
             json!({"type": "stdio", "command": "notes-mcp", "args": ["-q"], "env": {"NOTES_TOKEN": "Bearer lin_123"}})
         );
         // OAuth through the node, as the agent; not without its extensions
         let figma =
             record(json!({"name": "figma", "transport": "http", "url": "https://mcp.figma.com/mcp", "auth": "oauth"}));
         assert_eq!(
-            entry(&figma, &allowed).unwrap(),
+            entry(&figma, &here).unwrap(),
             json!({"type": "stdio", "command": exe, "args": ["mcp", "--server", "figma", "--socket", sock],
                    "env": {"MB_TOKEN": "tok-a"}})
         );
-        assert!(entry(&figma, &Here { socket: None, ..allowed }).unwrap_err().contains("--extensions"));
+        assert!(entry(&figma, &Here { socket: None, ..here }).unwrap_err().contains("--extensions"));
         let plain = record(json!({"name": "docs", "transport": "http", "url": "https://docs/mcp"}));
         let mut servers = Map::new();
-        let left = add(&mut servers, &[plain, linear, swapped.clone(), figma], &allowed);
+        let left = add(&mut servers, &[plain, linear, swapped.clone(), figma], &here);
         assert_eq!(servers.keys().collect::<Vec<_>>(), ["docs", "linear", "figma"], "in their order");
         assert_eq!(servers["docs"], json!({"type": "http", "url": "https://docs/mcp"}));
         assert_eq!(left.len(), 1);
@@ -696,8 +676,7 @@ mod tests {
                           "headers": {"Authorization": "secret:LINEAR_KEY"}, "secrets": {"LINEAR_KEY": null}})),
             listed(json!({"name": "figma", "transport": "http", "url": "https://f/mcp", "auth": "oauth"})),
         ];
-        let here =
-            Here { vault: Some(&vault), stdio: false, machine: "nixos", exe: Path::new("/n"), socket: None, token: "" };
+        let here = Here { vault: Some(&vault), machine: "nixos", exe: Path::new("/n"), socket: None, token: "" };
         let got: Vec<Value> = parts(&list, &here).iter().map(Part::value).collect();
         let said: Vec<(&str, &str)> =
             got.iter().map(|p| (p["id"].as_str().unwrap(), p["state"].as_str().unwrap())).collect();
@@ -705,12 +684,11 @@ mod tests {
             said,
             [
                 ("mcp-server/docs", "ok"),
-                ("mcp-server/notes", "stopped"),
+                ("mcp-server/notes", "ok"),
                 ("mcp-server/linear", "failing"),
                 ("mcp-server/figma", "failing")
             ]
         );
-        assert!(got[1]["why"].as_str().unwrap().contains("stdio servers are off on nixos"));
         assert!(got[2]["why"].as_str().unwrap().contains("LINEAR_KEY isn't sealed to nixos yet"));
         assert!(got[3]["why"].as_str().unwrap().contains("--extensions"));
         assert_eq!(got[0]["kind"], "mcp");

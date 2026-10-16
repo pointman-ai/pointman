@@ -410,8 +410,6 @@ mod tests {
         // read only to move it to its extension's config.toml, then to refuse it (MB-383)
         ("agent-toml", "node/src/extensions/settings.rs", What::Gets(None, r#"\bagent_toml\.get\("(\w+)"\)"#), ""),
         ("node-allow", "node/src/wakes.rs", What::Struct("Allow"), ""),
-        ("node-allow", "node/src/extensions/mod.rs", What::Gets(Some("allowed"), r#"\.get\("(\w+)"\)"#), ""),
-        ("node-allow", "node/src/cli/extensions.rs", What::Gets(Some("allowed"), r#"\.get\("(\w+)"\)"#), ""),
         ("wake-toml", "node/src/cli/setup.rs", What::Gets(Some("parse"), r#"\b(?:set|d\.get)\("(\w+)"\)"#), ""),
         (
             "wake-toml",

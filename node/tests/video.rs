@@ -194,7 +194,7 @@ fn setup(dir: &Scratch, phone: &Phone) {
     std::fs::write(
         dir.path("allow.toml"),
         format!(
-            "extensions = []\nworkspace = \"ws_1\"\n[[devices]]\nname = \"phone\"\nkey = \"{}\"\nfingerprint = \"{}\"\n\
+            "workspace = \"ws_1\"\n[[devices]]\nname = \"phone\"\nkey = \"{}\"\nfingerprint = \"{}\"\n\
              handle = \"james\"\n",
             phone.key, phone.fp
         ),

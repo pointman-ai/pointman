@@ -1,8 +1,8 @@
 //! Terminals from the apps (MB-259): `terminal.open` for an agent's resident session (its herdr
 //! pane) or a shell (a PTY with the person's login shell), and the sealed frames both ways.
 //!
-//! - **Opening:** only kinds this machine's node-allow.toml lists (`terminals = ["session",
-//!   "shell"]`; none by default). `sealed_key` is a fresh 32-byte key sealed to this machine's
+//! - **Opening:** both kinds, on every node (James, thread 649 [12181]); what needs a device's signature is
+//!   node-allow.toml's `require_signed`. `sealed_key` is a fresh 32-byte key sealed to this machine's
 //!   vault key in a domain of its own (pointman-vault's `seal_terminal_key`: HKDF info `pointman terminal
 //!   v1`, this machine's name and the kind as associated data), so no vault job can open or reseal
 //!   it (shipwright's review, B1), and a key sealed for a session can't open a shell. A key the node
@@ -45,7 +45,7 @@
 //!   paths dropped, no frame from the app taken, and at once in its next epoch (the keeper's count plus one,
 //!   [`epoch_key`]; the counts from 0 each way). When the stream's back, the node claims it (`term_ctl {op:
 //!   "resume", terminals: [{id, epoch}]}`). A node started next adopts the keepers it finds, in their next
-//!   epoch, once node-allow.toml still allows the terminal and the device that opened it is still trusted.
+//!   epoch, once the device that opened it is still trusted.
 //!   With any other core, the stream dropping closes them all.
 //! - **An agent driving a shell** (Panel Control, thread 7347 [7363], [7365]): the person lets one agent type
 //!   in a shell or only read it (`mode` `type` or `read`, [7374]), by the signed open (`driver`,
@@ -1269,8 +1269,7 @@ impl Terminals {
         let (tx, mut rx) = mpsc::unbounded_channel();
         self.stream.take_terminal_frames(tx);
         // a node that takes terminals has iroh up from the start, so its terminals' `opened` can say where it is
-        let takes = Allow::load(&self.opts.allow_file).is_ok_and(|a| !a.terminals.is_empty());
-        if takes && self.stream.takes("terminal.open") {
+        if self.stream.takes("terminal.open") {
             let me = self.clone();
             tokio::spawn(async move {
                 let _ = me.iroh().await;
@@ -1527,8 +1526,7 @@ impl Terminals {
 
     /// At start: the terminals a node before this one left, from their keepers (each holds its key and
     /// epoch), as if the stream had just dropped, and each in its next epoch, for this node to claim once
-    /// it's connected. One node-allow.toml no longer allows, or whose device isn't trusted here any more,
-    /// is closed, its keeper too.
+    /// it's connected. One whose device isn't trusted here any more is closed, its keeper too.
     async fn adopt(self: &Arc<Self>) {
         let dir = self.terms_dir();
         for id in termkeep::found(&dir).await {
@@ -1560,14 +1558,11 @@ impl Terminals {
             "session" => Kind::Session,
             other => return Err(hung_up(&mut to, format!("a {other:?} terminal")).await),
         };
-        // still allowed here, and opened by a device still trusted here
+        // opened by a device still trusted here
         let allow = match Allow::load(&self.opts.allow_file) {
             Ok(a) => a,
             Err(e) => return Err(hung_up(&mut to, e).await),
         };
-        if let Err(e) = allow.check_terminal(kind.as_str()) {
-            return Err(hung_up(&mut to, e).await);
-        }
         let trusted = match &held.signer {
             Some(fp) => self.opts.joined.trusts(fp, &allow).await,
             None => true,
@@ -2373,7 +2368,6 @@ impl Terminals {
         let mut open = parse_open(&cmd.params)?;
         let kind = open.kind.as_str();
         let allow = Allow::load(&self.opts.allow_file)?;
-        allow.check_terminal(kind)?;
         // signed by a device pinned here (MB-269), or one that joined (terminals-signing.md, "One check per
         // device"), and for exactly this open
         if let Some(signed) = cmd.params.get("signed").filter(|v| !v.is_null()) {

@@ -6,11 +6,11 @@
 //! - **Parts:** `node` (this pointman-node: core's build for its platform, or another), herdr, the
 //!   coding clients (clients.rs), the extensions and what each reports under itself
 //!   (extensions/mod.rs), the behaviours, and the MCP servers and connectors (mcp.rs).
-//! - **Fixes** never run a command from core: the node knows how. Updating and restarting need this
-//!   machine's allowlist to say so (`upkeep` in node-allow.toml); a sign-in only makes a link or says how.
-//! - **Keeping up to date** (MB-52; James, 2255 [2902]): with `update` allowed, what's behind is updated
-//!   without anyone asking while nothing is going on, the node itself last; and the node only when it
-//!   runs a build core gave it, so one installed by hand from a branch stays until a person taps Update.
+//! - **Fixes** never run a command from core: the node knows how. Updating and restarting are core's to ask for
+//!   (James, thread 649 [12181]: no allowlist); a sign-in only makes a link or says how.
+//! - **Keeping up to date** (MB-52; James, 2255 [2902]): while the workspace keeps nodes up to date, what's
+//!   behind is updated without anyone asking while nothing is going on, the node itself last; and the node only
+//!   when it runs a build core gave it, so one installed by hand from a branch stays until a person taps Update.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -29,7 +29,6 @@ use crate::extensions::Extensions;
 use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::stream::Stream;
-use crate::wakes::Allow;
 
 pub const KINDS: [&str; 2] = ["health.check", "health.fix"];
 /// A full check (it starts every stdio MCP server once).
@@ -51,8 +50,9 @@ pub struct Options {
     pub sessions: Arc<crate::sessions::Sessions>,
     pub extensions: Option<Arc<Extensions>>,
     pub runs: Arc<crate::runs::Runs>,
-    pub allow_file: PathBuf,
     pub extensions_dir: PathBuf,
+    /// The extensions' state folder, whose `enabled.json` says which are turned off.
+    pub extension_state: PathBuf,
     /// health.json here: the builds of this node core gave it.
     pub state_dir: PathBuf,
     pub wake_toml: PathBuf,
@@ -248,14 +248,6 @@ impl Health {
         }
     }
 
-    /// node-allow.toml's `upkeep`, read off the runtime's threads.
-    async fn upkeep(&self) -> Vec<String> {
-        let file = self.o.allow_file.clone();
-        tokio::task::spawn_blocking(move || Allow::load(&file).map(|a| a.upkeep).unwrap_or_default())
-            .await
-            .unwrap_or_default()
-    }
-
     // ------------------------------------------------------------ checking
 
     /// Every part this machine runs now, each once.
@@ -268,12 +260,12 @@ impl Health {
         // every file read off the runtime's threads (a stalled read, as in sandboxd's hang on 8 Oct, then
         // holds up only this check)
         let (mut env, folders) = (self.env(), self.agent_folders());
-        let (dir, allow) = (self.o.extensions_dir.clone(), self.o.allow_file.clone());
+        let (dir, state) = (self.o.extensions_dir.clone(), self.o.extension_state.clone());
         let (logs, other) = (self.o.claude_logs.clone(), self.o.other_accounts.clone());
         let workspace = self.o.workspace_mcp.clone();
         let (clients, behaviors, servers, seen) = tokio::task::spawn_blocking(move || {
             env.folders = folders();
-            let behaviors = behavior_parts(&dir, &allow);
+            let behaviors = behavior_parts(&dir, &state);
             let (clients, login) = clients::parts_and_login(&env);
             let seen = AccountsSeen { heard: channels_heard(&logs, login.as_ref(), other), login };
             let mut servers = mcp::parts(&env);
@@ -446,9 +438,6 @@ impl Health {
         let m = &self.o.machine;
         if !ACTIONS.contains(&action) {
             return Err(format!("no action {action:?}: update, auth or restart"));
-        }
-        if matches!(action, "update" | "restart") && !self.upkeep().await.iter().any(|a| a == action) {
-            return Err(format!("not allowed on {m}: add \"{action}\" to upkeep in {}", self.o.allow_file.display()));
         }
         if pid == "node" {
             return self.fix_node(action, force, job).await;
@@ -625,7 +614,7 @@ impl Health {
             self.wait_idle(job, force, busy).await?;
         }
         if action == "update" {
-            // the newest from core, if this machine's allowlist names it (MB-351), started over the old
+            // the newest from core (MB-351), started over the old
             return Ok((x.install(id, None).await?, None));
         }
         let got = x.fix(&pid, action).await?;
@@ -638,7 +627,7 @@ impl Health {
     /// whose update fails is left for a day. What it did.
     async fn keep_current(&self, parts: &[Value]) -> Vec<String> {
         let keep = self.core.lock().unwrap().keep_up_to_date;
-        if !keep || !self.upkeep().await.iter().any(|a| a == "update") || !self.busy().is_empty() {
+        if !keep || !self.busy().is_empty() {
             return vec![];
         }
         let mut due: Vec<&str> = parts
@@ -674,10 +663,10 @@ impl Health {
     }
 }
 
-/// Behaviours (thread 2484): each one installed here, kind `behavior`, ids `extension/<id>`. One allowed is
-/// in every run here (James, thread 6914 [9835]); no agent asks for one, so none is ever missing.
-pub fn behavior_parts(extensions_dir: &Path, allow_file: &Path) -> Vec<Part> {
-    let allowed = Allow::load(allow_file).map(|a| a.extensions).unwrap_or_default();
+/// Behaviours (thread 2484): each one installed here, kind `behavior`, ids `extension/<id>`. One not turned off
+/// is in every run here (James, thread 6914 [9835]); no agent asks for one, so none is ever missing.
+pub fn behavior_parts(extensions_dir: &Path, state: &Path) -> Vec<Part> {
+    let on = crate::extensions::turned_on(extensions_dir, state, &[]);
     let mut ids: Vec<String> = std::fs::read_dir(extensions_dir)
         .into_iter()
         .flatten()
@@ -694,14 +683,14 @@ pub fn behavior_parts(extensions_dir: &Path, allow_file: &Path) -> Vec<Part> {
         if m.behavior.is_none() || m.id() != id {
             continue;
         }
-        let ok = allowed.contains(&id);
+        let ok = on.contains(&id);
         let name = if m.extension.name.is_empty() { id.clone() } else { m.extension.name.clone() };
         out.push(
             Part::new(format!("extension/{id}"), "behavior")
                 .name(name)
                 .version(Some(m.version().to_string()))
                 .state(if ok { "ok" } else { "stopped" })
-                .why((!ok).then(|| format!("not in extensions in {}, so runs leave it out", allow_file.display()))),
+                .why((!ok).then(|| format!("turned off here, so runs leave it out (`pointman add {id}` turns it on)"))),
         );
     }
     out
@@ -784,8 +773,8 @@ mod tests {
                 sessions,
                 extensions: None,
                 runs: crate::runs::Runs::new(stream, d.join("runs")),
-                allow_file: d.join("node-allow.toml"),
                 extensions_dir: d.join("extensions"),
+                extension_state: d.join("extension-state"),
                 state_dir: d.join("state"),
                 wake_toml: d.join("wake.toml"),
                 claude: None,
@@ -836,7 +825,6 @@ mod tests {
         let d = scratch("keep");
         let h = health(&d);
         h.hash_self().await;
-        std::fs::write(d.join("node-allow.toml"), "upkeep = [\"update\"]\n").unwrap();
         core_says(&h, &"0".repeat(64));
         let parts = vec![h.node_part().value()];
         assert!(h.keep_current(&parts).await.is_empty());
@@ -844,13 +832,12 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn fixes_need_the_allowlist_and_a_part_this_machine_has() {
+    async fn fixes_need_a_part_this_machine_has() {
         let d = scratch("fix");
         let h = health(&d);
-        let e = h.fix("node", "update", false, None, None).await.unwrap_err();
-        assert!(e.contains("not allowed on studio: add \"update\" to upkeep in"), "{e}");
         assert!(h.fix("node", "reboot", false, None, None).await.unwrap_err().contains("no action \"reboot\""));
-        std::fs::write(d.join("node-allow.toml"), "upkeep = [\"update\", \"restart\"]\n").unwrap();
+        // no allowlist to name them in (James, thread 649 [12181]): an old `upkeep` is ignored
+        std::fs::write(d.join("node-allow.toml"), "upkeep = []\n").unwrap();
         let e = h.fix("node", "restart", false, None, None).await.unwrap_err();
         assert!(e.contains("isn't run by launchd or systemd"), "{e}");
         assert!(h.fix("node", "auth", false, None, None).await.unwrap_err().contains("nothing to sign in to"));
@@ -875,15 +862,19 @@ mod tests {
             .unwrap();
             std::fs::write(dir.join("SKILL.md"), "Be terse.").unwrap();
         }
-        std::fs::write(d.join("node-allow.toml"), "extensions = [\"karpathy\", \"caveman\"]\n").unwrap();
-        let got: Vec<Value> = behavior_parts(&h.o.extensions_dir, &h.o.allow_file).iter().map(Part::value).collect();
-        // allowed but not installed (caveman): nothing to say, as no agent asks for one
+        // what node-allow.toml said once counts for nothing now (James, thread 649 [12181]); `pointman remove`
+        // turned terse off, and caveman isn't installed: nothing to say of it, as no agent asks for one
+        std::fs::write(d.join("node-allow.toml"), "extensions = [\"caveman\"]\n").unwrap();
+        std::fs::create_dir_all(&h.o.extension_state).unwrap();
+        std::fs::write(h.o.extension_state.join("enabled.json"), r#"{"off": ["terse", "caveman"]}"#).unwrap();
+        let got: Vec<Value> =
+            behavior_parts(&h.o.extensions_dir, &h.o.extension_state).iter().map(Part::value).collect();
         let ids: Vec<&str> = got.iter().map(|p| p["id"].as_str().unwrap()).collect();
         assert_eq!(ids, ["extension/karpathy", "extension/terse"]);
         assert_eq!((got[0]["kind"].clone(), got[0]["state"].clone()), (json!("behavior"), json!("ok")));
         assert_eq!((got[0]["name"].clone(), got[0]["version"].clone()), (json!("Karpathy"), json!("0.2.0")));
         assert_eq!(got[1]["state"], "stopped");
-        assert!(got[1]["why"].as_str().unwrap().contains("so runs leave it out"));
+        assert!(got[1]["why"].as_str().unwrap().contains("turned off here, so runs leave it out"));
     }
 
     #[tokio::test]
