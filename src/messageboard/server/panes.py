@@ -430,7 +430,18 @@ def _video(value) -> dict | None:
             or not all(type(v) is int and 1 <= v <= 0xFFFF for v in (width, height)) \
             or type(fps) not in (int, float) or not 0 < fps <= 1000:
         return None                           # a frame's header has them as u16s
-    return {"codec": codec, "width": width, "height": height, "fps": fps}
+    out = {"codec": codec, "width": width, "height": height, "fps": fps}
+    if value.get("audio") is not None:        # its sound, when it has some (video.md, "Sound")
+        audio = value["audio"]
+        if not isinstance(audio, dict):
+            return None
+        a_codec, rate, channels = (audio.get(k) for k in ("codec", "rate", "channels"))
+        if not isinstance(a_codec, str) or not CODEC.fullmatch(a_codec) \
+                or type(rate) is not int or not 8000 <= rate <= 96000 or channels not in (1, 2) \
+                or type(channels) is not int:
+            return None
+        out["audio"] = {"codec": a_codec, "rate": rate, "channels": channels}
+    return out
 
 
 def frame(msg: dict, side: str) -> tuple[int, dict] | None:

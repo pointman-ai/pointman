@@ -234,6 +234,26 @@ def test_a_video_panes_frames_never_go_through_core(core):
     assert not rows(core, "SELECT 1 FROM pane_snapshots")                # no snapshot: core never saw a frame
 
 
+def test_a_video_panes_sound_passes_in_its_opened(core):
+    """A video pane with sound (video.md, "Sound"): `opened`'s `video` carries `audio`, checked, only its own
+    fields; one that isn't well formed drops the whole `opened`, as a bad `video` does."""
+    c, james = core["c"], core["james"]
+    with stream(c, core["mac"], NODE) as node, stream(c, james, APP) as app:
+        body, asked = video_open(core)
+        pid = c.post(URL, headers=james, json={**body, "signed": sign(core["k"], core["fp"], **asked)}).json()["id"]
+        next_of(node, "command")
+        for bad in ({"codec": "AAC!", "rate": 48000, "channels": 1}, {"codec": "aac", "rate": 4000, "channels": 1},
+                    {"codec": "aac", "rate": 48000, "channels": 3}, {"codec": "aac", "rate": 48000.0, "channels": 1},
+                    {"codec": "aac", "rate": 48000, "channels": True}, "aac"):
+            node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "video", "title": "Camera",
+                            "video": {**VIDEO, "audio": bad}})      # not well formed: dropped
+        sound = {"codec": "aac", "rate": 48000, "channels": 1}
+        node.send_json({"t": "pane_ctl", "id": pid, "op": "opened", "format": "video", "title": "Camera",
+                        "video": {**VIDEO, "audio": {**sound, "secret": "dropped"}}})
+        assert next_of(app, "pane", "pane_ctl") == {"t": "pane_ctl", "id": pid, "op": "opened", "format": "video",
+                                                    "title": "Camera", "video": {**VIDEO, "audio": sound}}
+
+
 def test_a_video_pane_closed_by_its_app_records_the_count_its_node_sends_after(core):
     """vidnode, 11576 [11673]: the node answers every close of a video pane with `closed` and its bytes_down,
     one core or the app asked for too, which comes after core has let the pane go."""
