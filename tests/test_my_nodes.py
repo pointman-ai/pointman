@@ -218,3 +218,24 @@ def test_adding_machines_is_rate_limited(core):
 def test_the_routes_are_in_the_spec(core):
     paths = core["c"].get("/v1/openapi.json").json()["paths"]
     assert set(paths["/me/nodes"]) == {"post", "get"} and set(paths["/me/nodes/{machine}"]) == {"delete"}
+
+
+def test_a_members_machine_keeps_their_settings_not_the_approvers(core):
+    """shipwright's review ([11814]): a machine a member who isn't an owner added is theirs, even once an owner
+    approved its key, so its node keeps their settings (person_config.owner_of)."""
+    c, james = core["c"], core["james"]
+    on_exit = "app.panes.terminal.on_exit"
+    device(core["data"], "editor")
+    node = made(c, core["editor"], "editor-pc")
+    assert c.put("/v1/node/agent/machine-key", headers=node,
+                 json={"machine": "editor-pc", "public_key": sealing.public_key(sealing.new_key())}).status_code == 200
+    fp = next(k["fingerprint"] for k in c.get("/v1/workspaces/ws_1/machines", headers=james).json()
+              if k["machine"] == "editor-pc")
+    r = c.post("/v1/workspaces/ws_1/machines/editor-pc/approve", headers=james, json={"fingerprint": fp})
+    assert r.status_code == 200 and r.json()["approved_by"] == "james", r.text
+    assert c.put("/v1/me/config", headers=core["editor"], json={"version": 0, "values": {on_exit: "retry"}}
+                 ).status_code == 200
+    assert c.get("/v1/node/config", headers=node).json()["values"][on_exit] == "retry"
+    r = c.put("/v1/node/config", headers=node, json={"version": 1, "values": {on_exit: "close"}})
+    assert r.status_code == 200 and r.json()["updated_by"] == "editor", r.text
+    assert on_exit not in c.get("/v1/me/config", headers=james).json()["values"]
