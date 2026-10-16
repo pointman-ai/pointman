@@ -212,6 +212,11 @@ async fn ready(dir: &Scratch, phone: &Phone, extra: &[&str]) -> (Mock, Node, Unb
 /// As [`ready`], with a core of these `opts`.
 async fn ready_with(dir: &Scratch, phone: &Phone, extra: &[&str], opts: Opts) -> (Mock, Node, UnboundedSender<Ctl>) {
     setup(dir, phone);
+    boot(dir, extra, opts).await
+}
+
+/// The node up on what's set up in `dir`, its one extension running.
+async fn boot(dir: &Scratch, extra: &[&str], opts: Opts) -> (Mock, Node, UnboundedSender<Ctl>) {
     let mut core = Mock::start(opts).await;
     let (config, allow, key) = (dir.path("agent.toml"), dir.path("allow.toml"), dir.path("secret.key"));
     let mut args = vec![
@@ -240,7 +245,7 @@ async fn ready_with(dir: &Scratch, phone: &Phone, extra: &[&str], opts: Opts) ->
     );
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
     let update = frame(&mut core, 15.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
-    let update = update.unwrap_or_else(|| panic!("demo isn't running:\n{}", node.log_text()));
+    let update = update.unwrap_or_else(|| panic!("the extension isn't running:\n{}", node.log_text()));
     assert!(update["kinds"].as_array().unwrap().iter().any(|k| k == "pane.open"), "{update}");
     (core, node, ctl)
 }
@@ -319,15 +324,31 @@ impl App {
         }
     }
 
-    /// `pane.open` as core sends it, signed by `phone` with `nonce`; `edit` changes the payload first.
+    /// `pane.open` of the stand-in's `live` as core sends it, signed by `phone` with `nonce`; `edit` changes the
+    /// payload first.
     fn open(&self, phone: &Phone, job: i64, pane: &str, target: Value, nonce: u32, edit: impl Fn(&mut Value)) -> Value {
+        self.open_of("demo", phone, job, pane, target, nonce, edit)
+    }
+
+    /// The same for extension `ext`'s `live`.
+    #[allow(clippy::too_many_arguments)]
+    fn open_of(
+        &self,
+        ext: &str,
+        phone: &Phone,
+        job: i64,
+        pane: &str,
+        target: Value,
+        nonce: u32,
+        edit: impl Fn(&mut Value),
+    ) -> Value {
         let open_id = format!("open_{job}");
         let mut payload = json!({"op": "pane.open", "ws": "ws_1", "machine": MACHINE, "ts": unix_now(),
-            "nonce": format!("{nonce:032x}"), "extension": "demo", "open": "live", "target": target,
+            "nonce": format!("{nonce:032x}"), "extension": ext, "open": "live", "target": target,
             "open_id": open_id, "sealed_key_sha256": sha256_hex(&B64.decode(&self.sealed).unwrap())});
         edit(&mut payload);
         json!({"t": "command", "id": job, "kind": "pane.open", "params": {
-            "pane": pane, "extension": "demo", "open": "live", "target": target, "context": {"thread": "thr_1"},
+            "pane": pane, "extension": ext, "open": "live", "target": target, "context": {"thread": "thr_1"},
             "viewer": {"person": "james"}, "open_id": open_id, "sealed_key": self.sealed, "signed": phone.sign(&payload)}})
     }
 
@@ -828,6 +849,157 @@ async fn sound_goes_direct_in_order_beside_the_pictures() {
     assert!(closed["bytes_down"].as_u64().unwrap() > 50 * (12 + 16 + 16 + 10), "{closed}");
     let done = report(&core, 981).await;
     assert_eq!(done["result"]["sound_dropped"], 0, "{done}");
+}
+
+// ------------------------------------------------------------------------------- the real cam extension
+
+/// A JPEG's width and height, from its first start-of-frame marker.
+fn jpeg_size(j: &[u8]) -> Option<(u16, u16)> {
+    let mut i = 2;
+    while i + 9 < j.len() && j[i] == 0xff {
+        let len = u16::from_be_bytes([j[i + 2], j[i + 3]]) as usize;
+        if matches!(j[i + 1], 0xc0..=0xc3) {
+            return Some((u16::from_be_bytes([j[i + 7], j[i + 8]]), u16::from_be_bytes([j[i + 5], j[i + 6]])));
+        }
+        i += 2 + len;
+    }
+    None
+}
+
+/// The pids of `name`s whose parent is `pid`.
+fn children(pid: &str, name: &str) -> Vec<String> {
+    let out = std::process::Command::new("pgrep").args(["-P", pid, name]).output().unwrap();
+    String::from_utf8_lossy(&out.stdout).split_whitespace().map(str::to_string).collect()
+}
+
+/// pointman-ai/pointman-cam on this node with its test card (testsrc2, and a sine for sound), as patchbay asked
+/// for before shipping (thread 11576 [11882]): a signed open; JPEGs of the size `opened` says, seq rising, on
+/// the listener and over iroh; ADTS sound on direction 2 that stops when the app turns it off; and no ffmpeg
+/// left once the pane closes. Run with `CAM_BIN=<a built cam> CAM_MANIFEST=<its extension.toml> cargo test
+/// --test video -- --ignored the_cam_extension`.
+#[tokio::test]
+#[ignore]
+async fn the_cam_extension_runs_here() {
+    let (Some(bin), Some(manifest)) = (std::env::var_os("CAM_BIN"), std::env::var_os("CAM_MANIFEST")) else {
+        return eprintln!("CAM_BIN and CAM_MANIFEST not set: skipped");
+    };
+    let dir = Scratch::new("vidcam");
+    let phone = Phone::new(7);
+    setup(&dir, &phone);
+    let root = dir.path("ext/cam/0.1.0");
+    std::fs::create_dir_all(root.join("bin")).unwrap();
+    std::fs::copy(&manifest, root.join("extension.toml")).unwrap();
+    std::fs::copy(&bin, root.join("bin/cam")).unwrap();
+    std::fs::write(
+        dir.path("agent.toml"),
+        format!("extensions = [\"cam\"]\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
+    )
+    .unwrap();
+    let udp = std::net::UdpSocket::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let iroh_at = format!("127.0.0.1:{udp}");
+    let (mut core, node, ctl) = boot(&dir, &["--iroh", &iroh_at], Opts::default()).await;
+    let app = App::new(&dir, 111);
+    let p = "pane_111";
+    ctl.send(Ctl::Send(app.open_of("cam", &phone, 991, p, json!({"device": "test"}), 91, |_| {}))).unwrap();
+    let opened = ctl_frame(&mut core, &node, p, "opened", 30.0).await;
+    let video = &opened["video"];
+    assert_eq!(video["codec"], "mjpeg", "{opened}");
+    assert_eq!(video["audio"]["codec"], "aac", "the test card has sound: {opened}");
+    let size = (video["width"].as_u64().unwrap() as u16, video["height"].as_u64().unwrap() as u16);
+    let port = opened["direct"]["port"].as_u64().unwrap() as u16;
+    let direction = |wire: &[u8]| u32::from_be_bytes(wire[..4].try_into().unwrap());
+    let check = |wire: &[u8], last: &mut (Option<u64>, Option<u64>)| -> u32 {
+        match direction(wire) {
+            1 => {
+                let (seq, _, w, h, jpeg) = app.open_frame(wire);
+                assert!(last.0.is_none_or(|l| seq > l), "pictures' seq rises");
+                last.0 = Some(seq);
+                assert_eq!((w, h), size, "the header's size is opened's");
+                assert!(jpeg.starts_with(&[0xff, 0xd8]) && jpeg.ends_with(&[0xff, 0xd9]), "a whole JPEG");
+                assert_eq!(jpeg_size(&jpeg), Some(size), "the JPEG is the size opened says");
+                1
+            }
+            2 => {
+                let (seq, _, _) = app.open_sound(wire);
+                assert!(last.1.is_none_or(|l| seq > l), "sound's seq rises");
+                last.1 = Some(seq);
+                2
+            }
+            d => panic!("direction {d}"),
+        }
+    };
+
+    // the listener: pictures and sound (ffmpeg takes a moment to start)
+    let mut path = WsPath::attach(port, &app, p).await;
+    let (mut seen, mut last) = ((0, 0), (None, None));
+    let until = tokio::time::Instant::now() + Duration::from_secs(20);
+    while (seen.0 < 15 || seen.1 < 15) && tokio::time::Instant::now() < until {
+        let Some(wire) = path.binary(5.0).await else { break };
+        match check(&wire, &mut last) {
+            1 => seen.0 += 1,
+            _ => seen.1 += 1,
+        }
+    }
+    assert!(seen.0 >= 15 && seen.1 >= 15, "pictures and sound on the listener: {seen:?}\n{}", node.log_text());
+    let cam = std::process::Command::new("pgrep").args(["-f", &root.join("bin/cam").display().to_string()]).output();
+    let cam = String::from_utf8_lossy(&cam.unwrap().stdout).split_whitespace().next().expect("cam runs").to_string();
+    assert!(!children(&cam, "ffmpeg").is_empty(), "ffmpeg captures while it's watched");
+
+    // over iroh too: where, from `opened` or the `direct` that says it once iroh is up (not the attach's `on`)
+    let direct = match opened["direct"].get("iroh") {
+        Some(_) => opened["direct"].clone(),
+        None => {
+            let said =
+                frame(&mut core, 10.0, |f| f["op"] == "direct" && f["id"] == p && f["direct"]["iroh"].is_string());
+            said.await.unwrap_or_else(|| panic!("iroh never said:\n{}", node.log_text()))["direct"].clone()
+        }
+    };
+    let mut over = IrohPath::open(direct["iroh"].as_str().unwrap(), udp).await;
+    let hello = over.next_line(5.0).await.expect("hello");
+    let theirs = B64.decode(hello["challenge"].as_str().unwrap()).unwrap();
+    over.line(&attach_line(&app.key, p, &theirs, &[0x6c; 16], "video_attach")).await;
+    assert_eq!(over.next_line(5.0).await.expect("video_attached")["t"], "video_attached");
+    let (mut iroh_seen, mut iroh_last) = ((0, 0), (None, None));
+    while iroh_seen.0 < 10 || iroh_seen.1 < 10 {
+        let wire = over.frame(5.0).await.unwrap_or_else(|| panic!("frames over iroh: {iroh_seen:?}"));
+        if wire.is_empty() {
+            continue;
+        }
+        match check(&wire, &mut iroh_last) {
+            1 => iroh_seen.0 += 1,
+            _ => iroh_seen.1 += 1,
+        }
+    }
+
+    // sound off on both paths: cam hears no path wants it, and none comes (pictures do)
+    over.line(&json!({"t": "video_ctl", "id": p, "op": "hint", "audio": false})).await;
+    path.send(&json!({"t": "video_ctl", "id": p, "op": "hint", "audio": false})).await;
+    let settle = tokio::time::Instant::now() + Duration::from_millis(800);
+    while tokio::time::Instant::now() < settle {
+        path.binary(0.5).await;
+    }
+    let (mut quiet, until) = (0, tokio::time::Instant::now() + Duration::from_secs(2));
+    while tokio::time::Instant::now() < until {
+        let wire = path.binary(2.0).await.expect("pictures go on");
+        assert_eq!(direction(&wire), 1, "sound after both paths turned it off");
+        quiet += 1;
+    }
+    assert!(quiet > 5, "{quiet}");
+
+    // closed: cam's ffmpeg goes with it, so no camera stays open
+    ctl.send(Ctl::Send(json!({"t": "pane_ctl", "id": p, "op": "close", "reason": "done"}))).unwrap();
+    let closed = ctl_frame(&mut core, &node, p, "closed", 5.0).await;
+    assert!(closed["bytes_down"].as_u64().unwrap() > 0, "{closed}");
+    let mut left = children(&cam, "ffmpeg");
+    for _ in 0..50 {
+        if left.is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        left = children(&cam, "ffmpeg");
+    }
+    assert!(left.is_empty(), "ffmpeg still running under cam: {left:?}");
+    assert!(path.closes(5.0).await, "the path closes with the pane");
 }
 
 // ------------------------------------------------------------------------------- iroh
