@@ -1116,7 +1116,8 @@ async fn a_run_that_never_starts_is_stopped_and_started_again() {
             "--agents-dir",
             agents.to_str().unwrap(),
         ],
-        &[("POINTMAN_RUN_START_GRACE", std::path::Path::new("3"))],
+        // 8 s: a new build's first starts can wait ~6 s in dyld on macOS, and the suite runs its tests at once
+        &[("POINTMAN_RUN_START_GRACE", std::path::Path::new("8"))],
     );
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
     let wake = json!({"run_id": 6, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
@@ -1125,9 +1126,9 @@ async fn a_run_that_never_starts_is_stopped_and_started_again() {
                       "prompt": "You are @scene. Relight the loft.", "resident": false});
     ctl.send(Ctl::Send(json!({"t": "command", "id": 81, "kind": "agent.wake", "params": wake, "machine": null})))
         .unwrap();
-    // stopped after its silent second, started again, and done the second time: one run, reported once
+    // stopped after its silent start, started again, and done the second time: one run, reported once
     let end =
-        core.call(20.0, |f| f["path"] == "/v1/node/runs/6" && body_of(f)["status"].is_string()).await.expect("its end");
+        core.call(30.0, |f| f["path"] == "/v1/node/runs/6" && body_of(f)["status"].is_string()).await.expect("its end");
     assert_eq!(body_of(&end)["status"], "done", "{end}");
     assert_eq!(body_of(&end)["summary"], "Started the second time.");
     let input = std::fs::read_to_string(claude.parent().unwrap().join("input")).unwrap();
