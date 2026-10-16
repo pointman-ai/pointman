@@ -33,6 +33,9 @@ FRESH = 600      # seconds: on an agent's first sight, posts older than this are
 RUNS_PER_HOUR = 24   # the loop guard's default: runs an hour an agent's woken for by agents' posts (James, 1018 [9451])
 NAMESPACE = uuid.UUID("6f1c2a52-3a0e-4c7e-9a35-8b1f0d2a9e11")   # the waker's, so ids look alike
 OPEN = ("working", "idle", "blocked")
+# seconds a session core asked its node to stop stays "stopping" whatever the node reports, and its agent's posts
+# wait for it to go (renew: a post that went into it would go to the session that's ending)
+STOPPING = 120
 
 def resident_agents(conn, every: bool = False) -> list[dict]:
     """The registry's resident agents (agent_registry.py): {handle, machine, folder, client, model, mcp,
@@ -94,9 +97,10 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
                 continue
             handle, state = str(s["handle"])[:64], str(s.get("state") or "missing")[:16]
             was = before.get(handle)
-            if was and was[0] == "stopping" and state == "idle":
+            if was and was[0] == "stopping" and (state == "idle" or state in OPEN and t - (was[1] or t) < STOPPING):
                 # core has asked the node to stop it: an idle report from before the node got there doesn't
-                # undo that, or the next sweep stops it again (MB-244, found by binpack's run)
+                # undo that, or the next sweep stops it again (MB-244, found by binpack's run); nor, for a while,
+                # a working one (renew stops sessions mid-turn)
                 state = "stopping"
             since = s.get("state_since") if isinstance(s.get("state_since"), (int, float)) else \
                 (was[1] if was and was[0] == state and was[1] else t)
@@ -307,6 +311,10 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
         if not by_person and len(starts) >= cap:
             hold(conn, handle, woke, sorted(starts)[-cap])
             continue
+        stopping = conn.execute("""SELECT 1 FROM resident_sessions WHERE machine = ? AND handle = ? AND state = 'stopping'
+                                   AND state_since > ?""", (a.get("machine"), handle, now - STOPPING)).fetchone()
+        if stopping:
+            continue        # its session's being stopped (renew, put_away): what's new goes to the next one
         trigger = woke
         root = _root(trigger)       # the run's thread (its record, and 👀): the session is the agent's, not the thread's
         open_ = conn.execute(f"""SELECT session_id FROM resident_sessions WHERE machine = ? AND handle = ?
@@ -355,6 +363,28 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
         log.info("waking: @%s %s from thread %s (run %s, request %s)", handle, kind, root, run, rid)
         done.append((handle, kind, rid))
     return done
+
+
+def renew(conn, member_id: int) -> int | None:
+    """The agent's session started again, for what it was just granted (a permission rule, a server: thread 1018
+    [11560]). Claude Code takes its allowed tools and servers only as it starts, and a run that asked goes on
+    taking posts, so a grant never reached it. So its run going now is stopped, or its open session (the node
+    ends either: `agent.stop`), and the post that told it, and anything else meanwhile, wakes it in a new one,
+    which resumes its conversation with what core gives it now. Inside the caller's transaction. The job, if any."""
+    m = conn.execute("""SELECT m.handle, s.machine FROM members m JOIN agent_settings s ON s.member_id = m.id
+                        WHERE m.id = ?""", (member_id,)).fetchone()
+    if m is None or not m["machine"]:
+        return None
+    t = db.now()
+    ran = conn.execute("UPDATE agent_runs SET status = 'cancelling' WHERE member_id = ? AND status = 'running'",
+                       (member_id,)).rowcount
+    held = conn.execute(f"""UPDATE resident_sessions SET state = 'stopping', state_since = ?, updated_at = ?
+                            WHERE machine = ? AND handle = ? AND state IN ({','.join('?' * len(OPEN))})""",
+                        (t, t, m["machine"], m["handle"], *OPEN)).rowcount
+    if not (ran or held):
+        return None     # nothing going: its next run starts with it
+    log.info("waking: @%s started again for what it was granted", m["handle"])
+    return _queue(conn, "agent.stop", {"handle": m["handle"]}, m["machine"], member_id)
 
 
 def put_away(conn, agents: dict[str, dict]) -> list[tuple[str, int]]:

@@ -145,3 +145,69 @@ def test_an_agent_asks_for_a_permission_a_person_allows_and_its_runs_have_it(wor
     assert r.status_code == 200 and r.json()["permissions"] == []
     assert c.patch("/v1/workspaces/ws_1/agents/scene", json={"permissions": ["Bash(*)"]},
                    headers=james).status_code in (400, 422)
+
+
+def test_a_run_that_asked_starts_again_with_what_its_person_allowed(world):
+    """thread 1018 [11560]: @camgrab asked for ffmpeg, kept its run going, and James allowed it twice. Claude Code takes
+    its allowed tools only as it starts, and posts went on into the run that asked, so the rule never reached it.
+    Allowed, the run going is stopped and the answer waits for it, then wakes a new run that has the rule."""
+    c, james, node = world["client"], world["james"], world["node"]
+    scene = world["scene"]
+    root = c.post(f"/api/channels/{channel_id(c, james, 'general')}/threads",
+                  json={"title": "Cam", "body": "@scene grab a frame"}, headers=james).json()["id"]
+    run = node.take("agent.wake")["params"]["run_id"]          # its run, going: it asks, and waits
+    text, err = call(c, scene, "request_permission", rule="Bash(ffmpeg:*)", reason="grab frames", thread_id=root)
+    assert not err and "starts again" in text and "End your turn" in text, text
+    ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    assert "starts again with it" in ask["body"] and "next one" not in ask["body"]
+    c.post(f"/v1/workspaces/ws_1/posts/post_{ask['id']}/answer", json={"choice": 1}, headers=james)
+    # its node ends the run that asked; the answer goes into no run meanwhile
+    stop = node.take("agent.stop")
+    assert stop["params"] == {"handle": "scene"} and stop["machine"] == "studio"
+    node.quiet(1.5)
+    node.finish(run, status="cancelled", error="stopped from the app")
+    wake = node.take("agent.wake")["params"]                    # the answer, in a new run, with the rule
+    assert "Bash(ffmpeg:*)" in wake["permissions"] and "Option 1" in wake["prompt"], wake["prompt"][-300:]
+    # an allow that changes nothing (allowed already) stops nothing
+    node.finish(wake["run_id"])
+    text, err = call(c, scene, "request_permission", rule="Bash(ffmpeg:*)", reason="again", thread_id=root)
+    assert err and "already" in text
+
+
+def test_a_rule_of_one_bare_word_is_refused_with_the_one_it_meant(world):
+    """Claude Code takes Bash(ffmpeg) as `ffmpeg` with nothing after it: camgrab's run 3308 had it, and
+    `ffmpeg -f avfoundation …` still needed approval."""
+    c, james, mac, scene, conn, root = setup(world)
+    for rule in ("Bash(ffmpeg)", "Bash( ffmpeg )", "Bash(./run.sh)"):
+        text, err = call(c, scene, "request_permission", rule=rule, reason="x", thread_id=root)
+        word = rule[5:-1].strip()
+        assert err and f"Bash({word}:*)" in text and "nothing after it" in text, (rule, text)
+    for rule in ("Bash(ffmpeg:*)", "Bash(npm run build)"):           # a prefix, or an exact command with arguments
+        text, err = call(c, scene, "request_permission", rule=rule, reason="x", thread_id=root)
+        assert not err, (rule, text)
+
+
+def test_a_resident_session_that_asked_is_stopped_and_the_answer_waits_for_it(world):
+    """A resident session open on its node (no run of its own going) is stopped the same way, and stays
+    "stopping" for a while whatever the node reports, so the answer goes to the new one."""
+    from messageboard.server import waking
+
+    c, james, mac, scene, conn, root = setup(world)
+    node = world["node"]
+    c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
+        {"handle": "scene", "state": "working", "session_id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c"}]})
+    text, err = call(c, scene, "request_permission", rule="Bash(ffmpeg:*)", reason="grab frames", thread_id=root)
+    assert not err, text
+    ask = c.get(f"/api/threads/{root}", headers=james).json()["posts"][-1]
+    c.post(f"/v1/workspaces/ws_1/posts/post_{ask['id']}/answer", json={"choice": 1}, headers=james)
+    assert node.take("agent.stop")["params"] == {"handle": "scene"}
+    # a report from before the node got there doesn't undo it, and the answer waits
+    c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
+        {"handle": "scene", "state": "working", "session_id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c"}]})
+    assert conn.execute("SELECT state FROM resident_sessions WHERE handle = 'scene'").fetchone()[0] == "stopping"
+    node.quiet(1.5)
+    # gone: the answer wakes it in a new session, with the rule
+    c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": []})
+    wake = node.take("agent.wake")["params"]
+    assert "Bash(ffmpeg:*)" in wake["permissions"]
+    assert waking.STOPPING == 120
