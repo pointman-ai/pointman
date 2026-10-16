@@ -8,7 +8,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Request, Response
 
-from .. import pane_agents, panes
+from .. import devices, extension_releases, pairing, pane_agents, panes, terminals
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, person, workspace
 from .models import LayoutIn, LayoutOut, NewPane, PaneDevice, PaneOut, PaneSnapshot
@@ -49,19 +49,62 @@ def mine(c: sqlite3.Connection, w: Workspace, p, pane: str):
     return row
 
 
+def format_of(request: Request, c: sqlite3.Connection, w: Workspace, extension: str, pane: str) -> str | None:
+    """A pane's format as its manifest in the workspace's catalogue says; None when core doesn't know that pane
+    (an extension a node runs from a folder of its own)."""
+    got = extension_releases.manifests(getattr(request.app.state.ctx, "registry", None), c, workspace_id=w.id)
+    m = got.get(extension)
+    decl = next((x for x in m[0].panes if x.id == pane), None) if m else None
+    return decl.format if decl else None
+
+
+def video_open(request: Request, c: sqlite3.Connection, w: Workspace, p, body: NewPane, target: dict) -> dict | None:
+    """A video pane's key, open id and signature (docs/dev/video.md), checked as a terminal open's are: what
+    pane.open passes on, with the device that signed for the audit. None for any other pane, which takes none
+    of them. A pane the catalogue doesn't know is a video one when its open brings a key."""
+    fmt = format_of(request, c, w, body.extension, body.open)
+    if fmt != panes.VIDEO and (fmt is not None or body.sealed_key is None):
+        if body.sealed_key is not None or body.open_id is not None or body.signed is not None:
+            why = f"{body.extension}'s {body.open} is a {fmt} pane" if fmt else "which opens with its sealed_key"
+            raise ApiError(422, "invalid_request", f"sealed_key, open_id and signed: a video pane's only ({why})")
+        return None
+    if not body.machine:
+        raise ApiError(422, "invalid_request", "machine: a video pane's key is sealed to one machine: name it")
+    if body.sealed_key is None or not terminals.sealed_key_ok(body.sealed_key):
+        raise ApiError(422, "invalid_request", "sealed_key: a video pane's key, 32 bytes sealed to the machine's key "
+                                               "(base64 of 92 bytes)")
+    if body.signed is None or not pairing.is_device(c, p.token_id):
+        raise ApiError(403, "forbidden", "a video pane opens only from an app paired as a device, signed by its "
+                                         "device key (signed)")
+    if body.open_id is None:
+        raise ApiError(422, "invalid_request", "open_id: a signed open names one")
+    expected = {"op": panes.OPEN_KIND, "ws": encode("workspace", w.id), "machine": body.machine,
+                "extension": body.extension, "open": body.open, "target": target, "open_id": body.open_id,
+                "sealed_key_sha256": devices.sealed_key_sha256(body.sealed_key)}
+    try:
+        device = devices.check(c, p.member_id, body.signed, expected)
+    except devices.Refused as e:
+        raise ApiError(403, "forbidden", e.message) from None
+    return {"sealed_key": body.sealed_key, "open_id": body.open_id, "signed": body.signed.model_dump(),
+            "device": device}
+
+
 @router.post("/workspaces/{ws}/panes", response_model=PaneOut, status_code=201, tags=["panes"])
 def open_pane(body: NewPane, request: Request, w: Workspace = Depends(workspace), p=Depends(person),
               c: sqlite3.Connection = Depends(conn)):
     """Open an extension's pane on a machine whose node runs it. Its frames then go on the stream with the
     id this answers. `snapshot` is what it last showed you, so the app draws it at once while the node
     sends the live content. With no node running the extension now: `away`, with that snapshot and no id
-    (409 when there's none either)."""
+    (409 when there's none either). A video pane (docs/dev/video.md) has no snapshot: it opens from a device's
+    app on the machine it names, with `sealed_key` (422 without), `open_id` and `signed` (403 without a
+    signature that checks); any other pane with a `sealed_key` is 422."""
     streams = request.app.state.ctx.streams
     try:
         target, context = panes.checked_target(body.target), panes.clean_context(body.context)
     except panes.Refused as e:
         raise refused(e) from None
-    snap = panes.snapshot(c, p.member_id, panes.key_of(body.extension, body.open, target))
+    video = video_open(request, c, w, p, body, target)
+    snap = None if video else panes.snapshot(c, p.member_id, panes.key_of(body.extension, body.open, target))
     machine = panes.pick_machine(streams, w.id, body.extension, body.machine)
     if machine is None:
         if snap is None:
@@ -71,14 +114,15 @@ def open_pane(body: NewPane, request: Request, w: Workspace = Depends(workspace)
                        format=snap["format"], title=snap["title"], snapshot=snapshot_out(snap))
     try:
         pid, rid, at = panes.open_pane(c, p=p, workspace_id=w.id, machine=machine, extension=body.extension,
-                                       pane=body.open, target=target, context=context)
+                                       pane=body.open, target=target, context=context, video=video)
     except panes.Refused as e:
         raise refused(e) from None
     streams.panes.add(pid, p.member_id, machine, rid, panes.key_of(body.extension, body.open, target),
-                      token_id=p.token_id, extension=body.extension, pane=body.open, person=p.handle)
+                      token_id=p.token_id, extension=body.extension, pane=body.open, person=p.handle,
+                      video=video is not None)
     return PaneOut(id=encode("pane", pid), extension=body.extension, open=body.open, machine=machine, state="opening",
-                   format=snap["format"] if snap else None, title=snap["title"] if snap else None,
-                   opened_at=iso(at), snapshot=snapshot_out(snap))
+                   format=panes.VIDEO if video else snap["format"] if snap else None,
+                   title=snap["title"] if snap else None, opened_at=iso(at), snapshot=snapshot_out(snap))
 
 
 @router.get("/workspaces/{ws}/panes", response_model=list[PaneOut], tags=["panes"])

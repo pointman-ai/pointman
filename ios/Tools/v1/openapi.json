@@ -2322,7 +2322,7 @@
     "description": "A pane an extension fills (its manifest's [[panes]]; docs/dev/panes.md): the apps open it from a\nlink its [[links]] match, a project item or a /command, as `opens` says.",
     "properties": {
      "format": {
-      "description": "blocks | board | page",
+      "description": "blocks | board | page | video",
       "title": "Format",
       "type": "string"
      },
@@ -5269,7 +5269,7 @@
       "type": "string"
      },
      "machine": {
-      "description": "default: a machine whose node runs the extension",
+      "description": "default: a machine whose node runs the extension; a video pane names its own",
       "maxLength": 64,
       "title": "Machine",
       "type": "string"
@@ -5282,6 +5282,22 @@
       "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$",
       "title": "Open",
       "type": "string"
+     },
+     "open_id": {
+      "description": "a video pane's: a random id the app picks, in its signature",
+      "pattern": "^[A-Za-z0-9_-]{16,64}$",
+      "title": "Open Id",
+      "type": "string"
+     },
+     "sealed_key": {
+      "description": "a video pane's only (docs/dev/video.md): a fresh random 32-byte key, sealed to the machine's key as a terminal's is, with kind video",
+      "maxLength": 200,
+      "title": "Sealed Key",
+      "type": "string"
+     },
+     "signed": {
+      "$ref": "#/components/schemas/Signed",
+      "description": "a video pane's, required: op \"pane.open\", extension, open, target (the object as sent), open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex)"
      },
      "target": {
       "additionalProperties": true,
@@ -6352,7 +6368,7 @@
       "type": "string"
      },
      "format": {
-      "description": "blocks | board | page, once the node has said",
+      "description": "blocks | board | page | video, once the node has said (a video pane's from its open)",
       "title": "Format",
       "type": "string"
      },
@@ -17985,7 +18001,7 @@
     ]
    },
    "post": {
-    "description": "Open an extension's pane on a machine whose node runs it. Its frames then go on the stream with the\nid this answers. `snapshot` is what it last showed you, so the app draws it at once while the node\nsends the live content. With no node running the extension now: `away`, with that snapshot and no id\n(409 when there's none either).",
+    "description": "Open an extension's pane on a machine whose node runs it. Its frames then go on the stream with the\nid this answers. `snapshot` is what it last showed you, so the app draws it at once while the node\nsends the live content. With no node running the extension now: `away`, with that snapshot and no id\n(409 when there's none either). A video pane (docs/dev/video.md) has no snapshot: it opens from a device's\napp on the machine it names, with `sealed_key` (422 without), `open_id` and `signed` (403 without a\nsignature that checks); any other pane with a `sealed_key` is 422.",
     "operationId": "openPane",
     "parameters": [
      {

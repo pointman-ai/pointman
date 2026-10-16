@@ -13,6 +13,12 @@ closes a terminal: either side says so, 30 idle minutes, its node gone (the apps
 "as of"), the person's apps gone 30 s, a day old, or no node took it in 60 s. Opens and closes are
 audited; content never is.
 
+A `video` pane (docs/dev/video.md) is the exception: its frames are sealed and go on a direct path only, never
+through core, which drops any `pane` frame for one either way. Its open carries a key sealed to the machine and
+a device's signature (terminals-signing.md), which core checks and passes to the node. Core relays only its
+`pane_ctl`: where the node can be reached, whether a path is attached (a video pane that's direct is never idle
+here), and how many bytes went down its paths, recorded when it closes.
+
 A pane outlives a dropped node stream, and core's own restart: it waits RESUME_SECONDS for its node to
 come back and claim it (`pane_ctl resume`, straight after the node's hello), holding the apps' frames
 meanwhile, and the node sends its content afresh. One nobody claims closes then, as `node_gone` (or
@@ -41,12 +47,13 @@ import time
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 
-from . import audit, db, numbers, otel
+from . import audit, db, numbers, otel, terminals
 
 log = logging.getLogger("messageboard.panes")
 
 OPEN_KIND = "pane.open"
-FORMATS = ("blocks", "board", "page")
+FORMATS = ("blocks", "board", "page", "video")
+VIDEO = "video"                         # frames on a direct path only (docs/dev/video.md): none through core
 KEPT = ("blocks", "board")              # what core keeps a snapshot of: a page's files are the node's alone
 IDLE_SECONDS = 30 * 60                  # no frame either way for this long: closed
 APP_GRACE_SECONDS = 30                  # the person's apps all gone this long: closed
@@ -58,6 +65,7 @@ MAX_CONTENT = 1 << 20                   # a pane's content, as JSON: the stream'
 HELD_GRACE = 5                          # an app's panes_held spares panes opened this recently (in flight)
 RESUME_SECONDS = 60                     # a pane whose node left (or core restarted) waits this long for its claim
 CLAIM_SECONDS = 5                       # a node back on the stream claims its machine's panes by then, or they close
+COUNT_SECONDS = 60                      # a video pane core closed waits this long for its node's `closed` and count
 MAX_CLAIMS = 256                        # panes one resume names
 MAX_TARGET = 4096                       # a pane's target and context, as JSON
 MAX_STATE = 4096                        # a pane's state (where it's at, either side writes it), as JSON
@@ -72,7 +80,8 @@ APP_OPS = ("context", "resend", "get", "close")   # pane_ctl an app may send (re
 MAX_PENDING = 64                        # a page's files asked for and not yet answered, per pane
 MAX_DEPTH = 64                          # how deep a pane's content nests (the node caps it too)
 IMAGE_SIDE = 4096                       # an image block's width and height, in px, at most: what the apps draw
-NODE_OPS = ("opened", "title", "closed", "close")
+NODE_OPS = ("opened", "title", "closed", "close", "direct")   # direct: a video pane's paths (video.md)
+CODEC = re.compile(r"[a-z0-9]{1,16}")   # a video pane's frames, as the extension says ("mjpeg")
 NUMBER = re.compile(r"[0-9]{1,18}")
 NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")          # an extension's id, and a pane's within it
 PAGE_PATH = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]{0,255}")   # a page's file, under its pane (never ..)
@@ -187,9 +196,11 @@ def queue(conn, params: dict, machine: str, p, workspace_id: int) -> int:
 
 
 def open_pane(conn, *, p, workspace_id: int, machine: str, extension: str, pane: str, target: dict, context: dict,
-              opened_by: int | None = None) -> tuple[int, int, float]:
+              opened_by: int | None = None, video: dict | None = None) -> tuple[int, int, float]:
     """The record and the node's command: (pane id, request id, opened at). At most OPEN_PER_PERSON open
-    at once, counted under the transaction's writer lock."""
+    at once, counted under the transaction's writer lock. `video`: a video pane's `sealed_key`, `open_id`,
+    `signed` and `device` (its fingerprint, for the audit), checked by the route: the node gets the first
+    three, and the job keeps its sealed key only until the pane closes (record_close)."""
     t = db.now()
     key = key_of(extension, pane, target)
     with db.transaction(conn):
@@ -197,34 +208,43 @@ def open_pane(conn, *, p, workspace_id: int, machine: str, extension: str, pane:
                         (p.member_id,)).fetchone()[0] >= OPEN_PER_PERSON:
             raise Refused(429, "rate_limited", f"at most {OPEN_PER_PERSON} panes open at once: close one")
         pid, = conn.execute("""INSERT INTO panes (workspace_id, member_id, opened_by, machine, extension, pane, target,
-                                                  key, opened_at, token_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                               RETURNING id""",
+                                                  key, opened_at, token_id, format)
+                               VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                             (workspace_id, p.member_id, opened_by, machine, extension, pane, compact(target), key,
-                             t, p.token_id)).fetchone()
-        rid = queue(conn, {"pane": f"pane_{pid}", "extension": extension, "open": pane, "target": target,
-                           "context": context, "viewer": {"person": p.handle}}, machine, p, workspace_id)
+                             t, p.token_id, VIDEO if video else None)).fetchone()
+        params = {"pane": f"pane_{pid}", "extension": extension, "open": pane, "target": target,
+                  "context": context, "viewer": {"person": p.handle}}
+        if video:
+            params |= {k: video[k] for k in ("sealed_key", "open_id", "signed")}
+        rid = queue(conn, params, machine, p, workspace_id)
         conn.execute("UPDATE panes SET request_id = ? WHERE id = ?", (rid, pid))
-        audit.by(conn, p, "pane.opened", f"pane_{pid}", {"machine": machine, "extension": extension, "pane": pane},
-                 workspace_id)
+        audit.by(conn, p, "pane.opened", f"pane_{pid}", {"machine": machine, "extension": extension, "pane": pane}
+                 | ({"format": VIDEO, "device": video["device"]} if video else {}), workspace_id)
     return pid, rid, t
 
 
-def record_close(conn, pid: int, reason: str, *, fmt: str | None = None, title: str | None = None) -> None:
-    """A pane closed: its record, its job finished, and the audit's entry."""
+def record_close(conn, pid: int, reason: str, *, fmt: str | None = None, title: str | None = None,
+                 bytes_down: int | None = None) -> None:
+    """A pane closed: its record, its job finished (a video pane's without its sealed key), and the audit's
+    entry. `bytes_down`: what a video pane's direct paths carried, as its node counted it."""
     row = conn.execute("SELECT * FROM panes WHERE id = ?", (pid,)).fetchone()
     if row is None or row["closed_at"] is not None:
         return
     t = db.now()
     with db.transaction(conn):
         conn.execute("""UPDATE panes SET closed_at = ?, close_reason = ?, format = COALESCE(?, format),
-                        title = COALESCE(?, title) WHERE id = ?""", (t, reason, fmt, title, pid))
+                        title = COALESCE(?, title), bytes_down = COALESCE(?, bytes_down) WHERE id = ?""",
+                     (t, reason, fmt, title, bytes_down, pid))
         if row["request_id"]:
-            conn.execute("""UPDATE requests SET status = CASE WHEN status IN ('queued', 'running') THEN 'done' ELSE status
-                            END, message = COALESCE(message, ?), updated_at = ? WHERE id = ?""",
-                         (f"closed: {reason}", t, row["request_id"]))
+            req = conn.execute("SELECT params FROM requests WHERE id = ?", (row["request_id"],)).fetchone()
+            kept = {k: v for k, v in (db.loads(req["params"], {}) if req else {}).items() if k != "sealed_key"}
+            conn.execute("""UPDATE requests SET params = ?, status = CASE WHEN status IN ('queued', 'running') THEN 'done'
+                            ELSE status END, message = COALESCE(message, ?), updated_at = ? WHERE id = ?""",
+                         (json.dumps(kept), f"closed: {reason}", t, row["request_id"]))
         audit.record(conn, row["member_id"], "pane.closed", f"pane_{pid}",
                      {"machine": row["machine"], "extension": row["extension"], "pane": row["pane"],
-                      "seconds": round(t - row["opened_at"]), "reason": reason},
+                      "seconds": round(t - row["opened_at"]), "reason": reason}
+                     | ({"bytes_down": bytes_down} if bytes_down is not None else {}),
                      token_kind="app", workspace_id=row["workspace_id"])
 
 
@@ -400,6 +420,19 @@ def _patch_ok(ops) -> bool:
         and o["path"].startswith("/") and (o["op"] == "remove" or "value" in o) for o in ops)
 
 
+def _video(value) -> dict | None:
+    """What a video pane's frames are, as its node says in `opened` (docs/dev/video.md): only those fields,
+    checked. None for one that isn't well formed."""
+    if not isinstance(value, dict):
+        return None
+    codec, width, height, fps = (value.get(k) for k in ("codec", "width", "height", "fps"))
+    if not isinstance(codec, str) or not CODEC.fullmatch(codec) \
+            or not all(type(v) is int and 1 <= v <= 0xFFFF for v in (width, height)) \
+            or type(fps) not in (int, float) or not 0 < fps <= 1000:
+        return None                           # a frame's header has them as u16s
+    return {"codec": codec, "width": width, "height": height, "fps": fps}
+
+
 def frame(msg: dict, side: str) -> tuple[int, dict] | None:
     """A `pane` or `pane_ctl` frame as core passes it on: only its own fields, checked; None for one that
     isn't well formed, or an op this side doesn't send ("app" or "node")."""
@@ -458,6 +491,19 @@ def frame(msg: dict, side: str) -> tuple[int, dict] | None:
             if not isinstance(path, str) or not PAGE_PATH.fullmatch(path) or ".." in path.split("/"):
                 return None
             out["path"] = path
+        if msg["format"] == VIDEO:            # its frames, and where the app reaches the node for them
+            if (video := _video(msg.get("video"))) is None:
+                return None
+            out["video"] = video
+            if (direct := terminals._direct(msg.get("direct"))) is not None:
+                out["direct"] = direct
+    if op == "direct":                        # a video pane's path attached or gone (on), where it is now (direct)
+        if isinstance(msg.get("on"), bool):
+            out["on"] = msg["on"]
+        if (direct := terminals._direct(msg.get("direct"))) is not None:
+            out["direct"] = direct
+        if "on" not in out and "direct" not in out:
+            return None
     if op in ("opened", "title"):
         out["title"] = str(msg.get("title") or "")[:200]
     if op == "context":
@@ -472,6 +518,10 @@ def frame(msg: dict, side: str) -> tuple[int, dict] | None:
         out.update(path=path, req=req)
     if op in ("close", "closed"):
         out["reason"] = str(msg.get("reason") or "")[:200]
+    if op == "closed":                        # a video pane's bytes on its direct paths: recorded, not passed on
+        v = msg.get("bytes_down")
+        if type(v) is int and 0 <= v < 1 << 62:
+            out["bytes_down"] = v
     return pid, out
 
 
@@ -505,6 +555,9 @@ class Live:
     person: str = ""                  # whose it is, by handle: a claim names them
     away: float | None = None         # its node left (or core restarted) then: it waits RESUME_SECONDS for a claim
     away_reason: str = "node_gone"    # what it closes as if nobody claims it
+    video: bool = False               # opened as a video pane (docs/dev/video.md): no frame of it goes through core
+    direct: bool = False              # a video pane with a path attached: never idle here, its frames being elsewhere
+    bytes_down: int | None = None     # a video pane's, as its node's `closed` counted them
 
 
 class Relay:
@@ -517,16 +570,17 @@ class Relay:
         self.db_path = db_path
         self.live: dict[int, Live] = {}
         self.taken: dict[int, str] = {}       # pane.open sent to a node before its pane was added
+        self.counting: dict[int, tuple[str, float]] = {}   # video panes core closed: their node, and when
         self.lock = threading.Lock()
         self.loop: asyncio.AbstractEventLoop | None = None
         self.restored = asyncio.Event()       # what the last core left open is back (run): claims wait for it
 
     def add(self, pid: int, member_id: int, machine: str, request_id: int, key: str, token_id: int | None = None,
-            extension: str = "", pane: str = "", person: str = "") -> None:
+            extension: str = "", pane: str = "", person: str = "", video: bool = False) -> None:
         now = time.monotonic()
         with self.lock:
             self.live[pid] = Live(pid, member_id, machine, request_id, key, now, now, node=self.taken.pop(pid, None),
-                                  token_id=token_id, extension=extension, pane=pane, person=person)
+                                  token_id=token_id, extension=extension, pane=pane, person=person, video=video)
 
     def restore(self, rows: list[dict]) -> None:
         """At start (run): the panes the last core had open wait for their nodes' claims, as if each node had
@@ -542,7 +596,7 @@ class Relay:
                     extension=r["extension"], pane=r["pane"], person=r["handle"], format=r["format"] or r["snap_format"],
                     title=r["title"], content=content, saved=content is not None, filled=True,
                     as_of=r["snap_as_of"] or wall, apps_left=None if r["member_id"] in apps else now,
-                    away=now, away_reason="core restarted")
+                    away=now, away_reason="core restarted", video=r["format"] == VIDEO)
 
     def took(self, params: dict, conn_id: str) -> None:
         """A node stream was sent pane.open: that node holds the pane now."""
@@ -580,6 +634,8 @@ class Relay:
                 await app.send({"t": "pane_ctl", "id": got[1]["id"], "op": "closed", "reason": "gone"})
             return
         out = got[1]
+        if p.video and out["t"] == "pane":
+            return                            # a video pane's frames go on its direct paths only (video.md)
         if p.away is not None:                # its node is away for now: held, not passed on (a resend follows its claim)
             if out.get("op") == "close":
                 reason = out["reason"] or "closed in the app"
@@ -607,9 +663,14 @@ class Relay:
             return
         got = frame(msg, "node")
         p = self.live.get(got[0]) if got else None
+        if p is None and got and got[1]["op"] == "closed" and "bytes_down" in got[1]:
+            await self._counted(node, got[0], got[1]["bytes_down"])
+            return
         if p is None or p.node != node.conn_id:
             return                        # not a pane this node holds: dropped
         out = got[1]
+        if p.video and out["t"] == "pane":
+            return                        # a video pane's frames go on its direct paths only (video.md)
         if out["t"] == "pane":
             if out["seq"] <= p.down:
                 return
@@ -623,11 +684,26 @@ class Relay:
             if not self._keep(p, out):
                 return                    # content that doesn't fit, or a patch for none: not passed on
         elif out["op"] == "opened":
+            if (out["format"] == VIDEO) != p.video:
+                # a video pane opens with its sealed key and signature, as video, and nothing else opens as one
+                why = "opened as a video pane" if p.video else "not opened as a video pane"
+                ctl = {"t": "pane_ctl", "id": out["id"], "op": "close", "reason": why}
+                await self.close(p, why, node=ctl, apps={**ctl, "op": "closed"})
+                return
             p.format, p.title = out["format"], out["title"]
-            if p.format == "page":
-                self._filled(p)               # a page's files come as it asks for them: open is its first content
+            if p.format in ("page", VIDEO):
+                self._filled(p)               # a page's files come as it asks for them, a video's frames elsewhere
         elif out["op"] == "title":
             p.title = out["title"]
+        elif out["op"] == "direct":
+            if not p.video:
+                return                        # only a video pane has paths of its own
+            if "on" in out:
+                p.direct = out["on"]
+        elif out["op"] == "closed":
+            bytes_down = out.pop("bytes_down", None)    # the node's count, recorded, not passed on
+            if p.video:
+                p.bytes_down = bytes_down
         p.seen = time.monotonic()
         await self._to_apps(p, out)
         if out.get("op") in ("closed", "close"):
@@ -693,9 +769,11 @@ class Relay:
         its snapshot saved as it last was."""
         if self.live.pop(p.id, None) is None:
             return
+        if p.video and p.node and p.bytes_down is None:
+            self.counting[p.id] = (p.node, time.monotonic())    # its node's `closed` brings the count after
         if p.dirty:
             self._save_soon(p)
-        recorded = asyncio.ensure_future(asyncio.to_thread(self._record, p.id, reason, p.format, p.title))
+        recorded = asyncio.ensure_future(asyncio.to_thread(self._record, p.id, reason, p.format, p.title, p.bytes_down))
         recorded.add_done_callback(lambda f: f.cancelled() or f.exception() is None or log.error(
             "pane pane_%d: recording its close failed: %s", p.id, f.exception()))
         if node:
@@ -708,10 +786,25 @@ class Relay:
             pass
         log.info("pane pane_%d on %s closed: %s", p.id, p.machine, reason)
 
-    def _record(self, pid: int, reason: str, fmt: str | None, title: str | None) -> None:
+    def _record(self, pid: int, reason: str, fmt: str | None, title: str | None, bytes_down: int | None = None) -> None:
         conn = db.connect(self.db_path)
         try:
-            record_close(conn, pid, reason, fmt=fmt, title=title)
+            record_close(conn, pid, reason, fmt=fmt, title=title, bytes_down=bytes_down)
+        finally:
+            conn.close()
+
+    async def _counted(self, node, pid: int, bytes_down: int) -> None:
+        """A video pane core closed (its app or core asked), and its node's `closed` came after with the bytes its
+        direct paths carried (video.md): recorded, if that's the node that held it."""
+        held = self.counting.pop(pid, None)
+        if held is None or held[0] != node.conn_id:
+            return
+        await asyncio.to_thread(self._count, pid, bytes_down)
+
+    def _count(self, pid: int, bytes_down: int) -> None:
+        conn = db.connect(self.db_path)
+        try:
+            conn.execute("UPDATE panes SET bytes_down = ? WHERE id = ? AND bytes_down IS NULL", (bytes_down, pid))
         finally:
             conn.close()
 
@@ -729,7 +822,7 @@ class Relay:
         now = time.monotonic()
         for p in list(self.live.values()):
             if p.node == conn_id:
-                p.node, p.away, p.away_reason = None, now, "node_gone"
+                p.node, p.away, p.away_reason, p.direct = None, now, "node_gone", False
 
     def node_back(self, node) -> None:
         """A node said hello: its machine's panes that were waiting are claimed within CLAIM_SECONDS (a node
@@ -792,7 +885,8 @@ class Relay:
             if _seq(up):
                 p.up_next = max(p.up_next, up + 1)
             log.info("pane pane_%d on %s: claimed again by %s", p.id, p.machine, node.name)
-            await node.send({"t": "pane_ctl", "id": f"pane_{p.id}", "op": "resend"})
+            if not p.video:                       # a video pane's content never comes through core
+                await node.send({"t": "pane_ctl", "id": f"pane_{p.id}", "op": "resend"})
         await self._unclaimed(node.machine, now)
 
     async def held(self, app, msg: dict) -> None:
@@ -825,12 +919,15 @@ class Relay:
 
     async def sweep_once(self) -> None:
         now = time.monotonic()
+        for pid, (_, at) in list(self.counting.items()):
+            if now - at >= COUNT_SECONDS:
+                self.counting.pop(pid, None)
         for p in list(self.live.values()):
             ctl = {"t": "pane_ctl", "id": f"pane_{p.id}", "op": "close"}
             if p.away is not None and now - p.away >= RESUME_SECONDS:
                 await self._lost(p)
-            elif now - p.seen >= IDLE_SECONDS or now - p.opened >= MAX_SECONDS:
-                why = "idle" if now - p.seen >= IDLE_SECONDS else "too long"
+            elif (idle := not p.direct and now - p.seen >= IDLE_SECONDS) or now - p.opened >= MAX_SECONDS:
+                why = "idle" if idle else "too long"      # a direct video pane's frames never reach core
                 await self.close(p, why, node={**ctl, "reason": why}, apps={**ctl, "op": "closed", "reason": why})
             elif p.apps_left is not None and now - p.apps_left >= APP_GRACE_SECONDS:
                 await self.close(p, "app gone", node={**ctl, "reason": "app gone"})

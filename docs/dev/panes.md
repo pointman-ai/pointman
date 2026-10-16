@@ -52,6 +52,10 @@ spec; keep the two in step.
    - `open` names one of the extension's `[[panes]]` (below).
    - `machine` is optional: core picks a machine where the extension runs, preferring the asker's own.
    - `context` is what the person is looking at (see Context below).
+   - A `video` pane's open also brings `sealed_key`, `open_id` and `signed`, and names its `machine`
+     ([video.md](video.md)): core refuses it without the key (422) or a device's signature that checks
+     (403), and any other pane with them (422). Its format comes from the manifest in core's catalogue;
+     a pane core doesn't know is a video one when its open brings a key.
 
    **It opens at once** (James, 5179 [5199]: pane management stays smooth and fast): `snapshot` is
    what this view last showed the person, so the app draws it straight away and the node's `set`
@@ -126,17 +130,20 @@ back, exactly like `term` frames.
 
   | `op` | From | Carries | What |
   |---|---|---|---|
-  | `opened` | node | `format`, `title`; a page's `path` (its file, under the pane) | It's open; content follows |
+  | `opened` | node | `format`, `title`; a page's `path` (its file, under the pane); a video pane's `video` and `direct` | It's open; content follows |
   | `title` | node | `title` | The title changed |
   | `context` | app | `context` | What the person is looking at changed (below) |
   | `resend` | app | | The whole content again, as a `set` |
   | `close` | either side, or core | `reason` | Close it |
-  | `closed` | node, or core to apps | `reason` | It's closed |
+  | `closed` | node, or core to apps | `reason`; a video pane's `bytes_down` (recorded, not passed on) | It's closed |
+  | `direct` | node | `on` and/or `direct`, as a terminal's | A video pane's path attached or gone, or where the node is now |
   | `resume` | node, no `id` | `panes: [{id, extension, open, target, person, up}]` | The panes it still has open, straight after its hello (below) |
 
 - **Core closes a pane** for the same reasons as a terminal: idle 30 minutes, the node gone (its stream
   dropped) and not back for it within 60 s, the app gone for 30 s, 24 hours old, or no node took it in
-  60 s. A `blocks` pane that closes because its node left keeps its last content (below).
+  60 s. A `blocks` pane that closes because its node left keeps its last content (below). A video pane
+  with a path attached (`direct` `on`) is never idle, and its `pane` frames are dropped both ways: they go
+  on its direct paths only.
 - **A node that comes back keeps its panes** (James, thread 6216). When a node's stream drops, or core
   restarts, its panes wait 60 s: core's `welcome` says so as `pane_resume: 60`, and a node holds its panes
   only for a core that says it. Core tells the apps nothing meanwhile and drops their frames for those
@@ -437,7 +444,7 @@ A manifest declares what it can open:
 [[panes]]
 id = "view"
 title = "GitHub"
-format = "blocks"                        # or "board" or "page"
+format = "blocks"                        # or "board", "page" or "video"
 opens = ["link", "item", "command"]      # what opens it: a matched link, a project item, a /command,
                                          # or "menu": picked by hand in the apps, with no target
 ```

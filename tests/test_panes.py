@@ -574,7 +574,7 @@ def test_a_manifest_declares_its_panes():
         {"id": "view", "title": "GitHub", "format": "blocks", "opens": ["link", "item"], "targets": None},
         {"id": "board", "title": "GitHub", "format": "board", "opens": ["link", "item"], "targets": None}]
     for bad, why in ((MINIMAL + pane + pane, "panes id"), (SERVICE + pane, "need a process"),
-                     (MINIMAL + pane.replace('"blocks"', '"video"'), "format"),
+                     (MINIMAL + pane.replace('"blocks"', '"canvas"'), "format"),
                      (MINIMAL + pane.replace('"view"', '"View Pane"'), "id")):
         with pytest.raises(ManifestError, match=why):
             parse(bad)
