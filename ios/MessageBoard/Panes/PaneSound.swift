@@ -202,6 +202,8 @@ struct SoundClock {
 /// A pane's sound, played (AVAudioEngine): decoded on its own queue, held until `jitter` of it has come, then
 /// scheduled one after another, so a frame that came late still plays in its place. Run dry, it fills up again;
 /// more than `most` ahead of what's heard (a burst after a stall), what comes is dropped until it catches up.
+/// The engine is touched only on that queue: it notes where playing has got every 20 ms, and the clock other
+/// threads read goes from that note.
 final class SoundPlayer: SoundOutput, @unchecked Sendable {
     static var jitter: Double = 0.15
     static var most: Double = 0.5
@@ -216,6 +218,9 @@ final class SoundPlayer: SoundOutput, @unchecked Sendable {
     private var clockMap: SoundClock?
     private var filling: [(capturedMs: UInt64, buffer: AVAudioPCMBuffer)] = []
     private var stopped = false
+    /// where playing had got, and when (system uptime): noted on the queue, read by `clock` (under the lock)
+    private var heard: (sample: Int64, at: TimeInterval)?
+    private var noting: DispatchSourceTimer?
 
     func take(_ frame: SoundFrame.Opened) {
         queue.async { [self] in
@@ -252,6 +257,7 @@ final class SoundPlayer: SoundOutput, @unchecked Sendable {
             engine.mainMixerNode.outputVolume = Self.volume
             do { try engine.start() } catch { filling = []; return }
             player.play()
+            note()
         }
         var at = (sample() ?? 0) + Int64(rate * 0.02)
         lock.withLock { clockMap?.reset() }
@@ -267,21 +273,42 @@ final class SoundPlayer: SoundOutput, @unchecked Sendable {
         lock.withLock { clockMap?.add(.init(start: start, capturedMs: capturedMs, frames: Int64(buffer.frameLength))) }
     }
 
-    /// the player's sample now, while it plays
+    /// Notes where playing has got every 20 ms, on the queue.
+    private func note() {
+        guard noting == nil else { return }
+        let timer = DispatchSource.makeTimerSource(queue: queue)
+        timer.schedule(deadline: .now(), repeating: .milliseconds(20))
+        timer.setEventHandler { [weak self] in
+            guard let self else { return }
+            let now = self.sample()
+            self.lock.withLock { self.heard = now.map { ($0, ProcessInfo.processInfo.systemUptime) } }
+        }
+        timer.resume()
+        noting = timer
+    }
+
+    /// the player's sample now, while it plays (on the queue)
     private func sample() -> Int64? {
         guard let rendered = player.lastRenderTime, rendered.isSampleTimeValid,
               let time = player.playerTime(forNodeTime: rendered) else { return nil }
         return time.sampleTime
     }
 
+    /// From the last note, carried on to now: nil while nothing plays, or the note's stale (the engine stopped).
     var clock: UInt64? {
-        guard let now = sample() else { return nil }
-        return lock.withLock { clockMap?.captured(at: now) }
+        lock.withLock {
+            guard let heard, let map = clockMap else { return nil }
+            let since = ProcessInfo.processInfo.systemUptime - heard.at
+            guard since < 0.2 else { return nil }
+            return map.captured(at: heard.sample + Int64(since * map.rate))
+        }
     }
 
     func stop() {
-        lock.withLock { stopped = true }
+        lock.withLock { stopped = true; heard = nil }
         queue.async { [self] in
+            noting?.cancel()
+            noting = nil
             player.stop()
             engine.stop()
             filling = []
