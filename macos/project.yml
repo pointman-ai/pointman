@@ -303,10 +303,9 @@ targets:
         # this Mac's node's config folder (agent.toml, node-allow.toml): the app sets the node up there after you
         # sign in, with the node inside it (macos/Node). Outside the Mac App Store, as Pointman is, a temporary
         # exception is allowed; the sandbox stays, so the app's container (and its settings) stay where they are.
-        # ~/.config itself, without a slash, is only that folder: a new Mac's init makes it, and the other files in it
-        # stay closed (a sandboxed probe couldn't read ~/.config/gh/hosts.yml with this, only list the names)
+        # That folder alone (platformer, 9927 [11833]): on a new Mac the node, run by launchd outside the sandbox,
+        # makes it before the app's init writes there
         com.apple.security.temporary-exception.files.home-relative-path.read-write:
-          - /.config
           - /.config/pointman/
   MessageBoardMacTests:
     # talks to a running board: TEST_RUNNER_MB_SERVER / TEST_RUNNER_MB_TOKEN (skipped otherwise)

@@ -8,14 +8,15 @@ import SystemConfiguration
 // (macos/Node, put there by macos/Tools/release.sh). Turning on Settings › Agents & Extensions › This Mac:
 // 1. asks core for this Mac's node token, as a device of yours that's in (`POST /v1/me/nodes`, platformer 9927
 //    [11657]): core makes the machine, yours, and binds the token to it;
-// 2. runs the node's own `init` with it (`--no-service`), which writes ~/.config/pointman/agent.toml and pins
-//    your network's first device, as `pointman init` does from a terminal. The app's sandbox lets it into that
-//    folder, and make ~/.config itself on a new Mac (temporary exceptions: Pointman isn't in the Mac App Store),
-//    and the node it runs is in the sandbox too;
-// 3. registers the job with SMAppService: one switch under Login Items, and launchd runs the node from then on,
-//    outside the sandbox, at login and again if it stops. It takes over from a node `pointman init` set up here
-//    (`run --from-app`, node/src/cli/setup.rs), so two never run.
-// A Mac whose node `pointman init` set up already keeps its agent.toml: only step 3 runs.
+// 2. registers the job with SMAppService: one switch under Login Items (macOS may ask you to allow it there
+//    first). launchd runs the node from then on, outside the sandbox, at login and again if it stops. It takes
+//    over from a node `pointman init` set up here (`run --from-app`, node/src/cli/setup.rs), so two never run, and
+//    on a Mac not set up yet it makes ~/.config/pointman and waits there;
+// 3. runs the node's own `init` (`--no-service`, the token on stdin, out of `ps`), which writes agent.toml there
+//    and pins your network's first device, as `pointman init` does from a terminal. The app's sandbox lets it
+//    into that folder alone (a temporary exception: Pointman isn't in the Mac App Store; platformer, 9927
+//    [11833]), and the node it runs for this is in the sandbox too. The node waiting in step 2 then starts.
+// A Mac whose node `pointman init` set up already keeps its agent.toml: only step 2 runs.
 
 /// This Mac's node, as the app runs it.
 @MainActor @Observable
@@ -76,6 +77,15 @@ final class ThisMacNode {
         default: .off
         }
         setUpFor = (try? String(contentsOf: Self.agentToml, encoding: .utf8)).flatMap(Self.server(in:))
+        if status == .on, resumes, setUpFor == nil, !busy {      // allowed under Login Items since: step 3, once
+            resumes = false
+            busy = true
+            Task {
+                do { try await setUp() } catch { await failed(error) }
+                busy = false
+                refresh()
+            }
+        }
     }
 
     /// agent.toml's `server`, if it has one.
@@ -118,25 +128,54 @@ final class ThisMacNode {
                 guard Self.same(server, api.baseURL) else {
                     throw Problem("This Mac's node is set up for \(URL(string: server)?.host() ?? server), not this board.")
                 }
+                try register()
             } else {
                 // a token core made already, when init didn't finish: core would say the name's taken now
-                let kept = made.flatMap { $0.server == api.baseURL ? $0 : nil }
-                var (named, token) = (kept?.name ?? name, kept?.token ?? "")
-                if kept == nil { (named, token) = try await Self.newNode(named: name, api: api) }
-                self.made = (named, api.baseURL, token)
-                try await Self.initNode(program: program, server: api.baseURL.absoluteString, token: token, name: named,
-                                        pin: pin.fingerprint)
-                self.made = nil
+                if made?.server != api.baseURL {
+                    let (named, token) = try await Self.newNode(named: name, api: api)
+                    made = (named, api.baseURL, token, pin.fingerprint)
+                }
+                try register()
+                guard service.status == .enabled else {       // allowed under Login Items later: refresh() goes on
+                    resumes = true
+                    return
+                }
+                try await setUp()
             }
-            try register()
         } catch {
-            problem = LoadFailure(error).message
-            Self.log.error("NODE didn't turn on: \(LoadFailure(error).message, privacy: .public)")
+            await failed(error)
         }
     }
 
-    /// This Mac's node token while init hasn't taken it (only in memory).
-    @ObservationIgnored private var made: (name: String, server: URL, token: String)?
+    /// A setup that didn't finish takes its job out again, so the switch is off and turning it on tries again
+    /// (with the token core made, `made`).
+    private func failed(_ error: Error) async {
+        problem = LoadFailure(error).message
+        Self.log.error("NODE didn't turn on: \(LoadFailure(error).message, privacy: .public)")
+        if setUpFor == nil, service.status != .notRegistered {
+            try? await service.unregister()
+        }
+    }
+
+    /// This Mac's node token while init hasn't taken it (only in memory), with its name and the device to pin.
+    @ObservationIgnored private var made: (name: String, server: URL, token: String, pin: String?)?
+    /// the job waits for its switch under Login Items, and setting up goes on once it's on
+    @ObservationIgnored private var resumes = false
+
+    /// Step 3, once the job runs: the node has made agent.toml's folder by then, and init writes in it. While the
+    /// job waits for its switch under Login Items, this waits for the next refresh (Settings, or the app coming back).
+    private func setUp() async throws {
+        guard let m = made, service.status == .enabled else { return }
+        let folder = Self.agentToml.deletingLastPathComponent().path
+        for _ in 0..<60 where !FileManager.default.fileExists(atPath: folder) {
+            try await Task.sleep(for: .milliseconds(500))
+        }
+        guard FileManager.default.fileExists(atPath: folder) else {
+            throw Problem("This Mac's node didn't start, so its settings folder isn't there (~/Library/Logs/message-board-node.log says why).")
+        }
+        try await Self.initNode(program: program, server: m.server.absoluteString, token: m.token, name: m.name, pin: m.pin)
+        made = nil
+    }
 
     /// The job, with launchd. Waiting for its switch under Login Items isn't a problem: refresh() shows it.
     private func register() throws {
@@ -209,9 +248,8 @@ final class ThisMacNode {
 
     /// The arguments the node's `init` is run with: no service (the app's job is the service), the home folder
     /// as what `pointman push` publishes from, and the device to pin when there's one.
-    nonisolated static func initArguments(server: String, token: String, name: String, root: URL,
-                                          pin: String?) -> [String] {
-        var args = ["init", "--server", server, "--token", token, "--node", name, "--root", root.path, "--no-service"]
+    nonisolated static func initArguments(server: String, name: String, root: URL, pin: String?) -> [String] {
+        var args = ["init", "--server", server, "--token", "-", "--node", name, "--root", root.path, "--no-service"]
         if let pin { args += ["--trust-device", pin] }
         return args
     }
@@ -222,16 +260,23 @@ final class ThisMacNode {
                                      pin: String?) async throws {
         let p = Process()
         p.executableURL = program
-        p.arguments = initArguments(server: server, token: token, name: name, root: home, pin: pin)
+        p.arguments = initArguments(server: server, name: name, root: home, pin: pin)
         p.environment = ["HOME": home.path, "USER": NSUserName(), "LOGNAME": NSUserName(), "LANG": "en_US.UTF-8",
                          "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         let said = Pipe()
         p.standardOutput = said
         p.standardError = said
-        p.standardInput = FileHandle.nullDevice
+        let input = Pipe()                                // the token, where `ps` can't show it
+        p.standardInput = input
         let status: Int32 = try await withCheckedThrowingContinuation { done in
             p.terminationHandler = { done.resume(returning: $0.terminationStatus) }
-            do { try p.run() } catch { done.resume(throwing: error) }
+            do {
+                try p.run()
+                input.fileHandleForWriting.write(Data((token + "\n").utf8))
+                try? input.fileHandleForWriting.close()
+            } catch {
+                done.resume(throwing: error)
+            }
         }
         let text = String(decoding: said.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
         log.notice("NODE init exited \(status): \(text, privacy: .public)")

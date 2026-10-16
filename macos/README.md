@@ -38,16 +38,18 @@ Pointman.app/Contents/
 **Turning it on** (`Support/ThisMacNode.swift`):
 1. The app asks core for this Mac's node token, as a device of yours that's in (`POST /v1/me/nodes`). Core makes
    the machine, yours, and binds the token to it.
-2. It runs the node's own `pointman-node init --no-service`, which writes `~/.config/pointman/agent.toml`, as
-   `pointman init` does. Your network's first device is pinned without a question when it's this Mac. When
-   it's another device, you compare its fingerprint first, as init asks at a terminal. The sandbox lets the app
-   into that one folder, and make `~/.config` itself on a new Mac (temporary exceptions, which are fine outside
-   the Mac App Store; the other files in `~/.config` stay closed). The node it runs there is in the sandbox too.
-3. It registers the job with `SMAppService`. You get one switch under System Settings › General › Login Items,
+2. It registers the job with `SMAppService`. You get one switch under System Settings › General › Login Items,
    and macOS may ask you to allow it there first. From then on launchd runs the node at login, and again if it
    stops. launchd starts it, not the app, so it runs outside the sandbox, with your access. Camera, microphone
    and Apple Events are asked for in Pointman's name (`macos/Node/node.entitlements`, and the usage strings in
-   `project.yml`).
+   `project.yml`). On a Mac not set up yet, the node makes `~/.config/pointman` (and `~/.config`) and waits there.
+3. The app runs the node's own `pointman-node init --no-service --token -`, with the token on stdin, out of
+   `ps`. It writes `~/.config/pointman/agent.toml` there, as `pointman init` does, and the waiting node starts.
+   Your network's first device is pinned without a question when it's this Mac. When it's another device, you
+   compare its fingerprint first, as init asks at a terminal. The sandbox lets the app into that one folder,
+   through a temporary exception, which is fine outside the Mac App Store. The rest of `~/.config` stays closed,
+   and the node it runs for this is in the sandbox too. A setup that fails takes the job out again, so turning
+   it on retries.
 
 **A Mac that already runs a node** from `pointman init` keeps its agent.toml, and only step 3 runs. The app's node
 starts with `run --from-app`, which does three things:

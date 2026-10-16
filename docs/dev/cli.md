@@ -81,6 +81,8 @@ Each command has one name. The old ones (`mb …`, `node add`, `node upgrade`, `
 
 `pointman init --server URL --token T [--node NAME] [--root DIR] [--trust-device FP] [--force] [--no-service]`
 
+`--token -` reads the token from stdin, where `ps` can't show it (the Pointman app passes it that way).
+
 Sets this machine up as a node, in three steps:
 
 1. **Writes `~/.config/pointman/agent.toml`** with core's address and this machine's token (a

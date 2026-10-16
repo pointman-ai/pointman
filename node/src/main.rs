@@ -272,6 +272,7 @@ struct InitArgs {
     node: Option<String>,
     #[arg(long)]
     server: Option<String>,
+    /// This node's token, or - to read it from stdin, out of `ps` (the Pointman app passes it there)
     #[arg(long)]
     token: Option<String>,
     /// The folder whose new work this machine publishes (asked for if left out)
@@ -768,10 +769,14 @@ fn main() -> Result<()> {
         Cmd::Member(MemberArgs { cmd: MemberCmd::List }) => cli::member::list(&cli::board()?.core(None)?),
         // P2 (MB-331): setup and sessions (cli/setup.rs)
         Cmd::Init(a) => {
+            let token = match a.token.as_deref() {
+                Some("-") => Some(cli::setup::token_from(&mut std::io::stdin().lock())?),
+                _ => a.token.clone(),
+            };
             let init = cli::setup::Init {
                 node: a.node.as_deref(),
                 server: a.server.as_deref(),
-                token: a.token.as_deref(),
+                token: token.as_deref(),
                 root: a.root.as_deref(),
                 force: a.force,
                 no_service: a.no_service,

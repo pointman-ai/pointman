@@ -240,6 +240,18 @@ fn py_repr(s: &str) -> String {
     out
 }
 
+/// `init --token -`: the token as the first line on stdin, where `ps` can't show it (platformer, thread 9927
+/// [11833]: the Pointman app passes it there).
+pub fn token_from(input: &mut dyn std::io::BufRead) -> Result<String> {
+    let mut line = String::new();
+    input.read_line(&mut line).context("reading the token from stdin")?;
+    let token = line.trim();
+    if token.is_empty() {
+        bail!("--token -: no token on stdin");
+    }
+    Ok(token.to_string())
+}
+
 /// `pointman init`'s arguments.
 pub struct Init<'a> {
     pub node: Option<&'a str>,
@@ -919,6 +931,24 @@ pub fn from_app_here() -> Result<()> {
     if let Err(e) = link_pointman(&bin, &std::env::current_exe()?, &mut err) {
         writeln!(err, "`pointman` isn't linked to the app's node: {e:#}")?;
     }
+    wait_for_setup(&p, &mut Real, &mut err)
+}
+
+/// A Mac the app hasn't set up yet: the app registers this job first, and the node makes agent.toml's folder
+/// (~/.config/pointman, and ~/.config on a new Mac), which the app's sandbox may write in but not make (platformer,
+/// thread 9927 [11833]: its exception is that folder alone). Then it waits there for the app's `init`.
+pub fn wait_for_setup(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> Result<()> {
+    if let Some(dir) = p.agent_toml.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
+    }
+    if p.agent_toml.exists() {
+        return Ok(());
+    }
+    writeln!(out, "waiting for Pointman to set this Mac up ({})", p.agent_toml.display())?;
+    while !p.agent_toml.exists() {
+        m.sleep(Duration::from_secs(2));
+    }
+    writeln!(out, "{} is there: the node starts", p.agent_toml.display())?;
     Ok(())
 }
 
@@ -2580,6 +2610,53 @@ mod tests {
         assert_eq!(m.0.ran.len(), 1);
         // off a Mac there's no app to ask
         assert!(!app_runs_node(&places(&home, false), &mut AppNode::default()));
+    }
+
+    #[test]
+    fn the_apps_node_makes_the_config_folder_and_waits_for_init() {
+        // a new Mac: no ~/.config at all; the app's init writes agent.toml on the third look
+        struct AppInit<'a>(&'a Path, u32);
+        impl Machine for AppInit<'_> {
+            fn run(&mut self, _: &[String]) -> std::io::Result<Ran> {
+                unreachable!("waiting runs nothing")
+            }
+            fn tty(&self) -> bool {
+                false
+            }
+            fn ask(&mut self, _: &str) -> Option<String> {
+                None
+            }
+            fn sleep(&mut self, _: Duration) {
+                self.1 += 1;
+                if self.1 == 3 {
+                    std::fs::write(self.0, "server = \"https://c\"\n").unwrap();
+                }
+            }
+        }
+        let home = scratch("appwait");
+        let p = places(&home, true);
+        assert!(!home.join(".config").exists());
+        let mut m = AppInit(&p.agent_toml, 0);
+        let mut out = Vec::new();
+        wait_for_setup(&p, &mut m, &mut out).unwrap();
+        assert_eq!(m.1, 3);
+        assert!(home.join(".config/pointman").is_dir() && p.agent_toml.exists());
+        let toml = p.agent_toml.display();
+        assert_eq!(
+            text(out),
+            format!("waiting for Pointman to set this Mac up ({toml})\n{toml} is there: the node starts\n")
+        );
+        // set up already: straight on
+        let mut out = Vec::new();
+        wait_for_setup(&p, &mut AppInit(&p.agent_toml, 0), &mut out).unwrap();
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn init_reads_its_token_from_stdin() {
+        assert_eq!(token_from(&mut "mb_abc\n".as_bytes()).unwrap(), "mb_abc");
+        assert_eq!(token_from(&mut "  mb_abc  \r\nmore\n".as_bytes()).unwrap(), "mb_abc");
+        assert_eq!(token_from(&mut "".as_bytes()).unwrap_err().to_string(), "--token -: no token on stdin");
     }
 
     #[test]
