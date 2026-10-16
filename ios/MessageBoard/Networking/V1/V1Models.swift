@@ -42,7 +42,6 @@ enum V1Models {
         if p.blocksVersion == PostBlock.version, let raw = p.blocks { m.blocks = raw.compactMap { json($0).flatMap(PostBlock.init) } }
         m.question = p.question.map(question)
         m.permission = p.permission.map(permission)
-        m.folder = p.folder.map(folder)
         if first { m.title = title }
         return m
     }
