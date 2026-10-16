@@ -131,14 +131,52 @@ u16 BE  height
 - The node's `closed` carries `bytes_down`, which core records (`panes.bytes_down` and the audit), also when
   it arrives after a close the app or core made: core waits 60 s for it.
 
+## Sound (James, [11837]: "add it now, ship together")
+
+A video pane can carry sound beside its pictures, on the same key and paths. It's optional: the extension
+says whether there is any, and the app can turn it off.
+
+- **Opening:** the extension's `pane.open` answer may add `audio` to `video`:
+  `{"codec": "aac", "rate": 48000, "channels": 1}`. `codec` is `aac`: AAC-LC in ADTS, so each frame says its
+  own length. `rate` is 8000 to 96000, and `channels` 1 or 2. The node passes it in `opened`'s `video`, and
+  core checks and passes it too. With no `audio` the pane has no sound.
+- **On the wire:** an audio frame goes on the same paths as the pictures, in the same framing (a binary
+  WebSocket message, or length-prefixed on iroh): `nonce (12) ‖ ciphertext ‖ tag (16)`, under the pane's
+  key. Its nonce's direction is `2` (node→app, sound) instead of `1`, with its own `seq` from 0. A key never
+  seals two frames under one nonce, because the two directions count apart. The app tells sound from
+  pictures by that direction. It seals:
+
+  ```
+  u64 BE  captured_ms   (when the first sample in it was captured, Unix ms)
+  u64 BE  seq           (the nonce's)
+  ...     one or more whole ADTS frames
+  ```
+- **Not newest-wins:** a gap in sound is heard, so the node keeps up to 500 ms of sound frames per path, in
+  order, and drops the oldest past that. Pictures stay newest-wins.
+- **Playing:** the app plays sound with a jitter buffer of about 150 ms. It shows each picture when its
+  `captured_ms` comes up on the same clock as the sound, so they stay in step. With no sound, pictures
+  show as they come, as before.
+- **Off:** the pane has a speaker button, on by default when there's sound. Off sends
+  `{"t": "video_ctl", "id", "op": "hint", "audio": false}`, which the node passes on as `pane.input
+  {event: {kind: "hint", audio: false}}`. When no attached path wants sound, the extension stops
+  capturing it, so a microphone is never open with no one listening.
+- **Between the extension and the node:** a notification `pane.audio {pane, captured_ms, aac}` (`aac`
+  base64, at most 64 KiB). The extension sends one about every 20 to 100 ms.
+- **cam:** a camera's own sound when it has one (a USB webcam's microphone, a capture card's HDMI audio),
+  through ffmpeg (`avfoundation "<video>:<audio>"`, or `alsa` on Linux), encoded with ffmpeg's `aac` to
+  ADTS. A setting `audio` takes `camera` (the default), `none`, or a microphone's number or any part of its
+  name. A gphoto2 body's live view has no sound, so with `camera` it has none, unless `audio` names a
+  microphone.
+
 ## Between the extension and the node
 
 | Method | From | Params | Answer |
 |---|---|---|---|
-| `pane.open` | node | as for every pane | `{format: "video", title, video: {codec, width, height, fps}}` |
+| `pane.open` | node | as for every pane | `{format: "video", title, video: {codec, width, height, fps, audio?}}` |
 | `pane.frame` | extension (notification) | `{pane, captured_ms, width, height, jpeg}` (`jpeg` base64) | — |
 | `pane.viewers` | node (notification) | `{pane, attached}`: how many paths are attached now | — |
-| `pane.input` | node | `{pane, seq, event: {kind: "hint", max_fps, max_width}}` | `{}` |
+| `pane.audio` | extension (notification) | `{pane, captured_ms, aac}` (`aac` base64: whole ADTS frames, at most 64 KiB) | — |
+| `pane.input` | node | `{pane, seq, event: {kind: "hint", max_fps, max_width, audio}}` | `{}` |
 | `pane.close` | node | `{pane, reason}` | nothing |
 
 - The node keeps only the newest frame per pane, so a slow viewer never queues frames in the node.
