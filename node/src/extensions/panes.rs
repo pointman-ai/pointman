@@ -1402,6 +1402,7 @@ impl Panes {
         let frames = live.video.get().map(|v| v.frames.clone()).unwrap_or_default();
         loop {
             let alone_until = watching.as_ref().and_then(|w| w.alone_until);
+            let mut new_frame = false;
             tokio::select! {
                 biased;
                 _ = closed.wait_for(|c| *c) => break,
@@ -1422,12 +1423,15 @@ impl Panes {
                         self.video_event(&live, w, e);
                     }
                 }
-                _ = frames.wait(), if watching.is_some() => self.video_frame(&live, &frames),
+                _ = frames.wait(), if watching.is_some() => new_frame = true,
                 _ = tokio::time::sleep_until(alone_until.unwrap_or_else(Instant::now)), if alone_until.is_some() => {
                     self.close(&id, "no_viewer", true, true);
                 }
                 _ = live.wake.notified() => {}
                 _ = tokio::time::sleep(FLUSH_EVERY), if view.dirty => {}
+            }
+            if new_frame {
+                self.video_frame(&live, &frames).await;
             }
             self.flush(&live, &mut view);
         }
@@ -1511,10 +1515,13 @@ impl Panes {
     }
 
     /// The extension's newest frame, sealed onto the pane's paths. One over 4 MiB is said once; others that
-    /// can't go are logged as any dropped change is.
-    fn video_frame(&self, live: &Live, frames: &crate::direct::Latest<Value>) {
-        let (Some(p), Some(video)) = (frames.take(), live.video.get()) else { return };
-        match video.send(&p) {
+    /// can't go are logged as any dropped change is. Decoding and sealing megabytes is CPU work, done off the
+    /// node's async threads: inline, a frame held its thread long enough that the path woken to write the last
+    /// one waited behind the next (tokio's LIFO slot isn't stolen), and frames were skipped on a reader that kept up.
+    async fn video_frame(&self, live: &Live, frames: &crate::direct::Latest<Value>) {
+        let (Some(p), Some(video)) = (frames.take(), live.video.get().cloned()) else { return };
+        let Ok(sent) = tokio::task::spawn_blocking(move || video.send(&p)).await else { return };
+        match sent {
             Ok(Some(_)) => {
                 live.sent.fetch_add(1, Ordering::Relaxed);
             }

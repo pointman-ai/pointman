@@ -190,8 +190,13 @@ fn setup(dir: &Scratch, phone: &Phone) {
 
 /// The node up with the stand-in running, and `pane.open` among what it takes.
 async fn ready(dir: &Scratch, phone: &Phone, extra: &[&str]) -> (Mock, Node, UnboundedSender<Ctl>) {
+    ready_with(dir, phone, extra, Opts::default()).await
+}
+
+/// As [`ready`], with a core of these `opts`.
+async fn ready_with(dir: &Scratch, phone: &Phone, extra: &[&str], opts: Opts) -> (Mock, Node, UnboundedSender<Ctl>) {
     setup(dir, phone);
-    let mut core = Mock::start(Opts::default()).await;
+    let mut core = Mock::start(opts).await;
     let (config, allow, key) = (dir.path("agent.toml"), dir.path("allow.toml"), dir.path("secret.key"));
     let mut args = vec![
         "--extensions",
@@ -623,17 +628,23 @@ async fn newest_wins_when_the_reader_is_slow() {
     // the extension sends 60 frames of 1 MiB in 3 s while the app reads nothing
     assert!(heard(&dir, "burst done pane_51").await, "{}", ext_log(&dir));
     tokio::time::sleep(Duration::from_secs(1)).await;
-    let (mut seqs, mut ns) = (vec![], vec![]);
+    let (mut seqs, mut ns, mut bytes) = (vec![], vec![], 0);
     while let Some(wire) = path.binary(2.0).await {
+        bytes += wire.len();
         let (seq, _, _, _, jpeg) = app.open_frame(&wire);
         seqs.push(seq);
         let n = String::from_utf8_lossy(&jpeg[2..20]).split(';').next().unwrap().to_string();
         ns.push(n.trim_start_matches("n=").parse::<u64>().unwrap());
     }
+    assert_eq!(seqs.first(), Some(&0), "the first goes at once: {seqs:?}");
     assert!(seqs.windows(2).all(|w| w[0] < w[1]), "rising: {seqs:?}");
     assert_eq!(ns.last(), Some(&59), "the newest arrives last: {ns:?}");
     assert!(ns.len() < 30, "a slow reader skips frames rather than queueing all 60: got {ns:?}");
     assert!(seqs.windows(2).any(|w| w[1] > w[0] + 1), "sealed frames were skipped on the path: {seqs:?}");
+    // what core hears went down is what arrived
+    ctl.send(Ctl::Send(json!({"t": "pane_ctl", "id": "pane_51", "op": "close", "reason": "done"}))).unwrap();
+    let closed = ctl_frame(&mut core, &node, "pane_51", "closed", 5.0).await;
+    assert_eq!(closed["bytes_down"], bytes, "{closed}");
 }
 
 /// No path attached for the time it's given: the pane closes as `no_viewer`, from the open and again once the
@@ -691,6 +702,32 @@ async fn frames_over_4_mib_are_dropped_and_said_once() {
     tokio::time::sleep(Duration::from_millis(300)).await;
     let log = node.log_text();
     assert_eq!(log.matches("frames over 4 MiB are dropped").count(), 1, "{log}");
+}
+
+/// The node's stream drops for a moment while a path is attached: frames go on direct meanwhile, and once
+/// it's back core hears the pane is still direct, straight after the resume (vidcore, thread 11576 [11672]).
+#[tokio::test]
+async fn a_watched_pane_is_direct_again_after_a_drop() {
+    let dir = Scratch::new("vidresume");
+    let phone = Phone::new(7);
+    let opts = Opts { pane_resume: Some(60.0), ..Opts::default() };
+    let (mut core, node, ctl) = ready_with(&dir, &phone, &[], opts).await;
+    let app = App::new(&dir, 91);
+    let p = "pane_91";
+    let (port, _) = open_video(&mut core, &node, &ctl, app.open(&phone, 971, p, json!({}), 71, |_| {})).await;
+    let mut path = WsPath::attach(port, &app, p).await;
+    assert_eq!(ctl_frame(&mut core, &node, p, "direct", 5.0).await["on"], true);
+
+    ctl.send(Ctl::Close).unwrap();
+    let seq = |wire: Vec<u8>| app.open_frame(&wire).0;
+    let before = seq(path.binary(5.0).await.expect("frames while the stream's down"));
+    let (_, _, _, _ctl) = core.hello(10.0).await.expect("the node comes back");
+    let resume = frame(&mut core, 10.0, |f| f["t"] == "pane_ctl").await.expect("the resume");
+    assert_eq!(resume["op"], "resume", "{resume}");
+    assert_eq!(resume["panes"][0]["id"], p, "{resume}");
+    let next = frame(&mut core, 5.0, |f| f["t"] == "pane_ctl").await.expect("direct after the resume");
+    assert_eq!(next, json!({"t": "pane_ctl", "id": p, "op": "direct", "on": true}));
+    assert!(seq(path.binary(5.0).await.expect("frames go on")) > before);
 }
 
 // ------------------------------------------------------------------------------- iroh
