@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -883,6 +883,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     app.add_middleware(TimeMCP)
     app.add_middleware(ReadOnlyTokens)
     app.add_middleware(ServerTiming)
+    ctx.busy = idle.Busy()               # what /v1/health says of the provisioner's sleeping cores (idle.py)
+    app.add_middleware(idle.Watch, busy=ctx.busy)
     app.state.data_dir = data_dir
     changes = ChangeWatcher(db_path)
     app.state.changes = changes

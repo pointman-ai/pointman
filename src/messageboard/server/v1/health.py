@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, Response
 
 from ...env import env
-from .. import audit, extension_releases, github_evidence, node_binding, node_health, otel, sessions
+from .. import audit, extension_releases, github_evidence, idle, node_binding, node_health, otel, sessions
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, iso, workspace
 from .conversations import actor
@@ -22,11 +22,21 @@ router = APIRouter()
 
 
 @router.get("/health", include_in_schema=False)
-def core_health():
-    """Is core up: the container's health check and deploys (MB-160: off /api/health). No token."""
+def core_health(request: Request):
+    """Is core up: the container's health check and deploys (MB-160: off /api/health). No token. Asked directly
+    (not through Caddy: no X-Forwarded-For) it also says how busy it is, for the provisioner (idle.py)."""
     from ... import __version__
 
-    return {"ok": True, "version": __version__}
+    out = {"ok": True, "version": __version__}
+    if "x-forwarded-for" not in request.headers and (busy := getattr(request.app.state.ctx, "busy", None)):
+        streams = request.app.state.ctx.streams
+        c = core_db.connect(request.app.state.ctx.db_path)
+        try:
+            out.update(idle_seconds=round(busy.idle_seconds(), 1), streams=len(streams.nodes) + len(streams.apps),
+                       next_due=idle.next_due(c))
+        finally:
+            c.close()
+    return out
 
 
 def catalogue(request: Request, c, workspace_id: int) -> dict[str, str]:

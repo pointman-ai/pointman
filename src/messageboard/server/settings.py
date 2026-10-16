@@ -70,6 +70,9 @@ SETTINGS: tuple[Setting, ...] = (
     S("DATABASE_URL", "secret", None, "Core's Postgres database (`postgresql://…`). Compose sets it to its "
       "postgres service.", "database",
       default_doc="an embedded Postgres in the data folder (needs the `local` extra)"),
+    S("DATABASE_LISTEN_URL", "secret", None, "Where the change feed LISTENs, when `DATABASE_URL` goes through a "
+      "transaction pooler (PgBouncer: a hosted workspace's core, deploy/cells): the same database, direct.", "database",
+      default_doc="`DATABASE_URL`"),
     S("DATABASE_POOL", "int", "32", "How many Postgres connections one core process lends at once.", "database"),
     # media storage and caches
     S("STORAGE", "enum", "local", "Where blobs live: `local` is `<data>/blobs`, `s3` an S3-compatible bucket. "

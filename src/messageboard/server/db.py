@@ -57,6 +57,12 @@ def postgres_url(path: Path | None = None) -> str:
     return env("DATABASE_URL") or _embedded_url(Path(path) if path is not None else Path("board.db"))
 
 
+def listen_url(path: Path | None = None) -> str:
+    """Where the change feed LISTENs: MB_DATABASE_LISTEN_URL when set, else the same database. Behind a transaction
+    pooler (PgBouncer, deploy/cells) LISTEN needs a connection of its own that is kept, so it goes direct."""
+    return env("DATABASE_LISTEN_URL") or postgres_url(path)
+
+
 def postgres() -> bool:
     """Core's database is Postgres (thread 1808): kept for the SQL helpers below until they're one."""
     return True
@@ -166,7 +172,7 @@ async def changes(path: Path, interval: float = 0.1) -> AsyncIterator[None]:
     another: the CLI, a node's call): LISTEN, woken by the commit itself (pg.changes)."""
     from . import pg
 
-    async for _ in pg.changes(postgres_url(path)):
+    async for _ in pg.changes(listen_url(path)):
         yield
 
 
@@ -175,7 +181,7 @@ async def feed(path: Path) -> AsyncIterator[dict[str, set[str]]]:
     workspaces events were added in, and whether the job list changed)."""
     from . import pg
 
-    async for got in pg.feed(postgres_url(path)):
+    async for got in pg.feed(listen_url(path)):
         yield got
 
 
