@@ -2,7 +2,8 @@ import SwiftUI
 
 /// Settings › Agents & Extensions › This Mac: whether agents work on this Mac, through the node inside the app
 /// (ThisMacNode; James, thread 9927 [11581]). One switch: on, it sets the node up for this board (once) and adds it
-/// to Login Items; off, it takes it out. A build without the node says so and reads nothing.
+/// to Login Items; off, it takes it out. A build without the node (Xcode's, keys-smoke) draws nothing and reads
+/// nothing, so its page is as it was.
 struct ThisMacSection: View {
     @Environment(AppModel.self) private var model
     @State private var node = ThisMacNode.shared
@@ -15,27 +16,25 @@ struct ThisMacSection: View {
     private var on: Bool { (node.status == .on && node.setUpFor != nil) || node.status == .needsApproval }
 
     var body: some View {
+        if node.carried { section }
+    }
+
+    private var section: some View {
         Section {
-            switch node.status {
-            case .notCarried:
-                LabeledContent("Agents on this Mac", value: "Not in this build")
-                    .settingStop(SettingsItem.thisMac.id)
-            default:
-                Toggle("Agents can work on this Mac", isOn: Binding(get: { on }, set: { switchTo($0) }))
-                    .disabled(node.busy || model.api == nil || wrongBoard)
-                    .settingStop(SettingsItem.thisMac.id, activate: { switchTo(!on) })
-                    .accessibilityIdentifier("this-mac-node")
-                if node.setUpFor == nil && node.status != .needsApproval {
-                    LabeledContent("Its name among your machines", value: name)
-                }
-                LabeledContent("Node", value: stateLine)
-                if node.status == .needsApproval {
-                    Button("Open Login Items…") { node.openLoginItems() }
-                        .settingStop("agents.this-mac.login-items", activate: { node.openLoginItems() })
-                }
-                if let problem = node.problem {
-                    Text(problem).foregroundStyle(Tone.warm)
-                }
+            Toggle("Agents can work on this Mac", isOn: Binding(get: { on }, set: { switchTo($0) }))
+                .disabled(node.busy || model.api == nil || wrongBoard)
+                .settingStop(SettingsItem.thisMac.id, activate: { switchTo(!on) })
+                .accessibilityIdentifier("this-mac-node")
+            if node.setUpFor == nil && node.status != .needsApproval {
+                LabeledContent("Its name among your machines", value: name)
+            }
+            LabeledContent("Node", value: stateLine)
+            if node.status == .needsApproval {
+                Button("Open Login Items…") { node.openLoginItems() }
+                    .settingStop("agents.this-mac.login-items", activate: { node.openLoginItems() })
+            }
+            if let problem = node.problem {
+                Text(problem).foregroundStyle(Tone.warm)
             }
         } header: {
             Text("This Mac")

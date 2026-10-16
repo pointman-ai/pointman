@@ -51,6 +51,7 @@ final class ThisMacNode {
                                                queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.refresh() }
         }
+        refresh()
     }
 
     var plist: URL { bundle.appending(path: "Contents/Library/LaunchAgents/\(Self.label).plist") }
