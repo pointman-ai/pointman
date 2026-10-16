@@ -163,7 +163,15 @@ impl Machine {
         let node = person.then(|| Approver::start(&dir.join("home"), &core.url, "james"));
         for fake in ["uv", "launchctl", "systemctl", "claude"] {
             let p = dir.join("bin").join(fake);
-            std::fs::write(&p, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > \"$HOME/{fake}-args\"\nexit 0\n")).unwrap();
+            // `launchctl print` only asks whether the Pointman app's node is a job here: no, as launchctl says
+            // (113), unless a test puts home/app-node there; it's not one of the calls the tests count
+            let ask = if fake == "launchctl" {
+                "[ \"$1\" = print ] && { [ -e \"$HOME/app-node\" ]; exit $(( $? ? 113 : 0 )); }\n"
+            } else {
+                ""
+            };
+            std::fs::write(&p, format!("#!/bin/sh\n{ask}printf '%s\\n' \"$@\" > \"$HOME/{fake}-args\"\nexit 0\n"))
+                .unwrap();
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
         Machine { dir, node }
@@ -742,4 +750,22 @@ fn upgrade_does_extensions_then_the_node() {
         )),
         "{out}"
     );
+}
+
+/// The Pointman app's node (macos/Node) is the app's own build: upgrade leaves it to the app, and says so.
+#[cfg(target_os = "macos")]
+#[test]
+fn upgrade_leaves_the_apps_node_to_the_app() {
+    let core = Core::start();
+    let m = Machine::new("node", &core, false);
+    core.set("GET /v1/extensions", answer(200, json!([])));
+    let route = format!("GET /v1/node/binary/{}-macos", std::env::consts::ARCH);
+    core.set(&route, bytes(b"rust build".to_vec(), &"d".repeat(40), "pointman"));
+    std::fs::write(m.dir.join("home/app-node"), "").unwrap(); // launchctl print finds its job
+    assert_eq!(
+        m.ok(&["upgrade"]),
+        "No extensions here yet: pointman add <name>\nnode: the Pointman app runs this Mac's node, and it updates with \
+         the app\n"
+    );
+    assert!(!m.dir.join("home/.local/bin/pointman-node").exists());
 }
