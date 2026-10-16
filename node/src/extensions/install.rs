@@ -1,9 +1,9 @@
-//! Adding and removing extensions from the apps (MB-351; the Python node's `NodeExtensions.manage`): an
-//! owner asks core (`extension.install`, `extension.remove`) and this machine's node does it, if its own
-//! allowlist names the extension. Core's package is fetched, checked and unpacked as `pointman add` does
-//! (cli/extensions.rs), turned on in `extensions/enabled.json`, and started here: a version already running
-//! goes on until the new one is. Removing stops it and turns it off. What this machine could add (the
-//! heartbeat's `detected`) is reports.rs's.
+//! Adding and removing extensions from the apps and `pointman add` (MB-351; the Python node's
+//! `NodeExtensions.manage`): core sends `extension.install` or `extension.remove` and this machine's node does
+//! it, with no allowlist (James, thread 649 [12181]). Core's package is fetched, checked and unpacked as
+//! `pointman add` does (cli/extensions.rs), turned on in `extensions/enabled.json`, and started here: a version
+//! already running goes on until the new one is. Removing stops it and turns it off. What this machine could add
+//! (the heartbeat's `detected`) is reports.rs's.
 //!
 //! A coding client (kind `client`: claude, codex, gemini) is installed and removed here too, from npm into the
 //! node's own folder, never from core's packages and with no allowlist (clients.rs); core hears at once.
@@ -95,14 +95,6 @@ impl Extensions {
     pub async fn install(self: &Arc<Self>, id: &str, want: Option<&str>) -> Result<String, String> {
         if !crate::behaviors::valid_id(id) {
             return Err(format!("no extension '{id}'"));
-        }
-        // the node has the last word: whatever core or an owner's token asks, nothing is fetched or run
-        // unless this machine's own allowlist names it
-        if !self.allowed().iter().any(|e| e == id) {
-            return Err(format!(
-                "not allowed on this machine: add {id} to extensions in {}",
-                self.opts.allow_file.display()
-            ));
         }
         let Some((server, token)) = self.core.lock().unwrap().clone() else {
             return Err("this node can't fetch packages from core".into());

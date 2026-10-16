@@ -165,7 +165,7 @@ fn setup(dir: &Scratch) {
         format!("extensions = [\"demo\"]\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
     )
     .unwrap();
-    std::fs::write(dir.path("allow.toml"), "extensions = []\n").unwrap();
+    std::fs::write(dir.path("allow.toml"), "").unwrap();
     std::fs::create_dir_all(dir.path("state")).unwrap();
     std::fs::create_dir_all(dir.path("sdk")).unwrap();
 }

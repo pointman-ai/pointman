@@ -127,7 +127,7 @@ fn setup(dir: &Scratch) {
         format!("extensions = [\"demo\"]\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
     )
     .unwrap();
-    std::fs::write(dir.path("allow.toml"), "extensions = []\n").unwrap();
+    std::fs::write(dir.path("allow.toml"), "").unwrap();
     std::fs::create_dir_all(dir.path("state")).unwrap();
     std::fs::create_dir_all(dir.path("sdk")).unwrap();
 }
@@ -260,12 +260,10 @@ async fn an_update_keeps_the_extensions_kinds() {
     assert!(!kinds.contains(&"node_ping".to_string()), "{kinds:?}");
     assert_eq!(update["extensions"], json!([{"id": "demo", "version": "0.2.0", "state": "running"}]));
 
-    // the extensions' next offer (demo turned off) starts from the updated list, not `--kinds`
-    std::fs::write(
-        dir.path("agent.toml"),
-        format!("extensions = []\nextensions_dir = \"{}\"\n", dir.path("ext").display()),
-    )
-    .unwrap();
+    // the extensions' next offer (demo turned off, as `pointman remove` does: installed, it runs unless it's off)
+    // starts from the updated list, not `--kinds`
+    std::fs::create_dir_all(dir.path("state/extensions")).unwrap();
+    std::fs::write(dir.path("state/extensions/enabled.json"), r#"{"on": [], "off": ["demo"]}"#).unwrap();
     let off = frame(&mut core, 30.0, |f| {
         f["t"] == "update" && f["extensions"] != json!([{"id": "demo", "version": "0.2.0", "state": "running"}])
     })

@@ -134,7 +134,7 @@ fn setup(dir: &Scratch) {
         ),
     )
     .unwrap();
-    std::fs::write(dir.path("allow.toml"), "extensions = []\n").unwrap();
+    std::fs::write(dir.path("allow.toml"), "").unwrap();
     std::fs::create_dir_all(dir.path("sdk")).unwrap();
     std::fs::create_dir_all(dir.path("cache")).unwrap();
 }

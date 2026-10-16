@@ -28,7 +28,7 @@ fn setup(dir: &Scratch) {
     std::fs::write(dir.path("tools/npm-version"), "0.150.0").unwrap();
     std::fs::write(dir.path("agent.toml"), format!("extensions_dir = \"{}\"\n", dir.path("ext").display())).unwrap();
     // an allowlist from before: its clients do nothing, and the node says so
-    std::fs::write(dir.path("allow.toml"), "folders = []\nclients = [\"claude\"]\n").unwrap();
+    std::fs::write(dir.path("allow.toml"), "clients = [\"claude\"]\n").unwrap();
 }
 
 fn start(dir: &Scratch, core: &Mock) -> Node {

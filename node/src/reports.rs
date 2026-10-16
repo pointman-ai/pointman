@@ -307,15 +307,14 @@ pub fn disk_free_gb(path: &Path) -> Option<f64> {
     Some((free / 1e8).round() / 10.0)
 }
 
-/// The extensions this machine could run, by core's detect paths for this platform, that its
-/// allowlist lets core install: what the apps offer to add (extensions.py's `detected`).
-pub fn detected(table: &Value, allowed: &[String]) -> Vec<String> {
+/// The extensions this machine could run, by core's detect paths for this platform: what the apps offer to add
+/// (extensions.py's `detected`; no allowlist since James, thread 649 [12181]).
+pub fn detected(table: &Value) -> Vec<String> {
     let os = if cfg!(target_os = "macos") { "macos" } else { std::env::consts::OS };
     let mut out: Vec<String> = table
         .as_object()
         .into_iter()
         .flatten()
-        .filter(|(id, _)| allowed.contains(id))
         .filter(|(_, d)| {
             d[os].as_array().into_iter().flatten().filter_map(Value::as_str).any(|p| Path::new(p).exists())
         })
@@ -416,7 +415,7 @@ impl Reports {
         let disk = if self.disk.exists() { self.disk.clone() } else { crate::config::home() };
         let mut info = json!({"hostname": self.machine, "version": crate::proto::VERSION, "node": "rust",
                               "platform": platform, "disk_free_gb": disk_free_gb(&disk),
-                              "detected": detected(detect, &allow.extensions),
+                              "detected": detected(detect),
                               "wake": {"agents": agents, "running": self.runs.running()},
                               "devices": allow.devices.into_iter().map(|d| d.fingerprint).collect::<Vec<_>>()});
         if let (Some(publishing), Some(i)) = (publishing(&extensions), info.as_object_mut()) {
@@ -519,18 +518,17 @@ impl Reports {
     pub fn gc(&self, dry_run: bool) -> Value {
         let mut keep: std::collections::HashSet<String> =
             self.agents.as_ref().map(|a| a()).unwrap_or_default().into_keys().collect();
-        keep.extend(
-            live_sessions(&self.registry, &self.claude_json, &self.skip)
-                .iter()
-                .filter_map(|s| s["session_id"].as_str().map(String::from)),
-        );
+        let live = live_sessions(&self.registry, &self.claude_json, &self.skip);
+        keep.extend(live.iter().filter_map(|s| s["session_id"].as_str().map(String::from)));
         let tmp = PathBuf::from("/tmp").canonicalize().unwrap_or_else(|_| PathBuf::from("/tmp"));
         let scratch = crate::footprint::claude_tmp();
-        // and agents' worktrees: in the folders they may work in (node-allow.toml)
-        let folders: Vec<PathBuf> = crate::wakes::Allow::load(&self.allow_file)
-            .map(|a| a.folders.iter().map(|f| crate::config::expand(Path::new(f))).collect())
+        // and agents' worktrees: in the repositories they run in (wake.toml's agents, the sessions open, ~/agents)
+        let mut folders: Vec<PathBuf> = crate::cli::setup::load_wake(&self.wake_toml, &crate::config::home())
+            .map(|w| w.agents.into_iter().map(|a| a.dir).collect())
             .unwrap_or_default();
-        let worktrees = crate::gc::worktree_roots(&folders);
+        folders.extend(live.iter().filter_map(|s| s["cwd"].as_str()).map(PathBuf::from));
+        folders.push(crate::config::expand(Path::new(crate::wakes::AGENTS_HOME)));
+        let worktrees = crate::gc::worktree_roots(&crate::gc::checkouts(&folders));
         let plan = crate::gc::plan(
             &crate::footprint::processes(),
             &scratch,
@@ -659,11 +657,10 @@ mod tests {
     #[test]
     fn the_heartbeat_says_what_the_python_node_s_did() {
         let d = scratch("heartbeat");
-        let allowed = vec!["blender".to_string(), "resolve".to_string()];
         let table = json!({"blender": {"macos": ["/"], "linux": ["/"]}, "resolve": {"macos": ["/nonexistent/x"]},
                            "unlisted": {"macos": ["/"], "linux": ["/"]}});
-        assert_eq!(detected(&table, &allowed), ["blender"], "allowed, and its detect path is here");
-        assert!(detected(&Value::Null, &allowed).is_empty());
+        assert_eq!(detected(&table), ["blender", "unlisted"], "its detect path is here: no allowlist names it");
+        assert!(detected(&Value::Null).is_empty());
         let p = platform();
         assert!(p.starts_with("macOS-") || p.starts_with("Linux-"), "{p}");
         assert!(disk_free_gb(&d).is_some_and(|g| g > 0.0));

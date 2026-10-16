@@ -832,8 +832,8 @@ the node's side is [`node/src/mcp_records.rs`](../../node/src/mcp_records.rs).
   - A server whose secret is missing or won't open is left out. The node logs a warning naming the server and
     the secret, never the value.
   - Codex gets the same entries in its per-agent `config.toml`.
-- **stdio servers** run only where node-allow.toml has `mcp_stdio = true` (`pointman allow --mcp-stdio on`):
-  each is a command core names. Elsewhere they're left out.
+- **stdio servers** run on every node they're added to, as any extension does (James, thread 649 [12181]):
+  there's no `mcp_stdio` to switch on.
 - **Changes:** core's job `mcp.changed {agents}`. The node asks for `GET /v1/node/agent/mcp-servers?machine=` again,
   keeps each agent's records with its session (wakes.json), and writes its MCP file again.
   - Each open session of those agents restarts: at once if it's idle, else when it's next idle (restarts.rs).

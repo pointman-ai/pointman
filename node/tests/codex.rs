@@ -42,8 +42,7 @@ fn setup(tag: &str) -> Scratch {
     std::fs::set_permissions(dir.path("bin/codex"), std::fs::Permissions::from_mode(0o755)).unwrap();
     std::fs::write(dir.path("agents/astra.token"), "astra-board-token").unwrap();
     std::fs::write(dir.path("claude.json"), "{}").unwrap();
-    std::fs::write(dir.path("allow.toml"), format!("folders = [{:?}]\n", dir.path("workspace").to_string_lossy()))
-        .unwrap();
+    std::fs::write(dir.path("allow.toml"), "").unwrap();
     dir
 }
 

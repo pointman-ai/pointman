@@ -764,7 +764,6 @@ mod tests {
                 extensions_dir: dir.join("ext"),
                 state_dir: dir.join("state"),
                 agent_config: dir.join("agent.toml"),
-                allow_file: dir.join("allow.toml"),
                 config_dir: dir.join("config"),
                 node: "studio".into(),
                 machine: "studio".into(),

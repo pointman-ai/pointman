@@ -1,5 +1,5 @@
-//! Agents spawned, renamed and despawned on the board (MB-349, spawns.rs): `spawn` makes the folder
-//! inside a root node-allow.toml allows and writes the agent's token file where wakes read it, then
+//! Agents spawned, renamed and despawned on the board (MB-349, spawns.rs): `spawn` makes the folder, any
+//! absolute one (James, thread 649 [12181]), and writes the agent's token file where wakes read it, then
 //! core's `ready` closes the job; `rename_agent` moves the token file; `despawn` removes it. HOME is a
 //! scratch folder, so the node's own paths (node-allow.toml, the agents' tokens) are its defaults there.
 
@@ -15,14 +15,10 @@ use tokio::sync::mpsc::UnboundedSender;
 
 const KINDS: &str = "spawn,despawn,rename_agent";
 
-/// A scratch HOME with `~/agents` allowed and a stand-in `claude`.
+/// A scratch HOME with `~/agents` and a stand-in `claude`, and no allowlist.
 fn home(tag: &str) -> Scratch {
     let dir = Scratch::new(tag);
     std::fs::create_dir_all(dir.path("agents")).unwrap();
-    let conf = dir.path("xdg/pointman");
-    std::fs::create_dir_all(&conf).unwrap();
-    let root = dir.path("agents").canonicalize().unwrap();
-    std::fs::write(conf.join("node-allow.toml"), format!("folders = [{:?}]\n", root.to_string_lossy())).unwrap();
     std::fs::create_dir_all(dir.path("bin")).unwrap();
     std::fs::write(dir.path("bin/claude"), "#!/bin/sh\n").unwrap();
     std::fs::set_permissions(dir.path("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -76,13 +72,13 @@ async fn a_spawn_makes_its_folder_and_token_file_and_core_closes_it() {
         &ctl,
         41,
         "spawn",
-        json!({"handle": "scout", "type": "claude", "dir": "~/agents/scout/work", "thread_id": 5, "channel_id": 1,
+        json!({"handle": "scout", "type": "claude", "dir": "~/elsewhere/scout/work", "thread_id": 5, "channel_id": 1,
                "spawned_by": 1, "card_id": 6}),
     );
     let ready = core.seen(0, 10.0, |f| f["path"] == "/v1/node/agent/spawns/41/ready").await;
     assert!(ready.is_some(), "never ready:\n{}", node.log_text());
-    // the folder, made two levels down, inside the allowed root
-    assert!(dir.path("agents/scout/work").is_dir());
+    // the folder, made three levels down, where no allowlist names it
+    assert!(dir.path("elsewhere/scout/work").is_dir());
     // the token, where wakes read it: owner-only, in an owner-only folder
     let agents = dir.path("xdg/pointman/agents");
     assert_eq!(std::fs::read_to_string(agents.join("scout.token")).unwrap(), "spawn-token-41");
@@ -100,32 +96,16 @@ async fn a_spawn_makes_its_folder_and_token_file_and_core_closes_it() {
 }
 
 #[tokio::test]
-async fn a_spawn_outside_the_allowed_folders_or_of_another_type_is_refused() {
+async fn a_spawn_in_a_relative_folder_or_of_another_type_is_refused() {
     let dir = home("refuse");
-    std::fs::create_dir_all(dir.path("outside")).unwrap();
-    std::os::unix::fs::symlink(dir.path("outside"), dir.path("agents/link")).unwrap();
     let (core, node, ctl) = start(&dir, &dir.path("bin/claude")).await;
 
-    send(&ctl, 42, "spawn", json!({"handle": "scout", "type": "claude", "dir": "~/elsewhere/x"}));
-    let (status, message) = ended(&core, 42, &node).await;
-    assert_eq!(status, "failed");
-    assert!(message.contains("isn't inside a folder this node allows"), "{message}");
-    assert!(message.contains("pointman allow --folder ~/elsewhere/x"), "{message}");
-    assert!(!dir.path("elsewhere").exists());
-
-    // a symlink in the root that leads out of it
-    send(&ctl, 43, "spawn", json!({"handle": "scout", "type": "claude", "dir": "~/agents/link/x"}));
-    let (status, message) = ended(&core, 43, &node).await;
-    assert_eq!(status, "failed");
-    assert!(message.contains("resolves to"), "{message}");
-    assert!(!dir.path("outside/x").exists());
-
-    // climbing out below what exists
-    send(&ctl, 44, "spawn", json!({"handle": "scout", "dir": "~/agents/new/../../outside/y"}));
-    let (status, message) = ended(&core, 44, &node).await;
-    assert_eq!(status, "failed");
-    assert!(message.contains("climbs out"), "{message}");
-    assert!(!dir.path("outside/y").exists() && !dir.path("agents/new").exists());
+    // not an absolute folder: refused, and no folder_not_allowed for core to ask a person about
+    send(&ctl, 42, "spawn", json!({"handle": "scout", "type": "claude", "dir": "elsewhere/x"}));
+    let f = core.seen(0, 10.0, |f| f["method"] == "PATCH" && f["path"] == "/v1/node/requests/42").await.unwrap();
+    assert_eq!(f["body"]["status"], "failed");
+    assert!(f["body"]["message"].as_str().unwrap().contains("isn't an absolute path"), "{f}");
+    assert!(f["body"]["result"].is_null(), "{f}");
 
     // a client that isn't installed here: what installs it
     send(&ctl, 45, "spawn", json!({"handle": "scout", "type": "codex", "dir": "~/agents/scout"}));
@@ -242,10 +222,10 @@ async fn a_rename_moves_the_token_file_and_a_despawn_removes_it() {
 
 #[tokio::test]
 async fn agents_register_checks_each_folder_here_then_asks_core() {
-    // a person's tap on Needs you (#board-eng [7940]): each folder against node-allow.toml, then core, with the job
+    // a person's tap on Needs you (#board-eng [7940]): each folder an absolute one (James, thread 649 [12181]), then
+    // core, with the job
     let dir = home("register");
     std::fs::create_dir_all(dir.path("agents/ship")).unwrap();
-    std::fs::create_dir_all(dir.path("outside")).unwrap();
     let mut core = Mock::start(Opts::default()).await;
     let node = Node::start_with_env(
         &dir,
@@ -260,16 +240,17 @@ async fn agents_register_checks_each_folder_here_then_asks_core() {
         &ctl,
         61,
         "agents.register",
-        json!({"handles": ["shipwright", "spark", "taken"],
-               "folders": {"shipwright": "~/agents/ship", "spark": "~/outside", "taken": "~/agents/ship"}}),
+        json!({"handles": ["shipwright", "spark", "taken", "lost"],
+               "folders": {"shipwright": "~/agents/ship", "spark": "~/outside", "taken": "~/agents/ship",
+                           "lost": "relative/x"}}),
     );
     let (status, message) = ended(&core, 61, &node).await;
     assert_eq!(status, "done", "{message}");
-    assert!(message.starts_with("@shipwright registered on testnode: a mention wakes it here"), "{message}");
-    assert!(message.contains("@spark: the folder ~/outside (it resolves to"), "{message}");
-    assert!(message.contains("isn't inside a folder this node allows"), "{message}");
+    assert!(message.starts_with("@shipwright, @spark registered on testnode: a mention wakes them here"), "{message}");
+    assert!(message.contains("@lost: the folder relative/x isn't an absolute path"), "{message}");
     assert!(message.contains("@taken: the board refused it (403: job 61 doesn't register @taken)"), "{message}");
-    // core heard of shipwright and taken only, each with the job and its folder as the job named it
+    assert!(dir.path("outside").is_dir(), "made, as a wake would");
+    // core heard of shipwright, spark and taken, each with the job and its folder as the job named it
     let puts: Vec<Value> = core
         .history
         .lock()
@@ -279,6 +260,13 @@ async fn agents_register_checks_each_folder_here_then_asks_core() {
         .cloned()
         .collect();
     let paths: Vec<&str> = puts.iter().map(|f| f["path"].as_str().unwrap()).collect();
-    assert_eq!(paths, ["/v1/node/agents/shipwright/registration", "/v1/node/agents/taken/registration"]);
+    assert_eq!(
+        paths,
+        [
+            "/v1/node/agents/shipwright/registration",
+            "/v1/node/agents/spark/registration",
+            "/v1/node/agents/taken/registration"
+        ]
+    );
     assert_eq!(puts[0]["body"], json!({"job": 61, "machine": "testnode", "folder": "~/agents/ship"}));
 }

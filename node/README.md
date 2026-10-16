@@ -110,7 +110,7 @@ pointman-node run --server http://127.0.0.1:8765 --token-file /tmp/node.token --
 | `--herdr-session NAME` | `board`: the herdr session resident agents live in. Never herdr's default session; `default` is refused |
 | `--herdr-bin PATH` | `$MB_HERDR_BIN`, else `~/.local/bin/herdr`, else `herdr` |
 | `--herdr-config PATH` | herdr's own config; given, it's the config of the session's server when the node starts it |
-| `--allow-file PATH` | `~/.config/pointman/node-allow.toml`: the folders core may run agents in, and more (below) |
+| `--allow-file PATH` | `~/.config/pointman/node-allow.toml`: agents' permission mode and tools, questions, trusted devices (below) |
 | `--claude-bin PATH` | `claude` on PATH, else `/opt/homebrew/bin/claude`, `~/.local/bin/claude`, `/usr/local/bin/claude`, `~/.claude/local/claude` |
 | `--claude-json PATH`, `--agents-dir PATH` (hidden; for tests) | `~/.claude.json`, `~/.config/pointman/agents`: where agents' board tokens are looked up |
 | `--key-file PATH` | this machine's key for secrets, the Python node's own file: `$MB_AGENT_STATE/secret.key`, else `~/Library/Application Support/message-board/agent/secret.key` on a Mac (`~/.local/state/message-board/agent/secret.key` elsewhere) |
@@ -270,19 +270,11 @@ or `{"id", "error": "..."}`, which never holds a token or a prompt's text.
 The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident agents"). Taken when
 `--kinds` lists them, and done through the sessions above.
 
-- **The allowlist is the node's own, never core's** (`--allow-file`,
-  `~/.config/pointman/node-allow.toml`):
-
-  ```toml
-  folders = ["/Users/james/Documents/youtube"]   # roots: a wake's folder must be inside one
-  ```
-
-  - It's read for every wake, so an edit counts at once. Missing or empty, every wake is refused.
-  - A wake's folder must resolve, after `~` and symlinks, inside an allowed root (compared by path
-    component, so `agents2` isn't inside `agents`). A link out of a root resolves outside it and is
-    refused. So is a folder that doesn't exist here.
-  - `pointman allow --folder <path>` adds a root, resolved. If there's no file yet, it makes one,
-    owner-only.
+- **Any folder** (James, thread 649 [12181]): a wake's folder is any absolute one, `~` expanded, made if it
+  isn't there yet, and resolved (symlinks). There's no list of folders: an old `folders` in node-allow.toml is
+  ignored.
+- **How it runs is the node's own, never core's** (`--allow-file`, `~/.config/pointman/node-allow.toml`):
+  `permission_mode` and `allowed_tools`, read for every wake, so an edit counts at once.
 - **Clients aren't in it** (James, thread 10399 [10869]): a wake runs on any client installed here
   (`src/clients.rs`): the claude `--claude-bin` names, the person's own (PATH, Homebrew, `~/.local/bin`,
   Claude's own installer), else the node's copy from `pm add codex` (npm's package in
@@ -354,11 +346,10 @@ Core's half and the whole interface are in docs/dev/terminals.md. The node's hal
 `questions.rs`) runs while it takes these kinds (`--with-terminals` on `packaging/install-macos.sh`, or
 on `packaging/install-linux.sh`, which runs it as a systemd user service).
 
-- **Off unless this machine says so.** `terminal.open` is refused unless `node-allow.toml` lists the
-  kind: `terminals = ["session", "shell"]` (or one of them). Questions likewise need `questions =
-  true`. `pointman allow --terminals session,shell --questions on` sets both, and `--terminals off
-  --questions off` takes them away; the file's other settings stay either way. It's read for every
-  open, question and answer.
+- **Both kinds open on every node that takes them** (James, thread 649 [12181]): an agent's session and a
+  shell. Questions need `questions = true` in node-allow.toml (`pointman allow --questions on`, `off` takes
+  them away), read for every question and answer; what needs a trusted device's signature is its
+  `require_signed`.
 - **The key.** `sealed_key` is a fresh 32-byte key sealed to this machine's vault key in a domain of
   its own (pointman-vault's `seal_terminal_key`): v1's layout (92 bytes), HKDF info `pointman terminal v1`,
   and `"{machine}\n{kind}"` as associated data. So no vault job opens or reseals it (shipwright's

@@ -131,22 +131,21 @@ the app's node.
 
 ### `pointman allow`
 
-What this machine lets the apps and agents do. Give one or more of:
+What this machine lets the apps do. Give one or both of:
 
 | Option | What it sets |
 |---|---|
-| `--folder DIR` | A folder agents may run in, and anywhere inside it |
-| `--terminals session,shell` | Which terminals the apps may open here: `session` (an agent's), `shell`, both, or `off` |
 | `--questions on\|off` | Whether agents' questions come to the apps as cards, with your answers going back |
-| `--mcp-stdio on\|off` | Whether the workspace's stdio MCP servers run here. Each one is a command someone set in the apps or with `pointman add <name> --command`, so they're off until you turn them on. Agents get the change at their next start |
 | `--require-signed shell,session,keys,answer` | What needs a trusted device's signature; `default` is shell, keys and answer |
 
 ```bash
-pointman allow --folder ~/Documents/youtube
-pointman allow --terminals session,shell --questions on
+pointman allow --questions on
 ```
 
-It writes `~/.config/pointman/node-allow.toml`. Agents can't run it without asking you.
+It writes `~/.config/pointman/node-allow.toml`. Agents can't run it without asking you. There's nothing to allow
+for the rest (James, thread 649 [12181]): agents run in any folder, the apps open both kinds of terminal, every
+extension and MCP server added runs, and the apps may update and restart the node. An old `folders`,
+`extensions`, `terminals`, `upkeep` or `mcp_stdio` in the file is ignored.
 
 ### `pointman devices list|add|remove`
 
@@ -215,18 +214,21 @@ pointman remove codex                # the copy `add` installed; one you install
   every node in the workspace, and `--nodes a,b` narrows them. Core keeps where each extension is meant to be
   (its `scope`), so a node that joins later gets one meant for all. `upgrade`, `status` and `restart` still
   act on this node unless `--nodes` says otherwise.
-- **A line per node** (thread 6914 [9855]): this machine's node does it here, and every other one gets a job
-  from core, and its own line once it says how it went, within 2 minutes. A node named that's offline, or that
-  core doesn't know, says so on its line and the rest go on; the command exits 1 if any node named didn't take
-  it. With every node, one that's offline gets nothing now, and that isn't a failure. `all` means every node,
-  so no node can be called that.
+- **Nothing to approve, nothing to allow** (James, thread 649 [12177]): this machine's node asks core with its
+  own token, and each node takes what core sends. No machine has a list of extensions to edit.
+- **One line for where it went** (thread 6914 [9855]): this machine's node does it here, and every other one
+  gets a job from core, followed until it says how it went, within a minute: `Camera 0.1.0 added on mac-m4 and
+  nixos`. A node that didn't take it, or one named that's offline or that core doesn't know, says so on a line
+  of its own and the rest go on; the command exits 1 if any node named didn't take it. With every node, one
+  that's offline gets nothing now, and that isn't a failure. `all` means every node, so no node can be called
+  that. `remove` and `upgrade` say how each node went, a line each.
 - **Where it goes is the extension's call.** One that runs on nodes (Rota, Blender, a behaviour) goes onto the
   nodes. One that runs in core (GitHub) has no node: adding it prints the link to sign in.
 - **It starts by itself.** An extension with a process starts on the running node within 10 seconds, and
   a behaviour applies from its agents' next run. `add` then says what the extension needs from you,
   such as an account to sign in to.
-- **Not in the catalogue yet?** A workspace owner's `pointman add rota` brings it in first, from its
-  `pointman-rota` repo. `pointman add pointman-ai/pointman-rota` names the repo.
+- **Not in the catalogue yet?** `pointman add rota` brings it in first, from its `pointman-rota` repo.
+  `pointman add pointman-ai/pointman-rota` names the repo.
 - **Versions are written as uv writes them:** `rota==0.3.0` (or `rota@0.3.0`), or a range like
   `'rota>=0.4,<1'`. The node keeps to that range until you `add` it again with another.
   `pointman add rota` on its own keeps the range it had.
@@ -270,10 +272,11 @@ takes to spawn Codex agents. There's no list of allowed clients to edit: a node 
 ### MCP servers
 
 An MCP server is an extension of kind `mcp` (James, thread 10562 [10776]): one at a URL, or a program each node
-runs. Core keeps it in the workspace's catalogue, and each node gives it to the agents granted it. After a change,
-each of those agents' sessions restarts with it when it's next idle. Agents don't get the servers in your Claude
-Code config (`~/.claude.json`): `import-mcp` brings those in once. Only owners and admins change them, so these act
-as you.
+runs. Core keeps it in the workspace's catalogue, and each node gives it to the agents granted it, a program too:
+there's nothing to allow on a machine. After a change, each of those agents' sessions restarts with it when it's
+next idle. Agents don't get the servers in your Claude Code config (`~/.claude.json`): `import-mcp` brings those
+in once. `add` and `remove` are this machine's node's, as for any extension; `sign-in`, `grant`, `revoke` and
+`import-mcp` act as you.
 
 ```bash
 pointman add linear --url https://mcp.linear.app/mcp --oauth
@@ -381,9 +384,8 @@ sessions that chose a name with `set_name` (shipwright, spark-triage) and agents
 that posted or were renamed in the last two weeks with no machine and folder in core's registry. With no
 handle it lists them, each with where core saw it run (its session's machine and folder), and asks before
 registering them all; `--yes` doesn't ask. With handles it registers those; `--machine` and `--folder` say
-where, for one agent core can't place. A folder on this machine is checked against its allowlist first, as
-its node checks every wake. Core also raises them on Needs you, with a Register button that has their node do
-the same (an `agents.register` job).
+where, for one agent core can't place. Its folder is any absolute one, as a wake's is. Core also raises them on
+Needs you, with a Register button that has their node do the same (an `agents.register` job).
 
 ```bash
 pointman agents register                     # list them, then ask
@@ -785,8 +787,9 @@ pointman core token revoke iphone-old
 ### Acting as you
 
 Some commands act as you, not as the machine: `secrets`, `machine list|approve|reject`, `health`, `spawn` and
-`despawn`, `agents register|move`, `core ext remove`, `import-mcp`, and `add`, `remove`, `upgrade --nodes`,
-`sign-in`, `grant` and `revoke` where core does the work. Agents run as you on your machines, so no token of
+`despawn`, `agents register|move`, `core ext remove`, `import-mcp`, `sign-in` (and `add github`, which signs it
+in), `grant` and `revoke`. `add`, `remove` and `upgrade` don't: this machine's node does them with its own token
+(James, thread 649 [12177]). Agents run as you on your machines, so no token of
 yours is kept on one (James, thread 10562 [11200]). Instead each such command is approved on your device, once
 (option 1 in [11215]):
 
@@ -800,7 +803,7 @@ yours is kept on one (James, thread 10562 [11200]). Instead each such command is
 
 Denied, or not approved within 10 minutes, the command says so and does nothing as you. With no node running
 here, nothing can be approved. What only reads, and that the machine may read, stays the machine's and asks
-nothing: `list`, `nodes`, `member list`, `core ext list`.
+nothing: `list`, `nodes`, `member list`, `core ext list`, and adding, removing and upgrading extensions.
 
 Agents applying project files as you use agent.toml's `projects_token`: a `projects` token, which core refuses
 for everything else.
@@ -838,7 +841,7 @@ written again, keeping its node's name, and loaded. One that's a link (home-mana
 | File | What's in it |
 |---|---|
 | `~/.config/pointman/agent.toml` | Core's address, this machine's token and name, the folder it publishes, `projects_token` |
-| `~/.config/pointman/node-allow.toml` | What `pointman allow` sets, and the extensions on this node |
+| `~/.config/pointman/node-allow.toml` | What `pointman allow` sets, agents' permission mode and tools, and the devices trusted here |
 | `~/.config/pointman/wake.toml` | The agents `pointman agents` adds |
 | `~/.claude/settings.json` | The rules `pointman permissions` adds |
 

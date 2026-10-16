@@ -110,7 +110,7 @@ pub fn body(text: &str) -> String {
     text.trim().to_string()
 }
 
-/// An extension installed here and allowed: its folder, and what it gives every run.
+/// An extension installed here and not turned off: its folder, and what it gives every run.
 pub struct Installed {
     id: String,
     root: PathBuf,
@@ -118,21 +118,20 @@ pub struct Installed {
     rules: Vec<String>,
 }
 
-/// The extensions installed here and allowed (`allowed`: node-allow.toml's `extensions`), by id, each once:
-/// what every run on this node gets (James, thread 6914 [9835]). One whose folder holds another id is left out.
-pub fn installed(dir: &Path, allowed: &[String]) -> Vec<Installed> {
-    let mut ids: Vec<&String> = allowed.iter().filter(|id| valid_id(id)).collect();
-    ids.sort();
-    ids.dedup();
-    ids.into_iter()
+/// The extensions installed in `dir` and not turned off in `state` (the extensions' state folder:
+/// [`crate::extensions::turned_on`]), by id: what every run on this node gets (James, thread 6914 [9835]; thread
+/// 649 [12181]: no allowlist). One whose folder holds another id is left out.
+pub fn installed(dir: &Path, state: &Path) -> Vec<Installed> {
+    crate::extensions::turned_on(dir, state, &[])
+        .into_iter()
         .filter_map(|id| {
-            let root = find(dir, id)?;
+            let root = find(dir, &id)?;
             let text = std::fs::read_to_string(root.join("extension.toml")).ok()?;
             let m: Manifest = toml::from_str(&text)
                 .map_err(|e| tracing::warn!("extension {id}: {} isn't a manifest: {e}", root.display()))
                 .ok()?;
-            (m.extension.id == *id).then_some(())?;
-            Some(Installed { id: id.clone(), root, behavior: m.behavior, rules: m.permissions.rules })
+            (m.extension.id == id).then_some(())?;
+            Some(Installed { id, root, behavior: m.behavior, rules: m.permissions.rules })
         })
         .collect()
 }
@@ -217,25 +216,21 @@ mod tests {
 
     const SKILL: &str = "---\nname: karpathy\ndescription: Rules.\n---\n\n# Rules\n\nThink first.\n";
 
-    fn ids(v: &[&str]) -> Vec<String> {
-        v.iter().map(|s| s.to_string()).collect()
-    }
-
-    /// James, thread 6914 [9835]: every behaviour installed and allowed here goes into every run, by id,
-    /// each once; no agent asks for it.
+    /// James, thread 6914 [9835]: every behaviour installed here goes into every run, by id, each once; no
+    /// agent asks for it, and no allowlist names it (thread 649 [12181]).
     #[test]
     fn every_behaviour_installed_here_goes_after_the_prompt_as_the_bench_tested() {
-        let dir = scratch("add");
+        let (dir, state) = (scratch("add"), scratch("add-state"));
         package(&dir.join("karpathy/0.1.0"), "karpathy", "[behavior]\n", SKILL);
         package(&dir.join("karpathy/0.2.0"), "karpathy", "[behavior]\n", "---\nname: k\n---\nNewest.");
         package(&dir.join("youtube"), "youtube", "[behavior]\nfiles = [\"references\"]\n", "Titles.");
         package(&dir.join("codexonly"), "codexonly", "[behavior]\nclients = [\"codex\"]\n", "Codex only.");
         package(&dir.join("other"), "different", "[behavior]\n", "Its id isn't its folder's.");
-        package(&dir.join("unasked"), "unasked", "[behavior]\n", "Installed, not allowed.");
+        package(&dir.join("removed"), "removed", "[behavior]\n", "Turned off by pointman remove.");
         package(&dir.join("sheep"), "sheep", "[permissions]\nsecrets = [\"sheep.*\"]\n", "Not a behaviour.");
-        // the order allowed in, twice, not installed, not an id: none of it matters
-        let allowed = ids(&["youtube", "karpathy", "karpathy", "codexonly", "careful", "other", "../x", "sheep"]);
-        let exts = installed(&dir, &allowed);
+        std::fs::create_dir_all(dir.join("Not-an-id")).unwrap();
+        std::fs::write(state.join("enabled.json"), r#"{"on": ["youtube"], "off": ["removed"]}"#).unwrap();
+        let exts = installed(&dir, &state);
         assert_eq!(
             exts.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(),
             ["codexonly", "karpathy", "sheep", "youtube"]
@@ -253,29 +248,33 @@ mod tests {
         // written for codex only: in codex's runs, not claude's
         assert!(add("Hi.", "codex", &exts).prompt.starts_with("Hi.\n\nCodex only.\n\n\nNewest.\n"));
 
-        // the node's allowlist has the last word
-        assert!(installed(&dir, &[]).is_empty());
-        assert_eq!(add("Hello.", "claude", &installed(&dir, &[])).prompt, "Hello.");
+        // nothing installed: nothing added
+        assert!(installed(&dir.join("none"), &state).is_empty());
+        assert_eq!(add("Hello.", "claude", &installed(&dir.join("none"), &state)).prompt, "Hello.");
         let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&state);
     }
 
     /// An installed extension's `[permissions] rules` reach every run, each checked as a granted rule is.
     #[test]
     fn installed_extensions_rules_each_once_and_checked() {
-        let dir = scratch("rules");
+        let (dir, state) = (scratch("rules"), scratch("rules-state"));
         let sheep = "[permissions]\nsecrets = [\"spacesheep.*\"]\n\
                      rules = [\"Bash(spacesheep:*)\", \"Bash(*)\", \"mcp__spacesheep__read_doc\"]\n";
         package(&dir.join("spacesheep/0.3.0"), "spacesheep", sheep, "");
         let skill_rules = "[behavior]\n\n[permissions]\nrules = [\"Bash(spacesheep:*)\", \"Bash(pointman post:*)\"]\n";
         package(&dir.join("karpathy"), "karpathy", skill_rules, SKILL);
-        package(&dir.join("unasked"), "unasked", "[permissions]\nrules = [\"Bash(rg:*)\"]\n", "");
+        package(&dir.join("removed"), "removed", "[permissions]\nrules = [\"Bash(rg:*)\"]\n", "");
         package(&dir.join("plain"), "plain", "[behavior]\n", SKILL);
-        let exts = installed(&dir, &ids(&["spacesheep", "karpathy", "plain"]));
-        // by id: karpathy's first; Pointman's own and every command refused; nothing twice
+        std::fs::write(state.join("enabled.json"), r#"{"off": ["removed"]}"#).unwrap();
+        let exts = installed(&dir, &state);
+        // by id: karpathy's first; Pointman's own and every command refused; nothing twice; none turned off
         assert_eq!(rules(&exts), ["Bash(spacesheep:*)", "mcp__spacesheep__read_doc"]);
         assert!(add("", "claude", &exts).prompt.contains("Think first."), "a behaviour with rules is a behaviour");
-        assert!(rules(&installed(&dir, &ids(&["plain"]))).is_empty());
+        std::fs::write(state.join("enabled.json"), r#"{"off": ["spacesheep", "karpathy", "removed"]}"#).unwrap();
+        assert!(rules(&installed(&dir, &state)).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&state);
     }
 
     #[test]

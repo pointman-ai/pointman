@@ -71,7 +71,7 @@ fn setup(dir: &Scratch, polls: u32) {
         ),
     )
     .unwrap();
-    std::fs::write(dir.path("allow.toml"), "extensions = []\n").unwrap();
+    std::fs::write(dir.path("allow.toml"), "").unwrap();
     std::fs::create_dir_all(dir.path("state")).unwrap();
 }
 

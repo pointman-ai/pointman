@@ -4,9 +4,10 @@
 //! `pm sign-in`, `pm grant` and `pm revoke` act on them as on any extension; and `pm import-mcp` brings in
 //! ~/.claude.json's once. A header's or a program's variable's value is a vault secret, named
 //! (`secret:LINEAR_KEY`), never the value: the node reads it from the vault as itself. `import-mcp` stores the
-//! values it finds as secrets, sealed here as `pointman secrets add` does, and prints none of them. As you, since
-//! only owners and admins change them. (`pointman mcp` is something else: the board's own server, which Claude
-//! Code starts.)
+//! values it finds as secrets, sealed here as `pointman secrets add` does, and prints none of them. Adding and
+//! removing one is this machine's node's, with nothing to approve, as every `pm add` is (James, thread 649
+//! [12177]); `sign-in`, `grant`, `revoke` and `import-mcp` act as you. (`pointman mcp` is something else: the
+//! board's own server, which Claude Code starts.)
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -84,7 +85,7 @@ pub(super) fn is_mcp(v: &Value) -> bool {
 /// given replacing what it had (`--header K=` drops one). `nodes`: `--nodes` as core takes it, None to keep its
 /// `scope` (all, for a new one). Core keeps a server's grants through a change; a new one has none
 /// (shipwright, thread 10562 [10798], [10804]).
-/// The catalogue is read with this machine's token; the change is yours, approved on your device.
+/// The catalogue is read, and the server changed, with this machine's node's token.
 pub fn add(board: &super::Board, name: &str, s: &McpShape, nodes: Option<Value>) -> Result<()> {
     let node = board.core(None)?;
     let ws = board.workspace()?;
@@ -94,9 +95,7 @@ pub fn add(board: &super::Board, name: &str, s: &McpShape, nodes: Option<Value>)
         bail!("{name} is one of the catalogue's extensions, not an MCP server: `pm add {name}` with no --url or --command adds it");
     }
     let body = merged(now, s, nodes)?;
-    let card = Card::new(format!("{} the MCP server {name}", if now.is_some() { "Change" } else { "Add" }), 1)
-        .route("PUT", "/v1/workspaces/{ws}/extensions/{ext}");
-    board.as_person(card)?.call("PUT", &path(&ws, Some(name)), Some(&body))?;
+    node.call("PUT", &path(&ws, Some(name)), Some(&body))?;
     let mut shown = body.clone();
     shown["scope"] = body["nodes"].clone();
     shown["agents"] = now.map(|v| v["agents"].clone()).unwrap_or_else(|| json!([]));
@@ -214,11 +213,6 @@ fn check(program: bool, headers: &Map<String, Value>, env: &Map<String, Value>, 
         bail!("a server that signs in with OAuth has no headers (--header K= drops one, --no-oauth stops OAuth)");
     }
     Ok(())
-}
-
-pub fn remove_card(name: &str) -> Card {
-    Card::new(format!("Remove the MCP server {name} from every node and agent"), 1)
-        .route("DELETE", "/v1/workspaces/{ws}/extensions/{ext}")
 }
 
 /// `pm remove <mcp server>`: gone from every node, and from every agent it was for.

@@ -575,22 +575,14 @@ shipwright's part; what it needs from the manifest:
   still answer.) What's on is kept in the node's state
   (`extensions/enabled.json`), on top of `agent.toml`'s `extensions`, so it survives a restart.
   Both are audited. The node starts one within 10 seconds, Resolve's and MCP servers too.
-- **The node has the last word** (shipwright, thread 1832 [1880]): core and an owner's token can
-  only ask. The node installs only extensions named in its own allowlist,
-  `~/.config/pointman/node-allow.toml` (the file the Rust node reads for wakes), read for
-  every install:
-
-  ```toml
-  extensions = ["blender", "resolve"]
-  ```
-
-  Missing or empty, every install is refused before anything is fetched, and the request says
-  why ("not allowed on this machine: add blender to extensions in …"). One added from the apps
-  that's later taken off the list doesn't start again. Removing needs no list: it only takes code
-  away. `agent.toml`'s own `extensions` are the machine's config already, so they need no entry.
+- **No list on the machine** (James, thread 649 [12181]): a node installs what core sends it, from the
+  workspace's catalogue, whose repos are pointman-ai's, and anyone whose machine is in the workspace can add
+  one (`pointman add`, with the node's own token). An old `extensions` in node-allow.toml is ignored.
+  Removing turns it off (`extensions/enabled.json`'s `off`), and everything installed and not turned off
+  runs, with `agent.toml`'s own `extensions`.
 - **What a machine could add:** the node asks core for every extension's `detect` paths
   (`GET /v1/extensions/detect`, once an hour), checks them, and reports in its heartbeat as
-  `detected` those found that its allowlist also names. The extensions list shows `could_add`:
+  `detected` those found. The extensions list shows `could_add`:
   "Blender is installed on studio: add it?"
 - **On the Rust node** (MB-351, [`node/src/extensions/install.rs`](../../node/src/extensions/install.rs)):
   the same requests, checks, messages and state files, with `pointman add`'s own fetch, hash check and
@@ -599,7 +591,7 @@ shipwright's part; what it needs from the manifest:
   `moved` has `"extensions"`, or has no `moved` (it's the machine's only node); until then the Python
   node takes them. Its heartbeat's `detected` is reports.rs's (MB-350).
 - **Not sandboxed at first:** an extension runs as the machine's user, like the node. Trust comes from
-  the node's allowlist and core (and later the signature), so only ours run. Declared permissions are shown at install, and
+  core's catalogue, whose repos are pointman-ai's (and later the signature), so only ours run. Declared permissions are shown at install, and
   the node enforces the ones it can (secrets, folders it hands out). A sandbox comes with
   third-party extensions.
 
@@ -815,26 +807,18 @@ node's side is [`node/src/health`](../../node/src/health).
   |---|---|---|---|
   | node | installs core's package (as `pointman upgrade` does), then restarts onto it | stops, and launchd or systemd starts it again; waits for agent runs, jobs and publishing unless forced | none |
   | client | `brew upgrade [--cask]`, `npm install -g`, or `claude update`, by where it's installed; then Claude Code's open resident sessions are put away, to resume on it | Claude Code's open resident sessions are put away, and the next post resumes each; otherwise none: each run starts its own | "Sign in on studio: run `claude auth login` there" |
-  | extension | the newest package from core (the allowlist's `extensions` still apply), then a restart | stops and starts it, waiting for its jobs unless forced | per person, under it |
+  | extension | the newest package from core, then a restart | stops and starts it, waiting for its jobs unless forced | per person, under it |
   | an extension's own | its `health.fix` | its `health.fix` | an `mcp` extension's: the sign-in link, only for the person it is; others: its `health.fix` |
   | mcp server | moves its pin to the newest, from the next session on: Claude Code's through `claude mcp remove` and `add-json` (every session rewrites `~/.claude.json`, so only Claude Code's own writer changes it), Codex's in its `config.toml`, Gemini's in its `settings.json` | none: each session starts its own | a remote one moves behind the node (below) and its person gets a sign-in link; otherwise "Sign in on studio: run /mcp in Claude Code", `codex mcp login <name>`, or `/mcp auth <name>` in Gemini CLI |
 
-- **The machine has the last word:** updating and restarting need this machine's
-  `~/.config/pointman/node-allow.toml` to allow them. A sign-in needs no entry, because it
-  only makes a link:
-
-  ```toml
-  extensions = ["blender"]
-  upkeep = ["update", "restart"]
-  mcp_through_node = true    # sign clients' own OAuth servers in from the apps (MB-49)
-  ```
+- **Nothing to allow on the machine** (James, thread 649 [12181]): updating and restarting are anyone's in
+  the workspace to ask for, as a sign-in is; an old `upkeep` in node-allow.toml is ignored.
 
 - **Keeping up to date** (MB-52): every node updates what's behind without anyone asking (James,
   thread 2255 [2902]), whenever no run, job or publishing is going: clients, extensions and pinned
   servers first, the node itself last, since it restarts onto core's package. Core can turn it off for
-  one node by answering a report with `"keep_up_to_date": false`. The machine still has to allow
-  `update` in `upkeep`: core never puts code on a machine its owner hasn't agreed to. A part whose
-  update fails is left for a day.
+  one node by answering a report with `"keep_up_to_date": false`. A part whose update fails is left for
+  a day.
 - **Signing a client's own server in from the apps** (MB-49): Claude Code, Codex and Gemini sign
   their remote servers in on the machine, where the browser comes back to localhost, so a phone
   can't. With `mcp_through_node = true` in node-allow.toml, an `auth` fix moves the server behind
@@ -861,9 +845,7 @@ Everything is built and core is deployed. These steps need James, or a restart h
    link the extensions, `for e in resolve blender spacesheep; do ln -s <worktree>/extensions/$e
    ~/.local/share/message-board/extensions/$e; done`. Add `extensions = ["resolve", "blender",
    "spacesheep"]` to `agent.toml`, and restart with `mb launchd install --agent`. Instead of
-   linking, an owner can tap **Add** in Settings › Extensions once the new node is running, for
-   the ones the Mac's own `~/.config/pointman/node-allow.toml` lists
-   (`extensions = ["resolve", "blender", "spacesheep"]`); with no list, the node refuses every install.
+   linking, an owner can tap **Add** in Settings › Extensions once the new node is running.
    **Check:** `GET /v1/workspaces/ws_1/extensions` shows Blender and Spacesheep `ready` on the Mac.
 2. **Resolve** (James, Resolve open, External scripting: Local): `resolve.status` shows the open
    project. Render a preview from the phone and compare it with the built-in bridge's. If anything's
@@ -937,8 +919,7 @@ it ([1985]). [`extensions/opendesign`](../../extensions/opendesign) runs it as a
 
   or `pointman config set node.extensions.opendesign.path <folder>`. `plugin` (`od-default`), `still` and
   `still_width` are the rest, each in the file with its default. agent.toml's `extensions =
-  ["opendesign"]` turns it on; to add it from the apps instead, the machine's `node-allow.toml` lists
-  `opendesign` in `extensions`.
+  ["opendesign"]` turns it on, as adding it from the apps or `pointman add opendesign` does.
 - **Tests** run it against a stand-in for Open Design's daemon and for Claude Code
   (`tests/fake_opendesign`): a design from a brief, a revision, the node's permission mode,
   failing, cancelling, the daemon stopping with the extension, and the node publishing the page

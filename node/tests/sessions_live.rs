@@ -551,7 +551,7 @@ async fn patched(core: &mut Mock, path: &str) -> Value {
 }
 
 /// Core waking resident agents (sessions.md, "Next"): agent.wake / agent.prompt / agent.stop
-/// through the stream, checked against the node's allowlist, argv built by the node, runs and
+/// through the stream, checked by the node, argv built by the node, runs and
 /// sessions reported. The stand-in plays claude (`--claude-bin`).
 #[tokio::test]
 #[ignore = "starts the pointman-node-test herdr session; run with --ignored"]
@@ -567,12 +567,10 @@ async fn core_wakes_resident_agents_through_the_node() {
     let config = dir.path("herdr.toml");
     std::fs::write(&config, CONFIG).unwrap();
     let base = dir.0.canonicalize().unwrap();
-    // an allowed root with the agent's folder, a folder outside it, and a link out of the root
+    // the agent's folder: any absolute one, with no allowlist to name it (James, thread 649 [12181])
     let root = base.join("agents");
     let scout = root.join("scout");
     std::fs::create_dir_all(&scout).unwrap();
-    std::fs::create_dir_all(base.join("elsewhere")).unwrap();
-    std::os::unix::fs::symlink(base.join("elsewhere"), root.join("escape")).unwrap();
     std::fs::write(scout.join(".mcp.json"), r#"{"mcpServers": {"proj": {"command": "p"}}}"#).unwrap();
     // the agent's board tokens: its token file wins over its project's entry (never real ones)
     let claude_json = base.join("claude.json");
@@ -586,7 +584,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     .unwrap();
     std::fs::create_dir_all(base.join("tokens")).unwrap();
     std::fs::write(base.join("tokens/scout.token"), "scout-tok-0123456789\n").unwrap();
-    let allow_file = base.join("node-allow.toml"); // not there yet: everything is refused
+    let allow_file = base.join("node-allow.toml"); // none: the node's own permission mode and tools
 
     // a per-thread MCP config from before one session per agent (with a token): gone once the node starts
     std::fs::create_dir_all(dir.path("mcp")).unwrap();
@@ -636,25 +634,14 @@ async fn core_wakes_resident_agents_through_the_node() {
             .unwrap()
     };
 
-    // 1. no allowlist: refused, and the run fails with the reason
-    send(10, "agent.wake", wake(100, 42, &scout, "new", "You are @scout"), "studio");
+    // 1. refused, each with why, and the run fails with the reason; nothing starts
+    send(10, "agent.wake", wake(100, 42, Path::new("relative/scout"), "new", "You are @scout"), "studio");
     let r = patched(&mut core, "/v1/node/requests/10").await;
     assert_eq!(r["status"], "failed");
-    assert!(r["message"].as_str().unwrap().contains("allows no folders"), "{r}");
+    assert!(r["message"].as_str().unwrap().contains("isn't an absolute path"), "{r}");
     let run = patched(&mut core, "/v1/node/runs/100").await;
     assert_eq!((run["status"].clone(), run["error"].clone()), (json!("failed"), r["message"].clone()));
-
-    // 2. pointman allow adds the root
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
-        .args(["allow", "--folder", &s(&root), "--allow-file", &af])
-        .output()
-        .unwrap();
-    assert!(out.status.success() && String::from_utf8_lossy(&out.stdout).contains(&s(&root)));
-
-    // 3. refused, each with why; nothing starts
     let refusals: Vec<(i64, Value, &str, &str)> = vec![
-        (11, wake(101, 42, &base.join("elsewhere"), "new", "x"), "studio", "isn't inside a folder this node allows"),
-        (12, wake(102, 42, &root.join("escape"), "new", "x"), "studio", "resolves to"),
         (
             13,
             {
@@ -717,7 +704,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     }
     assert_eq!(op(&sock, json!({"id": 1, "op": "session.list"})).await["sessions"], json!([]), "nothing started");
 
-    // 4. an allowed wake: argv built by the node, the board through its relay as the agent, and the board's
+    // 2. a wake that passes: argv built by the node, the board through its relay as the agent, and the board's
     // channel loaded as the agent, whose question at start the node answers
     let prompt = "You are @scout on the Message Board. Reply to [1].";
     let t = Instant::now();
@@ -787,7 +774,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     let snap = herdr.session_snapshot().await.unwrap();
     assert!(snap.tabs.iter().any(|t| t.label == "@scout"), "the agent's one tab");
 
-    // 5. the sessions go to core, by agent (a core without the endpoint answers 404: carried on past)
+    // 3. the sessions go to core, by agent (a core without the endpoint answers 404: carried on past)
     let said = core
         .seen(0, 10.0, |f| {
             f["path"] == "/v1/node/agent/resident"
@@ -804,7 +791,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     assert!(one.get("thread").is_none(), "{said}");
     assert!(one["since"].as_f64().is_some() && one["state_since"].as_f64().is_some(), "{said}");
 
-    // 6. agent.prompt into the agent's open session, for a post in another thread: typed, its run done once
+    // 4. agent.prompt into the agent's open session, for a post in another thread: typed, its run done once
     // it's idle again
     let text = "[9] reply from @james in #board-eng › “Bug reports” (thread 43)";
     send(21, "agent.prompt", json!({"run_id": 121, "handle": "scout", "text": text}), "studio");
@@ -817,7 +804,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     assert!(patched(&mut core, "/v1/node/requests/29").await["message"].as_str().unwrap().contains("can't start with"));
     assert_eq!(patched(&mut core, "/v1/node/runs/129").await["status"], "failed");
 
-    // 7. a wake while its session is open (whatever thread woke it), and a prompt for an agent with none:
+    // 5. a wake while its session is open (whatever thread woke it), and a prompt for an agent with none:
     // refused, their runs failed
     send(22, "agent.wake", wake(122, 43, &scout, "resume", "x"), "studio");
     assert!(patched(&mut core, "/v1/node/requests/22").await["message"].as_str().unwrap().contains("already open"));
@@ -826,7 +813,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     assert_eq!(patched(&mut core, "/v1/node/requests/23").await["message"], "no session for @ranger");
     assert_eq!(patched(&mut core, "/v1/node/runs/123").await["error"], "no session for @ranger");
 
-    // 8. agent.stop puts it away; core hears it's gone
+    // 6. agent.stop puts it away; core hears it's gone
     let mark = core.history.lock().unwrap().len();
     send(24, "agent.stop", json!({"handle": "scout"}), "studio");
     assert_eq!(patched(&mut core, "/v1/node/requests/24").await["status"], "done");
@@ -835,7 +822,7 @@ async fn core_wakes_resident_agents_through_the_node() {
         .await
         .expect("a report without it");
 
-    // 9. woken again from another thread: --resume of the same id, the channel loaded again
+    // 7. woken again from another thread: --resume of the same id, the channel loaded again
     send(25, "agent.wake", wake(125, 44, &scout, "resume", prompt), "studio");
     assert_eq!(patched(&mut core, "/v1/node/requests/25").await["status"], "done");
     let launch: Value =
@@ -894,7 +881,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     assert_eq!(patched(&mut core, "/v1/node/runs/130").await["status"], "failed");
     assert_eq!(status(&sock, "scout").await["state"], "missing");
 
-    // 10. a session that closes before it works: its run fails
+    // 8. a session that closes before it works: its run fails
     send(26, "agent.wake", wake(126, 43, &scout, "new", "die"), "studio");
     let r = patched(&mut core, "/v1/node/requests/26").await;
     assert_eq!(r["status"], "failed", "{r}");
@@ -905,7 +892,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     send(27, "agent.stop", json!({"handle": "scout"}), "studio");
     patched(&mut core, "/v1/node/requests/27").await;
 
-    // 11. the log: who, where and why, never a prompt, a token or argv
+    // 9. the log: who, where and why, never a prompt, a token or argv
     let log = node.log_text();
     assert!(log.contains("core doesn't take resident sessions' states yet (404)"), "{log}");
     // (needs.rs says its own 404 once too)

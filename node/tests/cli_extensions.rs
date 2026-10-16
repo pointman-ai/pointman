@@ -137,8 +137,8 @@ impl Core {
     }
 }
 
-/// A machine of the test's own: agent.toml (node "studio"), the node's state, its allowlist, a home and a
-/// PATH with only fakes on it, each of which writes down how it was run.
+/// A machine of the test's own: agent.toml (node "studio"), the node's state, a home and a PATH with only fakes
+/// on it, each of which writes down how it was run.
 struct Machine {
     dir: PathBuf,
     /// Its node, approving each card as the person (`james`), when the test has one.
@@ -190,7 +190,6 @@ impl Machine {
             .env("TMPDIR", self.dir.join("tmp"))
             .env("POINTMAN_AGENT_CONFIG", self.dir.join("agent.toml"))
             .env("POINTMAN_AGENT_STATE", self.dir.join("state"))
-            .env("POINTMAN_NODE_ALLOW", self.dir.join("node-allow.toml"))
             // clients only from bin/, never this computer's own Homebrew ones
             .env("POINTMAN_CLIENTS_IN", self.dir.join("bin"))
             .output()
@@ -308,23 +307,18 @@ fn add_list_and_upgrade_from_cores_package() {
 
     let out = m.ok(&["add", "demo", "--nodes", "studio"]);
     let dest = m.installed("demo").join("0.2.0");
-    let allow = m.dir.join("node-allow.toml");
+    // one line, people-first (James, thread 649 [12177]), and nothing written to any allowlist
     assert_eq!(
         out,
-        format!(
-            "Demo 0.2.0 added on studio, in {}\ndemo is now in extensions in {}\nthe node starts it within 10 s \
-             (`pointman nodes` says when it's running)\nIt needs a work account: in the apps, /demo add in any thread \
-             (or the alert on Machines).\n",
-            dest.display(),
-            allow.display()
-        )
+        "Demo 0.2.0 added on studio\nIt needs a work account: in the apps, /demo add in any thread (or the alert on \
+         Machines).\n"
     );
     assert!(dest.join("pointman_demo/__main__.py").exists());
     let calls = core.calls();
     assert_eq!(calls[0], "GET /v1/extensions");
     assert!(calls[1].starts_with("GET /v1/extensions/demo/package?platform="), "{calls:?}");
     assert!(core.got.lock().unwrap().is_empty());
-    assert_eq!(std::fs::read_to_string(&allow).unwrap(), "extensions = [\"demo\"]\n");
+    assert!(!m.dir.join("node-allow.toml").exists() && !m.dir.join("home/.config/pointman/node-allow.toml").exists());
     assert_eq!(m.state("enabled.json"), json!({"on": ["demo"], "off": []}));
     assert_eq!(
         m.ok(&["list", "--nodes", "studio"]),
@@ -360,12 +354,13 @@ fn add_list_and_upgrade_from_cores_package() {
     let (code, out, _) = m.pointman(&["upgrade", "nope"]);
     assert_eq!((code, out.as_str()), (1, "nope isn't installed here: pointman add nope\n"));
 
-    // not in core's catalogue, and no node here to ask your device: it says so, and nothing is fetched
+    // not in core's catalogue: this machine's node asks core to bring it in, with its own token and no node here
+    // to ask your device (James, thread 649 [12177]); core can't, and says so, and nothing is fetched
     core.set("GET /v1/me", answer(200, json!({"workspaces": [{"id": "ws_1"}]})));
     core.set("GET /v1/workspaces/ws_1/extensions", answer(200, json!([])));
     let (code, _, err) = m.pointman(&["add", "rota", "--nodes", "studio"]);
-    assert_eq!(code, 1);
-    assert!(err.contains("`pointman add rota` acts as you: this machine's node asks your device first"), "{err}");
+    assert_eq!((code, err.as_str()), (1, "server: no POST /v1/workspaces/ws_1/extensions\n"));
+    assert_eq!(core.last("POST /v1/workspaces/ws_1/extensions").auth, format!("Bearer {TOKEN}"));
     assert!(!m.installed("rota").exists());
 
     // a package that doesn't match its hash is refused, and nothing is left of it
@@ -384,7 +379,7 @@ fn add_list_and_upgrade_from_cores_package() {
 #[test]
 fn add_keeps_to_versions_as_uv_does() {
     let core = Core::start();
-    let m = Machine::new("versions", &core, true);
+    let m = Machine::new("versions", &core, false);
     core.set("GET /v1/extensions", answer(200, json!([])));
     core.set("GET /v1/me", answer(200, json!({"workspaces": [{"id": "ws_1"}]})));
     core.set("GET /v1/workspaces/ws_1/extensions", answer(200, json!([])));
@@ -400,35 +395,15 @@ fn add_keeps_to_versions_as_uv_does() {
 
     let (code, out, err) = m.pointman(&["add", "rota==0.6.0", "--nodes", "studio"]);
     assert_eq!(code, 0, "{err}");
-    assert!(out.starts_with(
-        "Rota 0.6.0 is in the workspace's catalogue, from pointman-ai/pointman-rota\nRota 0.6.0 added on studio"
-    ));
-    assert!(out.ends_with(
-        "Kept to rota==0.6.0: pointman upgrade moves it within that, pointman add rota@latest lets it go\n"
-    ));
-    // the card: the command, and every route it may take, following jobs among them
-    let card = &m.cards()[0];
-    assert_eq!(card["command"], "pointman add rota==0.6.0 --nodes studio");
-    assert_eq!(card["summary"], "Add rota==0.6.0 to studio");
-    let routes: Vec<String> = card["routes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| format!("{} {}", r["method"].as_str().unwrap(), r["path"].as_str().unwrap()))
-        .collect();
     assert_eq!(
-        routes,
-        [
-            "POST /v1/workspaces/ws_1/extensions",
-            "POST /v1/workspaces/ws_1/extensions/{ext}/sign-in",
-            "POST /v1/workspaces/ws_1/extensions/{ext}/install",
-            "GET /v1/workspaces/ws_1/jobs",
-            "GET /v1/workspaces/ws_1/jobs/{job}"
-        ]
+        out,
+        "Rota 0.6.0 added on studio\nKept to rota==0.6.0: pointman upgrade moves it within that, pointman add \
+         rota@latest lets it go\n"
     );
-    assert_eq!((card["limit"].as_u64(), card["calls"].as_array().unwrap().len()), (Some(100), 1));
+    // no card to approve: this machine's node brings it into the catalogue (James, thread 649 [12177])
     let added = core.last("POST /v1/workspaces/ws_1/extensions");
-    assert_eq!((added.auth.as_str(), &added.body), ("Bearer james", &json!({"repo": "rota", "tag": "v0.6.0"})));
+    let node = format!("Bearer {TOKEN}");
+    assert_eq!((&added.auth, &added.body), (&node, &json!({"repo": "rota", "tag": "v0.6.0"})));
     assert!(core.calls().iter().any(|c| c.ends_with("&version=0.6.0")));
     assert_eq!(m.state("requirements.json"), json!({"rota": "==0.6.0"}));
 
@@ -455,18 +430,19 @@ fn add_keeps_to_versions_as_uv_does() {
 
     assert_eq!(
         m.ok(&["remove", "rota", "--nodes", "studio"]),
-        "rota is off and no longer allowed on studio: the node stops it within 10 s\n"
+        "rota is off on studio: the node stops it within 10 s\n"
     );
     assert_eq!(m.state("enabled.json"), json!({"on": [], "off": ["rota"]}));
-    assert_eq!(std::fs::read_to_string(m.dir.join("node-allow.toml")).unwrap(), "extensions = []\n");
+    assert!(!m.dir.join("home/.config/pointman/node-allow.toml").exists());
     assert_eq!(m.ok(&["remove", "rota", "--nodes", "studio"]), "rota isn't on studio's node\n");
 }
 
 #[test]
 fn add_goes_where_the_extension_runs() {
     let core = Core::start();
+    // its node approves GitHub's sign-in as the person: the only card here
     let m = Machine::new("where", &core, true);
-    core.set("GET /v1/extensions", answer(200, json!([{"id": "rota", "version": "0.6.0"}])));
+    core.set("GET /v1/extensions", answer(200, json!([{"id": "rota", "name": "Rota", "version": "0.6.0"}])));
     core.set("GET /v1/me", answer(200, json!({"workspaces": [{"id": "ws_1"}]})));
     core.set(
         "GET /v1/workspaces/ws_1/extensions",
@@ -486,6 +462,9 @@ fn add_goes_where_the_extension_runs() {
         m.ok(&["add", "github", "--nodes", "studio"]),
         "GitHub runs in core, for the whole workspace. Sign it in: https://github.com/login/x\n"
     );
+    // that sign-in is the person's, on their card; reading the catalogue was the node's
+    assert_eq!(core.last("POST /v1/workspaces/ws_1/extensions/github/sign-in").auth, "Bearer james");
+    assert_eq!(core.last("GET /v1/workspaces/ws_1/extensions").auth, format!("Bearer {TOKEN}"));
     // each node named gets a job, followed to its own line (James, thread 6914 [9855])
     core.set(
         "GET /v1/workspaces/ws_1/nodes",
@@ -504,7 +483,7 @@ fn add_goes_where_the_extension_runs() {
         "GET /v1/workspaces/ws_1/jobs/job_7",
         answer(200, json!({"status": "done", "message": "Rota 0.6.0 is running on mac"})),
     );
-    assert_eq!(m.ok(&["add", "rota==0.6.0", "--nodes", "mac"]), "mac: Rota 0.6.0 is running on mac\n");
+    assert_eq!(m.ok(&["add", "rota==0.6.0", "--nodes", "mac"]), "Rota 0.6.0 added on mac\n");
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/extensions/rota/install").body,
         json!({"nodes": ["mac"], "want": "==0.6.0"})
@@ -515,18 +494,15 @@ fn add_goes_where_the_extension_runs() {
     assert_eq!(
         out,
         "nixos: offline, so nothing was sent\nlaptop: core knows no node called that (pointman status --nodes all)\n\
-         mac: Rota 0.6.0 is running on mac\n"
+         Rota 0.6.0 added on mac\n"
     );
-    // a node whose own allowlist doesn't name it
+    // a node that couldn't: it says why on its own line
     core.set(
         "GET /v1/workspaces/ws_1/jobs/job_7",
-        answer(200, json!({"status": "failed", "message": "not allowed on this machine: add rota to extensions in node-allow.toml"})),
+        answer(200, json!({"status": "failed", "message": "core has no build of rota for linux-arm64"})),
     );
     let (code, out, _) = m.pointman(&["add", "rota", "--nodes", "mac"]);
-    assert_eq!(
-        (code, out.as_str()),
-        (1, "mac: adding rota failed: not allowed on this machine: add rota to extensions in node-allow.toml\n")
-    );
+    assert_eq!((code, out.as_str()), (1, "mac: adding rota failed: core has no build of rota for linux-arm64\n"));
     let (code, _, err) = m.pointman(&["add", "rota", "--nodes", "all,mac"]);
     assert_eq!((code, err.as_str()), (1, "pointman add: --nodes all is every node: give it on its own\n"));
 
@@ -544,8 +520,11 @@ fn add_goes_where_the_extension_runs() {
     );
     let (code, out, err) = m.pointman(&["add", "rota==0.6.0"]);
     assert_eq!(code, 0, "{out}{err}");
-    assert!(out.starts_with("nixos: offline, so nothing was sent\nRota 0.6.0 added on studio"), "{out}");
-    assert!(out.ends_with("mac: Rota 0.6.0 is running on mac\n"), "{out}");
+    assert_eq!(
+        out,
+        "nixos: offline, so nothing was sent\nRota 0.6.0 added on studio and mac\nKept to rota==0.6.0: pointman upgrade \
+         moves it within that, pointman add rota@latest lets it go\n"
+    );
     assert_eq!(
         core.last("POST /v1/workspaces/ws_1/extensions/rota/install").body,
         json!({"nodes": "all", "want": "==0.6.0"})
@@ -564,10 +543,11 @@ fn add_goes_where_the_extension_runs() {
     assert_eq!(code, 0);
     assert_eq!(
         out,
-        "nixos: offline, so nothing was sent\nrota is off and no longer allowed on studio: the node stops it within 10 \
-         s\nmac: rota is off on mac\n"
+        "nixos: offline, so nothing was sent\nrota is off on studio: the node stops it within 10 s\nmac: rota is off on \
+         mac\n"
     );
-    assert_eq!(core.last("POST /v1/workspaces/ws_1/extensions/rota/uninstall").body, json!({"nodes": "all"}));
+    let off = core.last("POST /v1/workspaces/ws_1/extensions/rota/uninstall");
+    assert_eq!((off.body, off.auth), (json!({"nodes": "all"}), format!("Bearer {TOKEN}")));
 
     core.set(
         "GET /v1/workspaces/ws_1/health",
@@ -588,10 +568,9 @@ fn add_goes_where_the_extension_runs() {
         "mac: Rota 0.7.0 is running on mac\nmac: node bbbbbbb installed\n"
     );
     assert_eq!(core.last("POST /v1/workspaces/ws_1/extensions/rota/install").body, json!({"nodes": ["mac"]}));
-    assert_eq!(
-        core.last("POST /v1/workspaces/ws_1/health/fix").body,
-        json!({"items": [{"machine": "mac", "part": "node", "action": "update", "force": false}]})
-    );
+    let fix = core.last("POST /v1/workspaces/ws_1/health/fix");
+    assert_eq!(fix.body, json!({"items": [{"machine": "mac", "part": "node", "action": "update", "force": false}]}));
+    assert_eq!(fix.auth, format!("Bearer {TOKEN}"), "the node's own token: no card for it");
     assert!(core.calls().iter().any(|c| c == "GET /v1/workspaces/ws_1/health?machine=mac"));
 
     // a job still open is followed by the round's one look at the open jobs, never asked after by itself
@@ -599,16 +578,16 @@ fn add_goes_where_the_extension_runs() {
         "GET /v1/workspaces/ws_1/jobs",
         answer(200, json!({"items": [{"id": "job_7", "status": "done", "message": "said in the open ones"}]})),
     );
-    assert_eq!(m.ok(&["add", "rota==0.6.0", "--nodes", "mac"]), "mac: said in the open ones\n");
+    assert_eq!(m.ok(&["add", "rota==0.6.0", "--nodes", "mac"]), "Rota 0.6.0 added on mac\n");
+    assert_eq!(core.last("POST /v1/workspaces/ws_1/extensions/rota/install").auth, format!("Bearer {TOKEN}"));
     let calls = core.calls();
     assert!(calls.contains(&"GET /v1/workspaces/ws_1/jobs?status=open&limit=200".to_string()), "{calls:?}");
     assert!(!calls.iter().any(|c| c.starts_with("GET /v1/workspaces/ws_1/jobs/")), "{calls:?}");
-    // each command its own card: github's sign-in, then each add, remove and upgrade
+    // one card, GitHub's sign-in, which is the person's own; every add, remove and upgrade went as this machine's
+    // node, with nothing to approve (James, thread 649 [12177])
     let cards = m.cards();
-    assert_eq!(cards[0]["summary"], "Add github to studio");
-    assert!(cards.iter().any(|c| c["summary"] == "Remove rota from every node"), "{cards:?}");
-    assert!(cards.iter().any(|c| c["summary"] == "Upgrade its extensions and the node on mac"), "{cards:?}");
-    assert!(cards.iter().all(|c| c["calls"].as_array().unwrap().len() as u64 <= c["limit"].as_u64().unwrap()));
+    assert_eq!(cards.len(), 1, "{cards:?}");
+    assert_eq!(cards[0]["summary"], "Sign GitHub in, for the whole workspace");
 }
 
 #[test]

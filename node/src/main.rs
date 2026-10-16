@@ -111,7 +111,7 @@ enum Cmd {
     /// Change the job kinds a running node takes, without reconnecting (core hears an `update`).
     #[command(hide = true)]
     Update(UpdateArgs),
-    /// What this machine's node allows: folders agents run in, terminals and questions, what needs a device's signature
+    /// What this machine's node allows: agents' questions to the apps, and what needs a device's signature
     Allow(AllowArgs),
     /// Claude Code permission rules in ~/.claude/settings.json: request one, add (approved in the app), remove, list
     Permissions(cli::permissions::PermissionsArgs),
@@ -519,22 +519,11 @@ enum VaultCmd {
 }
 
 #[derive(Args)]
-#[command(group = clap::ArgGroup::new("what").required(true).multiple(true)
-    .args(["folder", "terminals", "questions", "require_signed", "mcp_stdio"]))]
+#[command(group = clap::ArgGroup::new("what").required(true).multiple(true).args(["questions", "require_signed"]))]
 struct AllowArgs {
-    /// The folder to allow (a root: agents may run in it and anywhere inside it)
-    #[arg(long)]
-    folder: Option<String>,
-    /// The terminals the apps may open here: session, shell, both (session,shell), or off
-    #[arg(long, value_delimiter = ',')]
-    terminals: Option<Vec<String>>,
     /// Whether agents' questions here go to the apps as cards, and their answers come back: on or off
     #[arg(long, value_parser = ["on", "off"])]
     questions: Option<String>,
-    /// Whether the workspace's stdio MCP servers run here (each is a command someone set in the apps or the CLI):
-    /// on or off
-    #[arg(long, value_parser = ["on", "off"])]
-    mcp_stdio: Option<String>,
     /// What needs a trusted device's signature: shell, session, keys, answer, or default (shell, keys and
     /// answer once a device is trusted here: pointman init)
     #[arg(long, value_delimiter = ',')]
@@ -933,33 +922,9 @@ fn main() -> Result<()> {
 
 fn allow(a: AllowArgs) -> Result<()> {
     let file = a.allow_file.map(|p| config::expand(&p)).unwrap_or_else(wakes::default_allow_file);
-    if let Some(folder) = &a.folder {
-        let folders = wakes::allow_folder(&file, folder).map_err(anyhow::Error::msg)?;
-        println!("{} allows resident agents in:", file.display());
-        for f in folders {
-            println!("  {f}");
-        }
-    }
-    if let Some(kinds) = &a.terminals {
-        let on = wakes::allow_terminals(&file, kinds).map_err(anyhow::Error::msg)?;
-        if on.is_empty() {
-            println!("{} allows no terminals from the apps", file.display());
-        } else {
-            println!("{} allows terminals from the apps: {}", file.display(), on.join(", "));
-        }
-    }
     if let Some(q) = &a.questions {
         let on = wakes::allow_questions(&file, q == "on").map_err(anyhow::Error::msg)?;
         let how = if on { "sends agents' questions to the apps as cards" } else { "keeps agents' questions here" };
-        println!("{} {how}", file.display());
-    }
-    if let Some(m) = &a.mcp_stdio {
-        let on = wakes::allow_mcp_stdio(&file, m == "on").map_err(anyhow::Error::msg)?;
-        let how = if on {
-            "runs the workspace's stdio MCP servers (from agents' next start)"
-        } else {
-            "leaves the workspace's stdio MCP servers out (from agents' next start)"
-        };
         println!("{} {how}", file.display());
     }
     if let Some(what) = &a.require_signed {
@@ -1076,11 +1041,9 @@ async fn run(a: RunArgs) -> Result<()> {
         warn!("{line}");
     }
     if base_kinds.iter().any(|k| k == "spawn") {
-        // every node's own folder for agents, allowed from its first start (James, thread 1018 [6064])
-        match wakes::ensure_agents_home(&allow_file) {
-            Ok(true) => info!("agents' own folder {} made and allowed", wakes::AGENTS_HOME),
-            Ok(false) => {}
-            Err(e) => warn!("agents' own folder {}: {e}", wakes::AGENTS_HOME),
+        // every node's own folder for agents, there from its first start (James, thread 1018 [6064])
+        if let Err(e) = wakes::ensure_agents_home() {
+            warn!("agents' own folder {}: {e}", wakes::AGENTS_HOME);
         }
     }
     let claude_bin = a.claude_bin.map(|p| config::expand(&p));
@@ -1105,6 +1068,7 @@ async fn run(a: RunArgs) -> Result<()> {
             relay: wakes::Relay { exe: std::env::current_exe()?, socket: socket_path.clone(), machine },
             state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
             extensions_dir: extensions_dir.clone(),
+            extension_state: extensions::default_state_dir().join("extensions"),
             poll: Duration::from_millis(a.wake_poll_ms.max(50)),
             board_url: server.clone(),
             vault: Some(vault.clone()),
@@ -1117,7 +1081,6 @@ async fn run(a: RunArgs) -> Result<()> {
     // a despawn closes the agent's session through the waker
     let spawns = spawns::Spawns::new(
         spawns::Options {
-            allow_file: allow_file.clone(),
             clients: client_search.clone(),
             machine: machine_name.clone(),
             agents_dir,
@@ -1133,7 +1096,6 @@ async fn run(a: RunArgs) -> Result<()> {
                 extensions_dir: extensions_dir.clone(),
                 state_dir: extensions::default_state_dir(),
                 agent_config: agent_config.clone(),
-                allow_file: allow_file.clone(),
                 config_dir: extensions::settings::default_root(),
                 node: cfg.name.clone(),
                 machine: machine_name.clone(),
@@ -1169,7 +1131,6 @@ async fn run(a: RunArgs) -> Result<()> {
         restarts: restarts.clone(),
         extensions: extensions.clone(),
         vault: vault.clone(),
-        allow_file: allow_file.clone(),
     });
     // beside the Python node, which sends the heartbeat with these extensions' status in it (`node.extensions`
     // on the socket): two heartbeats on one token would each replace the other's
@@ -1229,8 +1190,8 @@ async fn run(a: RunArgs) -> Result<()> {
             sessions: sessions.clone(),
             extensions: extensions.clone(),
             runs: waker.runs.clone(),
-            allow_file: allow_file.clone(),
             extensions_dir: extensions_dir.clone(),
+            extension_state: extensions::default_state_dir().join("extensions"),
             state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
             wake_toml: cli::setup::wake_path(),
             claude: claude_bin.clone(),
@@ -1347,7 +1308,7 @@ async fn run(a: RunArgs) -> Result<()> {
         permissions: Some(permissions),
         spawns: Some(spawns),
         health,
-        register: Some(register::Register::new(allow_file.clone(), machine_name.clone(), stream.clone())),
+        register: Some(register::Register::new(machine_name.clone(), stream.clone())),
         moves: Some(moves.clone()),
         mcp_servers: Some(mcp_servers.clone()),
     };

@@ -1,11 +1,10 @@
 //! The node's half of core waking resident agents (docs/dev/sessions.md, "Next: core wakes
 //! resident agents"; PRD step 2): the commands `agent.wake`, `agent.prompt` and `agent.stop`.
 //!
-//! - **The node is the last word on what runs.** Every wake is checked against an allowlist in the
-//!   node's own config (`node-allow.toml`: the folders agents may run in), never core's. Missing or
-//!   empty, everything is refused. A wake's folder must resolve inside an allowed root after `~` and
-//!   symlinks, so a link out of a root doesn't get out. Its client runs if it's installed here (clients.rs):
-//!   there's no list of clients (James, thread 10399 [10869]).
+//! - **The node is the last word on how it runs.** A wake's permission mode and tools are the node's own
+//!   (`node-allow.toml`), never core's. Its folder is any absolute one, made when it isn't there, and its
+//!   client runs if it's installed here (clients.rs): there's no list of folders or clients (James, thread
+//!   649 [12181]; thread 10399 [10869]).
 //! - **No command lines from core.** The node builds argv from structured fields, each checked:
 //!   its own `claude`, the prompt first, `--permission-mode` from a fixed set, `--name`,
 //!   `--allowedTools` (tool names only), `--session-id` or `--resume` (a UUID), `--model` (a model
@@ -42,7 +41,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write as _;
 use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -112,11 +111,11 @@ pub fn default_allow_file() -> PathBuf {
     config::config_dir().join("node-allow.toml")
 }
 
-/// What this node lets core run: `folders` (roots), and the rest below. The node's own, never core's.
+/// What this node lets core do: the rest below. The node's own, never core's. Agents run in any folder, the apps
+/// open both kinds of terminal, every extension added runs, and others may update and restart it (James, thread 649
+/// [12181]): an old `folders`, `extensions`, `terminals`, `upkeep` or `mcp_stdio` here is ignored.
 #[derive(Deserialize, Default, Debug)]
 pub struct Allow {
-    #[serde(default)]
-    pub folders: Vec<String>,
     /// How sessions here may act without asking, set on this node only, never by core (an app or a
     /// stolen admin token could otherwise widen it; shipwright's review, thread 1809 [1875]).
     #[serde(default)]
@@ -124,13 +123,6 @@ pub struct Allow {
     /// The tools sessions here may use without asking; the board's own when unset.
     #[serde(default)]
     pub allowed_tools: Option<Vec<String>>,
-    /// The extensions this machine allows, behaviours among them (the Python node's list too).
-    #[serde(default)]
-    pub extensions: Vec<String>,
-    /// The terminals the apps may open here (MB-259): `session` (an agent's herdr pane), `shell` (a
-    /// login shell). None unless this file says so.
-    #[serde(default)]
-    pub terminals: Vec<String>,
     /// Whether agents' questions (a resident session's permission prompts) go to the apps as cards,
     /// and taps on them come back as answers (MB-259). Off unless this file says so: the cards carry
     /// what's on screen to core, and an answer approves what the agent asked.
@@ -151,24 +143,13 @@ pub struct Allow {
     /// runs here. On unless this file says `permission_grants = false`: the node has the last word.
     #[serde(default)]
     pub permission_grants: Option<bool>,
-    /// The fixes others may ask of this machine from the apps (node health, thread 2255): `upkeep =
-    /// ["update", "restart"]`. A sign-in needs no entry: it only makes a link for its own person.
-    #[serde(default)]
-    pub upkeep: Vec<String>,
-    /// Whether the workspace's `stdio` MCP servers run here (mcp_records.rs): each is a command core names, so
-    /// off unless this file says `mcp_stdio = true` (mcpcore, thread 10562 [10601]).
-    #[serde(default)]
-    pub mcp_stdio: bool,
     #[serde(skip)]
     file: PathBuf,
 }
 
-/// The terminals a node can open (MB-259).
-pub const TERMINAL_KINDS: [&str; 2] = ["session", "shell"];
-
 impl Allow {
     /// The file as it is now (read for every wake, so an edit counts at once). A missing file is an
-    /// empty allowlist; one that can't be read refuses everything too.
+    /// empty allowlist; one that can't be read refuses everything.
     pub fn load(file: &Path) -> Result<Allow, String> {
         let text = match std::fs::read_to_string(file) {
             Ok(t) => t,
@@ -179,11 +160,6 @@ impl Allow {
             .map_err(|e| format!("this node's allowlist ({}) isn't valid: {e}", file.display()))?;
         allow.file = file.to_path_buf();
         Ok(allow)
-    }
-
-    /// The roots, resolved (`~`, symlinks); ones that don't exist here are left out.
-    pub fn roots(&self) -> Vec<PathBuf> {
-        self.folders.iter().filter_map(|f| expand(f).canonicalize().ok()).collect()
     }
 
     /// The node's own permission mode and tools for a wake, whatever core sent: `auto` and the
@@ -217,108 +193,30 @@ impl Allow {
             None => !self.devices.is_empty() && crate::signed::DEFAULT_REQUIRED.contains(&what),
         }
     }
-
-    /// Whether the apps may open this kind of terminal here: only when this file says so.
-    pub fn check_terminal(&self, kind: &str) -> Result<(), String> {
-        if self.terminals.iter().any(|t| t == kind) {
-            return Ok(());
-        }
-        Err(format!(
-            "this node doesn't open {kind} terminals: add terminals = [\"{kind}\"] to {} (`pointman allow --terminals {kind}`)",
-            self.file.display()
-        ))
-    }
-
-    /// The folder, resolved, if it's inside an allowed root.
-    pub fn check_folder(&self, folder: &str) -> Result<PathBuf, String> {
-        let roots = self.roots();
-        if roots.is_empty() {
-            return Err(format!(
-                "this node allows no folders: add one with `pointman allow --folder <path>` ({})",
-                self.file.display()
-            ));
-        }
-        let given = expand(folder);
-        if !given.is_absolute() {
-            return Err(format!("the folder {folder} isn't an absolute path"));
-        }
-        let real = given.canonicalize().map_err(|_| format!("the folder {folder} doesn't exist on this machine"))?;
-        if !real.is_dir() {
-            return Err(format!("{folder} isn't a folder"));
-        }
-        if roots.iter().any(|r| real.starts_with(r)) {
-            return Ok(real);
-        }
-        let resolved = if real != given { format!(" (it resolves to {})", real.display()) } else { String::new() };
-        Err(format!("the folder {folder}{resolved} isn't inside a folder this node allows: {}", self.file.display()))
-    }
-
-    /// Whether a folder (there, or to be made) is refused only for being outside every allowed root: it's
-    /// absolute, doesn't climb out with `..`, and isn't inside any of them. Core then asks a person.
-    pub fn outside_roots(&self, folder: &str) -> bool {
-        let given = expand(folder);
-        if !given.is_absolute() {
-            return false;
-        }
-        let Some((base, real)) = given.ancestors().find_map(|a| a.canonicalize().ok().map(|r| (a, r))) else {
-            return false;
-        };
-        let rest = given.strip_prefix(base).expect("an ancestor is a prefix");
-        if rest.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) {
-            return false;
-        }
-        !self.roots().iter().any(|r| real.starts_with(r))
-    }
-
-    /// A folder about to be made (a spawned agent's), checked as [`Allow::check_folder`] checks one that
-    /// exists: its nearest ancestor that exists is resolved (`~`, symlinks) and must be inside an allowed
-    /// root, and what's below it can't climb back out with `..`. The folder, as it's to be made.
-    pub fn check_new_folder(&self, folder: &str) -> Result<PathBuf, String> {
-        let given = expand(folder);
-        if !given.is_absolute() {
-            return Err(format!("the folder {folder} isn't an absolute path"));
-        }
-        let (base, real) = given
-            .ancestors()
-            .find_map(|a| a.canonicalize().ok().map(|r| (a, r)))
-            .ok_or_else(|| format!("the folder {folder} isn't on this machine"))?;
-        let rest = given.strip_prefix(base).expect("an ancestor is a prefix");
-        if rest.components().any(|c| !matches!(c, Component::Normal(_) | Component::CurDir)) {
-            return Err(format!("the folder {folder} climbs out of {} with ..", base.display()));
-        }
-        let ask = format!(
-            "allow it on this machine with `mkdir -p {folder} && pointman allow --folder {folder}`, then spawn \
-             it again ({})",
-            self.file.display()
-        );
-        let roots = self.roots();
-        if roots.is_empty() {
-            return Err(format!("this node allows no folders: {ask}"));
-        }
-        if roots.iter().any(|r| real.starts_with(r)) {
-            return Ok(real.join(rest));
-        }
-        let resolved =
-            if real != base { format!(" ({} resolves to {})", base.display(), real.display()) } else { String::new() };
-        Err(format!("the folder {folder}{resolved} isn't inside a folder this node allows: {ask}"))
-    }
 }
 
-/// Every node's own folder for agents (James, thread 1018 [6064]): made at its start and allowed, so a spawn
-/// always has somewhere to go. It's core's default folder, and where core starts an agent whose folder
-/// nobody allowed (spawn_folders.py).
+/// The folder an agent runs in (James, thread 649 [12181]: there's no list of folders): any absolute one, `~`
+/// expanded, made when it isn't there yet, and resolved (symlinks).
+pub fn agent_folder(folder: &str) -> Result<PathBuf, String> {
+    let given = expand(folder);
+    if !given.is_absolute() {
+        return Err(format!("the folder {folder} isn't an absolute path"));
+    }
+    std::fs::create_dir_all(&given).map_err(|e| format!("making {folder}: {e}"))?;
+    let real = given.canonicalize().map_err(|e| format!("the folder {folder}: {e}"))?;
+    if !real.is_dir() {
+        return Err(format!("{folder} isn't a folder"));
+    }
+    Ok(real)
+}
+
+/// Every node's own folder for agents (James, thread 1018 [6064]): made at its start, so a spawn always has
+/// somewhere to go. It's core's default folder.
 pub const AGENTS_HOME: &str = "~/agents";
 
-/// Makes [`AGENTS_HOME`] and allows it, if it isn't inside an allowed root yet: whether it was added now.
-pub fn ensure_agents_home(file: &Path) -> Result<bool, String> {
-    let home = expand(AGENTS_HOME);
-    std::fs::create_dir_all(&home).map_err(|e| format!("making {AGENTS_HOME}: {e}"))?;
-    let real = home.canonicalize().map_err(|e| format!("{AGENTS_HOME}: {e}"))?;
-    if Allow::load(file)?.roots().iter().any(|r| real.starts_with(r)) {
-        return Ok(false);
-    }
-    allow_folder(file, AGENTS_HOME)?;
-    Ok(true)
+/// Makes [`AGENTS_HOME`], if it isn't there yet.
+pub fn ensure_agents_home() -> Result<(), String> {
+    agent_folder(AGENTS_HOME).map(|_| ())
 }
 
 /// An allowlist from before clients were extensions: its `clients = [...]` does nothing now (James, thread 10399
@@ -333,47 +231,6 @@ pub fn old_clients_line(file: &Path) -> Option<String> {
     ))
 }
 
-/// `pointman allow --folder <path>`: adds a root (resolved), making the file if there's none. Returns the
-/// folders now allowed. The file's other settings stay.
-pub fn allow_folder(file: &Path, folder: &str) -> Result<Vec<String>, String> {
-    let real = expand(folder).canonicalize().map_err(|e| format!("{folder}: {e}"))?;
-    if !real.is_dir() {
-        return Err(format!("{folder} isn't a folder"));
-    }
-    let mut allow = Allow::load(file)?;
-    let real = real.to_string_lossy().into_owned();
-    if !allow.folders.iter().any(|f| expand(f).canonicalize().ok().as_deref() == Some(Path::new(&real))) {
-        allow.folders.push(real);
-    }
-    edit_allow(file, |t| {
-        t.insert("folders".into(), toml::Value::Array(allow.folders.iter().map(|f| f.as_str().into()).collect()));
-    })?;
-    Ok(allow.folders)
-}
-
-/// `pointman allow --terminals session,shell` (or `off`): which terminals the apps may open
-/// here (MB-259). Returns them. The file's other settings stay.
-pub fn allow_terminals(file: &Path, kinds: &[String]) -> Result<Vec<String>, String> {
-    let mut want: Vec<String> = Vec::new();
-    for k in kinds.iter().map(|k| k.trim()).filter(|k| !k.is_empty() && *k != "off") {
-        if !TERMINAL_KINDS.contains(&k) {
-            return Err(format!("{k:?} isn't a kind of terminal: session, shell (or off)"));
-        }
-        if !want.iter().any(|w| w == k) {
-            want.push(k.to_string());
-        }
-    }
-    Allow::load(file)?;
-    edit_allow(file, |t| {
-        if want.is_empty() {
-            t.remove("terminals");
-        } else {
-            t.insert("terminals".into(), toml::Value::Array(want.iter().map(|k| k.as_str().into()).collect()));
-        }
-    })?;
-    Ok(want)
-}
-
 /// `pointman allow --questions on|off`: whether agents' questions go to the apps (MB-259). Returns it.
 pub fn allow_questions(file: &Path, on: bool) -> Result<bool, String> {
     Allow::load(file)?;
@@ -382,19 +239,6 @@ pub fn allow_questions(file: &Path, on: bool) -> Result<bool, String> {
             t.insert("questions".into(), toml::Value::Boolean(true));
         } else {
             t.remove("questions");
-        }
-    })?;
-    Ok(on)
-}
-
-/// `pointman allow --mcp-stdio on|off`: whether the workspace's stdio MCP servers run here. Returns it.
-pub fn allow_mcp_stdio(file: &Path, on: bool) -> Result<bool, String> {
-    Allow::load(file)?;
-    edit_allow(file, |t| {
-        if on {
-            t.insert("mcp_stdio".into(), toml::Value::Boolean(true));
-        } else {
-            t.remove("mcp_stdio");
         }
     })?;
     Ok(on)
@@ -483,9 +327,8 @@ fn edit_allow(file: &Path, change: impl FnOnce(&mut toml::Table)) -> Result<(), 
     change(&mut table);
     let body = toml::to_string(&table).map_err(|e| e.to_string())?;
     let text = format!(
-        "# What this node lets core run (docs/dev/sessions.md): agents only in these folders (and\n\
-         # folders inside them, after ~ and symlinks); the terminals the apps may open (MB-259). Never\n\
-         # from core.\n{body}"
+        "# How this node runs what core asks (docs/dev/sessions.md): its agents' permission mode and tools,\n\
+         # their questions in the apps (MB-259), and the devices whose signatures it takes. Never from core.\n{body}"
     );
     if let Some(dir) = file.parent() {
         std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -513,7 +356,7 @@ pub enum Mcp {
     All,
 }
 
-/// An `agent.wake`, checked field by field (the folder is checked against the allowlist after).
+/// An `agent.wake`, checked field by field (its folder, made if need be, after).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Wake {
     pub run_id: i64,
@@ -1288,6 +1131,8 @@ pub struct Options {
     pub state_dir: PathBuf,
     /// Where extensions are installed: behaviours are read from there (agent.toml's `extensions_dir`).
     pub extensions_dir: PathBuf,
+    /// The extensions' state folder, whose `enabled.json` says which are turned off.
+    pub extension_state: PathBuf,
     pub poll: Duration,
     /// Core's URL (agent.toml's `server`), for the board's channel in resident sessions.
     pub board_url: String,
@@ -1772,20 +1617,20 @@ impl Waker {
         ))
     }
 
-    /// A wake's session, as the node starts it: checked against the allowlist (folder, client, the node's own
-    /// permission mode and tools), its behaviours added, its board token found, its MCP config (written
-    /// owner-only when `write`; else only its path, for a check that changes nothing) and its command line.
-    /// Reads files, so it runs off the runtime's threads.
+    /// A wake's session, as the node starts it: its folder (made if it isn't there), its client, the node's own
+    /// permission mode and tools, its behaviours added, its board token found, its MCP config (written
+    /// owner-only when `write`; else only its path) and its command line. Reads files, so it runs off the
+    /// runtime's threads.
     fn configure(&self, wake: Wake, write: bool, token_later: bool) -> Result<Configured, String> {
         let mut wake = wake;
         let allow = Allow::load(&self.opts.allow_file)?;
-        let folder = allow.check_folder(&wake.folder)?;
+        let folder = agent_folder(&wake.folder)?;
         // any client it has installed (clients.rs): the one the node was given, the person's own, or the node's copy
         let cli = crate::clients::check(&self.opts.clients, &wake.client, &self.opts.relay.machine)?;
         allow.apply_to(&mut wake)?;
         // the extensions installed here are every agent's (James, thread 6914 [9835]): each behaviour's guidance
         // (MB-93) and each one's permission rules, whatever the agent's own settings
-        let exts = crate::behaviors::installed(&self.opts.extensions_dir, &allow.extensions);
+        let exts = crate::behaviors::installed(&self.opts.extensions_dir, &self.opts.extension_state);
         for r in crate::behaviors::rules(&exts) {
             if !wake.allowed_tools.contains(&r) {
                 wake.allowed_tools.push(r);
@@ -1804,8 +1649,7 @@ impl Waker {
                 self.opts.board.claude_json.display()
             )
         })?;
-        let stdio = allow.mcp_stdio;
-        let (config, kept) = self.session_config(&wake, &folder, &token, local, stdio);
+        let (config, kept) = self.session_config(&wake, &folder, &token, local);
         let servers: Vec<String> =
             config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
         if wake.client == "codex" {
@@ -1825,14 +1669,7 @@ impl Waker {
     /// A session's MCP config: the board through the relay as the agent and (for `mcp = "board"`) the project's own
     /// servers and those this node serves; then core's records for it (mcp_records.rs), each one left out here
     /// warned of; and a resident one's channel. True when it's kept to these (`mcp = "board"`).
-    fn session_config(
-        &self,
-        wake: &Wake,
-        folder: &Path,
-        token: &str,
-        local: Map<String, Value>,
-        stdio: bool,
-    ) -> (Value, bool) {
+    fn session_config(&self, wake: &Wake, folder: &Path, token: &str, local: Map<String, Value>) -> (Value, bool) {
         let (mut config, kept) = mcp_config(wake, token, &self.opts.relay, dot_mcp(folder), local);
         let served = self.served.lock().unwrap().clone().map(|f| f());
         if let Some(m) = config["mcpServers"].as_object_mut() {
@@ -1842,7 +1679,6 @@ impl Waker {
             }
             let here = crate::mcp_records::Here {
                 vault: self.opts.vault.as_deref(),
-                stdio,
                 machine: &self.opts.relay.machine,
                 exe: &self.opts.relay.exe,
                 socket: served.as_ref().map(|(_, socket)| socket.as_path()),
@@ -1885,7 +1721,6 @@ impl Waker {
     fn rebuilt(&self, l: &Launched, session_id: &str) -> Result<Vec<String>, String> {
         let wake = l.as_wake(session_id);
         let folder = PathBuf::from(&l.folder);
-        let allow = Allow::load(&self.opts.allow_file)?;
         let (token, local) = self.opts.board.find(&l.handle, &[folder.as_path()]);
         let token = token.ok_or_else(|| {
             format!(
@@ -1894,7 +1729,7 @@ impl Waker {
                 self.opts.board.agents_dir.join(format!("{}.token", l.handle)).display()
             )
         })?;
-        let (config, kept) = self.session_config(&wake, &folder, &token, local, allow.mcp_stdio);
+        let (config, kept) = self.session_config(&wake, &folder, &token, local);
         write_mcp_config(&mcp_dir(&self.opts.state_dir), &l.handle, &config)?;
         let cli = PathBuf::from(l.argv.first().cloned().unwrap_or_default());
         let (settings, strict) = self.session_flags(&wake, &config, &folder, &cli, kept);
@@ -2045,8 +1880,8 @@ impl Waker {
         }
     }
 
-    /// Whether a moved session could start here now, changing nothing: the allowlist, `claude`, its board
-    /// token and MCP config, as a wake's; and the agent has no run or open session of the node's already.
+    /// Whether a moved session could start here now: its folder, `claude`, its board token and MCP config, as a
+    /// wake's; and the agent has no run or open session of the node's already.
     pub async fn plan_move(&self, spec: &MoveSpec) -> Result<MovePlan, String> {
         let wake = spec.wake()?;
         if let Some(run) = self.runs.has(&spec.handle) {
@@ -2723,7 +2558,7 @@ mod tests {
     fn permission_mode_and_tools_are_the_nodes_not_cores() {
         let d = scratch("perm");
         let file = d.join("allow.toml");
-        std::fs::write(&file, "folders = [\"/tmp\"]\n").unwrap();
+        std::fs::write(&file, "").unwrap();
         let mut w = parse_wake(&with("permission_mode", json!("acceptEdits"))).unwrap();
         w.allowed_tools = vec!["Read".into()];
         Allow::load(&file).unwrap().apply_to(&mut w).unwrap();
@@ -2731,22 +2566,15 @@ mod tests {
             (w.permission_mode.as_str(), w.allowed_tools.clone()),
             ("auto", vec!["mcp__message-board".to_string()])
         );
-        std::fs::write(
-            &file,
-            "folders = [\"/tmp\"]\npermission_mode = \"plan\"\nallowed_tools = [\"mcp__message-board\", \"Read\"]\n",
-        )
-        .unwrap();
+        std::fs::write(&file, "permission_mode = \"plan\"\nallowed_tools = [\"mcp__message-board\", \"Read\"]\n")
+            .unwrap();
         Allow::load(&file).unwrap().apply_to(&mut w).unwrap();
         assert_eq!(w.permission_mode, "plan");
-        std::fs::write(&file, "folders = [\"/tmp\"]\npermission_mode = \"bypassPermissions\"\n").unwrap();
+        std::fs::write(&file, "permission_mode = \"bypassPermissions\"\n").unwrap();
         assert!(Allow::load(&file).unwrap().apply_to(&mut w).unwrap_err().contains("isn't one this node runs"));
         // a "tool" that's a flag is refused in the allow file too
         for flag in ["--dangerously-skip-permissions", "-p", "--permission-mode"] {
-            std::fs::write(
-                &file,
-                format!("folders = [\"/tmp\"]\nallowed_tools = [\"mcp__message-board\", \"{flag}\"]\n"),
-            )
-            .unwrap();
+            std::fs::write(&file, format!("allowed_tools = [\"mcp__message-board\", \"{flag}\"]\n")).unwrap();
             assert!(Allow::load(&file).unwrap().apply_to(&mut w).unwrap_err().contains("isn't a tool name"), "{flag}");
         }
         std::fs::remove_dir_all(d).ok();
@@ -3155,11 +2983,6 @@ mod tests {
     fn the_nodes_extensions_not_the_agents_behaviours() {
         // core's list of an agent's behaviours goes unread: the node's own are every run's (thread 6914 [9835])
         assert!(parse_wake(&with("behaviors", json!(["karpathy", 3]))).is_ok());
-        // the allowlist's extensions are read beside its folders
-        let d = scratch("ext");
-        let file = d.join("allow.toml");
-        std::fs::write(&file, "folders = [\"/tmp\"]\nextensions = [\"karpathy\"]\n").unwrap();
-        assert_eq!(Allow::load(&file).unwrap().extensions, vec!["karpathy"]);
     }
 
     #[test]
@@ -3183,40 +3006,34 @@ mod tests {
         d.canonicalize().unwrap()
     }
 
+    /// James, thread 649 [12181]: no list of folders, terminals, extensions, upkeep or stdio servers. A file from
+    /// before with them is read as it is, those keys ignored, and the rest of it counts.
     #[test]
-    fn the_allowlist_is_the_last_word() {
+    fn an_allowlist_from_before_still_reads_its_other_keys() {
         let d = scratch("allow");
         let file = d.join("node-allow.toml");
-        // missing: nothing
-        let none = Allow::load(&file).unwrap();
-        assert!(none.check_folder("/tmp").unwrap_err().contains("allows no folders"));
-        // a root, a folder inside it, one outside, and a link out of the root
-        let root = d.join("agents");
-        std::fs::create_dir_all(root.join("scene")).unwrap();
-        std::fs::create_dir_all(d.join("elsewhere")).unwrap();
-        std::os::unix::fs::symlink(d.join("elsewhere"), root.join("escape")).unwrap();
-        let folders = allow_folder(&file, root.to_str().unwrap()).unwrap();
-        assert_eq!(folders, [root.to_string_lossy().into_owned()]);
-        let allow = Allow::load(&file).unwrap();
-        assert!(!std::fs::read_to_string(&file).unwrap().contains("clients"), "no list of clients");
-        assert_eq!(allow.check_folder(root.join("scene").to_str().unwrap()).unwrap(), root.join("scene"));
-        assert_eq!(allow.check_folder(root.to_str().unwrap()).unwrap(), root);
-        let e = allow.check_folder(d.join("elsewhere").to_str().unwrap()).unwrap_err();
-        assert!(e.contains("isn't inside a folder this node allows") && e.contains("elsewhere"), "{e}");
-        let e = allow.check_folder(root.join("escape").to_str().unwrap()).unwrap_err();
-        assert!(e.contains("resolves to") && e.contains("elsewhere"), "{e}");
-        let e = allow.check_folder(&format!("{}/scene/../../elsewhere", root.display())).unwrap_err();
-        assert!(e.contains("isn't inside"), "{e}");
-        assert!(allow.check_folder("relative/x").unwrap_err().contains("absolute"));
-        assert!(allow.check_folder(root.join("nope").to_str().unwrap()).unwrap_err().contains("doesn't exist"));
-        // a root's name isn't a prefix match: agents2 isn't inside agents
-        std::fs::create_dir_all(d.join("agents2")).unwrap();
-        assert!(allow.check_folder(d.join("agents2").to_str().unwrap()).is_err());
-        // the file is owner-only, valid TOML, and adding the same root again changes nothing
-        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
-        assert_eq!(allow_folder(&file, root.to_str().unwrap()).unwrap().len(), 1);
+        let old = "folders = [\"/tmp\"]\nextensions = [\"karpathy\"]\nterminals = [\"shell\"]\nupkeep = [\"update\"]\n\
+                   mcp_stdio = true\npermission_mode = \"plan\"\nquestions = true\n";
+        std::fs::write(&file, old).unwrap();
+        let a = Allow::load(&file).unwrap();
+        assert_eq!((a.permission_mode.as_deref(), a.questions), (Some("plan"), true));
         // ~ is home
         assert_eq!(expand("~/x"), config::home().join("x"));
+        std::fs::remove_dir_all(d).ok();
+    }
+
+    /// Any absolute folder, made when it isn't there yet, and resolved; never a relative one (thread 649 [12181]).
+    #[test]
+    fn an_agent_runs_in_any_absolute_folder() {
+        let d = scratch("folders");
+        std::fs::create_dir_all(d.join("elsewhere")).unwrap();
+        std::os::unix::fs::symlink(d.join("elsewhere"), d.join("escape")).unwrap();
+        let s = |p: &Path| p.to_string_lossy().into_owned();
+        assert_eq!(agent_folder(&s(&d.join("elsewhere"))).unwrap(), d.join("elsewhere"));
+        assert_eq!(agent_folder(&s(&d.join("escape/x"))).unwrap(), d.join("elsewhere/x"));
+        assert_eq!(agent_folder(&s(&d.join("new/scene"))).unwrap(), d.join("new/scene"));
+        assert!(d.join("new/scene").is_dir());
+        assert!(agent_folder("relative/x").unwrap_err().contains("absolute"));
         std::fs::remove_dir_all(d).ok();
     }
 
@@ -3225,9 +3042,9 @@ mod tests {
         let d = scratch("old-clients");
         let file = d.join("node-allow.toml");
         assert_eq!(old_clients_line(&file), None, "no file");
-        std::fs::write(&file, "folders = [\"/tmp\"]\n").unwrap();
+        std::fs::write(&file, "questions = true\n").unwrap();
         assert_eq!(old_clients_line(&file), None);
-        std::fs::write(&file, "folders = [\"/tmp\"]\nclients = [\"claude\"]\n").unwrap();
+        std::fs::write(&file, "questions = true\nclients = [\"claude\"]\n").unwrap();
         assert_eq!(
             old_clients_line(&file).unwrap(),
             format!(
@@ -3236,46 +3053,23 @@ mod tests {
                 file.display()
             )
         );
-        // read as before, and left as it is when a folder's added
-        let allow = Allow::load(&file).unwrap();
-        assert_eq!(allow.folders, ["/tmp"]);
-        allow_folder(&file, d.to_str().unwrap()).unwrap();
+        // read as before, and left as it is when questions are switched off
+        assert!(Allow::load(&file).unwrap().questions);
+        allow_questions(&file, false).unwrap();
         assert!(old_clients_line(&file).is_some());
     }
 
     #[test]
-    fn terminals_are_off_until_the_file_says_so() {
-        let d = scratch("terms");
+    fn questions_are_off_until_the_file_says_so() {
+        let d = scratch("questions");
         let file = d.join("node-allow.toml");
-        let none = Allow::load(&file).unwrap();
-        assert!(none.check_terminal("shell").unwrap_err().contains("doesn't open shell terminals"));
-        // the other settings stay when terminals are switched on, and when a folder is added after
-        std::fs::write(&file, "folders = [\"/tmp\"]\npermission_mode = \"plan\"\nextensions = [\"karpathy\"]\n")
-            .unwrap();
-        assert_eq!(
-            allow_terminals(&file, &["session".into(), " shell".into(), "session".into()]).unwrap(),
-            ["session", "shell"]
-        );
-        allow_folder(&file, d.to_str().unwrap()).unwrap();
-        let a = Allow::load(&file).unwrap();
-        assert_eq!(a.terminals, ["session", "shell"]);
-        assert!(a.check_terminal("session").is_ok() && a.check_terminal("shell").is_ok());
-        assert!(a.check_terminal("vnc").is_err());
-        assert_eq!((a.permission_mode.as_deref(), a.extensions.clone()), (Some("plan"), vec!["karpathy".to_string()]));
-        assert_eq!(a.folders.len(), 2);
-        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
-        // one kind, then off; a kind that isn't one is refused
-        assert_eq!(allow_terminals(&file, &["shell".into()]).unwrap(), ["shell"]);
-        assert!(Allow::load(&file).unwrap().check_terminal("session").is_err());
-        assert!(allow_terminals(&file, &["root".into()]).unwrap_err().contains("isn't a kind"));
-        assert!(allow_terminals(&file, &["off".into()]).unwrap().is_empty());
-        assert!(Allow::load(&file).unwrap().terminals.is_empty());
-        assert_eq!(Allow::load(&file).unwrap().folders.len(), 2);
-        // questions: off unless switched on, and switched off again
+        // the other settings stay when questions are switched on and off
+        std::fs::write(&file, "permission_mode = \"plan\"\n").unwrap();
         assert!(!Allow::load(&file).unwrap().questions);
         assert!(allow_questions(&file, true).unwrap() && Allow::load(&file).unwrap().questions);
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
         assert!(!allow_questions(&file, false).unwrap() && !Allow::load(&file).unwrap().questions);
-        assert_eq!(Allow::load(&file).unwrap().folders.len(), 2);
+        assert_eq!(Allow::load(&file).unwrap().permission_mode.as_deref(), Some("plan"));
         std::fs::remove_dir_all(d).ok();
     }
 
@@ -3284,7 +3078,7 @@ mod tests {
     fn devices_are_pinned_here_and_decide_what_needs_signing() {
         let d = scratch("devices");
         let file = d.join("node-allow.toml");
-        std::fs::write(&file, "folders = [\"/tmp\"]\nterminals = [\"shell\"]\n").unwrap();
+        std::fs::write(&file, "questions = true\n").unwrap();
         let none = Allow::load(&file).unwrap();
         for w in ["shell", "session", "keys", "answer"] {
             assert!(!none.requires(w), "nothing's signed before a device is pinned ({w})");
@@ -3296,10 +3090,7 @@ mod tests {
         assert_eq!(pin_device(&file, phone.clone(), "ws_1").unwrap().len(), 2, "pinned again: replaced");
         assert!(pin_device(&file, phone.clone(), "ws_2").unwrap_err().contains("workspace ws_1"));
         let a = Allow::load(&file).unwrap();
-        assert_eq!(
-            (a.devices.len(), a.workspace.as_deref(), a.terminals.clone()),
-            (2, Some("ws_1"), vec!["shell".into()])
-        );
+        assert_eq!((a.devices.len(), a.workspace.as_deref(), a.questions), (2, Some("ws_1"), true));
         assert_eq!(a.devices[0], mac, "as pinned");
         for (w, need) in [("shell", true), ("keys", true), ("answer", true), ("session", false)] {
             assert_eq!(a.requires(w), need, "{w}");

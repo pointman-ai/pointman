@@ -41,12 +41,8 @@ pub const DEFAULTS: &str = "$defaults";
 /// The longest rule taken (autoMode rules are sentences).
 pub const MAX_RULE: usize = 1000;
 
-/// The job kind that lets agents run in a folder a spawn asked for (James, thread 1018 [6064]): signed by a
-/// pinned device as `permission.add` is, then made and added to node-allow.toml's folders.
-pub const FOLDER_KIND: &str = "folder.allow";
-
 pub fn is_permission_kind(kind: &str) -> bool {
-    kind == KIND || kind == LIST_KIND || kind == FOLDER_KIND
+    kind == KIND || kind == LIST_KIND
 }
 
 /// A list as typed: `allow`, `ask` and `deny` are `permissions.`'s; else its full name, one of [`LISTS`].
@@ -312,15 +308,12 @@ pub struct Permissions {
     opts: Options,
     /// One change at a time, so two jobs never write the file over each other.
     used: Mutex<Used>,
-    /// The folders allowed, by request, as `used` keeps rules.
-    folders: Mutex<Used>,
 }
 
 impl Permissions {
     pub fn new(opts: Options) -> Arc<Permissions> {
         let used = Used::load(opts.state_dir.join("permissions-added"));
-        let folders = Used::load(opts.state_dir.join("folders-allowed"));
-        Arc::new(Permissions { opts, used: Mutex::new(used), folders: Mutex::new(folders) })
+        Arc::new(Permissions { opts, used: Mutex::new(used) })
     }
 
     pub async fn perform(&self, cmd: &Command) -> Outcome {
@@ -332,7 +325,6 @@ impl Permissions {
         };
         let done = match cmd.kind.as_str() {
             LIST_KIND => self.list(cmd),
-            FOLDER_KIND => self.allow_folder(cmd, &devices),
             _ => self.add(cmd, &devices),
         };
         match done {
@@ -353,68 +345,6 @@ impl Permissions {
         let lists = lists(&self.opts.settings)?;
         let n: usize = lists.values().map(|l| l.as_array().map_or(0, Vec::len)).sum();
         Ok((format!("{n} rules in {FILE} on {m}"), json!({"machine": m, "file": FILE, "lists": lists})))
-    }
-
-    /// `folder.allow`: a folder a spawn asked for, allowed on a person's device. Checked as `permission.add`
-    /// is (the signature, the request once), then made and added to node-allow.toml's folders. Never `/` or
-    /// the home folder itself: an agent there could reach everything.
-    fn allow_folder(&self, cmd: &Command, devices: &[signed::Device]) -> Result<(String, Value), String> {
-        let m = &self.opts.machine;
-        if let Some(other) = cmd.machine.as_deref().filter(|x| x != m) {
-            return Err(format!("this is for machine {other}; this node is on {m}"));
-        }
-        let field = |k: &str| cmd.params.get(k).cloned().unwrap_or(Value::Null);
-        let folder = field("folder").as_str().unwrap_or_default().to_string();
-        // the same job again (core sends running ones again after a reconnect): it's in, nothing to write
-        if let Some((_, was)) = self.folders.lock().unwrap().get(field("request").as_str().unwrap_or_default()) {
-            if *was != folder {
-                return Err(format!("request {} was allowed here before, for another folder", field("request")));
-            }
-            return Ok((
-                format!("agents may run in {folder} on {m}: request {} was allowed before", field("request")),
-                json!({"request": field("request"), "folder": folder, "added": false, "again": true}),
-            ));
-        }
-        let allow = Allow::load(&self.opts.allow_file)?;
-        let signed = cmd
-            .params
-            .get("signed")
-            .filter(|v| !v.is_null())
-            .ok_or_else(|| format!("allowing a folder has to be signed by a device {m} trusts"))?;
-        let here = Here { machine: m, workspace: allow.workspace.as_deref(), devices };
-        let v = signed::verify(signed, FOLDER_KIND, &here, &self.opts.nonces)?;
-        v.matches(&[("request", field("request")), ("folder", field("folder"))])?;
-        let request =
-            field("request").as_str().filter(|r| !r.is_empty()).ok_or("the job names no request")?.to_string();
-        let path = config::expand(Path::new(&folder));
-        if !path.is_absolute() {
-            return Err(format!("the folder {folder} isn't an absolute path"));
-        }
-        if path.components().any(|c| matches!(c, std::path::Component::ParentDir)) {
-            return Err(format!("the folder {folder} climbs out with .."));
-        }
-        if path.parent().is_none() || path == config::home() {
-            return Err(format!("{folder} is too wide to let agents run in: name a folder inside it"));
-        }
-        let mut used = self.folders.lock().unwrap();
-        if used.get(&request).is_some() {
-            return Err(format!("request {request} was allowed here before"));
-        }
-        std::fs::create_dir_all(&path).map_err(|e| format!("making {folder}: {e}"))?;
-        crate::wakes::allow_folder(&self.opts.allow_file, &folder)?;
-        used.mark(&request, "folders", &folder)?;
-        drop(used);
-        let by = &v.device;
-        log(
-            &log_file(&self.opts.state_dir),
-            json!({"op": FOLDER_KIND, "request": request, "folder": folder, "device": by.fingerprint,
-                   "handle": field("handle"), "thread": field("thread")}),
-        );
-        info!("agents may run in {folder} now, allowed by {} ({})", by.name, by.fingerprint);
-        Ok((
-            format!("agents may run in {folder} on {m} now, allowed on {}", by.name),
-            json!({"request": request, "folder": folder, "added": true, "device": by.fingerprint}),
-        ))
     }
 
     /// `permission.add`: checked (module docs), then written.
@@ -761,55 +691,5 @@ mod tests {
         assert!(!r.to_string().contains("TOKEN"));
         let elsewhere = Command { machine: Some("nixos".into()), ..cmd };
         assert_eq!(f.perms.perform(&elsewhere).await.status, "failed");
-    }
-
-    fn folder_payload(nonce: &str, request: &str, folder: &str) -> Value {
-        json!({"folder": folder, "machine": "studio", "nonce": nonce, "op": FOLDER_KIND, "request": request,
-               "ts": now(), "ws": "ws_1"})
-    }
-
-    fn folder_job(id: i64, request: &str, folder: &str, signed: Value) -> Command {
-        let params = json!({"request": request, "folder": folder, "handle": "synth", "thread": 1018, "signed": signed});
-        Command { id, kind: FOLDER_KIND.into(), params, machine: Some("studio".into()), created_by: Some("james".into()) }
-    }
-
-    #[tokio::test]
-    async fn allows_a_folder_a_pinned_device_signed_for_once() {
-        let f = fixture("folder");
-        let n = |i: u8| format!("{:032x}", i);
-        let folder = f.dir.join("work/sheepbench").to_string_lossy().into_owned();
-        // unsigned, or signed for another folder: refused, and nothing made
-        assert!(f.perms.perform(&folder_job(1, "fold_3", &folder, Value::Null)).await.message.contains("signed"));
-        let other = sign(&f.sk, &f.fp, &folder_payload(&n(1), "fold_3", "/tmp/elsewhere"));
-        let out = f.perms.perform(&folder_job(2, "fold_3", &folder, other)).await;
-        assert!(out.status == "failed" && out.message.contains("doesn't match"), "{}", out.message);
-        assert!(!Path::new(&folder).exists());
-        // signed: made, and agents may run in it
-        let signed = sign(&f.sk, &f.fp, &folder_payload(&n(2), "fold_3", &folder));
-        let out = f.perms.perform(&folder_job(3, "fold_3", &folder, signed)).await;
-        assert_eq!(out.status, "done", "{}", out.message);
-        assert!(Path::new(&folder).is_dir());
-        assert!(Allow::load(&f.dir.join("node-allow.toml")).unwrap().check_folder(&folder).is_ok());
-        assert!(std::fs::read_to_string(f.dir.join("state/permissions.log")).unwrap().contains("fold_3"));
-        // the same request again: in already; for another folder: refused
-        let again = f.perms.perform(&folder_job(4, "fold_3", &folder, Value::Null)).await;
-        assert_eq!(again.status, "done", "{}", again.message);
-        assert_eq!(again.result.unwrap()["again"], json!(true));
-        let elsewhere = f.perms.perform(&folder_job(5, "fold_3", "/tmp/elsewhere", Value::Null)).await;
-        assert!(elsewhere.message.contains("another folder"), "{}", elsewhere.message);
-    }
-
-    #[tokio::test]
-    async fn never_allows_the_whole_disk_or_home() {
-        let f = fixture("wide");
-        let n = |i: u8| format!("{:032x}", i);
-        for (i, wide) in ["/", "~", "relative/path"].into_iter().enumerate() {
-            let request = format!("fold_{}", 20 + i);
-            let signed = sign(&f.sk, &f.fp, &folder_payload(&n(30 + i as u8), &request, wide));
-            let out = f.perms.perform(&folder_job(20 + i as i64, &request, wide, signed)).await;
-            assert_eq!(out.status, "failed", "{wide}");
-            assert!(out.message.contains("too wide") || out.message.contains("absolute"), "{wide}: {}", out.message);
-        }
-        assert!(Allow::load(&f.dir.join("node-allow.toml")).unwrap().roots().is_empty());
     }
 }

@@ -46,7 +46,7 @@ async fn a_run_that_isnt_resident_is_claude_p_with_live_posts_and_its_end() {
     std::fs::write(&claude, STANDIN).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
+    std::fs::write(&allow, "").unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -119,8 +119,8 @@ async fn a_run_that_isnt_resident_is_claude_p_with_live_posts_and_its_end() {
 }
 
 /// James, thread 6914 [9835]: an extension installed into a node applies to every agent on it. A run gets
-/// each behaviour installed and allowed here, whatever its agent asked for, and the `[permissions] rules` of
-/// each extension installed here that the node passes on.
+/// each behaviour installed here and not turned off, whatever its agent asked for, and the `[permissions] rules`
+/// of each such extension that the node passes on; no allowlist names them (thread 649 [12181]).
 #[tokio::test]
 async fn every_run_gets_the_behaviours_and_rules_of_the_nodes_extensions() {
     let dir = Scratch::new("runs-node-wide");
@@ -144,7 +144,7 @@ async fn every_run_gets_the_behaviours_and_rules_of_the_nodes_extensions() {
             "---\nname: c\n---\nCheck twice.",
         ),
         ("sheep", "[permissions]\nrules = [\"Bash(sheep doc:*)\", \"Bash(sheep:*)\"]\n", ""),
-        ("unasked", "[behavior]\n\n[permissions]\nrules = [\"Bash(rg:*)\"]\n", "Installed, not allowed."),
+        ("removed", "[behavior]\n\n[permissions]\nrules = [\"Bash(rg:*)\"]\n", "Turned off by pointman remove."),
     ] {
         let root = ext.join(id).join("0.1.0");
         std::fs::create_dir_all(&root).unwrap();
@@ -157,15 +157,10 @@ async fn every_run_gets_the_behaviours_and_rules_of_the_nodes_extensions() {
     }
     let config = dir.path("agent.toml");
     std::fs::write(&config, format!("extensions_dir = \"{}\"\n", ext.display())).unwrap();
-    let allow = dir.path("node-allow.toml");
-    std::fs::write(
-        &allow,
-        format!(
-            "folders = [{:?}]\nextensions = [\"sheep\", \"careful\"]\n",
-            folder.canonicalize().unwrap().to_string_lossy()
-        ),
-    )
-    .unwrap();
+    let allow = dir.path("node-allow.toml"); // none: nothing in it names them
+    let state = dir.path("agent-state");
+    std::fs::create_dir_all(state.join("extensions")).unwrap();
+    std::fs::write(state.join("extensions/enabled.json"), r#"{"on": [], "off": ["removed"]}"#).unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -173,7 +168,7 @@ async fn every_run_gets_the_behaviours_and_rules_of_the_nodes_extensions() {
     std::fs::write(&claude_json, "{}").unwrap();
 
     let mut core = Mock::start(Opts::default()).await;
-    let node = Node::start(
+    let node = Node::start_with_env(
         &dir,
         &core.url(),
         TOKEN,
@@ -191,6 +186,7 @@ async fn every_run_gets_the_behaviours_and_rules_of_the_nodes_extensions() {
             "--config",
             config.to_str().unwrap(),
         ],
+        &[("POINTMAN_AGENT_STATE", &state)],
     );
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
     // its agent asks for a behaviour this node hasn't got, and none of those it has
@@ -216,7 +212,7 @@ async fn every_run_gets_the_behaviours_and_rules_of_the_nodes_extensions() {
     assert!(tools.contains(&"Bash(sheep:*)") && tools.contains(&"Bash(sheep doc:*)"), "{tools:?}");
     assert_eq!(tools.iter().filter(|t| **t == "Bash(sheep:*)").count(), 1, "each rule once");
     assert!(!tools.contains(&"Bash(*)"), "every command: refused");
-    assert!(!tools.contains(&"Bash(rg:*)"), "installed but not allowed here");
+    assert!(!tools.contains(&"Bash(rg:*)"), "installed but turned off here");
 }
 
 #[tokio::test]
@@ -229,7 +225,7 @@ async fn a_stopped_run_is_cancelled() {
     std::fs::write(&claude, "#!/bin/sh\nwhile IFS= read -r l; do sleep 30; done\n").unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
+    std::fs::write(&allow, "").unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -353,7 +349,7 @@ async fn with_reports_the_node_reports_its_health_and_takes_its_jobs() {
     let platform = info["platform"].as_str().unwrap();
     assert!(platform.starts_with("macOS-") || platform.starts_with("Linux-"), "{platform}");
     assert!(info["disk_free_gb"].as_f64().is_some_and(|g| g > 0.0), "{info}");
-    assert_eq!(info["detected"], json!(["blender"]), "allowed, and there on this machine");
+    assert_eq!(info["detected"], json!(["blender", "unlisted"]), "there on this machine: no allowlist names them");
     assert_eq!(info["wake"]["agents"], json!(["scene"]));
 
     // "check now": the parts, reported to core and on the job
@@ -371,14 +367,15 @@ async fn with_reports_the_node_reports_its_health_and_takes_its_jobs() {
     assert_eq!(sent["body"]["machine"], "studio");
     assert!(sent["body"]["parts"].as_array().unwrap().iter().any(|p| p["id"] == "node"));
 
-    // fixes: only what this machine's allowlist lets others do, and only parts it has
+    // fixes: anyone's to ask (James, thread 649 [12181]), only for parts it has; this one isn't run by launchd or
+    // systemd, so it never updates itself
     ctl.send(Ctl::Send(
         json!({"t": "command", "id": 92, "kind": "health.fix", "params": {"part": "node", "action": "update"}}),
     ))
     .unwrap();
     let fix = core.call(10.0, |f| f["path"] == "/v1/node/requests/92").await.expect("the fix's report");
     assert_eq!(body_of(&fix)["status"], "failed");
-    assert!(body_of(&fix)["message"].as_str().unwrap().contains("add \"update\" to upkeep"), "{fix}");
+    assert!(body_of(&fix)["message"].as_str().unwrap().contains("isn't run by launchd or systemd"), "{fix}");
     ctl.send(Ctl::Send(
         json!({"t": "command", "id": 93, "kind": "health.fix", "params": {"part": "client/claude", "action": "auth"}}),
     ))
@@ -410,7 +407,7 @@ async fn a_run_carries_on_while_the_node_restarts_and_the_next_node_picks_it_up(
     std::fs::write(&claude, STANDIN).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
+    std::fs::write(&allow, "").unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -480,7 +477,7 @@ async fn a_run_that_ends_while_the_node_is_down_is_reported_by_the_next_node() {
     .unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
+    std::fs::write(&allow, "").unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -540,7 +537,7 @@ async fn a_run_picked_up_after_a_restart_reports_its_last_step_once_and_its_end_
     .unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
+    std::fs::write(&allow, "").unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -641,8 +638,7 @@ impl Restarts {
         std::fs::write(&claude, STANDIN_RESTART).unwrap();
         std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
         let allow = dir.path("node-allow.toml");
-        std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy()))
-            .unwrap();
+        std::fs::write(&allow, "").unwrap();
         let agents = dir.path("agents");
         std::fs::create_dir_all(&agents).unwrap();
         std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -901,11 +897,7 @@ impl WithRota {
         )
         .unwrap();
         let allow = dir.path("node-allow.toml");
-        std::fs::write(
-            &allow,
-            format!("folders = [{:?}]\nextensions = []\n", folder.canonicalize().unwrap().to_string_lossy()),
-        )
-        .unwrap();
+        std::fs::write(&allow, "").unwrap();
         let agents = dir.path("agents");
         std::fs::create_dir_all(&agents).unwrap();
         std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -1092,7 +1084,7 @@ async fn a_run_that_never_starts_is_stopped_and_started_again() {
     std::fs::write(&claude, STANDIN_STUCK_ONCE).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
+    std::fs::write(&allow, "").unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -1163,7 +1155,7 @@ async fn a_resume_of_a_session_never_saved_starts_it_afresh() {
     std::fs::write(&claude, STANDIN_NOTHING_TO_RESUME).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
+    std::fs::write(&allow, "").unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -1227,7 +1219,7 @@ async fn run_node(dir: &Scratch, script: &str) -> (Mock, Node, tokio::sync::mpsc
     std::fs::write(&claude, script).unwrap();
     std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
+    std::fs::write(&allow, "").unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
@@ -1564,11 +1556,7 @@ async fn run_node_with_prepare(
     )
     .unwrap();
     let allow = dir.path("node-allow.toml");
-    std::fs::write(
-        &allow,
-        format!("folders = [{:?}]\nextensions = []\n", folder.canonicalize().unwrap().to_string_lossy()),
-    )
-    .unwrap();
+    std::fs::write(&allow, "").unwrap();
     let agents = dir.path("agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();

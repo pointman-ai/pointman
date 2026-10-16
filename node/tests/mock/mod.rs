@@ -983,6 +983,13 @@ impl Node {
         std::fs::write(&token_file, format!("{token}\n")).unwrap();
         let socket = dir.path("node.sock");
         let log = dir.path("node.log");
+        // its extensions in the scratch folder, never this machine's: every one installed is in every wake's
+        // behaviours and rules (James, thread 649 [12181])
+        let own = dir.path("xdg/pointman/agent.toml");
+        if !extra.contains(&"--config") && !own.exists() && !env.iter().any(|(k, _)| *k == "POINTMAN_AGENT_CONFIG") {
+            std::fs::create_dir_all(own.parent().unwrap()).unwrap();
+            std::fs::write(&own, format!("extensions_dir = {:?}\n", dir.path("extensions").to_string_lossy())).unwrap();
+        }
         let child = Command::new(exe)
             .args(["run", "--server", server, "--name", "testnode", "--socket"])
             .arg(&socket)
@@ -1003,6 +1010,10 @@ impl Node {
             // this machine's config folder (node-allow.toml, agents/, app.toml, extensions' settings) in the
             // scratch folder, never anyone's real one
             .env("XDG_CONFIG_HOME", dir.path("xdg"))
+            // never "run by launchd or systemd", as a session the node started is: a test's node never updates or
+            // restarts itself when a fix asks, whatever this machine's own node is
+            .env_remove("XPC_SERVICE_NAME")
+            .env_remove("INVOCATION_ID")
             .envs(env.iter().map(|(k, v)| (*k, *v)))
             .env_remove("MB_AGENT_CONFIG")
             .env_remove("MB_AGENT_STATE")

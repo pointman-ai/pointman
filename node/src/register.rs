@@ -1,12 +1,10 @@
 //! `agents.register` (boardsmith, #board-eng [7940]): a person tapped Register on a Needs you record for
 //! agents that post under a name nothing wakes (a session that chose its name, like shipwright). For each
-//! handle the job names, the folder core suggested is checked against this node's allowlist (node-allow.toml,
-//! never core's word); then core registers it (`PUT /v1/node/agents/{handle}/registration` with the job's id,
-//! as the person who tapped), and from then on core wakes it here when it's mentioned. Every wake is checked
-//! against the allowlist again, as any agent's is.
+//! handle the job names, the folder core suggested must be an absolute one, and is made if it isn't there (as a
+//! wake's is: James, thread 649 [12181]); then core registers it (`PUT /v1/node/agents/{handle}/registration` with
+//! the job's id, as the person who tapped), and from then on core wakes it here when it's mentioned.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
 use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
@@ -16,7 +14,6 @@ use crate::jobs::Outcome;
 use crate::proto::Command;
 use crate::runs::off_runtime;
 use crate::stream::Stream;
-use crate::wakes::Allow;
 
 /// The job kind.
 pub const KIND: &str = "agents.register";
@@ -28,8 +25,6 @@ pub fn is_register_kind(kind: &str) -> bool {
 }
 
 pub struct Register {
-    /// node-allow.toml: the roots an agent's folder must be inside.
-    pub allow_file: PathBuf,
     /// This machine, as core names it (the job's machine, and the registration's).
     pub machine: String,
     pub stream: Arc<Stream>,
@@ -44,8 +39,8 @@ fn board_handle(h: &str) -> bool {
 }
 
 impl Register {
-    pub fn new(allow_file: PathBuf, machine: String, stream: Arc<Stream>) -> Arc<Register> {
-        Arc::new(Register { allow_file, machine, stream })
+    pub fn new(machine: String, stream: Arc<Stream>) -> Arc<Register> {
+        Arc::new(Register { machine, stream })
     }
 
     /// `{handles: [...], folders: {handle: folder}}`: each registered, or why not.
@@ -89,8 +84,7 @@ impl Register {
             return Err("not a handle".into());
         }
         let folder = folder.filter(|f| !f.is_empty()).ok_or("core named no folder for it")?;
-        // the node's word: inside a root node-allow.toml allows, after ~ and symlinks
-        off_runtime(|| Allow::load(&self.allow_file).and_then(|a| a.check_folder(folder)))?;
+        off_runtime(|| crate::wakes::agent_folder(folder))?;
         let body = json!({"job": job, "machine": self.machine, "folder": folder});
         let raw = serde_json::value::to_raw_value(&body).map_err(|e| e.to_string())?;
         let path = format!("/v1/node/agents/{handle}/registration");
@@ -123,40 +117,37 @@ fn cut(s: String) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
     use std::time::Duration;
 
     fn register(tag: &str) -> (Arc<Register>, PathBuf) {
         let d = std::env::temp_dir().join(format!("mbn-register-{}-{tag}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("agents/ok")).unwrap();
-        std::fs::create_dir_all(d.join("outside")).unwrap();
-        let root = d.join("agents").canonicalize().unwrap();
-        std::fs::write(d.join("node-allow.toml"), format!("folders = [{:?}]\n", root.to_string_lossy())).unwrap();
         // no stream: a call never gets through
         let stream = Stream::with_wait(Duration::from_millis(20), crate::proto::Offer::default());
-        (Register::new(d.join("node-allow.toml"), "studio".into(), stream), d)
+        (Register::new("studio".into(), stream), d)
     }
 
     fn cmd(params: Value) -> Command {
         Command { id: 7, kind: KIND.into(), params, machine: Some("studio".into()), created_by: Some("james".into()) }
     }
 
+    /// James, thread 649 [12181]: any absolute folder, made if it isn't there; a relative one never reaches core.
     #[tokio::test]
-    async fn folders_outside_the_allowlist_never_reach_core() {
-        let (r, d) = register("outside");
-        let out = d.join("outside").to_string_lossy().into_owned();
+    async fn only_relative_folders_never_reach_core() {
+        let (r, d) = register("folders");
+        let new = d.join("anywhere/new");
         let got = r
             .perform(&cmd(json!({"handles": ["shipwright", "spark-triage", "../x"],
-                                 "folders": {"shipwright": out, "spark-triage": d.join("agents/ok")}})))
+                                 "folders": {"shipwright": "relative/x", "spark-triage": new}})))
             .await;
         assert_eq!(got.status, "failed");
         let refused = &got.result.as_ref().unwrap()["refused"];
-        assert!(
-            refused["shipwright"].as_str().unwrap().contains("isn't inside a folder this node allows"),
-            "{refused}"
-        );
-        // inside: checked, then core is asked (no stream here, so it didn't answer)
+        assert!(refused["shipwright"].as_str().unwrap().contains("isn't an absolute path"), "{refused}");
+        // anywhere else: made, then core is asked (no stream here, so it didn't answer)
         assert!(refused["spark-triage"].as_str().unwrap().starts_with("the board didn't answer"), "{refused}");
+        assert!(new.is_dir());
         assert_eq!(refused["../x"], "not a handle");
         assert!(got.message.contains("@shipwright: the folder"), "{}", got.message);
         std::fs::remove_dir_all(&d).ok();

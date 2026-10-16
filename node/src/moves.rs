@@ -9,7 +9,7 @@
 //! 1. **Finds it:** herdr's agent in that pane (`agent.get` in the pane's own herdr session) is Claude Code,
 //!    with the conversation id herdr's Claude integration reported, a transcript Claude Code has saved, and
 //!    the folder it was started in (a conversation resumes only there).
-//! 2. **Checks it can start here,** as a wake's would ([`Waker::plan_move`]): the allowlist, `claude`, its
+//! 2. **Checks it can start here,** as a wake's would ([`Waker::plan_move`]): its folder, `claude`, its
 //!    board token and MCP config, and no session or run of the agent's in the node already.
 //! 3. **Waits until it's idle,** never mid-turn: herdr says idle or done and its prompt box is empty
 //!    (nobody's typing in it), twice in a row a second apart. The checks of 2 run again just before 4.
