@@ -201,11 +201,13 @@ struct Accounts {
     struct Me: Codable, Equatable {
         let user: AccountUser
         let workspaces: [AccountWorkspace]
-        /// may make a workspace: invite-only says no until you're invited (`POST /v1/workspaces` is 403 `not_invited`)
+        /// may make a workspace: a verified email, and room (sign-up is open; James, thread 9927 [11582])
         var canCreate: Bool?
+        /// every place is taken: asking puts you on the waitlist (`POST /v1/workspaces` is 503 `full`)
+        var full: Bool?
 
         enum CodingKeys: String, CodingKey {
-            case user, workspaces
+            case user, workspaces, full
             case canCreate = "can_create"
         }
     }
@@ -330,8 +332,10 @@ final class SignInFlow {
     }
 
     enum Problem: Equatable {
-        /// in no workspace, and invite-only for now: this account isn't invited
-        case notInvited(email: String?)
+        /// in no workspace, and we're full: the console puts you on the waitlist
+        case full(email: String?)
+        /// in no workspace, and this account's email isn't verified, so it can't make one yet
+        case unverified(email: String?)
         /// in no workspace yet, but may make one
         case noWorkspaces(email: String)
         /// a link named a workspace this account isn't in (pointman://workspace/<name>)
@@ -482,8 +486,9 @@ final class SignInFlow {
                 step = .picking(me.workspaces)
             }
         } else if me.workspaces.isEmpty {
-            // in none: invite-only keeps you out unless you may make one (shipwright, 9927 [10452])
-            problem = me.canCreate == true ? .noWorkspaces(email: me.user.email) : .notInvited(email: me.user.email)
+            // in none: make one in the console, unless we're full (the waitlist) or the email isn't verified yet
+            problem = me.canCreate == true ? .noWorkspaces(email: me.user.email)
+                : me.full == true ? .full(email: me.user.email) : .unverified(email: me.user.email)
             step = .start
         } else if pickAlone, me.workspaces.count == 1, me.workspaces[0].ready {
             await join(me.workspaces[0])                 // one workspace: no picker
@@ -529,12 +534,12 @@ final class SignInFlow {
         }
         let failure = error as? BoardV1.Failure
         switch failure?.code {
-        case "not_invited": problem = .notInvited(email: user?.email)
+        case "email_unverified": problem = .unverified(email: user?.email)
         case "grant_expired": problem = .expired
         case "not_ready": problem = .failed("That workspace is still being set up. Try again in a minute.")
         default: problem = .failed(failure?.message ?? error.localizedDescription)
         }
-        step = workspaces.count > 1 && access != nil && failure?.code != "not_invited" ? .picking(workspaces) : .start
+        step = workspaces.count > 1 && access != nil ? .picking(workspaces) : .start
     }
 
     /// The web sheet closed without signing in (Cancel), or the task was stopped: no problem to show.

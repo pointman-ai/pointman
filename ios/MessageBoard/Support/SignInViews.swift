@@ -101,11 +101,11 @@ struct SignInProblemView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .accessibilityIdentifier("sign-in-problem")
             HStack(spacing: Space.l) {
-                if case .noWorkspaces = problem {
+                if problem.offersConsole {
                     Link("Open \(AccountsConfig.console.host() ?? "the console")", destination: AccountsConfig.console)
                 }
                 switch problem {
-                case .notInvited, .noWorkspaces:
+                case .full, .unverified, .noWorkspaces:
                     Button("Use Another Account") { another() }
                 case .notIn where !flow.picking:         // the picker has its own
                     Button("Use Another Account") { another() }
@@ -126,8 +126,10 @@ struct SignInProblemView: View {
 
     private var words: String {
         switch problem {
-        case .notInvited(let email):
-            "Pointman is invite-only for now, and \(email ?? "this account") hasn't been invited yet. Ask whoever runs your workspace to invite you, or sign in with the account they invited."
+        case .full(let email):
+            "We're full for now. Ask for a workspace in the console to join the waitlist, and we'll email \(email ?? "you") when there's room."
+        case .unverified(let email):
+            "\(email ?? "This account") isn't verified yet. Open the verification email we sent, then sign in again."
         case .noWorkspaces(let email):
             "You're signed in as \(email), but not in a workspace yet. Make one in the console, or ask to be invited to one."
         case .notIn(let workspace, let email):
@@ -140,7 +142,7 @@ struct SignInProblemView: View {
     }
 
     private var tone: Color {
-        if case .noWorkspaces = problem { return Tone.warm }
+        if problem.offersConsole { return Tone.warm }
         return Tone.needsYou
     }
 
@@ -378,6 +380,16 @@ struct SwitchWorkspaceRow: View {
             }
             .accessibilityIdentifier("settings-switch-workspace")
             #endif
+        }
+    }
+}
+
+extension SignInFlow.Problem {
+    /// The console is the way on: making a workspace there, or joining the waitlist when we're full
+    var offersConsole: Bool {
+        switch self {
+        case .noWorkspaces, .full: true
+        default: false
         }
     }
 }

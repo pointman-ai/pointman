@@ -17,6 +17,7 @@ final class SignInTests: XCTestCase {
                                     auth: URL(string: "https://auth.accounts.test")!)
         var workspaces: [AccountWorkspace]
         var canCreate = false
+        var full = false
         /// how many grants, from the first, have run out by the time the core sees them
         var expiredGrants = 0
         /// the access token api.pointman.ai answers 401 to once (it ran out)
@@ -117,7 +118,7 @@ final class SignInTests: XCTestCase {
                     if url.path == "/v1/me" {
                         let list = try workspaces.map { try JSONSerialization.jsonObject(with: JSONEncoder().encode($0)) }
                         return try reply(200, ["user": ["id": "user_01", "email": "james@example.com", "name": "James Briggs"],
-                                               "workspaces": list, "can_create": canCreate])
+                                               "workspaces": list, "can_create": canCreate, "full": full])
                     }
                     let parts = url.path.split(separator: "/")
                     if req.httpMethod == "POST", parts.count == 4, parts[1] == "workspaces", parts[3] == "grant" {
@@ -235,13 +236,16 @@ final class SignInTests: XCTestCase {
         XCTAssertEqual(flow.step, .picking(all), "the picker stays up to try again or pick another")
     }
 
-    func testNotInvited() async throws {
+    /// Sign-up is open (James, thread 9927 [11582]): in no workspace with every place taken, the console's waitlist.
+    func testFullPointsToTheWaitlist() async throws {
         let standIn = StandIn(workspaces: [])
+        standIn.full = true
         let store = MemoryAccountStore()
         let (flow, paired) = flow(standIn, store: store)
         await flow.start(web: standIn.web)
 
-        XCTAssertEqual(flow.problem, .notInvited(email: "james@example.com"))
+        XCTAssertEqual(flow.problem, .full(email: "james@example.com"))
+        XCTAssertTrue(flow.problem?.offersConsole == true, "the console's waitlist is the way on")
         XCTAssertEqual(flow.step, .start)
         XCTAssertTrue(paired.calls.isEmpty)
         XCTAssertFalse(standIn.asked.contains { $0.hasSuffix("/grant") })
@@ -252,6 +256,15 @@ final class SignInTests: XCTestCase {
         XCTAssertNil(flow.user)
     }
 
+    /// Neither full nor allowed to make one: the email isn't verified yet.
+    func testAnUnverifiedEmailSaysSo() async throws {
+        let standIn = StandIn(workspaces: [])
+        let (flow, _) = flow(standIn)
+        await flow.start(web: standIn.web)
+        XCTAssertEqual(flow.problem, .unverified(email: "james@example.com"))
+        XCTAssertFalse(flow.problem?.offersConsole == true, "nothing to make there until it's verified")
+    }
+
     func testInNoWorkspaceButAllowedToMakeOne() async throws {
         let standIn = StandIn(workspaces: [])
         standIn.canCreate = true
@@ -260,20 +273,20 @@ final class SignInTests: XCTestCase {
         XCTAssertEqual(flow.problem, .noWorkspaces(email: "james@example.com"))
     }
 
-    func testANotInvitedErrorFromTheServerToo() async throws {
+    func testAnUnverifiedErrorFromTheServerToo() async throws {
         let standIn = StandIn(workspaces: [StandIn.workspace("james")])
         var accounts = standIn.accounts
         let send = accounts.send
         accounts.send = { req in
             guard req.url?.path.hasSuffix("/grant") == true, req.url?.host() == "api.accounts.test" else { return try await send(req) }
-            let body = try JSONSerialization.data(withJSONObject: ["error": ["code": "not_invited", "message": "Invite-only"]])
+            let body = try JSONSerialization.data(withJSONObject: ["error": ["code": "email_unverified", "message": "Verify your email first"]])
             return (body, HTTPURLResponse(url: req.url!, statusCode: 403, httpVersion: nil, headerFields: nil)!)
         }
         let flow = SignInFlow(accounts: accounts, store: MemoryAccountStore(), device: .init(name: "Mac", kind: "desktop")) { _, _, _ in
             XCTFail("never paired")
         }
         await flow.start(web: standIn.web)
-        XCTAssertEqual(flow.problem, .notInvited(email: "james@example.com"))
+        XCTAssertEqual(flow.problem, .unverified(email: "james@example.com"))
         XCTAssertEqual(flow.step, .start)
     }
 
@@ -464,7 +477,7 @@ final class SignInTests: XCTestCase {
         let standIn = StandIn(workspaces: [])
         let (flow, _) = flow(standIn)
         await flow.start(web: standIn.web)
-        XCTAssertEqual(flow.problem, .notInvited(email: "james@example.com"))
+        XCTAssertEqual(flow.problem, .unverified(email: "james@example.com"))
         standIn.workspaces = [StandIn.workspace("james"), StandIn.workspace("aurelio")]
         await flow.another(web: standIn.web)
         XCTAssertEqual(flow.step, .picking(standIn.workspaces))

@@ -13,7 +13,7 @@ then run the app with
 
 Each workspace's core is http://localhost:<port + 10 + n>, a port of its own (the apps' ATS takes plain HTTP only
 to local names, and *.localhost isn't one).
---workspaces "" with --can-create/--no-can-create shows the in-no-workspace answers, --expire-grants N makes
+--workspaces "" with --can-create, --full or neither (an unverified email) shows the in-no-workspace answers, --expire-grants N makes
 the first N grants run out before the core sees them, --core-delay S holds each core's answer to a grant for S
 seconds (to see Joining…), and --auto-continue S has the sign-in page go on by itself after S seconds (UI tests
 can't tap inside the web sheet).
@@ -153,7 +153,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.fail(401, "unauthorized")
         if method == "GET" and url.path == "/v1/me":
             return self.reply(200, {"user": {"id": "user_standin", "email": s.args.email, "name": s.args.name},
-                                    "workspaces": s.workspaces, "can_create": s.args.can_create})
+                                    "workspaces": s.workspaces, "can_create": s.args.can_create,
+                                    "full": s.args.full})
         parts = url.path.strip("/").split("/")
         if method == "POST" and len(parts) == 4 and parts[:2] == ["v1", "workspaces"] and parts[3] == "grant":
             found = next((w for w in s.workspaces if w["name"] == parts[2]), None)
@@ -203,6 +204,7 @@ def main():
     p.add_argument("--core-token-file", required=True, help="a file with an app token on that core")
     p.add_argument("--workspaces", default="james", help="name[:creating],… (empty: in none)")
     p.add_argument("--can-create", action=argparse.BooleanOptionalAction, default=False)
+    p.add_argument("--full", action=argparse.BooleanOptionalAction, default=False)
     p.add_argument("--expire-grants", type=int, default=0)
     p.add_argument("--core-delay", type=float, default=0)
     p.add_argument("--auto-continue", type=float, default=0)
