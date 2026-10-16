@@ -24,7 +24,7 @@ import json
 import re
 
 from ..extensions.manifest import ManifestError, in_range
-from . import audit, board, db
+from . import audit, board, db, node_binding
 
 ACTIONS = ("update", "auth", "restart")
 COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
@@ -157,8 +157,10 @@ def fix(conn, workspace_id: int, principal, role: str, items: list[dict], catalo
         if action == "auth" and part.get("for"):
             if part["for"] != me:
                 raise NotYours(f"signing {pid} in on {machine} is @{part['for']}'s to do")
-        elif role not in ("owner", "admin"):
-            raise NotYours("updating and restarting a machine's parts is for the workspace's owners and admins")
+        elif role not in ("owner", "admin") and not node_binding.is_node(principal):
+            # a node of the workspace too: `pm upgrade --nodes x` asks nothing (James, thread 649 [12177])
+            raise NotYours("updating and restarting a machine's parts is for the workspace's owners and admins, "
+                           "and its nodes")
         params = {"part": pid, "action": action, "kind": part["kind"], "parent": part.get("parent"),
                   "person": me if action == "auth" else None, "force": bool(it.get("force"))}
         rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, workspace_id,

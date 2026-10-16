@@ -186,13 +186,12 @@ def open_terminal(body: NewTerminal, request: Request, w: Workspace = Depends(wo
     """Open a terminal on a machine: an agent's session (read-only until the app sends `keys on`) or a
     shell. Its frames then go on the stream with the id this answers (docs/dev/terminals.md). Owners only,
     after Face ID or Touch ID in the app; audited, never its content. 409 when the machine's node isn't on
-    the stream with terminals switched on."""
+    the stream."""
     owner(c, w, p)
     streams = request.app.state.ctx.streams
     machine = sessions.clean_machine(body.machine)
     if not machine or not streams.takes(machine, terminals.OPEN_KIND, w.id):
-        raise ApiError(409, "conflict", f"{machine}'s node isn't on the stream with terminals switched on "
-                                        "(node-allow.toml's `terminals`)")
+        raise ApiError(409, "conflict", f"{machine}'s node isn't on the stream to open terminals")
     if not terminals.sealed_key_ok(body.sealed_key):
         raise ApiError(400, "invalid_request", "sealed_key: a 32-byte key sealed to the machine's key (vault v1)")
     handle = folder = None

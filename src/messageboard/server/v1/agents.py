@@ -463,8 +463,7 @@ def get_agent(handle: str, w: Workspace = Depends(workspace), p=Depends(actor), 
 @router.patch("/workspaces/{ws}/agents/{handle}", response_model=AgentOut, tags=["agents"])
 def edit_agent(handle: str, body: AgentChanges, w: Workspace = Depends(workspace), p=Depends(actor),
                c: sqlite3.Connection = Depends(conn)):
-    """Change an agent's settings: owners and admins, through an app; audited with what they were.
-    The machine's node still checks any wake against its own allowlist (folders, clients)."""
+    """Change an agent's settings: owners and admins, through an app; audited with what they were."""
     if p.token_kind != "app" or w.role not in ("owner", "admin"):
         raise ApiError(403, "forbidden", "only a workspace's owners and admins change an agent's settings")
     row = agent_row(c, w, handle)
@@ -610,10 +609,9 @@ def owners_job(c: sqlite3.Connection, job: sqlite3.Row, doing: str) -> Workspace
 def node_register_agent(handle: str, body: NodeAgentRegistration, p=Depends(caller),
                         c: sqlite3.Connection = Depends(conn)):
     """A node doing an `agents.register` job (a person's tap on Needs you): the agent registered on the node's
-    own machine, as the person who tapped, once the node has checked the folder against its allowlist. Only a
-    handle the job names, in the folder it names, and only for an owner's or admin's job. Or an `agents.move` job
-    (…/agents/{handle}/move): only its handle, in the folder the node found (it checks its own allowlist), and
-    never a dry run's."""
+    own machine, as the person who tapped. Only a handle the job names, in the folder it names, and only for an
+    owner's or admin's job. Or an `agents.move` job (…/agents/{handle}/move): only its handle, in the folder the
+    node found, and never a dry run's."""
     if not node_binding.is_node(p):
         raise ApiError(403, "forbidden", "this is a node's, with its node's token")
     machine = sessions.clean_machine(body.machine)

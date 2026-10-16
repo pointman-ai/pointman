@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawn_folders, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -812,8 +812,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     changed, reminded = await asyncio.to_thread(thread_status.tick, db_path)
                     if reminded:
                         log.info("clock: %d reminder(s) posted", reminded)
-                    if gave_up := await asyncio.to_thread(spawn_folders.expire_due, db_path):
-                        log.info("clock: %d spawn(s) unanswered, started in ~/agents", gave_up)
                     # nodes that stopped sending go offline with nothing changing: node.updated from here
                     await asyncio.to_thread(v1_people.refresh_nodes_at, db_path, ctx)
                     if pending := getattr(app.state.ctx, "refresh_instructions_pending", None):
@@ -2021,15 +2019,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         elif r["created_by"] == "telemetry" and body.status in ("done", "failed", "cancelled"):
             ext_panels.on_done(conn, row, body.status, body.result)       # an extension's telemetry panel
         if r["kind"] == "spawn" and body.status == "failed" and r["status"] != "failed":
-            needs = (body.result or {}).get("folder_not_allowed") if isinstance(body.result, dict) else None
-            if isinstance(needs, str) and needs:
-                with db.transaction(conn):
-                    spawn_folders.ask(conn, row, needs)       # a person's asked; else it starts in ~/agents
-            else:
-                spawning.failed(conn, row, body.message)
-        if r["kind"] == spawn_folders.KIND and body.status in ("done", "failed", "cancelled") \
-                and r["status"] != body.status:
-            spawn_folders.job_ended(conn, row, body.status, body.message)   # the agent starts, there or in ~/agents
+            spawning.failed(conn, row, body.message)
         if r["kind"] == terminals.DRIVE_KIND and body.status in ("done", "failed", "cancelled"):
             terminals.drive_waits.answered(rid)       # the agent's tool, waiting on it now
         if r["kind"] == terminals.ANSWER_KIND and body.status == "failed" and r["status"] != "failed":

@@ -13,8 +13,8 @@ import sqlite3
 from fastapi import APIRouter, Depends, Header, Query, Request
 
 from .. import db as core_db
-from .. import agent_moves, ext_commands, splits, terminals
-from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
+from .. import agent_moves, ext_commands, node_binding, splits, terminals
+from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, once
 from .models import JobOut, NewJob, Page
 
@@ -54,9 +54,13 @@ def job_row(c: sqlite3.Connection, w: Workspace, job: str) -> sqlite3.Row:
 @router.get("/workspaces/{ws}/jobs", response_model=Page[JobOut], tags=["jobs"])
 def list_jobs(status: str | None = Query(None, description="open (queued or running), or one status"),
               kind: str | None = None, after: str | None = None, limit: int = Query(30, ge=1, le=200),
-              w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
-    """The workspace's jobs, the newest first."""
+              w: Workspace = Depends(workspace), p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
+    """The workspace's jobs, the newest first. A node sees only those it asked for: `pm add`'s and `pm upgrade`'s,
+    which it follows to how each went (James, thread 649 [12177])."""
     where, args = [f"workspace_id = ? AND {SHOWN} AND parent_id IS NULL"], [w.id]   # a split render, not its parts
+    if node_binding.is_node(p):
+        where.append("member_id = ?")
+        args.append(p.member_id)
     if status == "open":
         where.append("status IN ('queued', 'running')")
     elif status:
@@ -76,8 +80,12 @@ def list_jobs(status: str | None = Query(None, description="open (queued or runn
 
 
 @router.get("/workspaces/{ws}/jobs/{job}", response_model=JobOut, tags=["jobs"])
-def get_job(job: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
-    return job_out(job_row(c, w, job))
+def get_job(job: str, w: Workspace = Depends(workspace), p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
+    """A job (a node: one it asked for)."""
+    row = job_row(c, w, job)
+    if node_binding.is_node(p) and row["member_id"] != p.member_id:
+        raise not_found("job")
+    return job_out(row)
 
 
 @router.post("/workspaces/{ws}/jobs", response_model=JobOut, status_code=201, tags=["jobs"])

@@ -59,15 +59,12 @@ def test_next_due_is_the_earliest_of_what_core_does_by_itself(env):
     mid = board.post(conn, channel, ids["scene"], "on it", thread_id=root)
     thread_status.promise(conn, mid, expect="45m", waiting_on=None)
     assert abs(idle.next_due(conn, now) - (now + 45 * 60)) < 5
-    # a GitHub watch due in 10 min, and a spawn card expiring in 20
+    # a GitHub watch due in 10 min
     conn.execute("""INSERT INTO github_watches (repo, number, thread_id, member_id, created_at, due_at)
                     VALUES ('a/b', 1, ?, ?, ?, ?)""", (root, ids["scene"], now, now + 600))
-    conn.execute("""INSERT INTO spawn_folders (workspace_id, channel_id, message_id, thread, asked_by, machine, folder,
-                    handle, spawn, deadline, created_at, updated_at) VALUES (1, ?, ?, ?, ?, 'studio', '/x', 'scene', '{}',
-                    ?, ?, ?)""", (channel, mid, root, ids["scene"], now + 1200, now, now))
     assert abs(idle.next_due(conn, now) - (now + 600)) < 5
     conn.execute("UPDATE github_watches SET done_at = ?", (now,))
-    assert abs(idle.next_due(conn, now) - (now + 1200)) < 5
+    assert abs(idle.next_due(conn, now) - (now + 45 * 60)) < 5
     # what's already past isn't due again; a reminder already sent isn't either
     assert abs(idle.next_due(conn, now + 1300) - (now + 45 * 60)) < 5
     meta = db.loads(board.message(conn, mid)["meta"], {})

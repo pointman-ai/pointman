@@ -367,9 +367,23 @@ def _named(request: Request, c: sqlite3.Connection, w: Workspace, nodes) -> list
     return names
 
 
-def _packaged(request: Request, c: sqlite3.Connection, w: Workspace, ext: str):
-    if w.role not in ("owner", "admin"):
-        raise ApiError(403, "forbidden", "only the workspace's owners and admins add or remove extensions")
+def person_or_node(p=Depends(caller)):
+    """A person through an app, or a node with its own token."""
+    return p if node_binding.is_node(p) else person(p)
+
+
+def _changer(w: Workspace, p, what: str) -> None:
+    """Who adds, installs and removes extensions: the workspace's owners and admins, and its own nodes with their
+    tokens, so `pm add`, `pm remove` and `pm upgrade` ask nothing on anyone's device (James, thread 649 [12177]).
+    Never an agent, a member, a guest, or another workspace's node (`workspace` doesn't find the workspace for it)."""
+    if node_binding.is_node(p) and w.role != "guest":
+        return
+    if w.role not in ("owner", "admin") or p.kind != "human":
+        raise ApiError(403, "forbidden", f"only the workspace's owners and admins, and its nodes, {what}")
+
+
+def _packaged(request: Request, c: sqlite3.Connection, w: Workspace, p, ext: str):
+    _changer(w, p, "add or remove extensions")
     if c.execute("SELECT 1 FROM mcp_servers WHERE workspace_id = ? AND name = ?", (w.id, ext)).fetchone():
         raise ApiError(400, "invalid_request", f"{ext} is an MCP server: its nodes are in its own record "
                                                f"(PUT …/extensions/{ext} with `nodes`)")
@@ -388,13 +402,13 @@ def _jobs(c: sqlite3.Connection, w: Workspace, p, ext: str, kind: str, machines,
 @router.post("/workspaces/{ws}/extensions/{ext}/install", response_model=ExtensionJobsOut, status_code=202,
              tags=["extensions"])
 def install_extension(ext: str, body: ExtensionInstallIn, request: Request, w: Workspace = Depends(workspace),
-                      p=Depends(person), c: sqlite3.Connection = Depends(conn)):
-    """Add an extension to nodes (owners and admins): every node unless `nodes` names some. Each node there now is
-    sent a job: it fetches the package from core (the newest within `want`, which it keeps to from then on),
-    checks it, installs it in its own folder and starts it, if its own allowlist names it. A client (kind `client`)
-    it installs from npm instead, with no allowlist, unless its person installed one already (no `want`: npm's
-    newest). A node that's off, or joins later, is sent one when it connects. Follow each job."""
-    m = _packaged(request, c, w, ext)
+                      p=Depends(person_or_node), c: sqlite3.Connection = Depends(conn)):
+    """Add an extension to nodes (owners and admins, or one of the workspace's nodes): every node unless `nodes`
+    names some. Each node there now is sent a job: it fetches the package from core (the newest within `want`,
+    which it keeps to from then on), checks it, installs it in its own folder and starts it. A client (kind
+    `client`) it installs from npm instead, unless its person installed one already (no `want`: npm's newest). A
+    node that's off, or joins later, is sent one when it connects. Follow each job."""
+    m = _packaged(request, c, w, p, ext)
     if body.want:
         try:
             manifest.in_range("0.0.0", body.want)
@@ -418,11 +432,11 @@ def install_extension(ext: str, body: ExtensionInstallIn, request: Request, w: W
 @router.post("/workspaces/{ws}/extensions/{ext}/uninstall", response_model=ExtensionJobsOut, status_code=202,
              tags=["extensions"])
 def uninstall_extension(ext: str, body: ExtensionNodesIn, request: Request, w: Workspace = Depends(workspace),
-                        p=Depends(person), c: sqlite3.Connection = Depends(conn)):
-    """Stop an extension on nodes and turn it off there (owners and admins): every node unless `nodes` names some.
-    It stays in the workspace's catalogue. A client goes from where `pm add` installed it; one its person installed
-    stays."""
-    _packaged(request, c, w, ext)
+                        p=Depends(person_or_node), c: sqlite3.Connection = Depends(conn)):
+    """Stop an extension on nodes and turn it off there (owners and admins, or one of the workspace's nodes):
+    every node unless `nodes` names some. It stays in the workspace's catalogue. A client goes from where `pm add`
+    installed it; one its person installed stays."""
+    _packaged(request, c, w, p, ext)
     every = body.nodes is None or body.nodes == ext_scope.ALL
     named = [] if every else _named(request, c, w, body.nodes)
     was = ext_scope.machines(c, w.id, ext)
@@ -640,19 +654,14 @@ class ReleaseIn(BaseModel):
     tag: str | None = Field(None, examples=["v0.6.0"], description="a release's tag; left out, its newest release")
 
 
-def _owner(w: Workspace) -> None:
-    if w.role not in ("owner", "admin"):
-        raise ApiError(403, "forbidden", "only the workspace's owners and admins change its catalogue of extensions")
-
-
 @router.post("/workspaces/{ws}/extensions", status_code=201, response_model=ExtensionOut, tags=["extensions"])
-def add_to_catalogue(body: ReleaseIn, request: Request, w: Workspace = Depends(workspace), p=Depends(person),
-                      c: sqlite3.Connection = Depends(conn)):
-    """Add an extension from its own repo to the workspace's catalogue (owners and admins): core fetches
-    the release through the GitHub App, checks its extension.toml (the repo's id, the tag's version),
-    packs it and keeps it. Later releases come in by themselves, from GitHub's release events. Nodes
-    install it with `pointman add <id>`, or from the apps."""
-    _owner(w)
+def add_to_catalogue(body: ReleaseIn, request: Request, w: Workspace = Depends(workspace),
+                     p=Depends(person_or_node), c: sqlite3.Connection = Depends(conn)):
+    """Add an extension from its own repo to the workspace's catalogue (owners and admins, or one of the
+    workspace's nodes: `pm add owner/repo`): core fetches the release through the GitHub App, checks its
+    extension.toml (the repo's id, the tag's version), packs it and keeps it. Later releases come in by themselves,
+    from GitHub's release events. Nodes install it with `pointman add <id>`, or from the apps."""
+    _changer(w, p, "change its catalogue of extensions")
     taken = extension_releases.taken(request.app.state.ctx.registry)
     try:
         got = extension_releases.add(c, w.id, body.repo.strip(), body.tag, p, taken)
@@ -665,12 +674,13 @@ def add_to_catalogue(body: ReleaseIn, request: Request, w: Workspace = Depends(w
 
 @router.delete("/workspaces/{ws}/extensions/{ext}", tags=["extensions"],
                responses={204: {"description": "an MCP server, removed"}})
-def remove_extension(ext: str, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
+def remove_extension(ext: str, request: Request, w: Workspace = Depends(workspace), p=Depends(caller),
                      c: sqlite3.Connection = Depends(conn)) -> dict:
     """Remove one of the workspace's MCP servers (204): the agents it was for restart without it when each is next
     idle; its secrets stay in the vault, and sign-ins with it. Or take an extension from its own repo out of the
     workspace's catalogue, every version (`{removed, versions}`): nodes that have it keep it until it's removed
-    there, and GitHub's next release adds it again. Owners and admins."""
+    there, and GitHub's next release adds it again. Owners and admins; an extension from its own repo, also one of
+    the workspace's nodes."""
     if c.execute("SELECT 1 FROM mcp_servers WHERE workspace_id = ? AND name = ?", (w.id, ext)).fetchone():
         _owner_of_servers(w, p)
         with core_db.transaction(c):
@@ -678,9 +688,7 @@ def remove_extension(ext: str, request: Request, w: Workspace = Depends(workspac
             audit.by(c, p, "mcp_server.remove", ext, {"transport": s["transport"], "agents": s["agents"],
                                                       "nodes": s["nodes"]}, w.id)
         return Response(status_code=204)
-    _owner(w)
-    if p.kind != "human":
-        raise ApiError(403, "forbidden", "a person changes the workspace's catalogue, not an agent")
+    _changer(w, p, "change its catalogue of extensions")
     with core_db.transaction(c):
         n = extension_releases.remove(c, w.id, ext)
         if n:

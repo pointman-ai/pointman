@@ -5,8 +5,7 @@ MCP servers are extensions, and an extension is on every node unless it says whi
   (Spacesheep, Rota) has one once it's installed from the apps or `pm add` (extension_scopes); until then it's
   where its nodes run it now.
 - **A node that connects** is sent the installs its scope says it's missing (`extension.install` jobs), once for
-  each change of scope: its own allowlist still decides, and a node that says no isn't asked again until the
-  scope changes.
+  each change of scope: a node that says no isn't asked again until the scope changes.
 - **A change** (an MCP server's record, a grant, an install, a sign-in) is a row of extension_changes, whose event
   `extension.updated` tells the apps which extension and how.
 """

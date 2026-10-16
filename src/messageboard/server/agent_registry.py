@@ -6,9 +6,8 @@ it's resident, and its limits.
   `node`), but never over settings someone edited in core (source `core`).
 - **Edited by owners and admins** (PATCH /v1/workspaces/{ws}/agents/{handle}), every change
   audited with what it was before.
-- **The node has the last word.** The registry says what's wanted; the node checks a wake against
-  its own allowlist (folder roots, clients) before running anything, so neither a compromised core
-  nor a stolen admin app can make a machine run an agent in an arbitrary folder.
+- **The node has the last word** on how a session acts (its permission mode and tools, node-allow.toml). The
+  registry says what's wanted, in any absolute folder (James, thread 649 [12181]).
 - **Behaviours** (docs/dev/behaviors.md) are extension ids switched on for the agent. Core sends them
   with each run it starts; the node adds only those it has installed and allowed to the wake prompt.
 - **MCP servers** are the workspace's (mcp_servers.py), each saying which agents it's for. `mcp_servers` here
@@ -292,7 +291,7 @@ def _named(handles: list[str]) -> str:
 def unregistered_records(agents: list[dict]) -> list[dict]:
     """Core's Needs you records for unregistered() agents (#board-eng [7940]), for the workspace's owners and
     admins: one per machine they run on (`agents/unregistered/<machine>`), whose Register button has that
-    machine's node register them (`agents.register`, checking each folder against its allowlist), and one for
+    machine's node register them (`agents.register`), and one for
     those nothing places (`agents/unregistered/unplaced`), registered from the CLI."""
     placed: dict[str, list[dict]] = {}
     unplaced = []

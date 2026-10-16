@@ -1,5 +1,5 @@
 """Node health on /v1 (node_health.py; thread 2255): what each node runs and what needs doing, and
-doing it. Members read it; owners and admins update and restart; a sign-in is its person's."""
+doing it. Members and nodes read it; owners, admins and nodes update and restart; a sign-in is its person's."""
 
 from __future__ import annotations
 
@@ -159,9 +159,10 @@ async def node_otlp_send(signal: str, request: Request, p=Depends(node)):
 
 @router.get("/workspaces/{ws}/health", response_model=list[NodeHealthOut], tags=["machines"])
 def health(request: Request, machine: str | None = None, all: bool = False, w: Workspace = Depends(workspace),
-           p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+           p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
     """Each node's health: by default only what needs something (an update, a sign-in, a restart) or is
-    failing; `all` for every part. `stale` when a node hasn't reported in over 3 hours."""
+    failing; `all` for every part. `stale` when a node hasn't reported in over 3 hours. A node reads it too
+    (`pm upgrade --nodes x`)."""
     out = node_health.nodes(c, w.id, catalogue(request, c, w.id), machine=machine, everything=all,
                             versions=extension_releases.versions(c, workspace_id=w.id))
     return [NodeHealthOut(machine=n["machine"], reported_at=iso(n["reported_at"]), stale=n["stale"],
@@ -169,10 +170,11 @@ def health(request: Request, machine: str | None = None, all: bool = False, w: W
 
 
 @router.post("/workspaces/{ws}/health/fix", response_model=list[HealthJobOut], status_code=201, tags=["machines"])
-def health_fix(body: HealthFix, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
+def health_fix(body: HealthFix, request: Request, w: Workspace = Depends(workspace), p=Depends(caller),
                c: sqlite3.Connection = Depends(conn)):
     """Fix one part or a batch: one job each (`health.fix`), followed like any job. Updating and
-    restarting are for owners and admins; a sign-in is for its person. All or none are queued."""
+    restarting are for owners and admins, and the workspace's nodes (`pm upgrade --nodes x`, with no card:
+    James, thread 649 [12177]); a sign-in is for its person. All or none are queued."""
     if w.role == "guest":
         raise ApiError(403, "forbidden", "guests read node health")
     with core_db.transaction(c):
