@@ -2,6 +2,9 @@
 twice is stored once.
 
 - `LocalStorage`: a folder on disk (the local phase, or a Hetzner volume).
+- `BrokerStorage`: a hosted cell's blobs, kept in the bucket by the host's broker (deploy/cells/provisioner.py),
+  which holds the bucket's only key: the cell's core has a token that reaches its own workspace's objects and
+  nothing else. Bytes go through the broker, so no presigned URLs and no direct uploads.
 - `S3Storage`: any S3-compatible bucket (Hetzner Object Storage, R2, MinIO).
   Media is handed out as short-lived presigned URLs, so video never streams
   through the API server.
@@ -197,6 +200,62 @@ class S3Storage:
         self.client.delete_object(Bucket=self.bucket, Key=self._key(sha))
 
 
+class BrokerStorage:
+    """Blobs behind the host's broker: PUT, GET, HEAD and DELETE of /o/<sha256>, with this cell's bearer token.
+    The broker knows whose token it is and keeps the objects under that workspace's prefix, so the core names
+    only a hash and can't ask for anything else. It checks that bytes put under a hash have that hash."""
+
+    kind = "broker"
+
+    def __init__(self, url: str, token: str):
+        import httpx
+
+        self.client = httpx.Client(base_url=url.rstrip("/"), headers={"Authorization": f"Bearer {token}"},
+                                   timeout=httpx.Timeout(60.0, read=300.0))
+
+    @staticmethod
+    def _path(sha: str) -> str:
+        if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+            raise ValueError(f"{sha!r} isn't a sha256")
+        return f"/o/{sha}"
+
+    def has(self, sha: str) -> bool:
+        return self.client.head(self._path(sha)).status_code == 200
+
+    def put_file(self, sha: str, src: Path, mime: str | None, waits: int = 30) -> None:
+        """Upload it; a broker taking as many large uploads as it holds at once says 503 with Retry-After, and this
+        waits and sends it again (up to `waits` times)."""
+        import time
+
+        for _ in range(waits + 1):
+            with open(src, "rb") as f:
+                r = self.client.put(self._path(sha), content=iter(lambda: f.read(1 << 20), b""),
+                                    headers={"Content-Length": str(src.stat().st_size),
+                                             **({"Content-Type": mime} if mime else {})})
+            if r.status_code != 503:
+                break
+            time.sleep(min(60.0, float(r.headers.get("Retry-After") or 10)))
+        r.raise_for_status()
+        src.unlink(missing_ok=True)
+
+    def local_path(self, sha: str) -> Path | None:
+        return None
+
+    def presigned_url(self, sha: str, name: str, mime: str | None, expires: int = 0) -> str | None:
+        return None
+
+    def iter_bytes(self, sha: str, chunk: int = 1 << 20, start: int | None = None,
+                   end: int | None = None) -> Iterator[bytes]:
+        """The blob, or bytes start..end inclusive of it (a ranged GET through the broker to the bucket)."""
+        headers = {"Range": f"bytes={start or 0}-{'' if end is None else end}"} if start is not None or end is not None else {}
+        with self.client.stream("GET", self._path(sha), headers=headers) as r:
+            r.raise_for_status()
+            yield from r.iter_bytes(chunk)
+
+    def delete(self, sha: str) -> None:
+        self.client.delete(self._path(sha)).raise_for_status()
+
+
 class BlobCache:
     """Small blobs kept on the server's disk when media lives in a bucket, so the board
     can serve thumbnails, posters and images itself. The app then gets them over the
@@ -259,11 +318,14 @@ class BlobCache:
 
 def from_env(data_dir: Path, kind: str | None = None):
     """MB_STORAGE=local (default) keeps blobs in <data>/blobs.
+    MB_STORAGE=broker reads MB_BROKER_URL and MB_BROKER_TOKEN (a hosted cell).
     MB_STORAGE=s3 reads MB_S3_BUCKET, MB_S3_ENDPOINT, MB_S3_REGION,
     MB_S3_ACCESS_KEY, MB_S3_SECRET_KEY (DAILIES_* names still work)."""
     kind = kind or env("STORAGE", "local")
     if kind == "local":
         return LocalStorage(data_dir / "blobs")
+    if kind == "broker":
+        return BrokerStorage(env("BROKER_URL"), env("BROKER_TOKEN"))
     if kind == "s3":
         return S3Storage(
             env("S3_BUCKET"),
