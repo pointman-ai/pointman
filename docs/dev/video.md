@@ -48,8 +48,11 @@ Four parts, built together against this page:
     (a random id the app picks; core passes it on and binds the pane's id to it). Core checks each field
     against the request; the node checks the signature and each field against `pane.open`'s params, as
     §4 says for terminal opens.
-  - **Core** refuses a `video` pane's open without a `sealed_key` or without a device signature (422 and
-    403), and a `sealed_key` on any other format (422). Who may open one: anyone who may use the
+  - **Core** refuses a `video` pane's open without `machine` (its key is sealed to one machine), without a
+    `sealed_key` or `open_id` (422), or without a device signature that checks (403), and a `sealed_key`,
+    `open_id` or `signed` on any other format (422). It reads the format from the manifest in its
+    catalogue; a pane the catalogue doesn't know (an extension a node runs from a folder of its own) counts
+    as video when its open brings a key (vidcore, [11785]). Who may open one: anyone who may use the
     extension, as for every pane. A video pane is its opener's only.
   - Core passes `sealed_key` in `pane.open`'s params to the node and keeps it nowhere else.
   - **No snapshot:** core never sees a frame, so a video pane has none. A restored layout opens it again.
@@ -125,7 +128,8 @@ u16 BE  height
   `term_ctl` does. Core doesn't close a video pane as idle while it's direct.
 - **No viewer for 60 s** (no path attached): the node closes the pane, `closed {reason: "no_viewer"}`,
   and tells the extension `pane.close`.
-- The node's `closed` carries `bytes_down`, which core records.
+- The node's `closed` carries `bytes_down`, which core records (`panes.bytes_down` and the audit), also when
+  it arrives after a close the app or core made: core waits 60 s for it.
 
 ## Between the extension and the node
 
