@@ -95,8 +95,11 @@ attaches within 10 s, the app says "No direct path to <machine>" and keeps tryin
   first, then the same JSON lines; after attaching, frames as below.
 
 **A frame** (node to app): on the listener one binary WebSocket message; on iroh a 4-byte big-endian length
-then that many bytes. Either way the bytes are ChaCha20-Poly1305 under the pane's key, nonce = big-endian
-u32 `1` (node→app) ‖ big-endian u64 `seq`, no associated data, sealing:
+then that many bytes. Either way the bytes are `nonce (12) ‖ ciphertext ‖ tag (16)` (CryptoKit's
+`combined`): ChaCha20-Poly1305 under the pane's key, nonce = big-endian u32 `1` (node→app) ‖ big-endian
+u64 `seq`, no associated data. The nonce goes in the clear so the app can read `seq` before any crypto and
+drop a stale frame unopened (vidapps, [11663]). The app refuses a nonce whose direction isn't `1`, and a
+frame whose inner `seq` isn't the nonce's. The ciphertext seals:
 
 ```
 u64 BE  captured_ms   (Unix time the extension captured it, in ms)
