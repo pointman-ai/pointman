@@ -10,7 +10,9 @@ struct ThisMacSection: View {
     @State private var checking: NodePin?
 
     private var pin: NodePin { NodePin.of(model.myDevices) }
-    private var on: Bool { node.status == .on || node.status == .needsApproval }
+    /// the switch: on once set up and running, or while it waits for Login Items. A job running with no agent.toml
+    /// (the app quit before setting it up) reads off, and the switch finishes it (loupe, 9927 [11845])
+    private var on: Bool { (node.status == .on && node.setUpFor != nil) || node.status == .needsApproval }
 
     var body: some View {
         Section {
@@ -23,7 +25,7 @@ struct ThisMacSection: View {
                     .disabled(node.busy || model.api == nil || wrongBoard)
                     .settingStop(SettingsItem.thisMac.id, activate: { switchTo(!on) })
                     .accessibilityIdentifier("this-mac-node")
-                if node.status == .off && node.setUpFor == nil {
+                if node.setUpFor == nil && node.status != .needsApproval {
                     LabeledContent("Its name among your machines", value: name)
                 }
                 LabeledContent("Node", value: stateLine)
@@ -57,7 +59,7 @@ struct ThisMacSection: View {
     private var stateLine: String {
         if node.busy { return "Setting up…" }
         switch node.status {
-        case .on: return "Running, at login too"
+        case .on: return node.setUpFor == nil ? "Not set up yet" : "Running, at login too"
         case .needsApproval: return "Waiting for its switch in Login Items"
         case .off: return node.setUpFor == nil ? "Not set up" : "Off"
         case .notCarried: return ""
@@ -70,6 +72,9 @@ struct ThisMacSection: View {
         }
         if wrongBoard, let server = node.setUpFor {
             return "This Mac's node is set up for \(URL(string: server)?.host() ?? server), not this board."
+        }
+        if node.status == .on, node.setUpFor == nil {
+            return "Its job is under Login Items, but this Mac isn't set up yet: turn it on to finish."
         }
         if node.status == .off, node.setUpFor != nil {
             return "This Mac's node is set up already (`pointman init`). Turned on here, Pointman runs it instead: the same settings, under Login Items."
