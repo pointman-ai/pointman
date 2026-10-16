@@ -573,8 +573,7 @@ internal protocol APIProtocol: Sendable {
     /// Remove one of the workspace's MCP servers (204): the agents it was for restart without it when each is next
     /// idle; its secrets stay in the vault, and sign-ins with it. Or take an extension from its own repo out of the
     /// workspace's catalogue, every version (`{removed, versions}`): nodes that have it keep it until it's removed
-    /// there, and GitHub's next release adds it again. Owners and admins; an extension from its own repo, also one of
-    /// the workspace's nodes.
+    /// there, and GitHub's next release adds it again. Owners and admins, or one of the workspace's nodes.
     ///
     /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{ext}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeExtension)`.
@@ -615,11 +614,12 @@ internal protocol APIProtocol: Sendable {
     func uninstallExtension(_ input: Operations.UninstallExtension.Input) async throws -> Operations.UninstallExtension.Output
     /// Put Mcp Server
     ///
-    /// An MCP server for the workspace's agents (owners and admins), whole: a new one, or the one of that name
-    /// replaced. Its headers (http) or env (stdio) name vault secrets you may use (secret:NAME), never values. Left
-    /// out, `nodes` is "all". Never its agents: a replaced one keeps its grants, and a new one has those its name was
-    /// granted before (Allow, request_access), else none until PUT …/agents/{handle}. Each node with an agent it
-    /// changes for writes that agent's MCP config again and restarts its session when it's next idle.
+    /// An MCP server for the workspace's agents (owners and admins, or one of the workspace's nodes: `pm add
+    /// --url`, with no card; James, thread 649 [12198]), whole: a new one, or the one of that name replaced. Its
+    /// headers (http) or env (stdio) name vault secrets you may use (secret:NAME), never values. Left out, `nodes` is
+    /// "all". Never its agents: a replaced one keeps its grants, and a new one has those its name was granted before
+    /// (Allow, request_access), else none until PUT …/agents/{handle}. Each node with an agent it changes for writes
+    /// that agent's MCP config again and restarts its session when it's next idle.
     ///
     /// - Remark: HTTP `PUT /workspaces/{ws}/extensions/{name}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{name}/put(putMcpServer)`.
@@ -2698,8 +2698,7 @@ extension APIProtocol {
     /// Remove one of the workspace's MCP servers (204): the agents it was for restart without it when each is next
     /// idle; its secrets stay in the vault, and sign-ins with it. Or take an extension from its own repo out of the
     /// workspace's catalogue, every version (`{removed, versions}`): nodes that have it keep it until it's removed
-    /// there, and GitHub's next release adds it again. Owners and admins; an extension from its own repo, also one of
-    /// the workspace's nodes.
+    /// there, and GitHub's next release adds it again. Owners and admins, or one of the workspace's nodes.
     ///
     /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{ext}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeExtension)`.
@@ -2778,11 +2777,12 @@ extension APIProtocol {
     }
     /// Put Mcp Server
     ///
-    /// An MCP server for the workspace's agents (owners and admins), whole: a new one, or the one of that name
-    /// replaced. Its headers (http) or env (stdio) name vault secrets you may use (secret:NAME), never values. Left
-    /// out, `nodes` is "all". Never its agents: a replaced one keeps its grants, and a new one has those its name was
-    /// granted before (Allow, request_access), else none until PUT …/agents/{handle}. Each node with an agent it
-    /// changes for writes that agent's MCP config again and restarts its session when it's next idle.
+    /// An MCP server for the workspace's agents (owners and admins, or one of the workspace's nodes: `pm add
+    /// --url`, with no card; James, thread 649 [12198]), whole: a new one, or the one of that name replaced. Its
+    /// headers (http) or env (stdio) name vault secrets you may use (secret:NAME), never values. Left out, `nodes` is
+    /// "all". Never its agents: a replaced one keeps its grants, and a new one has those its name was granted before
+    /// (Allow, request_access), else none until PUT …/agents/{handle}. Each node with an agent it changes for writes
+    /// that agent's MCP config again and restarts its session when it's next idle.
     ///
     /// - Remark: HTTP `PUT /workspaces/{ws}/extensions/{name}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{name}/put(putMcpServer)`.
