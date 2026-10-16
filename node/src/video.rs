@@ -62,7 +62,8 @@ pub fn seal(cipher: &ChaCha20Poly1305, seq: u64, captured_ms: u64, width: u16, h
     out.extend_from_slice(&height.to_be_bytes());
     out.extend_from_slice(jpeg);
     // sealed where it lies: a frame can be megabytes
-    let tag = cipher.encrypt_in_place_detached(Nonce::from_slice(&n), b"", &mut out[12..]).expect("sealing never fails");
+    let tag =
+        cipher.encrypt_in_place_detached(Nonce::from_slice(&n), b"", &mut out[12..]).expect("sealing never fails");
     out.extend_from_slice(&tag);
     out
 }
@@ -166,7 +167,8 @@ impl Video {
         if about > MAX_FRAME + 3 {
             return Err(Dropped::TooBig(about));
         }
-        let captured = p["captured_ms"].as_u64().ok_or_else(|| Dropped::Bad("captured_ms isn't a time in ms".into()))?;
+        let captured =
+            p["captured_ms"].as_u64().ok_or_else(|| Dropped::Bad("captured_ms isn't a time in ms".into()))?;
         let dim = |k: &str| p[k].as_u64().and_then(|n| u16::try_from(n).ok()).filter(|n| *n > 0);
         let (Some(width), Some(height)) = (dim("width"), dim("height")) else {
             return Err(Dropped::Bad("its width and height aren't 1–65535".into()));
@@ -367,8 +369,14 @@ mod tests {
         let attach = direct::attach_key_for(Proto::Video, &key);
         assert_eq!(hex(&attach), "b46a5827981dd50a2d78a7106f7817700b6ed3b0404b0e33f751779ca3bb2662");
         let (node, app): (Vec<u8>, Vec<u8>) = ((16..32).collect(), (32..48).collect());
-        assert_eq!(B64.encode(direct::proof(&attach, "app", &node, "pane_31")), "9fBCl7AeN4bh4ukPztTMp8v3lzPqKrSQ8CeG4SoKk90=");
-        assert_eq!(B64.encode(direct::proof(&attach, "node", &app, "pane_31")), "YoDhlcc086VOrJmvIaqzrLJpZdoMfC1HT5Dzq/15pGA=");
+        assert_eq!(
+            B64.encode(direct::proof(&attach, "app", &node, "pane_31")),
+            "9fBCl7AeN4bh4ukPztTMp8v3lzPqKrSQ8CeG4SoKk90="
+        );
+        assert_eq!(
+            B64.encode(direct::proof(&attach, "node", &app, "pane_31")),
+            "YoDhlcc086VOrJmvIaqzrLJpZdoMfC1HT5Dzq/15pGA="
+        );
         assert_ne!(direct::attach_key_for(Proto::Video, &key), direct::attach_key(&key), "a terminal's is another");
     }
 
@@ -438,8 +446,11 @@ mod tests {
         let (video, mut events) = Video::new("pane_1", &[4; 32]);
         video.control(&json!({"t": "video_ctl", "id": "pane_1", "op": "hint", "max_fps": 0, "max_width": 640}));
         assert_eq!(events.try_recv().unwrap(), Event::Hint(json!({"kind": "hint", "max_fps": 0, "max_width": 640})));
-        for bad in [json!({"op": "hint", "max_fps": -1, "max_width": 640}), json!({"op": "hint", "max_fps": 15}),
-                    json!({"op": "zoom", "max_fps": 15, "max_width": 640})] {
+        for bad in [
+            json!({"op": "hint", "max_fps": -1, "max_width": 640}),
+            json!({"op": "hint", "max_fps": 15}),
+            json!({"op": "zoom", "max_fps": 15, "max_width": 640}),
+        ] {
             video.control(&bad);
             assert!(events.try_recv().is_err(), "{bad}");
         }

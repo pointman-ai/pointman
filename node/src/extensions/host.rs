@@ -636,7 +636,9 @@ impl Host {
                     Some(slot) => {
                         slot.put(p);
                     }
-                    None => debug!("extension {}: a frame for pane {pane:?}, which isn't a video pane open here", self.id),
+                    None => {
+                        debug!("extension {}: a frame for pane {pane:?}, which isn't a video pane open here", self.id)
+                    }
                 }
                 return None;
             }

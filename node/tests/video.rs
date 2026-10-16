@@ -16,7 +16,7 @@ use chacha20poly1305::{ChaCha20Poly1305, Key, Nonce};
 use futures_util::{SinkExt, StreamExt};
 use mock::{Ctl, Event, Mock, Node, Opts, Scratch, TOKEN};
 use serde_json::{json, Value};
-use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -353,7 +353,8 @@ struct WsPath {
 
 impl WsPath {
     async fn connect(port: u16) -> WsPath {
-        let ws = tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/video")).await.expect("the listener").0;
+        let ws =
+            tokio_tungstenite::connect_async(format!("ws://127.0.0.1:{port}/video")).await.expect("the listener").0;
         WsPath { ws }
     }
 
@@ -458,20 +459,29 @@ async fn a_signed_video_pane_sends_its_frames_direct() {
         last = Some(seq);
     }
     // none through core
-    assert!(
-        frame(&mut core, 0.5, |f| f["t"] == "pane" && f["id"] == p).await.is_none(),
-        "a video frame through core"
-    );
+    assert!(frame(&mut core, 0.5, |f| f["t"] == "pane" && f["id"] == p).await.is_none(), "a video frame through core");
 
     // the app's hint goes to the extension as pane.input; one out of range doesn't
     path.send(&json!({"t": "video_ctl", "id": p, "op": "hint", "max_fps": 5, "max_width": 640})).await;
     path.send(&json!({"t": "video_ctl", "id": p, "op": "hint", "max_fps": -3, "max_width": 640})).await;
     path.send(&json!({"t": "video_ctl", "id": p, "op": "hint", "max_fps": 0, "max_width": 0})).await;
-    assert!(heard(&dir, r#"input pane_31 0 {"kind": "hint", "max_fps": 5, "max_width": 640}"#).await, "{}", ext_log(&dir));
-    assert!(heard(&dir, r#"input pane_31 1 {"kind": "hint", "max_fps": 0, "max_width": 0}"#).await, "{}", ext_log(&dir));
+    assert!(
+        heard(&dir, r#"input pane_31 0 {"kind": "hint", "max_fps": 5, "max_width": 640}"#).await,
+        "{}",
+        ext_log(&dir)
+    );
+    assert!(
+        heard(&dir, r#"input pane_31 1 {"kind": "hint", "max_fps": 0, "max_width": 0}"#).await,
+        "{}",
+        ext_log(&dir)
+    );
     // paused (the stand-in honours it), then back
     path.send(&json!({"t": "video_ctl", "id": p, "op": "hint", "max_fps": 15, "max_width": 1280})).await;
-    assert!(heard(&dir, r#"input pane_31 2 {"kind": "hint", "max_fps": 15, "max_width": 1280}"#).await, "{}", ext_log(&dir));
+    assert!(
+        heard(&dir, r#"input pane_31 2 {"kind": "hint", "max_fps": 15, "max_width": 1280}"#).await,
+        "{}",
+        ext_log(&dir)
+    );
 
     // a second path gets the same frames; dropping one leaves the other, and the extension hears each count
     let mut second = WsPath::attach(port, &app, p).await;
@@ -573,7 +583,11 @@ async fn opens_and_attaches_that_dont_prove_the_key_are_refused() {
     assert_eq!(report(&core, 922).await["status"], "failed");
 
     // attaches: a proof under another key, a terminal's attach on /video, a pane that isn't open here
-    for (key, id, t) in [([9u8; 32], "pane_44", "video_attach"), (app.key, "pane_44", "term_attach"), (app.key, "pane_47", "video_attach")] {
+    for (key, id, t) in [
+        ([9u8; 32], "pane_44", "video_attach"),
+        (app.key, "pane_44", "term_attach"),
+        (app.key, "pane_47", "video_attach"),
+    ] {
         let mut p = WsPath::connect(port).await;
         let hello = p.text(5.0).await.expect("hello");
         let theirs = B64.decode(hello["challenge"].as_str().unwrap()).unwrap();
@@ -633,7 +647,10 @@ async fn a_pane_nobody_watches_closes() {
     open_video(&mut core, &node, &ctl, app.open(&phone, 941, "pane_61", json!({}), 41, |_| {})).await;
     let started = tokio::time::Instant::now();
     let closed = ctl_frame(&mut core, &node, "pane_61", "closed", 6.0).await;
-    assert_eq!(closed, json!({"t": "pane_ctl", "id": "pane_61", "op": "closed", "reason": "no_viewer", "bytes_down": 0}));
+    assert_eq!(
+        closed,
+        json!({"t": "pane_ctl", "id": "pane_61", "op": "closed", "reason": "no_viewer", "bytes_down": 0})
+    );
     assert!(started.elapsed() >= Duration::from_millis(1500), "{:?}", started.elapsed());
     assert!(heard(&dir, "close pane_61 no_viewer").await, "{}", ext_log(&dir));
 
@@ -645,7 +662,10 @@ async fn a_pane_nobody_watches_closes() {
     while tokio::time::Instant::now() < until {
         assert!(path.binary(2.0).await.is_some(), "frames while watched");
     }
-    assert!(frame(&mut core, 0.1, |f| f["op"] == "closed" && f["id"] == "pane_62").await.is_none(), "closed while watched");
+    assert!(
+        frame(&mut core, 0.1, |f| f["op"] == "closed" && f["id"] == "pane_62").await.is_none(),
+        "closed while watched"
+    );
     drop(path);
     let left = tokio::time::Instant::now();
     let closed = ctl_frame(&mut core, &node, "pane_62", "closed", 6.0).await;
@@ -661,7 +681,8 @@ async fn frames_over_4_mib_are_dropped_and_said_once() {
     let phone = Phone::new(7);
     let (mut core, node, ctl) = ready(&dir, &phone, &[]).await;
     let app = App::new(&dir, 71);
-    let (port, _) = open_video(&mut core, &node, &ctl, app.open(&phone, 951, "pane_71", json!({"mode": "big"}), 51, |_| {})).await;
+    let (port, _) =
+        open_video(&mut core, &node, &ctl, app.open(&phone, 951, "pane_71", json!({"mode": "big"}), 51, |_| {})).await;
     let mut path = WsPath::attach(port, &app, "pane_71").await;
     let wire = path.binary(5.0).await.expect("the frames after it");
     let (seq, _, _, _, jpeg) = app.open_frame(&wire);
@@ -751,7 +772,10 @@ async fn a_path_over_iroh_carries_frames_and_answers_pings() {
     path.line(&attach_line(&app.key, p, &theirs, &ours, "video_attach")).await;
     let attached = path.next_line(5.0).await.expect("video_attached");
     assert_eq!(attached["t"], "video_attached");
-    assert_eq!(B64.decode(attached["proof"].as_str().unwrap()).unwrap(), proof(&attach_key(&app.key), "node", &ours, p));
+    assert_eq!(
+        B64.decode(attached["proof"].as_str().unwrap()).unwrap(),
+        proof(&attach_key(&app.key), "node", &ours, p)
+    );
     assert_eq!(ctl_frame(&mut core, &node, p, "direct", 5.0).await["on"], true);
     let mut last = None;
     for _ in 0..5 {
@@ -762,7 +786,11 @@ async fn a_path_over_iroh_carries_frames_and_answers_pings() {
     }
     // the pane paused: frames stop, and a ping is answered with an empty frame
     path.line(&json!({"t": "video_ctl", "id": p, "op": "hint", "max_fps": 0, "max_width": 0})).await;
-    assert!(heard(&dir, r#"input pane_81 0 {"kind": "hint", "max_fps": 0, "max_width": 0}"#).await, "{}", ext_log(&dir));
+    assert!(
+        heard(&dir, r#"input pane_81 0 {"kind": "hint", "max_fps": 0, "max_width": 0}"#).await,
+        "{}",
+        ext_log(&dir)
+    );
     while path.frame(0.5).await.is_some() {}
     path.line(&json!({"t": "ping"})).await;
     assert_eq!(path.frame(3.0).await, Some(vec![]), "a pong: an empty frame");

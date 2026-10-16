@@ -62,9 +62,9 @@ use tracing::{debug, info, warn};
 
 use super::host::{Host, PaneNote};
 use crate::jobs::Outcome;
-use crate::video::{self, Video};
 use crate::proto::Command;
 use crate::stream::{Stream, MAX_FRAME};
+use crate::video::{self, Video};
 
 /// The command kind this module answers.
 pub const OPEN_KIND: &str = "pane.open";
@@ -1551,8 +1551,9 @@ impl Panes {
         let open = p["open"].as_str().unwrap_or_default();
         let host = host.ok_or_else(|| format!("{ext} doesn't run on {}", self.machine))?;
         let decl = host.manifest.pane(open).ok_or_else(|| format!("{open:?} isn't one of {ext}'s panes"))?;
-        let format = Format::parse(&decl.format)
-            .ok_or_else(|| format!("{ext}'s {open} pane has the format {:?}: blocks, board, page or video", decl.format))?;
+        let format = Format::parse(&decl.format).ok_or_else(|| {
+            format!("{ext}'s {open} pane has the format {:?}: blocks, board, page or video", decl.format)
+        })?;
         let mut map = self.open.lock().unwrap();
         if map.contains_key(id) {
             return Err(format!("pane {id} is already open"));
