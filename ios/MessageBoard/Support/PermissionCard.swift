@@ -53,6 +53,17 @@ enum PermissionSigning {
     }
 }
 
+extension Notification.Name {
+    /// A permission card's keys from the thread (the Mac's selected post): `object` is a PermissionCardKey.
+    static let permissionCardKey = Notification.Name("permissionCardKey")
+}
+
+/// A selected post's A or N, for its permission card.
+struct PermissionCardKey {
+    let message: Int
+    let allow: Bool
+}
+
 struct PermissionCard: View {
     @Environment(AppModel.self) private var model
     let message: Message
@@ -106,9 +117,9 @@ struct PermissionCard: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("permission-card")
         .task(id: p.state) { if p.isAdding { await follow() } }
-        // by keyboard: the thread's selected post, A approves, N says not now (FolderCard's keys)
+        // by keyboard: the thread's selected post, A approves, N says not now
         .onReceive(NotificationCenter.default.publisher(for: .permissionCardKey)) { note in
-            guard let key = note.object as? FolderCardKey, key.message == message.id, canDecide, !sending else { return }
+            guard let key = note.object as? PermissionCardKey, key.message == message.id, canDecide, !sending else { return }
             Task { if key.allow { await approve() } else { await decline() } }
         }
     }

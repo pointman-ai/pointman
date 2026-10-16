@@ -246,8 +246,7 @@ enum McpText {
     }
 
     /// Where a machine's node doesn't give it to its agents, from node health's `mcp-server/<name>` parts (mcpnode,
-    /// thread 10562 [10612]): `stopped`, a stdio server where the machine doesn't run them (someone chose that);
-    /// `failing`, a secret not there yet or won't open. Each with its `why`, a sentence for people.
+    /// thread 10562 [10612]): `stopped`, turned off there; `failing`, a secret not there yet or won't open. Each with its `why`, a sentence for people.
     static func notRunning(_ s: McpServer, health: [BoardV1.NodeHealth]) -> [(text: String, failing: Bool)] {
         health.compactMap { m in
             guard let p = m.parts.first(where: { $0.id == "mcp-server/\(s.name)" }), let state = p.state, state != "ok" else { return nil }

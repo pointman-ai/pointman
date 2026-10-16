@@ -206,7 +206,6 @@ targets:
         group: Shared
       # a permission rule asked for in a machine's settings.json, and its lists (MB-336, MB-337)
       - path: ../ios/MessageBoard/Support/PermissionCard.swift
-      - path: ../ios/MessageBoard/Support/FolderCard.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/PermissionLists.swift
         group: Shared
@@ -334,7 +333,6 @@ targets:
       - path: ../ios/MessageBoardTests/SidebarLayoutTests.swift
       # a permission request's signed payload and card (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/PermissionCardTests.swift
-      - path: ../ios/MessageBoardTests/FolderCardTests.swift
       # who else may use a secret, as typed in its add card (shared with the iOS tests)
       - path: ../ios/MessageBoardTests/SecretHandlesTests.swift
       # Today's cards done by a swipe (shared with the iOS tests)

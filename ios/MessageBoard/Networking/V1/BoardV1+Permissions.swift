@@ -51,34 +51,4 @@ extension BoardV1 {
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
-
-    // MARK: a spawn's folder (James, 1018 [6064]; FolderCard)
-
-    func folderCard(_ id: String, in ws: String) async throws -> SpawnFolderCard {
-        switch try await client.getFolder(path: .init(fold: id, ws: ws)) {
-        case .ok(let ok): return V1Models.folder(try ok.body.json)
-        case .unprocessableContent: throw Failure.invalid("Core couldn't read that card.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
-    /// Allows it with `folder.allow` signed by this device: the machine's node checks the signature, adds the
-    /// folder and the agent starts there. 409: answered already, or its node isn't taking folders.
-    func allowFolder(_ id: String, signed: SignedRequest, in ws: String) async throws -> SpawnFolderCard {
-        let body = Components.Schemas.FolderApproval(signed: Self.signed(signed))
-        switch try await client.allowFolder(path: .init(fold: id, ws: ws), body: .json(body)) {
-        case .ok(let ok): return V1Models.folder(try ok.body.json)
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
-
-    /// Not now: the agent starts in its node's own folder. 409 if it was answered already.
-    func declineFolder(_ id: String, in ws: String) async throws -> SpawnFolderCard {
-        switch try await client.declineFolder(path: .init(fold: id, ws: ws)) {
-        case .ok(let ok): return V1Models.folder(try ok.body.json)
-        case .unprocessableContent: throw Failure.invalid("Core couldn't take that.")
-        case .undocumented(let status, let payload): throw await Failure(status, payload)
-        }
-    }
 }

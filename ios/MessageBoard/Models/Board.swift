@@ -389,8 +389,6 @@ struct Message: Codable, Hashable, Identifiable {
     var question: SessionQuestion? = nil
     /// a permission rule asked for in a machine's ~/.claude/settings.json, approved signed (Support/PermissionCard.swift)
     var permission: PermissionRequest? = nil
-    /// a spawn into a folder its node doesn't allow yet (kind `folder`): an owner allows it, signed (FolderCard)
-    var folder: SpawnFolderCard? = nil
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }

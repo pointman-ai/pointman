@@ -861,11 +861,10 @@ final class AppModel {
                 if threadPresent[thread] != here { threadPresent[thread] = here }
             case "thread.created", "post.created":
                 threadRevs[thread] = e.cursor
-            case "post.edited", "reaction.changed", "question.updated", "permission.updated", "folder.updated":   // cards follow their pane, or their node
+            case "post.edited", "reaction.changed", "question.updated", "permission.updated":   // cards follow their pane, or their node
                 guard let post = e.post, var m = V1Models.message(post) else { break }
                 if let q = e.question { m.question = V1Models.question(q) }
                 if let p = e.permission { m.permission = V1Models.permission(p) }
-                if let f = e.folder { m.folder = V1Models.folder(f) }
                 var list = edited[thread] ?? []
                 list.removeAll { $0.id == m.id }
                 list.append(m)

@@ -740,12 +740,10 @@ struct ThreadView: View {
     /// A selected post's keys that aren't keys.toml's: a card's answer.
     private func cardKey(_ press: KeyPress, _ m: Message) -> KeyPress.Result {
         switch press.characters.lowercased() {
-        case "a" where m.folder?.isOpen == true || m.permission?.isOpen == true,
-             "n" where m.folder?.isOpen == true || m.permission?.isOpen == true:
-            // a card's answer by keyboard (James, 5179 [5994]): A allows or approves, N says not now
+        case "a" where m.permission?.isOpen == true, "n" where m.permission?.isOpen == true:
+            // a card's answer by keyboard (James, 5179 [5994]): A approves, N says not now
             let allow = press.characters.lowercased() == "a"
-            if m.folder?.isOpen == true { NotificationCenter.default.post(name: .folderCardKey, object: FolderCardKey(message: m.id, allow: allow)) }
-            if m.permission?.isOpen == true { NotificationCenter.default.post(name: .permissionCardKey, object: FolderCardKey(message: m.id, allow: allow)) }
+            NotificationCenter.default.post(name: .permissionCardKey, object: PermissionCardKey(message: m.id, allow: allow))
         default:
             return .ignored
         }

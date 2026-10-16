@@ -60,13 +60,6 @@ enum V1Models {
                           askedBy: p.askedBy, state: p.state, decidedBy: p.decidedBy, device: p.device, result: p.result)
     }
 
-    /// A spawn into a folder its node doesn't allow yet, on its post (James, 1018 [6064]).
-    static func folder(_ f: Components.Schemas.SpawnFolder) -> SpawnFolderCard {
-        SpawnFolderCard(id: f.id, machine: f.machine, folder: f.folder, agent: f.agent, askedBy: f.askedBy, state: f.state,
-                        deadline: BoardV1.seconds(f.deadline), instead: f.instead, decidedBy: f.decidedBy, device: f.device,
-                        result: f.result)
-    }
-
     /// An agent's request for a secret on its post (core sends it as a plain object).
     static func secretRequest(_ r: Components.Schemas.PostOut.SecretRequestPayload) -> SecretRequest? {
         guard let data = try? JSONEncoder().encode(r) else { return nil }

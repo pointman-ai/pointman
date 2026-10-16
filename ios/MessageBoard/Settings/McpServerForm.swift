@@ -377,7 +377,7 @@ struct McpServerForm: View {
             if let p = draft.nameProblem ?? draft.urlProblem {
                 Text(p).foregroundStyle(Tone.needsYou)
             } else if draft.transport == .stdio {
-                Text("Each machine's node starts it for the agents there, if that machine allows it (`pointman allow --mcp-stdio on` there). Quote an argument with spaces in it.")
+                Text("Each machine's node starts it for the agents there. Quote an argument with spaces in it.")
             } else if adding {
                 Text("Agents see its tools under this name.")
             }

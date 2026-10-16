@@ -269,9 +269,6 @@ struct MessageRow: View {
                 if let permission = message.permission, !message.deleted {
                     PermissionCard(message: message, permission: permission)
                 }
-                if let folder = message.folder, !message.deleted {
-                    FolderCard(message: message, folder: folder)
-                }
                 if !message.attachments.isEmpty {
                     AttachmentsView(message: message)
                 }

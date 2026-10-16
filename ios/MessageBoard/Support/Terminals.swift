@@ -8,8 +8,7 @@ import SwiftUI
 // key only this app and the machine's node hold. The app makes a fresh
 // key, seals it to the machine's vault key with the vault's construction in a domain of its own
 // (Support/Secrets.swift; thread 2800 [3956]), and core relays the frames by id without ever being
-// able to read them (docs/dev/terminals.md). Owners only, signed by a device that's in, and each machine
-// opts in through its node-allow.toml. Shared with the Mac; Ghostty draws it (Support/TerminalGhostty.swift)
+// able to read them (docs/dev/terminals.md). Owners only, signed by a device that's in. Shared with the Mac; Ghostty draws it (Support/TerminalGhostty.swift)
 // in each app's views.
 
 /// Typing into a terminal (a shell, or a session's keys) is on (James, thread 2800 [3955]: "implement
@@ -254,7 +253,7 @@ enum TermFrame {
         case "": return "It closed."
         case "idle": return "Closed after 15 minutes with nothing typed or shown."
         case "exited", "exit": return "The shell exited."
-        case "not_allowed", "not allowed", "forbidden": return "That machine doesn't allow terminals. Its node-allow.toml needs `terminals = [\"session\", \"shell\"]`."
+        case "not_allowed", "not allowed", "forbidden": return "That machine's node refused it."
         case "no_session", "no pane", "not_found": return "That agent has no session open on its machine."
         case "app", "closed": return "You closed it."
         case "node gone", "node_gone", "node offline", "offline": return "The machine's node went offline."
@@ -1699,7 +1698,7 @@ struct OpenTerminalRow: View {
                 }
                 Text(machine.takesTerminals
                      ? "A shell on \(machine.machine), sealed between this device and it."
-                     : "\(machine.machine)'s node doesn't take terminals yet: it needs the Rust node on the stream, with terminals allowed in its node-allow.toml.")
+                     : "\(machine.machine)'s node doesn't take terminals yet: it needs the Rust node on the stream.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             .padding(.vertical, Space.xs)

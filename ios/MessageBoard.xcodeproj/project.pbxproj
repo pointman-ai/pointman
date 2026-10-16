@@ -75,7 +75,6 @@
 		44DF540E42336F0CC6C8C73D /* PermissionCardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4BB5175C6050C3D050CE0DF6 /* PermissionCardTests.swift */; };
 		45803512FC397AE47C99FE16 /* Drafts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 838BAA1F8845249B455077AF /* Drafts.swift */; };
 		459CF026FC59DC5A78155337 /* PaneLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 75AFB6ED6648C45CEDCCBBD4 /* PaneLayoutTests.swift */; };
-		45FF0223CFE83B363158A7CA /* FolderCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0C35D2CD7761FDB6E7ACFBD0 /* FolderCard.swift */; };
 		47EC1B994C2B999953B710F0 /* CardDeckTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1850031FA183863A43F493B3 /* CardDeckTests.swift */; };
 		49278D0678F7107B605772DF /* DeviceKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28811C22631B3ACBB0FF2631 /* DeviceKey.swift */; };
 		4D5AB406ADE740942BF92699 /* Machines.swift in Sources */ = {isa = PBXBuildFile; fileRef = 101CBDF5DCE52E75818ACAA6 /* Machines.swift */; };
@@ -163,7 +162,6 @@
 		99A94A8456AB72CD790F4823 /* InlineVideo.swift in Sources */ = {isa = PBXBuildFile; fileRef = B0BB091C7DF6CFB1C965993E /* InlineVideo.swift */; };
 		99C45B112A3118D66CC1C180 /* TodayStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBF870F12478F5D6AA86C175 /* TodayStore.swift */; };
 		9A1098A06B51991FA16BD6AE /* BoardV1+Engagements.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8B89EC1EC3BFC5DA1775F07C /* BoardV1+Engagements.swift */; };
-		9AE33FB8BA984A1945EC9636 /* FolderCardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33DBF6B618B4A9790023ECE7 /* FolderCardTests.swift */; };
 		A1D36FA282A527AACA6B2E14 /* PanelRoomTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C38CA228FFB10AC6AE0FD43 /* PanelRoomTests.swift */; };
 		A2C693765899E12FE4898CB0 /* DiskCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0F5FCDD537C75B07876B8C3F /* DiskCache.swift */; };
 		A2F426AAA553DFDC432556F8 /* Themes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 95BEEFAD0DC7049E3CFBC89E /* Themes.swift */; };
@@ -286,7 +284,6 @@
 		09941A0A75F973FC434CC479 /* TourUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TourUITests.swift; sourceTree = "<group>"; };
 		0A6B34DC8089B9C2A8DF3EE7 /* KeySettingsTouch.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeySettingsTouch.swift; sourceTree = "<group>"; };
 		0AA1763B3C000D123F5BF0D7 /* Tokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Tokens.swift; sourceTree = "<group>"; };
-		0C35D2CD7761FDB6E7ACFBD0 /* FolderCard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderCard.swift; sourceTree = "<group>"; };
 		0F05FAEE626F69721705F3F5 /* GanttSchedule.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = GanttSchedule.swift; sourceTree = "<group>"; };
 		0F5FCDD537C75B07876B8C3F /* DiskCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiskCache.swift; sourceTree = "<group>"; };
 		101CBDF5DCE52E75818ACAA6 /* Machines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Machines.swift; sourceTree = "<group>"; };
@@ -333,7 +330,6 @@
 		30855856C27EC599CF0B2E86 /* PanelLayoutBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelLayoutBridge.swift; sourceTree = "<group>"; };
 		3247CBA87F80FF088E3BE54F /* Today.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Today.swift; sourceTree = "<group>"; };
 		339C276C716E3FE016FD25B3 /* McpServerDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpServerDraft.swift; sourceTree = "<group>"; };
-		33DBF6B618B4A9790023ECE7 /* FolderCardTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FolderCardTests.swift; sourceTree = "<group>"; };
 		35765EBF765E722B695DF7C6 /* ScreenCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenCache.swift; sourceTree = "<group>"; };
 		38705D925AC501C0C5CB0BD4 /* MessageBoard.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = MessageBoard.entitlements; sourceTree = "<group>"; };
 		39DF7557A271CEC48746A28F /* KeyPickerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = KeyPickerTests.swift; sourceTree = "<group>"; };
@@ -784,7 +780,6 @@
 				FF0000FEA1F4D43BEF111953 /* ExtensionBlocks.swift */,
 				3A1053F1D8BB7672440CEC59 /* ExtensionForms.swift */,
 				76F887E1511EDD8A0AC0F969 /* Extensions.swift */,
-				0C35D2CD7761FDB6E7ACFBD0 /* FolderCard.swift */,
 				D41A2A41E766F3AB66127BFC /* Format.swift */,
 				A3F1BB581DDBA01AB67F156A /* Gantt.swift */,
 				C0741C9F24072B85916091EF /* GanttChart.swift */,
@@ -922,7 +917,6 @@
 				1A711BD4D3B998D167DC4CB2 /* DeviceKeyTests.swift */,
 				73112C636D4182EDCE9C9C78 /* EngagementsTests.swift */,
 				259BFD7671E53A9B8CC3DB48 /* EstimateTests.swift */,
-				33DBF6B618B4A9790023ECE7 /* FolderCardTests.swift */,
 				05BFF63BBE9CDBF5ED848672 /* GitHubTests.swift */,
 				801CCF85C093DA7A5F4FDC6C /* ImageSpeedTests.swift */,
 				4FF830EABA922B1E5B3F4918 /* KeysTests.swift */,
@@ -1169,7 +1163,6 @@
 				CA0B9209F478FD6625EAC432 /* ExtensionForms.swift in Sources */,
 				310E567721F70DE878EF56BA /* ExtensionPane.swift in Sources */,
 				439394CD15E73FC13963EA43 /* Extensions.swift in Sources */,
-				45FF0223CFE83B363158A7CA /* FolderCard.swift in Sources */,
 				0CC94F7325DF24B21D6BA37C /* Format.swift in Sources */,
 				0CC879D8DE3A735402A2377B /* Gantt.swift in Sources */,
 				6F2763A6F2E36F11A89D0DB6 /* GanttChart.swift in Sources */,
@@ -1315,7 +1308,6 @@
 				3C4438A4DA1434EA94A01A45 /* DeviceKeyTests.swift in Sources */,
 				F5A83A18A3637DE8178D3024 /* EngagementsTests.swift in Sources */,
 				DB0D18581F5C71FF04F92858 /* EstimateTests.swift in Sources */,
-				9AE33FB8BA984A1945EC9636 /* FolderCardTests.swift in Sources */,
 				7E9851C81A57A33827753329 /* GitHubTests.swift in Sources */,
 				815A7EE8E26A0F0A731EA8F1 /* ImageSpeedTests.swift in Sources */,
 				0FF02A69B4F67CADF7E9171B /* KeyPickerTests.swift in Sources */,
