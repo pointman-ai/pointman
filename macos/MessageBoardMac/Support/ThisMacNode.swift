@@ -54,14 +54,26 @@ final class ThisMacNode {
         refresh()
     }
 
-    var plist: URL { bundle.appending(path: "Contents/Library/LaunchAgents/\(Self.label).plist") }
-    var program: URL { bundle.appending(path: "Contents/MacOS/pointman-node") }
+    var plist: URL { Self.plist(in: bundle) }
+    var program: URL { Self.program(in: bundle) }
+
+    nonisolated static func plist(in bundle: URL) -> URL {
+        bundle.appending(path: "Contents/Library/LaunchAgents/\(label).plist")
+    }
+
+    nonisolated static func program(in bundle: URL) -> URL { bundle.appending(path: "Contents/MacOS/pointman-node") }
 
     /// Whether this build has the node in it. Nothing else here is read when it hasn't: no SMAppService, no
     /// agent.toml (keys-smoke draws this page).
-    var carried: Bool {
-        FileManager.default.isExecutableFile(atPath: program.path) && FileManager.default.fileExists(atPath: plist.path)
+    var carried: Bool { Self.carries(bundle) }
+
+    nonisolated static func carries(_ bundle: URL) -> Bool {
+        FileManager.default.isExecutableFile(atPath: program(in: bundle).path)
+            && FileManager.default.fileExists(atPath: plist(in: bundle).path)
     }
+
+    /// Whether the running app carries the node: Settings' search finds This Mac only then (SettingsItem.shown).
+    nonisolated static let inThisBuild = carries(Bundle.main.bundleURL)
 
     private var service: SMAppService { .agent(plistName: Self.label + ".plist") }
 

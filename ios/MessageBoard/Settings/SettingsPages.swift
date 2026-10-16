@@ -85,7 +85,7 @@ struct SettingsItem: Identifiable, Hashable {
         #if os(iOS)
         return !macOnly
         #else
-        return true
+        return id != SettingsItem.thisMac.id || ThisMacNode.inThisBuild     // drawn only by a build with the node
         #endif
     }
 }
