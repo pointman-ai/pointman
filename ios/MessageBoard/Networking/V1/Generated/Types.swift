@@ -325,7 +325,6 @@ internal protocol APIProtocol: Sendable {
     /// Edit Agent
     ///
     /// Change an agent's settings: owners and admins, through an app; audited with what they were.
-    /// The machine's node still checks any wake against its own allowlist (folders, clients).
     ///
     /// - Remark: HTTP `PATCH /workspaces/{ws}/agents/{handle}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/patch(editAgent)`.
@@ -561,10 +560,10 @@ internal protocol APIProtocol: Sendable {
     func listWorkspaceExtensions(_ input: Operations.ListWorkspaceExtensions.Input) async throws -> Operations.ListWorkspaceExtensions.Output
     /// Add To Catalogue
     ///
-    /// Add an extension from its own repo to the workspace's catalogue (owners and admins): core fetches
-    /// the release through the GitHub App, checks its extension.toml (the repo's id, the tag's version),
-    /// packs it and keeps it. Later releases come in by themselves, from GitHub's release events. Nodes
-    /// install it with `pointman add <id>`, or from the apps.
+    /// Add an extension from its own repo to the workspace's catalogue (owners and admins, or one of the
+    /// workspace's nodes: `pm add owner/repo`): core fetches the release through the GitHub App, checks its
+    /// extension.toml (the repo's id, the tag's version), packs it and keeps it. Later releases come in by themselves,
+    /// from GitHub's release events. Nodes install it with `pointman add <id>`, or from the apps.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/post(addToCatalogue)`.
@@ -574,18 +573,19 @@ internal protocol APIProtocol: Sendable {
     /// Remove one of the workspace's MCP servers (204): the agents it was for restart without it when each is next
     /// idle; its secrets stay in the vault, and sign-ins with it. Or take an extension from its own repo out of the
     /// workspace's catalogue, every version (`{removed, versions}`): nodes that have it keep it until it's removed
-    /// there, and GitHub's next release adds it again. Owners and admins.
+    /// there, and GitHub's next release adds it again. Owners and admins; an extension from its own repo, also one of
+    /// the workspace's nodes.
     ///
     /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{ext}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeExtension)`.
     func removeExtension(_ input: Operations.RemoveExtension.Input) async throws -> Operations.RemoveExtension.Output
     /// Install Extension
     ///
-    /// Add an extension to nodes (owners and admins): every node unless `nodes` names some. Each node there now is
-    /// sent a job: it fetches the package from core (the newest within `want`, which it keeps to from then on),
-    /// checks it, installs it in its own folder and starts it, if its own allowlist names it. A client (kind `client`)
-    /// it installs from npm instead, with no allowlist, unless its person installed one already (no `want`: npm's
-    /// newest). A node that's off, or joins later, is sent one when it connects. Follow each job.
+    /// Add an extension to nodes (owners and admins, or one of the workspace's nodes): every node unless `nodes`
+    /// names some. Each node there now is sent a job: it fetches the package from core (the newest within `want`,
+    /// which it keeps to from then on), checks it, installs it in its own folder and starts it. A client (kind
+    /// `client`) it installs from npm instead, unless its person installed one already (no `want`: npm's newest). A
+    /// node that's off, or joins later, is sent one when it connects. Follow each job.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/install`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/install/post(installExtension)`.
@@ -606,9 +606,9 @@ internal protocol APIProtocol: Sendable {
     func startSignIn(_ input: Operations.StartSignIn.Input) async throws -> Operations.StartSignIn.Output
     /// Uninstall Extension
     ///
-    /// Stop an extension on nodes and turn it off there (owners and admins): every node unless `nodes` names some.
-    /// It stays in the workspace's catalogue. A client goes from where `pm add` installed it; one its person installed
-    /// stays.
+    /// Stop an extension on nodes and turn it off there (owners and admins, or one of the workspace's nodes):
+    /// every node unless `nodes` names some. It stays in the workspace's catalogue. A client goes from where `pm add`
+    /// installed it; one its person installed stays.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/uninstall`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/uninstall/post(uninstallExtension)`.
@@ -709,30 +709,6 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/folders`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/get(browse)`.
     func browse(_ input: Operations.Browse.Input) async throws -> Operations.Browse.Output
-    /// Get Folder
-    ///
-    /// A spawn's folder card as it is now (the same as its post's `folder`).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/folders/{fold}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/get(getFolder)`.
-    func getFolder(_ input: Operations.GetFolder.Input) async throws -> Operations.GetFolder.Output
-    /// Allow Folder
-    ///
-    /// Allow it, signed by your device: its machine's node is sent `folder.allow` with the signature, checks it
-    /// against the devices pinned there, makes the folder and adds it, and the agent starts there. Owners only,
-    /// through a device's app; audited. 409 once it isn't open, or while the node isn't on the stream taking it.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/folders/{fold}/allow`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/allow/post(allowFolder)`.
-    func allowFolder(_ input: Operations.AllowFolder.Input) async throws -> Operations.AllowFolder.Output
-    /// Decline Folder
-    ///
-    /// Not now: the agent starts in ~/agents/<name> on that machine instead. Owners only, unsigned; audited.
-    /// 409 once it isn't open.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/folders/{fold}/decline`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/decline/post(declineFolder)`.
-    func declineFolder(_ input: Operations.DeclineFolder.Input) async throws -> Operations.DeclineFolder.Output
     /// Offer App
     ///
     /// Ask for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes
@@ -811,7 +787,8 @@ internal protocol APIProtocol: Sendable {
     /// Health
     ///
     /// Each node's health: by default only what needs something (an update, a sign-in, a restart) or is
-    /// failing; `all` for every part. `stale` when a node hasn't reported in over 3 hours.
+    /// failing; `all` for every part. `stale` when a node hasn't reported in over 3 hours. A node reads it too
+    /// (`pm upgrade --nodes x`).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/health`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/health/get(health)`.
@@ -826,7 +803,8 @@ internal protocol APIProtocol: Sendable {
     /// Health Fix
     ///
     /// Fix one part or a batch: one job each (`health.fix`), followed like any job. Updating and
-    /// restarting are for owners and admins; a sign-in is for its person. All or none are queued.
+    /// restarting are for owners and admins, and the workspace's nodes (`pm upgrade --nodes x`, with no card:
+    /// James, thread 649 [12177]); a sign-in is for its person. All or none are queued.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/health/fix`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/health/fix/post(healthFix)`.
@@ -944,7 +922,8 @@ internal protocol APIProtocol: Sendable {
     func itemThread(_ input: Operations.ItemThread.Input) async throws -> Operations.ItemThread.Output
     /// List Jobs
     ///
-    /// The workspace's jobs, the newest first.
+    /// The workspace's jobs, the newest first. A node sees only those it asked for: `pm add`'s and `pm upgrade`'s,
+    /// which it follows to how each went (James, thread 649 [12177]).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/jobs`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/get(listJobs)`.
@@ -958,6 +937,8 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/post(newJob)`.
     func newJob(_ input: Operations.NewJob.Input) async throws -> Operations.NewJob.Output
     /// Get Job
+    ///
+    /// A job (a node: one it asked for).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/jobs/{job}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/{job}/get(getJob)`.
@@ -1496,7 +1477,7 @@ internal protocol APIProtocol: Sendable {
     /// Open a terminal on a machine: an agent's session (read-only until the app sends `keys on`) or a
     /// shell. Its frames then go on the stream with the id this answers (docs/dev/terminals.md). Owners only,
     /// after Face ID or Touch ID in the app; audited, never its content. 409 when the machine's node isn't on
-    /// the stream with terminals switched on.
+    /// the stream.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/terminals`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/terminals/post(openTerminal)`.
@@ -2193,7 +2174,6 @@ extension APIProtocol {
     /// Edit Agent
     ///
     /// Change an agent's settings: owners and admins, through an app; audited with what they were.
-    /// The machine's node still checks any wake against its own allowlist (folders, clients).
     ///
     /// - Remark: HTTP `PATCH /workspaces/{ws}/agents/{handle}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/patch(editAgent)`.
@@ -2695,10 +2675,10 @@ extension APIProtocol {
     }
     /// Add To Catalogue
     ///
-    /// Add an extension from its own repo to the workspace's catalogue (owners and admins): core fetches
-    /// the release through the GitHub App, checks its extension.toml (the repo's id, the tag's version),
-    /// packs it and keeps it. Later releases come in by themselves, from GitHub's release events. Nodes
-    /// install it with `pointman add <id>`, or from the apps.
+    /// Add an extension from its own repo to the workspace's catalogue (owners and admins, or one of the
+    /// workspace's nodes: `pm add owner/repo`): core fetches the release through the GitHub App, checks its
+    /// extension.toml (the repo's id, the tag's version), packs it and keeps it. Later releases come in by themselves,
+    /// from GitHub's release events. Nodes install it with `pointman add <id>`, or from the apps.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/post(addToCatalogue)`.
@@ -2718,7 +2698,8 @@ extension APIProtocol {
     /// Remove one of the workspace's MCP servers (204): the agents it was for restart without it when each is next
     /// idle; its secrets stay in the vault, and sign-ins with it. Or take an extension from its own repo out of the
     /// workspace's catalogue, every version (`{removed, versions}`): nodes that have it keep it until it's removed
-    /// there, and GitHub's next release adds it again. Owners and admins.
+    /// there, and GitHub's next release adds it again. Owners and admins; an extension from its own repo, also one of
+    /// the workspace's nodes.
     ///
     /// - Remark: HTTP `DELETE /workspaces/{ws}/extensions/{ext}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/delete(removeExtension)`.
@@ -2733,11 +2714,11 @@ extension APIProtocol {
     }
     /// Install Extension
     ///
-    /// Add an extension to nodes (owners and admins): every node unless `nodes` names some. Each node there now is
-    /// sent a job: it fetches the package from core (the newest within `want`, which it keeps to from then on),
-    /// checks it, installs it in its own folder and starts it, if its own allowlist names it. A client (kind `client`)
-    /// it installs from npm instead, with no allowlist, unless its person installed one already (no `want`: npm's
-    /// newest). A node that's off, or joins later, is sent one when it connects. Follow each job.
+    /// Add an extension to nodes (owners and admins, or one of the workspace's nodes): every node unless `nodes`
+    /// names some. Each node there now is sent a job: it fetches the package from core (the newest within `want`,
+    /// which it keeps to from then on), checks it, installs it in its own folder and starts it. A client (kind
+    /// `client`) it installs from npm instead, unless its person installed one already (no `want`: npm's newest). A
+    /// node that's off, or joins later, is sent one when it connects. Follow each job.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/install`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/install/post(installExtension)`.
@@ -2778,9 +2759,9 @@ extension APIProtocol {
     }
     /// Uninstall Extension
     ///
-    /// Stop an extension on nodes and turn it off there (owners and admins): every node unless `nodes` names some.
-    /// It stays in the workspace's catalogue. A client goes from where `pm add` installed it; one its person installed
-    /// stays.
+    /// Stop an extension on nodes and turn it off there (owners and admins, or one of the workspace's nodes):
+    /// every node unless `nodes` names some. It stays in the workspace's catalogue. A client goes from where `pm add`
+    /// installed it; one its person installed stays.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/uninstall`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/uninstall/post(uninstallExtension)`.
@@ -2999,56 +2980,6 @@ extension APIProtocol {
             headers: headers
         ))
     }
-    /// Get Folder
-    ///
-    /// A spawn's folder card as it is now (the same as its post's `folder`).
-    ///
-    /// - Remark: HTTP `GET /workspaces/{ws}/folders/{fold}`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/get(getFolder)`.
-    internal func getFolder(
-        path: Operations.GetFolder.Input.Path,
-        headers: Operations.GetFolder.Input.Headers = .init()
-    ) async throws -> Operations.GetFolder.Output {
-        try await getFolder(Operations.GetFolder.Input(
-            path: path,
-            headers: headers
-        ))
-    }
-    /// Allow Folder
-    ///
-    /// Allow it, signed by your device: its machine's node is sent `folder.allow` with the signature, checks it
-    /// against the devices pinned there, makes the folder and adds it, and the agent starts there. Owners only,
-    /// through a device's app; audited. 409 once it isn't open, or while the node isn't on the stream taking it.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/folders/{fold}/allow`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/allow/post(allowFolder)`.
-    internal func allowFolder(
-        path: Operations.AllowFolder.Input.Path,
-        headers: Operations.AllowFolder.Input.Headers = .init(),
-        body: Operations.AllowFolder.Input.Body
-    ) async throws -> Operations.AllowFolder.Output {
-        try await allowFolder(Operations.AllowFolder.Input(
-            path: path,
-            headers: headers,
-            body: body
-        ))
-    }
-    /// Decline Folder
-    ///
-    /// Not now: the agent starts in ~/agents/<name> on that machine instead. Owners only, unsigned; audited.
-    /// 409 once it isn't open.
-    ///
-    /// - Remark: HTTP `POST /workspaces/{ws}/folders/{fold}/decline`.
-    /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/{fold}/decline/post(declineFolder)`.
-    internal func declineFolder(
-        path: Operations.DeclineFolder.Input.Path,
-        headers: Operations.DeclineFolder.Input.Headers = .init()
-    ) async throws -> Operations.DeclineFolder.Output {
-        try await declineFolder(Operations.DeclineFolder.Input(
-            path: path,
-            headers: headers
-        ))
-    }
     /// Offer App
     ///
     /// Ask for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes
@@ -3215,7 +3146,8 @@ extension APIProtocol {
     /// Health
     ///
     /// Each node's health: by default only what needs something (an update, a sign-in, a restart) or is
-    /// failing; `all` for every part. `stale` when a node hasn't reported in over 3 hours.
+    /// failing; `all` for every part. `stale` when a node hasn't reported in over 3 hours. A node reads it too
+    /// (`pm upgrade --nodes x`).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/health`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/health/get(health)`.
@@ -3250,7 +3182,8 @@ extension APIProtocol {
     /// Health Fix
     ///
     /// Fix one part or a batch: one job each (`health.fix`), followed like any job. Updating and
-    /// restarting are for owners and admins; a sign-in is for its person. All or none are queued.
+    /// restarting are for owners and admins, and the workspace's nodes (`pm upgrade --nodes x`, with no card:
+    /// James, thread 649 [12177]); a sign-in is for its person. All or none are queued.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/health/fix`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/health/fix/post(healthFix)`.
@@ -3508,7 +3441,8 @@ extension APIProtocol {
     }
     /// List Jobs
     ///
-    /// The workspace's jobs, the newest first.
+    /// The workspace's jobs, the newest first. A node sees only those it asked for: `pm add`'s and `pm upgrade`'s,
+    /// which it follows to how each went (James, thread 649 [12177]).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/jobs`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/get(listJobs)`.
@@ -3542,6 +3476,8 @@ extension APIProtocol {
         ))
     }
     /// Get Job
+    ///
+    /// A job (a node: one it asked for).
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/jobs/{job}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/jobs/{job}/get(getJob)`.
@@ -4706,7 +4642,7 @@ extension APIProtocol {
     /// Open a terminal on a machine: an agent's session (read-only until the app sends `keys on`) or a
     /// shell. Its frames then go on the stream with the id this answers (docs/dev/terminals.md). Owners only,
     /// after Face ID or Touch ID in the app; audited, never its content. 409 when the machine's node isn't on
-    /// the stream with terminals switched on.
+    /// the stream.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/terminals`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/terminals/post(openTerminal)`.

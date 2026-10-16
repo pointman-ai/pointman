@@ -1803,10 +1803,6 @@
       "$ref": "#/components/schemas/ExtensionChange",
       "description": "extension.updated: which extension, and how it changed (GET \u2026/extensions has the list)"
      },
-     "folder": {
-      "$ref": "#/components/schemas/SpawnFolder",
-      "description": "folder.updated: the card as it is now (also in `post`)"
-     },
      "item": {
       "$ref": "#/components/schemas/ItemOut",
       "description": "item.created / item.updated / item.moved: the item as it is now"
@@ -1909,7 +1905,7 @@
       "description": "today.updated: which of Today's sections changed, and its version now"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | folder.updated (a spawn's folder card allowed, declined or given up on) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`)",
       "examples": [
        "post.created"
       ],
@@ -2574,19 +2570,6 @@
      "version_count"
     ],
     "title": "FileOut",
-    "type": "object"
-   },
-   "FolderApproval": {
-    "properties": {
-     "signed": {
-      "$ref": "#/components/schemas/Signed",
-      "description": "op \"folder.allow\", request, machine and folder, as on the card"
-     }
-    },
-    "required": [
-     "signed"
-    ],
-    "title": "FolderApproval",
     "type": "object"
    },
    "FolderEntryOut": {
@@ -6756,10 +6739,6 @@
       "title": "Files",
       "type": "array"
      },
-     "folder": {
-      "$ref": "#/components/schemas/SpawnFolder",
-      "description": "a spawn into a folder its node doesn't allow yet (kind folder): the apps draw it as a card an owner allows, signed, or not"
-     },
      "id": {
       "examples": [
        "post_1803"
@@ -8211,89 +8190,6 @@
      "signature"
     ],
     "title": "Signed",
-    "type": "object"
-   },
-   "SpawnFolder": {
-    "description": "A spawn into a folder its machine's node doesn't let agents run in (spawn_folders.py; James, thread 1018\n[6064]): an owner allows it, signed by their device (POST \u2026/folders/{id}/allow), and the node adds the\nfolder and the agent starts there. Not now, or nobody by `deadline`: it starts in `instead`.",
-    "properties": {
-     "agent": {
-      "description": "the agent being spawned (handle)",
-      "examples": [
-       "synth-nixos"
-      ],
-      "title": "Agent",
-      "type": "string"
-     },
-     "asked_by": {
-      "description": "who spawned it (handle)",
-      "title": "Asked By",
-      "type": "string"
-     },
-     "deadline": {
-      "description": "when, unanswered, the agent starts in `instead` (ISO 8601)",
-      "title": "Deadline",
-      "type": "string"
-     },
-     "decided_by": {
-      "description": "who allowed it or said not now (handle)",
-      "title": "Decided By",
-      "type": "string"
-     },
-     "device": {
-      "description": "the device that signed the approval (its fingerprint)",
-      "title": "Device",
-      "type": "string"
-     },
-     "folder": {
-      "description": "as the spawn asked: a signed approval names it",
-      "examples": [
-       "~/Documents/sheepbench"
-      ],
-      "title": "Folder",
-      "type": "string"
-     },
-     "id": {
-      "description": "a signed approval names it as `request`",
-      "examples": [
-       "fold_3"
-      ],
-      "title": "Id",
-      "type": "string"
-     },
-     "instead": {
-      "description": "the node's own folder for it",
-      "examples": [
-       "~/agents/synth-nixos"
-      ],
-      "title": "Instead",
-      "type": "string"
-     },
-     "machine": {
-      "description": "whose node: a signed approval names it",
-      "title": "Machine",
-      "type": "string"
-     },
-     "result": {
-      "description": "why it starts in `instead`, once it does",
-      "title": "Result",
-      "type": "string"
-     },
-     "state": {
-      "description": "open | approved (its node is adding it) | added (the agent starts there) | declined | expired | failed (each: the agent starts in `instead`)",
-      "title": "State",
-      "type": "string"
-     }
-    },
-    "required": [
-     "id",
-     "machine",
-     "folder",
-     "agent",
-     "state",
-     "deadline",
-     "instead"
-    ],
-    "title": "SpawnFolder",
     "type": "object"
    },
    "SprintOut": {
@@ -11881,7 +11777,7 @@
     ]
    },
    "patch": {
-    "description": "Change an agent's settings: owners and admins, through an app; audited with what they were.\nThe machine's node still checks any wake against its own allowlist (folders, clients).",
+    "description": "Change an agent's settings: owners and admins, through an app; audited with what they were.",
     "operationId": "editAgent",
     "parameters": [
      {
@@ -13669,7 +13565,7 @@
     ]
    },
    "post": {
-    "description": "Add an extension from its own repo to the workspace's catalogue (owners and admins): core fetches\nthe release through the GitHub App, checks its extension.toml (the repo's id, the tag's version),\npacks it and keeps it. Later releases come in by themselves, from GitHub's release events. Nodes\ninstall it with `pointman add <id>`, or from the apps.",
+    "description": "Add an extension from its own repo to the workspace's catalogue (owners and admins, or one of the\nworkspace's nodes: `pm add owner/repo`): core fetches the release through the GitHub App, checks its\nextension.toml (the repo's id, the tag's version), packs it and keeps it. Later releases come in by themselves,\nfrom GitHub's release events. Nodes install it with `pointman add <id>`, or from the apps.",
     "operationId": "addToCatalogue",
     "parameters": [
      {
@@ -13727,7 +13623,7 @@
   },
   "/workspaces/{ws}/extensions/{ext}": {
    "delete": {
-    "description": "Remove one of the workspace's MCP servers (204): the agents it was for restart without it when each is next\nidle; its secrets stay in the vault, and sign-ins with it. Or take an extension from its own repo out of the\nworkspace's catalogue, every version (`{removed, versions}`): nodes that have it keep it until it's removed\nthere, and GitHub's next release adds it again. Owners and admins.",
+    "description": "Remove one of the workspace's MCP servers (204): the agents it was for restart without it when each is next\nidle; its secrets stay in the vault, and sign-ins with it. Or take an extension from its own repo out of the\nworkspace's catalogue, every version (`{removed, versions}`): nodes that have it keep it until it's removed\nthere, and GitHub's next release adds it again. Owners and admins; an extension from its own repo, also one of\nthe workspace's nodes.",
     "operationId": "removeExtension",
     "parameters": [
      {
@@ -13789,7 +13685,7 @@
   },
   "/workspaces/{ws}/extensions/{ext}/install": {
    "post": {
-    "description": "Add an extension to nodes (owners and admins): every node unless `nodes` names some. Each node there now is\nsent a job: it fetches the package from core (the newest within `want`, which it keeps to from then on),\nchecks it, installs it in its own folder and starts it, if its own allowlist names it. A client (kind `client`)\nit installs from npm instead, with no allowlist, unless its person installed one already (no `want`: npm's\nnewest). A node that's off, or joins later, is sent one when it connects. Follow each job.",
+    "description": "Add an extension to nodes (owners and admins, or one of the workspace's nodes): every node unless `nodes`\nnames some. Each node there now is sent a job: it fetches the package from core (the newest within `want`,\nwhich it keeps to from then on), checks it, installs it in its own folder and starts it. A client (kind\n`client`) it installs from npm instead, unless its person installed one already (no `want`: npm's newest). A\nnode that's off, or joins later, is sent one when it connects. Follow each job.",
     "operationId": "installExtension",
     "parameters": [
      {
@@ -13923,7 +13819,7 @@
   },
   "/workspaces/{ws}/extensions/{ext}/uninstall": {
    "post": {
-    "description": "Stop an extension on nodes and turn it off there (owners and admins): every node unless `nodes` names some.\nIt stays in the workspace's catalogue. A client goes from where `pm add` installed it; one its person installed\nstays.",
+    "description": "Stop an extension on nodes and turn it off there (owners and admins, or one of the workspace's nodes):\nevery node unless `nodes` names some. It stays in the workspace's catalogue. A client goes from where `pm add`\ninstalled it; one its person installed stays.",
     "operationId": "uninstallExtension",
     "parameters": [
      {
@@ -14760,187 +14656,6 @@
     ]
    }
   },
-  "/workspaces/{ws}/folders/{fold}": {
-   "get": {
-    "description": "A spawn's folder card as it is now (the same as its post's `folder`).",
-    "operationId": "getFolder",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "fold",
-      "required": true,
-      "schema": {
-       "title": "Fold",
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "ws",
-      "required": true,
-      "schema": {
-       "title": "Ws",
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/SpawnFolder"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "security": [
-     {
-      "HTTPBearer": []
-     }
-    ],
-    "summary": "Get Folder",
-    "tags": [
-     "spawning"
-    ]
-   }
-  },
-  "/workspaces/{ws}/folders/{fold}/allow": {
-   "post": {
-    "description": "Allow it, signed by your device: its machine's node is sent `folder.allow` with the signature, checks it\nagainst the devices pinned there, makes the folder and adds it, and the agent starts there. Owners only,\nthrough a device's app; audited. 409 once it isn't open, or while the node isn't on the stream taking it.",
-    "operationId": "allowFolder",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "fold",
-      "required": true,
-      "schema": {
-       "title": "Fold",
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "ws",
-      "required": true,
-      "schema": {
-       "title": "Ws",
-       "type": "string"
-      }
-     }
-    ],
-    "requestBody": {
-     "content": {
-      "application/json": {
-       "schema": {
-        "$ref": "#/components/schemas/FolderApproval"
-       }
-      }
-     },
-     "required": true
-    },
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/SpawnFolder"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "security": [
-     {
-      "HTTPBearer": []
-     }
-    ],
-    "summary": "Allow Folder",
-    "tags": [
-     "spawning"
-    ]
-   }
-  },
-  "/workspaces/{ws}/folders/{fold}/decline": {
-   "post": {
-    "description": "Not now: the agent starts in ~/agents/<name> on that machine instead. Owners only, unsigned; audited.\n409 once it isn't open.",
-    "operationId": "declineFolder",
-    "parameters": [
-     {
-      "in": "path",
-      "name": "fold",
-      "required": true,
-      "schema": {
-       "title": "Fold",
-       "type": "string"
-      }
-     },
-     {
-      "in": "path",
-      "name": "ws",
-      "required": true,
-      "schema": {
-       "title": "Ws",
-       "type": "string"
-      }
-     }
-    ],
-    "responses": {
-     "200": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/SpawnFolder"
-        }
-       }
-      },
-      "description": "Successful Response"
-     },
-     "422": {
-      "content": {
-       "application/json": {
-        "schema": {
-         "$ref": "#/components/schemas/HTTPValidationError"
-        }
-       }
-      },
-      "description": "Validation Error"
-     }
-    },
-    "security": [
-     {
-      "HTTPBearer": []
-     }
-    ],
-    "summary": "Decline Folder",
-    "tags": [
-     "spawning"
-    ]
-   }
-  },
   "/workspaces/{ws}/github/app": {
    "post": {
     "description": "Ask for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes\nit owns it, so only they get the link). Once per core.",
@@ -15480,7 +15195,7 @@
   },
   "/workspaces/{ws}/health": {
    "get": {
-    "description": "Each node's health: by default only what needs something (an update, a sign-in, a restart) or is\nfailing; `all` for every part. `stale` when a node hasn't reported in over 3 hours.",
+    "description": "Each node's health: by default only what needs something (an update, a sign-in, a restart) or is\nfailing; `all` for every part. `stale` when a node hasn't reported in over 3 hours. A node reads it too\n(`pm upgrade --nodes x`).",
     "operationId": "health",
     "parameters": [
      {
@@ -15613,7 +15328,7 @@
   },
   "/workspaces/{ws}/health/fix": {
    "post": {
-    "description": "Fix one part or a batch: one job each (`health.fix`), followed like any job. Updating and\nrestarting are for owners and admins; a sign-in is for its person. All or none are queued.",
+    "description": "Fix one part or a batch: one job each (`health.fix`), followed like any job. Updating and\nrestarting are for owners and admins, and the workspace's nodes (`pm upgrade --nodes x`, with no card:\nJames, thread 649 [12177]); a sign-in is for its person. All or none are queued.",
     "operationId": "healthFix",
     "parameters": [
      {
@@ -16714,7 +16429,7 @@
   },
   "/workspaces/{ws}/jobs": {
    "get": {
-    "description": "The workspace's jobs, the newest first.",
+    "description": "The workspace's jobs, the newest first. A node sees only those it asked for: `pm add`'s and `pm upgrade`'s,\nwhich it follows to how each went (James, thread 649 [12177]).",
     "operationId": "listJobs",
     "parameters": [
      {
@@ -16868,6 +16583,7 @@
   },
   "/workspaces/{ws}/jobs/{job}": {
    "get": {
+    "description": "A job (a node: one it asked for).",
     "operationId": "getJob",
     "parameters": [
      {
@@ -21160,7 +20876,7 @@
     ]
    },
    "post": {
-    "description": "Open a terminal on a machine: an agent's session (read-only until the app sends `keys on`) or a\nshell. Its frames then go on the stream with the id this answers (docs/dev/terminals.md). Owners only,\nafter Face ID or Touch ID in the app; audited, never its content. 409 when the machine's node isn't on\nthe stream with terminals switched on.",
+    "description": "Open a terminal on a machine: an agent's session (read-only until the app sends `keys on`) or a\nshell. Its frames then go on the stream with the id this answers (docs/dev/terminals.md). Owners only,\nafter Face ID or Touch ID in the app; audited, never its content. 409 when the machine's node isn't on\nthe stream.",
     "operationId": "openTerminal",
     "parameters": [
      {
