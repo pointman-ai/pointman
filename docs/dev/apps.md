@@ -325,8 +325,8 @@ takes font points at 96 dpi on iOS and 72 on the Mac, so the phone's 10 pt is th
 - **Dropped streams:** the app connects again three times (1, 3 and 8 s apart), inside the 30 s
   core waits. If anything the node sent in between was lost, the seq gap closes it. Away in the
   background for over 25 s, it's closed on return.
-- **Closed reasons** are in words (`TermFrame.reason`), with **Open again**. A machine whose
-  node-allow.toml doesn't allow the kind shows the node's own reason.
+- **Closed reasons** are in words (`TermFrame.reason`), with **Open again**. A node's refusal shows its own
+  reason.
 - **Typing is on** (shells and "Take the keys"; James, 2800 [3955]). `-MBTerminalTyping NO` (or
   `defaults write`) turns it off and leaves cards and watching. Signed opens (MB-269) come next.
 - **Entry points:**
