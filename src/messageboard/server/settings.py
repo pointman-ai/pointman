@@ -92,6 +92,8 @@ SETTINGS: tuple[Setting, ...] = (
       "storage"),
     S("CACHE_MAX_BLOB_MB", "number", "16", "The largest blob that cache keeps, in MiB. Bigger ones redirect to "
       "the bucket.", "storage"),
+    S("CACHE_MAX", "number", "512", "With `broker`: the disk cache's size in MB (a hosted cell's share of the host's "
+      "budget, CELLS_CACHE_TOTAL). Files over a quarter of it stream from the bucket instead.", "storage"),
     S("RENDITIONS_GB", "number", "4", "The size of the cache of resized images, in GB.", "storage"),
     S("RESIZE_MAX_MB", "number", "300", "The largest image core resizes, in MiB. Bigger ones are sent as they "
       "are.", "storage"),

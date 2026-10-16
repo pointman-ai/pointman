@@ -1323,9 +1323,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     cache = (BlobCache(data_dir / "cache", max_bytes=int(float(env("CACHE_GB", "8")) * 1e9),
                        max_blob=int(float(env("CACHE_MAX_BLOB_MB", "16")) * MiB))
              if storage.kind == "s3" else
-             # behind the broker every file is fetched once and kept: no presigned URL to redirect to, and a
-             # file on disk serves Range requests (video seeks)
-             BlobCache(data_dir / "cache", max_bytes=int(float(env("CACHE_GB", "8")) * 1e9), max_blob=1 << 62)
+             # behind the broker every file that fits is fetched once and kept (no presigned URL to redirect to, and
+             # a file on disk serves Range requests); MB_CACHE_MAX (MB) is this core's share of the host's disk
+             BlobCache(data_dir / "cache", max_bytes=int(float(env("CACHE_MAX", "512")) * MiB),
+                       max_blob=int(float(env("CACHE_MAX", "512")) * MiB) // 4)
              if storage.kind == "broker" else None)
     app.state.blob_cache = cache
     renditions = Renditions(data_dir / "renditions", max_bytes=int(float(env("RENDITIONS_GB", "4")) * 1e9))
@@ -1452,6 +1453,15 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if url:
             return RedirectResponse(url, status_code=307)
         path = storage.local_path(sha)
+        if path is None and storage.kind == "broker":
+            # too big for this core's cache: streamed from the bucket through the broker (no Range)
+            row = conn.execute("SELECT size FROM blobs WHERE sha256 = ?", (sha,)).fetchone()
+            if not storage.has(sha):
+                raise HTTPException(404, "blob missing from storage")
+            return StreamingResponse(storage.iter_bytes(sha), media_type=mime or "application/octet-stream",
+                                     headers={"Cache-Control": "private, max-age=31536000, immutable",
+                                              **({"Content-Length": str(row["size"])} if row and row["size"] else {}),
+                                              **safety_headers(mime)})
         if path is None:
             raise HTTPException(404, "blob missing from storage")
         return FileResponse(path, media_type=mime or "application/octet-stream",
