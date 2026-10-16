@@ -521,6 +521,85 @@ async fn a_run_that_ends_while_the_node_is_down_is_reported_by_the_next_node() {
     assert_eq!(body_of(&end)["summary"], "Lit.");
 }
 
+/// The next node picks up a run that worked through many steps and ended while it was down: it tells core its
+/// last step once, not each one again (mac-m4's restart on 16 Oct sent 643 reports in 2 s), and core's 429s
+/// don't lose its end (run 3315's was lost to one: thread 7940 [11767]).
+#[tokio::test]
+async fn a_run_picked_up_after_a_restart_reports_its_last_step_once_and_its_end_past_a_429() {
+    let dir = Scratch::new("runs-replay");
+    let folder = dir.path("scene");
+    std::fs::create_dir_all(&folder).unwrap();
+    let claude = dir.path("bin/claude");
+    std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+    let step = r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"notes-N.md"}}]}}"#;
+    let steps: String = (1..=40).map(|n| format!("echo '{}'\n", step.replace('N', &n.to_string()))).collect();
+    std::fs::write(
+        &claude,
+        format!("#!/bin/sh\nread -r line\nsleep 1\n{steps}echo '{{\"type\":\"result\",\"is_error\":false,\"result\":\"Lit.\",\"total_cost_usd\":0.1}}'\n"),
+    )
+    .unwrap();
+    std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let allow = dir.path("node-allow.toml");
+    std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy())).unwrap();
+    let agents = dir.path("agents");
+    std::fs::create_dir_all(&agents).unwrap();
+    std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
+    let claude_json = dir.path("claude.json");
+    std::fs::write(&claude_json, "{}").unwrap();
+    let args = [
+        "--kinds",
+        "agent.wake,agent.prompt,agent.stop,agent.run",
+        "--allow-file",
+        allow.to_str().unwrap(),
+        "--claude-bin",
+        claude.to_str().unwrap(),
+        "--claude-json",
+        claude_json.to_str().unwrap(),
+        "--agents-dir",
+        agents.to_str().unwrap(),
+    ];
+
+    let opts = Opts::default();
+    let limit = opts.limit_run_patches.clone();
+    let mut core = Mock::start(opts).await;
+    let first = Node::start(&dir, &core.url(), TOKEN, &args);
+    let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+    let wake = json!({"run_id": 7, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
+                      "client": "claude", "mcp": "board", "permission_mode": "auto",
+                      "session": {"id": "5d86c3e4-2f6a-4b7c-8d9e-9f0a1b2c3d4e", "how": "new"},
+                      "prompt": "You are @scene. Light it.", "resident": false});
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 91, "kind": "agent.wake", "params": wake, "machine": null})))
+        .unwrap();
+    let report = core.call(10.0, |f| f["path"] == "/v1/node/requests/91").await.expect("the wake's report");
+    assert_eq!(report["body"]["status"], "done", "{report}");
+    drop(first); // before the session says anything
+    tokio::time::sleep(Duration::from_millis(2000)).await; // it works through its steps and ends meanwhile
+
+    // core refuses the next node's first two reports of the run, as its rate limit would
+    limit.store(2, std::sync::atomic::Ordering::SeqCst);
+    let _second = Node::start(&dir, &core.url(), TOKEN, &args);
+    core.hello(5.0).await.expect("the next node's hello");
+    let reported = dir.path("runs/run-7.meta.json");
+    let deadline = std::time::Instant::now() + Duration::from_secs(20);
+    while reported.exists() && std::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!reported.exists(), "its end reached core past the 429s (the node clears its files once core has it)");
+    let run7: Vec<Value> = core
+        .history
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|f| f["method"] == "PATCH" && f["path"] == "/v1/node/runs/7")
+        .map(body_of)
+        .collect();
+    let told: Vec<&Value> = run7.iter().filter(|b| b["steps"].is_number()).collect();
+    assert!(!told.is_empty() && told.iter().all(|b| b["steps"] == 40), "its last step, not each one: {told:?}");
+    assert!(told.len() <= 2, "once (twice if the 429 took it): {told:?}");
+    let ends: Vec<&Value> = run7.iter().filter(|b| b["status"].is_string()).collect();
+    assert!(ends.iter().all(|b| b["status"] == "done" && b["summary"] == "Lit."), "{ends:?}");
+}
+
 /// A stand-in claude: a fresh session hits its account's limit; one resumed (`--resume`) carries on.
 const STANDIN_LIMIT: &str = r#"#!/bin/sh
 here="$(dirname "$0")"

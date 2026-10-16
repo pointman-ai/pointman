@@ -851,6 +851,7 @@ impl Runs {
         let mut pos = 0u64;
         let mut pending: Vec<u8> = Vec::new();
         let mut seen = Seen::default();
+        let mut stepped = false;
         let mut last_look = false;
         loop {
             let more = read_from(&p("json"), pos);
@@ -859,18 +860,7 @@ impl Runs {
             while let Some(i) = pending.iter().position(|b| *b == b'\n') {
                 let line: Vec<u8> = pending.drain(..=i).collect();
                 let line = String::from_utf8_lossy(&line[..line.len() - 1]).into_owned();
-                if seen.take(&line) {
-                    let now = (seen.activity.clone().unwrap_or_default(), seen.steps);
-                    if told.as_ref() != Some(&now) {
-                        let body = json!({"activity": now.0, "steps": now.1});
-                        let stream = self.stream.clone();
-                        tokio::spawn(async move {
-                            jobs::patch(&stream, &format!("/v1/node/runs/{run_id}"), &body, &format!("run {run_id}"))
-                                .await
-                        });
-                        *told = Some(now);
-                    }
-                }
+                stepped |= seen.take(&line);
                 if seen.result.is_some() && open.swap(false, std::sync::atomic::Ordering::Relaxed) {
                     // its turn is over: closing its input ends the session. After any post being written, and
                     // whole, on the blocking pool: a full pipe waits for the keeper rather than losing it
@@ -887,6 +877,18 @@ impl Runs {
             }
             if !more.is_empty() {
                 continue;
+            }
+            // caught up with what it has said: its latest step to core, once, not one report a line (a run picked
+            // up after a restart replays its whole output: 643 reports in 2 s at mac-m4's restart on 16 Oct, and
+            // core's 429s for them took run 3315's end with them; thread 7940 [11767])
+            let now = (seen.activity.clone().unwrap_or_default(), seen.steps);
+            if stepped && told.as_ref() != Some(&now) {
+                let body = json!({"activity": now.0, "steps": now.1});
+                let stream = self.stream.clone();
+                tokio::spawn(async move {
+                    jobs::patch(&stream, &format!("/v1/node/runs/{run_id}"), &body, &format!("run {run_id}")).await
+                });
+                *told = Some(now);
             }
             if last_look {
                 break;

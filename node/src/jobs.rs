@@ -315,7 +315,8 @@ async fn report(stream: &Stream, id: i64, out: &Outcome) {
 }
 
 /// A PATCH to core that has to land (a job's or a run's end): tried again until core answers, for
-/// half an hour; a 4xx isn't tried again. True when core took it.
+/// half an hour; a 4xx isn't tried again, but for 429 (the node's token over its rate: run 3315's end was lost
+/// to one, thread 7940 [11767]). True when core took it.
 pub async fn patch(stream: &Stream, path: &str, body: &Value, what: &str) -> bool {
     let body = to_raw_value(body).expect("a report always encodes");
     let headers = BTreeMap::new();
@@ -325,7 +326,7 @@ pub async fn patch(stream: &Stream, path: &str, body: &Value, what: &str) -> boo
         }
         match stream.call("PATCH", path, &serde_json::Map::new(), &headers, Some(&body)).await {
             Ok(r) if r.status < 300 => return true,
-            Ok(r) if r.status < 500 => {
+            Ok(r) if r.status < 500 && r.status != 429 => {
                 warn!("reporting {what}: core answered {}; not trying again", r.status);
                 return false;
             }

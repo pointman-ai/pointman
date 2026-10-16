@@ -52,6 +52,8 @@ pub struct Opts {
     pub refuse_hello: bool,
     /// Never answer the first `PATCH /v1/node/requests/...` (as if the stream dropped before the reply).
     pub hang_first_patch: Arc<AtomicBool>,
+    /// Answer this many `PATCH /v1/node/runs/...` with 429, as core's rate limit does, then as usual.
+    pub limit_run_patches: Arc<std::sync::atomic::AtomicUsize>,
     /// The vault's side of core: machines' keys (all approved) and the seals it keeps.
     pub vault: Arc<Mutex<MockVault>>,
     /// Questions core has been sent (MB-259): their ids are q_1, q_2, … in this core.
@@ -120,6 +122,7 @@ impl Default for Opts {
             term_resume: None,
             refuse_hello: false,
             hang_first_patch: Arc::new(AtomicBool::new(false)),
+            limit_run_patches: Arc::default(),
             vault: Arc::default(),
             questions: Arc::default(),
             notes: Arc::new(Mutex::new(json!([]))),
@@ -287,6 +290,9 @@ async fn connection(
                         let out_tx = out_tx.clone();
                         let f = frame.clone();
                         let hang = f["method"] == "PATCH" && opts.hang_first_patch.swap(false, Ordering::SeqCst);
+                        let limited = f["method"] == "PATCH"
+                            && f["path"].as_str().is_some_and(|p| p.starts_with("/v1/node/runs/"))
+                            && opts.limit_run_patches.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok();
                         let vault = opts.vault.clone();
                         let questions = opts.questions.clone();
                         let notes = opts.notes.clone();
@@ -298,6 +304,11 @@ async fn connection(
                         let mcp_servers = opts.mcp_servers.clone();
                         tokio::spawn(async move {
                             if hang {
+                                return;
+                            }
+                            if limited {
+                                let body = json!({"error": {"code": "rate_limited", "message": "too many requests"}});
+                                let _ = out_tx.send(json!({"t": "reply", "id": f["id"], "status": 429, "body": body}).to_string());
                                 return;
                             }
                             let got = mcp_servers_answer(&f, &mcp_servers)
