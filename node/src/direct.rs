@@ -20,6 +20,7 @@
 //!   unique-local, then global), with the port, in the terminal's `opened`. Never loopback: the app tries
 //!   127.0.0.1 first anyway.
 
+use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::fd::AsRawFd;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -361,15 +362,59 @@ impl<T> Latest<T> {
     }
 }
 
+/// Things in order, none replaced, each with the time it's from (ms): a video pane's sound, where a gap is
+/// heard (docs/dev/video.md, "Sound"). Past a span of time, or a count, the oldest go.
+pub struct Ordered<T> {
+    q: Mutex<VecDeque<(u64, T)>>,
+    ready: Notify,
+}
+
+impl<T> Default for Ordered<T> {
+    fn default() -> Self {
+        Ordered { q: Mutex::new(VecDeque::new()), ready: Notify::new() }
+    }
+}
+
+impl<T> Ordered<T> {
+    /// In at the back; then while what waits spans more than `keep_ms` (by its times) or is more than `most`,
+    /// the oldest go. How many went.
+    pub fn push(&self, at_ms: u64, v: T, keep_ms: u64, most: usize) -> usize {
+        let mut q = self.q.lock().unwrap();
+        q.push_back((at_ms, v));
+        let mut gone = 0;
+        while q.len() > most || q.front().is_some_and(|(t, _)| at_ms.saturating_sub(*t) > keep_ms) {
+            q.pop_front();
+            gone += 1;
+        }
+        self.ready.notify_one();
+        gone
+    }
+
+    pub fn pop(&self) -> Option<T> {
+        self.q.lock().unwrap().pop_front().map(|(_, v)| v)
+    }
+
+    pub fn clear(&self) {
+        self.q.lock().unwrap().clear();
+    }
+
+    /// Until something's pushed (at once when something was since the last wait).
+    pub async fn wait(&self) {
+        self.ready.notified().await
+    }
+}
+
 /// A path's two ways, whatever carries them (a WebSocket's text messages, or an iroh stream's lines):
 /// what it hears comes on `rx` (closed once it's gone), and what's sent on `tx` is written in order.
-/// Binary messages (a video pane's frames) go through `frames`, newest wins: one a binary WebSocket message,
-/// or on a stream a 4-byte big-endian length and then the bytes; `sent` counts their bytes once written.
+/// Binary messages (a video pane's) are one binary WebSocket message each, or on a stream a 4-byte big-endian
+/// length and then the bytes: its sound from `sound`, in order, and its pictures from `frames`, newest wins.
+/// Text goes first, then sound, then the newest picture. `sent` counts the binary bytes once written.
 /// Dropping it ends both ways.
 pub struct Wire {
     pub rx: mpsc::Receiver<Heard>,
     pub tx: mpsc::UnboundedSender<Arc<str>>,
     pub frames: Arc<Latest<Bytes>>,
+    pub sound: Arc<Ordered<Bytes>>,
     pub sent: Arc<AtomicU64>,
     /// Whether the far side pings (an app does on a WebSocket, every 5 s): only then is a silence it's gone.
     /// An iroh connection finds that out itself.
@@ -383,6 +428,39 @@ impl Drop for Wire {
     fn drop(&mut self) {
         for t in &self.tasks {
             t.abort();
+        }
+    }
+}
+
+/// What a path writes next.
+enum Out {
+    Text(Arc<str>),
+    Binary(Bytes),
+}
+
+/// The next thing to write on a path: text first (the attach's, which goes before anything else), then sound,
+/// in order, then the newest picture. None once nothing more can be sent.
+async fn next_out(
+    out: &mut mpsc::UnboundedReceiver<Arc<str>>,
+    sound: &Ordered<Bytes>,
+    frames: &Latest<Bytes>,
+) -> Option<Out> {
+    loop {
+        if let Ok(t) = out.try_recv() {
+            return Some(Out::Text(t));
+        }
+        if let Some(b) = sound.pop() {
+            return Some(Out::Binary(b));
+        }
+        tokio::select! {
+            biased;
+            t = out.recv() => return t.map(Out::Text),
+            _ = sound.wait() => {}
+            _ = frames.wait() => {
+                if let Some(b) = frames.take() {
+                    return Some(Out::Binary(b));
+                }
+            }
         }
     }
 }
@@ -427,7 +505,7 @@ pub fn ws_wire(ws: Ws) -> Wire {
     let (mut sink, mut source) = ws.split();
     let (heard, rx) = mpsc::channel(16);
     let (tx, mut out) = mpsc::unbounded_channel::<Arc<str>>();
-    let (frames, sent) = (Arc::new(Latest::<Bytes>::default()), Arc::new(AtomicU64::new(0)));
+    let (frames, sound, sent) = (Arc::<Latest<Bytes>>::default(), Arc::<Ordered<Bytes>>::default(), Arc::<AtomicU64>::default());
     let reading = tokio::spawn(async move {
         // a ping's pong goes as the next read starts (tungstenite's)
         while let Some(Ok(m)) = source.next().await {
@@ -441,22 +519,15 @@ pub fn ws_wire(ws: Ws) -> Wire {
             }
         }
     });
-    let (next, counted) = (frames.clone(), sent.clone());
+    let (next, sounds, counted) = (frames.clone(), sound.clone(), Arc::clone(&sent));
     let writing = tokio::spawn(async move {
-        loop {
-            let (m, len) = tokio::select! {
-                biased;
-                t = out.recv() => match t {
-                    Some(t) => (Message::text(t.to_string()), None),
-                    None => break,
-                },
-                _ = next.wait() => match next.take() {
-                    Some(b) => {
-                        let n = b.len();
-                        (Message::Binary(b), Some(n))
-                    }
-                    None => continue,
-                },
+        while let Some(o) = next_out(&mut out, &sounds, &next).await {
+            let (m, len) = match o {
+                Out::Text(t) => (Message::text(t.to_string()), None),
+                Out::Binary(b) => {
+                    let n = b.len();
+                    (Message::Binary(b), Some(n))
+                }
             };
             if sink.send(m).await.is_err() {
                 break;
@@ -466,7 +537,7 @@ pub fn ws_wire(ws: Ws) -> Wire {
             }
         }
     });
-    Wire { rx, tx, frames, sent, pings: true, on_attach: None, tasks: [reading, writing] }
+    Wire { rx, tx, frames, sound, sent, pings: true, on_attach: None, tasks: [reading, writing] }
 }
 
 /// A byte stream's lines as a path's, each one message (an iroh stream's): a line over [`MAX_MESSAGE`], or
@@ -478,7 +549,7 @@ where
 {
     let (heard, rx) = mpsc::channel(16);
     let (tx, mut out) = mpsc::unbounded_channel::<Arc<str>>();
-    let (frames, sent) = (Arc::new(Latest::<Bytes>::default()), Arc::new(AtomicU64::new(0)));
+    let (frames, sound, sent) = (Arc::<Latest<Bytes>>::default(), Arc::<Ordered<Bytes>>::default(), Arc::<AtomicU64>::default());
     let reading = tokio::spawn(async move {
         let mut read = BufReader::new(read);
         let mut line = Vec::new();
@@ -499,13 +570,11 @@ where
             }
         }
     });
-    let (next, counted) = (frames.clone(), sent.clone());
+    let (next, sounds, counted) = (frames.clone(), sound.clone(), Arc::clone(&sent));
     let writing = tokio::spawn(async move {
-        loop {
-            tokio::select! {
-                biased;
-                t = out.recv() => {
-                    let Some(t) = t else { break };
+        while let Some(o) = next_out(&mut out, &sounds, &next).await {
+            match o {
+                Out::Text(t) => {
                     let mut b = Vec::with_capacity(t.len() + 1);
                     b.extend_from_slice(t.as_bytes());
                     b.push(b'\n');
@@ -513,8 +582,7 @@ where
                         break;
                     }
                 }
-                _ = next.wait() => {
-                    let Some(b) = next.take() else { continue };
+                Out::Binary(b) => {
                     let len = u32::try_from(b.len()).expect("a frame is under 4 GiB").to_be_bytes();
                     if write.write_all(&len).await.is_err() || write.write_all(&b).await.is_err() {
                         break;
@@ -525,7 +593,7 @@ where
         }
         let _ = write.shutdown().await;
     });
-    Wire { rx, tx, frames, sent, pings: false, on_attach: None, tasks: [reading, writing] }
+    Wire { rx, tx, frames, sound, sent, pings: false, on_attach: None, tasks: [reading, writing] }
 }
 
 // ------------------------------------------------------------------------------- one attach

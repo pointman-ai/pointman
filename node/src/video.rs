@@ -18,6 +18,12 @@
 //!   [`SILENT`] is dropped: the app pings every 5 s, a WebSocket ping, or on iroh `{"t": "ping"}`, which is
 //!   answered with an empty frame (a zero length) so a paused pane's path hears something too (vidapps,
 //!   [11658]). The app's `video_ctl hint` goes to the extension as `pane.input`.
+//! - **Sound** (James, [11837]), when the pane's `video` has `audio`: the extension's `pane.audio` (whole ADTS
+//!   frames, AAC) sealed as a picture is but with the nonce's direction `2` and a seq of its own, of
+//!   `captured_ms (u64) ‖ seq (u64) ‖ the AAC`. Not newest wins, a gap is heard: each path keeps it in order,
+//!   up to [`SOUND_KEPT`] of it, the oldest going past that. It goes only to paths that want it: a path's app
+//!   says `{op: "hint", audio: false}` to turn it off, and the extension hears `{kind: "hint", audio}` when
+//!   whether any attached path wants it changes, so a microphone isn't open with no one listening.
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -34,7 +40,7 @@ use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Bytes;
 use tracing::{debug, info, warn};
 
-use crate::direct::{self, Conn, Heard, Latest, Proto, Wire};
+use crate::direct::{self, Conn, Heard, Latest, Ordered, Proto, Wire};
 use crate::terminals::{nonce, TO_APP};
 
 /// The most a frame may be on the wire, nonce and tag included (the extension's bigger ones are dropped).
@@ -50,6 +56,18 @@ pub const SILENT: Duration = Duration::from_secs(15);
 pub const NO_VIEWER: Duration = Duration::from_secs(60);
 /// The most a hint may ask for.
 const MAX_FPS: f64 = 240.0;
+/// Sound's nonce direction: node to app, sound (pictures are [`TO_APP`]).
+pub const TO_APP_SOUND: u32 = 2;
+/// The most AAC one `pane.audio` may carry.
+pub const MAX_AAC: usize = 64 << 10;
+/// What sealing adds to sound: captured_ms and seq, the nonce and the tag.
+pub const SOUND_OVERHEAD: usize = 12 + 8 + 8 + 16;
+/// Sound a path keeps waiting, by capture time, and at most this many frames of it: past either the oldest go.
+pub const SOUND_KEPT: Duration = Duration::from_millis(500);
+const SOUND_MOST: usize = 128;
+/// Sound from the extension the pane holds before it's sealed, the same way.
+const SOUND_IN_KEPT_MS: u64 = 2000;
+const SOUND_IN_MOST: usize = 256;
 
 /// One frame on the wire: `nonce ‖ ciphertext ‖ tag`, the header and the JPEG sealed under the pane's key.
 pub fn seal(cipher: &ChaCha20Poly1305, seq: u64, captured_ms: u64, width: u16, height: u16, jpeg: &[u8]) -> Vec<u8> {
@@ -68,12 +86,27 @@ pub fn seal(cipher: &ChaCha20Poly1305, seq: u64, captured_ms: u64, width: u16, h
     out
 }
 
+/// Sound on the wire: `nonce ‖ ciphertext ‖ tag`, direction [`TO_APP_SOUND`], of captured_ms, seq and the AAC.
+pub fn seal_sound(cipher: &ChaCha20Poly1305, seq: u64, captured_ms: u64, aac: &[u8]) -> Vec<u8> {
+    let n = nonce(TO_APP_SOUND, seq);
+    let mut out = Vec::with_capacity(SOUND_OVERHEAD + aac.len());
+    out.extend_from_slice(&n);
+    out.extend_from_slice(&captured_ms.to_be_bytes());
+    out.extend_from_slice(&seq.to_be_bytes());
+    out.extend_from_slice(aac);
+    let tag =
+        cipher.encrypt_in_place_detached(Nonce::from_slice(&n), b"", &mut out[12..]).expect("sealing never fails");
+    out.extend_from_slice(&tag);
+    out
+}
+
 /// What the pane's task hears of its paths.
 #[derive(Debug, PartialEq)]
 pub enum Event {
     /// How many paths are attached now.
     Viewers(usize),
-    /// The app's view changed: `{kind: "hint", max_fps, max_width}`, for the extension's `pane.input`.
+    /// The app's view changed (`{kind: "hint", max_fps, max_width}`), or whether any path wants sound did
+    /// (`{kind: "hint", audio}`), for the extension's `pane.input`.
     Hint(Value),
     /// Where the node can be reached now (iroh came up, or its relay changed), for `pane_ctl direct`.
     Reach(Value),
@@ -90,6 +123,9 @@ pub enum Dropped {
 struct VPath {
     n: u64,
     frames: Arc<Latest<Bytes>>,
+    sound: Arc<Ordered<Bytes>>,
+    /// Its app wants the pane's sound (until it says otherwise).
+    wants_sound: bool,
     sent: Arc<AtomicU64>,
     kill: Arc<Notify>,
 }
@@ -99,10 +135,15 @@ struct Paths {
     list: Vec<VPath>,
     /// Paths attached so far, which numbers them.
     count: u64,
-    /// The next frame's seq.
+    /// The next frame's seq, and the next sound's.
     next: u64,
+    next_sound: u64,
     /// Bytes sent on paths that have gone.
     gone: u64,
+    /// The extension was last told no path wants sound.
+    quiet_told: bool,
+    /// Sound that went before a slow path wrote it.
+    sound_dropped: u64,
 }
 
 /// One video pane's frames and paths.
@@ -115,6 +156,10 @@ pub struct Video {
     closed: watch::Sender<bool>,
     /// The extension's frames: the newest not yet sent.
     pub frames: Arc<Latest<Value>>,
+    /// The extension's sound, in order, not yet sealed.
+    pub sound: Arc<Ordered<Value>>,
+    /// Its `video` has `audio`: only then is sound taken.
+    has_sound: std::sync::atomic::AtomicBool,
 }
 
 impl Video {
@@ -128,6 +173,8 @@ impl Video {
             events,
             closed: watch::Sender::new(false),
             frames: Arc::default(),
+            sound: Arc::default(),
+            has_sound: Default::default(),
         };
         (Arc::new(video), rx)
     }
@@ -155,6 +202,75 @@ impl Video {
     /// Where the node can be reached now, for the pane to tell core.
     pub fn reach(&self, direct: Value) {
         let _ = self.events.send(Event::Reach(direct));
+    }
+
+    /// Whether it has sound, as its extension's `pane.open` answer said.
+    pub fn set_sound(&self, on: bool) {
+        self.has_sound.store(on, Ordering::Relaxed);
+    }
+
+    /// Sound from the extension, held in order until the pane's task seals it ([`Video::send_sound`]): the
+    /// oldest goes past a couple of seconds of it.
+    pub fn take_sound(&self, p: Value) {
+        let at = p["captured_ms"].as_u64().unwrap_or(0);
+        self.sound.push(at, p, SOUND_IN_KEPT_MS, SOUND_IN_MOST);
+    }
+
+    /// Sound that went before a slow path wrote it, so far.
+    pub fn sound_dropped(&self) -> u64 {
+        self.paths.lock().unwrap().sound_dropped
+    }
+
+    /// The extension's `pane.audio {captured_ms, aac}` (`aac` base64, whole ADTS frames, at most [`MAX_AAC`]),
+    /// sealed as the next sound seq and queued, in order, on every path that wants sound. Its seq, or None when
+    /// no path wants it (it goes nowhere, and spends no seq).
+    pub fn send_sound(&self, p: &Value) -> Result<Option<u64>, Dropped> {
+        if !self.has_sound.load(Ordering::Relaxed) {
+            return Err(Dropped::Bad("its pane.open answer gave the video no audio".into()));
+        }
+        let b64 = p["aac"].as_str().ok_or_else(|| Dropped::Bad("it has no aac".into()))?;
+        if b64.len() / 4 * 3 > MAX_AAC + 3 {
+            return Err(Dropped::Bad(format!("its aac is over {} KiB", MAX_AAC >> 10)));
+        }
+        let captured =
+            p["captured_ms"].as_u64().ok_or_else(|| Dropped::Bad("captured_ms isn't a time in ms".into()))?;
+        if !self.paths.lock().unwrap().list.iter().any(|v| v.wants_sound) {
+            return Ok(None);
+        }
+        let aac = B64.decode(b64).map_err(|_| Dropped::Bad("its aac isn't base64".into()))?;
+        if aac.len() > MAX_AAC {
+            return Err(Dropped::Bad(format!("its aac is over {} KiB", MAX_AAC >> 10)));
+        }
+        // ADTS: each frame starts with the 12-bit sync word
+        if aac.len() < 7 || aac[0] != 0xff || aac[1] & 0xf0 != 0xf0 {
+            return Err(Dropped::Bad("its aac isn't ADTS".into()));
+        }
+        let mut paths = self.paths.lock().unwrap();
+        if !paths.list.iter().any(|v| v.wants_sound) {
+            return Ok(None);
+        }
+        let seq = paths.next_sound;
+        paths.next_sound += 1;
+        let sealed = Bytes::from(seal_sound(&self.cipher, seq, captured, &aac));
+        let mut gone = 0;
+        for path in paths.list.iter().filter(|v| v.wants_sound) {
+            gone += path.sound.push(captured, sealed.clone(), SOUND_KEPT.as_millis() as u64, SOUND_MOST);
+        }
+        paths.sound_dropped += gone as u64;
+        Ok(Some(seq))
+    }
+
+    /// Whether any attached path wants sound, told to the extension when it changes (never with none attached:
+    /// `pane.viewers` says that).
+    fn sound_wanted(&self, p: &mut Paths) {
+        if !self.has_sound.load(Ordering::Relaxed) || p.list.is_empty() {
+            return;
+        }
+        let quiet = !p.list.iter().any(|v| v.wants_sound);
+        if quiet != p.quiet_told {
+            p.quiet_told = quiet;
+            let _ = self.events.send(Event::Hint(json!({"kind": "hint", "audio": !quiet})));
+        }
     }
 
     /// The extension's frame `{captured_ms, width, height, jpeg}` (`jpeg` base64), sealed as the next seq and put
@@ -196,8 +312,14 @@ impl Video {
         Ok(Some(seq))
     }
 
-    /// A path just attached; past [`PER_PANE`], the oldest goes. None once the pane's closed.
-    fn attach_path(&self, frames: Arc<Latest<Bytes>>, sent: Arc<AtomicU64>) -> Option<(u64, Arc<Notify>)> {
+    /// A path just attached (wanting sound, until its app says otherwise); past [`PER_PANE`], the oldest goes.
+    /// None once the pane's closed.
+    fn attach_path(
+        &self,
+        frames: Arc<Latest<Bytes>>,
+        sound: Arc<Ordered<Bytes>>,
+        sent: Arc<AtomicU64>,
+    ) -> Option<(u64, Arc<Notify>)> {
         let mut p = self.paths.lock().unwrap();
         if self.is_closed() {
             return None;
@@ -210,8 +332,9 @@ impl Video {
         }
         p.count += 1;
         let (n, kill) = (p.count, Arc::new(Notify::new()));
-        p.list.push(VPath { n, frames, sent, kill: kill.clone() });
+        p.list.push(VPath { n, frames, sound, wants_sound: true, sent, kill: kill.clone() });
         let _ = self.events.send(Event::Viewers(p.list.len()));
+        self.sound_wanted(&mut p);
         Some((n, kill))
     }
 
@@ -227,21 +350,40 @@ impl Video {
         path.kill.notify_one();
         p.gone += path.sent.load(Ordering::Relaxed);
         let _ = self.events.send(Event::Viewers(p.list.len()));
+        self.sound_wanted(p);
     }
 
-    /// The app's `video_ctl`: a hint goes to the extension, checked; anything else is ignored.
-    fn control(&self, f: &Value) {
+    /// Path `n`'s app's `video_ctl`: a hint, checked. Its view's (`max_fps` and `max_width`) goes to the
+    /// extension; its sound's (`audio`) turns sound on or off for that path, and the extension hears when any
+    /// path wanting it changes. Anything else is ignored.
+    fn control(&self, n: u64, f: &Value) {
         if f["op"] != "hint" {
             return debug!("video {}: control {} ignored", self.id, f["op"]);
         }
-        let fps = f["max_fps"].as_f64().filter(|x| (0.0..=MAX_FPS).contains(x));
-        let width = f["max_width"].as_u64().filter(|w| *w <= u64::from(u16::MAX));
-        match (fps, width) {
-            (Some(_), Some(_)) => {
-                let hint = json!({"kind": "hint", "max_fps": f["max_fps"], "max_width": f["max_width"]});
-                let _ = self.events.send(Event::Hint(hint));
+        let (view, audio) = (f.get("max_fps").is_some() || f.get("max_width").is_some(), f["audio"].as_bool());
+        if view {
+            let fps = f["max_fps"].as_f64().filter(|x| (0.0..=MAX_FPS).contains(x));
+            let width = f["max_width"].as_u64().filter(|w| *w <= u64::from(u16::MAX));
+            match (fps, width) {
+                (Some(_), Some(_)) => {
+                    let hint = json!({"kind": "hint", "max_fps": f["max_fps"], "max_width": f["max_width"]});
+                    let _ = self.events.send(Event::Hint(hint));
+                }
+                _ => debug!("video {}: a hint without max_fps (0–{MAX_FPS}) and max_width (0–65535)", self.id),
             }
-            _ => debug!("video {}: a hint without max_fps (0–{MAX_FPS}) and max_width (0–65535)", self.id),
+        }
+        if let Some(on) = audio {
+            let mut p = self.paths.lock().unwrap();
+            if let Some(path) = p.list.iter_mut().find(|v| v.n == n) {
+                path.wants_sound = on;
+                if !on {
+                    path.sound.clear();
+                }
+            }
+            self.sound_wanted(&mut p);
+        }
+        if !view && audio.is_none() {
+            debug!("video {}: a hint with nothing in it", self.id);
         }
     }
 }
@@ -285,7 +427,7 @@ impl Videos {
             return;
         };
         let _ = wire.tx.send(attached.into());
-        let Some((n, kill)) = video.attach_path(wire.frames.clone(), wire.sent.clone()) else {
+        let Some((n, kill)) = video.attach_path(wire.frames.clone(), wire.sound.clone(), wire.sent.clone()) else {
             debug!("video {}: {peer} turned away", video.id);
             return;
         };
@@ -307,7 +449,7 @@ impl Videos {
                     // answered with an empty frame, unless a frame's waiting to go, which says as much
                     Ok(f) if f["t"] == "ping" => frames.put_if_empty(Bytes::new()),
                     // a path is one pane's
-                    Ok(f) if f["t"] == "video_ctl" && f["id"] == id => video.control(&f),
+                    Ok(f) if f["t"] == "video_ctl" && f["id"] == id => video.control(n, &f),
                     _ => break,
                 }
             }
@@ -389,8 +531,8 @@ mod tests {
         let (video, mut events) = Video::new("pane_1", &[4; 32]);
         assert_eq!(video.send(&frame(b"x")), Ok(None), "no path: nowhere to go, no seq spent");
         let (a, b) = (Arc::new(Latest::default()), Arc::new(Latest::default()));
-        let (na, _) = video.attach_path(a.clone(), Arc::default()).unwrap();
-        video.attach_path(b.clone(), Arc::default()).unwrap();
+        let (na, _) = video.attach_path(a.clone(), Arc::default(), Arc::default()).unwrap();
+        video.attach_path(b.clone(), Arc::default(), Arc::default()).unwrap();
         assert_eq!(events.try_recv().unwrap(), Event::Viewers(1));
         assert_eq!(events.try_recv().unwrap(), Event::Viewers(2));
         assert_eq!(video.send(&frame(b"one")), Ok(Some(0)));
@@ -410,7 +552,7 @@ mod tests {
     #[test]
     fn frames_too_big_or_wrong_are_dropped() {
         let (video, _) = Video::new("pane_1", &[4; 32]);
-        video.attach_path(Arc::default(), Arc::default()).unwrap();
+        video.attach_path(Arc::default(), Arc::default(), Arc::default()).unwrap();
         let most = vec![0u8; MAX_FRAME - OVERHEAD];
         assert_eq!(video.send(&frame(&most)), Ok(Some(0)), "4 MiB on the wire is allowed");
         let over = vec![0u8; MAX_FRAME - OVERHEAD + 1];
@@ -431,28 +573,94 @@ mod tests {
     fn a_ninth_path_sends_the_oldest_away() {
         let (video, _) = Video::new("pane_1", &[4; 32]);
         let kills: Vec<Arc<Notify>> =
-            (0..PER_PANE).map(|_| video.attach_path(Arc::default(), Arc::default()).unwrap().1).collect();
+            (0..PER_PANE).map(|_| video.attach_path(Arc::default(), Arc::default(), Arc::default()).unwrap().1).collect();
         let first = kills[0].notified();
-        video.attach_path(Arc::default(), Arc::default()).unwrap();
+        video.attach_path(Arc::default(), Arc::default(), Arc::default()).unwrap();
         assert_eq!(video.attached(), PER_PANE);
         // the first one was told to go
         futures_util::FutureExt::now_or_never(first).expect("path 1 sent away");
         video.close();
-        assert!(video.attach_path(Arc::default(), Arc::default()).is_none(), "none once it's closed");
+        assert!(video.attach_path(Arc::default(), Arc::default(), Arc::default()).is_none(), "none once it's closed");
     }
 
     #[test]
     fn hints_are_checked() {
         let (video, mut events) = Video::new("pane_1", &[4; 32]);
-        video.control(&json!({"t": "video_ctl", "id": "pane_1", "op": "hint", "max_fps": 0, "max_width": 640}));
+        video.control(1, &json!({"t": "video_ctl", "id": "pane_1", "op": "hint", "max_fps": 0, "max_width": 640}));
         assert_eq!(events.try_recv().unwrap(), Event::Hint(json!({"kind": "hint", "max_fps": 0, "max_width": 640})));
         for bad in [
             json!({"op": "hint", "max_fps": -1, "max_width": 640}),
             json!({"op": "hint", "max_fps": 15}),
             json!({"op": "zoom", "max_fps": 15, "max_width": 640}),
         ] {
-            video.control(&bad);
+            video.control(1, &bad);
             assert!(events.try_recv().is_err(), "{bad}");
         }
+    }
+
+    /// The sound known answer in docs/dev/video.md: key 0…31, seq 3, captured_ms 1760576400123, and eight bytes
+    /// that start as ADTS does.
+    #[test]
+    fn sound_on_the_wire_is_direction_2_then_sealed_time_seq_and_aac() {
+        let key: [u8; 32] = std::array::from_fn(|i| i as u8);
+        let cipher = ChaCha20Poly1305::new(Key::from_slice(&key));
+        let aac = [0xff, 0xf1, 0x50, 0x80, 0x01, 0x1f, 0xfc, 0x21];
+        let wire = seal_sound(&cipher, 3, 1_760_576_400_123, &aac);
+        assert_eq!(wire.len(), SOUND_OVERHEAD + aac.len());
+        assert_eq!(
+            hex(&wire),
+            "000000020000000000000003ce27d550ab5189aaf9d997d100abc13cc18bf19f7b40cde1bbc0cc6d7fc291c403967db6464ea617",
+            "the vector in docs/dev/video.md (from Python's cryptography)"
+        );
+    }
+
+    fn sound(at: u64) -> Value {
+        json!({"pane": "pane_1", "captured_ms": at, "aac": B64.encode([0xff, 0xf1, 0x50, 0x80, 0x01, 0x1f, 0xfc])})
+    }
+
+    #[test]
+    fn sound_goes_in_order_to_paths_that_want_it_and_only_half_a_second_waits() {
+        let (video, mut events) = Video::new("pane_1", &[4; 32]);
+        let (a, b) = (Arc::<Ordered<Bytes>>::default(), Arc::<Ordered<Bytes>>::default());
+        let (na, _) = video.attach_path(Arc::default(), a.clone(), Arc::default()).unwrap();
+        assert!(matches!(video.send_sound(&sound(0)), Err(Dropped::Bad(_))), "a pane without audio takes none");
+        video.set_sound(true);
+        let (nb, _) = video.attach_path(Arc::default(), b.clone(), Arc::default()).unwrap();
+        while events.try_recv().is_ok() {}
+        // 30 frames 20 ms apart, none written: each path keeps the last 500 ms, in order, sound's own seq
+        for i in 0..30u64 {
+            assert_eq!(video.send_sound(&sound(1000 + i * 20)), Ok(Some(i)));
+        }
+        let seqs = |q: &Ordered<Bytes>| {
+            std::iter::from_fn(|| q.pop()).map(|b| u64::from_be_bytes(b[4..12].try_into().unwrap())).collect::<Vec<_>>()
+        };
+        let kept = seqs(&a);
+        assert_eq!(kept, (4..30).collect::<Vec<_>>(), "the newest 500 ms, in order");
+        assert_eq!(seqs(&b), kept);
+        assert_eq!(video.sound_dropped(), 8);
+        // one path turns sound off: it gets none, and the extension isn't told (the other wants it)
+        video.control(na, &json!({"op": "hint", "audio": false}));
+        assert!(events.try_recv().is_err());
+        assert_eq!(video.send_sound(&sound(2000)), Ok(Some(30)));
+        assert!(a.pop().is_none() && b.pop().is_some());
+        // the other too: the extension hears no path wants it, and nothing is sealed (no seq spent)
+        video.control(nb, &json!({"op": "hint", "audio": false, "max_fps": 15, "max_width": 1280}));
+        assert_eq!(events.try_recv().unwrap(), Event::Hint(json!({"kind": "hint", "max_fps": 15, "max_width": 1280})));
+        assert_eq!(events.try_recv().unwrap(), Event::Hint(json!({"kind": "hint", "audio": false})));
+        assert_eq!(video.send_sound(&sound(2020)), Ok(None));
+        // a new path wants it again by default
+        video.attach_path(Arc::default(), Arc::default(), Arc::default()).unwrap();
+        assert_eq!(events.try_recv().unwrap(), Event::Viewers(3));
+        assert_eq!(events.try_recv().unwrap(), Event::Hint(json!({"kind": "hint", "audio": true})));
+        assert_eq!(video.send_sound(&sound(2040)), Ok(Some(31)));
+        // not ADTS, too big, no time
+        let mut bad = sound(1);
+        bad["aac"] = json!(B64.encode([1, 2, 3, 4, 5, 6, 7]));
+        assert!(matches!(video.send_sound(&bad), Err(Dropped::Bad(_))));
+        bad["aac"] = json!(B64.encode(vec![0xffu8; MAX_AAC + 1]));
+        assert!(matches!(video.send_sound(&bad), Err(Dropped::Bad(_))));
+        let mut bad = sound(1);
+        bad["captured_ms"] = json!("now");
+        assert!(matches!(video.send_sound(&bad), Err(Dropped::Bad(_))));
     }
 }

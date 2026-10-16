@@ -892,8 +892,8 @@ fn short(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
-/// A video pane's `video`, as its extension answered `pane.open`: `{codec: "mjpeg", width, height, fps}`, each
-/// checked, nothing else passed on.
+/// A video pane's `video`, as its extension answered `pane.open`: `{codec: "mjpeg", width, height, fps}` and,
+/// when it has sound, `audio: {codec: "aac", rate, channels}`, each checked, nothing else passed on.
 fn video_shape(v: Option<&Value>) -> Result<Value, String> {
     let v = v.filter(|v| v.is_object()).ok_or("no video: {codec, width, height, fps}")?;
     if v["codec"] != "mjpeg" {
@@ -906,7 +906,21 @@ fn video_shape(v: Option<&Value>) -> Result<Value, String> {
     if !v["fps"].as_f64().is_some_and(|f| f > 0.0 && f <= 240.0) {
         return Err("a video's fps: above 0, at most 240".into());
     }
-    Ok(json!({"codec": "mjpeg", "width": width, "height": height, "fps": v["fps"]}))
+    let mut shape = json!({"codec": "mjpeg", "width": width, "height": height, "fps": v["fps"]});
+    match v.get("audio").filter(|a| !a.is_null()) {
+        None => {}
+        Some(a) => {
+            let rate = a["rate"].as_u64().filter(|r| (8000..=96000).contains(r));
+            let channels = a["channels"].as_u64().filter(|c| matches!(c, 1 | 2));
+            match (a["codec"].as_str(), rate, channels) {
+                (Some("aac"), Some(rate), Some(channels)) => {
+                    shape["audio"] = json!({"codec": "aac", "rate": rate, "channels": channels})
+                }
+                _ => return Err("a video's audio: {codec: \"aac\", rate 8000–96000, channels 1 or 2}".into()),
+            }
+        }
+    }
+    Ok(shape)
 }
 
 impl Panes {
@@ -1400,9 +1414,10 @@ impl Panes {
             return Outcome { status: "failed", message: why, result: None };
         }
         let frames = live.video.get().map(|v| v.frames.clone()).unwrap_or_default();
+        let sound = live.video.get().map(|v| v.sound.clone()).unwrap_or_default();
         loop {
             let alone_until = watching.as_ref().and_then(|w| w.alone_until);
-            let mut new_frame = false;
+            let (mut new_frame, mut new_sound) = (false, false);
             tokio::select! {
                 biased;
                 _ = closed.wait_for(|c| *c) => break,
@@ -1423,12 +1438,16 @@ impl Panes {
                         self.video_event(&live, w, e);
                     }
                 }
+                _ = sound.wait(), if watching.is_some() => new_sound = true,
                 _ = frames.wait(), if watching.is_some() => new_frame = true,
                 _ = tokio::time::sleep_until(alone_until.unwrap_or_else(Instant::now)), if alone_until.is_some() => {
                     self.close(&id, "no_viewer", true, true);
                 }
                 _ = live.wake.notified() => {}
                 _ = tokio::time::sleep(FLUSH_EVERY), if view.dirty => {}
+            }
+            if new_sound {
+                self.video_sound(&live);
             }
             if new_frame {
                 self.video_frame(&live, &frames).await;
@@ -1445,6 +1464,8 @@ impl Panes {
         });
         if let Some(v) = live.video.get() {
             result["bytes_down"] = json!(v.bytes_down());
+            // sound that went before a slow path could write it
+            result["sound_dropped"] = json!(v.sound_dropped());
         }
         Outcome {
             status: "done",
@@ -1461,7 +1482,7 @@ impl Panes {
         let terminals = self.terminals.get().ok_or("this node has no direct paths for video")?;
         let key = terminals.video_key(&cmd.params).await?;
         let (video, events) = Video::new(&live.id, &key);
-        live.host.watch_frames(&live.id, video.frames.clone());
+        live.host.watch_video(&live.id, video.clone());
         terminals.videos().add(video.clone());
         let _ = live.video.set(video);
         let alone_until = Some(Instant::now() + self.no_viewer());
@@ -1511,6 +1532,17 @@ impl Panes {
                 }
             }
             video::Event::Reach(direct) => self.ctl_of(live, "direct", json!({"direct": direct})),
+        }
+    }
+
+    /// The extension's sound, all that waits, in order, sealed onto the paths that want it. It's small (at most
+    /// 64 KiB, about every 20–100 ms), so it's sealed here.
+    fn video_sound(&self, live: &Live) {
+        let Some(video) = live.video.get() else { return };
+        while let Some(p) = video.sound.pop() {
+            if let Err(video::Dropped::Bad(why)) = video.send_sound(&p) {
+                self.drop_one(live, "audio", &why);
+            }
         }
     }
 
@@ -1653,6 +1685,7 @@ impl Panes {
         let title = short(&title, 200);
         if let Some(video) = live.video.get() {
             let shape = video_shape(answer.get("video")).map_err(|why| format!("{} sent {why}", live.ext))?;
+            video.set_sound(shape.get("audio").is_some());
             let mut opened = json!({"format": format, "title": title, "video": shape});
             let terminals = self.terminals.get().ok_or("this node has no direct paths for video")?;
             if let Some(d) = terminals.video_opened(video).await {

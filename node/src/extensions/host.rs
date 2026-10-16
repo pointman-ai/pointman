@@ -10,8 +10,8 @@
 //! - **Panes** (docs/dev/panes.md): `pane.open` and `pane.input` are requests, `pane.context` and
 //!   `pane.close` notifications; the extension's `pane.set`, `pane.patch`, `pane.title` and
 //!   `pane.closed` go, in the order it sent them, to whoever watches that pane ([`Host::watch_pane`]). A video
-//!   pane's `pane.frame`s go to its slot ([`Host::watch_frames`]), the newest in place of one not yet taken,
-//!   so they never hold up what the extension says after them (docs/dev/video.md).
+//!   pane's `pane.frame`s go to its slot ([`Host::watch_video`]), the newest in place of one not yet taken,
+//!   and its `pane.audio` in order, so neither holds up what the extension says after them (docs/dev/video.md).
 //! - **It never holds a token:** its environment is a short list (ENV_KEEP) plus what its manifest
 //!   is given, and files reach core through the node.
 
@@ -30,7 +30,7 @@ use tracing::{debug, info, warn};
 
 use super::manifest::Manifest;
 use super::pyenv;
-use crate::direct::Latest;
+use crate::video::Video;
 
 /// The protocol both nodes speak to extensions.
 pub const PROTOCOL: u64 = 1;
@@ -135,8 +135,8 @@ struct Inner {
     pending: HashMap<u64, Waiter>,
     runs: HashMap<String, mpsc::UnboundedSender<RunMsg>>,
     panes: HashMap<String, mpsc::Sender<PaneNote>>,
-    /// video panes' frames, the newest of each
-    frames: HashMap<String, Arc<Latest<Value>>>,
+    /// video panes, for their frames and sound
+    videos: HashMap<String, Arc<Video>>,
     pid: Option<u32>,
     /// why it's kept from starting (its config.toml is wrong, MB-383)
     held: Option<String>,
@@ -206,7 +206,7 @@ impl Host {
                 pending: HashMap::new(),
                 runs: HashMap::new(),
                 panes: HashMap::new(),
-                frames: HashMap::new(),
+                videos: HashMap::new(),
                 pid: None,
                 held: None,
             }),
@@ -566,15 +566,16 @@ impl Host {
         rx
     }
 
-    /// From now on the pane's `pane.frame`s go to `slot`, each in place of one not yet taken.
-    pub fn watch_frames(&self, pane: &str, slot: Arc<Latest<Value>>) {
-        self.inner.lock().unwrap().frames.insert(pane.to_string(), slot);
+    /// From now on the pane's `pane.frame`s go to `video`, each in place of one not yet taken, and its
+    /// `pane.audio` too, in order.
+    pub fn watch_video(&self, pane: &str, video: Arc<Video>) {
+        self.inner.lock().unwrap().videos.insert(pane.to_string(), video);
     }
 
     pub fn unwatch_pane(&self, pane: &str) {
         let mut i = self.inner.lock().unwrap();
         i.panes.remove(pane);
-        i.frames.remove(pane);
+        i.videos.remove(pane);
     }
 
     /// One line from the extension. A pane's notification or answer comes back, for the reading task to
@@ -630,14 +631,16 @@ impl Host {
 
     fn notification(&self, method: &str, p: Value) -> Option<(mpsc::Sender<PaneNote>, PaneNote)> {
         if let Some(op) = method.strip_prefix("pane.") {
-            if op == "frame" {
+            if op == "frame" || op == "audio" {
                 let pane = p.get("pane").and_then(Value::as_str).unwrap_or_default();
-                match self.inner.lock().unwrap().frames.get(pane) {
-                    Some(slot) => {
-                        slot.put(p);
+                let video = self.inner.lock().unwrap().videos.get(pane).cloned();
+                match video {
+                    Some(v) if op == "frame" => {
+                        v.frames.put(p);
                     }
+                    Some(v) => v.take_sound(p),
                     None => {
-                        debug!("extension {}: a frame for pane {pane:?}, which isn't a video pane open here", self.id)
+                        debug!("extension {}: {method} for pane {pane:?}, which isn't a video pane open here", self.id)
                     }
                 }
                 return None;
