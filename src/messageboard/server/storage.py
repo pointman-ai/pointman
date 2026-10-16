@@ -222,11 +222,19 @@ class BrokerStorage:
     def has(self, sha: str) -> bool:
         return self.client.head(self._path(sha)).status_code == 200
 
-    def put_file(self, sha: str, src: Path, mime: str | None) -> None:
-        with open(src, "rb") as f:
-            r = self.client.put(self._path(sha), content=iter(lambda: f.read(1 << 20), b""),
-                                headers={"Content-Length": str(src.stat().st_size),
-                                         **({"Content-Type": mime} if mime else {})})
+    def put_file(self, sha: str, src: Path, mime: str | None, waits: int = 30) -> None:
+        """Upload it; a broker taking as many large uploads as it holds at once says 503 with Retry-After, and this
+        waits and sends it again (up to `waits` times)."""
+        import time
+
+        for _ in range(waits + 1):
+            with open(src, "rb") as f:
+                r = self.client.put(self._path(sha), content=iter(lambda: f.read(1 << 20), b""),
+                                    headers={"Content-Length": str(src.stat().st_size),
+                                             **({"Content-Type": mime} if mime else {})})
+            if r.status_code != 503:
+                break
+            time.sleep(min(60.0, float(r.headers.get("Retry-After") or 10)))
         r.raise_for_status()
         src.unlink(missing_ok=True)
 
