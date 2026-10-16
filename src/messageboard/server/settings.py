@@ -75,8 +75,13 @@ SETTINGS: tuple[Setting, ...] = (
       default_doc="`DATABASE_URL`"),
     S("DATABASE_POOL", "int", "32", "How many Postgres connections one core process lends at once.", "database"),
     # media storage and caches
-    S("STORAGE", "enum", "local", "Where blobs live: `local` is `<data>/blobs`, `s3` an S3-compatible bucket. "
-      "Anything else stops core starting.", "storage", values=("local", "s3")),
+    S("STORAGE", "enum", "local", "Where blobs live: `local` is `<data>/blobs`, `s3` an S3-compatible bucket, "
+      "`broker` a hosted cell's blobs behind its host's broker. Anything else stops core starting.", "storage",
+      values=("local", "s3", "broker")),
+    S("BROKER_URL", "url", None, "The host's broker, e.g. `http://host.docker.internal:9098` (needed with `broker`).",
+      "storage"),
+    S("BROKER_TOKEN", "secret", None, "This cell's token for the broker: it reaches only this workspace's blobs.",
+      "storage"),
     S("S3_BUCKET", "string", None, "The bucket's name (needed with `s3`).", "storage"),
     S("S3_ENDPOINT", "url", None, "The S3 endpoint, e.g. `https://fsn1.your-objectstorage.com`.", "storage"),
     S("S3_REGION", "string", None, "The bucket's region.", "storage"),
@@ -87,6 +92,8 @@ SETTINGS: tuple[Setting, ...] = (
       "storage"),
     S("CACHE_MAX_BLOB_MB", "number", "16", "The largest blob that cache keeps, in MiB. Bigger ones redirect to "
       "the bucket.", "storage"),
+    S("CACHE_MAX", "number", "512", "With `broker`: the disk cache's size in MB (a hosted cell's share of the host's "
+      "budget, CELLS_CACHE_TOTAL). Files over a quarter of it stream from the bucket instead.", "storage"),
     S("RENDITIONS_GB", "number", "4", "The size of the cache of resized images, in GB.", "storage"),
     S("RESIZE_MAX_MB", "number", "300", "The largest image core resizes, in MiB. Bigger ones are sent as they "
       "are.", "storage"),

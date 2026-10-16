@@ -251,11 +251,14 @@ def nodes_of(conn, member_id: int, nodes: set[tuple[str, str]]) -> set[tuple[str
 
 
 def owner_of(conn, machine: str) -> int | None:
-    """Whose settings a machine's node keeps: the person who approved its key, else (one an agent approved,
-    or none yet) its workspace's owner, as an agent works for its workspace's owner after everything else
+    """Whose settings a machine's node keeps: the person who added it from one of their devices (machines.py),
+    while it's theirs; else the person who approved its key; else (one an agent approved, or none yet) its
+    workspace's owner, as an agent works for its workspace's owner after everything else
     (pane_agents.person_for). The Mac's key was approved by neither a person's handle (10 Oct, a 404)."""
-    row = conn.execute("""SELECT m.id FROM machine_keys k JOIN members m ON m.handle = k.approved_by
-                          WHERE k.machine = ? AND m.kind = 'human'""", (machine,)).fetchone()
+    row = conn.execute("SELECT member_id FROM owned_machines WHERE machine = ? AND token_id IS NOT NULL",
+                       (machine,)).fetchone() \
+        or conn.execute("""SELECT m.id FROM machine_keys k JOIN members m ON m.handle = k.approved_by
+                           WHERE k.machine = ? AND m.kind = 'human'""", (machine,)).fetchone()
     if row is not None:
         return row[0]
     from . import node_binding

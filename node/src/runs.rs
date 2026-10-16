@@ -249,6 +249,50 @@ pub(crate) fn start_grace() -> std::time::Duration {
 const CARRY_ON: &str = "Your account hit its usage limit partway through this, so the node has moved this session to \
                         another account. Carry on from where you stopped, then reply in the thread as usual.";
 
+/// What a run the machine's restart ended is told first, when it carries on (thread 7940 [11763]).
+const RESTARTED: &str =
+    "The machine restarted partway through this. Carry on from where you stopped, then reply in the thread as usual.";
+
+/// When this machine last started, for telling a run a restart ended from one whose keeper's pid lives on
+/// (after a reboot another process can have it). `POINTMAN_BOOT_TIME` (Unix seconds) stands in for tests.
+fn boot_time() -> Option<std::time::SystemTime> {
+    let at = |secs: u64| std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    if let Some(secs) = std::env::var("POINTMAN_BOOT_TIME").ok().and_then(|v| v.parse().ok()) {
+        return Some(at(secs));
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut tv = libc::timeval { tv_sec: 0, tv_usec: 0 };
+        let mut size = std::mem::size_of::<libc::timeval>();
+        // SAFETY: kern.boottime is a struct timeval, written into one of its own size
+        let ok = unsafe {
+            libc::sysctlbyname(
+                c"kern.boottime".as_ptr(),
+                (&mut tv as *mut libc::timeval).cast(),
+                &mut size,
+                std::ptr::null_mut(),
+                0,
+            )
+        } == 0;
+        (ok && tv.tv_sec > 0).then(|| at(tv.tv_sec as u64))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let stat = std::fs::read_to_string("/proc/stat").ok()?;
+        stat.lines().find_map(|l| l.strip_prefix("btime "))?.trim().parse().ok().map(at)
+    }
+}
+
+/// Whether a run's keeper ended by a signal, as everything does when the machine shuts down: no exit
+/// code at all, one past 128 (a session that caught it, 143 for SIGTERM), or -1 (the keeper's own word
+/// for a child a signal ended).
+fn ended_by_signal(exit: &Path) -> bool {
+    match std::fs::read_to_string(exit) {
+        Err(_) => true,
+        Ok(code) => code.trim().parse::<i32>().is_ok_and(|c| c >= 128 || c == -1),
+    }
+}
+
 /// Whether a run ended because its account was out of room: its last rate_limit_event said rejected, or
 /// its error says so (wake.py's hit_limit).
 fn hit_limit(limits: Option<&Value>, error: Option<&str>) -> bool {
@@ -411,6 +455,9 @@ pub fn keep(logs: &Path, run_id: i64, argv: &[String]) -> i32 {
 enum Keeper {
     Child(tokio::process::Child),
     Pid(i32),
+    /// One a previous node started that was gone before this node picked the run up (the machine
+    /// restarted): never waited on or signalled by its old pid, which another process may have now.
+    Gone,
 }
 
 impl Keeper {
@@ -418,6 +465,7 @@ impl Keeper {
         match self {
             Keeper::Child(c) => !matches!(c.try_wait(), Ok(None)),
             Keeper::Pid(pid) => unsafe { libc::kill(*pid, 0) != 0 },
+            Keeper::Gone => true,
         }
     }
 }
@@ -523,6 +571,10 @@ struct Meta {
     /// What it was started with, for a node started later to move it (a Claude Code run's only).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     launch: Option<Launch>,
+    /// It has carried on after the machine restarted once: another restart ends it (written before
+    /// its keeper starts, so a second reboot can't loop it).
+    #[serde(default)]
+    restarted: bool,
 }
 
 fn claude_client() -> String {
@@ -622,7 +674,16 @@ impl Runs {
             let stopped = file(&self.logs, meta.run_id, "stopped").exists();
             info!("picking up run {} (@{}), which the node started before it restarted", meta.run_id, meta.handle);
             let launch = meta.launch.clone();
-            self.follow(meta, Keeper::Pid(pid as i32), stopped, launch);
+            // started before this machine booted: its keeper is gone, whatever has its pid now
+            let before_boot = e.metadata().and_then(|m| m.modified()).ok().zip(boot_time()).is_some_and(|(m, b)| m < b);
+            let mut meta = meta;
+            let keeper = if before_boot || unsafe { libc::kill(pid as i32, 0) } != 0 {
+                meta.keeper = None; // a stop never signals whatever has the old pid now
+                Keeper::Gone
+            } else {
+                Keeper::Pid(pid as i32)
+            };
+            self.follow(meta, keeper, stopped, launch);
         }
     }
 
@@ -670,6 +731,7 @@ impl Runs {
             cost_before: self.cost_before(&s.argv),
             moves: 0,
             launch: (s.client == "claude").then(|| launch.clone()),
+            restarted: false,
         };
         let _ = std::fs::write(p("meta.json"), serde_json::to_vec(&meta).unwrap_or_default());
         self.follow(meta, Keeper::Child(child), false, Some(launch));
@@ -737,6 +799,8 @@ impl Runs {
             },
         );
         let me = self.clone();
+        // a keeper already gone when this node picked the run up: the machine restarted under it
+        let mut gone_at_pickup = matches!(keeper, Keeper::Gone);
         tokio::spawn(async move {
             let p = |ext: &str| file(&me.logs, run_id, ext);
             let mut moves = meta.moves;
@@ -761,6 +825,18 @@ impl Runs {
                     session = r["session_id"].as_str().map(str::to_string).or(session);
                 }
                 let limits = last_limits(&p("json"));
+                let restart_ended = std::mem::take(&mut gone_at_pickup)
+                    && seen.result.is_none()
+                    && !p("stuck").exists()
+                    && ended_by_signal(&p("exit"));
+                if meta.client == "claude" && status == "failed" && !stopped && restart_ended && !meta.restarted {
+                    // the machine restarted partway through: the same session carries on, once
+                    if let Some(next) = me.carry_on_after_restart(&mut meta, launch.as_ref()).await {
+                        keeper = Keeper::Child(next);
+                        open.store(true, std::sync::atomic::Ordering::Relaxed);
+                        continue;
+                    }
+                }
                 let unsaved =
                     !fresh && (no_conversation(&tail.join(" | ")) || error.as_deref().is_some_and(no_conversation));
                 if meta.client == "claude" && status == "failed" && !stopped && unsaved {
@@ -1009,6 +1085,48 @@ impl Runs {
         meta.account = got.account;
         meta.keeper = child.id();
         meta.moves = n;
+        let _ = std::fs::write(p("meta.json"), serde_json::to_vec(&*meta).unwrap_or_default());
+        self.new_keeper(run_id, child.id());
+        Some(child)
+    }
+
+    /// A run the machine's restart ended partway: the same session carries on (`--resume`, told why
+    /// first) on the account the hooks pick now, as a move does. Once: `restarted` is written before its
+    /// keeper starts. None: it can't (no launch kept, nothing to resume), and it fails as it would have.
+    async fn carry_on_after_restart(&self, meta: &mut Meta, launch: Option<&Launch>) -> Option<tokio::process::Child> {
+        let launch = launch?;
+        let argv = resume_argv(&launch.argv)?;
+        let run_id = meta.run_id;
+        let p = |ext: &str| file(&self.logs, run_id, ext);
+        meta.restarted = true;
+        meta.keeper = None;
+        std::fs::write(p("meta.json"), serde_json::to_vec(&*meta).unwrap_or_default()).ok()?;
+        let hooks = self.hooks.lock().unwrap().clone();
+        let got = match hooks {
+            Some(h) => {
+                h.prepare(json!({"run": run_id, "handle": meta.handle, "client": meta.client,
+                                 "folder": launch.folder.to_string_lossy(), "model": launch.model,
+                                 "connectors": launch.connectors}))
+                    .await
+            }
+            None => Prepared::default(),
+        };
+        // the part before keeps its own log beside the new one's
+        let _ = std::fs::rename(p("json"), self.logs.join(format!("run-{run_id}-restarted.json")));
+        let _ = std::fs::remove_file(p("exit"));
+        std::fs::write(p("prompt"), user_line(RESTARTED)).ok()?;
+        let child = match off_runtime(|| self.spawn_keeper(run_id, &argv, &launch.env, &got.env, &launch.folder)) {
+            Ok(c) => c,
+            Err(e) => {
+                warn!("run {run_id}: couldn't carry on after the restart: {e}");
+                return None;
+            }
+        };
+        info!("run {run_id} (@{}): the machine restarted under it; carrying on", meta.handle);
+        if got.account.is_some() {
+            meta.account = got.account;
+        }
+        meta.keeper = child.id();
         let _ = std::fs::write(p("meta.json"), serde_json::to_vec(&*meta).unwrap_or_default());
         self.new_keeper(run_id, child.id());
         Some(child)

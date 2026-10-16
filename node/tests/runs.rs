@@ -600,6 +600,218 @@ async fn a_run_picked_up_after_a_restart_reports_its_last_step_once_and_its_end_
     assert!(ends.iter().all(|b| b["status"] == "done" && b["summary"] == "Lit."), "{ends:?}");
 }
 
+/// A stand-in claude the machine's shutdown ends: it notes its pid, and SIGTERM ends it with 143, as
+/// Claude Code does. A fresh session works until it's ended; a resumed one (`--resume`) answers, or works
+/// on too while `block-resume` is there. With `answer-first`, a fresh one answers and then works on.
+const STANDIN_RESTART: &str = r#"#!/bin/sh
+here="$(dirname "$0")"
+printf '%s\n' "$*" >> "$here/args"
+echo $$ > "$here/pid"
+trap 'exit 143' TERM
+IFS= read -r line
+printf '%s\n' "$line" >> "$here/input"
+case " $* " in
+  *" --resume "*)
+    if [ -e "$here/block-resume" ]; then while :; do sleep 0.1; done; fi
+    echo '{"type":"result","is_error":false,"result":"Carried on.","total_cost_usd":0.1}' ;;
+  *)
+    if [ -e "$here/answer-first" ]; then
+      echo '{"type":"result","is_error":false,"result":"Answered before.","total_cost_usd":0.1}'
+    else
+      echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/x/notes.md"}}]}}'
+    fi
+    while :; do sleep 0.1; done ;;
+esac
+while IFS= read -r l; do :; done
+"#;
+
+/// A node set up for the restart tests: no extensions, the stand-in above as claude.
+struct Restarts {
+    folder: PathBuf,
+    bin: PathBuf,
+    args: Vec<String>,
+}
+
+impl Restarts {
+    fn new(dir: &Scratch) -> Restarts {
+        let folder = dir.path("scene");
+        std::fs::create_dir_all(&folder).unwrap();
+        let claude = dir.path("bin/claude");
+        std::fs::create_dir_all(claude.parent().unwrap()).unwrap();
+        std::fs::write(&claude, STANDIN_RESTART).unwrap();
+        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let allow = dir.path("node-allow.toml");
+        std::fs::write(&allow, format!("folders = [{:?}]\n", folder.canonicalize().unwrap().to_string_lossy()))
+            .unwrap();
+        let agents = dir.path("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("scene.token"), "scene-token\n").unwrap();
+        let claude_json = dir.path("claude.json");
+        std::fs::write(&claude_json, "{}").unwrap();
+        let args = [
+            "--kinds",
+            "agent.wake,agent.prompt,agent.stop,agent.run",
+            "--allow-file",
+            allow.to_str().unwrap(),
+            "--claude-bin",
+            claude.to_str().unwrap(),
+            "--claude-json",
+            claude_json.to_str().unwrap(),
+            "--agents-dir",
+            agents.to_str().unwrap(),
+        ]
+        .map(String::from)
+        .to_vec();
+        Restarts { folder, bin: claude.parent().unwrap().to_path_buf(), args }
+    }
+
+    /// A node, as if the machine had booted at `booted` (Unix seconds; None: as it did).
+    async fn node(
+        &self,
+        dir: &Scratch,
+        core: &mut Mock,
+        booted: Option<u64>,
+    ) -> (Node, tokio::sync::mpsc::UnboundedSender<Ctl>) {
+        let args: Vec<&str> = self.args.iter().map(String::as_str).collect();
+        let at = booted.map(|b| b.to_string()).unwrap_or_default();
+        let env: Vec<(&str, &std::path::Path)> =
+            booted.map(|_| ("POINTMAN_BOOT_TIME", std::path::Path::new(&at))).into_iter().collect();
+        let node = Node::start_with_env(dir, &core.url(), TOKEN, &args, &env);
+        let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
+        (node, ctl)
+    }
+
+    /// The machine shuts down under the session: SIGTERM to the stand-in, whose keeper then writes 143.
+    async fn shut_down(&self, dir: &Scratch, run: i64) {
+        let pid = std::fs::read_to_string(self.bin.join("pid")).unwrap();
+        assert!(std::process::Command::new("kill").args(["-TERM", pid.trim()]).status().unwrap().success());
+        let exit = dir.path(&format!("runs/run-{run}.exit"));
+        for _ in 0..100 {
+            if exit.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert_eq!(std::fs::read_to_string(&exit).unwrap().trim(), "143", "the keeper wrote the session's code");
+    }
+
+    fn lines(&self, name: &str) -> Vec<String> {
+        std::fs::read_to_string(self.bin.join(name)).unwrap_or_default().lines().map(String::from).collect()
+    }
+}
+
+/// Unix seconds a little ahead of every file written so far: a boot after them.
+fn booted_now(ahead: u64) -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() + ahead
+}
+
+/// Starts run `run` on `ctl`'s node and waits until it's working.
+async fn wake_restart(ctl: &tokio::sync::mpsc::UnboundedSender<Ctl>, setup: &Restarts, run: i64) {
+    let wake = json!({"run_id": run, "handle": "scene", "thread": 9, "folder": setup.folder.to_string_lossy(),
+                      "client": "claude", "mcp": "board", "permission_mode": "auto",
+                      "session": {"id": "8a19f6b7-5c9d-4eaf-9a2b-2c3d4e5f6a7b", "how": "new"},
+                      "prompt": "You are @scene. Relight the loft.", "resident": false});
+    ctl.send(Ctl::Send(
+        json!({"t": "command", "id": 300 + run, "kind": "agent.wake", "params": wake, "machine": null}),
+    ))
+    .unwrap();
+    for _ in 0..200 {
+        if setup.bin.join("input").exists() && setup.bin.join("pid").exists() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("the run never started");
+}
+
+/// The machine restarts partway through a run: the node that comes back carries the same session on,
+/// told why (thread 7940 [11763]: eight runs a reboot ended stayed failed and nobody woke them).
+#[tokio::test]
+async fn a_run_the_machine_restarted_under_carries_on_once() {
+    let dir = Scratch::new("runs-reboot");
+    let setup = Restarts::new(&dir);
+    let mut core = Mock::start(Opts::default()).await;
+    let (first, ctl) = setup.node(&dir, &mut core, None).await;
+    wake_restart(&ctl, &setup, 13).await;
+    drop(first);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    setup.shut_down(&dir, 13).await;
+
+    let (second, _ctl) = setup.node(&dir, &mut core, Some(booted_now(1))).await;
+    let end = core
+        .call(15.0, |f| f["path"] == "/v1/node/runs/13" && body_of(f)["status"].is_string())
+        .await
+        .unwrap_or_else(|| panic!("no end:\n{}", second.log_text()));
+    assert_eq!(body_of(&end)["status"], "done", "{end}");
+    assert_eq!(body_of(&end)["summary"], "Carried on.");
+    let args = setup.lines("args");
+    assert_eq!(args.len(), 2, "{args:?}");
+    assert!(args[0].contains("--session-id 8a19f6b7") && args[1].contains("--resume 8a19f6b7"), "{args:?}");
+    let said: Vec<Value> = setup.lines("input").iter().map(|l| serde_json::from_str(l).unwrap()).collect();
+    assert!(said[1]["message"]["content"].as_str().unwrap().starts_with("The machine restarted partway"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert!(dir.path("runs/run-13-restarted.json").exists(), "the part before keeps its log");
+}
+
+/// Once only: a run the machine restarted under again fails, rather than carrying on in a loop.
+#[tokio::test]
+async fn a_run_restarted_under_twice_fails() {
+    let dir = Scratch::new("runs-reboot-twice");
+    let setup = Restarts::new(&dir);
+    std::fs::write(setup.bin.join("block-resume"), "").unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let (first, ctl) = setup.node(&dir, &mut core, None).await;
+    wake_restart(&ctl, &setup, 14).await;
+    drop(first);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    setup.shut_down(&dir, 14).await;
+
+    // the first restart: it carries on, and works until the machine goes again
+    let (second, _ctl) = setup.node(&dir, &mut core, Some(booted_now(1))).await;
+    for _ in 0..200 {
+        if setup.lines("args").len() == 2 && setup.lines("input").len() == 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(setup.lines("args").len(), 2, "it carried on:\n{}", second.log_text());
+    drop(second);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    setup.shut_down(&dir, 14).await;
+
+    let (third, _ctl) = setup.node(&dir, &mut core, Some(booted_now(2))).await;
+    let end = core
+        .call(15.0, |f| f["path"] == "/v1/node/runs/14" && body_of(f)["status"].is_string())
+        .await
+        .unwrap_or_else(|| panic!("no end:\n{}", third.log_text()));
+    assert_eq!(body_of(&end)["status"], "failed", "{end}");
+    assert_eq!(setup.lines("args").len(), 2, "no third start");
+}
+
+/// A run that answered before the machine restarted is reported as it was: nothing carries on.
+#[tokio::test]
+async fn a_run_that_answered_before_the_restart_is_reported_as_before() {
+    let dir = Scratch::new("runs-reboot-answered");
+    let setup = Restarts::new(&dir);
+    std::fs::write(setup.bin.join("answer-first"), "").unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let (first, ctl) = setup.node(&dir, &mut core, None).await;
+    wake_restart(&ctl, &setup, 15).await;
+    tokio::time::sleep(Duration::from_millis(500)).await; // its answer is in its log
+    drop(first);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    setup.shut_down(&dir, 15).await;
+
+    let (second, _ctl) = setup.node(&dir, &mut core, Some(booted_now(1))).await;
+    let end = core
+        .call(15.0, |f| f["path"] == "/v1/node/runs/15" && body_of(f)["status"].is_string())
+        .await
+        .unwrap_or_else(|| panic!("no end:\n{}", second.log_text()));
+    assert_eq!(body_of(&end)["status"], "done", "{end}");
+    assert_eq!(body_of(&end)["summary"], "Answered before.");
+    assert_eq!(setup.lines("args").len(), 1, "nothing carried on");
+}
+
 /// A stand-in claude: a fresh session hits its account's limit; one resumed (`--resume`) carries on.
 const STANDIN_LIMIT: &str = r#"#!/bin/sh
 here="$(dirname "$0")"
@@ -904,7 +1116,8 @@ async fn a_run_that_never_starts_is_stopped_and_started_again() {
             "--agents-dir",
             agents.to_str().unwrap(),
         ],
-        &[("POINTMAN_RUN_START_GRACE", std::path::Path::new("3"))],
+        // 8 s: a new build's first starts can wait ~6 s in dyld on macOS, and the suite runs its tests at once
+        &[("POINTMAN_RUN_START_GRACE", std::path::Path::new("8"))],
     );
     let (_, _, _, ctl) = core.hello(5.0).await.expect("hello");
     let wake = json!({"run_id": 6, "handle": "scene", "thread": 9, "folder": folder.to_string_lossy(),
@@ -913,9 +1126,9 @@ async fn a_run_that_never_starts_is_stopped_and_started_again() {
                       "prompt": "You are @scene. Relight the loft.", "resident": false});
     ctl.send(Ctl::Send(json!({"t": "command", "id": 81, "kind": "agent.wake", "params": wake, "machine": null})))
         .unwrap();
-    // stopped after its silent second, started again, and done the second time: one run, reported once
+    // stopped after its silent start, started again, and done the second time: one run, reported once
     let end =
-        core.call(20.0, |f| f["path"] == "/v1/node/runs/6" && body_of(f)["status"].is_string()).await.expect("its end");
+        core.call(30.0, |f| f["path"] == "/v1/node/runs/6" && body_of(f)["status"].is_string()).await.expect("its end");
     assert_eq!(body_of(&end)["status"], "done", "{end}");
     assert_eq!(body_of(&end)["summary"], "Started the second time.");
     let input = std::fs::read_to_string(claude.parent().unwrap().join("input")).unwrap();

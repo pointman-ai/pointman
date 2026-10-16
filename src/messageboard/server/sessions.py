@@ -103,7 +103,7 @@ def rename_machine(conn, old: str, new: str) -> int:
         conn.execute("UPDATE requests SET machine = ? WHERE machine = ?", (new, old))
         # where its agents run and come back, which node serves it, sign-ins and tickets under way
         conn.execute("UPDATE members SET spawned_machine = ? WHERE spawned_machine = ?", (new, old))
-        for table in ("agent_settings", "node_machines", "sign_ins", "vault_tickets", "oauth_states",
+        for table in ("agent_settings", "node_machines", "owned_machines", "sign_ins", "vault_tickets", "oauth_states",
                       "usage", "machine_metrics", "vault_log"):    # (its history keeps reading as one machine)
             conn.execute(f"UPDATE {table} SET machine = ? WHERE machine = ?", (new, old))
         # what its node reports, it reports again under the new name

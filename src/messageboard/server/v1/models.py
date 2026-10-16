@@ -1313,6 +1313,26 @@ class MachineDecision(BaseModel):
                                                                        "the machine shows: only that key is approved")
 
 
+class NewNode(BaseModel):
+    name: str = Field(min_length=1, max_length=32, pattern=r"^[A-Za-z0-9_-]+$", examples=["james-mbp"],
+                      description="the machine's name, as `--nodes` takes it: letters, digits, - and _, and not `all`")
+
+
+class NodeMade(BaseModel):
+    """A machine of yours and its node's token, shown this once."""
+    token: str = Field(description="the node's own token (role daemon), bound to this machine: keep it there")
+    machine: str
+
+
+class MyNodeOut(BaseModel):
+    """A machine you added from one of your devices (POST /v1/me/nodes)."""
+    machine: str
+    created_at: str
+    app: str | None = Field(None, examples=["app_12"], description="the app that added it, as GET /v1/apps lists "
+                                                                    "it (null once it's signed out)")
+    last_seen_at: str | None = Field(None, description="when its node last called core")
+
+
 class JobOut(BaseModel):
     """Work for a machine: a render, a still, a preview, an extension's command. Its node reports
     progress and the result (a render's is the file it published)."""

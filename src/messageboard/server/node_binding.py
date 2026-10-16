@@ -7,7 +7,8 @@ machine it speaks for (seeded from the machine keys already sent), and any other
 
 **Rolled out in two steps:** with MB_NODE_BINDING unset (log), a mismatch is audited once
 (`node.machine_mismatch`) and allowed, so a node that names its machine two ways shows up before
-anything is refused; with MB_NODE_BINDING=enforce, a mismatch is refused (403).
+anything is refused; with MB_NODE_BINDING=enforce, a mismatch is refused (403). A token a device made with its
+machine (machines.py, POST /v1/me/nodes) is bound when it's made, and refused whatever MB_NODE_BINDING says.
 """
 
 from __future__ import annotations
@@ -51,7 +52,9 @@ def machine_of(conn, token_id: int | None) -> str | None:
 
 def check(conn, p, machine: str | None) -> None:
     """The node `p` says it's on `machine`: bind it the first time; after that, a different machine
-    is audited (once) and, when enforcing, refused with Mismatch."""
+    is audited (once) and, when enforcing or for a token a device made with its machine, refused with Mismatch."""
+    from . import machines      # (it needs devices, which needs this)
+
     if not is_node(p) or not machine or getattr(p, "token_id", None) is None:
         return
     machine = sessions.clean_machine(str(machine))
@@ -65,7 +68,7 @@ def check(conn, p, machine: str | None) -> None:
     if (p.token_id, machine) not in _reported:
         _reported.add((p.token_id, machine))
         audit.by(conn, p, "node.machine_mismatch", f"node_{p.token_id}", {"bound": bound, "said": machine})
-    if enforcing():
+    if enforcing() or machines.owned(conn, p.token_id):
         raise Mismatch(bound)
 
 

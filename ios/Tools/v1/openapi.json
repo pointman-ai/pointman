@@ -4713,6 +4713,38 @@
     "title": "MoveOut",
     "type": "object"
    },
+   "MyNodeOut": {
+    "description": "A machine you added from one of your devices (POST /v1/me/nodes).",
+    "properties": {
+     "app": {
+      "description": "the app that added it, as GET /v1/apps lists it (null once it's signed out)",
+      "examples": [
+       "app_12"
+      ],
+      "title": "App",
+      "type": "string"
+     },
+     "created_at": {
+      "title": "Created At",
+      "type": "string"
+     },
+     "last_seen_at": {
+      "description": "when its node last called core",
+      "title": "Last Seen At",
+      "type": "string"
+     },
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     }
+    },
+    "required": [
+     "machine",
+     "created_at"
+    ],
+    "title": "MyNodeOut",
+    "type": "object"
+   },
    "NeedRecordOut": {
     "description": "A record waiting on you (docs/dev/needs-you.md): a program, a node or an agent says it's blocked, done or\nfailed, with one button that does something about it.",
     "properties": {
@@ -5198,6 +5230,26 @@
      "to"
     ],
     "title": "NewMove",
+    "type": "object"
+   },
+   "NewNode": {
+    "properties": {
+     "name": {
+      "description": "the machine's name, as `--nodes` takes it: letters, digits, - and _, and not `all`",
+      "examples": [
+       "james-mbp"
+      ],
+      "maxLength": 32,
+      "minLength": 1,
+      "pattern": "^[A-Za-z0-9_-]+$",
+      "title": "Name",
+      "type": "string"
+     }
+    },
+    "required": [
+     "name"
+    ],
+    "title": "NewNode",
     "type": "object"
    },
    "NewNote": {
@@ -5795,6 +5847,26 @@
      "summary"
     ],
     "title": "NodeHealthOut",
+    "type": "object"
+   },
+   "NodeMade": {
+    "description": "A machine of yours and its node's token, shown this once.",
+    "properties": {
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     },
+     "token": {
+      "description": "the node's own token (role daemon), bound to this machine: keep it there",
+      "title": "Token",
+      "type": "string"
+     }
+    },
+    "required": [
+     "token",
+     "machine"
+    ],
+    "title": "NodeMade",
     "type": "object"
    },
    "NodeOut": {
@@ -10840,6 +10912,123 @@
      }
     ],
     "summary": "Leave Device",
+    "tags": [
+     "you"
+    ]
+   }
+  },
+  "/me/nodes": {
+   "get": {
+    "description": "The machines you added from your devices (POST /v1/me/nodes), oldest first.",
+    "operationId": "listMyNodes",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/MyNodeOut"
+         },
+         "title": "Response Listmynodes",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List My Nodes",
+    "tags": [
+     "you"
+    ]
+   },
+   "post": {
+    "description": "A machine of yours, from this device's app (the Mac app setting up its node): core makes the machine, yours,\nand its node's token, bound to it from the start and shown this once. The token is a node's (role daemon): a\nnode's routes only, as the machine, never as you. The machine's key for secrets still waits for an owner's\napproval. 409 `machine_exists` for a name a machine has already, anyone's (core names machines across\nworkspaces), and `machine_limit` past 5 of yours; 422 for a name a node can't have; 429 past 10 at once, then\none a minute. A device's app, of a member and not a guest; audited as `node.token.create`.",
+    "operationId": "addNode",
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/NewNode"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "201": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/NodeMade"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Add Node",
+    "tags": [
+     "you"
+    ]
+   }
+  },
+  "/me/nodes/{machine}": {
+   "delete": {
+    "description": "Take a machine you added away, as you would a device: its node's token stops working at once, and core\nforgets what that token made the machine's (its binding, its key for secrets, its own device key with every\njoin that hangs from it, and the devices it pinned). Its name stays yours, to add it again. 404 for one that\nisn't yours. A device's app; audited as `node.token.revoke`.",
+    "operationId": "removeNode",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "machine",
+      "required": true,
+      "schema": {
+       "title": "Machine",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Remove Node",
     "tags": [
      "you"
     ]

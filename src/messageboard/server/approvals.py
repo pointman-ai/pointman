@@ -36,7 +36,7 @@ STATES = ("pending", "approved", "denied", "expired", "done")
 # auth's, admin's, the stream's and approvals' own
 NEVER = [p.split("/")[1:] for p in (
     "/v1/node", "/v1/auth", "/v1/admin", "/v1/stream", "/v1/me/pairings", "/v1/me/devices", "/v1/me/tokens",
-    "/v1/workspaces/*/tokens", "/v1/workspaces/*/approvals")]
+    "/v1/me/nodes", "/v1/workspaces/*/tokens", "/v1/workspaces/*/approvals")]
 TOKEN_PREFIX = "approval:"
 
 # each approved approval's token of its person's, in memory only: {approval id: token}

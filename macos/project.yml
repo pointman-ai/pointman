@@ -281,6 +281,11 @@ targets:
         MBAuthClientID: client_01M4XFK7TH6WPVVSE4MWJM2TZX
         MBAccountsURL: https://api.pointman.ai
         MBAuthURL: https://auth.pointman.ai
+        # this Mac's node, inside the app (macos/Node, thread 9927 [11581]): macOS asks for what agents and terminals
+        # there use in the app's name, with these words (the node's entitlements are in macos/Node/node.entitlements)
+        NSCameraUsageDescription: Agents and terminals on this Mac run in Pointman, so a camera one of them uses is asked for here.
+        NSMicrophoneUsageDescription: Agents and terminals on this Mac run in Pointman, so a microphone one of them uses is asked for here.
+        NSAppleEventsUsageDescription: Agents and terminals on this Mac run in Pointman, so another app one of them scripts is asked for here.
         # a thread dragged onto a panel (Tiles): its own type, so the reply box and file drops leave it alone
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: ai.aurelio.messageboard.thread
@@ -295,6 +300,13 @@ targets:
         com.apple.security.network.server: true
         com.apple.security.files.user-selected.read-write: true
         com.apple.security.files.downloads.read-write: true
+        # this Mac's node's config folder (agent.toml, node-allow.toml): the app sets the node up there after you
+        # sign in, with the node inside it (macos/Node). Outside the Mac App Store, as Pointman is, a temporary
+        # exception is allowed; the sandbox stays, so the app's container (and its settings) stay where they are.
+        # That folder alone (platformer, 9927 [11833]): on a new Mac the node, run by launchd outside the sandbox,
+        # makes it before the app's init writes there
+        com.apple.security.temporary-exception.files.home-relative-path.read-write:
+          - /.config/pointman/
   MessageBoardMacTests:
     # talks to a running board: TEST_RUNNER_MB_SERVER / TEST_RUNNER_MB_TOKEN (skipped otherwise)
     type: bundle.unit-test

@@ -52,10 +52,16 @@
 		<key>NSAllowsLocalNetworking</key>
 		<true/>
 	</dict>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Agents and terminals on this Mac run in Pointman, so another app one of them scripts is asked for here.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Agents and terminals on this Mac run in Pointman, so a camera one of them uses is asked for here.</string>
 	<key>NSHumanReadableCopyright</key>
 	<string>Aurelio AI</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>Pointman connects to a board on this Mac or your network, and straight to your machines there so their terminals answer faster.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Agents and terminals on this Mac run in Pointman, so a microphone one of them uses is asked for here.</string>
 	<key>UTExportedTypeDeclarations</key>
 	<array>
 		<dict>

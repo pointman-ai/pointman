@@ -85,7 +85,7 @@ struct SettingsItem: Identifiable, Hashable {
         #if os(iOS)
         return !macOnly
         #else
-        return true
+        return id != SettingsItem.thisMac.id || ThisMacNode.inThisBuild     // drawn only by a build with the node
         #endif
     }
 }
@@ -120,6 +120,7 @@ extension SettingsItem {
     static let terminalTheme = SettingsItem(id: "terminals.theme", title: "Terminal theme", page: .terminals, words: "colours colors terminal app.panes.terminal.theme")
     static let terminalOpacity = SettingsItem(id: "terminals.opacity", title: "Terminal opacity", page: .terminals, words: "transparent see-through app.panes.terminal.opacity")
 
+    static let thisMac = SettingsItem(id: "agents.this-mac", title: "Agents on this Mac", page: .agents, words: "node this mac login items background run agents here machine launch at login", macOnly: true)
     static let agentPanes = SettingsItem(id: "agents.panes", title: "Let agents arrange my panes", page: .agents, words: "agents panes open move close permission app.panes.agents app.panes.blocked block")
     static let extensions = SettingsItem(id: "agents.extensions", title: "Extensions", page: .agents, words: "integrations plugins mcp servers tools connectors github linear notion oauth sign in headers secrets machines nodes add remove edit accounts")
     static let addMcpServer = SettingsItem(id: "agents.mcp-add", title: "Add MCP Server", page: .agents, words: "mcp server new url command stdio http connect")
@@ -139,7 +140,7 @@ extension SettingsItem {
         theme, background, motion, vignette, paneBar, paneOpacity,
         vim, shortcuts,
         terminalApp, onExit, terminalTheme, terminalOpacity,
-        agentPanes, extensions, addMcpServer,
+        thisMac, agentPanes, extensions, addMcpServer,
         machineKeys, vault,
         connection, storage, files, about,
     ]
