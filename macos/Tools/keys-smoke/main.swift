@@ -1326,7 +1326,11 @@ final class VideoStandIn: @unchecked Sendable {
 /// view in a window of its own, attached on 127.0.0.1 with `video_attach`, the pattern's frames drawn aspect-fit, the header's
 /// line, the hints (its width; `max_fps: 0` out of sight), a dropped path attached again, and "No direct path" when nothing
 /// listens. No core and no Keychain: the pane is made as the hub makes one from core's answer, with its key.
+/// a step of the video checks, printed as it starts (`·`), to see where one stops
+func videoStep(_ what: String) { print("·", Date().formatted(.iso8601.time(includingFractionalSeconds: true)), what) }
+
 @MainActor func videoChecks() async {
+    videoStep("video: starting the stand-in")
     let key = SymmetricKey(size: .bits256)
     guard let node = await VideoStandIn.start(key: key, pane: "pane_31", size: (640, 360), fps: 15) else { stop("the video stand-in didn't start") }
     defer { node.stop() }
@@ -1364,6 +1368,7 @@ final class VideoStandIn: @unchecked Sendable {
     window.setFrame(rect, display: true)
     window.orderFrontRegardless()
     await settle(0.3)
+    videoStep("video: opened, attaching")
     session.receive(opened("pane_31", port: node.port))
     for _ in 0..<80 where session.video?.shown == nil { await settle(0.1) }
     let feed = session.video
@@ -1395,6 +1400,7 @@ final class VideoStandIn: @unchecked Sendable {
     for _ in 0..<30 where node.hints.last?["max_fps"] as? Int != 15 { await settle(0.1) }
     check("back in sight, it asks for its rate again", node.hints.last?["max_fps"] as? Int == 15, "\(node.hints.map { $0["max_fps"] ?? "?" })")
 
+    videoStep("video: dropping the path")
     node.dropPaths()                                                         // the path goes: found again, the seq goes on
     let before = feed?.shown?.seq ?? 0
     for _ in 0..<60 where node.attaches < 2 || (feed?.shown?.seq ?? 0) <= before { await settle(0.1) }
@@ -1404,6 +1410,7 @@ final class VideoStandIn: @unchecked Sendable {
     await settle(0.3)
     check("closed, its path goes and nothing more is drawn", feed?.path == nil, "path \(String(describing: feed?.path))")
 
+    videoStep("video: no path")
     // nothing listening where the node said: "No direct path to mac-m4", and it keeps trying
     VideoFeed.noPathAfter = .seconds(1)
     defer { VideoFeed.noPathAfter = .seconds(10) }
@@ -1457,10 +1464,12 @@ func aacTone(seconds: Double) -> [Data] {
 /// the sound plays (at volume 0, so nothing's heard on the Mac) and its clock runs, the pictures show in step with it, and
 /// the speaker off sends `audio: false`, after which pictures go on as they come.
 @MainActor func videoSoundChecks() async {
+    videoStep("sound: encoding the tone")
     SoundPlayer.volume = 0
     defer { SoundPlayer.volume = 1 }
     let key = SymmetricKey(size: .bits256)
     let tone = aacTone(seconds: 4)
+    videoStep("sound: \(tone.count) packets; starting the stand-in")
     guard !tone.isEmpty else { stop("the system's AAC encoder made nothing") }
     guard let node = await VideoStandIn.start(key: key, pane: "pane_41", size: (640, 360), fps: 15, sound: tone) else {
         stop("the video stand-in with sound didn't start")
@@ -1481,6 +1490,7 @@ func aacTone(seconds: Double) -> [Data] {
                      "video": ["codec": "mjpeg", "width": 640, "height": 360, "fps": 15, "audio": ["codec": "aac", "rate": 48000, "channels": 1]],
                      "direct": ["port": Int(node.port), "addrs": ["127.0.0.1"]]])
     let feed = session.video
+    videoStep("sound: opened, waiting for its clock")
     for _ in 0..<60 where feed?.soundClock == nil { await settle(0.1) }
     check("a pane with sound plays it, and the sound's clock runs", feed?.hasSound == true && feed?.soundClock != nil,
           "clock \(String(describing: feed?.soundClock)), hints \(node.hints.map { $0["audio"] ?? $0["max_fps"] ?? "?" })")
@@ -1497,6 +1507,7 @@ func aacTone(seconds: Double) -> [Data] {
         CGImageDestinationAddImage(dest, image, nil)
         CGImageDestinationFinalize(dest)
     }
+    videoStep("sound: the speaker off")
     feed?.setSpeaker(false)
     await settle(0.5)
     let seq = feed?.shown?.seq ?? 0
@@ -1504,8 +1515,10 @@ func aacTone(seconds: Double) -> [Data] {
     check("the speaker off: the node hears audio false, the sound stops and the pictures go on",
           node.hints.last?["audio"] as? Bool == false && feed?.soundClock == nil && (feed?.shown?.seq ?? 0) > seq,
           "last hint \(node.hints.last ?? [:]), seq \(seq) → \(feed?.shown?.seq ?? 0)")
+    videoStep("sound: closing")
     session.close()
     window.close()
+    videoStep("sound: done")
 }
 
 Task { @MainActor in
