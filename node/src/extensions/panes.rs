@@ -1394,7 +1394,9 @@ impl Panes {
         };
         if let Err(why) = opened.or_else(|why| if *live.closed.borrow() { Ok(()) } else { Err(why) }) {
             warn!("pane {id} ({} {}) didn't open: {why}", live.ext, live.open);
-            self.close(&id, &why, true, true);
+            // a video pane whose key was refused never reached its extension, so it hears nothing of it
+            let asked = live.format != Format::Video || live.video.get().is_some();
+            self.close(&id, &why, true, asked);
             return Outcome { status: "failed", message: why, result: None };
         }
         let frames = live.video.get().map(|v| v.frames.clone()).unwrap_or_default();
