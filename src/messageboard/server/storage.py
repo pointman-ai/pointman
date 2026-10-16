@@ -236,8 +236,11 @@ class BrokerStorage:
     def presigned_url(self, sha: str, name: str, mime: str | None, expires: int = 0) -> str | None:
         return None
 
-    def iter_bytes(self, sha: str, chunk: int = 1 << 20) -> Iterator[bytes]:
-        with self.client.stream("GET", self._path(sha)) as r:
+    def iter_bytes(self, sha: str, chunk: int = 1 << 20, start: int | None = None,
+                   end: int | None = None) -> Iterator[bytes]:
+        """The blob, or bytes start..end inclusive of it (a ranged GET through the broker to the bucket)."""
+        headers = {"Range": f"bytes={start or 0}-{'' if end is None else end}"} if start is not None or end is not None else {}
+        with self.client.stream("GET", self._path(sha), headers=headers) as r:
             r.raise_for_status()
             yield from r.iter_bytes(chunk)
 

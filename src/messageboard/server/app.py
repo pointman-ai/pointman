@@ -1439,7 +1439,19 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             return SANDBOX
         return {"X-Content-Type-Options": "nosniff", "Access-Control-Allow-Origin": "*"}
 
-    def serve_blob(conn, sha: str, name: str, mime: str | None):
+    def byte_range(header: str | None, size: int):
+        """(start, end) inclusive for a single `bytes=a-b` / `a-` / `-n` range of a file of `size`; "bad" when it's
+        outside the file; None for no range or one this doesn't serve (several: the whole file is sent)."""
+        m = re.fullmatch(r"bytes=(\d*)-(\d*)", (header or "").strip())
+        if not m or not (m[1] or m[2]):
+            return None
+        if m[1]:
+            start, end = int(m[1]), min(int(m[2]) if m[2] else size - 1, size - 1)
+        else:
+            start, end = max(0, size - int(m[2])), size - 1
+        return (start, end) if start <= end and start < size else "bad"
+
+    def serve_blob(conn, sha: str, name: str, mime: str | None, range_header: str | None = None):
         if cache is not None:
             row = conn.execute("SELECT size FROM blobs WHERE sha256 = ?", (sha,)).fetchone()
             if row and row["size"] is not None and row["size"] <= cache.max_blob:
@@ -1458,10 +1470,20 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             row = conn.execute("SELECT size FROM blobs WHERE sha256 = ?", (sha,)).fetchone()
             if not storage.has(sha):
                 raise HTTPException(404, "blob missing from storage")
+            size = row["size"] if row and row["size"] else None
+            headers = {"Cache-Control": "private, max-age=31536000, immutable", "Accept-Ranges": "bytes",
+                       **safety_headers(mime)}
+            span = byte_range(range_header, size) if size else None     # (one range; else the whole file)
+            if span == "bad":
+                raise HTTPException(416, "that range is outside the file", headers={"Content-Range": f"bytes */{size}"})
+            if span:
+                start, end = span       # a seek: only those bytes, from the bucket, as a ranged GET
+                return StreamingResponse(storage.iter_bytes(sha, start=start, end=end), status_code=206,
+                                         media_type=mime or "application/octet-stream",
+                                         headers={**headers, "Content-Range": f"bytes {start}-{end}/{size}",
+                                                  "Content-Length": str(end - start + 1)})
             return StreamingResponse(storage.iter_bytes(sha), media_type=mime or "application/octet-stream",
-                                     headers={"Cache-Control": "private, max-age=31536000, immutable",
-                                              **({"Content-Length": str(row["size"])} if row and row["size"] else {}),
-                                              **safety_headers(mime)})
+                                     headers={**headers, **({"Content-Length": str(size)} if size else {})})
         if path is None:
             raise HTTPException(404, "blob missing from storage")
         return FileResponse(path, media_type=mime or "application/octet-stream",
@@ -1470,7 +1492,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.api_route("/media/{sha}/{name}", methods=["GET", "HEAD"])
     def media(sha: str, name: str, e: int, s: str, w: int | None = Query(None, ge=1, le=10000),
-              conn=Depends(get_db)):
+              conn=Depends(get_db), range: str | None = Header(None)):
         """A file by its signed link. w=<pixels>: an image resized to fit that (WebP), for screens."""
         check_sig(f"m:{sha}", e, s)
         if w:
@@ -1483,10 +1505,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 return FileResponse(small, media_type="image/webp",
                                     headers={"Cache-Control": "private, max-age=31536000, immutable",
                                              "X-Content-Type-Options": "nosniff"})
-        return serve_blob(conn, sha, name, blob_mime(conn, sha))
+        return serve_blob(conn, sha, name, blob_mime(conn, sha), range)
 
     @app.api_route("/p/{version_id}/{e}/{s}/{path:path}", methods=["GET", "HEAD"])
-    def page(version_id: int, e: int, s: str, path: str, conn=Depends(get_db)):
+    def page(version_id: int, e: int, s: str, path: str, conn=Depends(get_db), range: str | None = Header(None)):
         check_sig(f"p:{version_id}", e, s)
         f = conn.execute("""SELECT * FROM files WHERE version_id = ? AND role IN ('page', 'page_file')
                             AND COALESCE(path, name) = ?""", (version_id, path)).fetchone()
@@ -1496,7 +1518,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             # the HTML itself has to come from this origin so relative links resolve here
             return StreamingResponse(storage.iter_bytes(f["sha256"]), media_type="text/html; charset=utf-8",
                                      headers=SANDBOX)
-        return serve_blob(conn, f["sha256"], f["name"], f["mime"])
+        return serve_blob(conn, f["sha256"], f["name"], f["mime"], range)
 
     # ------------------------------------------------------------ uploads (agent)
 
