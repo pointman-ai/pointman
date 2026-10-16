@@ -32,20 +32,30 @@ Four parts, built together against this page:
   ```json
   POST /v1/workspaces/{ws}/panes
   {"extension": "cam", "machine": "mac-m4", "open": "live", "target": {"device": "0"},
-   "context": {"thread": "thr_11576"}, "sealed_key": "…"}
+   "context": {"thread": "thr_11576"}, "sealed_key": "…",
+   "signed": {"device": "D8B2-3032-8BB5-B46F", "payload": "…", "signature": "…"}}
   → 201 {"id": "pane_31", "extension": "cam", "machine": "mac-m4", "state": "opening", "snapshot": null}
   ```
 
-  - `sealed_key`: a fresh random 32-byte key, sealed exactly as a terminal's (vault v1, secret id `0`, to
-    the machine's `key`). Core checks it's base64 of 92 bytes and can't open it.
+  - `sealed_key`: a fresh random 32-byte key, sealed exactly as a terminal's key, with kind `video`: HKDF
+    info `"pointman terminal v1"`, associated data `"<machine>\nvideo"`, to the machine's `key`. The node
+    opens it with `pointman_vault::unseal_terminal_key(sealed, key, machine, "video")`. It's never in the
+    vault's own domain, so no reseal job can be pointed at it (B1, as for terminals). Core checks it's
+    base64 of 92 bytes and can't open it (vidapps, [11650]).
+  - `signed`: the open, signed in the envelope of [terminals-signing.md §3](terminals-signing.md#3-what-gets-signed)
+    (`pointman-sig-v1\n` + sorted JSON, with `ws`, `machine`, `ts`, `nonce`), with `op: "pane.open"`,
+    `extension`, `open`, `target` (the object as sent, `{}` when none), `sealed_key_sha256` and `open_id`
+    (a random id the app picks; core passes it on and binds the pane's id to it). Core checks each field
+    against the request; the node checks the signature and each field against `pane.open`'s params, as
+    §4 says for terminal opens.
   - **Core** refuses a `video` pane's open without a `sealed_key` or without a device signature (422 and
     403), and a `sealed_key` on any other format (422). Who may open one: anyone who may use the
     extension, as for every pane. A video pane is its opener's only.
   - Core passes `sealed_key` in `pane.open`'s params to the node and keeps it nowhere else.
   - **No snapshot:** core never sees a frame, so a video pane has none. A restored layout opens it again.
 
-- **The node** unseals the key (`pointman_vault::unseal(sealed, key, 0)`) and refuses a key it has used
-  before, as for terminals. It asks the extension `pane.open` (without the key, which only the node holds).
+- **The node** checks the signature (§4 of terminals-signing.md), unseals the key (`unseal_terminal_key`,
+  kind `video`) and refuses a key it has used before, as for terminals. It asks the extension `pane.open` (without the key, which only the node holds).
   The extension answers:
 
   ```json
