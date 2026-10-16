@@ -1359,7 +1359,8 @@ final class VideoStandIn: @unchecked Sendable {
     let window = SmokeWindow(contentRect: rect, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.inSight = true                                                    // as if on screen: off at −9000 it's covered
-    window.contentView = NSHostingView(rootView: PaneView(pane: session).frame(width: rect.width, height: rect.height))
+    // and its scene active, as a panel's is in the app's WindowGroup: a bare NSHostingView's scenePhase is .background
+    window.contentView = NSHostingView(rootView: PaneView(pane: session).frame(width: rect.width, height: rect.height).environment(\.scenePhase, .active))
     window.setFrame(rect, display: true)
     window.orderFrontRegardless()
     await settle(0.3)
@@ -1407,7 +1408,7 @@ final class VideoStandIn: @unchecked Sendable {
     VideoFeed.noPathAfter = .seconds(1)
     defer { VideoFeed.noPathAfter = .seconds(10) }
     let away = pane("pane_32")
-    window.contentView = NSHostingView(rootView: PaneView(pane: away).frame(width: rect.width, height: rect.height))
+    window.contentView = NSHostingView(rootView: PaneView(pane: away).frame(width: rect.width, height: rect.height).environment(\.scenePhase, .active))
     await settle(0.3)
     away.receive(opened("pane_32", port: 9))                                 // the discard port: nothing there
     for _ in 0..<30 where away.video?.noPath != true { await settle(0.1) }
@@ -1472,7 +1473,7 @@ func aacTone(seconds: Double) -> [Data] {
     let window = SmokeWindow(contentRect: rect, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.inSight = true
-    window.contentView = NSHostingView(rootView: PaneView(pane: session).frame(width: rect.width, height: rect.height))
+    window.contentView = NSHostingView(rootView: PaneView(pane: session).frame(width: rect.width, height: rect.height).environment(\.scenePhase, .active))
     window.setFrame(rect, display: true)
     window.orderFrontRegardless()
     await settle(0.3)
