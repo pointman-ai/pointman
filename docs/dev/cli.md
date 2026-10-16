@@ -81,6 +81,8 @@ Each command has one name. The old ones (`mb …`, `node add`, `node upgrade`, `
 
 `pointman init --server URL --token T [--node NAME] [--root DIR] [--trust-device FP] [--force] [--no-service]`
 
+`--token -` reads the token from stdin, where `ps` can't show it (the Pointman app passes it that way).
+
 Sets this machine up as a node, in three steps:
 
 1. **Writes `~/.config/pointman/agent.toml`** with core's address and this machine's token (a
@@ -120,6 +122,12 @@ pointman init --server https://james.pointman.network --token mb_… --node stud
 Installs or removes the node's background service: a launchd job on a Mac, a systemd user unit on
 Linux. `pointman init` does this for you; use it to put the service back after removing it. Installing
 needs agent.toml, and it stops the older Python node if it's still there.
+
+On a Mac, the Pointman app can run the node itself instead (the download; Settings › Agents & Extensions ›
+This Mac, [macos/README.md](../../macos/README.md)). Its job is `ai.aurelio.pointman.node`, under Login Items.
+When it starts, it stops a node `init` set up here and keeps that job's plist as `.plist.off`. While the app runs
+the node, `install` (and `init`'s last step) refuses, since two nodes would run. `pointman restart` restarts
+the app's node.
 
 ### `pointman allow`
 
@@ -814,7 +822,8 @@ Nothing is handed to Python: a node needs only this binary.
 
 ### Updating the node
 
-`pointman upgrade` with no names ends with the node. It asks core which build of `pointman-node` it has
+`pointman upgrade` with no names ends with the node. A Mac whose node the Pointman app runs is left alone:
+`node: the Pointman app runs this Mac's node, and it updates with the app`. It asks core which build of `pointman-node` it has
 for this machine and prints `node 0b87249: up to date`, or installs core's build over this one
 (`node → 0b87249`), checked against core's SHA-256, and restarts the node's service. The binary goes in
 `~/.local/bin` as `pointman-node`, with `pointman` linked to it. A service that runs another build (one

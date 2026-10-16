@@ -240,6 +240,18 @@ fn py_repr(s: &str) -> String {
     out
 }
 
+/// `init --token -`: the token as the first line on stdin, where `ps` can't show it (platformer, thread 9927
+/// [11833]: the Pointman app passes it there).
+pub fn token_from(input: &mut dyn std::io::BufRead) -> Result<String> {
+    let mut line = String::new();
+    input.read_line(&mut line).context("reading the token from stdin")?;
+    let token = line.trim();
+    if token.is_empty() {
+        bail!("--token -: no token on stdin");
+    }
+    Ok(token.to_string())
+}
+
 /// `pointman init`'s arguments.
 pub struct Init<'a> {
     pub node: Option<&'a str>,
@@ -517,6 +529,10 @@ fn machine_key(exe: &Path, m: &mut dyn Machine, out: &mut dyn Write) -> Result<(
 /// The Rust node's launchd job, and its systemd user unit off a Mac (node/packaging's installers').
 pub(crate) const RUST_LABEL: &str = "ai.aurelio.messageboard.node";
 pub(crate) const RUST_UNIT: &str = "pointman-rust-node";
+/// The Pointman app's own node (James, thread 9927 [11581]): the app registers it with SMAppService from
+/// Pointman.app/Contents/Library/LaunchAgents (macos/Node), so it's one Login Items switch, running the node
+/// inside the app with `run --from-app`.
+pub(crate) const APP_LABEL: &str = "ai.aurelio.pointman.node";
 
 /// The jobs the Rust node takes when it runs the machine alone (install-macos.sh --alone's kinds, MB-283):
 /// the vault's, wakes, terminals and agents' questions, devices and permissions, then spawning agents,
@@ -699,13 +715,52 @@ fn bootout(p: &Places, m: &mut dyn Machine, label: &str) {
     }
 }
 
+/// Whether the Pointman app runs this Mac's node: its job is loaded.
+pub fn app_runs_node(p: &Places, m: &mut dyn Machine) -> bool {
+    p.mac && m.run(&strings(&[&"launchctl", &"print", &format!("gui/{}/{APP_LABEL}", p.uid)])).is_ok_and(|r| r.ok)
+}
+
+/// `run --from-app`'s first step: the node `pointman init` set up here stops for good, and its job's plist is
+/// kept beside it as `.off` (as install-macos.sh --alone did with the Python node), so two nodes never run on
+/// one agent.toml. A plist that's a link (home-manager, Nix) is someone else's: it's said, and left.
+pub fn take_over(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> Result<()> {
+    let plist = launch_agents(p).join(format!("{RUST_LABEL}.plist"));
+    if std::fs::symlink_metadata(&plist).is_ok_and(|meta| meta.file_type().is_symlink()) {
+        writeln!(
+            out,
+            "{} is a link to a file managed elsewhere, so it's left: turn that node off there, or two nodes run here",
+            plist.display()
+        )?;
+        return Ok(());
+    }
+    if !plist.exists() {
+        return Ok(());
+    }
+    bootout(p, m, RUST_LABEL);
+    let off = launch_agents(p).join(format!("{RUST_LABEL}.plist.off"));
+    std::fs::rename(&plist, &off).with_context(|| format!("moving {} aside", plist.display()))?;
+    writeln!(
+        out,
+        "the Pointman app's node took over from {RUST_LABEL}: it's stopped, and its plist is {}",
+        off.display()
+    )?;
+    Ok(())
+}
+
 /// `pointman node service install`, and `init`'s last step: the Rust node as this machine's background
 /// service (MB-283), set up as node/packaging's installers do with --alone. It starts at login and again
-/// if it stops: launchd's job on a Mac, a systemd user unit on Linux.
+/// if it stops: launchd's job on a Mac, a systemd user unit on Linux. Not while the Pointman app runs this
+/// Mac's node: two would run.
 pub fn service_install(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> Result<()> {
     let bin = node_bin(p);
     if !bin.is_file() {
         bail!("no {}: `pointman upgrade` puts the Rust node there, then run this again", bin.display());
+    }
+    if app_runs_node(p, m) {
+        bail!(
+            "the Pointman app runs this Mac's node ({APP_LABEL}): turn it off under Pointman's Settings › Agents & \
+             Extensions › This Mac first, or two nodes would run"
+        );
     }
     let name = service_node_name(p, m);
     // `pointman` is this build from now on, as the installers' --alone links it (MB-329)
@@ -845,13 +900,80 @@ pub fn service(action: &str, p: &Places, m: &mut dyn Machine, out: &mut dyn Writ
     service_install(p, m, out)
 }
 
+// ------------------------------------------------------------------------------- the Pointman app's node
+
+/// `run --from-app` (the app's job, macos/Node/ai.aurelio.pointman.node.plist), before the node starts. A job
+/// the app ships can't name a home folder, so the node does what install-macos.sh's plist did with one: its log
+/// is ~/Library/Logs/message-board-node.log, and ~/.local/bin leads its PATH (a herdr it starts hands that to
+/// its panes). Then it takes over from a node `pointman init` set up here ([`take_over`]) and, with no
+/// `pointman` in ~/.local/bin, links one to this build for agents and for you. Neither stops the node.
+pub fn from_app_here() -> Result<()> {
+    use std::os::fd::AsRawFd;
+    let p = Places::here();
+    let log = node_log(&p);
+    std::fs::create_dir_all(log.parent().unwrap_or(&p.home))?;
+    let f = std::fs::OpenOptions::new().create(true).append(true).open(&log)?;
+    // SAFETY: dup2 only points stdout and stderr at the log, before any thread or logger holds them
+    unsafe {
+        libc::dup2(f.as_raw_fd(), 1);
+        libc::dup2(f.as_raw_fd(), 2);
+    }
+    let bin = p.home.join(".local/bin");
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    if !std::env::split_paths(&path).any(|d| d == bin) {
+        let dirs = std::iter::once(bin.clone()).chain(std::env::split_paths(&path)).collect::<Vec<_>>();
+        std::env::set_var("PATH", std::env::join_paths(dirs)?);
+    }
+    let mut err = std::io::stderr();
+    if let Err(e) = take_over(&p, &mut Real, &mut err) {
+        writeln!(err, "the Pointman app's node couldn't take over from {RUST_LABEL}: {e:#}")?;
+    }
+    if let Err(e) = link_pointman(&bin, &std::env::current_exe()?, &mut err) {
+        writeln!(err, "`pointman` isn't linked to the app's node: {e:#}")?;
+    }
+    wait_for_setup(&p, &mut Real, &mut err)
+}
+
+/// A Mac the app hasn't set up yet: the app registers this job first, and the node makes agent.toml's folder
+/// (~/.config/pointman, and ~/.config on a new Mac), which the app's sandbox may write in but not make (platformer,
+/// thread 9927 [11833]: its exception is that folder alone). Then it waits there for the app's `init`.
+pub fn wait_for_setup(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> Result<()> {
+    if let Some(dir) = p.agent_toml.parent() {
+        std::fs::create_dir_all(dir).with_context(|| format!("making {}", dir.display()))?;
+    }
+    if p.agent_toml.exists() {
+        return Ok(());
+    }
+    writeln!(out, "waiting for Pointman to set this Mac up ({})", p.agent_toml.display())?;
+    while !p.agent_toml.exists() {
+        m.sleep(Duration::from_secs(2));
+    }
+    writeln!(out, "{} is there: the node starts", p.agent_toml.display())?;
+    Ok(())
+}
+
+/// `pointman` in `bin` as a link to `exe`, the app's node, when there's none. A link to a build that's gone
+/// (an app since moved) is replaced; any other `pointman` stays.
+fn link_pointman(bin: &Path, exe: &Path, out: &mut dyn Write) -> Result<()> {
+    let link = bin.join("pointman");
+    if link.exists() {
+        return Ok(());
+    }
+    std::fs::create_dir_all(bin)?;
+    let _ = std::fs::remove_file(&link);
+    std::os::unix::fs::symlink(exe, &link)?;
+    writeln!(out, "`pointman` is {} now", exe.display())?;
+    Ok(())
+}
+
 // ------------------------------------------------------------------------------- restart, status
 
-/// The command that restarts this machine's node: launchd's job on a Mac, else the systemd user unit
-/// (what `init` sets up; where it isn't, its own error says so).
-fn restart_command(p: &Places) -> Vec<String> {
+/// The command that restarts this machine's node: launchd's job on a Mac (the Pointman app's, when it runs
+/// the node), else the systemd user unit (what `init` sets up; where it isn't, its own error says so).
+fn restart_command(p: &Places, m: &mut dyn Machine) -> Vec<String> {
     if p.mac {
-        return strings(&[&"launchctl", &"kickstart", &"-k", &format!("gui/{}/{RUST_LABEL}", p.uid)]);
+        let label = if app_runs_node(p, m) { APP_LABEL } else { RUST_LABEL };
+        return strings(&[&"launchctl", &"kickstart", &"-k", &format!("gui/{}/{label}", p.uid)]);
     }
     strings(&[&"systemctl", &"--user", &"restart", &RUST_UNIT])
 }
@@ -871,7 +993,8 @@ pub fn restart(pick: &Pick, p: &Places, m: &mut dyn Machine, out: &mut dyn Write
             }
         }
     }
-    let r = m.run(&restart_command(p)).map_err(|e| anyhow!("pointman restart: {e}"))?;
+    let argv = restart_command(p, m);
+    let r = m.run(&argv).map_err(|e| anyhow!("pointman restart: {e}"))?;
     if !r.ok {
         let said = if r.stderr.is_empty() { &r.stdout } else { &r.stderr };
         let said = said.trim();
@@ -1750,6 +1873,29 @@ mod tests {
         }
     }
 
+    /// The machine with the Pointman app's node loaded: `launchctl print` finds its job, and only its.
+    #[derive(Default)]
+    struct AppNode(Fake);
+
+    impl Machine for AppNode {
+        fn run(&mut self, argv: &[String]) -> std::io::Result<Ran> {
+            let mut r = self.0.run(argv)?;
+            if argv[..2] == ["launchctl", "print"] && argv[2].ends_with(APP_LABEL) {
+                r.ok = true;
+            }
+            Ok(r)
+        }
+        fn tty(&self) -> bool {
+            self.0.tty()
+        }
+        fn ask(&mut self, prompt: &str) -> Option<String> {
+            self.0.ask(prompt)
+        }
+        fn sleep(&mut self, d: Duration) {
+            self.0.sleep(d)
+        }
+    }
+
     fn places(home: &Path, mac: bool) -> Places {
         Places {
             home: home.to_path_buf(),
@@ -1999,6 +2145,7 @@ mod tests {
         assert_eq!(
             m.ran,
             [
+                s(&["launchctl", "print", "gui/501/ai.aurelio.pointman.node"]),
                 s(&["scutil", "--get", "LocalHostName"]),
                 s(&["launchctl", "bootout", rust]),
                 s(&["launchctl", "print", rust]),
@@ -2373,7 +2520,7 @@ mod tests {
             "ai.aurelio.messageboard.node didn't start: launchctl bootstrap failed: Bootstrap failed: 5: Input/output \
              error"
         );
-        assert_eq!((m.ran.len(), m.slept, out.is_empty()), (6, Duration::from_secs(6), true));
+        assert_eq!((m.ran.len(), m.slept, out.is_empty()), (7, Duration::from_secs(6), true));
 
         // removed: the job, never the binary
         let mut m = Fake::default();
@@ -2406,6 +2553,139 @@ mod tests {
     }
 
     #[test]
+    fn the_apps_node_takes_over_from_the_one_init_set_up() {
+        let home = scratch("takeover");
+        let p = places(&home, true);
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        let agents = home.join("Library/LaunchAgents");
+        let plist = agents.join("ai.aurelio.messageboard.node.plist");
+        // none set up: nothing to do
+        let mut m = Fake::default();
+        let mut out = Vec::new();
+        take_over(&p, &mut m, &mut out).unwrap();
+        assert!(m.ran.is_empty() && out.is_empty());
+        // init's job: stopped for good, its plist kept as .off
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(&plist, node_plist(&p, "studio-rust")).unwrap();
+        take_over(&p, &mut m, &mut out).unwrap();
+        let rust = "gui/501/ai.aurelio.messageboard.node";
+        assert_eq!(m.ran, [s(&["launchctl", "bootout", rust]), s(&["launchctl", "print", rust])]);
+        let off = agents.join("ai.aurelio.messageboard.node.plist.off");
+        assert!(!plist.exists() && std::fs::read_to_string(&off).unwrap() == node_plist(&p, "studio-rust"));
+        assert_eq!(
+            text(out),
+            format!(
+                "the Pointman app's node took over from ai.aurelio.messageboard.node: it's stopped, and its plist is {}\n",
+                off.display()
+            )
+        );
+        // a link (home-manager, Nix) is someone else's: said, and left running
+        std::os::unix::fs::symlink(&off, &plist).unwrap();
+        let mut m = Fake::default();
+        let mut out = Vec::new();
+        take_over(&p, &mut m, &mut out).unwrap();
+        assert!(m.ran.is_empty() && std::fs::symlink_metadata(&plist).unwrap().file_type().is_symlink());
+        assert!(text(out).ends_with(
+            "is a link to a file managed elsewhere, so it's left: turn that node off there, or two nodes run here\n"
+        ));
+    }
+
+    #[test]
+    fn no_service_is_installed_while_the_app_runs_the_node() {
+        let home = scratch("appnode");
+        let p = places(&home, true);
+        std::fs::create_dir_all(p.agent_toml.parent().unwrap()).unwrap();
+        std::fs::write(&p.agent_toml, "server = \"https://c\"\n").unwrap();
+        let bin = home.join(".local/bin/pointman-node");
+        std::fs::create_dir_all(bin.parent().unwrap()).unwrap();
+        std::fs::write(&bin, "").unwrap();
+        let mut m = AppNode::default();
+        let err = service("install", &p, &mut m, &mut Vec::new()).unwrap_err().to_string();
+        assert_eq!(
+            err,
+            "the Pointman app runs this Mac's node (ai.aurelio.pointman.node): turn it off under Pointman's Settings › \
+             Agents & Extensions › This Mac first, or two nodes would run"
+        );
+        assert!(!home.join("Library/LaunchAgents/ai.aurelio.messageboard.node.plist").exists());
+        assert_eq!(m.0.ran.len(), 1);
+        // off a Mac there's no app to ask
+        assert!(!app_runs_node(&places(&home, false), &mut AppNode::default()));
+    }
+
+    #[test]
+    fn the_apps_node_makes_the_config_folder_and_waits_for_init() {
+        // a new Mac: no ~/.config at all; the app's init writes agent.toml on the third look
+        struct AppInit<'a>(&'a Path, u32);
+        impl Machine for AppInit<'_> {
+            fn run(&mut self, _: &[String]) -> std::io::Result<Ran> {
+                unreachable!("waiting runs nothing")
+            }
+            fn tty(&self) -> bool {
+                false
+            }
+            fn ask(&mut self, _: &str) -> Option<String> {
+                None
+            }
+            fn sleep(&mut self, _: Duration) {
+                self.1 += 1;
+                if self.1 == 3 {
+                    std::fs::write(self.0, "server = \"https://c\"\n").unwrap();
+                }
+            }
+        }
+        let home = scratch("appwait");
+        let p = places(&home, true);
+        assert!(!home.join(".config").exists());
+        let mut m = AppInit(&p.agent_toml, 0);
+        let mut out = Vec::new();
+        wait_for_setup(&p, &mut m, &mut out).unwrap();
+        assert_eq!(m.1, 3);
+        assert!(home.join(".config/pointman").is_dir() && p.agent_toml.exists());
+        let toml = p.agent_toml.display();
+        assert_eq!(
+            text(out),
+            format!("waiting for Pointman to set this Mac up ({toml})\n{toml} is there: the node starts\n")
+        );
+        // set up already: straight on
+        let mut out = Vec::new();
+        wait_for_setup(&p, &mut AppInit(&p.agent_toml, 0), &mut out).unwrap();
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn init_reads_its_token_from_stdin() {
+        assert_eq!(token_from(&mut "mb_abc\n".as_bytes()).unwrap(), "mb_abc");
+        assert_eq!(token_from(&mut "  mb_abc  \r\nmore\n".as_bytes()).unwrap(), "mb_abc");
+        assert_eq!(token_from(&mut "".as_bytes()).unwrap_err().to_string(), "--token -: no token on stdin");
+    }
+
+    #[test]
+    fn the_apps_node_links_pointman_only_where_there_is_none() {
+        let home = scratch("applink");
+        let bin = home.join(".local/bin");
+        let exe = home.join("Pointman.app/Contents/MacOS/pointman-node");
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, "").unwrap();
+        let mut out = Vec::new();
+        link_pointman(&bin, &exe, &mut out).unwrap();
+        assert_eq!(std::fs::read_link(bin.join("pointman")).unwrap(), exe);
+        assert_eq!(text(out), format!("`pointman` is {} now\n", exe.display()));
+        // a link to an app since moved goes; a `pointman` that's there stays
+        let moved = home.join("Moved.app/Contents/MacOS/pointman-node");
+        std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
+        std::fs::write(&moved, "").unwrap();
+        std::fs::remove_file(&exe).unwrap();
+        link_pointman(&bin, &moved, &mut Vec::new()).unwrap();
+        assert_eq!(std::fs::read_link(bin.join("pointman")).unwrap(), moved);
+        std::fs::remove_file(bin.join("pointman")).unwrap();
+        std::os::unix::fs::symlink("pointman-node", bin.join("pointman")).unwrap();
+        std::fs::write(bin.join("pointman-node"), "").unwrap();
+        let mut out = Vec::new();
+        link_pointman(&bin, &moved, &mut out).unwrap();
+        assert!(super::super::extensions::is_rust_link(&bin.join("pointman")) && out.is_empty());
+    }
+
+    #[test]
     fn restart_restarts_each_node_service() {
         let home = scratch("restart");
         let mut p = places(&home, true);
@@ -2414,7 +2694,8 @@ mod tests {
         let mut m = Fake::default();
         let mut out = Vec::new();
         restart(&Pick::Here, &p, &mut m, &mut out).unwrap();
-        assert_eq!(m.ran, [s(&["launchctl", "kickstart", "-k", "gui/501/ai.aurelio.messageboard.node"])]);
+        let app = s(&["launchctl", "print", "gui/501/ai.aurelio.pointman.node"]);
+        assert_eq!(m.ran, [app.clone(), s(&["launchctl", "kickstart", "-k", "gui/501/ai.aurelio.messageboard.node"])]);
         assert_eq!(text(out), "The node is restarting: it's back in about 10 s, and woken runs carry on.\n");
         let mut m = Fake {
             fail: vec![("launchctl kickstart".into(), "Could not find service\n".into())],
@@ -2422,7 +2703,11 @@ mod tests {
         };
         let err = restart(&Pick::Here, &p, &mut m, &mut Vec::new()).unwrap_err().to_string();
         assert_eq!(err, "pointman restart: Could not find service");
-        assert_eq!(m.ran.len(), 1);
+        assert_eq!(m.ran.len(), 2);
+        // the Pointman app's node, when the app runs it
+        let mut m = AppNode::default();
+        restart(&Pick::Here, &p, &mut m, &mut Vec::new()).unwrap();
+        assert_eq!(m.0.ran, [app, s(&["launchctl", "kickstart", "-k", "gui/501/ai.aurelio.pointman.node"])]);
 
         p.mac = false;
         let mut m = Fake::default();

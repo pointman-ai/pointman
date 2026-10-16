@@ -38,7 +38,10 @@ struct SettingsPageContent: View {
             TerminalSettingsSection()
         case .agents:
             #if os(macOS)
-            if !SettingsNav.shared.form { AgentPanesSection() }     // an MCP server's form has the page to itself
+            if !SettingsNav.shared.form {                           // an MCP server's form has the page to itself
+                ThisMacSection()
+                AgentPanesSection()
+            }
             #else
             AgentPanesSection()
             #endif
