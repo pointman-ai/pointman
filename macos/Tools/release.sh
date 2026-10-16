@@ -1,0 +1,143 @@
+#!/bin/zsh
+# Pointman for Mac as one download (James, thread 9927 [11581]): the app with this Mac's node inside, in a DMG.
+#   macos/Tools/release.sh [--allow-dirty]
+# 1. builds the app (Release) and the node (node/, release, arm64: the app is Apple silicon only, as iroh's Mac
+#    slice is), and puts the node in Pointman.app/Contents/MacOS with its launchd job in Contents/Library/LaunchAgents
+#    (macos/Node), which the app registers with SMAppService: one Login Items switch, no script;
+# 2. signs it inside out under the hardened runtime: the frameworks, the node (macos/Node/node.entitlements), then
+#    the app (its own entitlements, without get-task-allow), as POINTMAN_SIGN_IDENTITY ("Developer ID Application:
+#    …"). With none it signs ad hoc, for tests on this Mac only, and says so;
+# 3. notarises and staples the app, then the DMG, with an App Store Connect API key: NOTARY_KEY_ID, NOTARY_ISSUER
+#    and NOTARY_KEY_PATH (the .p8). Unset, or signed ad hoc, it says so and skips it;
+# 4. makes Pointman-<version>.dmg (the app and a link to Applications), the same as Pointman.dmg for the "latest"
+#    link, and their SHA-256s.
+# It publishes nothing: macos/README.md says how a release goes out.
+#
+# Where: POINTMAN_BUILD_DIR (default ~/Documents/pointman-release.noindex: Spotlight skips it, so a stray
+# Pointman.app there isn't what Finder opens) holds the derived data, cargo's target and out/. A release is what's
+# committed: with changes in the worktree it stops, unless --allow-dirty.
+set -euo pipefail
+
+repo=$(cd "$(dirname "$0")/../.." && pwd)
+cd "$repo"                     # rustup takes the node's Rust from rust-toolchain.toml here
+build=${POINTMAN_BUILD_DIR:-$HOME/Documents/pointman-release.noindex}
+out=$build/out
+allow_dirty=no
+[[ ${1:-} == --allow-dirty ]] && allow_dirty=yes
+
+say() { print -r -- "release: $*"; }
+die() { print -r -- "release: $*" >&2; exit 1; }
+
+if [[ -n $(git -C "$repo" status --porcelain) ]]; then
+    [[ $allow_dirty == yes ]] || die "the worktree has changes: commit them, or pass --allow-dirty for a test build"
+    say "building with uncommitted changes (--allow-dirty): a test build, not a release"
+fi
+commit=$(git -C "$repo" rev-parse --short=8 HEAD)
+marketing=$(sed -n 's/^ *MARKETING_VERSION: "\(.*\)"/\1/p' "$repo/macos/project.yml")
+[[ -n $marketing ]] || die "no MARKETING_VERSION in macos/project.yml"
+number=${POINTMAN_BUILD_NUMBER:-$(date -u +%Y%m%d%H%M)}
+version=$marketing-$number
+
+identity=${POINTMAN_SIGN_IDENTITY:-}
+if [[ -z $identity ]]; then
+    sign_as=-
+    timestamp=(--timestamp=none)
+    say "no POINTMAN_SIGN_IDENTITY: signing ad hoc. That's for tests on this Mac: another Mac's Gatekeeper refuses it"
+else
+    [[ $identity == "Developer ID Application:"* ]] \
+        || say "warning: $identity isn't a Developer ID Application identity, which Gatekeeper and notarising need"
+    sign_as=$identity
+    timestamp=(--timestamp)
+fi
+
+say "Pointman $version from $commit, in $build"
+mkdir -p "$build" "$out"
+
+# ---- the node: release, arm64 (cargo on PATH: rustup's, if the shell's PATH hasn't it)
+[[ -x $HOME/.cargo/bin/cargo ]] && path=("$HOME/.cargo/bin" $path)
+command -v cargo >/dev/null || die "no cargo: install Rust (rustup) to build the node"
+say "building the node (cargo, release, aarch64-apple-darwin)"
+CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=$build/cargo \
+    cargo build --release --locked --manifest-path "$repo/node/Cargo.toml" --target aarch64-apple-darwin
+node_bin=$build/cargo/aarch64-apple-darwin/release/pointman
+[[ $(lipo -archs "$node_bin") == arm64 ]] || die "the node isn't arm64: $(lipo -archs "$node_bin")"
+
+# ---- the app: Release, unsigned (signed below, inside out, with the entitlements a release has)
+say "building the app (xcodebuild, Release)"
+xcodebuild -quiet -project "$repo/macos/MessageBoardMac.xcodeproj" -scheme MessageBoardMac -configuration Release \
+    -destination 'generic/platform=macOS' -derivedDataPath "$build/dd" \
+    CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION="$number" build
+built=$build/dd/Build/Products/Release/Pointman.app
+[[ -d $built ]] || die "no $built after the build"
+
+app=$out/Pointman.app
+rm -rf "$app"
+ditto "$built" "$app"
+mkdir -p "$app/Contents/Library/LaunchAgents"
+cp "$repo/macos/Node/ai.aurelio.pointman.node.plist" "$app/Contents/Library/LaunchAgents/"
+plutil -lint -s "$app/Contents/Library/LaunchAgents/ai.aurelio.pointman.node.plist"
+ditto "$node_bin" "$app/Contents/MacOS/pointman-node"
+
+# ---- signing, inside out: what's in Frameworks, the node, then the app
+sign() { codesign --force --options runtime $timestamp --sign "$sign_as" "$@"; }
+for f in "$app"/Contents/Frameworks/*(N) "$app"/Contents/PlugIns/*(N); do
+    sign "$f"
+done
+sign --identifier pointman-node --entitlements "$repo/macos/Node/node.entitlements" "$app/Contents/MacOS/pointman-node"
+sign --entitlements "$repo/macos/MessageBoardMac/MessageBoardMac.entitlements" "$app"
+codesign --verify --strict --deep --verbose=1 "$app"
+ents=$(codesign -d --entitlements - --xml "$app" 2>/dev/null)
+[[ $ents != *get-task-allow* ]] || die "the app's signature has get-task-allow: notarising refuses it"
+
+# ---- notarising: the app, stapled, then the DMG
+notary=(--key "${NOTARY_KEY_PATH:-}" --key-id "${NOTARY_KEY_ID:-}" --issuer "${NOTARY_ISSUER:-}")
+notarise=no
+if [[ $sign_as == - ]]; then
+    say "not notarising: an ad hoc signature can't be"
+elif [[ -z ${NOTARY_KEY_ID:-} || -z ${NOTARY_ISSUER:-} || -z ${NOTARY_KEY_PATH:-} ]]; then
+    say "not notarising: set NOTARY_KEY_ID, NOTARY_ISSUER and NOTARY_KEY_PATH (macos/README.md, \"Releases\")"
+else
+    notarise=yes
+fi
+submit() {   # notarytool's answer, or its log and a stop
+    local answer id
+    answer=$(xcrun notarytool submit "$1" $notary --wait --output-format json)
+    id=$(print -r -- "$answer" | plutil -extract id raw -o - -)
+    if [[ $(print -r -- "$answer" | plutil -extract status raw -o - -) != Accepted ]]; then
+        xcrun notarytool log "$id" $notary >&2 || true
+        die "notarising $1 wasn't accepted (submission $id)"
+    fi
+    say "notarised $(basename "$1") (submission $id)"
+}
+if [[ $notarise == yes ]]; then
+    ditto -c -k --keepParent "$app" "$build/Pointman.zip"
+    submit "$build/Pointman.zip"
+    xcrun stapler staple "$app"
+fi
+
+# ---- the DMG: the app and a link to Applications, to drag it onto
+dmg=$out/Pointman-$version.dmg
+stage=$build/dmg
+rm -rf "$stage" "$dmg"
+mkdir -p "$stage"
+ditto "$app" "$stage/Pointman.app"
+ln -s /Applications "$stage/Applications"
+hdiutil create -quiet -volname Pointman -srcfolder "$stage" -fs HFS+ -format UDZO -ov "$dmg"
+rm -rf "$stage"
+if [[ $sign_as != - ]]; then
+    codesign --force $timestamp --sign "$sign_as" "$dmg"
+fi
+if [[ $notarise == yes ]]; then
+    submit "$dmg"
+    xcrun stapler staple "$dmg"
+fi
+# and as Pointman.dmg, the name a release's "latest" link needs (releases/latest/download/Pointman.dmg, which the
+# site's /download/mac goes to): the same file, linked
+ln -f "$dmg" "$out/Pointman.dmg"
+(cd "$out" && shasum -a 256 "${dmg:t}" > "${dmg:t}.sha256" && shasum -a 256 Pointman.dmg > Pointman.dmg.sha256)
+
+signed_as=${identity:-ad hoc}
+notarised=$([[ $notarise == yes ]] && print "notarised and stapled" || print "not notarised")
+say "made ${dmg:t} ($signed_as; $notarised)"
+say "  $dmg, and as $out/Pointman.dmg"
+say "  sha-256 $(cut -d' ' -f1 < "$dmg.sha256")"

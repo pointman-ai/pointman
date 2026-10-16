@@ -629,6 +629,10 @@ struct RunArgs {
     /// Where node health, wakes and spawns find claude, codex, gemini, brew and npm, and nowhere else (tests)
     #[arg(long, hide = true)]
     health_tools: Option<PathBuf>,
+    /// Run as the Pointman app's node, its Login Items job (macos/Node): it logs to
+    /// ~/Library/Logs/message-board-node.log and takes over from a node `pointman init` set up here
+    #[arg(long, hide = true)]
+    from_app: bool,
 }
 
 #[derive(Args)]
@@ -698,6 +702,9 @@ fn main() -> Result<()> {
     let cli = Cli::parse_from(cli::setup::argv(std::env::args_os().collect(), &here)?);
     match cli.cmd {
         Cmd::Run(a) => {
+            if a.from_app {
+                cli::setup::from_app_here()?;
+            }
             node_logging(LevelFilter::INFO);
             let rt = runtime()?;
             let ran = rt.block_on(run(*a));

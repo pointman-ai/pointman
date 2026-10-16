@@ -21,6 +21,93 @@ On first run it asks for a pairing link. Get one with
 A debug build also takes the iOS app's flags, so it can run against a test board
 without pairing: `--args -DailiesServer http://127.0.0.1:8797 -DailiesToken mb_…`.
 
+## The download: the app with this Mac's node inside
+
+`Pointman.dmg` is the whole of Pointman on a Mac (James, thread 9927 [11581]). Drag Pointman to Applications, open
+it, and sign in. Then Settings › Agents & Extensions › This Mac › **Agents can work on this Mac** runs the node,
+so agents work here. Nobody needs Terminal, brew or a checkout. Apple silicon only, macOS 15 or later: iroh's Mac
+slice is arm64, and so is the node.
+
+```text
+Pointman.app/Contents/
+  MacOS/Pointman                                  the app (sandboxed)
+  MacOS/pointman-node                             the node (node/, release, arm64; not sandboxed)
+  Library/LaunchAgents/ai.aurelio.pointman.node.plist   its launchd job (macos/Node)
+```
+
+**Turning it on** (`Support/ThisMacNode.swift`):
+1. The app asks core for this Mac's node token, as a device of yours that's in (`POST /v1/me/nodes`). Core makes
+   the machine, yours, and binds the token to it.
+2. It runs the node's own `pointman-node init --no-service`, which writes `~/.config/pointman/agent.toml`, as
+   `pointman init` does. Your network's first device is pinned without a question when it's this Mac. When
+   it's another device, you compare its fingerprint first, as init asks at a terminal. The sandbox lets the app
+   into that one folder, and make `~/.config` itself on a new Mac (temporary exceptions, which are fine outside
+   the Mac App Store; the other files in `~/.config` stay closed). The node it runs there is in the sandbox too.
+3. It registers the job with `SMAppService`. You get one switch under System Settings › General › Login Items,
+   and macOS may ask you to allow it there first. From then on launchd runs the node at login, and again if it
+   stops. launchd starts it, not the app, so it runs outside the sandbox, with your access. Camera, microphone
+   and Apple Events are asked for in Pointman's name (`macos/Node/node.entitlements`, and the usage strings in
+   `project.yml`).
+
+**A Mac that already runs a node** from `pointman init` keeps its agent.toml, and only step 3 runs. The app's node
+starts with `run --from-app`, which does three things:
+- It stops `ai.aurelio.messageboard.node` and moves its plist to `~/Library/LaunchAgents/…plist.off`, as
+  `install-macos.sh --alone` did with the Python node, so two nodes never run.
+- It logs to `~/Library/Logs/message-board-node.log` as before, and puts `~/.local/bin` first on its PATH.
+- With no `pointman` in `~/.local/bin`, it links one to itself.
+
+To go back: turn the switch off, move the `.off` plist back, and run `pointman node service install`. While the
+app runs the node, `pointman init` and `node service install` refuse to add a second one. `pointman restart`
+restarts the app's node. `pointman upgrade` leaves the node alone: the app's node updates with the app (a new
+DMG over it, until the app has an updater).
+
+**Keychain:** keep the bundle id `ai.aurelio.messageboard.mac`, so pairings, the device key and trusted machines
+carry over. Items a development build made (Apple Development) trust that signature. A Developer ID build asks
+once for each one, and Always Allow ends that. New installs have nothing to carry over.
+
+## Releases
+
+`macos/Tools/release.sh` makes a release from a clean checkout:
+1. It builds the app (Release) and the node.
+2. It embeds and signs both under the hardened runtime.
+3. It notarises and staples the app and the DMG.
+4. It writes `Pointman-<version>.dmg`, the same file as `Pointman.dmg`, and their SHA-256s, in
+   `$POINTMAN_BUILD_DIR/out` (default `~/Documents/pointman-release.noindex/out`).
+
+It publishes nothing.
+
+```bash
+POINTMAN_SIGN_IDENTITY="Developer ID Application: … (73UM3JNDJ3)" \
+NOTARY_KEY_ID=… NOTARY_ISSUER=… NOTARY_KEY_PATH=~/keys/AuthKey_….p8 \
+  macos/Tools/release.sh
+```
+
+Without `POINTMAN_SIGN_IDENTITY` it signs ad hoc, and says so: that's for trying it on this Mac only, since
+another Mac's Gatekeeper refuses it. Without the three `NOTARY_` variables it skips notarising, and says so.
+
+**What James makes, once:**
+1. **A Developer ID Application certificate.** Only the Account Holder can make one, at
+   https://developer.apple.com/account/resources/certificates/add (Developer ID Application, G2 Sub-CA). Make
+   its signing request in Keychain Access on the Mac that builds releases, then install the certificate there.
+   `security find-identity -v -p codesigning` then lists "Developer ID Application: … (73UM3JNDJ3)", which is
+   `POINTMAN_SIGN_IDENTITY`. For CI, export it with its key as a .p12.
+2. **An App Store Connect API key for notarising.** Make it at https://appstoreconnect.apple.com/access/integrations/api
+   (Team Keys, +) with the **Developer** role, which is enough for `notarytool`. Download the `.p8`, which can
+   only be downloaded once, and note its Key ID and the Issuer ID above the list: `NOTARY_KEY_PATH`,
+   `NOTARY_KEY_ID`, `NOTARY_ISSUER`. Keep the .p8 out of the repo (in the vault, for CI).
+
+**Publishing** (proposed; where releases live is James's call):
+- **A. GitHub Releases on a public `pointman-ai/pointman-releases` repo (my pick).** It costs nothing and serves
+  from GitHub's CDN, with the checksums beside each file. The link stays put while each release replaces the
+  last: `https://github.com/pointman-ai/pointman-releases/releases/latest/download/Pointman.dmg`, which the
+  site's `/download/mac` redirects to. That's why the DMG also goes up as `Pointman.dmg`.
+  ```bash
+  gh release create mac-<version> --repo pointman-ai/pointman-releases --title "Pointman for Mac <version>" \
+      out/Pointman.dmg out/Pointman-<version>.dmg out/*.sha256
+  ```
+- **B. Our bucket**, e.g. `https://downloads.pointman.ai/mac/Pointman.dmg` behind Cloudflare. It keeps
+  downloads on our domain, but it's one more thing to run, and "latest" is a file we overwrite.
+
 ## What it does
 
 - **Live:** new posts, badges and agent runs show up within about a second. The Dock

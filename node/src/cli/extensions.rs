@@ -2186,6 +2186,11 @@ fn program_of(plist: &Path) -> Option<PathBuf> {
 /// carry on. Asked by headers, so a node that's level fetches nothing. Returns whether it went wrong, and
 /// whether the node restarts.
 fn upgrade_node(here: &Here) -> (bool, bool) {
+    // the Pointman app's node is the app's own build, and updates with the app (macos/README.md)
+    if super::setup::app_runs_node(&super::setup::Places::here(), &mut super::setup::Real) {
+        println!("node: the Pointman app runs this Mac's node, and it updates with the app");
+        return (false, false);
+    }
     let bin_dir = bin_dir();
     let binary = bin_dir.join("pointman-node");
     let was_linked = is_rust_link(&bin_dir.join("pointman"));
