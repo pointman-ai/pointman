@@ -584,6 +584,19 @@ from launch to its answer to `initialize`.
       on an untagged frame; answers unsigned or signed for another option refused, the right one typed.
     - `devices` (`tests/cli.rs`, cli/devices.rs): In or Waiting; init pins by the fingerprint worked out
       from the key, never core's; `sudo … add` signs the join the apps sign, and without root says so.
+  - Video panes (`tests/video.rs`, docs/dev/video.md): the real binary, a mock core, a stand-in Python
+    extension whose `video` pane sends made-up JPEGs while it's watched, and the app's side (a key sealed
+    as a terminal's of kind `video`, the open signed by a pinned device).
+    - Frames come sealed on `/video` with their seq rising (the nonce's seq is the one inside), none through
+      core; the extension hears `pane.viewers` and hints as `pane.input`; two paths get the same frames;
+      `direct` on and off; `closed` with `bytes_down`, which is what arrived.
+    - Refused, never reaching the extension: unsigned, no key, another device, signed for another target,
+      extension, open id, key or op, a terminal's key, a key used before, a replayed nonce; attaches under
+      another key, a `term_attach` on `/video`, or for a pane not open here, closed without a word.
+    - A slow reader gets the newest frame, not a queue; a pane nobody watches closes after
+      `--video-no-viewer-secs` (`no_viewer`); frames over 4 MiB dropped and said once; a watched pane is
+      `direct` again after a drop; over iroh (ALPN `pointman/video/1`) frames come length-prefixed and a
+      ping gets an empty one.
 
   Every test relay gets its own `MB_CACHE`, so tests never touch the cache `mb mcp` uses.
 - `scripts/e2e_local_core.py`: against a **real local core** (`scripts/local_core.py`: a fresh data
