@@ -92,10 +92,13 @@ attaches within 10 s, the app says "No direct path to <machine>" and keeps tryin
    ‖ id`, once the proof checks and it has that video pane open.
 
 - The attach key is HKDF-SHA256 of the pane's key, no salt, info `"pointman-video-attach-v1"`, 32 bytes.
-- **The listener** is the terminals' one (same port, same `Origin` refusal, 5 s to attach). It also takes
-  `video_attach`: at most 8 connections per pane, inside its 64 in all.
+- **The listener** is the terminals' one (same port, same `Origin` refusal, 5 s to attach), at
+  `ws://<addr>:<port>/video` (`/term` stays terminals'; vidnode, [11652]). It takes `video_attach` there: at
+  most 8 connections per pane (a ninth sends the oldest away), inside its 64 in all. It's up while a
+  terminal or a video pane is open.
 - **iroh:** ALPN `pointman/video/1`, one bidirectional stream per pane: the app writes an empty line
-  first, then the same JSON lines; after attaching, frames as below.
+  first, then the same JSON lines. The node writes JSON lines up to and including `video_attached`, then
+  only frames as below; the app writes JSON lines throughout (`video_ctl`, pings).
 
 **A frame** (node to app): on the listener one binary WebSocket message; on iroh a 4-byte big-endian length
 then that many bytes. Either way the bytes are `nonce (12) ‖ ciphertext ‖ tag (16)` (CryptoKit's
@@ -115,21 +118,44 @@ u16 BE  height
 - **Lossy, newest wins.** No acks and no resends: a late frame is worth nothing. The node keeps one
   pending frame per path; a newer one replaces it if the last write hasn't finished. The app drops a
   `seq` at or below the last it drew.
-- **At most 4 MiB** a frame, sealed. The node drops a bigger one from the extension and logs it once.
+- **Every path attached** gets each frame, sealed once (one seq), each path with its own pending one
+  ([11652]). While no path is attached the node sends nothing and spends no seq.
+- **At most 4 MiB** a frame on the wire (nonce and tag included). The node drops a bigger one from the
+  extension and logs it once.
 - **App to node,** after attaching, JSON text: `{"t": "video_ctl", "id": "pane_31", "op": "hint",
   "max_fps": 15, "max_width": 1280}` when its view changes size or goes out of sight (`max_fps: 0`
   pauses). The node passes it to the extension as `pane.input {pane, seq, event: {kind: "hint", max_fps,
   max_width}}`.
 - **Pings:** the app pings each path every 5 s (WebSocket ping; on iroh, `{"t": "ping"}`), and a path
-  with nothing heard for 15 s is dropped, as for terminals.
+  with nothing heard for 15 s is dropped, as for terminals, on both kinds of path. On iroh the node
+  answers each ping with an empty frame (length `00 00 00 00`, nothing after it) unless a frame is
+  waiting to go, so a paused pane's path still hears something; the app takes an empty frame as heard
+  and nothing else (vidapps, [11658]).
+
+**Known answer** (node/src/video.rs's test, checked against Python's `cryptography`), for the apps to check
+theirs against:
+
+| | |
+|---|---|
+| key | bytes `00 01 02 … 1f` |
+| seq, captured_ms, width × height | `7`, `1760576400123`, 1280 × 720 |
+| JPEG | `ff d8 ff d9` |
+| on the wire (52 bytes, hex) | `000000010000000000000007` `ebfcddef10ccd315b795d6653f48fd5617973d7c440d760e9a89ce6b9ee3bbaa0e0f168d40124bfe` |
+| attach key (hex) | `b46a5827981dd50a2d78a7106f7817700b6ed3b0404b0e33f751779ca3bb2662` |
+| app's proof, node challenge `10 11 … 1f`, id `pane_31` | `9fBCl7AeN4bh4ukPztTMp8v3lzPqKrSQ8CeG4SoKk90=` |
+| node's proof, app challenge `20 21 … 2f`, id `pane_31` | `YoDhlcc086VOrJmvIaqzrLJpZdoMfC1HT5Dzq/15pGA=` |
 
 **Core and the node, while frames flow:**
 - The node tells core `pane_ctl {op: "direct", id, on}` when a path attaches or its last one drops, as
   `term_ctl` does. Core doesn't close a video pane as idle while it's direct.
-- **No viewer for 60 s** (no path attached): the node closes the pane, `closed {reason: "no_viewer"}`,
-  and tells the extension `pane.close`.
-- The node's `closed` carries `bytes_down`, which core records (`panes.bytes_down` and the audit), also when
-  it arrives after a close the app or core made: core waits 60 s for it.
+- **No viewer for 60 s** (no path attached, counted from the open and from each time the last one goes):
+  the node closes the pane, `closed {reason: "no_viewer"}`, and tells the extension `pane.close`.
+- The node's `closed` carries `bytes_down` (the frames' bytes written on its paths), for every close of a
+  video pane, one core or the app asked for included ([11673]). Core records it (`panes.bytes_down` and the
+  audit), also when it arrives after a close the app or core made: core waits 60 s for it.
+- **After a drop** of the node's stream, straight after its `pane_ctl resume` the node says
+  `pane_ctl {op: "direct", id, on: true}` for each video pane it still holds that has a path attached,
+  since core forgot (vidcore, [11672]).
 
 ## Sound (James, [11837]: "add it now, ship together")
 
@@ -160,8 +186,18 @@ says whether there is any, and the app can turn it off.
   `{"t": "video_ctl", "id", "op": "hint", "audio": false}`, which the node passes on as `pane.input
   {event: {kind: "hint", audio: false}}`. When no attached path wants sound, the extension stops
   capturing it, so a microphone is never open with no one listening.
+  - **In the node** (vidnode): `audio` is each path's own. A path wants sound from when it attaches until
+    its app says `audio: false`, and its queued sound is dropped then. The extension hears `{kind: "hint",
+    audio}` only when *any attached path wants sound* changes: off when the last path wanting it turns it off
+    (or goes, while others stay), on when one wants it again (a new path does). It never hears it for the
+    last path going: `pane.viewers {attached: 0}` says that. Sound is sealed only while a path wants it, so
+    no seq is spent meanwhile. A hint may carry `audio` with `max_fps` and `max_width`, or alone.
+  - **On a path,** text goes first (the attach's), then sound in order, then the newest picture.
 - **Between the extension and the node:** a notification `pane.audio {pane, captured_ms, aac}` (`aac`
   base64, at most 64 KiB). The extension sends one about every 20 to 100 ms.
+- **Known answer** (node/src/video.rs's test, checked against Python's `cryptography`): key `00 01 … 1f`,
+  seq `3`, captured_ms `1760576400123`, AAC `ff f1 50 80 01 1f fc 21` → on the wire (52 bytes, hex)
+  `000000020000000000000003` `ce27d550ab5189aaf9d997d100abc13cc18bf19f7b40cde1bbc0cc6d7fc291c403967db6464ea617`.
 - **cam:** a camera's own sound when it has one (a USB webcam's microphone, a capture card's HDMI audio),
   through ffmpeg (`avfoundation "<video>:<audio>"`, or `alsa` on Linux), encoded with ffmpeg's `aac` to
   ADTS. A setting `audio` takes `camera` (the default), `none`, or a microphone's number or any part of its

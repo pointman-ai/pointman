@@ -694,6 +694,14 @@ source = "node/src/main.rs"
 hidden = true
 
 [[group.setting]]
+key = "--video-no-viewer-secs"
+type = "int"
+default = 60
+doc = "Seconds a video pane stays open with no path attached (docs/dev/video.md)."
+source = "node/src/main.rs"
+hidden = true
+
+[[group.setting]]
 key = "--health-tools"
 type = "path"
 doc = "Tests: the only folder node health, wakes and spawns find claude, codex, gemini, brew and npm in."

@@ -1147,6 +1147,8 @@ pub struct Terminals {
     needs: std::sync::OnceLock<Arc<dyn crate::needlink::NeedSink>>,
     /// Another protocol on the iroh endpoint: moves' offered conversations (moveoffer.rs).
     also: std::sync::OnceLock<irohpaths::Also>,
+    /// Video panes open here (video.rs): their frames take the same listener and iroh endpoint.
+    videos: Arc<crate::video::Videos>,
 }
 
 /// An id being opened; let go when the open's done, whichever way.
@@ -1178,6 +1180,7 @@ impl Terminals {
             stopping: AtomicBool::new(false),
             needs: std::sync::OnceLock::new(),
             also: std::sync::OnceLock::new(),
+            videos: Arc::default(),
         })
     }
 
@@ -1828,24 +1831,32 @@ impl Terminals {
         Ok(Some(port))
     }
 
-    /// The listener stops once no terminal is open or opening.
+    /// The listener stops once no terminal is open or opening, and no video pane is open.
     fn stop_listening_if_idle(&self) {
         let mut d = self.direct.lock().unwrap();
-        if d.is_some() && self.open.lock().unwrap().is_empty() && self.opening.lock().unwrap().is_empty() {
+        if d.is_some()
+            && self.open.lock().unwrap().is_empty()
+            && self.opening.lock().unwrap().is_empty()
+            && self.videos.is_empty()
+        {
             *d = None;
             info!("direct paths: no terminal open; not listening");
         }
     }
 
-    /// One connection to the listener: the WebSocket at `/term`, then a path as any other.
+    /// One connection to the listener: the WebSocket at `/term` (or `/video`, a video pane's), then a path as
+    /// any other.
     async fn path(self: Arc<Self>, tcp: TcpStream, conn: direct::Conn) {
         let peer = tcp.peer_addr().map(|a| a.to_string()).unwrap_or_default();
         let deadline = Instant::now() + direct::ATTACH_WITHIN;
-        let Ok(Some(ws)) = tokio::time::timeout_at(deadline, direct::accept_ws(tcp)).await else {
+        let Ok(Some((ws, proto))) = tokio::time::timeout_at(deadline, direct::accept_ws(tcp)).await else {
             debug!("direct paths: {peer} closed before its WebSocket");
             return;
         };
-        self.run_path(direct::ws_wire(ws), peer, deadline, conn).await;
+        match proto {
+            direct::Proto::Term => self.run_path(direct::ws_wire(ws), peer, deadline, conn).await,
+            direct::Proto::Video => self.videos.run_path(direct::ws_wire(ws), peer, deadline, conn).await,
+        }
     }
 
     /// A path, whatever carries it: attached as direct.rs says by `deadline`, then the terminal's frames
@@ -1857,7 +1868,8 @@ impl Terminals {
             let key = term.crypt.read().unwrap().attach;
             Some((term, key))
         };
-        let Ok(Some((term, attached))) = tokio::time::timeout_at(deadline, direct::attach(&mut wire, find)).await
+        let Ok(Some((term, attached))) =
+            tokio::time::timeout_at(deadline, direct::attach(&mut wire, direct::Proto::Term, find)).await
         else {
             debug!("direct paths: {peer} closed without attaching");
             return;
@@ -2478,6 +2490,10 @@ impl Terminals {
         for term in self.terms().into_iter().filter(|t| !t.is_away() && !t.is_closed()) {
             self.ctl(&term.id, "direct", json!({"direct": d}));
         }
+        // and each video pane's, through its pane (panes.rs says `pane_ctl direct`)
+        for video in self.videos.all() {
+            video.reach(d.clone());
+        }
     }
 
     /// The node is stopping: its iroh endpoint closes, so apps see their paths over it go at once.
@@ -2493,11 +2509,18 @@ impl Terminals {
         self.iroh
             .get_or_init(|| async {
                 let me = Arc::downgrade(self);
-                let on: Arc<dyn Fn(direct::Wire, String, direct::Conn) + Send + Sync> =
-                    Arc::new(move |wire, peer, conn| {
+                let on: Arc<dyn Fn(direct::Wire, String, direct::Conn, direct::Proto) + Send + Sync> =
+                    Arc::new(move |wire, peer, conn, proto| {
                         if let Some(me) = me.upgrade() {
                             let deadline = Instant::now() + direct::ATTACH_WITHIN;
-                            tokio::spawn(me.run_path(wire, peer, deadline, conn));
+                            match proto {
+                                direct::Proto::Term => {
+                                    tokio::spawn(me.run_path(wire, peer, deadline, conn));
+                                }
+                                direct::Proto::Video => {
+                                    tokio::spawn(async move { me.videos.run_path(wire, peer, deadline, conn).await });
+                                }
+                            }
                         }
                     });
                 let me = Arc::downgrade(self);
@@ -2511,6 +2534,76 @@ impl Terminals {
             })
             .await
             .as_ref()
+    }
+
+    // --------------------------------------------------------------------------- video panes' part
+
+    /// A video pane's key (docs/dev/video.md), from its `pane.open`'s params: only from an open one of the
+    /// person's devices signed (op `pane.open`, with its `extension`, `open`, `target`, `open_id` and the sealed
+    /// key's SHA-256, as terminals-signing.md §4 says for a terminal's), sealed to this machine as a terminal's
+    /// key of kind `video`, and never used before here, by a terminal or a video pane. Without the signature a
+    /// core could seal a key of its own and watch.
+    pub(crate) async fn video_key(&self, params: &Value) -> Result<zeroize::Zeroizing<[u8; 32]>, String> {
+        let sealed = params["sealed_key"].as_str().filter(|k| !k.trim().is_empty());
+        let sealed = sealed.ok_or("a video pane opens only with a key of its own (sealed_key)")?;
+        let Some(signed) = params.get("signed").filter(|v| !v.is_null()) else {
+            return Err("a video pane opens only when one of your devices signs it".into());
+        };
+        let allow = Allow::load(&self.opts.allow_file)?;
+        let devices = self.opts.joined.devices(signed, &allow).await;
+        let here = Here { machine: &self.opts.machine, workspace: allow.workspace.as_deref(), devices: &devices };
+        let v = signed::verify(signed, "pane.open", &here, &self.opts.nonces)?;
+        let raw = B64.decode(sealed.trim()).map_err(|_| "the pane's key isn't base64".to_string())?;
+        let field = |k: &str| params.get(k).cloned().unwrap_or(Value::Null);
+        // the target as the app sent it: `{}` when there's none
+        let target = Some(field("target")).filter(|t| !t.is_null()).unwrap_or_else(|| json!({}));
+        v.matches(&[
+            ("extension", field("extension")),
+            ("open", field("open")),
+            ("target", target),
+            ("open_id", field("open_id")),
+            ("sealed_key_sha256", json!(signed::sha256_hex(&raw))),
+        ])?;
+        let machine_key = self.vault.key()?;
+        let key = pointman_vault::unseal_terminal_key(sealed, &machine_key, &self.opts.machine, "video")
+            .map_err(|e| format!("the pane's key: {e}"))?;
+        if !self.used.lock().unwrap().first_use(&key)? {
+            return Err("this pane's key has been used before: each video pane needs a fresh one".into());
+        }
+        info!("video pane {}: signed by {}", params["pane"].as_str().unwrap_or_default(), v.device.fingerprint);
+        Ok(key)
+    }
+
+    /// The video panes open here, for their paths to find.
+    pub(crate) fn videos(&self) -> &Arc<crate::video::Videos> {
+        &self.videos
+    }
+
+    /// A video pane is open: where the app can reach the node now, for its `opened` (the listener started if it
+    /// isn't up). As for a terminal, `opened` never waits for iroh: once it's up, the pane hears where the node
+    /// is again ([`crate::video::Event::Reach`]), if it's still open.
+    pub(crate) async fn video_opened(self: &Arc<Self>, video: &Arc<crate::video::Video>) -> Option<Value> {
+        let iroh = self.iroh.get();
+        let d = self.reach(iroh.and_then(Option::as_ref)).await;
+        if iroh.is_none() && self.opts.iroh != irohpaths::Mode::Off {
+            let (me, video) = (self.clone(), video.clone());
+            tokio::spawn(async move {
+                let Some(i) = me.iroh().await else { return };
+                if video.is_closed() {
+                    return;
+                }
+                if let Some(d) = me.reach(Some(i)).await {
+                    video.reach(d);
+                }
+            });
+        }
+        d
+    }
+
+    /// A video pane closed: its paths can't find it any more, and with the last of everything the listener goes.
+    pub(crate) fn video_closed(&self, id: &str) {
+        self.videos.remove(id);
+        self.stop_listening_if_idle();
     }
 
     /// A terminal open here from now: new (`away` none), or one a node before this one left.

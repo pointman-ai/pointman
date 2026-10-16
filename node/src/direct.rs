@@ -1,15 +1,18 @@
 //! Direct paths for terminals (docs/dev/terminals.md, "Direct paths"; James, thread 6216 [6650]): a
 //! terminal's frames skip core when the app can reach the node itself. Core still opens and closes every
 //! terminal; only the frames move. This is the listener and the attach; what flows once a path is attached,
-//! and how the node moves between paths, is terminals.rs's.
+//! and how the node moves between paths, is terminals.rs's. Video panes' frames take the same paths, and only
+//! them (docs/dev/video.md; video.rs).
 //!
-//! - **The listener:** a WebSocket at `/term` on every interface (IPv4 and IPv6), on agent.toml's
-//!   `[terminals] direct_port` (7744; 0 switches it off). It's up only while a terminal is open here. No
-//!   TLS: the frames are sealed already, and the attach proves both ends hold the terminal's key.
-//! - **Attaching:** the node says `hello` with a 16-byte challenge; the app answers `term_attach` with its
-//!   own challenge and its proof, HMAC-SHA256 under the attach key of `"app" ‖ node's challenge ‖ id`; the
-//!   node answers `term_attached` with `"node" ‖ app's challenge ‖ id`. The attach key is HKDF-SHA256 of
-//!   the terminal's key (no salt, info `pointman-term-attach-v1`), never the key frames are sealed with.
+//! - **The listener:** a WebSocket at `/term` (a terminal's) and `/video` (a video pane's) on every interface
+//!   (IPv4 and IPv6), on agent.toml's `[terminals] direct_port` (7744; 0 switches it off). It's up only while
+//!   a terminal or a video pane is open here. No TLS: the frames are sealed already, and the attach proves
+//!   both ends hold the terminal's (or pane's) key.
+//! - **Attaching:** the node says `hello` with a 16-byte challenge; the app answers `term_attach` (or
+//!   `video_attach`) with its own challenge and its proof, HMAC-SHA256 under the attach key of `"app" ‖ node's
+//!   challenge ‖ id`; the node answers `term_attached` (`video_attached`) with `"node" ‖ app's challenge ‖ id`.
+//!   The attach key is HKDF-SHA256 of the terminal's key (no salt, info `pointman-term-attach-v1`; a video
+//!   pane's, `pointman-video-attach-v1`), never the key frames are sealed with.
 //! - **Closed without a word:** a wrong proof, a terminal that isn't open here, anything that isn't the
 //!   attach, or no attach within 5 s. A request with an `Origin` header (a browser's) is refused. 64
 //!   connections in all.
@@ -17,10 +20,11 @@
 //!   unique-local, then global), with the port, in the terminal's `opened`. Never loopback: the app tries
 //!   127.0.0.1 first anyway.
 
+use std::collections::VecDeque;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::os::fd::AsRawFd;
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as B64;
@@ -33,11 +37,11 @@ use serde_json::{json, Value};
 use sha2::Sha256;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpSocket, TcpStream};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, Notify};
 use tokio_tungstenite::tungstenite::handshake::server::{ErrorResponse, Request, Response};
 use tokio_tungstenite::tungstenite::http::StatusCode;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
-use tokio_tungstenite::tungstenite::Message;
+use tokio_tungstenite::tungstenite::{Bytes, Message};
 use tokio_tungstenite::WebSocketStream;
 use tracing::{debug, warn};
 
@@ -53,16 +57,53 @@ pub const IN_ALL: usize = 64;
 pub const MAX_ADDRS: usize = 8;
 /// The most one message on a path may be: an app's largest frame sealed, in base64 and JSON, with room.
 pub const MAX_MESSAGE: usize = 128 * 1024;
-const ATTACH_INFO: &[u8] = b"pointman-term-attach-v1";
 
 pub type Ws = WebSocketStream<TcpStream>;
+
+/// What a path is for: a terminal's frames, or a video pane's. The listener tells them by the WebSocket's path
+/// (`/term`, `/video`), iroh by the connection's ALPN; each has its own attach messages and attach key.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Proto {
+    Term,
+    Video,
+}
+
+impl Proto {
+    /// What its messages start with: `term` (`term_attach`, `term_attached`) or `video`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Proto::Term => "term",
+            Proto::Video => "video",
+        }
+    }
+
+    fn info(self) -> &'static [u8] {
+        match self {
+            Proto::Term => b"pointman-term-attach-v1",
+            Proto::Video => b"pointman-video-attach-v1",
+        }
+    }
+
+    fn valid_id(self, id: &str) -> bool {
+        match self {
+            Proto::Term => crate::terminals::valid_terminal_id(id),
+            Proto::Video => crate::extensions::panes::valid_pane_id(id),
+        }
+    }
+}
 
 // ------------------------------------------------------------------------------- the attach's proofs
 
 /// A terminal's attach key: HKDF-SHA256 of its key, no salt, info `pointman-term-attach-v1`.
 pub fn attach_key(key: &[u8; 32]) -> [u8; 32] {
+    attach_key_for(Proto::Term, key)
+}
+
+/// The attach key of a terminal's or a video pane's key: HKDF-SHA256, no salt, info `pointman-term-attach-v1`
+/// or `pointman-video-attach-v1`.
+pub fn attach_key_for(proto: Proto, key: &[u8; 32]) -> [u8; 32] {
     let mut out = [0u8; 32];
-    Hkdf::<Sha256>::new(None, key).expand(ATTACH_INFO, &mut out).expect("32 bytes is HKDF-SHA256's to give");
+    Hkdf::<Sha256>::new(None, key).expand(proto.info(), &mut out).expect("32 bytes is HKDF-SHA256's to give");
     out
 }
 
@@ -280,12 +321,101 @@ pub enum Heard {
     Alive,
 }
 
+/// The newest of something, and nothing older: a newer one put in replaces one not taken yet. A video
+/// pane's frames wait in one from its extension, and each path's in one of its own, so a slow path or viewer
+/// never queues frames (docs/dev/video.md, "Lossy, newest wins").
+pub struct Latest<T> {
+    slot: Mutex<Option<T>>,
+    ready: Notify,
+}
+
+impl<T> Default for Latest<T> {
+    fn default() -> Self {
+        Latest { slot: Mutex::new(None), ready: Notify::new() }
+    }
+}
+
+impl<T> Latest<T> {
+    /// In, in place of one not taken yet: true when it replaced one.
+    pub fn put(&self, v: T) -> bool {
+        let replaced = self.slot.lock().unwrap().replace(v).is_some();
+        self.ready.notify_one();
+        replaced
+    }
+
+    /// In, only when nothing waits already (whatever waits says as much).
+    pub fn put_if_empty(&self, v: T) {
+        let mut slot = self.slot.lock().unwrap();
+        if slot.is_none() {
+            *slot = Some(v);
+            self.ready.notify_one();
+        }
+    }
+
+    pub fn take(&self) -> Option<T> {
+        self.slot.lock().unwrap().take()
+    }
+
+    /// Until something's put in (at once when it was put in since the last wait).
+    pub async fn wait(&self) {
+        self.ready.notified().await
+    }
+}
+
+/// Things in order, none replaced, each with the time it's from (ms): a video pane's sound, where a gap is
+/// heard (docs/dev/video.md, "Sound"). Past a span of time, or a count, the oldest go.
+pub struct Ordered<T> {
+    q: Mutex<VecDeque<(u64, T)>>,
+    ready: Notify,
+}
+
+impl<T> Default for Ordered<T> {
+    fn default() -> Self {
+        Ordered { q: Mutex::new(VecDeque::new()), ready: Notify::new() }
+    }
+}
+
+impl<T> Ordered<T> {
+    /// In at the back; then while what waits spans more than `keep_ms` (by its times) or is more than `most`,
+    /// the oldest go. How many went.
+    pub fn push(&self, at_ms: u64, v: T, keep_ms: u64, most: usize) -> usize {
+        let mut q = self.q.lock().unwrap();
+        q.push_back((at_ms, v));
+        let mut gone = 0;
+        while q.len() > most || q.front().is_some_and(|(t, _)| at_ms.saturating_sub(*t) > keep_ms) {
+            q.pop_front();
+            gone += 1;
+        }
+        self.ready.notify_one();
+        gone
+    }
+
+    pub fn pop(&self) -> Option<T> {
+        self.q.lock().unwrap().pop_front().map(|(_, v)| v)
+    }
+
+    pub fn clear(&self) {
+        self.q.lock().unwrap().clear();
+    }
+
+    /// Until something's pushed (at once when something was since the last wait).
+    pub async fn wait(&self) {
+        self.ready.notified().await
+    }
+}
+
 /// A path's two ways, whatever carries them (a WebSocket's text messages, or an iroh stream's lines):
 /// what it hears comes on `rx` (closed once it's gone), and what's sent on `tx` is written in order.
+/// Binary messages (a video pane's) are one binary WebSocket message each, or on a stream a 4-byte big-endian
+/// length and then the bytes: its sound from `sound`, in order, and its pictures from `frames`, newest wins.
+/// Text goes first, then sound, then the newest picture. `sent` counts the binary bytes once written.
 /// Dropping it ends both ways.
 pub struct Wire {
     pub rx: mpsc::Receiver<Heard>,
     pub tx: mpsc::UnboundedSender<Arc<str>>,
+    pub frames: Arc<Latest<Bytes>>,
+    pub sound: Arc<Ordered<Bytes>>,
+    pub sent: Arc<AtomicU64>,
     /// Whether the far side pings (an app does on a WebSocket, every 5 s): only then is a silence it's gone.
     /// An iroh connection finds that out itself.
     pub pings: bool,
@@ -302,29 +432,72 @@ impl Drop for Wire {
     }
 }
 
+/// What a path writes next.
+enum Out {
+    Text(Arc<str>),
+    Binary(Bytes),
+}
+
+/// The next thing to write on a path: text first (the attach's, which goes before anything else), then sound,
+/// in order, then the newest picture. None once nothing more can be sent.
+async fn next_out(
+    out: &mut mpsc::UnboundedReceiver<Arc<str>>,
+    sound: &Ordered<Bytes>,
+    frames: &Latest<Bytes>,
+) -> Option<Out> {
+    loop {
+        if let Ok(t) = out.try_recv() {
+            return Some(Out::Text(t));
+        }
+        if let Some(b) = sound.pop() {
+            return Some(Out::Binary(b));
+        }
+        tokio::select! {
+            biased;
+            t = out.recv() => return t.map(Out::Text),
+            _ = sound.wait() => {}
+            _ = frames.wait() => {
+                if let Some(b) = frames.take() {
+                    return Some(Out::Binary(b));
+                }
+            }
+        }
+    }
+}
+
 fn ws_config() -> WebSocketConfig {
     WebSocketConfig::default().max_message_size(Some(MAX_MESSAGE)).max_frame_size(Some(MAX_MESSAGE))
 }
 
-/// The WebSocket at `/term` on a new connection. None for any other path, or a request with an `Origin`
-/// header: only a browser sends one, so no web page reaches it (a page at 127.0.0.1:7744 could try).
-pub async fn accept_ws(tcp: TcpStream) -> Option<Ws> {
+/// The WebSocket at `/term` or `/video` on a new connection, and which. None for any other path, or a
+/// request with an `Origin` header: only a browser sends one, so no web page reaches it (a page at
+/// 127.0.0.1:7744 could try).
+pub async fn accept_ws(tcp: TcpStream) -> Option<(Ws, Proto)> {
     let _ = tcp.set_nodelay(true);
+    let asked = Mutex::new(None);
     // the callback's error is tungstenite's response, by value
     #[allow(clippy::result_large_err)]
-    let only_term = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
-        let refused = if req.headers().contains_key("origin") {
-            StatusCode::FORBIDDEN
-        } else if req.uri().path() != "/term" {
-            StatusCode::NOT_FOUND
-        } else {
-            return Ok(resp);
+    let only_ours = |req: &Request, resp: Response| -> Result<Response, ErrorResponse> {
+        let proto = match req.uri().path() {
+            "/term" => Some(Proto::Term),
+            "/video" => Some(Proto::Video),
+            _ => None,
+        };
+        let refused = match proto {
+            _ if req.headers().contains_key("origin") => StatusCode::FORBIDDEN,
+            None => StatusCode::NOT_FOUND,
+            Some(p) => {
+                *asked.lock().unwrap() = Some(p);
+                return Ok(resp);
+            }
         };
         let mut no = ErrorResponse::new(None);
         *no.status_mut() = refused;
         Err(no)
     };
-    tokio_tungstenite::accept_hdr_async_with_config(tcp, only_term, Some(ws_config())).await.ok()
+    let ws = tokio_tungstenite::accept_hdr_async_with_config(tcp, only_ours, Some(ws_config())).await.ok()?;
+    let proto = asked.lock().unwrap().take()?;
+    Some((ws, proto))
 }
 
 /// A WebSocket's text messages as a path's (a binary one, or a close, ends it).
@@ -332,6 +505,8 @@ pub fn ws_wire(ws: Ws) -> Wire {
     let (mut sink, mut source) = ws.split();
     let (heard, rx) = mpsc::channel(16);
     let (tx, mut out) = mpsc::unbounded_channel::<Arc<str>>();
+    let (frames, sound, sent) =
+        (Arc::<Latest<Bytes>>::default(), Arc::<Ordered<Bytes>>::default(), Arc::<AtomicU64>::default());
     let reading = tokio::spawn(async move {
         // a ping's pong goes as the next read starts (tungstenite's)
         while let Some(Ok(m)) = source.next().await {
@@ -345,14 +520,25 @@ pub fn ws_wire(ws: Ws) -> Wire {
             }
         }
     });
+    let (next, sounds, counted) = (frames.clone(), sound.clone(), Arc::clone(&sent));
     let writing = tokio::spawn(async move {
-        while let Some(t) = out.recv().await {
-            if sink.send(Message::text(t.to_string())).await.is_err() {
+        while let Some(o) = next_out(&mut out, &sounds, &next).await {
+            let (m, len) = match o {
+                Out::Text(t) => (Message::text(t.to_string()), None),
+                Out::Binary(b) => {
+                    let n = b.len();
+                    (Message::Binary(b), Some(n))
+                }
+            };
+            if sink.send(m).await.is_err() {
                 break;
+            }
+            if let Some(n) = len {
+                counted.fetch_add(n as u64, Ordering::Relaxed);
             }
         }
     });
-    Wire { rx, tx, pings: true, on_attach: None, tasks: [reading, writing] }
+    Wire { rx, tx, frames, sound, sent, pings: true, on_attach: None, tasks: [reading, writing] }
 }
 
 /// A byte stream's lines as a path's, each one message (an iroh stream's): a line over [`MAX_MESSAGE`], or
@@ -364,6 +550,8 @@ where
 {
     let (heard, rx) = mpsc::channel(16);
     let (tx, mut out) = mpsc::unbounded_channel::<Arc<str>>();
+    let (frames, sound, sent) =
+        (Arc::<Latest<Bytes>>::default(), Arc::<Ordered<Bytes>>::default(), Arc::<AtomicU64>::default());
     let reading = tokio::spawn(async move {
         let mut read = BufReader::new(read);
         let mut line = Vec::new();
@@ -384,28 +572,44 @@ where
             }
         }
     });
+    let (next, sounds, counted) = (frames.clone(), sound.clone(), Arc::clone(&sent));
     let writing = tokio::spawn(async move {
-        while let Some(t) = out.recv().await {
-            let mut b = Vec::with_capacity(t.len() + 1);
-            b.extend_from_slice(t.as_bytes());
-            b.push(b'\n');
-            if write.write_all(&b).await.is_err() {
-                break;
+        while let Some(o) = next_out(&mut out, &sounds, &next).await {
+            match o {
+                Out::Text(t) => {
+                    let mut b = Vec::with_capacity(t.len() + 1);
+                    b.extend_from_slice(t.as_bytes());
+                    b.push(b'\n');
+                    if write.write_all(&b).await.is_err() {
+                        break;
+                    }
+                }
+                Out::Binary(b) => {
+                    let len = u32::try_from(b.len()).expect("a frame is under 4 GiB").to_be_bytes();
+                    if write.write_all(&len).await.is_err() || write.write_all(&b).await.is_err() {
+                        break;
+                    }
+                    counted.fetch_add(b.len() as u64, Ordering::Relaxed);
+                }
             }
         }
         let _ = write.shutdown().await;
     });
-    Wire { rx, tx, pings: false, on_attach: None, tasks: [reading, writing] }
+    Wire { rx, tx, frames, sound, sent, pings: false, on_attach: None, tasks: [reading, writing] }
 }
 
 // ------------------------------------------------------------------------------- one attach
 
-/// The attach on a new path, as the doc says: `hello`, the app's `term_attach` (empty lines before it are
-/// skipped: on iroh the app opens its stream with one), its proof checked under the key `find` gives for
-/// its terminal (None: not open here). Gives what `find` found and the `term_attached` to send; None for
-/// anything else, and the path is closed without a word when it's dropped. The caller limits it to
-/// [`ATTACH_WITHIN`].
-pub async fn attach<T>(wire: &mut Wire, find: impl FnOnce(&str) -> Option<(T, [u8; 32])>) -> Option<(T, String)> {
+/// The attach on a new path, as the doc says: `hello`, the app's `term_attach` (`video_attach` for a video
+/// path; empty lines before it are skipped: on iroh the app opens its stream with one), its proof checked
+/// under the attach key `find` gives for its terminal or pane (None: not open here). Gives what `find` found
+/// and the `term_attached` (`video_attached`) to send; None for anything else, and the path is closed without a
+/// word when it's dropped. The caller limits it to [`ATTACH_WITHIN`].
+pub async fn attach<T>(
+    wire: &mut Wire,
+    proto: Proto,
+    find: impl FnOnce(&str) -> Option<(T, [u8; 32])>,
+) -> Option<(T, String)> {
     let ours = challenge();
     let hello = json!({"t": "hello", "v": 1, "challenge": B64.encode(ours)}).to_string();
     wire.tx.send(hello.into()).ok()?;
@@ -417,17 +621,18 @@ pub async fn attach<T>(wire: &mut Wire, find: impl FnOnce(&str) -> Option<(T, [u
         }
     };
     let v: Value = serde_json::from_str(&text).ok()?;
-    if v["t"] != "term_attach" {
+    if v["t"].as_str() != Some(&format!("{}_attach", proto.name())) {
         return None;
     }
-    let id = v["id"].as_str().filter(|i| crate::terminals::valid_terminal_id(i))?;
+    let id = v["id"].as_str().filter(|i| proto.valid_id(i))?;
     let bytes = |k: &str, n: usize| v[k].as_str().and_then(|s| B64.decode(s).ok()).filter(|b| b.len() == n);
     let (theirs, given) = (bytes("challenge", 16)?, bytes("proof", 32)?);
     let (found, attach) = find(id)?;
     if !proof_checks(&attach, "app", &ours, id, &given) {
         return None;
     }
-    let reply = json!({"t": "term_attached", "id": id, "proof": B64.encode(proof(&attach, "node", &theirs, id))});
+    let reply = json!({"t": format!("{}_attached", proto.name()), "id": id,
+                       "proof": B64.encode(proof(&attach, "node", &theirs, id))});
     Some((found, reply.to_string()))
 }
 

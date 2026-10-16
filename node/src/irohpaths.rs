@@ -12,6 +12,8 @@
 //!   line first (QUIC shows a stream to its accepting side only once something's written on it); then the
 //!   same messages as on the listener, one a line, and the same attach. An iroh connection finds a dead peer
 //!   itself, so its paths aren't dropped for a silence.
+//! - **ALPN `pointman/video/1`** (docs/dev/video.md): a video pane's stream, the same way, with the video
+//!   attach; once attached the node writes only its frames on it (video.rs).
 //! - **A stranger holds nothing:** anyone with the node's ID can reach it before attaching (through the relay
 //!   or a forwarded port), so no unidirectional streams and no datagrams, at most [`STREAMS_EACH`]
 //!   bidirectional streams a connection with small receive windows, at most [`CONNECTIONS`] connections, and
@@ -33,9 +35,11 @@ use iroh::{Endpoint, EndpointAddr, RelayMode, SecretKey, Watcher};
 use tracing::{debug, info, warn};
 
 use crate::config;
-use crate::direct::{self, Conn, Wire};
+use crate::direct::{self, Conn, Proto, Wire};
 
 pub const ALPN: &[u8] = b"pointman/term/1";
+/// A video pane's frames (video.rs).
+pub const VIDEO_ALPN: &[u8] = b"pointman/video/1";
 /// iroh connections at once.
 pub const CONNECTIONS: usize = 16;
 /// Bidirectional streams a connection may have open.
@@ -120,8 +124,8 @@ fn transport() -> QuicTransportConfig {
 pub type Also = (&'static [u8], Arc<dyn Fn(Connection) -> BoxFuture + Send + Sync>);
 pub type BoxFuture = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
 
-/// The endpoint while it's up: each stream it's given goes to `on` as a path, and `moved` is called when its
-/// relay changes.
+/// The endpoint while it's up: each stream it's given goes to `on` as a path (a terminal's or a video pane's,
+/// by its connection's ALPN), and `moved` is called when its relay changes.
 pub struct Iroh {
     pub endpoint: Endpoint,
     accepting: tokio::task::JoinHandle<()>,
@@ -162,11 +166,11 @@ impl Iroh {
         mode: &Mode,
         key: SecretKey,
         live: Arc<AtomicUsize>,
-        on: Arc<dyn Fn(Wire, String, Conn) + Send + Sync>,
+        on: Arc<dyn Fn(Wire, String, Conn, Proto) + Send + Sync>,
         moved: Arc<dyn Fn() + Send + Sync>,
         also: Option<Also>,
     ) -> Result<Iroh, String> {
-        let mut alpns = vec![ALPN.to_vec()];
+        let mut alpns = vec![ALPN.to_vec(), VIDEO_ALPN.to_vec()];
         alpns.extend(also.as_ref().map(|(alpn, _)| alpn.to_vec()));
         let builder = match mode {
             Mode::Off => return Err("iroh is off".into()),
@@ -214,9 +218,11 @@ impl Iroh {
                         debug!("{peer}: {}", String::from_utf8_lossy(alpn));
                         return serve(conn).await;
                     }
-                    if conn.alpn() != ALPN {
-                        return conn.close(VarInt::from_u32(0), b"");
-                    }
+                    let proto = match conn.alpn() {
+                        a if a == ALPN => Proto::Term,
+                        a if a == VIDEO_ALPN => Proto::Video,
+                        _ => return conn.close(VarInt::from_u32(0), b""),
+                    };
                     // a connection none of whose streams has attached by then goes, and its streams with it
                     let attached = Arc::new(AtomicBool::new(false));
                     {
@@ -229,7 +235,7 @@ impl Iroh {
                             }
                         });
                     }
-                    // one stream a terminal, each a path; past iroh's budget, one is turned away
+                    // one stream a terminal (or video pane), each a path; past iroh's budget, one is turned away
                     loop {
                         let (send, recv) = match conn.accept_bi().await {
                             Ok(s) => s,
@@ -240,7 +246,7 @@ impl Iroh {
                                 let mut wire = direct::lines_wire(recv, send);
                                 let attached = attached.clone();
                                 wire.on_attach = Some(Box::new(move || attached.store(true, Ordering::SeqCst)));
-                                on(wire, peer.clone(), c)
+                                on(wire, peer.clone(), c, proto)
                             }
                             None => debug!("{peer}: a stream turned away, {STREAMS} open"),
                         }
@@ -278,7 +284,7 @@ pub async fn try_start(
     mode: &Mode,
     key_path: &Path,
     live: Arc<AtomicUsize>,
-    on: Arc<dyn Fn(Wire, String, Conn) + Send + Sync>,
+    on: Arc<dyn Fn(Wire, String, Conn, Proto) + Send + Sync>,
     moved: Arc<dyn Fn() + Send + Sync>,
     also: Option<Also>,
 ) -> Option<Iroh> {

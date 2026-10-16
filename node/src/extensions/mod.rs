@@ -380,6 +380,12 @@ fn expand(p: &str) -> PathBuf {
 }
 
 impl Extensions {
+    /// Video panes take terminals' keys, listener and iroh endpoint (docs/dev/video.md), and close after
+    /// `no_viewer` with no path attached.
+    pub fn set_terminals(&self, terminals: Arc<crate::terminals::Terminals>, no_viewer: std::time::Duration) {
+        self.panes.set_terminals(terminals, no_viewer);
+    }
+
     pub fn new(opts: Options, stream: Arc<Stream>, vault: Arc<Vault>) -> Arc<Extensions> {
         let panes = panes::Panes::new(stream.clone(), opts.machine.clone());
         let mcp = mcp::Mcp::new(&opts.state_dir);
