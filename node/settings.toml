@@ -715,3 +715,11 @@ default_doc = "n0, unless agent.toml's `[terminals] iroh` is false"
 doc = "Tests: terminals' iroh endpoint: `off`, `n0`, or only on an address with no relay (`127.0.0.1:0`)."
 source = "node/src/main.rs"
 hidden = true
+
+[[group.setting]]
+key = "--from-app"
+type = "bool"
+default = false
+doc = "Run as the Pointman app's node, its Login Items job (macos/Node): it logs to ~/Library/Logs/message-board-node.log and takes over from a node `pointman init` set up here."
+source = "node/src/main.rs"
+hidden = true
