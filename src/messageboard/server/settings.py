@@ -75,8 +75,13 @@ SETTINGS: tuple[Setting, ...] = (
       default_doc="`DATABASE_URL`"),
     S("DATABASE_POOL", "int", "32", "How many Postgres connections one core process lends at once.", "database"),
     # media storage and caches
-    S("STORAGE", "enum", "local", "Where blobs live: `local` is `<data>/blobs`, `s3` an S3-compatible bucket. "
-      "Anything else stops core starting.", "storage", values=("local", "s3")),
+    S("STORAGE", "enum", "local", "Where blobs live: `local` is `<data>/blobs`, `s3` an S3-compatible bucket, "
+      "`broker` a hosted cell's blobs behind its host's broker. Anything else stops core starting.", "storage",
+      values=("local", "s3", "broker")),
+    S("BROKER_URL", "url", None, "The host's broker, e.g. `http://host.docker.internal:9098` (needed with `broker`).",
+      "storage"),
+    S("BROKER_TOKEN", "secret", None, "This cell's token for the broker: it reaches only this workspace's blobs.",
+      "storage"),
     S("S3_BUCKET", "string", None, "The bucket's name (needed with `s3`).", "storage"),
     S("S3_ENDPOINT", "url", None, "The S3 endpoint, e.g. `https://fsn1.your-objectstorage.com`.", "storage"),
     S("S3_REGION", "string", None, "The bucket's region.", "storage"),

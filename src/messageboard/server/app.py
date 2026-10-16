@@ -1322,7 +1322,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     # with a bucket, small files are served from a disk cache here (see BlobCache); big ones redirect
     cache = (BlobCache(data_dir / "cache", max_bytes=int(float(env("CACHE_GB", "8")) * 1e9),
                        max_blob=int(float(env("CACHE_MAX_BLOB_MB", "16")) * MiB))
-             if storage.kind == "s3" else None)
+             if storage.kind == "s3" else
+             # behind the broker every file is fetched once and kept: no presigned URL to redirect to, and a
+             # file on disk serves Range requests (video seeks)
+             BlobCache(data_dir / "cache", max_bytes=int(float(env("CACHE_GB", "8")) * 1e9), max_blob=1 << 62)
+             if storage.kind == "broker" else None)
     app.state.blob_cache = cache
     renditions = Renditions(data_dir / "renditions", max_bytes=int(float(env("RENDITIONS_GB", "4")) * 1e9))
     app.state.renditions = renditions
