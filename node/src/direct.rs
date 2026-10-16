@@ -505,7 +505,8 @@ pub fn ws_wire(ws: Ws) -> Wire {
     let (mut sink, mut source) = ws.split();
     let (heard, rx) = mpsc::channel(16);
     let (tx, mut out) = mpsc::unbounded_channel::<Arc<str>>();
-    let (frames, sound, sent) = (Arc::<Latest<Bytes>>::default(), Arc::<Ordered<Bytes>>::default(), Arc::<AtomicU64>::default());
+    let (frames, sound, sent) =
+        (Arc::<Latest<Bytes>>::default(), Arc::<Ordered<Bytes>>::default(), Arc::<AtomicU64>::default());
     let reading = tokio::spawn(async move {
         // a ping's pong goes as the next read starts (tungstenite's)
         while let Some(Ok(m)) = source.next().await {
@@ -549,7 +550,8 @@ where
 {
     let (heard, rx) = mpsc::channel(16);
     let (tx, mut out) = mpsc::unbounded_channel::<Arc<str>>();
-    let (frames, sound, sent) = (Arc::<Latest<Bytes>>::default(), Arc::<Ordered<Bytes>>::default(), Arc::<AtomicU64>::default());
+    let (frames, sound, sent) =
+        (Arc::<Latest<Bytes>>::default(), Arc::<Ordered<Bytes>>::default(), Arc::<AtomicU64>::default());
     let reading = tokio::spawn(async move {
         let mut read = BufReader::new(read);
         let mut line = Vec::new();

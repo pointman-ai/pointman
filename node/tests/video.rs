@@ -41,10 +41,11 @@ opens = ["menu", "command"]
 
 /// The stand-in: frames only while a path is attached and no hint paused it (as a camera's light would be), in
 /// the mode the target says: `steady` (20 a second), `burst` (`count` frames of `size` bytes as fast as it can),
-/// or `big` (two over 4 MiB, then steady). Each frame's JPEG says its number (`n=12;`). What it hears goes to
-/// log.txt in its state folder.
+/// or `big` (two over 4 MiB, then steady). Each frame's JPEG says its number (`n=12;`). With `sound` in its
+/// target, its video has audio, and it sends sound every 20 ms while watched and not turned off: made-up ADTS,
+/// its count in bytes 4–7. What it hears goes to log.txt in its state folder.
 const SCRIPT: &str = r#"
-import base64, json, os, sys, threading, time
+import base64, json, os, struct, sys, threading, time
 
 out = threading.Lock()
 def send(o):
@@ -55,7 +56,7 @@ def send(o):
 def note(method, **params):
     send({"jsonrpc": "2.0", "method": method, "params": params})
 
-state_dir, targets, watched, paused, started = ".", {}, {}, {}, set()
+state_dir, targets, watched, paused, muted, started = ".", {}, {}, {}, {}, set()
 
 def log(line):
     with open(os.path.join(state_dir, "log.txt"), "a") as f:
@@ -68,6 +69,15 @@ def jpeg(n, size=64):
 def frame(pid, n, size=64):
     note("pane.frame", pane=pid, captured_ms=int(time.time() * 1000), width=1280, height=720,
          jpeg=base64.b64encode(jpeg(n, size)).decode())
+
+def hear(pid):
+    k = 0
+    while pid in targets:
+        if watched.get(pid, 0) > 0 and not muted.get(pid):
+            adts = b"\xff\xf1\x50\x80" + struct.pack(">I", k) + b"\x1f\xfc"
+            note("pane.audio", pane=pid, captured_ms=int(time.time() * 1000), aac=base64.b64encode(adts).decode())
+            k += 1
+        time.sleep(0.02)
 
 def run(pid):
     t, n = targets[pid], 0
@@ -105,8 +115,10 @@ for line in sys.stdin:
             ok({"format": "video", "title": "Test pattern", "video": {"codec": targets[pid]["codec"], "width": 1280,
                                                                        "height": 720, "fps": 15}})
         else:
-            ok({"format": "video", "title": "Test pattern", "video": {"codec": "mjpeg", "width": 1280, "height": 720,
-                                                                       "fps": 15, "extra": "dropped"}})
+            video = {"codec": "mjpeg", "width": 1280, "height": 720, "fps": 15, "extra": "dropped"}
+            if targets[pid].get("sound"):
+                video["audio"] = {"codec": "aac", "rate": 48000, "channels": 1, "extra": "dropped"}
+            ok({"format": "video", "title": "Test pattern", "video": video})
     elif meth == "pane.viewers":
         pid = p["pane"]
         watched[pid] = p["attached"]
@@ -114,10 +126,14 @@ for line in sys.stdin:
         if p["attached"] > 0 and pid not in started:
             started.add(pid)
             threading.Thread(target=run, args=(pid,), daemon=True).start()
+            if targets[pid].get("sound"):
+                threading.Thread(target=hear, args=(pid,), daemon=True).start()
     elif meth == "pane.input":
         ev = p["event"]
-        if ev.get("kind") == "hint":
-            paused[p["pane"]] = ev.get("max_fps") == 0
+        if ev.get("kind") == "hint" and "max_fps" in ev:
+            paused[p["pane"]] = ev["max_fps"] == 0
+        if ev.get("kind") == "hint" and "audio" in ev:
+            muted[p["pane"]] = not ev["audio"]
         log("input %s %d %s" % (p["pane"], p["seq"], json.dumps(ev, sort_keys=True)))
         ok({})
     elif meth == "pane.close":
@@ -313,6 +329,18 @@ impl App {
         json!({"t": "command", "id": job, "kind": "pane.open", "params": {
             "pane": pane, "extension": "demo", "open": "live", "target": target, "context": {"thread": "thr_1"},
             "viewer": {"person": "james"}, "open_id": open_id, "sealed_key": self.sealed, "signed": phone.sign(&payload)}})
+    }
+
+    /// Sound, opened: its seq (the nonce's, checked against the one inside), captured_ms, and the stand-in's
+    /// count in it.
+    fn open_sound(&self, wire: &[u8]) -> (u64, u64, u32) {
+        assert_eq!(&wire[..4], &2u32.to_be_bytes(), "node to app, sound");
+        let seq = u64::from_be_bytes(wire[4..12].try_into().unwrap());
+        let plain = self.cipher.decrypt(Nonce::from_slice(&wire[..12]), &wire[12..]).expect("it opens with the key");
+        assert_eq!(u64::from_be_bytes(plain[8..16].try_into().unwrap()), seq, "the seq inside is the nonce's");
+        let aac = &plain[16..];
+        assert_eq!(&aac[..2], &[0xff, 0xf1], "ADTS");
+        (seq, u64::from_be_bytes(plain[..8].try_into().unwrap()), u32::from_be_bytes(aac[4..8].try_into().unwrap()))
     }
 
     /// A frame's header and JPEG, opened, its nonce's seq checked against the one inside.
@@ -728,6 +756,78 @@ async fn a_watched_pane_is_direct_again_after_a_drop() {
     let next = frame(&mut core, 5.0, |f| f["t"] == "pane_ctl").await.expect("direct after the resume");
     assert_eq!(next, json!({"t": "pane_ctl", "id": p, "op": "direct", "on": true}));
     assert!(seq(path.binary(5.0).await.expect("frames go on")) > before);
+}
+
+/// Sound beside the pictures (James, thread 11576 [11837]): `opened` says the pane's audio; sound comes on the
+/// same path, direction 2, its own seq rising by one, in order, nothing skipped; turned off for the only path,
+/// none comes and the extension hears no path wants it; on again, it goes on with later seqs.
+#[tokio::test]
+async fn sound_goes_direct_in_order_beside_the_pictures() {
+    let dir = Scratch::new("vidsound");
+    let phone = Phone::new(7);
+    let (mut core, node, ctl) = ready(&dir, &phone, &[]).await;
+    let app = App::new(&dir, 101);
+    let p = "pane_101";
+    ctl.send(Ctl::Send(app.open(&phone, 981, p, json!({"sound": true}), 81, |_| {}))).unwrap();
+    let opened = ctl_frame(&mut core, &node, p, "opened", 10.0).await;
+    assert_eq!(opened["video"]["audio"], json!({"codec": "aac", "rate": 48000, "channels": 1}), "{opened}");
+    let port = opened["direct"]["port"].as_u64().unwrap() as u16;
+    let mut path = WsPath::attach(port, &app, p).await;
+    let direction = |wire: &[u8]| u32::from_be_bytes(wire[..4].try_into().unwrap());
+
+    // a second or so of both
+    let (mut pictures, mut sound) = (0, vec![]);
+    while sound.len() < 40 {
+        let wire = path.binary(5.0).await.unwrap_or_else(|| panic!("no frames:\n{}", node.log_text()));
+        match direction(&wire) {
+            1 => {
+                app.open_frame(&wire);
+                pictures += 1;
+            }
+            2 => sound.push(app.open_sound(&wire)),
+            d => panic!("direction {d}"),
+        }
+    }
+    assert!(pictures > 0, "pictures too");
+    let seqs: Vec<u64> = sound.iter().map(|s| s.0).collect();
+    assert_eq!(seqs, (0..40).collect::<Vec<_>>(), "sound's own count, from 0, none skipped");
+    assert!(sound.windows(2).all(|w| w[1].2 == w[0].2 + 1 && w[1].1 >= w[0].1), "in order: {sound:?}");
+
+    // off: the extension hears no path wants sound, and none comes (pictures do)
+    path.send(&json!({"t": "video_ctl", "id": p, "op": "hint", "audio": false})).await;
+    assert!(heard(&dir, r#"input pane_101 0 {"audio": false, "kind": "hint"}"#).await, "{}", ext_log(&dir));
+    let last = sound.last().unwrap().0;
+    let settle = tokio::time::Instant::now() + Duration::from_millis(300);
+    while tokio::time::Instant::now() < settle {
+        path.binary(1.0).await;
+    }
+    let (mut quiet_pictures, until) = (0, tokio::time::Instant::now() + Duration::from_secs(1));
+    while tokio::time::Instant::now() < until {
+        let wire = path.binary(2.0).await.expect("pictures go on");
+        assert_eq!(direction(&wire), 1, "sound after it was turned off");
+        quiet_pictures += 1;
+    }
+    assert!(quiet_pictures > 5, "{quiet_pictures}");
+
+    // on again: the extension hears it, and sound goes on with later seqs, in order again
+    path.send(&json!({"t": "video_ctl", "id": p, "op": "hint", "audio": true})).await;
+    assert!(heard(&dir, r#"input pane_101 1 {"audio": true, "kind": "hint"}"#).await, "{}", ext_log(&dir));
+    let mut again = vec![];
+    while again.len() < 10 {
+        let wire = path.binary(5.0).await.expect("frames");
+        if direction(&wire) == 2 {
+            again.push(app.open_sound(&wire).0);
+        }
+    }
+    assert!(again[0] > last, "{again:?} after {last}");
+    assert!(again.windows(2).all(|w| w[1] == w[0] + 1), "{again:?}");
+
+    // what went down counts sound and pictures alike
+    ctl.send(Ctl::Send(json!({"t": "pane_ctl", "id": p, "op": "close", "reason": "done"}))).unwrap();
+    let closed = ctl_frame(&mut core, &node, p, "closed", 5.0).await;
+    assert!(closed["bytes_down"].as_u64().unwrap() > 50 * (12 + 16 + 16 + 10), "{closed}");
+    let done = report(&core, 981).await;
+    assert_eq!(done["result"]["sound_dropped"], 0, "{done}");
 }
 
 // ------------------------------------------------------------------------------- iroh

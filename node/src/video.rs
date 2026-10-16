@@ -572,8 +572,9 @@ mod tests {
     #[test]
     fn a_ninth_path_sends_the_oldest_away() {
         let (video, _) = Video::new("pane_1", &[4; 32]);
-        let kills: Vec<Arc<Notify>> =
-            (0..PER_PANE).map(|_| video.attach_path(Arc::default(), Arc::default(), Arc::default()).unwrap().1).collect();
+        let kills: Vec<Arc<Notify>> = (0..PER_PANE)
+            .map(|_| video.attach_path(Arc::default(), Arc::default(), Arc::default()).unwrap().1)
+            .collect();
         let first = kills[0].notified();
         video.attach_path(Arc::default(), Arc::default(), Arc::default()).unwrap();
         assert_eq!(video.attached(), PER_PANE);

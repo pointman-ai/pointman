@@ -597,6 +597,9 @@ from launch to its answer to `initialize`.
       `--video-no-viewer-secs` (`no_viewer`); frames over 4 MiB dropped and said once; a watched pane is
       `direct` again after a drop; over iroh (ALPN `pointman/video/1`) frames come length-prefixed and a
       ping gets an empty one.
+    - Sound: `opened` says the pane's audio; sound comes on the same path with direction 2, its own seq
+      from 0, in order and nothing skipped; turned off, none comes and the extension hears no path wants
+      it; on again, later seqs in order; `bytes_down` counts it.
 
   Every test relay gets its own `MB_CACHE`, so tests never touch the cache `mb mcp` uses.
 - `scripts/e2e_local_core.py`: against a **real local core** (`scripts/local_core.py`: a fresh data

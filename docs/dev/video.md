@@ -186,8 +186,18 @@ says whether there is any, and the app can turn it off.
   `{"t": "video_ctl", "id", "op": "hint", "audio": false}`, which the node passes on as `pane.input
   {event: {kind: "hint", audio: false}}`. When no attached path wants sound, the extension stops
   capturing it, so a microphone is never open with no one listening.
+  - **In the node** (vidnode): `audio` is each path's own. A path wants sound from when it attaches until
+    its app says `audio: false`, and its queued sound is dropped then. The extension hears `{kind: "hint",
+    audio}` only when *any attached path wants sound* changes: off when the last path wanting it turns it off
+    (or goes, while others stay), on when one wants it again (a new path does). It never hears it for the
+    last path going: `pane.viewers {attached: 0}` says that. Sound is sealed only while a path wants it, so
+    no seq is spent meanwhile. A hint may carry `audio` with `max_fps` and `max_width`, or alone.
+  - **On a path,** text goes first (the attach's), then sound in order, then the newest picture.
 - **Between the extension and the node:** a notification `pane.audio {pane, captured_ms, aac}` (`aac`
   base64, at most 64 KiB). The extension sends one about every 20 to 100 ms.
+- **Known answer** (node/src/video.rs's test, checked against Python's `cryptography`): key `00 01 … 1f`,
+  seq `3`, captured_ms `1760576400123`, AAC `ff f1 50 80 01 1f fc 21` → on the wire (52 bytes, hex)
+  `000000020000000000000003` `ce27d550ab5189aaf9d997d100abc13cc18bf19f7b40cde1bbc0cc6d7fc291c403967db6464ea617`.
 - **cam:** a camera's own sound when it has one (a USB webcam's microphone, a capture card's HDMI audio),
   through ffmpeg (`avfoundation "<video>:<audio>"`, or `alsa` on Linux), encoded with ffmpeg's `aac` to
   ADTS. A setting `audio` takes `camera` (the default), `none`, or a microphone's number or any part of its
