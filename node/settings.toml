@@ -456,6 +456,13 @@ doc = "Where claude, codex and gemini are looked for, and nowhere else (tests): 
 source = "node/src/clients.rs"
 
 [[group.setting]]
+key = "POINTMAN_BOOT_TIME"
+type = "int"
+default_doc = "when the machine last started, as the system says"
+doc = "Tests: when the machine last started (Unix seconds), so a run whose process id is from before then is known to have died with the restart."
+source = "node/src/runs.rs"
+
+[[group.setting]]
 key = "POINTMAN_EXTENSIONS_PYTHON"
 type = "path"
 default_doc = "the `pointman` uv tool's Python"
