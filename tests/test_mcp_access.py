@@ -189,7 +189,7 @@ def test_a_rule_of_one_bare_word_is_refused_with_the_one_it_meant(world):
 
 def test_a_resident_session_that_asked_is_stopped_and_the_answer_waits_for_it(world):
     """A resident session open on its node (no run of its own going) is stopped the same way, and stays
-    "stopping" for a while whatever the node reports, so the answer goes to the new one."""
+    "restarting" for a while whatever the node reports, so the answer goes to the new one."""
     from messageboard.server import waking
 
     c, james, mac, scene, conn, root = setup(world)
@@ -204,10 +204,10 @@ def test_a_resident_session_that_asked_is_stopped_and_the_answer_waits_for_it(wo
     # a report from before the node got there doesn't undo it, and the answer waits
     c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
         {"handle": "scene", "state": "working", "session_id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c"}]})
-    assert conn.execute("SELECT state FROM resident_sessions WHERE handle = 'scene'").fetchone()[0] == "stopping"
+    assert conn.execute("SELECT state FROM resident_sessions WHERE handle = 'scene'").fetchone()[0] == "restarting"
     node.quiet(1.5)
     # gone: the answer wakes it in a new session, with the rule
     c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": []})
     wake = node.take("agent.wake")["params"]
     assert "Bash(ffmpeg:*)" in wake["permissions"]
-    assert waking.STOPPING == 120
+    assert waking.RESTARTING == 120

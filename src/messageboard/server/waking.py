@@ -33,9 +33,10 @@ FRESH = 600      # seconds: on an agent's first sight, posts older than this are
 RUNS_PER_HOUR = 24   # the loop guard's default: runs an hour an agent's woken for by agents' posts (James, 1018 [9451])
 NAMESPACE = uuid.UUID("6f1c2a52-3a0e-4c7e-9a35-8b1f0d2a9e11")   # the waker's, so ids look alike
 OPEN = ("working", "idle", "blocked")
-# seconds a session core asked its node to stop stays "stopping" whatever the node reports, and its agent's posts
-# wait for it to go (renew: a post that went into it would go to the session that's ending)
-STOPPING = 120
+# a session core asked its node to stop so it starts again with what its agent was granted (renew): "restarting"
+# for up to this many seconds whatever its node reports, and its agent's posts wait for it to go (one that went
+# into it would go to the session that's ending)
+RESTARTING = 120
 
 def resident_agents(conn, every: bool = False) -> list[dict]:
     """The registry's resident agents (agent_registry.py): {handle, machine, folder, client, model, mcp,
@@ -97,11 +98,12 @@ def report(conn, machine: str, sessions: list[dict]) -> None:
                 continue
             handle, state = str(s["handle"])[:64], str(s.get("state") or "missing")[:16]
             was = before.get(handle)
-            if was and was[0] == "stopping" and (state == "idle" or state in OPEN and t - (was[1] or t) < STOPPING):
+            if was and was[0] == "stopping" and state == "idle":
                 # core has asked the node to stop it: an idle report from before the node got there doesn't
-                # undo that, or the next sweep stops it again (MB-244, found by binpack's run); nor, for a while,
-                # a working one (renew stops sessions mid-turn)
+                # undo that, or the next sweep stops it again (MB-244, found by binpack's run)
                 state = "stopping"
+            if was and was[0] == "restarting" and state in OPEN and t - (was[1] or t) < RESTARTING:
+                state = "restarting"        # (renew stops it mid-turn: no report from before the node got there undoes it)
             since = s.get("state_since") if isinstance(s.get("state_since"), (int, float)) else \
                 (was[1] if was and was[0] == state and was[1] else t)
             conn.execute("""INSERT INTO resident_sessions (machine, handle, state, session_id, since,
@@ -311,10 +313,11 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str]) -> lis
         if not by_person and len(starts) >= cap:
             hold(conn, handle, woke, sorted(starts)[-cap])
             continue
-        stopping = conn.execute("""SELECT 1 FROM resident_sessions WHERE machine = ? AND handle = ? AND state = 'stopping'
-                                   AND state_since > ?""", (a.get("machine"), handle, now - STOPPING)).fetchone()
-        if stopping:
-            continue        # its session's being stopped (renew, put_away): what's new goes to the next one
+        restarting = conn.execute("""SELECT 1 FROM resident_sessions WHERE machine = ? AND handle = ?
+                                     AND state = 'restarting' AND state_since > ?""",
+                                  (a.get("machine"), handle, now - RESTARTING)).fetchone()
+        if restarting:
+            continue        # its session's being stopped to start again (renew): what's new goes to the new one
         trigger = woke
         root = _root(trigger)       # the run's thread (its record, and 👀): the session is the agent's, not the thread's
         open_ = conn.execute(f"""SELECT session_id FROM resident_sessions WHERE machine = ? AND handle = ?
@@ -378,7 +381,7 @@ def renew(conn, member_id: int) -> int | None:
     t = db.now()
     ran = conn.execute("UPDATE agent_runs SET status = 'cancelling' WHERE member_id = ? AND status = 'running'",
                        (member_id,)).rowcount
-    held = conn.execute(f"""UPDATE resident_sessions SET state = 'stopping', state_since = ?, updated_at = ?
+    held = conn.execute(f"""UPDATE resident_sessions SET state = 'restarting', state_since = ?, updated_at = ?
                             WHERE machine = ? AND handle = ? AND state IN ({','.join('?' * len(OPEN))})""",
                         (t, t, m["machine"], m["handle"], *OPEN)).rowcount
     if not (ran or held):
