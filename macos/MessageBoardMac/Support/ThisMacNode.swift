@@ -161,9 +161,20 @@ final class ThisMacNode {
         guard FileManager.default.fileExists(atPath: folder) else {
             throw Problem("This Mac's node didn't start, so its settings folder isn't there (~/Library/Logs/message-board-node.log says why).")
         }
-        let (named, token) = try await Self.newNode(named: name, api: api)
+        // a token core made for a setup whose init failed: kept for the retry, or the name would be taken (loupe, [11855])
+        var (named, token) = (name, "")
+        if let m = made, m.server == api.baseURL {
+            (named, token) = (m.name, m.token)
+        } else {
+            (named, token) = try await Self.newNode(named: name, api: api)
+        }
+        made = (named, api.baseURL, token)
         try await Self.initNode(program: program, server: api.baseURL.absoluteString, token: token, name: named, pin: pin)
+        made = nil
     }
+
+    /// This Mac's node token while init hasn't taken it, with its name: only in memory, while the app's open.
+    @ObservationIgnored private var made: (name: String, server: URL, token: String)?
 
     /// A setup that didn't finish takes its job out again, so the switch is off and turning it on tries again.
     private func failed(_ error: Error) async {
