@@ -17,7 +17,7 @@ spec; keep the two in step.
 - **A pane shows something that lives elsewhere.** What it shows lives on a node: an extension's
   data, a shell, an agent's session. The pane only attaches, and the app can quit, move to another
   device, or come back later.
-- **One kind of pane, four formats.** The node picks the format of each pane. The apps carry one
+- **One kind of pane, five formats.** The node picks the format of each pane. The apps carry one
   renderer for each format, and nothing per extension.
 
   | Format | What it is | For |
@@ -26,6 +26,7 @@ spec; keep the two in step.
 | `board` | Items in core's projects shape ([projects.md](projects.md)), drawn by the native board | Linear, GitHub Projects and Jira boards (James, 4815 [4826]) |
   | `terminal` | The encrypted byte stream terminals already use | Neovim, shells, agents' sessions |
   | `page` | HTML the node serves, in a sandboxed web view | What blocks can't do yet: a Spacesheep page, a Blender preview |
+  | `video` | Live frames, sealed, on a direct path only ([video.md](video.md)) | A camera, a screen, a render's viewport |
 
 - **What stays native, outside panes:**
   - the thread and the board, which are core's own data, not a node's;
