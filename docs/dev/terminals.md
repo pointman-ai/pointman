@@ -107,11 +107,12 @@ POST /v1/workspaces/{ws}/terminals
   `TERM_PROGRAM=Pointman`, as Ghostty says it, so Neovim and the like use 24-bit colour, which the apps
   draw.
 - **`sealed_key`:** a fresh random 32-byte key, sealed to the machine's approved vault key in the
-  vault's v1 format with secret id `0`. That's exactly how `/secrets add` seals a value, so the
-  associated data is `"0"`, and the node opens it with `pointman_vault::unseal(sealed, key, 0)`. The key to
-  seal to is `key` on `GET /v1/workspaces/{ws}/machines` (null until the machine is approved). Core
-  only checks that it's base64 of 92 bytes (an ephemeral key, a nonce, the key and a tag). It can't
-  open it.
+  vault's v1 layout, but in a domain of its own: HKDF info `"pointman terminal v1"` and associated data
+  `"<machine>\n<kind>"` (MB-259). The node opens it with `pointman_vault::unseal_terminal_key(sealed,
+  key, machine, kind)`, so a terminal's key never opens as a vault secret, and no reseal job can be
+  pointed at it (B1). The key to seal to is `key` on `GET /v1/workspaces/{ws}/machines` (null until the
+  machine is approved). Core only checks that it's base64 of 92 bytes (an ephemeral key, a nonce, the key
+  and a tag). It can't open it.
 - **Who:** owners only, through a device's app (below); anyone else gets 403. At most 8 terminals
   open per person (429), counted under the open's own write lock.
 - **409** when the machine has no node on the stream taking `terminal.open` that is bound to it and the
