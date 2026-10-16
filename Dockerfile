@@ -34,6 +34,12 @@ COPY themes ./themes
 RUN uv sync --frozen --no-dev --extra s3 --extra postgres --no-editable
 COPY --from=pointman /out/ /app/node-dist/
 ENV PATH="/app/.venv/bin:$PATH"
+# not root (Pod Security `restricted` in the cluster, deploy/cluster): uid and gid 10001 own /data, so a new volume or
+# emptyDir starts writable. The board and the cloud service on the server keep their root-owned volumes, so compose
+# runs them as `user: "0:0"`; the cells (deploy/cells) have no volume and run as 10001.
+RUN groupadd -g 10001 core && useradd -u 10001 -g 10001 -M -d /tmp -s /usr/sbin/nologin core \
+    && mkdir -p /data && chown 10001:10001 /data
+USER 10001:10001
 VOLUME /data
 EXPOSE 8787
 HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/v1/health')"
