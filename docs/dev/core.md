@@ -151,7 +151,7 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 | `GET /v1/workspaces/{ws}/launch` | an app's first screen in one answer: below |
 | `GET /v1/workspaces/{ws}/audit` | who did what (owners and admins) |
 | `GET /v1/extensions` · `GET /v1/workspaces/{ws}/extensions` | the extensions core knows; the workspace's, with its MCP servers (`kind: "mcp"`), where each is meant to be (`scope`) and which nodes have each |
-| `PUT`/`DELETE /v1/workspaces/{ws}/extensions/{name}` | an MCP server, made or replaced whole (grants kept), or removed (owners and admins; "The workspace's MCP servers"). DELETE of an extension from its own repo takes it out of the catalogue (owners and admins, and the workspace's nodes) |
+| `PUT`/`DELETE /v1/workspaces/{ws}/extensions/{name}` | an MCP server, made or replaced whole (grants kept), or removed ("The workspace's MCP servers"). DELETE of an extension from its own repo takes it out of the catalogue. Owners and admins, and the workspace's nodes (`pm add --url`, no card: James, thread 649 [12198]) |
 | `GET /v1/workspaces/{ws}/approvals` · `GET …/approvals/{id}` · `POST …/{id}/approve {signed}` · `POST …/{id}/deny` | commands on machines asking to act as you (approvals.py; thread 10562 [11205]): approve signed by one of your devices that's in, over the card's `request_sha256`; then the node's calls on its routes run as you, up to its limit, for 2 minutes. `approval.created` / `approval.updated` are yours alone |
 | `POST /v1/node/approvals` · `GET …/{id}` · `POST …/{id}/calls` · `POST …/{id}/done` | a node's half, with its own token: ask (command, summary, routes, limit; never a route that makes a device, a pairing or a token, nor admin's, the node's, auth's or approvals'), then call as the person while it's approved |
 | `PUT`/`DELETE …/extensions/{name}/agents/{handle}` | grant an agent a behaviour, an MCP server or a claude.ai connector, or take it away (owners and admins) |
@@ -327,7 +327,7 @@ switched on for it ([behaviors.md](behaviors.md)), and the claude.ai connectors 
   /v1/workspaces/{ws}/extensions/{name}`, granted with `…/agents/{handle}`; James, threads 9927 [10559] and 10562
   [10780]): the only place an agent's servers come from besides the board, its node's extensions and its
   connectors. Each is `{name, transport: http|stdio, url | command + args, headers, env, auth: none|header|oauth,
-  agents: [handles], nodes: "all"|[machines]}`, set up by owners and admins in the apps or with `pm add`. A header's or env variable's value names a vault
+  agents: [handles], nodes: "all"|[machines]}`, set up by owners and admins in the apps, or by `pm add` with the machine's node token. A header's or env variable's value names a vault
   item (`secret:LINEAR_KEY`) you may use, never a value; core seals each named item to the server's nodes
   (`vault.machines` counts them, and asks a holder to reseal), and each agent's wake carries `mcp_records`, the
   servers that apply to it with their secrets as seals to its machine, so the node resolves them itself

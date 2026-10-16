@@ -373,8 +373,9 @@ def person_or_node(p=Depends(caller)):
 
 
 def _changer(w: Workspace, p, what: str) -> None:
-    """Who adds, installs and removes extensions: the workspace's owners and admins, and its own nodes with their
-    tokens, so `pm add`, `pm remove` and `pm upgrade` ask nothing on anyone's device (James, thread 649 [12177]).
+    """Who adds, installs and removes extensions, MCP servers among them: the workspace's owners and admins, and its
+    own nodes with their tokens, so `pm add`, `pm remove` and `pm upgrade` ask nothing on anyone's device (James,
+    thread 649 [12177], [12198]).
     Never an agent, a member, a guest, or another workspace's node (`workspace` doesn't find the workspace for it)."""
     if node_binding.is_node(p) and w.role != "guest":
         return
@@ -459,12 +460,6 @@ def uninstall_extension(ext: str, body: ExtensionNodesIn, request: Request, w: W
 # ---------------------------------------------------------------- MCP servers, and grants
 
 
-def _owner_of_servers(w: Workspace, p) -> None:
-    if w.role not in ("owner", "admin") or p.kind != "human":
-        raise ApiError(403, "forbidden", "only a workspace's owners and admins set up its MCP servers (an agent asks "
-                                         "for one with request_access)")
-
-
 def _refused(e: Exception) -> ApiError:
     if isinstance(e, mcp_servers.NotFound):
         return ApiError(404, "not_found", str(e))
@@ -475,13 +470,14 @@ def _refused(e: Exception) -> ApiError:
 
 @router.put("/workspaces/{ws}/extensions/{name}", response_model=WorkspaceExtensionOut, tags=["extensions"])
 def put_mcp_server(name: str, body: McpExtensionIn, request: Request, w: Workspace = Depends(workspace),
-                   p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
-    """An MCP server for the workspace's agents (owners and admins), whole: a new one, or the one of that name
-    replaced. Its headers (http) or env (stdio) name vault secrets you may use (secret:NAME), never values. Left
-    out, `nodes` is "all". Never its agents: a replaced one keeps its grants, and a new one has those its name was
-    granted before (Allow, request_access), else none until PUT …/agents/{handle}. Each node with an agent it
-    changes for writes that agent's MCP config again and restarts its session when it's next idle."""
-    _owner_of_servers(w, p)
+                   p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
+    """An MCP server for the workspace's agents (owners and admins, or one of the workspace's nodes: `pm add
+    --url`, with no card; James, thread 649 [12198]), whole: a new one, or the one of that name replaced. Its
+    headers (http) or env (stdio) name vault secrets you may use (secret:NAME), never values. Left out, `nodes` is
+    "all". Never its agents: a replaced one keeps its grants, and a new one has those its name was granted before
+    (Allow, request_access), else none until PUT …/agents/{handle}. Each node with an agent it changes for writes
+    that agent's MCP config again and restarts its session when it's next idle."""
+    _changer(w, p, "set up its MCP servers (an agent asks for one with request_access)")
     registry = getattr(request.app.state.ctx, "registry", None)
     taken = set(extension_releases.manifests(registry, c, workspace_id=w.id)) | {"github"}
     try:
@@ -679,10 +675,9 @@ def remove_extension(ext: str, request: Request, w: Workspace = Depends(workspac
     """Remove one of the workspace's MCP servers (204): the agents it was for restart without it when each is next
     idle; its secrets stay in the vault, and sign-ins with it. Or take an extension from its own repo out of the
     workspace's catalogue, every version (`{removed, versions}`): nodes that have it keep it until it's removed
-    there, and GitHub's next release adds it again. Owners and admins; an extension from its own repo, also one of
-    the workspace's nodes."""
+    there, and GitHub's next release adds it again. Owners and admins, or one of the workspace's nodes."""
     if c.execute("SELECT 1 FROM mcp_servers WHERE workspace_id = ? AND name = ?", (w.id, ext)).fetchone():
-        _owner_of_servers(w, p)
+        _changer(w, p, "set up its MCP servers (an agent asks for one with request_access)")
         with core_db.transaction(c):
             s = mcp_servers.remove(c, w.id, ext)
             audit.by(c, p, "mcp_server.remove", ext, {"transport": s["transport"], "agents": s["agents"],

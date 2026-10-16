@@ -1,7 +1,7 @@
 """`pm add`, `pm remove` and `pm upgrade` with the machine's own node token, no card on anyone's device (James, thread
 649 [12177]): a node of the workspace adds an extension to the catalogue, installs it everywhere or on the nodes it
-names, follows the jobs it asked for, uninstalls it, takes it out, and updates another node. Guests, agents and
-other workspaces' nodes can't; MCP servers stay their owners' and admins'."""
+names, follows the jobs it asked for, uninstalls it, takes it out, and updates another node; it sets up MCP servers
+too ([12198]). Guests, agents and other workspaces' nodes can't."""
 
 import pytest
 
@@ -168,13 +168,39 @@ def test_guests_agents_and_other_workspaces_nodes_cant(gh):  # noqa: F811
     assert "rota" in catalogue(c, james)
 
 
-def test_mcp_servers_stay_their_owners_and_admins(gh):  # noqa: F811
-    """A server is a command or a URL every agent it's for runs: its PUT and DELETE stay owners' and admins'
-    (they keep their card in the CLI until James says otherwise; thread 649 [12191])."""
-    c, data, james = gh["client"], gh["env"]["data"], gh["james"]
+def test_a_node_sets_up_mcp_servers_but_hands_out_no_secret_it_isnt_shared(gh):  # noqa: F811
+    """`pm add --url` and `pm remove` of an MCP server with the node's token, no card (James, thread 649 [12198]).
+    A secret it names must be shared with the node, as with a person, so a node can't hand agents a person's."""
+    from tests.test_mcp_servers import store
+
+    c, board, data, james = gh["client"], gh["env"], gh["env"]["data"], gh["james"]
     studio = node_token(data, "studio")
-    server = {"kind": "mcp", "url": "https://mcp.linear.app/mcp"}
-    assert c.put("/v1/workspaces/ws_1/extensions/linear", json=server, headers=studio).status_code == 403
-    assert c.put("/v1/workspaces/ws_1/extensions/linear", json=server, headers=james).status_code == 200
-    assert c.delete("/v1/workspaces/ws_1/extensions/linear", headers=studio).status_code == 403
-    assert c.delete("/v1/workspaces/ws_1/extensions/linear", headers=james).status_code == 204
+    ws = "/v1/workspaces/ws_1/extensions"
+    conn = db.connect(data / "board.db")
+    try:
+        store(conn, "LINEAR_KEY", {"studio": "s"})                            # james's
+    finally:
+        conn.close()
+    keyed = {"kind": "mcp", "url": "https://mcp.linear.app/mcp", "headers": {"Authorization": "secret:LINEAR_KEY"}}
+    r = c.put(f"{ws}/linear", json=keyed, headers=studio)
+    assert r.status_code == 400 and "isn't shared with you" in r.json()["error"]["message"]
+
+    r = c.put(f"{ws}/linear", json={"kind": "mcp", "url": "https://mcp.linear.app/mcp"}, headers=studio)
+    assert r.status_code == 200, r.text
+    assert (r.json()["kind"], r.json()["scope"]) == ("mcp", "all")
+    r = c.put(f"{ws}/spark", json={"kind": "mcp", "command": "npx", "args": ["-y", "spark-mcp"], "nodes": ["studio"]},
+              headers=studio)
+    assert r.status_code == 200, r.text
+    assert {e["id"] for e in c.get(ws, headers=james).json() if e["kind"] == "mcp"} == {"linear", "spark"}
+    assert audited(data, "mcp_server.add") == ["studio", "studio"]
+
+    # agents, members and guests still can't; nor can another workspace's node
+    other_workspace(data)
+    acme = node_token(data, "acme-mac", workspace_id=2, person="olive")
+    for h, code in ((board["scene"], 403), (acme, 404)):
+        assert c.put(f"{ws}/figma", json={"kind": "mcp", "url": "https://x.dev/mcp"}, headers=h).status_code == code
+        assert c.delete(f"{ws}/linear", headers=h).status_code == code
+
+    assert c.delete(f"{ws}/linear", headers=studio).status_code == 204
+    assert c.delete(f"{ws}/spark", headers=studio).status_code == 204
+    assert audited(data, "mcp_server.remove") == ["studio", "studio"]
