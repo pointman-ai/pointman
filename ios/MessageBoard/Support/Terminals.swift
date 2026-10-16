@@ -127,17 +127,21 @@ struct TermCipher {
     /// secret, a node's reseal job could be made to hand it over).
     static let keyInfo = Data("pointman terminal v1".utf8)
 
-    /// What the sealed key is for, as associated data: a key sealed for a session can't open a shell.
-    static func keyContext(machine: String, kind: TerminalTarget.Kind) -> Data {
-        Data("\(machine)\n\(kind.rawValue)".utf8)
+    /// What the sealed key is for, as associated data: a key sealed for a session can't open a shell, nor
+    /// one sealed for a video pane (kind `video`; docs/dev/video.md) a terminal.
+    static func keyContext(machine: String, kind: String) -> Data {
+        Data("\(machine)\n\(kind)".utf8)
     }
 
     /// The key sealed to the machine's vault key: the vault's v1 layout (ephemeral key ‖ nonce ‖
     /// ciphertext ‖ tag, 92 bytes) in the terminal's domain. The node opens it with
     /// `unseal_terminal_key(sealed, key, machine, kind)`.
     func sealed(to machineKey: String, for target: TerminalTarget) throws -> String {
-        try VaultSeal.seal(raw, to: machineKey, info: Self.keyInfo,
-                           authenticating: Self.keyContext(machine: target.machine, kind: target.kind))
+        try sealed(to: machineKey, machine: target.machine, kind: target.kind.rawValue)
+    }
+
+    func sealed(to machineKey: String, machine: String, kind: String) throws -> String {
+        try VaultSeal.seal(raw, to: machineKey, info: Self.keyInfo, authenticating: Self.keyContext(machine: machine, kind: kind))
     }
 }
 
@@ -957,18 +961,7 @@ final class TerminalSession: Identifiable {
         attaching = Task { [weak self] in
             if wait > .zero { try? await Task.sleep(for: wait) }
             guard !Task.isCancelled else { return }
-            var won: (socket: TermSocket, path: TermPath)?
-            if let here = direct.loopback(mine: Self.ownAddresses()) {
-                won = await TermAttach.first([(here, .thisMac)], id: id, key: key, timeout: .seconds(1), dial: dial)
-            }
-            var places = direct.lan.map { url in TermAttach.Place(path: .home, timeout: .seconds(3)) { dial(url) } }
-            if let node = direct.iroh {
-                let relay = direct.relay
-                places.append(TermAttach.Place(path: .relayed, timeout: .seconds(8)) { try await iroh(node, relay) })
-            }
-            if won == nil, !places.isEmpty, !Task.isCancelled {
-                won = await TermAttach.first(places, id: id, key: key)
-            }
+            let won = await TermAttach.race(direct, id: id, key: key, mine: Self.ownAddresses(), dial: dial, iroh: iroh)
             guard let self, !Task.isCancelled else { won?.socket.close(); return }
             self.attaching = nil
             if let won { self.attached(won.socket, won.path) } else { self.tryAgain() }
@@ -1285,15 +1278,7 @@ extension AppModel {
         do {
             // 1. the machine's key, as one the person confirmed on this device (S4: core can't swap it)
             guard let ws = try await workspaceID(v1) else { throw TerminalProblem("Couldn't find the workspace.") }
-            let keys = try await v1.machineKeys(in: ws)
-            guard let key = keys.first(where: { $0.machine == target.machine })?.key,
-                  let fingerprint = MachineTrust.fingerprint(ofKey: key) else {
-                throw TerminalProblem("\(target.machine)'s vault key isn't approved yet (Settings › Privacy & Security), so nothing can be sealed to it.")
-            }
-            if !MachineTrust.isTrusted(fingerprint, for: target.machine) {
-                guard await confirmMachineKey(target.machine, fingerprint: fingerprint) else { return }
-                MachineTrust.trust(fingerprint, for: target.machine)
-            }
+            guard let key = try await sealingKey(target.machine, v1: v1, ws: ws) else { return }
             // 2. the open, signed with this device's key, asking for nothing (S4; N3)
             let signing = DeviceKey.available
             let session = TerminalSession(target, signed: signing)

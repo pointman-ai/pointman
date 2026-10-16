@@ -102,7 +102,9 @@ extension TileTitles {
             return model.channels.first { $0.id == channel }.map { $0.isDM ? $0.title : "#\($0.name ?? $0.title)" }
         case .pane, .terminal:
             if let by = content.pane?.raw["opened_by"]?.string, by != model.me?.handle { return "opened by @\(by)" }
-            return model.paneHub?.panes.values.first { $0.request == content.pane?.request() }?.machine
+            let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
+            if let video = open?.video { return video.line }        // direct or via relay, fps, age (docs/dev/video.md)
+            return open?.machine
         case .project: return content.project.flatMap { model.connectedProjects.project($0)?.ext }
         default: return nil
         }

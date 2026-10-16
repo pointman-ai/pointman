@@ -54,6 +54,18 @@ enum TerminalSigning {
         return try SignedPayload.make(ws: ws, machine: target.machine, fields, now: now, nonce: nonce)
     }
 
+    /// A video pane's open (docs/dev/video.md, "Opening one"; settled in thread 11576 [11655]): which
+    /// extension's pane, on what (`target` as it's sent, `{}` when none), and the key it carries. Core binds
+    /// the pane's id to `open_id`; the node checks every field against `pane.open`'s params.
+    static func paneOpenPayload(ext: String, open: String, target: [String: Any], machine: String, ws: String,
+                                sealedKey: String, openID: String, now: Date = Date(),
+                                nonce: String = SignedPayload.nonce()) throws -> String {
+        try SignedPayload.make(ws: ws, machine: machine,
+                               ["op": "pane.open", "extension": ext, "open": open, "target": target,
+                                "sealed_key_sha256": sealedKeySHA256(sealedKey), "open_id": openID],
+                               now: now, nonce: nonce)
+    }
+
     /// An answer's payload: which question, in which pane, and the key it types.
     static func answerPayload(question: String, pane: String, key: String, machine: String, ws: String,
                               now: Date = Date(), nonce: String = SignedPayload.nonce()) throws -> String {
@@ -143,6 +155,20 @@ struct MachineKeyCheck: Identifiable {
 }
 
 extension AppModel {
+    /// The machine's vault key to seal a terminal's or a video pane's key to, as one the person confirmed on
+    /// this device (S4: core can't swap it): asked for the first time it's seen. nil when they said no.
+    func sealingKey(_ machine: String, v1: BoardV1, ws: String) async throws -> String? {
+        let keys = try await v1.machineKeys(in: ws)
+        guard let key = keys.first(where: { $0.machine == machine })?.key, let fingerprint = MachineTrust.fingerprint(ofKey: key) else {
+            throw TerminalProblem("\(machine)'s vault key isn't approved yet (Settings › Privacy & Security), so nothing can be sealed to it.")
+        }
+        if !MachineTrust.isTrusted(fingerprint, for: machine) {
+            guard await confirmMachineKey(machine, fingerprint: fingerprint) else { return nil }
+            MachineTrust.trust(fingerprint, for: machine)
+        }
+        return key
+    }
+
     /// Asks the person to compare a machine key with what the machine shows; true once they've said it
     /// matches. Answered once, however the sheet goes away; one still open when another is asked (Open
     /// tapped again) is a no, else its terminal waited for ever (iobugs, thread 7376).

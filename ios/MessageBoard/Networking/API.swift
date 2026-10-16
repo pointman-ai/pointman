@@ -697,9 +697,10 @@ struct API {
     // Plain requests: a pane's content and a layout's panes are the node's and the person's shapes,
     // which the app reads as they come (Panes/), whatever core's spec types them as.
 
-    /// Opens one of an extension's panes (POST …/panes): its id, or its snapshot if its node is away.
-    func openPane(_ r: PaneRequest) async throws -> PaneOpened {
-        let body = try JSONSerialization.data(withJSONObject: r.body)
+    /// Opens one of an extension's panes (POST …/panes): its id, or its snapshot if its node is away. `adding`:
+    /// what else the open carries (a video pane's machine, sealed key and signature: Panes/PaneVideo.swift).
+    func openPane(_ r: PaneRequest, adding: [String: Any] = [:]) async throws -> PaneOpened {
+        let body = try JSONSerialization.data(withJSONObject: r.body.merging(adding) { $1 })
         return try JSONDecoder().decode(PaneOpened.self, from: try await fetch(request("POST", "/v1/workspaces/\(try await ws())/panes", body: body)))
     }
 

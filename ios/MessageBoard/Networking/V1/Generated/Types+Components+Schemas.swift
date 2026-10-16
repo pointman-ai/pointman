@@ -3317,7 +3317,7 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/ExtensionPaneOut`.
         internal struct ExtensionPaneOut: Codable, Hashable, Sendable {
-            /// blocks | board | page
+            /// blocks | board | page | video
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionPaneOut/format`.
             internal var format: Swift.String
@@ -3336,7 +3336,7 @@ extension Components {
             /// Creates a new `ExtensionPaneOut`.
             ///
             /// - Parameters:
-            ///   - format: blocks | board | page
+            ///   - format: blocks | board | page | video
             ///   - id:
             ///   - opens: link | item | command | menu (picked by hand, no target)
             ///   - targets: the command that lists what it can open ({targets: [{target, name, key}]}), for the Project pane's Add
@@ -7402,7 +7402,7 @@ extension Components {
             internal var context: Components.Schemas.NewPane.ContextPayload?
             /// - Remark: Generated from `#/components/schemas/NewPane/extension`.
             internal var _extension: Swift.String
-            /// default: a machine whose node runs the extension
+            /// default: a machine whose node runs the extension; a video pane names its own
             ///
             /// - Remark: Generated from `#/components/schemas/NewPane/machine`.
             internal var machine: Swift.String?
@@ -7410,6 +7410,18 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NewPane/open`.
             internal var open: Swift.String
+            /// a video pane's: a random id the app picks, in its signature
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPane/open_id`.
+            internal var openId: Swift.String?
+            /// a video pane's only (docs/dev/video.md): a fresh random 32-byte key, sealed to the machine's key as a terminal's is, with kind video
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPane/sealed_key`.
+            internal var sealedKey: Swift.String?
+            /// a video pane's, required: op "pane.open", extension, open, target (the object as sent), open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex)
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPane/signed`.
+            internal var signed: Components.Schemas.Signed?
             /// what to show, as the extension takes it (at most 4 KiB)
             ///
             /// - Remark: Generated from `#/components/schemas/NewPane/target`.
@@ -7439,20 +7451,29 @@ extension Components {
             /// - Parameters:
             ///   - context: what the person is looking at, ids only: thread, item, agent, post, file
             ///   - _extension:
-            ///   - machine: default: a machine whose node runs the extension
+            ///   - machine: default: a machine whose node runs the extension; a video pane names its own
             ///   - open: which of the extension's [[panes]]
+            ///   - openId: a video pane's: a random id the app picks, in its signature
+            ///   - sealedKey: a video pane's only (docs/dev/video.md): a fresh random 32-byte key, sealed to the machine's key as a terminal's is, with kind video
+            ///   - signed: a video pane's, required: op "pane.open", extension, open, target (the object as sent), open_id and sealed_key_sha256 (of its 92 bytes, lowercase hex)
             ///   - target: what to show, as the extension takes it (at most 4 KiB)
             internal init(
                 context: Components.Schemas.NewPane.ContextPayload? = nil,
                 _extension: Swift.String,
                 machine: Swift.String? = nil,
                 open: Swift.String,
+                openId: Swift.String? = nil,
+                sealedKey: Swift.String? = nil,
+                signed: Components.Schemas.Signed? = nil,
                 target: Components.Schemas.NewPane.TargetPayload? = nil
             ) {
                 self.context = context
                 self._extension = _extension
                 self.machine = machine
                 self.open = open
+                self.openId = openId
+                self.sealedKey = sealedKey
+                self.signed = signed
                 self.target = target
             }
             internal enum CodingKeys: String, CodingKey {
@@ -7460,6 +7481,9 @@ extension Components {
                 case _extension = "extension"
                 case machine
                 case open
+                case openId = "open_id"
+                case sealedKey = "sealed_key"
+                case signed
                 case target
             }
         }
@@ -8796,7 +8820,7 @@ extension Components {
             internal var closedAt: Swift.String?
             /// - Remark: Generated from `#/components/schemas/PaneOut/extension`.
             internal var _extension: Swift.String
-            /// blocks | board | page, once the node has said
+            /// blocks | board | page | video, once the node has said (a video pane's from its open)
             ///
             /// - Remark: Generated from `#/components/schemas/PaneOut/format`.
             internal var format: Swift.String?
@@ -8831,7 +8855,7 @@ extension Components {
             ///   - closeReason:
             ///   - closedAt:
             ///   - _extension:
-            ///   - format: blocks | board | page, once the node has said
+            ///   - format: blocks | board | page | video, once the node has said (a video pane's from its open)
             ///   - id:
             ///   - machine:
             ///   - open:
