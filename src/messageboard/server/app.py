@@ -3411,9 +3411,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     def cancel_run(rid: int, p: Principal = Depends(viewer), conn=Depends(get_db)):
         if p.kind != "human" and not p.admin:
             raise HTTPException(403, "only people can stop an agent's run")
-        if conn.execute("UPDATE agent_runs SET status = 'cancelling' WHERE id = ? AND status = 'running'",
-                        (rid,)).rowcount:
-            audit.by(conn, p, "run.stop", f"run_{rid}")
+        with db.transaction(conn):
+            if waking.stop_run(conn, rid) is not None:
+                audit.by(conn, p, "run.stop", f"run_{rid}")
         return one_run(conn, rid)
 
     # ------------------------------------------------------------ skill + MCP for agents

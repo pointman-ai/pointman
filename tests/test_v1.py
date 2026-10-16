@@ -754,6 +754,16 @@ def test_agents_available_runs_and_stopping_one(env):
     assert c.post(f"/v1/workspaces/ws_1/runs/run_{rid}/stop", headers=scene).status_code == 403
     stopped = c.post(f"/v1/workspaces/ws_1/runs/run_{rid}/stop", headers=james).json()
     assert stopped["status"] == "cancelling"
+    # and its node is told to end it (before, only the status said so, which no node reads: run 105 stayed stopping)
+    from messageboard.server import db as core_db
+
+    cx = core_db.connect(env["data"] / "board.db")
+    try:
+        sent = [(r[0], r[1]) for r in cx.execute("SELECT kind, params FROM requests WHERE kind = 'agent.stop'")]
+    finally:
+        cx.close()
+    assert sent == [("agent.stop", '{"handle": "scene"}')], sent
+    c.post(f"/v1/workspaces/ws_1/runs/run_{rid}/stop", headers=james)          # again: nothing more
     audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]
     assert audit[0]["action"] == "run.stop" and audit[0]["target"] == f"run_{rid}"
     c.patch(f"/api/runs/{rid}", json={"status": "cancelled"}, headers=mac)

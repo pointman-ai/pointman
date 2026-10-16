@@ -390,6 +390,19 @@ def renew(conn, member_id: int) -> int | None:
     return _queue(conn, "agent.stop", {"handle": m["handle"]}, m["machine"], member_id)
 
 
+def stop_run(conn, run_id: int) -> int | None:
+    """A person's Stop on a run (inside the caller's transaction): it's stopping, and its node ends it (`agent.stop`
+    for its agent, on the machine the registry runs it on). Before, only its status said so, which no node reads: the one run stopped
+    so far, 105 on 6 Oct, was still stopping ten days on. The job, or None when it wasn't running."""
+    r = conn.execute("""SELECT r.member_id, s.machine, m.handle FROM agent_runs r JOIN members m ON m.id = r.member_id
+                        LEFT JOIN agent_settings s ON s.member_id = r.member_id
+                        WHERE r.id = ? AND r.status = 'running'""", (run_id,)).fetchone()
+    if r is None:
+        return None
+    conn.execute("UPDATE agent_runs SET status = 'cancelling' WHERE id = ?", (run_id,))
+    return _queue(conn, "agent.stop", {"handle": r["handle"]}, r["machine"], r["member_id"])
+
+
 def put_away(conn, agents: dict[str, dict]) -> list[tuple[str, int]]:
     """Resident sessions idle past their agent's limit, with no run going, are stopped; the next post
     resumes them."""

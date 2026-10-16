@@ -386,9 +386,9 @@ def stop_run(run: str, w: Workspace = Depends(workspace), p=Depends(actor), c: s
     if p.token_kind != "app" or w.role == "guest":
         raise ApiError(403, "forbidden", "only a person (not a guest) stops an agent's run")
     row = run_row(c, w, p, run)
-    if c.execute("UPDATE agent_runs SET status = 'cancelling' WHERE id = ? AND status = 'running'",
-                 (row["id"],)).rowcount:
-        audit.by(c, p, "run.stop", encode("run", row["id"]), workspace_id=w.id)
+    with core_db.transaction(c):
+        if waking.stop_run(c, row["id"]) is not None:
+            audit.by(c, p, "run.stop", encode("run", row["id"]), workspace_id=w.id)
     return runs_out(c, [run_row(c, w, p, run)])[0]
 
 
