@@ -600,6 +600,9 @@ from launch to its answer to `initialize`.
     - Sound: `opened` says the pane's audio; sound comes on the same path with direction 2, its own seq
       from 0, in order and nothing skipped; turned off, none comes and the extension hears no path wants
       it; on again, later seqs in order; `bytes_down` counts it.
+    - The real cam extension (`#[ignore]`; `CAM_BIN` and `CAM_MANIFEST`), its test card: JPEGs of the size
+      `opened` says on the listener and over iroh, ADTS sound that stops when both paths turn it off, and no
+      ffmpeg left under cam once the pane closes.
 
   Every test relay gets its own `MB_CACHE`, so tests never touch the cache `mb mcp` uses.
 - `scripts/e2e_local_core.py`: against a **real local core** (`scripts/local_core.py`: a fresh data
