@@ -10,10 +10,10 @@ import time
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import audit, avatars, board, db as core_db, devices, grants, node_binding, pairing, sessions, vault
+from .. import audit, avatars, board, db as core_db, devices, grants, machines, node_binding, pairing, sessions, vault
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (ApiCallOut, AppOut, AuditOut, Grant, Granted, GrantedMember, MachineDecision, MachineKeyOut, MeChanges,
-                     MeOut, MemberOut, NodeOut, MemberChanges, NewPairing, NodePublishingOut, Page, ResidentSessionOut, SessionUsageOut, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
+                     MeOut, MemberOut, MyNodeOut, NodeOut, MemberChanges, NewNode, NewPairing, NodeMade, NodePublishingOut, Page, ResidentSessionOut, SessionUsageOut, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
                      PushDevice, PushRegistered, Removal, Removed, RoleChange, RoleChanged, WorkspaceOut)
 
 router = APIRouter()
@@ -259,6 +259,80 @@ def sign_out_app(app: str, request: Request, p=Depends(person), c: sqlite3.Conne
         audit.by(c, p, "app.sign_out", encode("app", row["id"]), {"name": row["name"]})
     for t in c.execute("SELECT id FROM terminals WHERE token_id = ? AND closed_at IS NULL", (row["id"],)).fetchall():
         request.app.state.ctx.streams.terminals.close_now(t["id"], "app signed out")    # a shell would wait forever
+    return Response(status_code=204)
+
+
+# ---------------------------------------------------------------- machines you add from a device (machines.py)
+
+ADDING = (1 / 60, 10.0)         # machines a person adds (or tries to): 10 at once, then one a minute
+
+
+def a_members_device(c: sqlite3.Connection, p) -> int:
+    """The workspace a device's app adds machines to, its person's (the first, on a core with several), as long
+    as they're a member there and not a guest."""
+    if not pairing.is_device(c, p.token_id):
+        raise ApiError(403, "forbidden", "only an app paired as a device adds or removes machines")
+    ws = audit.workspace_of(c, p.member_id)
+    row = c.execute("SELECT role FROM workspace_members WHERE workspace_id = ? AND member_id = ?",
+                    (ws, p.member_id)).fetchone()
+    if row is None or row["role"] not in ("owner", "admin", "member"):
+        raise ApiError(403, "forbidden", "a workspace's guests don't add machines")
+    return ws
+
+
+@router.post("/me/nodes", response_model=NodeMade, status_code=201, tags=["you"])
+def add_node(body: NewNode, request: Request, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """A machine of yours, from this device's app (the Mac app setting up its node): core makes the machine, yours,
+    and its node's token, bound to it from the start and shown this once. The token is a node's (role daemon): a
+    node's routes only, as the machine, never as you. The machine's key for secrets still waits for an owner's
+    approval. 409 `machine_exists` for a name a machine has already, anyone's (core names machines across
+    workspaces), and `machine_limit` past 5 of yours; 422 for a name a node can't have; 429 past 10 at once, then
+    one a minute. A device's app, of a member and not a guest; audited as `node.token.create`."""
+    ws = a_members_device(c, p)
+    limited(("nodes.add", p.member_id), *ADDING, "machines added")
+    streams = getattr(request.app.state.ctx, "streams", None)
+    online = {n.machine for n in streams.nodes.values() if n.machine} if streams is not None else set()
+    device = c.execute("""SELECT id FROM devices WHERE token_id = ? AND kind <> 'machine' AND replaced_by IS NULL
+                          ORDER BY id DESC LIMIT 1""", (p.token_id,)).fetchone()
+    try:
+        with core_db.transaction(c):
+            token, m = machines.add(c, p.member_id, ws, p.token_id, body.name, online,
+                                    f"The node on {body.name}, @{p.handle}'s, added from {p.name}")
+            audit.by(c, p, "node.token.create", m["machine"],
+                     {"app": encode("app", p.token_id), "name": p.name,
+                      "device": encode("device", device["id"]) if device else None}, ws)
+    except machines.Refused as e:
+        raise ApiError(422 if e.code == "invalid_request" else 409, e.code, e.message) from None
+    except core_db.IntegrityError:
+        # the same name added at the same moment: one of them made it
+        raise ApiError(409, "machine_exists", f"there's a machine called {body.name} already") from None
+    return NodeMade(token=token, machine=m["machine"])
+
+
+@router.get("/me/nodes", response_model=list[MyNodeOut], tags=["you"])
+def list_my_nodes(p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """The machines you added from your devices (POST /v1/me/nodes), oldest first."""
+    apps = {r["id"] for r in c.execute("SELECT id FROM tokens WHERE member_id = ? AND kind = 'app'", (p.member_id,))}
+    return [MyNodeOut(machine=m["machine"], created_at=iso(m["created_at"]),
+                      app=encode("app", m["asked_by"]) if m["asked_by"] in apps else None,
+                      last_seen_at=iso(m["last_used"])) for m in machines.of(c, p.member_id)]
+
+
+@router.delete("/me/nodes/{machine}", status_code=204, tags=["you"])
+def remove_node(machine: str, p=Depends(person), c: sqlite3.Connection = Depends(conn)):
+    """Take a machine you added away, as you would a device: its node's token stops working at once, and core
+    forgets what that token made the machine's (its binding, its key for secrets, its own device key with every
+    join that hangs from it, and the devices it pinned). Its name stays yours, to add it again. 404 for one that
+    isn't yours. A device's app; audited as `node.token.revoke`."""
+    if not pairing.is_device(c, p.token_id):
+        raise ApiError(403, "forbidden", "only an app paired as a device adds or removes machines")
+    with core_db.transaction(c):
+        m = machines.remove(c, p.member_id, machine)
+        if m is None:
+            raise not_found("machine")
+        audit.by(c, p, "node.token.revoke", machine, {"app": encode("app", p.token_id), "name": p.name,
+                                                       **({"left": m["left"]} if m["left"] else {})},
+                 m["workspace_id"])
     return Response(status_code=204)
 
 

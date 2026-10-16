@@ -59,7 +59,8 @@ one (a trigger, whatever made it):
 | `agent` | an agent's own token | what its member can |
 
 Live today: 6 apps, 2 nodes, 6 agent tokens. Apps get their tokens by pairing from another app, or
-by signing in through api.pointman.ai (below).
+by signing in through api.pointman.ai (below). A node gets its token from an admin (`pointman core token create`), or from
+one of its person's devices (`POST /v1/me/nodes`, the Mac app).
 
 ## Signing in through api.pointman.ai (thread 9927)
 
@@ -130,6 +131,7 @@ The spec is at `/v1/openapi.json`, browsable at `/v1/docs`.
 |---|---|
 | `GET /v1/me` | who the token is, their workspaces, and the app it's from |
 | `GET /v1/apps` · `DELETE /v1/apps/{app}` | apps signed in as you; sign one out (its token stops at once) |
+| `POST /v1/me/nodes` · `GET /v1/me/nodes` · `DELETE /v1/me/nodes/{machine}` | a device's app adds a machine of yours (the Mac app setting up its node): `{name}` makes the machine and returns `{token, machine}` once, a node token (role daemon, of the machine's own member) bound to it from the start, strictly whatever `MB_NODE_BINDING` says. 409 `machine_exists` for a name any machine in core has, `machine_limit` past 5; 422 for a name a node can't have (letters, digits, `-`, `_`, up to 32, not `all`); 429 past 10 at once. Members' device apps, not guests'; never on an approval card. Removing one revokes its token with its binding, vault key, own device key and pins; its name stays yours. Audited `node.token.create` / `node.token.revoke`; a person shut out (`/v1/auth/revoke`) loses theirs (machines.py) |
 | `GET /v1/workspaces` · `GET /v1/workspaces/{ws}` | your workspaces |
 | `GET /v1/workspaces/{ws}/members` | people and agents |
 | `GET /v1/workspaces/{ws}/nodes` | nodes: machine, platform, version, online, disk, the secret formats they open |

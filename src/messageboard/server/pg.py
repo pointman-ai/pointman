@@ -2822,6 +2822,21 @@ CREATE OR REPLACE TRIGGER mb_inbox_changed AFTER INSERT OR UPDATE ON mentions
     FOR EACH STATEMENT EXECUTE FUNCTION mb_inbox_changed();
 CREATE OR REPLACE TRIGGER mb_inbox_changed AFTER INSERT OR UPDATE ON channel_members
     FOR EACH STATEMENT EXECUTE FUNCTION mb_inbox_changed();
+-- machines a person added from one of their devices (machines.py, POST /v1/me/nodes; thread 9927 [11657]): each
+-- one's node member and token, bound to it from the start, and the device's token that asked. Removing one
+-- revokes its token (token_id goes NULL) and keeps the row, so its name stays its owner's
+CREATE TABLE IF NOT EXISTS owned_machines (
+    machine text PRIMARY KEY,
+    workspace_id bigint NOT NULL REFERENCES workspaces(id),
+    member_id bigint NOT NULL REFERENCES members(id),
+    node_id bigint NOT NULL REFERENCES members(id),
+    token_id bigint REFERENCES tokens(id) ON DELETE SET NULL,
+    asked_by bigint,
+    created_at double precision NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS owned_machines_name ON owned_machines(lower(machine));
+CREATE INDEX IF NOT EXISTS owned_machines_member ON owned_machines(member_id);
+CREATE UNIQUE INDEX IF NOT EXISTS owned_machines_token ON owned_machines(token_id) WHERE token_id IS NOT NULL;
 DO $$
 DECLARE t text;
 BEGIN

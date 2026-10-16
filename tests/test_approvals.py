@@ -120,7 +120,8 @@ def test_a_node_asks_james_approves_and_its_calls_run_as_him(core):
 
 @pytest.mark.parametrize("method,path", [
     ("POST", "/v1/me/devices"), ("POST", "/v1/me/devices/{device}/join"), ("POST", "/v1/me/pairings"),
-    ("POST", "/v1/me/tokens"), ("POST", "/v1/workspaces/ws_1/tokens"), ("POST", "/v1/admin/tokens"),
+    ("POST", "/v1/me/tokens"), ("POST", "/v1/me/nodes"), ("DELETE", "/v1/me/nodes/studio"),
+    ("POST", "/v1/workspaces/ws_1/tokens"), ("POST", "/v1/admin/tokens"),
     ("GET", "/v1/admin/members"), ("POST", "/v1/node/approvals"), ("PUT", "/v1/me/*"),
     ("POST", "/v1/workspaces/{ws}/approvals/{id}/approve"), ("GET", "/v1/*/ws_1/extensions"), ("GET", "/api/me"),
     ("GET", "/v1/auth/grant"), ("POST", "/v1/me/%74okens"), ("POST", "/v1/%6De/devices"),

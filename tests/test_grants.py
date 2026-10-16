@@ -365,6 +365,21 @@ def test_a_removal_shuts_someone_out(core, issuer):
     assert "sam-rivers" in handles()
 
 
+def test_a_removal_takes_the_machines_they_added_too(core, issuer):
+    """A machine a person added from a device (POST /v1/me/nodes) has its node's own token: it goes with them."""
+    c = core["client"]
+    phone = trade(core, issuer.grant(), name="Sam's Mac", kind="desktop").json()
+    r = c.post("/v1/me/nodes", headers={"Authorization": f"Bearer {phone['token']}"}, json={"name": "sams-mbp"})
+    assert r.status_code == 201, r.text
+    node = {"Authorization": f"Bearer {r.json()['token']}"}
+    assert c.get("/v1/me", headers=node).status_code == 200
+    r = revoke(core, issuer.removal())
+    assert r.status_code == 200 and r.json()["tokens"] == 2, r.text
+    assert c.get("/v1/me", headers=node).status_code == 401
+    audit = c.get("/v1/workspaces/ws_1/audit", headers=core["james"]).json()["items"]
+    assert [a["detail"]["machines"] for a in audit if a["action"] == "auth.remove"] == [["sams-mbp"]]
+
+
 def test_a_removal_for_someone_who_never_signed_in(core, issuer):
     r = revoke(core, issuer.removal(sub="user_09NEVER"))
     assert r.status_code == 200 and r.json() == {"removed": False, "member": None, "tokens": 0}

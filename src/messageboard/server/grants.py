@@ -31,7 +31,7 @@ import unicodedata
 
 import jwt
 
-from . import audit, board, db, mirrors
+from . import audit, board, db, machines, mirrors
 from .admin import hash_token
 from ..env import env
 
@@ -192,8 +192,12 @@ def remove(conn, claims: dict) -> tuple[int | None, list[int]]:
         marks = ",".join("?" * len(ids))
         conn.execute(f"DELETE FROM node_machines WHERE token_id IN ({marks})", ids)     # admin.revoke_token's order
         conn.execute(f"DELETE FROM tokens WHERE id IN ({marks})", ids)
+    # and the machines they added from their devices (machines.py), whose tokens are their nodes' own
+    gone = [m for m in machines.of(conn, member_id) if m["workspace_id"] == ws_id]
+    ids += [machines.remove(conn, member_id, m["machine"])["token_id"] for m in gone]
     audit.record(conn, member_id, "auth.remove", f"@{board.member(conn, member_id)['handle']}",
-                 {"by": claims["iss"], "sub": claims["sub"], "role": left["role"] if left else None, "tokens": len(ids)},
+                 {"by": claims["iss"], "sub": claims["sub"], "role": left["role"] if left else None, "tokens": len(ids),
+                  **({"machines": [m["machine"] for m in gone]} if gone else {})},
                  workspace_id=ws_id)
     return member_id, ids
 
