@@ -34,6 +34,14 @@ final class SmokeWindow: NSWindow {
         typealias Getter = @convention(c) (NSWindow, Selector) -> Bool
         return unsafeBitCast(class_getMethodImplementation(NSWindow.self, sel), to: Getter.self)(self, sel)
     }
+    /// Whether it's on screen and not covered, as a video pane asks (off at x = −9000 it never is): set, it's that, and
+    /// the change is posted as AppKit posts one. nil for AppKit's own answer.
+    var inSight: Bool? {
+        didSet { NotificationCenter.default.post(name: NSWindow.didChangeOcclusionStateNotification, object: self) }
+    }
+    override var occlusionState: NSWindow.OcclusionState {
+        inSight.map { $0 ? [.visible] : [] } ?? super.occlusionState
+    }
     override var isKeyWindow: Bool { looksInFront ?? super.isKeyWindow }
     override var isMainWindow: Bool { looksInFront ?? super.isMainWindow }
     @objc func hasKeyAppearance() -> Bool { looksInFront ?? appKit("hasKeyAppearance") }
@@ -1121,6 +1129,384 @@ var scrollsTo: [ObjectIdentifier: Int] = [:]
     for file in [imageFile, inlineFile, videoFile] { try? FileManager.default.removeItem(at: file) }
 }
 
+/// A node's direct listener as a video pane's stand-in (docs/dev/video.md): on 127.0.0.1, it says hello, checks the app's
+/// `video_attach` and proves itself, then sends a generated test pattern (colour bars, a moving block, the frame's number)
+/// sealed as the node seals frames, `fps` a second, whatever the hints say; with `sound`, a tone too, as AAC in direction-2
+/// frames 64 ms apart, until the app says it doesn't want it. What the app says after attaching is kept.
+final class VideoStandIn: @unchecked Sendable {
+    private let listener: NWListener
+    private let queue = DispatchQueue(label: "keys-smoke-video")
+    private let key: SymmetricKey
+    private let pane: String
+    private let size: (width: Int, height: Int)
+    private let lock = NSLock()
+    private var heardFrames: [[String: Any]] = []
+    private var attachedCount = 0
+    private var connections: [NWConnection] = []
+    private var seq: UInt64 = 0
+    /// ADTS-wrapped AAC packets of a tone (48 kHz, mono), sent round and round, and how far it's got
+    private var sound: [Data] = []
+    private var soundSeq: UInt64 = 0
+    private var soundSent = 0
+    private var soundStart: Double = 0
+    private var soundOff = false
+
+    var port: UInt16 { listener.port?.rawValue ?? 0 }
+    var heard: [[String: Any]] { lock.withLock { heardFrames } }
+    var hints: [[String: Any]] { heard.filter { $0["t"] as? String == "video_ctl" } }
+    var attaches: Int { lock.withLock { attachedCount } }
+
+    private init(key: SymmetricKey, pane: String, size: (Int, Int)) throws {
+        self.key = key
+        self.pane = pane
+        self.size = size
+        let parameters = NWParameters.tcp
+        let websocket = NWProtocolWebSocket.Options()
+        websocket.autoReplyPing = true
+        parameters.defaultProtocolStack.applicationProtocols.insert(websocket, at: 0)
+        parameters.requiredLocalEndpoint = NWEndpoint.hostPort(host: "127.0.0.1", port: .any)
+        listener = try NWListener(using: parameters)
+    }
+
+    static func start(key: SymmetricKey, pane: String, size: (Int, Int), fps: Double, sound: [Data] = []) async -> VideoStandIn? {
+        guard let node = try? VideoStandIn(key: key, pane: pane, size: size) else { return nil }
+        node.sound = sound
+        node.listener.newConnectionHandler = { [node] c in node.take(c) }
+        let ready = AsyncStream<Bool> { go in
+            node.listener.stateUpdateHandler = { state in
+                switch state {
+                case .ready: go.yield(true); go.finish()
+                case .failed, .cancelled: go.yield(false); go.finish()
+                default: break
+                }
+            }
+        }
+        node.listener.start(queue: node.queue)
+        for await ok in ready {
+            guard ok else { return nil }
+            node.beat(every: 1 / fps)
+            if !sound.isEmpty { node.soundBeat() }
+            return node
+        }
+        return nil
+    }
+
+    func stop() {
+        listener.cancel()
+        dropPaths()
+    }
+
+    /// the attached paths go, as when Wi-Fi drops or the node restarts
+    func dropPaths() {
+        let all = lock.withLock { () -> [NWConnection] in defer { connections = [] }; return connections }
+        all.forEach { $0.cancel() }
+    }
+
+    private func beat(every: Double) {
+        queue.asyncAfter(deadline: .now() + every) { [weak self] in
+            guard let self else { return }
+            let paths = self.lock.withLock { self.connections }
+            if !paths.isEmpty {
+                let n = self.lock.withLock { () -> UInt64 in defer { self.seq += 1 }; return self.seq }
+                if let wire = self.frame(n) {
+                    let context = NWConnection.ContentContext(identifier: "frame", metadata: [NWProtocolWebSocket.Metadata(opcode: .binary)])
+                    for c in paths { c.send(content: wire, contentContext: context, isComplete: true, completion: .idempotent) }
+                }
+            }
+            if self.listener.state != .cancelled { self.beat(every: every) }
+        }
+    }
+
+    /// every 64 ms, the tone's packets since the last (a sound frame of whole ADTS frames, its first sample's moment)
+    private func soundBeat() {
+        queue.asyncAfter(deadline: .now() + 0.064) { [weak self] in
+            guard let self, self.listener.state != .cancelled else { return }
+            let now = Date().timeIntervalSince1970
+            let (paths, off) = self.lock.withLock { (self.connections, self.soundOff) }
+            if paths.isEmpty || off {
+                self.soundStart = 0
+            } else {
+                if self.soundStart == 0 { self.soundStart = now - 0.064; self.soundSent = 0 }
+                let due = Int((now - self.soundStart) * 48000 / 1024)
+                if due > self.soundSent {
+                    let captured = UInt64((self.soundStart + Double(self.soundSent) * 1024 / 48000) * 1000)
+                    let adts = (self.soundSent..<due).reduce(Data()) { $0 + self.sound[$1 % self.sound.count] }
+                    let n = self.lock.withLock { () -> UInt64 in defer { self.soundSeq += 1 }; return self.soundSeq }
+                    self.soundSent = due
+                    if let wire = try? SoundFrame.seal(.init(capturedMs: captured, seq: n, adts: adts), key: self.key) {
+                        let context = NWConnection.ContentContext(identifier: "sound", metadata: [NWProtocolWebSocket.Metadata(opcode: .binary)])
+                        for c in paths { c.send(content: wire, contentContext: context, isComplete: true, completion: .idempotent) }
+                    }
+                }
+            }
+            self.soundBeat()
+        }
+    }
+
+    /// frame `n` of the pattern, sealed
+    private func frame(_ n: UInt64) -> Data? {
+        let (w, h) = size
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)
+        else { return nil }
+        let bars: [(CGFloat, CGFloat, CGFloat)] = [(0.75, 0.75, 0.75), (0.75, 0.75, 0), (0, 0.75, 0.75), (0, 0.75, 0),
+                                                   (0.75, 0, 0.75), (0.75, 0, 0), (0, 0, 0.75)]
+        let barWidth = CGFloat(w) / CGFloat(bars.count)
+        for (i, c) in bars.enumerated() {
+            ctx.setFillColor(CGColor(srgbRed: c.0, green: c.1, blue: c.2, alpha: 1))
+            ctx.fill(CGRect(x: CGFloat(i) * barWidth, y: CGFloat(h) * 0.25, width: barWidth + 1, height: CGFloat(h) * 0.75))
+        }
+        ctx.setFillColor(CGColor(srgbRed: 0.08, green: 0.08, blue: 0.1, alpha: 1))
+        ctx.fill(CGRect(x: 0, y: 0, width: w, height: h / 4))
+        ctx.setFillColor(CGColor(srgbRed: 1, green: 1, blue: 1, alpha: 1))
+        let block = CGFloat(h) / 8
+        ctx.fill(CGRect(x: CGFloat(n % 60) / 60 * (CGFloat(w) - block), y: CGFloat(h) / 16, width: block, height: block))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: false)
+        ("Pointman test pattern · frame \(n)" as NSString).draw(at: NSPoint(x: CGFloat(w) * 0.04, y: CGFloat(h) * 0.82), withAttributes: [
+            .font: NSFont.monospacedSystemFont(ofSize: CGFloat(h) / 16, weight: .bold), .foregroundColor: NSColor.black])
+        NSGraphicsContext.restoreGraphicsState()
+        let out = NSMutableData()
+        guard let image = ctx.makeImage(), let dest = CGImageDestinationCreateWithData(out, "public.jpeg" as CFString, 1, nil) else { return nil }
+        CGImageDestinationAddImage(dest, image, [kCGImageDestinationLossyCompressionQuality: 0.8] as CFDictionary)
+        guard CGImageDestinationFinalize(dest) else { return nil }
+        return try? VideoFrame.seal(VideoFrame.Opened(capturedMs: UInt64(Date().timeIntervalSince1970 * 1000), seq: n,
+                                                      width: w, height: h, jpeg: out as Data), key: key)
+    }
+
+    private func take(_ c: NWConnection) {
+        c.start(queue: queue)
+        let challenge = TermAttach.challenge()
+        text(["t": "hello", "v": 1, "challenge": challenge.base64EncodedString()], on: c)
+        read(c, challenge: challenge, attached: false)
+    }
+
+    private func read(_ c: NWConnection, challenge: Data, attached: Bool) {
+        c.receiveMessage { [weak self] data, context, _, error in
+            let meta = context?.protocolMetadata(definition: NWProtocolWebSocket.definition) as? NWProtocolWebSocket.Metadata
+            if error == nil, let meta, meta.opcode != .text, meta.opcode != .binary {
+                if meta.opcode != .close { self?.read(c, challenge: challenge, attached: attached) }
+                return
+            }
+            guard let self, error == nil, let data, let frame = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
+                c.cancel()
+                return
+            }
+            if attached {
+                self.lock.withLock {
+                    self.heardFrames.append(frame)
+                    if let audio = frame["audio"] as? Bool { self.soundOff = !audio }     // the speaker's hint
+                }
+            } else {
+                let attachKey = TermAttach.key(self.key, .video)
+                guard frame["t"] as? String == "video_attach", frame["id"] as? String == self.pane,
+                      let proof = (frame["proof"] as? String).flatMap({ Data(base64Encoded: $0) }),
+                      TermAttach.verify(proof, "app", challenge: challenge, id: self.pane, key: attachKey),
+                      let theirs = (frame["challenge"] as? String).flatMap({ Data(base64Encoded: $0) })
+                else { c.cancel(); return }
+                self.text(["t": "video_attached", "id": self.pane,
+                           "proof": TermAttach.proof("node", challenge: theirs, id: self.pane, key: attachKey).base64EncodedString()], on: c)
+                self.lock.withLock {
+                    self.attachedCount += 1
+                    self.connections.append(c)
+                }
+            }
+            self.read(c, challenge: challenge, attached: true)
+        }
+    }
+
+    private func text(_ frame: [String: Any], on c: NWConnection) {
+        guard let data = try? JSONSerialization.data(withJSONObject: frame) else { return }
+        let context = NWConnection.ContentContext(identifier: "text", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)])
+        c.send(content: data, contentContext: context, isComplete: true, completion: .idempotent)
+    }
+}
+
+/// 15. a video pane (docs/dev/video.md; #extensions "Cam", thread 11576) against a stand-in for this Mac's node: the pane's
+/// view in a window of its own, attached on 127.0.0.1 with `video_attach`, the pattern's frames drawn aspect-fit, the header's
+/// line, the hints (its width; `max_fps: 0` out of sight), a dropped path attached again, and "No direct path" when nothing
+/// listens. No core and no Keychain: the pane is made as the hub makes one from core's answer, with its key.
+@MainActor func videoChecks() async {
+    let key = SymmetricKey(size: .bits256)
+    guard let node = await VideoStandIn.start(key: key, pane: "pane_31", size: (640, 360), fps: 15) else { stop("the video stand-in didn't start") }
+    defer { node.stop() }
+    func pane(_ id: String) -> PaneSession {
+        var opened = PaneOpened(id: id, extension: "cam", open: "live", machine: "mac-m4", state: "opening")
+        opened.video = VideoKey(raw: key.withUnsafeBytes { Data($0) }, machine: "mac-m4")
+        return PaneSession(opened, request: PaneRequest(ext: "cam", open: "live", target: .object(["device": .string("test")])), link: nil)
+    }
+    func opened(_ id: String, port: UInt16) -> [String: Any] {
+        ["t": "pane_ctl", "id": id, "op": "opened", "format": "video", "title": "Test pattern",
+         "video": ["codec": "mjpeg", "width": 640, "height": 360, "fps": 15], "direct": ["port": Int(port), "addrs": ["127.0.0.1"]]]
+    }
+    func keep(_ image: CGImage?, _ name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let image,
+              let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: dir).appendingPathComponent("\(name).png") as CFURL,
+                                                         "public.png" as CFString, 1, nil) else { return }
+        CGImageDestinationAddImage(dest, image, nil)
+        CGImageDestinationFinalize(dest)
+    }
+    /// 0…255 each, at `p` (window points from the top left) in a capture of `w`
+    func colour(_ image: CGImage?, _ w: NSWindow, _ x: Double, _ y: Double) -> [Double] {
+        guard let image, let c = NSBitmapImageRep(cgImage: image).colorAt(x: Int(x * Double(image.width) / w.frame.width),
+                                                                          y: Int(y * Double(image.height) / w.frame.height))?
+            .usingColorSpace(.sRGB) else { return [-1, -1, -1] }
+        return [c.redComponent, c.greenComponent, c.blueComponent].map { ($0 * 255).rounded() }
+    }
+
+    let session = pane("pane_31")
+    let rect = NSRect(x: -9000, y: 300, width: 800, height: 600)            // 4:3 for a 16:9 picture: bars above and below
+    let window = SmokeWindow(contentRect: rect, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.inSight = true                                                    // as if on screen: off at −9000 it's covered
+    window.contentView = NSHostingView(rootView: PaneView(pane: session).frame(width: rect.width, height: rect.height))
+    window.setFrame(rect, display: true)
+    window.orderFrontRegardless()
+    await settle(0.3)
+    session.receive(opened("pane_31", port: node.port))
+    for _ in 0..<80 where session.video?.shown == nil { await settle(0.1) }
+    let feed = session.video
+    check("a video pane attaches to this Mac's listener with video_attach and its proof", feed?.path == .thisMac && node.attaches == 1,
+          "path \(String(describing: feed?.path)), attaches \(node.attaches)")
+    check("its frames are opened and drawn", feed?.shown != nil && feed?.image?.width == 640, "shown \(String(describing: feed?.shown))")
+    await settle(2.2)
+    let first = feed?.shown?.seq ?? 0
+    await settle(0.6)
+    check("the newest frame keeps coming", (feed?.shown?.seq ?? 0) > first, "seq \(first) → \(feed?.shown?.seq ?? 0)")
+    let line = feed?.line ?? ""
+    check("its header says direct, the frames a second and their age", line.hasPrefix("direct · ") && line.contains(" fps · ")
+          && (feed?.rate.fps ?? 0) >= 5, line)
+    let shot = capture(window)
+    keep(shot, "video-pane")
+    let middle = colour(shot, window, 400, 300), top = colour(shot, window, 400, 40), bottom = colour(shot, window, 400, 560)
+    check("drawn aspect-fit: the picture in the middle, black above and below", middle.max() ?? 0 > 60 && (top.max() ?? 99) < 20
+          && (bottom.max() ?? 99) < 20, "middle \(middle), top \(top), bottom \(bottom)")
+    for _ in 0..<20 where node.hints.isEmpty { await settle(0.1) }
+    let hint = node.hints.last
+    check("its size goes to the node as a hint, no wider than the picture, at the picture's own rate",
+          hint?["op"] as? String == "hint" && hint?["max_width"] as? Int == 640 && hint?["max_fps"] as? Int == 15
+          && hint?["id"] as? String == "pane_31", "\(hint ?? [:])")
+    window.inSight = false                                                   // covered, minimised, another Space
+    for _ in 0..<30 where node.hints.last?["max_fps"] as? Int != 0 { await settle(0.1) }
+    check("out of sight, it asks for no frames (max_fps 0)", node.hints.last?["max_fps"] as? Int == 0,
+          "\(node.hints.map { $0["max_fps"] ?? "?" })")
+    window.inSight = true
+    for _ in 0..<30 where node.hints.last?["max_fps"] as? Int != 15 { await settle(0.1) }
+    check("back in sight, it asks for its rate again", node.hints.last?["max_fps"] as? Int == 15, "\(node.hints.map { $0["max_fps"] ?? "?" })")
+
+    node.dropPaths()                                                         // the path goes: found again, the seq goes on
+    let before = feed?.shown?.seq ?? 0
+    for _ in 0..<60 where node.attaches < 2 || (feed?.shown?.seq ?? 0) <= before { await settle(0.1) }
+    check("a path that drops attaches again and the frames go on", node.attaches >= 2 && (feed?.shown?.seq ?? 0) > before,
+          "attaches \(node.attaches), seq \(before) → \(feed?.shown?.seq ?? 0)")
+    session.close()
+    await settle(0.3)
+    check("closed, its path goes and nothing more is drawn", feed?.path == nil, "path \(String(describing: feed?.path))")
+
+    // nothing listening where the node said: "No direct path to mac-m4", and it keeps trying
+    VideoFeed.noPathAfter = .seconds(1)
+    defer { VideoFeed.noPathAfter = .seconds(10) }
+    let away = pane("pane_32")
+    window.contentView = NSHostingView(rootView: PaneView(pane: away).frame(width: rect.width, height: rect.height))
+    await settle(0.3)
+    away.receive(opened("pane_32", port: 9))                                 // the discard port: nothing there
+    for _ in 0..<30 where away.video?.noPath != true { await settle(0.1) }
+    await settle(0.3)
+    keep(capture(window), "video-no-path")
+    check("no path within its time says so, and keeps trying", away.video?.noPath == true && away.video?.line == "No direct path to mac-m4",
+          away.video?.line ?? "")
+    away.close()
+    window.close()
+}
+
+/// `seconds` of a 440 Hz tone at 48 kHz, mono, as ADTS-wrapped AAC-LC packets from the system's encoder; [] if it can't.
+func aacTone(seconds: Double) -> [Data] {
+    let rate = 48000.0
+    var asbd = AudioStreamBasicDescription(mSampleRate: rate, mFormatID: kAudioFormatMPEG4AAC, mFormatFlags: 2, mBytesPerPacket: 0,
+                                           mFramesPerPacket: 1024, mBytesPerFrame: 0, mChannelsPerFrame: 1, mBitsPerChannel: 0, mReserved: 0)
+    guard let pcm = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: rate, channels: 1, interleaved: false),
+          let aac = AVAudioFormat(streamDescription: &asbd), let encoder = AVAudioConverter(from: pcm, to: aac),
+          let tone = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: AVAudioFrameCount(rate * seconds)) else { return [] }
+    tone.frameLength = tone.frameCapacity
+    for i in 0..<Int(tone.frameLength) { tone.floatChannelData![0][i] = 0.3 * sin(2 * .pi * 440 * Float(i) / Float(rate)) }
+    var given = false
+    var out: [Data] = []
+    while true {
+        let packets = AVAudioCompressedBuffer(format: aac, packetCapacity: 8, maximumPacketSize: max(encoder.maximumOutputPacketSize, 1536))
+        var error: NSError?
+        let status = encoder.convert(to: packets, error: &error) { _, state in
+            if given { state.pointee = .endOfStream; return nil }
+            given = true
+            state.pointee = .haveData
+            return tone
+        }
+        for i in 0..<Int(packets.packetCount) {
+            guard let d = packets.packetDescriptions?[i] else { continue }
+            let payload = Data(bytes: packets.data.advanced(by: Int(d.mStartOffset)), count: Int(d.mDataByteSize))
+            let length = payload.count + 7
+            out.append(Data([0xFF, 0xF1, 0x4C, 0x40 | UInt8(length >> 11 & 0x03), UInt8(length >> 3 & 0xFF),
+                             UInt8((length & 0x07) << 5 | 0x1F), 0xFC]) + payload)
+        }
+        if status != .haveData || error != nil || packets.packetCount == 0 { break }
+    }
+    return out
+}
+
+/// 16. a video pane with sound (docs/dev/video.md, "Sound"; James, thread 11576 [11837]) against the stand-in sending a tone:
+/// the sound plays (at volume 0, so nothing's heard on the Mac) and its clock runs, the pictures show in step with it, and
+/// the speaker off sends `audio: false`, after which pictures go on as they come.
+@MainActor func videoSoundChecks() async {
+    SoundPlayer.volume = 0
+    defer { SoundPlayer.volume = 1 }
+    let key = SymmetricKey(size: .bits256)
+    let tone = aacTone(seconds: 4)
+    guard !tone.isEmpty else { stop("the system's AAC encoder made nothing") }
+    guard let node = await VideoStandIn.start(key: key, pane: "pane_41", size: (640, 360), fps: 15, sound: tone) else {
+        stop("the video stand-in with sound didn't start")
+    }
+    defer { node.stop() }
+    var opened = PaneOpened(id: "pane_41", extension: "cam", open: "live", machine: "mac-m4", state: "opening")
+    opened.video = VideoKey(raw: key.withUnsafeBytes { Data($0) }, machine: "mac-m4")
+    let session = PaneSession(opened, request: PaneRequest(ext: "cam", open: "live", target: .object(["device": .string("test")])), link: nil)
+    let rect = NSRect(x: -9000, y: 300, width: 800, height: 450)
+    let window = SmokeWindow(contentRect: rect, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
+    window.isReleasedWhenClosed = false
+    window.inSight = true
+    window.contentView = NSHostingView(rootView: PaneView(pane: session).frame(width: rect.width, height: rect.height))
+    window.setFrame(rect, display: true)
+    window.orderFrontRegardless()
+    await settle(0.3)
+    session.receive(["t": "pane_ctl", "id": "pane_41", "op": "opened", "format": "video", "title": "Test pattern",
+                     "video": ["codec": "mjpeg", "width": 640, "height": 360, "fps": 15, "audio": ["codec": "aac", "rate": 48000, "channels": 1]],
+                     "direct": ["port": Int(node.port), "addrs": ["127.0.0.1"]]])
+    let feed = session.video
+    for _ in 0..<60 where feed?.soundClock == nil { await settle(0.1) }
+    check("a pane with sound plays it, and the sound's clock runs", feed?.hasSound == true && feed?.soundClock != nil,
+          "clock \(String(describing: feed?.soundClock)), hints \(node.hints.map { $0["audio"] ?? $0["max_fps"] ?? "?" })")
+    await settle(1.5)
+    var gaps: [Int] = []
+    for _ in 0..<10 {
+        if let clock = feed?.soundClock, let shown = feed?.shown { gaps.append(Int(Int64(shown.capturedMs) - Int64(clock))) }
+        await settle(0.1)
+    }
+    check("its pictures show in step with the sound, within 150 ms", gaps.count >= 8 && gaps.allSatisfy { abs($0) <= 150 }, "picture − sound, ms: \(gaps)")
+    if let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let image = capture(window),
+       let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: dir).appendingPathComponent("video-sound.png") as CFURL,
+                                                  "public.png" as CFString, 1, nil) {
+        CGImageDestinationAddImage(dest, image, nil)
+        CGImageDestinationFinalize(dest)
+    }
+    feed?.setSpeaker(false)
+    await settle(0.5)
+    let seq = feed?.shown?.seq ?? 0
+    await settle(1)
+    check("the speaker off: the node hears audio false, the sound stops and the pictures go on",
+          node.hints.last?["audio"] as? Bool == false && feed?.soundClock == nil && (feed?.shown?.seq ?? 0) > seq,
+          "last hint \(node.hints.last ?? [:]), seq \(seq) → \(feed?.shown?.seq ?? 0)")
+    session.close()
+    window.close()
+}
+
 Task { @MainActor in
     let now = Date().timeIntervalSince1970
     // its own settings only, and none from the last run (a draft kept in the reply box, panels, yours)
@@ -1190,6 +1576,11 @@ Task { @MainActor in
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "media" {         // just these: KEYS_SMOKE_ONLY=media
         await mediaZoomChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "video" {         // just these: KEYS_SMOKE_ONLY=video
+        await videoChecks()
+        await videoSoundChecks()
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
 
@@ -2817,6 +3208,8 @@ Task { @MainActor in
         await dropsOnPages(model: model, nav: nav, window: window)
         await sidebarChecks(model)
         await mediaZoomChecks(model: model, nav: nav, window: window)
+        await videoChecks()
+        await videoSoundChecks()
 
         // zoomed in or out, a click acts on what's drawn under it (1e; James, thread 1018 [10811]: Other… opened the picture
         // under it). Clicked, where SwiftUI takes it: a decision card's Other… in a long thread opens its field, and a click in

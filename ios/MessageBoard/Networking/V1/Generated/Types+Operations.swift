@@ -25761,7 +25761,9 @@ internal enum Operations {
     /// Open an extension's pane on a machine whose node runs it. Its frames then go on the stream with the
     /// id this answers. `snapshot` is what it last showed you, so the app draws it at once while the node
     /// sends the live content. With no node running the extension now: `away`, with that snapshot and no id
-    /// (409 when there's none either).
+    /// (409 when there's none either). A video pane (docs/dev/video.md) has no snapshot: it opens from a device's
+    /// app on the machine it names, with `sealed_key` (422 without), `open_id` and `signed` (403 without a
+    /// signature that checks); any other pane with a `sealed_key` is 422.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/panes`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/panes/post(openPane)`.

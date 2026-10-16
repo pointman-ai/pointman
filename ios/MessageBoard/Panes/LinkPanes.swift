@@ -30,15 +30,41 @@ enum ExtensionPanes {
     nonisolated(unsafe) static var menu: [MenuPane] = savedMenu()
     private static let menuKey = "extensionMenuPanes"
 
+    /// each pane's format as its manifest gives it, by `ext/pane` (a `video` pane opens with a sealed key and a
+    /// signature: Panes/PaneVideo.swift), and the machines whose nodes run each extension now; kept across launches
+    nonisolated(unsafe) static var formats: [String: String] = UserDefaults.standard.dictionary(forKey: formatsKey) as? [String: String] ?? [:]
+    nonisolated(unsafe) static var running: [String: [String]] = UserDefaults.standard.dictionary(forKey: runningKey) as? [String: [String]] ?? [:]
+    private static let formatsKey = "extensionPaneFormats"
+    private static let runningKey = "extensionMachines"
+
+    static func format(_ ext: String, _ pane: String) -> PaneFormat? { formats[ext + "/" + pane].flatMap(PaneFormat.init) }
+
+    /// where a pane that names no machine opens when the app has to pick (a video pane's key is sealed to one):
+    /// the first machine running the extension, by name
+    static func machine(for ext: String) -> String? { running[ext]?.sorted().first }
+
     static func learn(from list: [BoardV1.Extension]) {
         var out: [String: String] = [:]
         var picks: [MenuPane] = []
+        var kinds: [String: String] = [:]
+        var on: [String: [String]] = [:]
         for e in list {
             let panes = e.panes ?? []
+            for pane in panes { kinds[e.id + "/" + pane.id] = pane.format }
             if let pane = panes.first(where: { $0.opens?.contains("link") ?? false }) { out[e.id] = pane.id }
-            guard (e.nodes ?? []).contains(where: { $0.state == "running" }) else { continue }
+            let up = (e.nodes ?? []).filter { $0.state == "running" }
+            guard !up.isEmpty else { continue }
+            on[e.id] = Array(Set(up.compactMap(\.machine))).sorted()
             picks += panes.filter { $0.opens?.contains("menu") ?? false }.map { MenuPane(ext: e.id, pane: $0.id, title: $0.title) }
                 .filter { !listedNatively.contains($0.id) }
+        }
+        if kinds != formats {
+            formats = kinds
+            UserDefaults.standard.set(kinds, forKey: formatsKey)
+        }
+        if on != running {
+            running = on
+            UserDefaults.standard.set(on, forKey: runningKey)
         }
         if out != onLink {
             onLink = out

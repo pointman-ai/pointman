@@ -434,7 +434,10 @@ extension AppModel {
         let app = "Mac"
         #endif
         let hub = PaneHub(connect: { try await StreamSocket.connect(api, app: app) },
-                          open: { try await api.openPane($0) }, close: { try await api.closePane($0) },
+                          open: { [weak self] r in                // a video pane seals a key and signs (PaneVideo.swift)
+                              guard let self else { throw CancellationError() }
+                              return try await self.openPane(r, on: api)
+                          }, close: { try await api.closePane($0) },
                           memory: PaneMemory(file: disk?.folder.appending(path: "panes.json")))
         paneHubFor = (api.token, hub)
         return hub

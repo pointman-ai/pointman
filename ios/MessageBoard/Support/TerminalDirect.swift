@@ -9,7 +9,26 @@ import IrohLib
 // holds the terminal's key before anything flows, so a stranger on the network can't attach, and the
 // frames are the same sealed ones whichever way they go. Away from home it's iroh (phase 2): a QUIC
 // stream to the node by its iroh ID, direct when the two networks allow and through n0's relay when they
-// don't. Shared with the Mac; TerminalSession uses it.
+// don't. Shared with the Mac; TerminalSession uses it, and so does a video pane (Panes/PaneVideo.swift;
+// docs/dev/video.md), whose frames go on the same paths under names of its own (DirectKind).
+
+/// What tells a terminal's paths from a video pane's (docs/dev/video.md, "Frames: direct only"): the
+/// listener's route, iroh's ALPN, the attach's message names and its key's HKDF info. The handshake is one.
+struct DirectKind: Sendable {
+    /// `/term` or `/video` on the node's listener
+    let route: String
+    let alpn: Data
+    /// the app's message and the node's answer
+    let attach: String
+    let attached: String
+    /// the attach key's HKDF info
+    let info: Data
+
+    static let terminal = DirectKind(route: "term", alpn: Data("pointman/term/1".utf8), attach: "term_attach",
+                                     attached: "term_attached", info: Data("pointman-term-attach-v1".utf8))
+    static let video = DirectKind(route: "video", alpn: Data("pointman/video/1".utf8), attach: "video_attach",
+                                  attached: "video_attached", info: Data("pointman-video-attach-v1".utf8))
+}
 
 /// Which way a terminal's frames go, for its header.
 enum TermPath: Equatable {
@@ -61,23 +80,25 @@ struct DirectInfo: Equatable {
     /// The listener on this machine: the Mac only, since no node listens on a phone, and only when the
     /// terminal's machine is this one (one of its addresses is ours, or it named none), so a terminal on
     /// another machine doesn't knock on this Mac's own node first (loupe, 6653 [6737]).
-    func loopback(mine: Set<String>) -> URL? {
+    func loopback(mine: Set<String>, _ kind: DirectKind = .terminal) -> URL? {
         #if os(macOS)
         guard port != nil, addrs.isEmpty || addrs.contains(where: { mine.contains($0.lowercased()) }) else { return nil }
-        return url("127.0.0.1")
+        return url("127.0.0.1", kind)
         #else
         return nil
         #endif
     }
 
     /// The machine's own addresses, tried together.
-    var lan: [URL] { addrs.compactMap(url) }
+    var lan: [URL] { lan(.terminal) }
 
-    /// `ws://192.168.1.20:7744/term`, `ws://[fd7a::1]:7744/term`: only what an address is made of (no
+    func lan(_ kind: DirectKind) -> [URL] { addrs.compactMap { url($0, kind) } }
+
+    /// `ws://192.168.1.20:7744/term`, `ws://[fd7a::1]:7744/video`: only what an address is made of (no
     /// zone, no host names), since core checks the shape and not what's in it.
-    func url(_ host: String) -> URL? {
+    func url(_ host: String, _ kind: DirectKind = .terminal) -> URL? {
         guard let port, !host.isEmpty, host.allSatisfy({ $0.isHexDigit || $0 == "." || $0 == ":" }) else { return nil }
-        return URL(string: "ws://\(host.contains(":") ? "[\(host)]" : host):\(port)/term")
+        return URL(string: "ws://\(host.contains(":") ? "[\(host)]" : host):\(port)/\(kind.route)")
     }
 }
 
@@ -86,11 +107,10 @@ struct DirectRefused: Error {}
 /// Attaching on a path: the node's hello with its challenge, this app's challenge and proof, then the
 /// node's proof, which is checked before anything is trusted to the path.
 enum TermAttach {
-    static let info = Data("pointman-term-attach-v1".utf8)
-
-    /// HKDF-SHA256 of the terminal's key, no salt: never the key the frames are sealed with.
-    static func key(_ terminal: SymmetricKey) -> SymmetricKey {
-        HKDF<SHA256>.deriveKey(inputKeyMaterial: terminal, info: info, outputByteCount: 32)
+    /// HKDF-SHA256 of the terminal's (or video pane's) key, no salt, the kind's info: never the key the
+    /// frames are sealed with.
+    static func key(_ terminal: SymmetricKey, _ kind: DirectKind = .terminal) -> SymmetricKey {
+        HKDF<SHA256>.deriveKey(inputKeyMaterial: terminal, info: kind.info, outputByteCount: 32)
     }
 
     static func challenge() -> Data {
@@ -111,16 +131,16 @@ enum TermAttach {
     }
 
     /// The attach on a socket just connected to a listener; throws on anything but the node's good proof.
-    static func attach(_ socket: TermSocket, id: String, key: SymmetricKey) async throws {
+    static func attach(_ socket: TermSocket, id: String, key: SymmetricKey, _ kind: DirectKind = .terminal) async throws {
         let hello = try await socket.receive()
         guard hello["t"] as? String == "hello", (hello["v"] as? NSNumber)?.intValue == 1,
               let theirs = (hello["challenge"] as? String).flatMap({ Data(base64Encoded: $0) }), theirs.count == 16
         else { throw DirectRefused() }
         let mine = challenge()
-        socket.send(["t": "term_attach", "id": id, "challenge": mine.base64EncodedString(),
+        socket.send(["t": kind.attach, "id": id, "challenge": mine.base64EncodedString(),
                      "proof": proof("app", challenge: theirs, id: id, key: key).base64EncodedString()])
         let reply = try await socket.receive()
-        guard reply["t"] as? String == "term_attached", reply["id"] as? String == id,
+        guard reply["t"] as? String == kind.attached, reply["id"] as? String == id,
               let proof = (reply["proof"] as? String).flatMap({ Data(base64Encoded: $0) }),
               verify(proof, "node", challenge: mine, id: id, key: key)
         else { throw DirectRefused() }
@@ -134,15 +154,34 @@ enum TermAttach {
     }
 
     /// WebSocket places, each opened with `dial`, all with the one timeout.
-    static func first(_ places: [(url: URL, path: TermPath)], id: String, key: SymmetricKey, timeout: Duration,
-                      dial: @escaping (URL) -> TermSocket) async -> (socket: TermSocket, path: TermPath)? {
-        await first(places.map { place in Place(path: place.path, timeout: timeout) { dial(place.url) } }, id: id, key: key)
+    static func first(_ places: [(url: URL, path: TermPath)], id: String, key: SymmetricKey, _ kind: DirectKind = .terminal,
+                      timeout: Duration, dial: @escaping (URL) -> TermSocket) async -> (socket: TermSocket, path: TermPath)? {
+        await first(places.map { place in Place(path: place.path, timeout: timeout) { dial(place.url) } }, id: id, key: key, kind)
+    }
+
+    /// The order every path is tried in (docs/dev/terminals.md, "Direct paths"): the listener on this Mac first
+    /// (1 s: it fails at once when no node listens there), then the machine's addresses (3 s each) and iroh
+    /// (8 s: a relay takes a moment) together. `key` is the attach key. nil when none attached.
+    static func race(_ direct: DirectInfo, id: String, key: SymmetricKey, _ kind: DirectKind = .terminal, mine: Set<String>,
+                     dial: @escaping (URL) -> TermSocket,
+                     iroh: @escaping @Sendable (String, String?) async throws -> TermSocket) async -> (socket: TermSocket, path: TermPath)? {
+        if let here = direct.loopback(mine: mine, kind),
+           let won = await first([(here, .thisMac)], id: id, key: key, kind, timeout: .seconds(1), dial: dial) {
+            return won
+        }
+        var places = direct.lan(kind).map { url in Place(path: .home, timeout: .seconds(3)) { dial(url) } }
+        if let node = direct.iroh {
+            let relay = direct.relay
+            places.append(Place(path: .relayed, timeout: .seconds(8)) { try await iroh(node, relay) })
+        }
+        guard !places.isEmpty, !Task.isCancelled else { return nil }
+        return await first(places, id: id, key: key, kind)
     }
 
     /// Tries each place together and keeps the first that attaches; the rest are closed. nil when none did
     /// within its time. Each ends by its deadline however its open goes (an iroh connect may not hear a
     /// cancel), and one that opens late is closed.
-    static func first(_ places: [Place], id: String, key: SymmetricKey) async -> (socket: TermSocket, path: TermPath)? {
+    static func first(_ places: [Place], id: String, key: SymmetricKey, _ kind: DirectKind = .terminal) async -> (socket: TermSocket, path: TermPath)? {
         await withTaskGroup(of: (socket: TermSocket, path: TermPath)?.self) { group in
             for place in places {
                 group.addTask {
@@ -152,7 +191,7 @@ enum TermAttach {
                     do {
                         let socket = try await held.open(place.open)
                         try await withTaskCancellationHandler {
-                            try await attach(socket, id: id, key: key)
+                            try await attach(socket, id: id, key: key, kind)
                         } onCancel: { socket.close() }
                         guard !Task.isCancelled else { socket.close(); return nil }
                         return (socket, place.path)
@@ -221,9 +260,10 @@ protocol RelayAware: AnyObject {
 }
 
 /// iroh (docs/dev/terminals.md, "iroh"): one endpoint for the app, made the first time a terminal's node
-/// names its iroh ID, on n0's relays; a stream per terminal to the node by that ID, ALPN `pointman/term/1`.
+/// names its iroh ID, on n0's relays; a stream per terminal to the node by that ID, ALPN `pointman/term/1`
+/// (a video pane's `pointman/video/1`).
 enum IrohPaths {
-    static let alpn = Data("pointman/term/1".utf8)
+    static var alpn: Data { DirectKind.terminal.alpn }
 
     @MainActor private static var bound: Task<Endpoint, Error>?
 
@@ -239,16 +279,27 @@ enum IrohPaths {
     }
 
     /// A stream to the node by its iroh ID (and relay), ready for the attach.
-    static func dial(node: String, relay: String?) async throws -> TermSocket {
+    static func dial(node: String, relay: String?, _ kind: DirectKind = .terminal) async throws -> IrohLink {
         let endpoint = try await endpoint()
-        return try await IrohLink.open(endpoint, to: EndpointAddr(id: try EndpointId.fromString(s: node), relayUrl: relay, addresses: []))
+        return try await IrohLink.open(endpoint, to: EndpointAddr(id: try EndpointId.fromString(s: node), relayUrl: relay, addresses: []),
+                                       alpn: kind.alpn)
     }
+}
+
+/// A path that carries a video pane's frames once it's attached (docs/dev/video.md, "A frame"): each one the
+/// sealed bytes, a binary WebSocket message on the listener and a 4-byte big-endian length then the bytes on
+/// iroh. An empty one is iroh's answer to the app's ping (vidnode, thread 11576 [11664]).
+protocol FrameSocket: TermSocket {
+    func receiveFrame() async throws -> Data
+    /// it pings and finds a silent path itself (a WebSocket); else the app sends `{"t": "ping"}` on it
+    var pingsItself: Bool { get }
 }
 
 /// One terminal's bidirectional stream to its node over iroh: the listener's messages, one JSON per line.
 /// The app opens it and writes an empty line first, since the node only sees a stream once something's
-/// written on it, then the node says hello as on the listener.
-final class IrohLink: TermSocket, RelayAware, @unchecked Sendable {
+/// written on it, then the node says hello as on the listener. A video pane's stream carries the node's
+/// frames after its attach (FrameSocket).
+final class IrohLink: FrameSocket, RelayAware, @unchecked Sendable {
     private let connection: Connection
     private let sending: SendStream
     private let receiving: RecvStream
@@ -257,8 +308,8 @@ final class IrohLink: TermSocket, RelayAware, @unchecked Sendable {
     private let outbox: AsyncStream<Data>.Continuation
     private var writer: Task<Void, Never>?
 
-    static func open(_ endpoint: Endpoint, to addr: EndpointAddr) async throws -> IrohLink {
-        let connection = try await endpoint.connect(addr: addr, alpn: IrohPaths.alpn)
+    static func open(_ endpoint: Endpoint, to addr: EndpointAddr, alpn: Data = IrohPaths.alpn) async throws -> IrohLink {
+        let connection = try await endpoint.connect(addr: addr, alpn: alpn)
         let stream = try await connection.openBi()
         let link = IrohLink(connection, stream)
         link.write(Data("\n".utf8))
@@ -296,10 +347,28 @@ final class IrohLink: TermSocket, RelayAware, @unchecked Sendable {
                 if line.isEmpty { continue }
                 return (try? JSONSerialization.jsonObject(with: line)) as? [String: Any] ?? [:]
             }
-            let chunk = try await receiving.read(sizeLimit: 64 << 10)
-            guard !chunk.isEmpty, buffer.count + chunk.count <= 2 << 20 else { throw DirectRefused() }   // ended, or no line in 2 MiB
-            buffer.append(chunk)
+            try await read(upTo: 2 << 20)                     // no line in 2 MiB: refused
         }
+    }
+
+    /// A frame after the attach's lines: its length, then that many bytes (at most VideoFrame.most).
+    func receiveFrame() async throws -> Data {
+        while buffer.count < 4 { try await read(upTo: VideoFrame.most + 4) }
+        let length = buffer.prefix(4).reduce(0) { $0 << 8 | Int($1) }
+        guard length <= VideoFrame.most else { throw DirectRefused() }
+        while buffer.count < 4 + length { try await read(upTo: VideoFrame.most + 4) }
+        let frame = Data(buffer[buffer.startIndex + 4..<buffer.startIndex + 4 + length])
+        buffer.removeSubrange(buffer.startIndex..<buffer.startIndex + 4 + length)
+        return frame
+    }
+
+    var pingsItself: Bool { false }
+
+    /// more of the stream into the buffer; throws when it ended, or past `most` held
+    private func read(upTo most: Int) async throws {
+        let chunk = try await receiving.read(sizeLimit: 64 << 10)
+        guard !chunk.isEmpty, buffer.count + chunk.count <= most else { throw DirectRefused() }
+        buffer.append(chunk)
     }
 
     func close() {
@@ -314,8 +383,8 @@ final class IrohLink: TermSocket, RelayAware, @unchecked Sendable {
 
 /// A WebSocket to a node's direct listener: JSON text both ways, the node speaking first. A ping every
 /// 5 s, and a path that hears nothing at all for 15 s (no frame, ack or pong) ends: Wi-Fi can go silent
-/// without a word.
-final class DirectSocket: TermSocket {
+/// without a word. A video pane's frames come on it as binary messages (FrameSocket).
+final class DirectSocket: FrameSocket {
     static var pingEvery: Duration = .seconds(5)
     static var silence: TimeInterval = 15
 
@@ -323,11 +392,12 @@ final class DirectSocket: TermSocket {
     private let heard = Heard()
     private var ping: Task<Void, Never>?
 
-    init(url: URL) {
+    /// `most`: the biggest message it takes (a terminal's 1 MiB; a video frame's 4 MiB)
+    init(url: URL, most: Int = 1 << 20) {
         var req = URLRequest(url: url)
         req.timeoutInterval = 5
         task = URLSession.shared.webSocketTask(with: req)
-        task.maximumMessageSize = 1 << 20
+        task.maximumMessageSize = most
         task.resume()
         let every = Self.pingEvery, silence = Self.silence
         ping = Task { [task, heard] in
@@ -361,6 +431,17 @@ final class DirectSocket: TermSocket {
         @unknown default: return [:]
         }
     }
+
+    /// The next binary message; text ones (nothing the node sends after attaching) are passed over.
+    func receiveFrame() async throws -> Data {
+        while true {
+            let message = try await task.receive()
+            heard.now()
+            if case .data(let data) = message { return data }
+        }
+    }
+
+    var pingsItself: Bool { true }
 
     func close() {
         ping?.cancel()

@@ -1,7 +1,7 @@
 import Foundation
 
 // Panes (docs/dev/panes.md; epic MB-338, the apps' part MB-342): a pane shows something that lives on
-// a node, in one of four formats the node picks. The apps draw each format the same way for every
+// a node, in one of five formats the node picks. The apps draw each format the same way for every
 // extension, and register none. Frames go through core by id, as terminals' do.
 //
 // What's in this folder:
@@ -14,6 +14,8 @@ import Foundation
 /// What a node chose to show (pane_ctl `opened`'s `format`).
 enum PaneFormat: String, Codable, Hashable {
     case blocks, board, terminal, page
+    /// live frames on a direct path only (docs/dev/video.md; Panes/PaneVideo.swift)
+    case video
 }
 
 /// Something done in a pane's content, sent to its node as `{"t": "pane", "op": "input", "event": …}`.

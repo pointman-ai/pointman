@@ -226,6 +226,7 @@ enum PanelTitles {
             // an agent's pane says who opened it (panes.md, "Agents drive panes")
             let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
             if let by = open?.openedBy, by != model.me?.handle { return "opened by @\(by)" }
+            if let video = open?.video { return video.line }        // direct or via relay, fps, age (docs/dev/video.md)
             return open?.machine
         default: return nil
         }

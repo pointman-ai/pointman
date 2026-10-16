@@ -45,6 +45,8 @@ struct PaneOpened: Decodable, Hashable {
     var title: String?
     var openedBy: String?
     var snapshot: Snapshot?
+    /// a video pane's key, from this app's own open (core's answer never has it)
+    var video: VideoKey? = nil
 
     struct Snapshot: Codable, Hashable {
         var format: PaneFormat?
@@ -114,6 +116,8 @@ final class PaneSession: Identifiable {
     private(set) var closedCode: String?
     /// a page pane's file under the pane (`opened`'s `path`)
     private(set) var pagePath: String?
+    /// a video pane's frames, on a path of their own (Panes/PaneVideo.swift)
+    let video: VideoFeed?
 
     private var seqIn: UInt64?
     private var seqOut: UInt64 = 0
@@ -138,7 +142,7 @@ final class PaneSession: Identifiable {
         ext = opened.extension
         machine = opened.machine
         openedBy = opened.openedBy
-        format = opened.format ?? opened.snapshot?.format
+        format = opened.video != nil ? .video : opened.format ?? opened.snapshot?.format
         title = opened.title ?? opened.snapshot?.title
         content = opened.snapshot.flatMap { $0.blocks ?? $0.board }
         let asOf = PaneTime.date(opened.snapshot?.asOf)
@@ -150,6 +154,7 @@ final class PaneSession: Identifiable {
         default: phase = .opening
         }
         self.link = link
+        video = opened.id == nil ? nil : opened.video.map { VideoFeed(paneID: opened.id ?? "", machine: $0.machine, key: $0.key) }
     }
 
     /// core had no node to open it on: only its snapshot shows, until it's opened again
@@ -209,6 +214,9 @@ final class PaneSession: Identifiable {
             if let t = frame["title"] as? String { title = t }
             if let p = frame["path"] as? String { pagePath = p }
             phase = .live
+            video?.opened(frame)
+        case "direct":
+            video?.reachable(frame)                                  // where the node can be reached now
         case "title":
             if let t = frame["title"] as? String { title = t }
         case "closed":
@@ -222,6 +230,7 @@ final class PaneSession: Identifiable {
                 phase = .closed(Self.reason(reason))
             }
             dropFiles()
+            video?.stop()
         default:
             break
         }
@@ -284,7 +293,9 @@ final class PaneSession: Identifiable {
         return Self.passing.contains(code)
     }
 
-    static let passing: Set<String> = ["gone", "node_gone", "idle", "too long", "app gone", "app_gone", "no node took it"]
+    /// `no_viewer`: a video pane's node closed it after a minute with no path attached (docs/dev/video.md);
+    /// shown again, it opens again and keeps looking for one
+    static let passing: Set<String> = ["gone", "node_gone", "idle", "too long", "app gone", "app_gone", "no node took it", "no_viewer"]
 
     /// A pane's close reasons in words (core's sweep and the node's; terminals keep their own).
     static func reason(_ code: String?) -> String {
@@ -294,6 +305,7 @@ final class PaneSession: Identifiable {
         case "gone", "app gone", "app_gone": return "It closed while this app was away."
         case "no node took it": return "No machine took it in time."
         case "node_gone": return "The machine's node went offline."
+        case "no_viewer": return "Closed after a minute with no direct path to it."
         default: return TermFrame.reason(code)
         }
     }
@@ -316,6 +328,7 @@ final class PaneSession: Identifiable {
         link?.send(["t": "pane_ctl", "id": id, "op": "close", "reason": "closed"])
         phase = .closed(TermFrame.reason("closed"))
         dropFiles()
+        video?.stop()
     }
 
     private func dropFiles() {
