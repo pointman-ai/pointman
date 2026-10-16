@@ -32,10 +32,10 @@ enum ExtensionPanes {
 
     /// each pane's format as its manifest gives it, by `ext/pane` (a `video` pane opens with a sealed key and a
     /// signature: Panes/PaneVideo.swift), and the machines whose nodes run each extension now; kept across launches
-    nonisolated(unsafe) static var formats: [String: String] = UserDefaults.standard.dictionary(forKey: formatsKey) as? [String: String] ?? [:]
-    nonisolated(unsafe) static var running: [String: [String]] = UserDefaults.standard.dictionary(forKey: runningKey) as? [String: [String]] ?? [:]
     private static let formatsKey = "extensionPaneFormats"
     private static let runningKey = "extensionMachines"
+    nonisolated(unsafe) static var formats: [String: String] = UserDefaults.standard.dictionary(forKey: formatsKey) as? [String: String] ?? [:]
+    nonisolated(unsafe) static var running: [String: [String]] = UserDefaults.standard.dictionary(forKey: runningKey) as? [String: [String]] ?? [:]
 
     static func format(_ ext: String, _ pane: String) -> PaneFormat? { formats[ext + "/" + pane].flatMap(PaneFormat.init) }
 
