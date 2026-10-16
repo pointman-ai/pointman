@@ -36,6 +36,15 @@
 //! - **Closing:** when either side says so, when the extension stops, or when the stream drops (core
 //!   closes the pane then too). The job lasts as long as the pane, as `terminal.open`'s does. Logs say
 //!   which pane and how many frames, never what's in them.
+//! - **Video** (docs/dev/video.md; James, #extensions "Cam", thread 11576): opens only with a key of its own,
+//!   from an open one of the person's devices signed (checked by terminals.rs, which keeps the key from the
+//!   extension). The extension answers `{format: "video", title, video: {codec, width, height, fps}}`;
+//!   `opened` carries `video` and where the node can be reached (`direct`, as a terminal's), and `pane_ctl
+//!   direct` follows once iroh is up or its relay changes, and with `on` when the first path attaches and the
+//!   last one goes. Its `pane.frame`s go sealed on its direct paths only (video.rs), the newest of them, never
+//!   through core; one over 4 MiB is dropped and logged once. The extension hears `pane.viewers {attached}`
+//!   when the paths attached change, and the app's hints as `pane.input {kind: "hint"}`. With no path attached
+//!   for 60 s it closes (`no_viewer`), and every close says `bytes_down` to core.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -53,6 +62,7 @@ use tracing::{debug, info, warn};
 
 use super::host::{Host, PaneNote};
 use crate::jobs::Outcome;
+use crate::video::{self, Video};
 use crate::proto::Command;
 use crate::stream::{Stream, MAX_FRAME};
 
@@ -99,6 +109,7 @@ pub enum Format {
     Blocks,
     Board,
     Page,
+    Video,
 }
 
 impl Format {
@@ -107,6 +118,7 @@ impl Format {
             "blocks" => Some(Format::Blocks),
             "board" => Some(Format::Board),
             "page" => Some(Format::Page),
+            "video" => Some(Format::Video),
             _ => None,
         }
     }
@@ -116,6 +128,7 @@ impl Format {
             Format::Blocks => "blocks",
             Format::Board => "board",
             Format::Page => "page",
+            Format::Video => "video",
         }
     }
 }
@@ -438,6 +451,7 @@ pub fn clean(format: Format, mut content: Value) -> Result<(Value, Vec<String>),
             }
         }
         Format::Page => return Err("a page has no content: its files are served".into()),
+        Format::Video => return Err("a video pane has no content: its frames go direct".into()),
     }
     let size = json_size(&content);
     if size > MAX_CONTENT {
@@ -468,6 +482,7 @@ pub fn check(format: Format, content: &Value) -> Result<(), String> {
             }
         }
         Format::Page => return Err("a page has no content".into()),
+        Format::Video => return Err("a video pane has no content".into()),
     }
     let size = json_size(content);
     if size > MAX_CONTENT {
@@ -720,12 +735,31 @@ struct Live {
     inputs: AtomicU64,
     sent: AtomicU64,
     dropped: AtomicU64,
+    /// A video pane's frames and paths, once its key checked.
+    video: OnceLock<Arc<Video>>,
+    /// Said once: the extension sent a frame over 4 MiB.
+    too_big: AtomicBool,
 }
 
 pub struct Panes {
     stream: Arc<Stream>,
     machine: String,
     open: Mutex<HashMap<String, Arc<Live>>>,
+    /// Video panes' keys, listener and iroh: terminals' ([`Panes::set_terminals`]).
+    terminals: OnceLock<Arc<crate::terminals::Terminals>>,
+    /// How long a video pane stays with no path attached (60 s; tests say less).
+    no_viewer: OnceLock<Duration>,
+}
+
+/// What a video pane's task keeps of its paths.
+struct Watching {
+    events: mpsc::UnboundedReceiver<video::Event>,
+    /// Paths attached, as last heard.
+    viewers: usize,
+    /// When it closes for want of a viewer, while none is attached.
+    alone_until: Option<Instant>,
+    /// The next hint's seq, the node's own count for the pane.
+    hints: u64,
 }
 
 /// Forgets a request to the extension once nothing waits for its answer (a pane closed while opening).
@@ -858,9 +892,39 @@ fn short(s: &str, n: usize) -> String {
     s.chars().take(n).collect()
 }
 
+/// A video pane's `video`, as its extension answered `pane.open`: `{codec: "mjpeg", width, height, fps}`, each
+/// checked, nothing else passed on.
+fn video_shape(v: Option<&Value>) -> Result<Value, String> {
+    let v = v.filter(|v| v.is_object()).ok_or("no video: {codec, width, height, fps}")?;
+    if v["codec"] != "mjpeg" {
+        return Err(format!("the codec {}: mjpeg is the one", v["codec"]));
+    }
+    let dim = |k: &str| v[k].as_u64().filter(|n| (1..=u64::from(u16::MAX)).contains(n));
+    let (Some(width), Some(height)) = (dim("width"), dim("height")) else {
+        return Err("a video's width and height: 1–65535".into());
+    };
+    if !v["fps"].as_f64().is_some_and(|f| f > 0.0 && f <= 240.0) {
+        return Err("a video's fps: above 0, at most 240".into());
+    }
+    Ok(json!({"codec": "mjpeg", "width": width, "height": height, "fps": v["fps"]}))
+}
+
 impl Panes {
     pub fn new(stream: Arc<Stream>, machine: String) -> Arc<Panes> {
-        Arc::new(Panes { stream, machine, open: Mutex::default() })
+        Arc::new(Panes {
+            stream,
+            machine,
+            open: Mutex::default(),
+            terminals: OnceLock::new(),
+            no_viewer: OnceLock::new(),
+        })
+    }
+
+    /// Video panes take terminals' keys, listener and iroh endpoint, and close after `no_viewer` without a
+    /// path attached. A node without them opens no video pane.
+    pub fn set_terminals(&self, terminals: Arc<crate::terminals::Terminals>, no_viewer: Duration) {
+        let _ = self.terminals.set(terminals);
+        let _ = self.no_viewer.set(no_viewer);
     }
 
     /// Takes the stream's pane frames. When the stream drops, every pane is held for as long as core said
@@ -944,6 +1008,11 @@ impl Panes {
         let sent = self.stream.send_frame(json!({"t": "pane_ctl", "op": "resume", "panes": panes}).to_string());
         for live in &held {
             live.held.store(false, Ordering::Relaxed);
+            // core forgot which were direct (vidcore, thread 11576 [11672]): one watched still is, so it isn't
+            // taken for idle
+            if live.video.get().is_some_and(|v| v.attached() > 0) {
+                self.ctl_of(live, "direct", json!({"on": true}));
+            }
         }
         info!("the stream is back: {} pane(s) resumed{}", held.len(), if sent { "" } else { ", but core wasn't told" });
     }
@@ -1002,7 +1071,8 @@ impl Panes {
         self.stream.backlog() <= BACKLOG
     }
 
-    /// Closes one: its job ends, the extension is told when `ext`, and the apps when `apps`.
+    /// Closes one: its job ends, the extension is told when `ext`, and the apps when `apps`. A video pane always
+    /// tells core, with the bytes its paths carried (`bytes_down`), which core records.
     pub fn close(&self, id: &str, reason: &str, apps: bool, ext: bool) {
         let Some(live) = self.open.lock().unwrap().remove(id) else { return };
         let reason = short(reason, 200);
@@ -1016,8 +1086,17 @@ impl Panes {
         if ext {
             let _ = live.host.notify("pane.close", json!({"pane": id, "reason": reason}));
         }
-        if apps {
-            self.ctl(id, "closed", json!({"reason": reason}));
+        let video = live.video.get().map(|v| {
+            v.close();
+            if let Some(t) = self.terminals.get() {
+                t.video_closed(id);
+            }
+            v.bytes_down()
+        });
+        match video {
+            Some(down) => self.ctl(id, "closed", json!({"reason": reason, "bytes_down": down})),
+            None if apps => self.ctl(id, "closed", json!({"reason": reason})),
+            None => {}
         }
         info!(
             "pane {id} closed ({reason}): {} {}, open {:.0} s, {} inputs, {} frames sent, {} dropped",
@@ -1180,11 +1259,11 @@ impl Panes {
     fn note(&self, live: &Live, view: &mut View, method: &str, mut p: Value) {
         let mut take = |k: &str| p.get_mut(k).map(Value::take).unwrap_or(Value::Null);
         match method {
-            "pane.set" if live.format != Format::Page => {
+            "pane.set" if !matches!(live.format, Format::Page | Format::Video) => {
                 let content = take(live.format.as_str());
                 self.set(live, view, content)
             }
-            "pane.patch" if live.format != Format::Page => {
+            "pane.patch" if !matches!(live.format, Format::Page | Format::Video) => {
                 let ops = take("patch");
                 self.patch(live, view, ops)
             }
@@ -1208,6 +1287,13 @@ impl Panes {
             debug!("a {} frame for pane {id:?}, which isn't open here", f["t"]);
             return;
         };
+        // a video pane's frames and hints go on its direct paths, never through core: only its context and
+        // close come this way
+        if live.format == Format::Video && (f["t"] == "pane" || !matches!(f["op"].as_str(), Some("context" | "close")))
+        {
+            debug!("pane {id}: a {} {} for a video pane, dropped", f["t"], f["op"]);
+            return;
+        }
         if f["t"] == "pane" {
             let (Some(seq), true) = (f["seq"].as_u64(), f["op"] == "input" && f["event"].is_object()) else {
                 debug!("pane {id}: a pane frame that isn't an input");
@@ -1292,19 +1378,28 @@ impl Panes {
         let _guard = CloseOnDrop(self, &id);
         let mut closed = live.closed.subscribe();
         let mut view = View::default();
+        let mut watching = None;
         // a close while it opens wins: it drops the pane's notes, which the open would take for its
         // extension stopping (on the node's several threads either can come first; shipwright, 5179 [5337])
         let opened = tokio::select! {
             biased;
             _ = closed.wait_for(|c| *c) => Ok(()),
-            r = self.open_one(&live, cmd, &mut notes, &mut view) => r,
+            r = async {
+                // a video pane's key, checked before its extension hears of it
+                if live.format == Format::Video {
+                    watching = Some(self.video_key(&live, cmd).await?);
+                }
+                self.open_one(&live, cmd, &mut notes, &mut view).await
+            } => r,
         };
         if let Err(why) = opened.or_else(|why| if *live.closed.borrow() { Ok(()) } else { Err(why) }) {
             warn!("pane {id} ({} {}) didn't open: {why}", live.ext, live.open);
             self.close(&id, &why, true, true);
             return Outcome { status: "failed", message: why, result: None };
         }
+        let frames = live.video.get().map(|v| v.frames.clone()).unwrap_or_default();
         loop {
+            let alone_until = watching.as_ref().and_then(|w| w.alone_until);
             tokio::select! {
                 biased;
                 _ = closed.wait_for(|c| *c) => break,
@@ -1315,6 +1410,20 @@ impl Panes {
                     Some(PaneNote::Answer(_)) => {}
                     None => self.close(&id, &format!("{} stopped", live.ext), true, false),
                 },
+                Some(e) = async {
+                    match watching.as_mut() {
+                        Some(w) => w.events.recv().await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    if let Some(w) = watching.as_mut() {
+                        self.video_event(&live, w, e);
+                    }
+                }
+                _ = frames.wait(), if watching.is_some() => self.video_frame(&live, &frames),
+                _ = tokio::time::sleep_until(alone_until.unwrap_or_else(Instant::now)), if alone_until.is_some() => {
+                    self.close(&id, "no_viewer", true, true);
+                }
                 _ = live.wake.notified() => {}
                 _ = tokio::time::sleep(FLUSH_EVERY), if view.dirty => {}
             }
@@ -1322,15 +1431,102 @@ impl Panes {
         }
         let reason = live.reason.lock().unwrap().clone().unwrap_or_else(|| "closed".into());
         let seconds = live.opened.elapsed().as_secs();
+        let mut result = json!({
+            "seconds": seconds,
+            "inputs": live.inputs.load(Ordering::Relaxed),
+            "sent": live.sent.load(Ordering::Relaxed),
+            "dropped": live.dropped.load(Ordering::Relaxed),
+        });
+        if let Some(v) = live.video.get() {
+            result["bytes_down"] = json!(v.bytes_down());
+        }
         Outcome {
             status: "done",
             message: format!("{} {} closed after {seconds} s: {reason}", live.ext, live.open),
-            result: Some(json!({
-                "seconds": seconds,
-                "inputs": live.inputs.load(Ordering::Relaxed),
-                "sent": live.sent.load(Ordering::Relaxed),
-                "dropped": live.dropped.load(Ordering::Relaxed),
-            })),
+            result: Some(result),
+        }
+    }
+
+    // --------------------------------------------------------------------------- video panes
+
+    /// A video pane's key from its signed open (terminals.rs checks both), and its frames and paths from now
+    /// on: findable by an app attaching, and fed by the extension's `pane.frame`s.
+    async fn video_key(&self, live: &Live, cmd: &Command) -> Result<Watching, String> {
+        let terminals = self.terminals.get().ok_or("this node has no direct paths for video")?;
+        let key = terminals.video_key(&cmd.params).await?;
+        let (video, events) = Video::new(&live.id, &key);
+        live.host.watch_frames(&live.id, video.frames.clone());
+        terminals.videos().add(video.clone());
+        let _ = live.video.set(video);
+        let alone_until = Some(Instant::now() + self.no_viewer());
+        Ok(Watching { events, viewers: 0, alone_until, hints: 0 })
+    }
+
+    fn no_viewer(&self) -> Duration {
+        self.no_viewer.get().copied().unwrap_or(video::NO_VIEWER)
+    }
+
+    /// What a video pane's paths said: how many are attached (the extension hears, core hears when the first
+    /// attaches and the last goes, and with none the pane's time alone starts), the app's hint (the extension's
+    /// `pane.input`), or where the node can be reached now.
+    fn video_event(&self, live: &Arc<Live>, w: &mut Watching, e: video::Event) {
+        match e {
+            video::Event::Viewers(n) => {
+                if n == w.viewers {
+                    return;
+                }
+                let _ = live.host.notify("pane.viewers", json!({"pane": live.id, "attached": n}));
+                if (n == 0) != (w.viewers == 0) {
+                    self.ctl_of(live, "direct", json!({"on": n > 0}));
+                }
+                w.alone_until = (n == 0).then(|| Instant::now() + self.no_viewer());
+                w.viewers = n;
+            }
+            video::Event::Hint(event) => {
+                let seq = w.hints;
+                w.hints += 1;
+                live.inputs.fetch_add(1, Ordering::Relaxed);
+                match live.host.ask("pane.input", json!({"pane": live.id, "seq": seq, "event": event})) {
+                    Err(e) => debug!("pane {}: a hint not sent to {}: {e}", live.id, live.ext),
+                    Ok(asked) => {
+                        let live = live.clone();
+                        tokio::spawn(async move {
+                            let mut closed = live.closed.subscribe();
+                            tokio::select! {
+                                answer = live.host.answer(asked, INPUT_WAIT) => {
+                                    if let Err(e) = answer {
+                                        debug!("pane {}: {} didn't take a hint: {e}", live.id, live.ext);
+                                    }
+                                }
+                                _ = closed.wait_for(|c| *c) => {}
+                            }
+                        });
+                    }
+                }
+            }
+            video::Event::Reach(direct) => self.ctl_of(live, "direct", json!({"direct": direct})),
+        }
+    }
+
+    /// The extension's newest frame, sealed onto the pane's paths. One over 4 MiB is said once; others that
+    /// can't go are logged as any dropped change is.
+    fn video_frame(&self, live: &Live, frames: &crate::direct::Latest<Value>) {
+        let (Some(p), Some(video)) = (frames.take(), live.video.get()) else { return };
+        match video.send(&p) {
+            Ok(Some(_)) => {
+                live.sent.fetch_add(1, Ordering::Relaxed);
+            }
+            Ok(None) => {}
+            Err(video::Dropped::TooBig(n)) => {
+                live.dropped.fetch_add(1, Ordering::Relaxed);
+                if !live.too_big.swap(true, Ordering::Relaxed) {
+                    warn!(
+                        "pane {}: {}'s frames over 4 MiB are dropped ({n} bytes sealed; said once)",
+                        live.id, live.ext
+                    );
+                }
+            }
+            Err(video::Dropped::Bad(why)) => self.drop_one(live, "frame", &why),
         }
     }
 
@@ -1354,7 +1550,7 @@ impl Panes {
         let host = host.ok_or_else(|| format!("{ext} doesn't run on {}", self.machine))?;
         let decl = host.manifest.pane(open).ok_or_else(|| format!("{open:?} isn't one of {ext}'s panes"))?;
         let format = Format::parse(&decl.format)
-            .ok_or_else(|| format!("{ext}'s {open} pane has the format {:?}: blocks, board or page", decl.format))?;
+            .ok_or_else(|| format!("{ext}'s {open} pane has the format {:?}: blocks, board, page or video", decl.format))?;
         let mut map = self.open.lock().unwrap();
         if map.contains_key(id) {
             return Err(format!("pane {id} is already open"));
@@ -1385,6 +1581,8 @@ impl Panes {
             inputs: AtomicU64::new(0),
             sent: AtomicU64::new(0),
             dropped: AtomicU64::new(0),
+            video: OnceLock::new(),
+            too_big: AtomicBool::new(false),
         });
         map.insert(id.to_string(), live.clone());
         Ok((live, notes))
@@ -1443,6 +1641,16 @@ impl Panes {
             .or_else(|| host.manifest.pane(&live.open).map(|d| d.title.clone()))
             .unwrap_or_default();
         let title = short(&title, 200);
+        if let Some(video) = live.video.get() {
+            let shape = video_shape(answer.get("video")).map_err(|why| format!("{} sent {why}", live.ext))?;
+            let mut opened = json!({"format": format, "title": title, "video": shape});
+            let terminals = self.terminals.get().ok_or("this node has no direct paths for video")?;
+            if let Some(d) = terminals.video_opened(video).await {
+                opened["direct"] = d;
+            }
+            self.ctl_of(live, "opened", opened);
+            return Ok(());
+        }
         if live.format == Format::Page {
             let path = answer.get("path").and_then(Value::as_str).unwrap_or_default();
             if !valid_page_path(path) {

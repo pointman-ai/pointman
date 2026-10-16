@@ -56,6 +56,7 @@ mod terminals;
 mod termkeep;
 mod themes;
 mod usage;
+mod video;
 mod wakes;
 
 use std::path::PathBuf;
@@ -614,6 +615,9 @@ struct RunArgs {
     /// Seconds without a frame before a terminal is closed
     #[arg(long, default_value_t = terminals::IDLE.as_secs(), hide = true)]
     terminal_idle_secs: u64,
+    /// Seconds a video pane stays open with no path attached
+    #[arg(long, default_value_t = video::NO_VIEWER.as_secs(), hide = true)]
+    video_no_viewer_secs: u64,
     /// Terminals' direct listener only on this address, e.g. 127.0.0.1:0, or off for none [default: every interface, on
     /// agent.toml's `[terminals] direct_port`]
     #[arg(long, hide = true)]
@@ -1268,6 +1272,10 @@ async fn run(a: RunArgs) -> Result<()> {
         moveoffer::Offers::new(moveoffer::dir(&socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home)));
     terminals.set_also(offers.also());
     terminals.start();
+    // video panes' frames go on terminals' direct paths (docs/dev/video.md)
+    if let Some(x) = &extensions {
+        x.set_terminals(terminals.clone(), Duration::from_secs(a.video_no_viewer_secs.max(1)));
+    }
     let terminals_stop = terminals.clone();
     // the person's app settings, kept in step with ~/.config/pointman/app.toml and each group's and device's
     // app.<on>.toml (MB-366; thread 7945)

@@ -253,7 +253,8 @@ mod tests {
 
     async fn endpoint(also: Option<irohpaths::Also>) -> Iroh {
         let local = Mode::Local(SocketAddr::from(([127, 0, 0, 1], 0)));
-        let on: Arc<dyn Fn(crate::direct::Wire, String, Conn) + Send + Sync> = Arc::new(|_, _, _| {});
+        let on: Arc<dyn Fn(crate::direct::Wire, String, Conn, crate::direct::Proto) + Send + Sync> =
+            Arc::new(|_, _, _, _| {});
         Iroh::start(&local, iroh::SecretKey::generate(), Arc::default(), on, Arc::new(|| {}), also).await.unwrap()
     }
 
