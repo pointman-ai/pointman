@@ -1,0 +1,319 @@
+{
+ "recorded": "GitHub's REST API (2022-11-28) on 17 Oct 2026 for the repos with the pointman-extension topic, trimmed to the fields the crawler reads",
+ "repos": [
+  {
+   "id": 1407464581,
+   "node_id": "R_kgDOU-Q0hQ",
+   "name": "pointman-extension-template",
+   "full_name": "pointman-ai/pointman-extension-template",
+   "private": false,
+   "owner": {
+    "login": "pointman-ai",
+    "id": 197359312,
+    "avatar_url": "https://avatars.githubusercontent.com/u/197359312?v=4",
+    "html_url": "https://github.com/pointman-ai",
+    "type": "Organization"
+   },
+   "html_url": "https://github.com/pointman-ai/pointman-extension-template",
+   "description": "Start a Pointman extension here: one command, its tests against a stand-in node, MIT",
+   "fork": false,
+   "url": "https://api.github.com/repos/pointman-ai/pointman-extension-template",
+   "created_at": "2026-10-06T14:45:09Z",
+   "updated_at": "2026-10-06T23:19:22Z",
+   "pushed_at": "2026-10-06T16:19:47Z",
+   "homepage": null,
+   "size": 9,
+   "stargazers_count": 0,
+   "watchers_count": 0,
+   "language": "Rust",
+   "archived": false,
+   "disabled": false,
+   "license": {
+    "key": "mit",
+    "name": "MIT License",
+    "spdx_id": "MIT"
+   },
+   "topics": [
+    "pointman-extension"
+   ],
+   "visibility": "public",
+   "default_branch": "main"
+  },
+  {
+   "id": 1405330073,
+   "node_id": "R_kgDOU8OimQ",
+   "name": "pointman-youtube",
+   "full_name": "jamescalam/pointman-youtube",
+   "private": true,
+   "owner": {
+    "login": "jamescalam",
+    "id": 35938317,
+    "avatar_url": "https://avatars.githubusercontent.com/u/35938317?v=4",
+    "html_url": "https://github.com/jamescalam",
+    "type": "User"
+   },
+   "html_url": "https://github.com/jamescalam/pointman-youtube",
+   "description": "Message Board behaviour: research, titles, description, chapters, tags and thumbnails for a YouTube upload",
+   "fork": false,
+   "url": "https://api.github.com/repos/jamescalam/pointman-youtube",
+   "created_at": "2026-10-05T07:26:38Z",
+   "updated_at": "2026-10-06T07:38:05Z",
+   "pushed_at": "2026-10-06T07:13:40Z",
+   "homepage": null,
+   "size": 16,
+   "stargazers_count": 0,
+   "watchers_count": 0,
+   "language": "Python",
+   "archived": false,
+   "disabled": false,
+   "license": {
+    "key": "mit",
+    "name": "MIT License",
+    "spdx_id": "MIT"
+   },
+   "topics": [
+    "pointman-extension"
+   ],
+   "visibility": "private",
+   "default_branch": "main"
+  },
+  {
+   "id": 1409567574,
+   "node_id": "R_kgDOVARLVg",
+   "name": "pointman-github",
+   "full_name": "pointman-ai/pointman-github",
+   "private": true,
+   "owner": {
+    "login": "pointman-ai",
+    "id": 197359312,
+    "avatar_url": "https://avatars.githubusercontent.com/u/197359312?v=4",
+    "html_url": "https://github.com/pointman-ai",
+    "type": "Organization"
+   },
+   "html_url": "https://github.com/pointman-ai/pointman-github",
+   "description": "What a GitHub link shows, for Pointman's viewer panel: a PR's or a commit's diff, or a file at a commit. A Pointman extension that runs on a node.",
+   "fork": false,
+   "url": "https://api.github.com/repos/pointman-ai/pointman-github",
+   "created_at": "2026-10-08T01:37:42Z",
+   "updated_at": "2026-10-12T08:21:27Z",
+   "pushed_at": "2026-10-14T02:21:17Z",
+   "homepage": null,
+   "size": 202,
+   "stargazers_count": 0,
+   "watchers_count": 0,
+   "language": "Rust",
+   "archived": false,
+   "disabled": false,
+   "license": {
+    "key": "mit",
+    "name": "MIT License",
+    "spdx_id": "MIT"
+   },
+   "topics": [
+    "pointman-extension"
+   ],
+   "visibility": "private",
+   "default_branch": "main"
+  },
+  {
+   "id": 1421541900,
+   "node_id": "R_kgDOVLsCDA",
+   "name": "pointman-cam",
+   "full_name": "pointman-ai/pointman-cam",
+   "private": true,
+   "owner": {
+    "login": "pointman-ai",
+    "id": 197359312,
+    "avatar_url": "https://avatars.githubusercontent.com/u/197359312?v=4",
+    "html_url": "https://github.com/pointman-ai",
+    "type": "Organization"
+   },
+   "html_url": "https://github.com/pointman-ai/pointman-cam",
+   "description": "Stills, clips and a live pane from any camera a Pointman node can see",
+   "fork": false,
+   "url": "https://api.github.com/repos/pointman-ai/pointman-cam",
+   "created_at": "2026-10-16T02:21:22Z",
+   "updated_at": "2026-10-17T06:18:25Z",
+   "pushed_at": "2026-10-17T06:18:21Z",
+   "homepage": null,
+   "size": 113,
+   "stargazers_count": 0,
+   "watchers_count": 0,
+   "language": "Rust",
+   "archived": false,
+   "disabled": false,
+   "license": {
+    "key": "mit",
+    "name": "MIT License",
+    "spdx_id": "MIT"
+   },
+   "topics": [
+    "pointman-extension"
+   ],
+   "visibility": "private",
+   "default_branch": "main"
+  }
+ ],
+ "releases": {
+  "pointman-ai/pointman-cam": [
+   {
+    "id": 414807795,
+    "tag_name": "v0.1.0",
+    "target_commitish": "main",
+    "name": "v0.1.0",
+    "draft": false,
+    "prerelease": false,
+    "created_at": "2026-10-16T07:23:35Z",
+    "published_at": "2026-10-16T10:08:00Z",
+    "assets": [
+     {
+      "id": 646927666,
+      "name": "cam-0.1.0-linux-arm64.tar.gz",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
+      "size": 1086055,
+      "browser_download_url": "https://github.com/pointman-ai/pointman-cam/releases/download/v0.1.0/cam-0.1.0-linux-arm64.tar.gz"
+     },
+     {
+      "id": 646927665,
+      "name": "cam-0.1.0-linux-x86_64.tar.gz",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
+      "size": 1214005,
+      "browser_download_url": "https://github.com/pointman-ai/pointman-cam/releases/download/v0.1.0/cam-0.1.0-linux-x86_64.tar.gz"
+     },
+     {
+      "id": 646927663,
+      "name": "cam-0.1.0-macos-arm64.tar.gz",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
+      "size": 994974,
+      "browser_download_url": "https://github.com/pointman-ai/pointman-cam/releases/download/v0.1.0/cam-0.1.0-macos-arm64.tar.gz"
+     },
+     {
+      "id": 646927667,
+      "name": "cam-0.1.0-macos-x86_64.tar.gz",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
+      "size": 1085650,
+      "browser_download_url": "https://github.com/pointman-ai/pointman-cam/releases/download/v0.1.0/cam-0.1.0-macos-x86_64.tar.gz"
+     }
+    ],
+    "body": "**Full Changelog**: https://github.com/pointman-ai/pointman-cam/commits/v0.1.0",
+    "html_url": "https://github.com/pointman-ai/pointman-cam/releases/tag/v0.1.0"
+   }
+  ],
+  "pointman-ai/pointman-github": [
+   {
+    "id": 412278391,
+    "tag_name": "v0.6.0",
+    "target_commitish": "main",
+    "name": "v0.6.0",
+    "draft": false,
+    "prerelease": false,
+    "created_at": "2026-10-12T08:21:20Z",
+    "published_at": "2026-10-14T02:23:39Z",
+    "assets": [
+     {
+      "id": 638946597,
+      "name": "github-0.6.0-linux-arm64.tar.gz",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
+      "size": 1945636,
+      "browser_download_url": "https://github.com/pointman-ai/pointman-github/releases/download/v0.6.0/github-0.6.0-linux-arm64.tar.gz"
+     },
+     {
+      "id": 638946598,
+      "name": "github-0.6.0-linux-x86_64.tar.gz",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
+      "size": 2133370,
+      "browser_download_url": "https://github.com/pointman-ai/pointman-github/releases/download/v0.6.0/github-0.6.0-linux-x86_64.tar.gz"
+     },
+     {
+      "id": 638946595,
+      "name": "github-0.6.0-macos-arm64.tar.gz",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
+      "size": 1799145,
+      "browser_download_url": "https://github.com/pointman-ai/pointman-github/releases/download/v0.6.0/github-0.6.0-macos-arm64.tar.gz"
+     },
+     {
+      "id": 638946594,
+      "name": "github-0.6.0-macos-x86_64.tar.gz",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
+      "size": 1952664,
+      "browser_download_url": "https://github.com/pointman-ai/pointman-github/releases/download/v0.6.0/github-0.6.0-macos-x86_64.tar.gz"
+     }
+    ],
+    "body": "**Full Changelog**: https://github.com/pointman-ai/pointman-github/compare/v0.5.0...v0.6.0",
+    "html_url": "https://github.com/pointman-ai/pointman-github/releases/tag/v0.6.0"
+   },
+   {
+    "id": 410352934,
+    "tag_name": "v0.5.0",
+    "target_commitish": "main",
+    "name": "v0.5.0",
+    "draft": false,
+    "prerelease": false,
+    "created_at": "2026-10-12T08:07:25Z",
+    "published_at": "2026-10-12T08:10:02Z",
+    "assets": [
+     {
+      "id": 633117958,
+      "name": "github-0.5.0-linux-arm64.tar.gz",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
+      "size": 2135506,
+      "browser_download_url": "https://github.com/pointman-ai/pointman-github/releases/download/v0.5.0/github-0.5.0-linux-arm64.tar.gz"
+     },
+     {
+      "id": 633117961,
+      "name": "github-0.5.0-linux-x86_64.tar.gz",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
+      "size": 2348656,
+      "browser_download_url": "https://github.com/pointman-ai/pointman-github/releases/download/v0.5.0/github-0.5.0-linux-x86_64.tar.gz"
+     },
+     {
+      "id": 633117960,
+      "name": "github-0.5.0-macos-arm64.tar.gz",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
+      "size": 1983556,
+      "browser_download_url": "https://github.com/pointman-ai/pointman-github/releases/download/v0.5.0/github-0.5.0-macos-arm64.tar.gz"
+     },
+     {
+      "id": 633117959,
+      "name": "github-0.5.0-macos-x86_64.tar.gz",
+      "content_type": "application/x-gtar",
+      "state": "uploaded",
+      "size": 2161860,
+      "browser_download_url": "https://github.com/pointman-ai/pointman-github/releases/download/v0.5.0/github-0.5.0-macos-x86_64.tar.gz"
+     }
+    ],
+    "body": "**Full Changelog**: https://github.com/pointman-ai/pointman-github/compare/v0.4.2...v0.5.0",
+    "html_url": "https://github.com/pointman-ai/pointman-github/releases/tag/v0.5.0"
+   }
+  ]
+ },
+ "users": {
+  "pointman-ai": {
+   "login": "pointman-ai",
+   "id": 197359312,
+   "avatar_url": "https://avatars.githubusercontent.com/u/197359312?v=4",
+   "html_url": "https://github.com/pointman-ai",
+   "type": "Organization",
+   "name": null
+  },
+  "jamescalam": {
+   "login": "jamescalam",
+   "id": 35938317,
+   "avatar_url": "https://avatars.githubusercontent.com/u/35938317?v=4",
+   "html_url": "https://github.com/jamescalam",
+   "type": "User",
+   "name": "James Briggs"
+  }
+ }
+}

@@ -1,0 +1,17 @@
+# The extensions marketplace's verified publishers and its block list (docs/dev/marketplace.md). Changed by pull
+# request; api.pointman.ai's crawler reads it from main (src/messageboard/cloud/marketplace.py).
+#
+# [publishers.<GitHub login>]: we've checked who they are and reviewed their extensions, so every one of theirs
+# shows ✓ Verified. Each says why and who added it; `name` is shown for them instead of GitHub's, if given.
+# pointman-ai's repos are official whatever this says.
+#
+# [blocked]: kept out of the marketplace, a whole account or one repo:
+#   "<login>" = { reason = "…", added_by = "…" }
+#   "<login>/<repo>" = { reason = "…", added_by = "…" }
+
+[publishers.pointman-ai]
+name = "Pointman"
+reason = "Pointman's own organisation"
+added_by = "james"
+
+[blocked]
