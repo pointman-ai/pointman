@@ -26,6 +26,8 @@ final class TouchTiles: TileTree {
     var surfaced: UUID?
     /// the stack is up (the iPhone): over the tabs, the focused pane in front
     var stackShown = false
+    /// one tile filling the tiles' room (Full screen in its menu, as the Mac's ⇧⌘↩); the others keep their places
+    private(set) var zoomed: UUID?
     /// what each pane in the stack has opened on top of what it shows (files, profiles); the iPad's
     /// tiles open those over all the tiles, in the column's own stack
     var paths: [UUID: [Route]] = [:]
@@ -89,6 +91,7 @@ final class TouchTiles: TileTree {
         if waiting[id] != nil { waiting[id] = nil }
         guard id != focused else { return }
         take(id)
+        if zoomed != nil { zoomed = id }
         persist(quietly: true)
     }
 
@@ -176,10 +179,32 @@ final class TouchTiles: TileTree {
     // MARK: splitting, closing, moving
 
     /// A tile opened with no side named (⌘D's New Panel, the "+" menu, a page): where PanelPlacement finds it the most room,
-    /// from the focused tile, as on the Mac. It takes the focus.
-    func open(_ content: PanelContent?) {
-        let place = PanelPlacement.place(content?.kind, from: focused, in: tree, room: room, gap: Self.gap)
+    /// from the focused tile (or `from`), as on the Mac. It takes the focus.
+    func open(_ content: PanelContent?, from id: UUID? = nil) {
+        let from = id.flatMap { tree.panel($0) != nil ? $0 : nil } ?? focused
+        let place = PanelPlacement.place(content?.kind, from: from, in: tree, room: room, gap: Self.gap)
         split(place.panel, place.axis, before: false, content: content)
+    }
+
+    /// A kind picked on the ring a hold and a drag open on a tile (James, 12433 [12440]): a new tile of it beside
+    /// that one, on its longer side where it fits (PanelPlacement), or that tile itself while it's asking what goes
+    /// in it. On the iPhone the stack comes up on it.
+    func open(_ content: PanelContent, beside id: UUID) {
+        if let held = tree.panel(id), held.content == nil {
+            set(id, content: content)
+            focus(id)
+        } else {
+            open(content, from: id)
+        }
+        if stacked { stackShown = true }
+    }
+
+    /// Full screen, and back: the tile fills the tiles' room and takes the focus. One tile has nothing to fill.
+    func toggleZoom(_ id: UUID? = nil) {
+        let id = id ?? focused
+        guard !isSingle, tree.panel(id) != nil else { zoomed = nil; return }
+        zoomed = zoomed == id ? nil : id
+        focus(id)
     }
 
     /// ⌘D, ⇧⌘D: a new panel beside the focused one (right, or below), asking what goes in it unless
@@ -191,6 +216,7 @@ final class TouchTiles: TileTree {
     func split(_ id: UUID, _ axis: PanelAxis, before: Bool, content: PanelContent?) {
         let new = Panel(content: content)
         guard tree.split(id, axis, with: new, before: before) else { return }
+        zoomed = nil
         take(new.id)
         persist()
     }
@@ -205,6 +231,7 @@ final class TouchTiles: TileTree {
         if closed.count > 20 { closed.removeFirst() }
         paths[id] = nil
         waiting[id] = nil
+        if zoomed == id || tree.count == 1 { zoomed = nil }
         if focused == id {
             if stacked, let index {
                 take(order[min(index, order.count - 1)].id)       // the stack shows the next one, or the last
@@ -219,6 +246,7 @@ final class TouchTiles: TileTree {
     func reopen() {
         guard let last = closed.popLast() else { return }
         tree.reopen(last, fallback: focused)
+        zoomed = nil
         take(last.panel.id)
         persist()
     }
@@ -253,6 +281,7 @@ final class TouchTiles: TileTree {
             guard let gone = t.close(id), t.split(target, d.axis, with: gone.panel, before: !d.forward) else { return }
             tree = t
         }
+        zoomed = nil
         take(id)
         persist()
     }
@@ -285,6 +314,7 @@ final class TouchTiles: TileTree {
         let had = Set(tree.leaves.map(\.id))
         tree = new
         if tree.panel(focused) == nil { take(tree.leaves.first { $0.content?.kind == .thread }?.id ?? tree.leaves[0].id) }
+        if let z = zoomed, tree.panel(z) == nil || tree.count == 1 { zoomed = nil }
         let here = Set(tree.leaves.map(\.id))
         waiting = waiting.filter { here.contains($0.key) }
         paths = paths.filter { here.contains($0.key) }
@@ -369,6 +399,103 @@ extension TouchTiles {
             }
             return Self.inAgentsThread(agent, beside: beside, viewing: viewing, present: viewing.flatMap { model.threadPresent[$0] } ?? [])
         }
+    }
+}
+
+/// What fingers on a tile mean (James, thread 12433 [12440]): two pinching in close it, two moving together move
+/// it, one held a moment and then dragged opens the ring of kinds (TileRing), and one held still is left to the
+/// menu that's there (a post's, a terminal's selection, the tile's own). The recognizer
+/// (Views/Tiles/TileGestures.swift) asks these as the fingers move; a scroll is a move before the hold.
+enum TileGesture: Equatable {
+    case pinch, move, ring
+
+    /// how long one finger holds before a drag opens the ring
+    static let hold: TimeInterval = 0.3
+    /// how far it may drift while holding: further, sooner, and it's a scroll
+    static let drift: CGFloat = 10
+    /// how far it goes after the hold to open the ring
+    static let ringAfter: CGFloat = 12
+    /// how far two fingers go, closer, apart or together, before it's a pinch, a zoom or a move
+    static let twoAfter: CGFloat = 16
+    /// a pinch let go below this scale closes the tile; above, it springs back
+    static let closeBelow: CGFloat = 0.66
+    /// the least a pinched tile is drawn at
+    static let least: CGFloat = 0.25
+
+    enum Verdict: Equatable {
+        /// it could still be either: wait for more
+        case waiting
+        /// not the tiles': leave it to what's under the fingers
+        case fails
+        case begins(TileGesture)
+    }
+
+    /// One finger, down `held` seconds and `moved` points from where it landed.
+    static func one(held: TimeInterval, moved: CGFloat) -> Verdict {
+        if held < hold { return moved > drift ? .fails : .waiting }
+        return moved >= ringAfter ? .begins(.ring) : .waiting
+    }
+
+    /// Two fingers, `spread` apart now and `spread0` when the second landed, their middle `travel` points from where
+    /// it was then. Closer is a pinch, further apart a zoom (what's under them, not the tile's), and together
+    /// across a move: whichever leads once one passes `twoAfter`.
+    static func two(spread0: CGFloat, spread: CGFloat, travel: CGFloat) -> Verdict {
+        let closer = spread0 - spread
+        if -closer > twoAfter && -closer > travel { return .fails }
+        if closer > twoAfter && closer > travel { return .begins(.pinch) }
+        if travel > twoAfter && travel >= abs(closer) { return .begins(.move) }
+        return .waiting
+    }
+
+    /// The scale a pinched tile is drawn at: the fingers' spread now over at the start, never larger.
+    static func scale(spread0: CGFloat, spread: CGFloat) -> CGFloat {
+        guard spread0 > 0 else { return 1 }
+        return min(1, max(least, spread / spread0))
+    }
+
+    /// Whether a pinch let go at `scale` closes the tile.
+    static func closes(_ scale: CGFloat) -> Bool { scale < closeBelow }
+}
+
+/// The ring a hold and a drag open on a tile (James, 12433 [12440]): what a new tile can show, round the finger,
+/// the first at the top and on clockwise. The slice the finger points to lights; let go on it and a tile of it
+/// opens beside the held one; in the hub, nothing.
+enum TileRing {
+    struct Item: Hashable, Identifiable {
+        let id: String
+        let title: String
+        let symbol: String
+        let content: PanelContent
+    }
+
+    /// at most this many slices: the rest are in "What goes here?"
+    static let most = 8
+    static let radius: CGFloat = 120
+    /// let go within this of the middle: nothing opens
+    static let hub: CGFloat = 40
+
+    /// The app's own kinds, then the extensions' panes a node runs now (as "What goes here?" lists them), up to `most`.
+    static func items(kinds: [PanelKind], menu: [ExtensionPanes.MenuPane]) -> [Item] {
+        let own = kinds.map { Item(id: "kind:\($0.rawValue)", title: $0.title, symbol: $0.symbol, content: PanelContent(kind: $0)) }
+        let panes = menu.map { Item(id: "menu:\($0.id)", title: $0.title, symbol: PanelKind.pane.symbol,
+                                    content: PanelContent(kind: .pane, pane: $0.spec)) }
+        return Array((own + panes).prefix(most))
+    }
+
+    /// The slice of `count` the finger points to from the middle, `dx` right and `dy` down; nil in the hub.
+    static func slice(dx: CGFloat, dy: CGFloat, count: Int) -> Int? {
+        guard count > 0, (dx * dx + dy * dy).squareRoot() > hub else { return nil }
+        let width = 2 * Double.pi / Double(count)
+        // from the top, clockwise on screen (y runs down), the first slice centred on the top
+        var a = atan2(Double(dy), Double(dx)) + .pi / 2 + width / 2
+        a = a.truncatingRemainder(dividingBy: 2 * .pi)
+        if a < 0 { a += 2 * .pi }
+        return min(count - 1, Int(a / width))
+    }
+
+    /// The middle of slice `i` of `count`: radians clockwise from the right (screen angles), the first at the top.
+    static func angle(_ i: Int, of count: Int) -> Double {
+        -Double.pi / 2 + Double(i) * 2 * Double.pi / Double(max(1, count))
     }
 }
 

@@ -294,13 +294,19 @@ struct ReadingLink: Identifiable {
 /// sign-in allowed, which a plain web view isn't).
 struct SafariView: UIViewControllerRepresentable {
     let url: URL
+    /// false: its touches go to what's over it (a page tile without the focus: its cover, TilesView), which they
+    /// otherwise never would, as Safari's own process takes them
+    var touches = true
 
     func makeUIViewController(context: Context) -> SFSafariViewController {
         let safari = SFSafariViewController(url: url)
         safari.dismissButtonStyle = .close
         safari.preferredControlTintColor = UIColor(named: "AccentColor")
+        safari.view.isUserInteractionEnabled = touches
         return safari
     }
 
-    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {}
+    func updateUIViewController(_ controller: SFSafariViewController, context: Context) {
+        if controller.view.isUserInteractionEnabled != touches { controller.view.isUserInteractionEnabled = touches }
+    }
 }

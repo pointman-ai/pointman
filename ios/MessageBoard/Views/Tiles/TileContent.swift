@@ -49,7 +49,8 @@ struct TileContent: View {
             TerminalTile(panel: panel)
         case .page?:
             if let url = panel.content?.url.flatMap(URL.init(string:)) {
-                SafariView(url: url).id(url).ignoresSafeArea(edges: .bottom)
+                // a tile among several without the focus is covered: its touches are the tiles' (TilesView)
+                SafariView(url: url, touches: focused || tiles.isSingle).id(url).ignoresSafeArea(edges: .bottom)
             }
         case .pane?:
             PaneTile(panel: panel)

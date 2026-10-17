@@ -3,6 +3,8 @@ import XCTest
 @testable import Message_Board
 #else
 @testable import MessageBoard
+import SwiftUI
+import UIKit
 #endif
 
 /// The iPad's tiles and the iPhone's stack (MB-290, MB-342): the tree's changes, core's layout adopted
@@ -222,6 +224,130 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(told, 2, "focus isn't part of core's layout")
     }
 
+    // MARK: gestures (James, 12433 [12440])
+
+    /// One finger: a move before the hold is a scroll; held, then dragged far enough, the ring; held still, the menu
+    /// that's there (it waits, and the menu takes the touch).
+    func testOneFingerHeldThenDraggedIsTheRing() {
+        XCTAssertEqual(TileGesture.one(held: 0.1, moved: 4), .waiting, "could be either yet")
+        XCTAssertEqual(TileGesture.one(held: 0.1, moved: 11), .fails, "moved before the hold: a scroll")
+        XCTAssertEqual(TileGesture.one(held: 0.29, moved: 40), .fails)
+        XCTAssertEqual(TileGesture.one(held: 0.35, moved: 6), .waiting, "held, a little drift: still holding")
+        XCTAssertEqual(TileGesture.one(held: 0.35, moved: 12), .begins(.ring))
+        XCTAssertEqual(TileGesture.one(held: 2, moved: 80), .begins(.ring))
+    }
+
+    /// Two fingers: closer is a pinch, further apart a zoom that's the content's, together across a move; whichever
+    /// leads once one passes 16 pt.
+    func testTwoFingersPinchMoveOrLeaveItToTheContent() {
+        XCTAssertEqual(TileGesture.two(spread0: 200, spread: 192, travel: 5), .waiting)
+        XCTAssertEqual(TileGesture.two(spread0: 200, spread: 180, travel: 2), .begins(.pinch))
+        XCTAssertEqual(TileGesture.two(spread0: 200, spread: 220, travel: 2), .fails, "apart: a picture zooms in")
+        XCTAssertEqual(TileGesture.two(spread0: 200, spread: 198, travel: 30), .begins(.move))
+        XCTAssertEqual(TileGesture.two(spread0: 200, spread: 170, travel: 20), .begins(.pinch), "closing faster than moving")
+        XCTAssertEqual(TileGesture.two(spread0: 200, spread: 185, travel: 25), .begins(.move), "moving faster than closing")
+        XCTAssertEqual(TileGesture.two(spread0: 200, spread: 225, travel: 40), .begins(.move), "a move that spreads a little")
+    }
+
+    func testAPinchShrinksTheTileAndClosesItPastTwoThirds() {
+        XCTAssertEqual(TileGesture.scale(spread0: 200, spread: 100), 0.5)
+        XCTAssertEqual(TileGesture.scale(spread0: 200, spread: 300), 1, "never larger")
+        XCTAssertEqual(TileGesture.scale(spread0: 200, spread: 10), TileGesture.least, "never gone under the fingers")
+        XCTAssertEqual(TileGesture.scale(spread0: 0, spread: 50), 1)
+        XCTAssertTrue(TileGesture.closes(0.6))
+        XCTAssertFalse(TileGesture.closes(0.7), "springs back")
+        XCTAssertFalse(TileGesture.closes(1))
+    }
+
+    /// The ring's slices: the first at the top, on clockwise; the hub is nothing; each slice's middle is its own.
+    func testTheRingsSliceIsWhereTheFingerPoints() {
+        XCTAssertEqual(TileRing.slice(dx: 0, dy: -100, count: 4), 0, "up")
+        XCTAssertEqual(TileRing.slice(dx: 100, dy: 0, count: 4), 1, "right")
+        XCTAssertEqual(TileRing.slice(dx: 0, dy: 100, count: 4), 2, "down")
+        XCTAssertEqual(TileRing.slice(dx: -100, dy: 0, count: 4), 3, "left")
+        XCTAssertNil(TileRing.slice(dx: 20, dy: -25, count: 4), "in the hub")
+        XCTAssertNil(TileRing.slice(dx: 0, dy: -100, count: 0))
+        // just either side of the line between the first two of eight, 22.5° clockwise from the top
+        let line = -Double.pi / 2 + Double.pi / 8
+        XCTAssertEqual(TileRing.slice(dx: CGFloat(cos(line - 0.02) * 90), dy: CGFloat(sin(line - 0.02) * 90), count: 8), 0)
+        XCTAssertEqual(TileRing.slice(dx: CGFloat(cos(line + 0.02) * 90), dy: CGFloat(sin(line + 0.02) * 90), count: 8), 1)
+        XCTAssertEqual(TileRing.slice(dx: -5, dy: -100, count: 8), 0, "just left of the top: still the first")
+        for n in 1...8 {
+            for i in 0..<n {
+                let a = TileRing.angle(i, of: n)
+                XCTAssertEqual(TileRing.slice(dx: CGFloat(cos(a) * 80), dy: CGFloat(sin(a) * 80), count: n), i, "slice \(i) of \(n)")
+            }
+        }
+    }
+
+    /// The ring's kinds: the app's own, then the extensions' panes, at most eight.
+    func testTheRingHasTheKindsThenTheExtensionsPanes() {
+        let menu = (1...5).map { ExtensionPanes.MenuPane(ext: "ext\($0)", pane: "screen", title: "Screen \($0)") }
+        let items = TileRing.items(kinds: [.thread, .project, .inbox, .terminal, .accounts], menu: menu)
+        XCTAssertEqual(items.count, TileRing.most)
+        XCTAssertEqual(items.map(\.title), ["Thread", "Project", "Inbox", "Terminal", "Rota", "Screen 1", "Screen 2", "Screen 3"])
+        XCTAssertEqual(items[2].content, PanelContent(kind: .inbox))
+        XCTAssertEqual(items[5].content.kind, .pane)
+        XCTAssertEqual(items[5].content.pane, menu[0].spec)
+        XCTAssertEqual(Set(items.map(\.id)).count, items.count, "each its own")
+    }
+
+    /// A kind let go on: a tile of it beside the held one, on its longer side; an empty held tile takes it itself.
+    func testTheRingOpensBesideTheHeldTile() throws {
+        let t = tiles()
+        t.room = CGSize(width: 1000, height: 700)
+        t.show(thread: 1)
+        t.split(.h, content: .thread(2))
+        let left = try XCTUnwrap(t.order.first?.id), right = t.focused
+        t.open(PanelContent(kind: .inbox), beside: left)
+        XCTAssertEqual(t.tree.shape, "h50(v50(thread,inbox),thread)", "a tall tile: below it, not beside the focused one")
+        XCTAssertEqual(t.focusedPanel?.content?.kind, .inbox, "the new one takes the focus")
+        XCTAssertNotEqual(t.focused, right)
+
+        t.split(.h)                                               // asking what goes in it
+        let empty = t.focused
+        t.focus(left)
+        t.open(PanelContent(kind: .project), beside: empty)
+        XCTAssertEqual(t.count, 4, "the empty tile takes it: no other tile")
+        XCTAssertEqual(t.tree.panel(empty)?.content?.kind, .project)
+        XCTAssertEqual(t.focused, empty)
+
+        t.stacked = true
+        t.open(PanelContent(kind: .terminal), beside: left)
+        XCTAssertTrue(t.stackShown, "on the iPhone the stack comes up on it")
+    }
+
+    /// Full screen from a tile's menu: it fills the room and keeps the focus; a split, a move or closing it puts it back.
+    func testFullScreen() throws {
+        let t = tiles()
+        t.toggleZoom()
+        XCTAssertNil(t.zoomed, "one tile has nothing to fill")
+        t.show(thread: 1)
+        t.split(.h, content: .thread(2))
+        let left = try XCTUnwrap(t.order.first?.id), right = t.focused
+        t.toggleZoom(left)
+        XCTAssertEqual(t.zoomed, left)
+        XCTAssertEqual(t.focused, left, "full screen takes the focus")
+        t.focus(right)
+        XCTAssertEqual(t.zoomed, right, "the focus moved: that one fills the room, as on the Mac")
+        t.toggleZoom(right)
+        XCTAssertNil(t.zoomed, "and back")
+
+        t.toggleZoom(left)
+        t.split(.v)
+        XCTAssertNil(t.zoomed, "a new tile shows them all again")
+        t.toggleZoom(left)
+        t.close(right)
+        XCTAssertEqual(t.zoomed, left, "another closing leaves it full screen")
+        t.close(left)
+        XCTAssertNil(t.zoomed)
+        XCTAssertEqual(t.count, 1)
+        t.split(.h)
+        t.toggleZoom()
+        t.move(t.focused, onto: t.order[0].id, .middle)
+        XCTAssertNil(t.zoomed, "moved: all of them again")
+    }
+
     // MARK: kept
 
     func testKeptBetweenLaunches() {
@@ -313,6 +439,68 @@ final class TouchTilesTests: XCTestCase {
         t.close(pane)
         XCTAssertEqual(left, [pane], "its tile closed")
     }
+
+    #if os(iOS)
+    /// A video pane's tile pinched closed (James, 12433 [12440]) goes as ✕ closes it: its slot is told, so its stream
+    /// stops. A small pinch springs back, and two fingers moving it keep it and its stream. A slice of the ring opens
+    /// a tile beside it; let go in the hub, nothing.
+    func testTheHandsPinchMoveAndOpenThroughTheTiles() {
+        let t = tiles()
+        var left: [UUID] = []
+        t.panesLeft = { left += $0 }
+        t.set(t.focused, content: PanelContent(kind: .pane, pane: Self.screen))
+        let pane = t.focused
+        t.split(.h, content: .thread(1))
+        let thread = t.focused
+        let hands = TileHands()
+        let items = TileRing.items(kinds: [.inbox, .project], menu: [])
+        func step(_ g: TileGesture, _ state: UIGestureRecognizer.State, scale: CGFloat = 1,
+                  at: CGPoint = CGPoint(x: 200, y: 300), moved: CGSize = .zero) {
+            hands.handle(TileTouches.Event(state: state, gesture: g, at: at, moved: moved, scale: scale), panel: pane,
+                         frame: CGRect(x: 0, y: 0, width: 400, height: 600), items: { items },
+                         close: { t.close(pane) }, open: { t.open($0, beside: pane) },
+                         drop: { _ in t.move(pane, onto: thread, .edge(.right)) })
+        }
+
+        step(.move, .began, moved: CGSize(width: 20, height: 0))
+        XCTAssertEqual(hands.lift?.panel, pane, "lifted")
+        step(.move, .changed, moved: CGSize(width: 500, height: 0))
+        XCTAssertEqual(hands.offset(pane), CGSize(width: 500, height: 0), "it follows the fingers")
+        step(.move, .ended)
+        XCTAssertNil(hands.lift)
+        XCTAssertEqual(t.order.last?.id, pane, "dropped on the thread's right")
+        XCTAssertEqual(left, [], "moved: its stream goes on")
+
+        step(.pinch, .began, scale: 0.92, at: CGPoint(x: 100, y: 450))
+        XCTAssertEqual(hands.anchor(pane), UnitPoint(x: 0.25, y: 0.75), "it shrinks toward the fingers")
+        step(.pinch, .changed, scale: 0.8)
+        XCTAssertFalse(hands.closing)
+        step(.pinch, .ended)
+        XCTAssertNil(hands.pinch)
+        XCTAssertNotNil(t.tree.panel(pane), "not far enough: back as it was")
+
+        step(.ring, .began, at: CGPoint(x: 212, y: 300), moved: CGSize(width: 12, height: 0))
+        XCTAssertEqual(hands.ring?.center, CGPoint(x: 200, y: 300), "the ring is where the finger landed")
+        step(.ring, .changed, at: CGPoint(x: 220, y: 300))
+        XCTAssertNil(hands.ring?.lit, "in the hub")
+        step(.ring, .ended, at: CGPoint(x: 220, y: 300))
+        XCTAssertNil(hands.ring)
+        XCTAssertEqual(t.count, 2, "let go in the hub: nothing")
+        step(.ring, .began, at: CGPoint(x: 212, y: 300), moved: CGSize(width: 12, height: 0))
+        step(.ring, .changed, at: CGPoint(x: 200, y: 390))
+        XCTAssertEqual(hands.ring?.lit, 1, "down: the second of two")
+        step(.ring, .ended, at: CGPoint(x: 200, y: 390))
+        XCTAssertEqual(t.count, 3)
+        XCTAssertEqual(t.focusedPanel?.content?.kind, .project, "a project tile beside it")
+
+        step(.pinch, .began, scale: 0.9)
+        step(.pinch, .changed, scale: 0.5)
+        XCTAssertTrue(hands.closing, "past two thirds: let go and it closes")
+        step(.pinch, .ended)
+        XCTAssertNil(t.tree.panel(pane), "pinched closed")
+        XCTAssertEqual(left, [pane], "its slot told once, so its stream stops")
+    }
+    #endif
 
     /// Core's layout followed: a pane it keeps (matched, or moved) stays; one it hasn't goes.
     func testCoresLayoutWithoutAPaneTellsItsSlot() {
