@@ -29,6 +29,7 @@ BAD = {
     "rain size 0": '[[scene.layer]]\nkind = "rain"\ncolor = "#FFFFFF"\nsize = 0',
     "skyline rise": '[[scene.layer]]\nkind = "skyline"\nbase = 1.0\nrise = 1e6\ncolor = "#000000"\nwindow = "#FFFFFF"',
     "flow nan": '[[scene.layer]]\nkind = "flow"\nx = nan\ny = 0.5\nrings = 3\ncolors = ["#FFFFFF"]',
+    "marble far off": '[[scene.layer]]\nkind = "marble"\ncolors = ["#FFFFFF", "#000000"]\nx = 1e300\nscale = nan',
     "25 layers": "\n".join(['[[scene.layer]]\nkind = "stars"\ncount = 1'] * 25),
 }
 

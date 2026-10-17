@@ -63,6 +63,7 @@ final class SceneKindsTests: XCTestCase {
             "blobs": ["colors": cs("#FF5E3A", "#FF2E63"), "count": "6"],
             "grain": ["color": c("#FFFFFF"), "opacity": "0.3"],
             "pixels": ["color": c("#FFB000")],
+            "marble": ["colors": cs("#1A1FFF", "#FF149E", "#FF6B0A"), "specks": c("#33FF59"), "speed": "0.0"],
         ]
     }()
 
@@ -71,6 +72,7 @@ final class SceneKindsTests: XCTestCase {
         ("stars", "twinkle", "true"), ("ribbon", "drift", "0.8"), ("rain", "speed", "6.0"),
         ("flow", "speed", "0.3"), ("grid", "speed", "0.6"), ("scanlines", "roll", "0.2"),
         ("waves", "speed", "1.0"), ("blobs", "speed", "0.5"), ("grain", "speed", "12.0"), ("pixels", "speed", "0.5"),
+        ("marble", "speed", "0.06"),
     ]
 
     /// One frame of a layer over black, as RGBA bytes.
@@ -97,7 +99,7 @@ final class SceneKindsTests: XCTestCase {
     }
 
     func testTheNewKinds() {
-        XCTAssertEqual(Set(SceneKinds.more.map(\.name)), ["flow", "grid", "scanlines", "waves", "blobs", "grain", "pixels"])
+        XCTAssertEqual(Set(SceneKinds.more.map(\.name)), ["flow", "grid", "scanlines", "waves", "blobs", "grain", "pixels", "marble"])
         XCTAssertEqual(Set(needs.keys), Set(SceneKinds.all.keys), "a kind here for each kind there")
     }
 
@@ -134,6 +136,24 @@ final class SceneKindsTests: XCTestCase {
         values["goo"] = "true"
         let merged = try frame(layer("blobs", values), time: 0)
         XCTAssertGreaterThan(between(merged), 200, "joined")
+    }
+
+    /// Marble's paint, drawn by the GPU: its keys do what they say. More `cover` is more paint, `calm` keeps
+    /// the top dark, `specks` add light, another `seed` is another picture, and it flows by default
+    /// (`speed` 0.06, so a file that leaves it out says `motion = true`).
+    func testMarbleKeys() throws {
+        let base = needs["marble"]!
+        func with(_ more: [String: String]) throws -> SceneLayer { try layer("marble", base.merging(more) { $1 }) }
+        func light(_ bytes: [UInt8], rows: Range<Int> = 0..<160) -> Int {
+            rows.reduce(0) { sum, y in (0..<120).reduce(sum) { sum, x in let i = (y * 120 + x) * 4; return sum + Int(bytes[i]) + Int(bytes[i + 1]) + Int(bytes[i + 2]) } }
+        }
+        XCTAssertGreaterThan(lit(try frame(with(["cover": "1.0"]), time: 0)), lit(try frame(with(["cover": "0.0"]), time: 0)) + 2000)
+        let top = 0..<40
+        XCTAssertLessThan(light(try frame(with(["calm": "1.0"]), time: 0), rows: top),
+                          light(try frame(with([:]), time: 0), rows: top) / 4, "calm keeps the top dark")
+        XCTAssertGreaterThan(light(try frame(with([:]), time: 0)), light(try frame(with(["specks": "\"\""]), time: 0)), "specks add light")
+        XCTAssertTrue(try frame(with(["seed": "1"]), time: 0) != frame(with([:]), time: 0), "another seed, another picture")
+        XCTAssertEqual(try layer("marble", ["colors": "[\"#1A1FFF\", \"#FF149E\"]"]).number("speed"), 0.06)
     }
 
     /// Rain's glyphs, laid out once and kept, draw as they did laid out each time.
@@ -213,6 +233,7 @@ final class SceneKindsTests: XCTestCase {
 /// TEST_RUNNER_SCENE_BENCH set (`all`, or theme ids with commas), best on the simulator in Release, and prints
 /// a SCENEBENCH line for each theme and size: on screen, moving as ThemeScene draws it, how much of the time
 /// the main thread was busy and its longest busy stretch; off screen, each layer's frame and the whole scene's.
+/// TEST_RUNNER_SCENE_BENCH_SECONDS sets how long each runs on screen (2 s), long enough to watch its GPU from outside.
 @MainActor
 final class SceneSpeedTests: XCTestCase {
     private struct Size {
@@ -344,6 +365,7 @@ final class SceneSpeedTests: XCTestCase {
 
     func testSceneFrameTimes() async throws {
         let themes = try themes()
+        let seconds = Double(ProcessInfo.processInfo.environment["SCENE_BENCH_SECONDS"] ?? "") ?? 2
         func ms(_ v: Double) -> String { String(format: "%.1f", v) }
         print("SCENEBENCH theme size onscreen-busy% onscreen-longest-ms onscreen-fps | offscreen-ms: all, then each layer")
         for theme in themes {
@@ -351,7 +373,7 @@ final class SceneSpeedTests: XCTestCase {
             for size in sizes {
                 var line = "SCENEBENCH \(theme.id) \(size.name)"
                 if size.name != "ipad" {               // the iPhone's screen is 3x; the iPad's own size runs off screen only
-                    let (busy, longest, fps) = try await onScreen(theme, size.size, seconds: 2)
+                    let (busy, longest, fps) = try await onScreen(theme, size.size, seconds: seconds)
                     line += " \(Int((busy * 100).rounded()))% \(ms(longest * 1000)) \(Int(fps.rounded()))fps"
                 } else {
                     line += " - - -"

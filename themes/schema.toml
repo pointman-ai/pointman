@@ -216,3 +216,20 @@ keys.top = { type = "number", default = 0, min = -1, max = 2, doc = "The band th
 keys.bottom = { type = "number", default = 1, min = -1, max = 2 }
 keys.blend = { type = "enum", default = "normal", values = ["normal", "add", "screen", "multiply"], doc = "How they go over what's below (multiply: inks overprinting)" }
 keys.speed = { type = "number", default = 0, min = -10, max = 10, doc = "A ripple running through them (moves)" }
+
+[layer.marble]
+doc = "Fluorescent paint folding through itself, its bands each turning into the next, drawn by the GPU (Blacklight's). It adds its light to what's below, so the sky shows between the bands"
+keys.colors = { type = "colors", required = true, min = 2, max = 12, doc = "The paint's bands, in order" }
+keys.sharp = { type = "number", default = 0.82, min = 0, max = 1, doc = "How quickly a band turns into the next (1: hard)" }
+keys.scale = { type = "number", default = 1.7, min = 0.2, max = 8, doc = "Larger is finer" }
+keys.warp = { type = "number", default = 4.0, min = 0, max = 8, doc = "How far it folds through itself" }
+keys.cover = { type = "number", default = 0.5, min = 0, max = 1, doc = "How much of the scene is paint" }
+keys.x = { type = "number", default = 0.62, min = -1, max = 2, doc = "The fold's centre, across" }
+keys.y = { type = "number", default = 1.15, min = -1, max = 2, doc = "The fold's centre, down" }
+keys.swirl = { type = "number", default = 1.1, min = 0, max = 4, doc = "How hard it folds round that point" }
+keys.glow = { type = "number", default = 0.9, min = 0, max = 2, doc = "The hot cores' brightness" }
+keys.specks = { type = "color", default = "", doc = "Specks caught in the paint, in this colour; left out, none" }
+keys.sparks = { type = "color", default = "", doc = "Smaller sparks on the paint, in this colour; left out, none" }
+keys.calm = { type = "number", default = 0, min = 0, max = 1, doc = "How dark the top stays, where Today's numbers sit" }
+keys.speed = { type = "number", default = 0.06, min = -1, max = 1, doc = "How fast it flows (moves)" }
+keys.seed = { type = "int", default = 0, min = 0, max = 1000000, doc = "Another picture of the same paint" }

@@ -1,7 +1,7 @@
 import SwiftUI
 
 // The scene layer kinds beyond today's (MB-381, docs/dev/themes.md › Scene layers): flow, grid,
-// scanlines, waves, blobs, grain, pixels. Each is a SceneKind (SceneLayers.swift) whose keys are a
+// scanlines, waves, blobs, grain, pixels, marble. Each is a SceneKind (SceneLayers.swift) whose keys are a
 // `[layer.<kind>]` in themes/schema.toml, which fills in their defaults. The theme gallery draws the same
 // with the same numbers (docs/dev/tools/themes/scene.js), so keep the two in step. Shared with the Mac.
 //
@@ -9,7 +9,7 @@ import SwiftUI
 // and what can be made once (grain's tile) is made once.
 
 extension SceneKinds {
-    static let more = [flow, grid, scanlines, waves, blobs, grain, pixels]
+    static let more = [flow, grid, scanlines, waves, blobs, grain, pixels, marble]
 
     /// Rings round a centre (often off the scene), glowing, coloured by angle (thread 5827 [6198]'s
     /// picture): `colors` spread over `sweep` degrees clockwise from `angle` (0 to the right, -90 straight
@@ -272,6 +272,33 @@ extension SceneKinds {
         var ctx = ctx
         ctx.blendMode = blend(layer.string("blend"))
         ctx.fill(dots, with: .color(layer.color("color")))
+    }
+
+    /// Fluorescent paint folding through itself (Blacklight's: #youtube "ideas" 3621 [12493]), drawn by the
+    /// GPU (Marble.metal, which scene.js's WebGL matches number for number). `colors` are its bands in order,
+    /// `cover` how much of the scene is paint, `x` and `y` the point it folds round and `swirl` how hard,
+    /// `calm` keeps the top dark. Its light adds to what's below, so the sky shows between the bands.
+    /// Moving, it flows, `speed` a second. Its clock starts at 20 seconds, as the page James picked it
+    /// from did, so its still frame is that page's first.
+    static let marble = SceneKind(name: "marble") { ctx, size, layer, time in
+        let bands = rgba(layer, "colors")
+        guard bands.count > 1, size.width > 0, size.height > 0 else { return }
+        func dots(_ key: String) -> Shader.Argument {
+            guard case .color(let c) = layer.values[key] else { return .float4(0, 0, 0, 0) }
+            let v = c.components
+            return .float4(v.x, v.y, v.z, v.w)
+        }
+        let seed = Double(layer.heldInt("seed"))
+        let paint = ShaderLibrary.marble(
+            .float4(size.width, size.height, (time + 20) * layer.held("speed"), layer.held("calm")),
+            .float4(layer.held("scale"), layer.held("warp"), layer.held("sharp"), 0.75 - 0.5 * layer.held("cover")),
+            .float4(layer.held("x"), layer.held("y"), layer.held("swirl"), layer.held("glow")),
+            .float2(fract(seed * 0.618034) * 64, fract(seed * 0.414214) * 64),
+            dots("specks"), dots("sparks"),
+            .floatArray(bands.flatMap { [Float($0.x), Float($0.y), Float($0.z), Float($0.w)] }))
+        var lit = ctx
+        lit.blendMode = .plusLighter
+        lit.fill(Path(CGRect(origin: .zero, size: size)), with: .style(paint))
     }
 
     // MARK: the kinds' helpers
