@@ -156,6 +156,20 @@ final class SceneKindsTests: XCTestCase {
         XCTAssertEqual(try layer("marble", ["colors": "[\"#1A1FFF\", \"#FF149E\"]"]).number("speed"), 0.06)
     }
 
+    /// Marble alone is soft (thread 3621 [12584]): ThemeScene draws it on its own at half resolution, and the
+    /// other layers together between soft ones, the first run over the sky.
+    func testSoftLayersDrawOnTheirOwn() throws {
+        XCTAssertEqual(SceneKinds.all.values.filter(\.soft).map(\.name), ["marble"])
+        let stars = try layer("stars", needs["stars"]!), marble = try layer("marble", needs["marble"]!)
+        func shape(_ layers: [SceneLayer]) -> [String] {
+            SceneKinds.runs(layers).map { ($0.soft ? "soft:" : "") + $0.layers.map(\.kind).joined(separator: ",") }
+        }
+        XCTAssertEqual(shape([]), [""], "one run, the sky's")
+        XCTAssertEqual(shape([stars, stars]), ["stars,stars"])
+        XCTAssertEqual(shape([marble]), ["", "soft:marble"])
+        XCTAssertEqual(shape([stars, marble, stars, stars, marble]), ["stars", "soft:marble", "stars,stars", "soft:marble"])
+    }
+
     /// Rain's glyphs, laid out once and kept, draw as they did laid out each time.
     func testRainKeepsItsGlyphs() throws {
         let rain = try layer("rain", needs["rain"]!)
