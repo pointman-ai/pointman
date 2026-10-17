@@ -125,6 +125,110 @@ final class VideoPaneTests: XCTestCase {
         XCTAssertEqual(ExtensionPanes.menu.map(\.id), ["cam/live", "rota/board"], "a running node with no machine named still lists")
     }
 
+    // MARK: - opening one
+
+    /// Screen as James's iPad had it (thread 11576 [12421]): kept here as not video, so it went plain and core
+    /// refused it. The list learned again says video, so it opens as video, and from then on at once.
+    func testAStaleFormatOpensAsVideoWhenThePlainOpenFails() async throws {
+        let restore = Self.keepPanes()
+        defer { restore() }
+        ExtensionPanes.formats = ["screen/live": "blocks"]
+        let r = PaneRequest(ext: "screen", open: "live", target: .object([:]))
+        var asked: [String] = []
+        func open() async throws -> PaneOpened {
+            try await AppModel.openPane(r, list: {
+                asked.append("list")
+                return try Self.screen(format: "video")
+            }, plain: {
+                asked.append("plain")
+                throw APIError.http(422, "machine: a video pane's key is sealed to one machine: name it")
+            }, video: {
+                asked.append("video")
+                return PaneOpened(id: "pane_451", extension: "screen", open: "live", machine: "mac-m4", format: .video)
+            })
+        }
+        let opened = try await open()
+        XCTAssertEqual(opened.id, "pane_451")
+        XCTAssertEqual(asked, ["plain", "list", "video"])
+        XCTAssertEqual(ExtensionPanes.format("screen", "live"), .video, "learned for next time")
+        asked = []
+        _ = try await open()
+        XCTAssertEqual(asked, ["video"])
+    }
+
+    /// A format the app doesn't know and can't learn says why, rather than going plain
+    func testAFormatThatCantBeLearnedSaysWhy() async throws {
+        let restore = Self.keepPanes()
+        defer { restore() }
+        ExtensionPanes.formats = [:]
+        var asked: [String] = []
+        do {
+            _ = try await AppModel.openPane(PaneRequest(ext: "screen", open: "live", target: .object([:])), list: {
+                asked.append("list")
+                throw URLError(.timedOut)
+            }, plain: {
+                asked.append("plain")
+                return PaneOpened(id: "pane_1", extension: "screen")
+            }, video: {
+                asked.append("video")
+                return PaneOpened(id: "pane_2", extension: "screen")
+            })
+            XCTFail("opened")
+        } catch let e as TerminalProblem {
+            XCTAssertEqual(e.message, "Couldn't tell whether it's a video pane: The board isn't answering.")
+        }
+        XCTAssertEqual(asked, ["list"])
+    }
+
+    /// A pane that isn't video keeps its own failure: the list learned again once, or not at all when it was just
+    /// learned; and so does one whose list doesn't come the second time
+    func testAPlainPanesFailureStands() async throws {
+        let restore = Self.keepPanes()
+        defer { restore() }
+        for (kept, listed, expected) in [(true, true, ["plain", "list"]), (true, false, ["plain", "list"]), (false, true, ["list", "plain"])] {
+            ExtensionPanes.formats = kept ? ["screen/live": "blocks"] : [:]
+            var asked: [String] = []
+            do {
+                _ = try await AppModel.openPane(PaneRequest(ext: "screen", open: "live", target: .object([:])), list: {
+                    asked.append("list")
+                    guard listed else { throw URLError(.timedOut) }
+                    return try Self.screen(format: "blocks")
+                }, plain: {
+                    asked.append("plain")
+                    throw APIError.http(404, "No node runs screen now.")
+                }, video: {
+                    asked.append("video")
+                    return PaneOpened(id: "pane_2", extension: "screen")
+                })
+                XCTFail("opened")
+            } catch APIError.http(let status, _) {
+                XCTAssertEqual(status, 404, "core's own")
+            }
+            XCTAssertEqual(asked, expected)
+        }
+    }
+
+    /// screen's extensions list, its live pane in `format`
+    private static func screen(format: String) throws -> [BoardV1.Extension] {
+        let json = """
+        [{"id": "screen", "name": "Screen", "version": "0.1.0", "settings": {},
+          "nodes": [{"node": "node_1", "machine": "mac-m4", "state": "running"}],
+          "panes": [{"id": "live", "title": "Screen", "format": "\(format)", "opens": ["menu"]}]}]
+        """
+        return try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
+    }
+
+    /// What ExtensionPanes holds, and keeps in UserDefaults, put back after a test
+    private static func keepPanes() -> () -> Void {
+        let before = (ExtensionPanes.onLink, ExtensionPanes.menu, ExtensionPanes.formats, ExtensionPanes.running)
+        let keys = ["extensionLinkPanes", "extensionMenuPanes", "extensionPaneFormats", "extensionMachines"]
+        let saved = keys.map { UserDefaults.standard.object(forKey: $0) }
+        return {
+            (ExtensionPanes.onLink, ExtensionPanes.menu, ExtensionPanes.formats, ExtensionPanes.running) = before
+            for (key, value) in zip(keys, saved) { UserDefaults.standard.set(value, forKey: key) }
+        }
+    }
+
     // MARK: - a pane's session
 
     func testTheSessionCarriesTheFeed() throws {
