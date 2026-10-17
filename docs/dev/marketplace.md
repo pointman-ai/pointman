@@ -41,12 +41,14 @@ version and for us.
   who added it (gtm, [12545]). The crawler reads it from main. A public repo where publishers can ask by
   pull request is James's call. Every extension of a verified publisher shows the badge. The block list is
   the same file's `[blocked]`.
-- **Installing** (the decision is James's; this is the proposal):
-  - `official` and `verified`: any workspace owner adds them in one step, as official ones are added now.
-  - `community`: the owner confirms an "unverified publisher" warning first.
-
-  Core's `MB_EXTENSION_OWNERS` keeps the rule for repos outside the index; the index is how a publisher
-  gets past it.
+- **Installing** (James, [12616]: "warning for community"):
+  - `official` and `verified`: one step for anyone who may change the catalogue (owners, admins, the
+    workspace's nodes), as official ones are added now.
+  - `community`: only after an owner confirms an "unverified publisher" warning. Nodes and agents can't do
+    it on their own.
+  - Repos the index doesn't list (or blocks) install only as `MB_EXTENSION_OWNERS` allows, as before.
+- **Official repos are public** (James, [12616]); 17 Oct, pointman-ai's extension repos went public after a
+  scan of their whole history for secrets.
 
 ## The API (api.pointman.ai, public, no sign-in, cached for 5 minutes, CORS open)
 
@@ -98,10 +100,24 @@ These fields are everything the apps and the site show; nothing else needs fetch
 
 ## Installing from it
 
-- **In the apps:** Install adds the repo to the workspace's catalogue
-  (`POST /v1/workspaces/{ws}/extensions {"repo": …}`, as `pointman add owner/repo` does now), then installs it on
-  the nodes the person picks (all by default). A community one shows the warning first. Update and Remove
-  are core's existing calls.
+Core's add (`POST /v1/workspaces/{ws}/extensions {"repo", "tag"?, "allow_unverified"?}`) asks the index about a
+repo outside `MB_EXTENSION_OWNERS`, at `GET {MB_MARKETPLACE_URL}/v1/marketplace/repos/{owner}/{repo}` (its card,
+404 when it isn't listed; `MB_MARKETPLACE_URL` defaults to https://api.pointman.ai):
+
+| The index says | Core |
+|---|---|
+| `official` or `verified` | adds it, as now |
+| `community`, and `allow_unverified` from an owner or admin (a person, not a node) | adds it, audited as `extension.unverified_added` |
+| `community` otherwise | 409 `unverified_publisher`, with `{publisher, repo, tier}`, so the caller can ask |
+| not listed or blocked | `MB_EXTENSION_OWNERS` decides, as before |
+
+- **Fetching:** a public repo's release and assets come from GitHub's public API and asset URLs, with no App
+  installation needed; a private one still goes through the App.
+- **In the apps:** Install, then the trust card; a community extension shows the warning, and its confirm sends
+  `allow_unverified: true`. Then installing on nodes, as now. Update and Remove are core's existing calls.
+- **From the CLI:** `pointman add owner/repo`. On `unverified_publisher` it shows the warning and asks for the
+  owner's approval through the existing "this acts as you" card on their device (the CLI holds a node's
+  token, so a card is how it tells a person from an agent), then adds it with that approval.
 - **On the web:** each page shows the `pointman add owner/repo` line and an **Open in Pointman** button,
   `pointman://extensions/{publisher}/{id}`. The apps open it on that extension's page in the manager, ready
   to install.
