@@ -181,6 +181,13 @@ source = "ios/MessageBoard/Support/SignIn.swift"
 debug = true
 
 [[group.setting]]
+key = "MarketplaceURL"
+type = "url"
+default = "https://api.pointman.ai"
+doc = "The extensions marketplace's address, in place of api.pointman.ai: a stand-in's (ios/Tools/marketplace/stand-in.py) or staging's."
+source = "ios/MessageBoard/Marketplace/MarketplaceStore.swift"
+
+[[group.setting]]
 key = "GanttToday"
 type = "string"
 doc = "Pins today's date (`YYYY-MM-DD`) in the timeline, for screenshots."

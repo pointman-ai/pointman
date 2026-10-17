@@ -21,6 +21,7 @@ struct RootView: View {
         .onOpenURL { url in
             if SettingsNav.shared.open(url) { return }   // pointman://settings/<page>[#<item>]
             if let id = AppModel.terminalID(in: url) { showTerminal(id); return }   // pointman://terminal/term_42
+            if let link = Marketplace.Link(url) { openExtensions(link); return }    // pointman://extensions[/<publisher>/<id>]
             if let link = model.handle(url: url) { pairing = link }
         }
         .sheet(item: $pairing) { request in
@@ -56,6 +57,10 @@ struct RootView: View {
             }
             if let link = WorkspaceLink(url) {            // pointman://workspace/<name>: signed in to it
                 model.openWorkspace(link)
+                return .handled
+            }
+            if let link = Marketplace.Link(url) {         // pointman://extensions[/<publisher>/<id>]: the manager
+                openExtensions(link)
                 return .handled
             }
             if let page = Docs.page(for: url) {           // our docs, rendered in the app
@@ -95,6 +100,11 @@ struct RootView: View {
     /// it), else in the sheet; anywhere else, why it can't.
     private func showTerminal(_ id: String) {
         model.showTerminal(id) { tiles.show(terminal: $0.id.uuidString) }
+    }
+
+    /// The extensions manager, on a link's page: a tile on the iPad, the panes' stack on the iPhone.
+    private func openExtensions(_ link: Marketplace.Link) {
+        withAnimation(.snappy(duration: 0.2)) { tiles.openExtensions(link.page) }
     }
 }
 

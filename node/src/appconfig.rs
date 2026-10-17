@@ -592,7 +592,7 @@ pub fn checked(edits: &Map<String, Value>, layers: &Layers, on: Option<&str>) ->
 /// Where an action's keys are taken, if only in one place: the thread list, a selected post, the sidebar, a
 /// file open full size (core's keybindings.place).
 pub fn key_place(action_id: &str) -> Option<&str> {
-    const PLACES: [&str; 4] = ["list", "post", "sidebar", "files"];
+    const PLACES: [&str; 5] = ["list", "post", "sidebar", "files", "extensions"];
     let first = action_id.split('.').next().unwrap_or_default();
     PLACES.contains(&first).then_some(first)
 }

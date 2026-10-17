@@ -175,6 +175,23 @@ final class Panels: TileTree {
         open(content, from: tree.leaves.first { $0.content == .thread(thread) }?.id)
     }
 
+    // MARK: the extensions manager
+
+    /// The extensions manager (James, thread 9921 [12540]), on `listing`'s page (`publisher/id`: a
+    /// pointman://extensions link), else Browse: the Extensions panel there is takes it, else a new one where there's
+    /// room. It takes the focus.
+    func openExtensions(_ listing: String?) {
+        if let listing { MarketplaceLinks.shared.ask(listing) }
+        if let there = tree.leaves.first(where: { $0.content?.kind == .extensions }) {
+            if listing != nil { tree.set(there.id, content: PanelContent(kind: .extensions, listing: listing)) }
+            if zoomed != nil { zoomed = nil }
+            focus(there.id)
+            persist()
+            return
+        }
+        open(PanelContent(kind: .extensions, listing: listing))
+    }
+
     // MARK: splitting, closing, moving
 
     /// A panel opened with no side named (⌘D's New Panel, a terminal, a page, an extension's pane, Open in a

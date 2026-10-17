@@ -38,6 +38,11 @@ struct TileContent: View {
             }
         case .inbox?:
             InboxView()
+        case .extensions?:
+            // the extensions manager (James, thread 9921 [12540]), on its page for a link's `listing`
+            ExtensionsManager(start: panel.content?.listing, focusWhen: false,
+                              opened: { [tiles, id = panel.id] page in tiles.set(id, content: PanelContent(kind: .extensions, listing: page)) })
+                .background { SkyBackground() }
         case .file?, .artifact?:
             if let asset = panel.content?.asset {
                 AssetDetailView(assetId: asset, initialVersion: panel.content?.version)
@@ -118,7 +123,7 @@ struct TileChooser: View {
     @Environment(TouchTiles.self) private var tiles
     let panel: Panel
 
-    static let kinds: [PanelKind] = [.thread, .project, .inbox, .terminal, .accounts]
+    static let kinds: [PanelKind] = [.thread, .project, .inbox, .terminal, .accounts, .extensions]
 
     var body: some View {
         VStack(spacing: Space.m) {
