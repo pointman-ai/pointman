@@ -263,7 +263,7 @@ GET/PUT /v1/workspaces/{ws}/layout
 - A layout names how to open each pane, never a pane's id. Opening one opens fresh panes, so a layout
   is safe to share, and an agent can arrange one for a task ("this thread, its PR, its agent's
   terminal"; [Agents drive panes](#agents-drive-panes)).
-- Native kinds, core's own data drawn by the apps: `thread`, `project` (the Project pane: `{project: key}`, a native project or one an extension serves, MB-376; none while it's picking), `terminal`, `inbox`, `asset` (a file or artifact on the board) and `page` (a docs or Spacesheep page by its https:// url, until the spacesheep extension serves pages as panes; loupe, 5179 [5264]).
+- Native kinds, core's own data drawn by the apps: `thread`, `project` (the Project pane: `{project: key}`, a native project or one an extension serves, MB-376; none while it's picking), `terminal`, `inbox`, `asset` (a file or artifact on the board) `page` (a docs or Spacesheep page by its https:// url, until the spacesheep extension serves pages as panes; loupe, 5179 [5264]) and `extensions` (the apps' extensions manager: `{listing: "publisher/id"}` opens it on that extension's marketplace page, none on the list; thread 9921).
 - `version` guards against two saves crossing (two devices that share, or a device and an agent): a 409
   carries the newer layout.
 - **Each device keeps its own panes** (James, thread 7235 [7331]). Only the devices their person set to

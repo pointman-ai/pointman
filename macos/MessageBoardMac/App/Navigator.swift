@@ -179,6 +179,10 @@ final class Navigator {
             workspaceLink?(link)
             return true
         }
+        if let link = Marketplace.Link(url) {            // pointman://extensions[/<publisher>/<id>]: the manager
+            withAnimation(.snappy(duration: 0.2)) { panels.openExtensions(link.page) }
+            return true
+        }
         if let page = Docs.page(for: url) {              // our docs and Spacesheep's pages, in the app
             openPage(page)
             return true

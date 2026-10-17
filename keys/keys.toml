@@ -662,6 +662,106 @@ keys = ["h", "left"]
 doc = "The thread's previous file"
 on = ["mac"]
 
+# The extensions manager (extensions.*): its list and an extension's page
+
+[[action]]
+id = "extensions.next"
+name = "Next Extension"
+keys = ["j", "down"]
+doc = "The next row, or on a page its next part"
+on = ["mac"]
+
+[[action]]
+id = "extensions.previous"
+name = "Previous Extension"
+keys = ["k", "up"]
+doc = "The row before, or on a page its part before"
+on = ["mac"]
+
+[[action]]
+id = "extensions.first"
+name = "Top of the Extensions"
+keys = ["g>g", "home"]
+doc = "The first row, or a page's top"
+on = ["mac"]
+
+[[action]]
+id = "extensions.last"
+name = "Bottom of the Extensions"
+keys = ["shift+g", "end"]
+doc = "The last row loaded, or a page's end"
+on = ["mac"]
+
+[[action]]
+id = "extensions.open"
+name = "Open Its Page"
+keys = ["l", "enter"]
+doc = "Its page: what it does and can do, its README and versions"
+on = ["mac"]
+
+[[action]]
+id = "extensions.back"
+name = "Back to the Extensions"
+keys = ["h", "left"]
+doc = "From its page back to the list"
+on = ["mac"]
+
+[[action]]
+id = "extensions.install"
+name = "Install"
+keys = ["i"]
+doc = "Install it, on every machine or the one picked"
+on = ["mac"]
+
+[[action]]
+id = "extensions.machine"
+name = "Pick the Machines"
+keys = ["m"]
+doc = "Where Install puts it: every machine, then each online one in turn"
+on = ["mac"]
+
+[[action]]
+id = "extensions.update"
+name = "Update"
+keys = ["u"]
+doc = "Update it to the marketplace's newest on every machine it's on"
+on = ["mac"]
+
+[[action]]
+id = "extensions.remove"
+name = "Remove"
+keys = ["d>d", "delete"]
+doc = "Remove it from every machine, asking first"
+on = ["mac"]
+
+[[action]]
+id = "extensions.tier"
+name = "Next Tier"
+keys = ["t"]
+doc = "Show only Pointman's, verified or community ones, in turn, then all"
+on = ["mac"]
+
+[[action]]
+id = "extensions.kind"
+name = "Next Kind"
+keys = ["c"]
+doc = "Show only one kind (panes, MCP servers, behaviours…), in turn, then all"
+on = ["mac"]
+
+[[action]]
+id = "extensions.sort"
+name = "Next Sort"
+keys = ["s"]
+doc = "Sort by relevance, popular, updated or name"
+on = ["mac"]
+
+[[action]]
+id = "extensions.search"
+name = "Search"
+keys = ["/"]
+doc = "Back to typing in the search"
+on = ["mac"]
+
 # Panels: Ghostty's keys and Neovim's ctrl+w ones
 
 [[action]]

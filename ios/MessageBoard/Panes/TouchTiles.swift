@@ -165,6 +165,20 @@ final class TouchTiles: TileTree {
         open(content)
     }
 
+    /// The extensions manager (James, thread 9921 [12540]) on `listing`'s page (`publisher/id`: a
+    /// pointman://extensions link), else Browse: the Extensions tile there is takes it, else a new one, in front (on
+    /// the iPhone the stack comes up on it).
+    func openExtensions(_ listing: String?) {
+        if let listing { MarketplaceLinks.shared.ask(listing) }
+        if let there = tree.leaves.first(where: { $0.content?.kind == .extensions }) {
+            if listing != nil { set(there.id, content: PanelContent(kind: .extensions, listing: listing)) }
+            focus(there.id)
+        } else {
+            newPane(PanelContent(kind: .extensions, listing: listing))
+        }
+        if stacked { stackShown = true }
+    }
+
     /// A sign-in's page, once its value is stored (James, Rota thread 8028): each page tile showing that link
     /// closes.
     func closePages(showing link: String) {

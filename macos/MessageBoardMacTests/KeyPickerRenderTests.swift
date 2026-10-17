@@ -29,7 +29,7 @@ final class KeyPickerRenderTests: XCTestCase {
         try await render("keys-which-project", KeyPicker(title: "Which project?", prompt: "Find a project",
                                                          rows: ProjectChooser.rows(projects), focusWhen: false, pick: { _, _ in }),
                          size: CGSize(width: 460, height: 380))
-        let kinds: [PanelKind] = [.thread, .project, .accounts, .terminal, .file, .artifact, .inbox]
+        let kinds: [PanelKind] = [.thread, .project, .accounts, .terminal, .file, .artifact, .inbox, .extensions]
         let rows = kinds.map { KeyPick(id: $0.rawValue, title: $0.title, mark: .symbol($0.symbol),
                                        unavailable: [.file, .artifact].contains($0) ? "from a post's file" : nil) }
         try await render("keys-what-goes-here", KeyPicker(title: "What goes here?", prompt: "Find what goes here", rows: rows,

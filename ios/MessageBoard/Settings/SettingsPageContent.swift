@@ -46,6 +46,11 @@ struct SettingsPageContent: View {
             AgentPanesSection()
             #endif
             ExtensionsSection()
+            #if os(macOS)
+            if !SettingsNav.shared.form { MarketplaceSection() }
+            #else
+            MarketplaceSection()
+            #endif
         case .security:
             MachinesSection()
             VaultSection()

@@ -1,0 +1,2772 @@
+{
+ "extensions": [
+  {
+   "id": "cam",
+   "publisher": "pointman-ai",
+   "name": "Camera",
+   "repo": "pointman-ai/pointman-cam",
+   "summary": "Stills, clips and a live pane from any camera this machine can see.",
+   "version": "0.1.1",
+   "tier": "official",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "pane",
+    "video",
+    "commands"
+   ],
+   "publisher_name": "Pointman",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/pointman-ai.png",
+   "platforms": [
+    "macos-arm64",
+    "macos-x86_64",
+    "linux-x86_64",
+    "linux-arm64"
+   ],
+   "icon": "{base}/v1/marketplace/icons/pointman-ai/cam.png",
+   "stars": 12,
+   "updated_at": "2026-10-17T00:20:00Z",
+   "install": "pointman add pointman-ai/pointman-cam",
+   "readme": "# Camera\n\nStills, clips and a live pane from any camera this machine can see.\n\n![Camera in a pane]({base}/v1/marketplace/media/pointman-ai/cam/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add pointman-ai/pointman-cam`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add pointman-ai/pointman-cam\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/cam) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "cam.list",
+      "title": "Cameras"
+     },
+     {
+      "kind": "cam.still",
+      "title": "Take a still"
+     },
+     {
+      "kind": "cam.clip",
+      "title": "Record a clip"
+     }
+    ],
+    "panes": [
+     {
+      "id": "live",
+      "title": "Camera",
+      "format": "video"
+     }
+    ],
+    "settings": {
+     "type": "object",
+     "properties": {
+      "device": {
+       "type": "string",
+       "title": "Camera",
+       "default": "",
+       "description": "The camera to use when none is named: its number or any part of its name (/cam list has them). Empty: the likeliest real one, a camera in PC Remote mode first and a virtual one last."
+      },
+      "audio": {
+       "type": "string",
+       "title": "Sound",
+       "default": "camera",
+       "description": "The live pane's sound: camera (the camera's own microphone, if it has one), none, or a microphone's number or any part of its name (/cam list has them)"
+      },
+      "fps": {
+       "type": "integer",
+       "title": "Frames a second",
+       "minimum": 1,
+       "maximum": 60,
+       "default": 15,
+       "description": "For the live pane and clips"
+      },
+      "width": {
+       "type": "integer",
+       "title": "Width",
+       "minimum": 160,
+       "maximum": 3840,
+       "default": 1280,
+       "description": "The most pixels across, for stills, clips and the live pane (never more than the camera's own)"
+      },
+      "quality": {
+       "type": "integer",
+       "title": "JPEG quality",
+       "minimum": 2,
+       "maximum": 31,
+       "default": 5,
+       "description": "ffmpeg's -q:v for stills and the live pane: lower is better and bigger"
+      }
+     }
+    },
+    "credentials": [],
+    "permissions": {
+     "network": false,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.1.1",
+     "tag": "v0.1.1",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.1.0",
+     "tag": "v0.1.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.1.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": "https://pointman.ai/extensions/pointman-ai/cam",
+   "keywords": [
+    "cam",
+    "process",
+    "camera",
+    "video"
+   ]
+  },
+  {
+   "id": "rota",
+   "publisher": "pointman-ai",
+   "name": "Rota",
+   "repo": "pointman-ai/pointman-rota",
+   "summary": "Claude accounts taken in turns: each run starts on the account with the most room left.",
+   "version": "0.13.0",
+   "tier": "official",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "pane",
+    "commands"
+   ],
+   "publisher_name": "Pointman",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/pointman-ai.png",
+   "platforms": [
+    "macos-arm64",
+    "macos-x86_64",
+    "linux-x86_64",
+    "linux-arm64"
+   ],
+   "icon": "{base}/v1/marketplace/icons/pointman-ai/rota.png",
+   "stars": 41,
+   "updated_at": "2026-10-16T01:20:00Z",
+   "install": "pointman add pointman-ai/pointman-rota",
+   "readme": "# Rota\n\nClaude accounts taken in turns: each run starts on the account with the most room left.\n\n![Rota in a pane]({base}/v1/marketplace/media/pointman-ai/rota/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add pointman-ai/pointman-rota`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add pointman-ai/pointman-rota\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/rota) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "rota.status",
+      "title": "Accounts and their limits"
+     },
+     {
+      "kind": "rota.usage",
+      "title": "Each account's use"
+     },
+     {
+      "kind": "rota.add",
+      "title": "Add a Claude account"
+     },
+     {
+      "kind": "rota.swap",
+      "title": "Start new runs on another account"
+     },
+     {
+      "kind": "rota.rename",
+      "title": "Rename an account"
+     },
+     {
+      "kind": "rota.agent",
+      "title": "Start an agent's runs on one account"
+     },
+     {
+      "kind": "rota.folder",
+      "title": "Start a folder's runs on one account"
+     }
+    ],
+    "panes": [
+     {
+      "id": "accounts",
+      "title": "Rota",
+      "format": "blocks"
+     }
+    ],
+    "settings": {
+     "type": "object",
+     "properties": {
+      "threshold": {
+       "type": "integer",
+       "minimum": 50,
+       "maximum": 100,
+       "default": 90,
+       "description": "Move new runs off an account once either window is this full (%)"
+      },
+      "cooldown_minutes": {
+       "type": "integer",
+       "minimum": 0,
+       "default": 10,
+       "description": "After moving runs to another account, stay on it this long, unless it can't take runs at all"
+      },
+      "check_minutes": {
+       "type": "integer",
+       "minimum": 5,
+       "default": 30,
+       "description": "How often an account nothing has run on is checked, with a one-line Haiku run, and each Codex account asked for its usage"
+      }
+     }
+    },
+    "credentials": [
+     {
+      "title": "Claude account"
+     }
+    ],
+    "permissions": {
+     "network": true,
+     "secrets": [
+      "rota.*"
+     ],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [
+     "claude",
+     "codex"
+    ],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.13.0",
+     "tag": "v0.13.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.12.0",
+     "tag": "v0.12.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.12.0"
+    },
+    {
+     "version": "0.11.0",
+     "tag": "v0.11.0",
+     "released_at": "2026-10-11T06:20:00Z",
+     "notes": "- Release 0.11.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": "https://pointman.ai/extensions/pointman-ai/rota",
+   "keywords": [
+    "rota",
+    "process"
+   ]
+  },
+  {
+   "id": "linear",
+   "publisher": "pointman-ai",
+   "name": "Linear",
+   "repo": "pointman-ai/pointman-linear",
+   "summary": "A Linear team's or project's board in the apps, drawn by Pointman's own board, with full control: every change goes to Linear.",
+   "version": "0.4.2",
+   "tier": "official",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "pane",
+    "board",
+    "commands"
+   ],
+   "publisher_name": "Pointman",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/pointman-ai.png",
+   "platforms": [
+    "macos-arm64",
+    "macos-x86_64",
+    "linux-x86_64",
+    "linux-arm64"
+   ],
+   "icon": "{base}/v1/marketplace/icons/pointman-ai/linear.png",
+   "stars": 23,
+   "updated_at": "2026-10-15T02:20:00Z",
+   "install": "pointman add pointman-ai/pointman-linear",
+   "readme": "# Linear\n\nA Linear team's or project's board in the apps, drawn by Pointman's own board, with full control: every change goes to Linear.\n\n![Linear in a pane]({base}/v1/marketplace/media/pointman-ai/linear/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add pointman-ai/pointman-linear`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add pointman-ai/pointman-linear\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/linear) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "linear.add",
+      "title": "Add a Linear API key"
+     },
+     {
+      "kind": "linear.boards",
+      "title": "List Linear boards"
+     }
+    ],
+    "panes": [
+     {
+      "id": "board",
+      "title": "Linear",
+      "format": "board"
+     }
+    ],
+    "settings": {
+     "type": "object",
+     "properties": {
+      "refresh_seconds": {
+       "type": "integer",
+       "default": 30,
+       "description": "How often an open board asks Linear what changed"
+      },
+      "api_url": {
+       "type": "string",
+       "default": "https://api.linear.app/graphql",
+       "description": "Linear's GraphQL endpoint"
+      }
+     }
+    },
+    "credentials": [
+     {
+      "title": "Linear API key"
+     }
+    ],
+    "permissions": {
+     "network": true,
+     "secrets": [
+      "linear.*"
+     ],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.4.2",
+     "tag": "v0.4.2",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.4.1",
+     "tag": "v0.4.1",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.4.1"
+    },
+    {
+     "version": "0.4.0",
+     "tag": "v0.4.0",
+     "released_at": "2026-10-11T06:20:00Z",
+     "notes": "- Release 0.4.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": "https://pointman.ai/extensions/pointman-ai/linear",
+   "keywords": [
+    "linear",
+    "process"
+   ]
+  },
+  {
+   "id": "resolve",
+   "publisher": "pointman-ai",
+   "name": "DaVinci Resolve",
+   "repo": "pointman-ai/pointman-resolve",
+   "summary": "Preview renders and stills of your Resolve timelines, and board notes as timeline markers.",
+   "version": "0.2.0",
+   "tier": "official",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "commands"
+   ],
+   "publisher_name": "Pointman",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/pointman-ai.png",
+   "platforms": [
+    "macos-arm64",
+    "macos-x86_64"
+   ],
+   "icon": null,
+   "stars": 9,
+   "updated_at": "2026-10-14T03:20:00Z",
+   "install": "pointman add pointman-ai/pointman-resolve",
+   "readme": "# DaVinci Resolve\n\nPreview renders and stills of your Resolve timelines, and board notes as timeline markers.\n\n![DaVinci Resolve in a pane]({base}/v1/marketplace/media/pointman-ai/resolve/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add pointman-ai/pointman-resolve`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add pointman-ai/pointman-resolve\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/resolve) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "resolve.render",
+      "title": "Render a preview"
+     },
+     {
+      "kind": "resolve.still",
+      "title": "Grab a still"
+     },
+     {
+      "kind": "resolve.marker",
+      "title": "Mirror a note as a marker"
+     }
+    ],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {
+      "preview_height": {
+       "type": "integer",
+       "title": "Preview height",
+       "description": "Previews are rendered at this height, or the timeline's if it's smaller.",
+       "enum": [
+        480,
+        720,
+        1080
+       ],
+       "default": 720
+      },
+      "auto_render_idle_minutes": {
+       "type": "integer",
+       "title": "Render a preview when idle (minutes)",
+       "description": "After the edit changes and the Mac has been idle this long. 0 is off.",
+       "minimum": 0,
+       "default": 0
+      },
+      "markers": {
+       "type": "boolean",
+       "title": "Notes as markers",
+       "description": "Notes on a Resolve preview become markers on its timeline: purple while open, green once resolved.",
+       "default": true
+      }
+     }
+    },
+    "credentials": [],
+    "permissions": {
+     "network": false,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [
+      "DaVinci Resolve"
+     ],
+     "gpu": true
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.2.0",
+     "tag": "v0.2.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.1.0",
+     "tag": "v0.1.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.1.0"
+    },
+    {
+     "version": "0.0.0",
+     "tag": "v0.0.0",
+     "released_at": "2026-10-11T06:20:00Z",
+     "notes": "- Release 0.0.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": "https://pointman.ai/extensions/pointman-ai/resolve",
+   "keywords": [
+    "resolve",
+    "process"
+   ]
+  },
+  {
+   "id": "screen",
+   "publisher": "pointman-ai",
+   "name": "Screen",
+   "repo": "pointman-ai/pointman-screen",
+   "summary": "A display, app or window of this machine as a live pane that agents can open and steer, and stills of it.",
+   "version": "0.2.0",
+   "tier": "official",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "pane",
+    "video",
+    "commands"
+   ],
+   "publisher_name": "Pointman",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/pointman-ai.png",
+   "platforms": [
+    "macos-arm64",
+    "macos-x86_64",
+    "linux-x86_64",
+    "linux-arm64"
+   ],
+   "icon": "{base}/v1/marketplace/icons/pointman-ai/screen.png",
+   "stars": 7,
+   "updated_at": "2026-10-13T04:20:00Z",
+   "install": "pointman add pointman-ai/pointman-screen",
+   "readme": "# Screen\n\nA display, app or window of this machine as a live pane that agents can open and steer, and stills of it.\n\n![Screen in a pane]({base}/v1/marketplace/media/pointman-ai/screen/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add pointman-ai/pointman-screen`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add pointman-ai/pointman-screen\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/screen) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "screen.list",
+      "title": "Displays and windows"
+     },
+     {
+      "kind": "screen.still",
+      "title": "Take a still of the screen"
+     },
+     {
+      "kind": "screen.show",
+      "title": "Point the open live screen pane elsewhere"
+     }
+    ],
+    "panes": [
+     {
+      "id": "live",
+      "title": "Screen",
+      "format": "video"
+     }
+    ],
+    "settings": {
+     "type": "object",
+     "properties": {
+      "fps": {
+       "type": "integer",
+       "title": "Frames a second",
+       "minimum": 1,
+       "maximum": 30,
+       "default": 10,
+       "description": "For the live pane"
+      },
+      "width": {
+       "type": "integer",
+       "title": "Width",
+       "minimum": 320,
+       "maximum": 3840,
+       "default": 1920,
+       "description": "The most pixels across, for stills and the live pane (never more than what's shown)"
+      },
+      "quality": {
+       "type": "integer",
+       "title": "JPEG quality",
+       "minimum": 2,
+       "maximum": 31,
+       "default": 5,
+       "description": "ffmpeg's -q:v for stills and the live pane: lower is better and bigger (Hyprland's live pane uses wf-recorder's own)"
+      }
+     }
+    },
+    "credentials": [],
+    "permissions": {
+     "network": false,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.2.0",
+     "tag": "v0.2.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.1.0",
+     "tag": "v0.1.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.1.0"
+    },
+    {
+     "version": "0.0.0",
+     "tag": "v0.0.0",
+     "released_at": "2026-10-11T06:20:00Z",
+     "notes": "- Release 0.0.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": "https://pointman.ai/extensions/pointman-ai/screen",
+   "keywords": [
+    "screen",
+    "process"
+   ]
+  },
+  {
+   "id": "spacesheep",
+   "publisher": "pointman-ai",
+   "name": "Spacesheep",
+   "repo": "pointman-ai/pointman-spacesheep",
+   "summary": "Publish pages and sites to Spacesheep from any agent, with its CLI.",
+   "version": "0.2.0",
+   "tier": "official",
+   "kind": "behavior",
+   "kinds": [
+    "behavior",
+    "links"
+   ],
+   "publisher_name": "Pointman",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/pointman-ai.png",
+   "platforms": [],
+   "icon": null,
+   "stars": 15,
+   "updated_at": "2026-10-12T05:20:00Z",
+   "install": "pointman add pointman-ai/pointman-spacesheep",
+   "readme": "# Spacesheep\n\nPublish pages and sites to Spacesheep from any agent, with its CLI.\n\n![Spacesheep in a pane]({base}/v1/marketplace/media/pointman-ai/spacesheep/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add pointman-ai/pointman-spacesheep`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add pointman-ai/pointman-spacesheep\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/spacesheep) for more.\n",
+   "manifest": {
+    "commands": [],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": false,
+     "secrets": [],
+     "rules": [
+      "Bash(spacesheep:*)",
+      "Bash(npx -y spacesheep@latest:*)"
+     ],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [
+     "claude",
+     "codex",
+     "gemini"
+    ],
+    "links": [
+     {
+      "kind": "page",
+      "match": "https://spacesheep.dev/@{owner}/{space}"
+     }
+    ]
+   },
+   "versions": [
+    {
+     "version": "0.2.0",
+     "tag": "v0.2.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.1.0",
+     "tag": "v0.1.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.1.0"
+    },
+    {
+     "version": "0.0.0",
+     "tag": "v0.0.0",
+     "released_at": "2026-10-11T06:20:00Z",
+     "notes": "- Release 0.0.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": "https://pointman.ai/extensions/pointman-ai/spacesheep",
+   "keywords": [
+    "spacesheep",
+    "behavior"
+   ]
+  },
+  {
+   "id": "karpathy",
+   "publisher": "pointman-ai",
+   "name": "Karpathy rules",
+   "repo": "pointman-ai/pointman-karpathy",
+   "summary": "Read and ask who knows, push back, stop on surprises, small diffs, only your part, checked steps, evidence, own your handoffs.",
+   "version": "0.3.0",
+   "tier": "official",
+   "kind": "behavior",
+   "kinds": [
+    "behavior"
+   ],
+   "publisher_name": "Pointman",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/pointman-ai.png",
+   "platforms": [],
+   "icon": null,
+   "stars": 30,
+   "updated_at": "2026-10-11T06:20:00Z",
+   "install": "pointman add pointman-ai/pointman-karpathy",
+   "readme": "# Karpathy rules\n\nRead and ask who knows, push back, stop on surprises, small diffs, only your part, checked steps, evidence, own your handoffs.\n\n![Karpathy rules in a pane]({base}/v1/marketplace/media/pointman-ai/karpathy/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add pointman-ai/pointman-karpathy`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add pointman-ai/pointman-karpathy\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/karpathy) for more.\n",
+   "manifest": {
+    "commands": [],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": false,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [
+     "claude",
+     "codex",
+     "gemini"
+    ],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.3.0",
+     "tag": "v0.3.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.2.0",
+     "tag": "v0.2.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.2.0"
+    },
+    {
+     "version": "0.1.0",
+     "tag": "v0.1.0",
+     "released_at": "2026-10-11T06:20:00Z",
+     "notes": "- Release 0.1.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": "https://pointman.ai/extensions/pointman-ai/karpathy",
+   "keywords": [
+    "karpathy",
+    "behavior"
+   ]
+  },
+  {
+   "id": "youtube",
+   "publisher": "pointman-ai",
+   "name": "YouTube publishing",
+   "repo": "pointman-ai/pointman-youtube",
+   "summary": "Research, titles, description, chapters, tags and thumbnails for a YouTube upload, checked at phone size and picked by the channel's owner.",
+   "version": "0.1.0",
+   "tier": "official",
+   "kind": "behavior",
+   "kinds": [
+    "behavior"
+   ],
+   "publisher_name": "Pointman",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/pointman-ai.png",
+   "platforms": [],
+   "icon": null,
+   "stars": 6,
+   "updated_at": "2026-10-10T07:20:00Z",
+   "install": "pointman add pointman-ai/pointman-youtube",
+   "readme": "# YouTube publishing\n\nResearch, titles, description, chapters, tags and thumbnails for a YouTube upload, checked at phone size and picked by the channel's owner.\n\n![YouTube publishing in a pane]({base}/v1/marketplace/media/pointman-ai/youtube/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add pointman-ai/pointman-youtube`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add pointman-ai/pointman-youtube\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/youtube) for more.\n",
+   "manifest": {
+    "commands": [],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": false,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [
+     "claude",
+     "codex",
+     "gemini"
+    ],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.1.0",
+     "tag": "v0.1.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.0.0",
+     "tag": "v0.0.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.0.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": "https://pointman.ai/extensions/pointman-ai/youtube",
+   "keywords": [
+    "youtube",
+    "behavior"
+   ]
+  },
+  {
+   "id": "github",
+   "publisher": "pointman-ai",
+   "name": "GitHub",
+   "repo": "pointman-ai/pointman-github",
+   "summary": "GitHub's CLI on this machine, and GitHub accounts for agents' runs, signed in from the apps.",
+   "version": "0.6.0",
+   "tier": "official",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "commands"
+   ],
+   "publisher_name": "Pointman",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/pointman-ai.png",
+   "platforms": [
+    "macos-arm64",
+    "macos-x86_64",
+    "linux-x86_64",
+    "linux-arm64"
+   ],
+   "icon": null,
+   "stars": 18,
+   "updated_at": "2026-10-09T08:20:00Z",
+   "install": "pointman add pointman-ai/pointman-github",
+   "readme": "# GitHub\n\nGitHub's CLI on this machine, and GitHub accounts for agents' runs, signed in from the apps.\n\n![GitHub in a pane]({base}/v1/marketplace/media/pointman-ai/github/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add pointman-ai/pointman-github`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add pointman-ai/pointman-github\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/github) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "github.add",
+      "title": "Add a GitHub account"
+     }
+    ],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {
+      "cli": {
+       "type": "string",
+       "default": "",
+       "description": "GitHub's CLI, when it isn't on the node's PATH or in /opt/homebrew/bin or /usr/local/bin; with none, the extension installs its own"
+      }
+     }
+    },
+    "credentials": [
+     {
+      "title": "GitHub account"
+     }
+    ],
+    "permissions": {
+     "network": true,
+     "secrets": [
+      "github.*"
+     ],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [
+      "gh"
+     ],
+     "gpu": false
+    },
+    "clients": [
+     "claude",
+     "codex"
+    ],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.6.0",
+     "tag": "v0.6.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.5.0",
+     "tag": "v0.5.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.5.0"
+    },
+    {
+     "version": "0.4.0",
+     "tag": "v0.4.0",
+     "released_at": "2026-10-11T06:20:00Z",
+     "notes": "- Release 0.4.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": "https://pointman.ai/extensions/pointman-ai/github",
+   "keywords": [
+    "github",
+    "process"
+   ]
+  },
+  {
+   "id": "codex",
+   "publisher": "pointman-ai",
+   "name": "Codex CLI",
+   "repo": "pointman-ai/pointman-codex",
+   "summary": "OpenAI's Codex CLI as a client agents run on.",
+   "version": "0.2.0",
+   "tier": "official",
+   "kind": "client",
+   "kinds": [
+    "client"
+   ],
+   "publisher_name": "Pointman",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/pointman-ai.png",
+   "platforms": [
+    "macos-arm64",
+    "macos-x86_64",
+    "linux-x86_64",
+    "linux-arm64"
+   ],
+   "icon": null,
+   "stars": 20,
+   "updated_at": "2026-10-12T09:00:00Z",
+   "install": "pointman add pointman-ai/pointman-codex",
+   "readme": "# Codex CLI\n\nOpenAI's Codex CLI as a client agents run on.\n\n![Codex CLI in a pane]({base}/v1/marketplace/media/pointman-ai/codex/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add pointman-ai/pointman-codex`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add pointman-ai/pointman-codex\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/codex) for more.\n",
+   "manifest": {
+    "commands": [],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": true,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.2.0",
+     "tag": "v0.2.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.1.0",
+     "tag": "v0.1.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.1.0"
+    }
+   ],
+   "license": "Apache-2.0",
+   "homepage": null,
+   "keywords": [
+    "client",
+    "codex"
+   ]
+  },
+  {
+   "id": "gemini",
+   "publisher": "pointman-ai",
+   "name": "Gemini CLI",
+   "repo": "pointman-ai/pointman-gemini",
+   "summary": "Google's Gemini CLI as a client agents run on.",
+   "version": "0.2.0",
+   "tier": "official",
+   "kind": "client",
+   "kinds": [
+    "client"
+   ],
+   "publisher_name": "Pointman",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/pointman-ai.png",
+   "platforms": [
+    "macos-arm64",
+    "macos-x86_64",
+    "linux-x86_64",
+    "linux-arm64"
+   ],
+   "icon": null,
+   "stars": 11,
+   "updated_at": "2026-10-12T09:00:00Z",
+   "install": "pointman add pointman-ai/pointman-gemini",
+   "readme": "# Gemini CLI\n\nGoogle's Gemini CLI as a client agents run on.\n\n![Gemini CLI in a pane]({base}/v1/marketplace/media/pointman-ai/gemini/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add pointman-ai/pointman-gemini`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add pointman-ai/pointman-gemini\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/gemini) for more.\n",
+   "manifest": {
+    "commands": [],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": true,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.2.0",
+     "tag": "v0.2.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.1.0",
+     "tag": "v0.1.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.1.0"
+    }
+   ],
+   "license": "Apache-2.0",
+   "homepage": null,
+   "keywords": [
+    "client",
+    "gemini"
+   ]
+  },
+  {
+   "id": "darksky",
+   "publisher": "lumen-dev",
+   "name": "Dark Sky",
+   "repo": "lumen-dev/pointman-darksky",
+   "summary": "Tonight's sky over your machines' places: moon, planets and cloud cover as a pane.",
+   "version": "1.2.0",
+   "tier": "verified",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "pane",
+    "today"
+   ],
+   "publisher_name": "Lumen",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/lumen-dev.png",
+   "platforms": [
+    "macos-arm64",
+    "linux-x86_64"
+   ],
+   "icon": "{base}/v1/marketplace/icons/lumen-dev/darksky.png",
+   "stars": 88,
+   "updated_at": "2026-10-15T12:00:00Z",
+   "install": "pointman add lumen-dev/pointman-darksky",
+   "readme": "# Dark Sky\n\nTonight's sky over your machines' places: moon, planets and cloud cover as a pane.\n\n![Dark Sky in a pane]({base}/v1/marketplace/media/lumen-dev/darksky/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add lumen-dev/pointman-darksky`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add lumen-dev/pointman-darksky\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/darksky) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "darksky.open",
+      "title": "Open Dark Sky"
+     }
+    ],
+    "panes": [
+     {
+      "id": "main",
+      "title": "Dark Sky",
+      "format": "blocks"
+     }
+    ],
+    "settings": {
+     "type": "object",
+     "properties": {
+      "place": {
+       "type": "string",
+       "title": "Place"
+      }
+     }
+    },
+    "credentials": [
+     {
+      "title": "Dark Sky API key"
+     }
+    ],
+    "permissions": {
+     "network": true,
+     "secrets": [
+      "darksky.key"
+     ],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "1.2.0",
+     "tag": "v1.2.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "1.1.0",
+     "tag": "v1.1.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 1.1.0"
+    },
+    {
+     "version": "1.0.0",
+     "tag": "v1.0.0",
+     "released_at": "2026-10-11T06:20:00Z",
+     "notes": "- Release 1.0.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": "https://lumen-dev.example.com/darksky",
+   "keywords": [
+    "darksky",
+    "pane",
+    "today"
+   ]
+  },
+  {
+   "id": "tickets",
+   "publisher": "lumen-dev",
+   "name": "Tickets",
+   "repo": "lumen-dev/pointman-tickets",
+   "summary": "Support tickets from Help Scout as a board, each one a card agents can answer.",
+   "version": "1.2.0",
+   "tier": "verified",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "pane",
+    "board",
+    "commands"
+   ],
+   "publisher_name": "Lumen",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/lumen-dev.png",
+   "platforms": [
+    "macos-arm64",
+    "linux-x86_64"
+   ],
+   "icon": "{base}/v1/marketplace/icons/lumen-dev/tickets.png",
+   "stars": 54,
+   "updated_at": "2026-10-15T12:00:00Z",
+   "install": "pointman add lumen-dev/pointman-tickets",
+   "readme": "# Tickets\n\nSupport tickets from Help Scout as a board, each one a card agents can answer.\n\n![Tickets in a pane]({base}/v1/marketplace/media/lumen-dev/tickets/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add lumen-dev/pointman-tickets`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add lumen-dev/pointman-tickets\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/tickets) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "tickets.open",
+      "title": "Open Tickets"
+     }
+    ],
+    "panes": [
+     {
+      "id": "main",
+      "title": "Tickets",
+      "format": "board"
+     }
+    ],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [
+     {
+      "title": "Tickets API key"
+     }
+    ],
+    "permissions": {
+     "network": true,
+     "secrets": [
+      "tickets.*"
+     ],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "1.2.0",
+     "tag": "v1.2.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "1.1.0",
+     "tag": "v1.1.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 1.1.0"
+    },
+    {
+     "version": "1.0.0",
+     "tag": "v1.0.0",
+     "released_at": "2026-10-11T06:20:00Z",
+     "notes": "- Release 1.0.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": "https://lumen-dev.example.com/tickets",
+   "keywords": [
+    "tickets",
+    "pane",
+    "board",
+    "commands"
+   ]
+  },
+  {
+   "id": "fieldnotes",
+   "publisher": "fieldnotes",
+   "name": "Field notes",
+   "repo": "fieldnotes/pointman-fieldnotes",
+   "summary": "Agents keep a dated notebook of what they tried and why, as Markdown in the repo.",
+   "version": "1.2.0",
+   "tier": "verified",
+   "kind": "behavior",
+   "kinds": [
+    "behavior"
+   ],
+   "publisher_name": "Field Notes Co",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/fieldnotes.png",
+   "platforms": [
+    "macos-arm64",
+    "linux-x86_64"
+   ],
+   "icon": null,
+   "stars": 33,
+   "updated_at": "2026-10-15T12:00:00Z",
+   "install": "pointman add fieldnotes/pointman-fieldnotes",
+   "readme": "# Field notes\n\nAgents keep a dated notebook of what they tried and why, as Markdown in the repo.\n\n![Field notes in a pane]({base}/v1/marketplace/media/fieldnotes/fieldnotes/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add fieldnotes/pointman-fieldnotes`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add fieldnotes/pointman-fieldnotes\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/fieldnotes) for more.\n",
+   "manifest": {
+    "commands": [],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": false,
+     "secrets": [],
+     "rules": [
+      "Write(notes/**)"
+     ],
+     "folders": [
+      "~/notes"
+     ],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [
+     "claude",
+     "codex"
+    ],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "1.2.0",
+     "tag": "v1.2.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "1.1.0",
+     "tag": "v1.1.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 1.1.0"
+    },
+    {
+     "version": "1.0.0",
+     "tag": "v1.0.0",
+     "released_at": "2026-10-11T06:20:00Z",
+     "notes": "- Release 1.0.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": "https://fieldnotes.example.com/fieldnotes",
+   "keywords": [
+    "fieldnotes",
+    "behavior"
+   ]
+  },
+  {
+   "id": "sentry",
+   "publisher": "fieldnotes",
+   "name": "Sentry",
+   "repo": "fieldnotes/pointman-sentry",
+   "summary": "Sentry issues as link pills, and an MCP server for agents to look them up.",
+   "version": "1.2.0",
+   "tier": "verified",
+   "kind": "mcp",
+   "kinds": [
+    "mcp",
+    "links"
+   ],
+   "publisher_name": "Field Notes Co",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/fieldnotes.png",
+   "platforms": [
+    "macos-arm64",
+    "linux-x86_64"
+   ],
+   "icon": "{base}/v1/marketplace/icons/fieldnotes/sentry.png",
+   "stars": 61,
+   "updated_at": "2026-10-15T12:00:00Z",
+   "install": "pointman add fieldnotes/pointman-sentry",
+   "readme": "# Sentry\n\nSentry issues as link pills, and an MCP server for agents to look them up.\n\n![Sentry in a pane]({base}/v1/marketplace/media/fieldnotes/sentry/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add fieldnotes/pointman-sentry`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add fieldnotes/pointman-sentry\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/sentry) for more.\n",
+   "manifest": {
+    "commands": [],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [
+     {
+      "title": "Sentry API key"
+     }
+    ],
+    "permissions": {
+     "network": true,
+     "secrets": [
+      "sentry.*"
+     ],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": [
+     {
+      "kind": "issue",
+      "match": "https://sentry.io/organizations/{org}/issues/{id}/"
+     }
+    ]
+   },
+   "versions": [
+    {
+     "version": "1.2.0",
+     "tag": "v1.2.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "1.1.0",
+     "tag": "v1.1.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 1.1.0"
+    },
+    {
+     "version": "1.0.0",
+     "tag": "v1.0.0",
+     "released_at": "2026-10-11T06:20:00Z",
+     "notes": "- Release 1.0.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": "https://fieldnotes.example.com/sentry",
+   "keywords": [
+    "sentry",
+    "mcp",
+    "links"
+   ]
+  },
+  {
+   "id": "pomodoro",
+   "publisher": "jdoe",
+   "name": "Pomodoro",
+   "repo": "jdoe/pointman-pomodoro",
+   "summary": "Twenty-five minute focus blocks for agents and people, with a Today section.",
+   "version": "0.0.0",
+   "tier": "community",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "pane",
+    "today",
+    "commands"
+   ],
+   "publisher_name": "Jdoe",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/jdoe.png",
+   "platforms": [
+    "linux-x86_64",
+    "macos-arm64"
+   ],
+   "icon": null,
+   "stars": 0,
+   "updated_at": "2026-09-28T10:00:00Z",
+   "install": "pointman add jdoe/pointman-pomodoro",
+   "readme": "# Pomodoro\n\nTwenty-five minute focus blocks for agents and people, with a Today section.\n\n![Pomodoro in a pane]({base}/v1/marketplace/media/jdoe/pomodoro/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add jdoe/pointman-pomodoro`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add jdoe/pointman-pomodoro\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/pomodoro) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "pomodoro.run",
+      "title": "Run Pomodoro"
+     }
+    ],
+    "panes": [
+     {
+      "id": "main",
+      "title": "Pomodoro",
+      "format": "blocks"
+     }
+    ],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": true,
+     "secrets": [
+      "pomodoro.*"
+     ],
+     "rules": [
+      "Bash(curl:*)"
+     ],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.0.0",
+     "tag": "v0.0.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    }
+   ],
+   "license": "MIT",
+   "homepage": null,
+   "keywords": [
+    "pomodoro"
+   ]
+  },
+  {
+   "id": "kanji",
+   "publisher": "kat-codes",
+   "name": "Kanji cards",
+   "repo": "kat-codes/pointman-kanji",
+   "summary": "A kanji a day in Today, with its readings and a stroke-order pane.",
+   "version": "0.1.1",
+   "tier": "community",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "today",
+    "commands"
+   ],
+   "publisher_name": null,
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/kat-codes.png",
+   "platforms": [
+    "macos-arm64"
+   ],
+   "icon": "{base}/v1/marketplace/icons/kat-codes/kanji.png",
+   "stars": 7,
+   "updated_at": "2026-09-27T10:00:00Z",
+   "install": "pointman add kat-codes/pointman-kanji",
+   "readme": "# Kanji cards\n\nA kanji a day in Today, with its readings and a stroke-order pane.\n\n![Kanji cards in a pane]({base}/v1/marketplace/media/kat-codes/kanji/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add kat-codes/pointman-kanji`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add kat-codes/pointman-kanji\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/kanji) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "kanji.run",
+      "title": "Run Kanji cards"
+     }
+    ],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": false,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.1.1",
+     "tag": "v0.1.1",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.1.0",
+     "tag": "v0.1.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.1.0"
+    }
+   ],
+   "license": "GPL-3.0",
+   "homepage": null,
+   "keywords": [
+    "kanji"
+   ]
+  },
+  {
+   "id": "hass",
+   "publisher": "m-ito",
+   "name": "Home Assistant",
+   "repo": "m-ito/pointman-hass",
+   "summary": "Your home's lights and sensors as a pane, and commands agents can run.",
+   "version": "0.2.2",
+   "tier": "community",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "commands"
+   ],
+   "publisher_name": "M Ito",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/m-ito.png",
+   "platforms": [
+    "linux-x86_64",
+    "macos-arm64"
+   ],
+   "icon": null,
+   "stars": 14,
+   "updated_at": "2026-09-26T10:00:00Z",
+   "install": "pointman add m-ito/pointman-hass",
+   "readme": "# Home Assistant\n\nYour home's lights and sensors as a pane, and commands agents can run.\n\n![Home Assistant in a pane]({base}/v1/marketplace/media/m-ito/hass/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add m-ito/pointman-hass`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add m-ito/pointman-hass\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/hass) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "hass.run",
+      "title": "Run Home Assistant"
+     }
+    ],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": true,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.2.2",
+     "tag": "v0.2.2",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.2.1",
+     "tag": "v0.2.1",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.2.1"
+    }
+   ],
+   "license": null,
+   "homepage": null,
+   "keywords": [
+    "hass"
+   ]
+  },
+  {
+   "id": "weather",
+   "publisher": "sunfish",
+   "name": "Weather",
+   "repo": "sunfish/pointman-weather",
+   "summary": "The forecast where each machine is, as a pane.",
+   "version": "0.3.0",
+   "tier": "community",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "pane",
+    "commands"
+   ],
+   "publisher_name": null,
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/sunfish.png",
+   "platforms": [
+    "macos-arm64"
+   ],
+   "icon": null,
+   "stars": 21,
+   "updated_at": "2026-09-25T10:00:00Z",
+   "install": "pointman add sunfish/pointman-weather",
+   "readme": "# Weather\n\nThe forecast where each machine is, as a pane.\n\n![Weather in a pane]({base}/v1/marketplace/media/sunfish/weather/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add sunfish/pointman-weather`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add sunfish/pointman-weather\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/weather) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "weather.run",
+      "title": "Run Weather"
+     }
+    ],
+    "panes": [
+     {
+      "id": "main",
+      "title": "Weather",
+      "format": "blocks"
+     }
+    ],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": false,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.3.0",
+     "tag": "v0.3.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.2.0",
+     "tag": "v0.2.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.2.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": null,
+   "keywords": [
+    "weather"
+   ]
+  },
+  {
+   "id": "obsidian",
+   "publisher": "jdoe",
+   "name": "Obsidian vault",
+   "repo": "jdoe/pointman-obsidian",
+   "summary": "Agents read and write notes in an Obsidian vault on this machine.",
+   "version": "0.4.1",
+   "tier": "community",
+   "kind": "behavior",
+   "kinds": [
+    "behavior"
+   ],
+   "publisher_name": "Jdoe",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/jdoe.png",
+   "platforms": [
+    "linux-x86_64",
+    "macos-arm64"
+   ],
+   "icon": "{base}/v1/marketplace/icons/jdoe/obsidian.png",
+   "stars": 5,
+   "updated_at": "2026-09-24T10:00:00Z",
+   "install": "pointman add jdoe/pointman-obsidian",
+   "readme": "# Obsidian vault\n\nAgents read and write notes in an Obsidian vault on this machine.\n\n![Obsidian vault in a pane]({base}/v1/marketplace/media/jdoe/obsidian/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add jdoe/pointman-obsidian`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add jdoe/pointman-obsidian\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/obsidian) for more.\n",
+   "manifest": {
+    "commands": [],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": true,
+     "secrets": [
+      "obsidian.*"
+     ],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [
+     "claude"
+    ],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.4.1",
+     "tag": "v0.4.1",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.4.0",
+     "tag": "v0.4.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.4.0"
+    }
+   ],
+   "license": "GPL-3.0",
+   "homepage": null,
+   "keywords": [
+    "obsidian"
+   ]
+  },
+  {
+   "id": "mastodon",
+   "publisher": "kat-codes",
+   "name": "Mastodon",
+   "repo": "kat-codes/pointman-mastodon",
+   "summary": "Post and read Mastodon from the board.",
+   "version": "0.0.2",
+   "tier": "community",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "commands"
+   ],
+   "publisher_name": null,
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/kat-codes.png",
+   "platforms": [
+    "macos-arm64"
+   ],
+   "icon": null,
+   "stars": 12,
+   "updated_at": "2026-09-23T10:00:00Z",
+   "install": "pointman add kat-codes/pointman-mastodon",
+   "readme": "# Mastodon\n\nPost and read Mastodon from the board.\n\n![Mastodon in a pane]({base}/v1/marketplace/media/kat-codes/mastodon/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add kat-codes/pointman-mastodon`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add kat-codes/pointman-mastodon\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/mastodon) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "mastodon.run",
+      "title": "Run Mastodon"
+     }
+    ],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": false,
+     "secrets": [],
+     "rules": [
+      "Bash(curl:*)"
+     ],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.0.2",
+     "tag": "v0.0.2",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.0.1",
+     "tag": "v0.0.1",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.0.1"
+    }
+   ],
+   "license": null,
+   "homepage": null,
+   "keywords": [
+    "mastodon"
+   ]
+  },
+  {
+   "id": "rss",
+   "publisher": "m-ito",
+   "name": "RSS",
+   "repo": "m-ito/pointman-rss",
+   "summary": "Feeds as a board of cards, newest first.",
+   "version": "0.1.0",
+   "tier": "community",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "pane",
+    "board",
+    "commands"
+   ],
+   "publisher_name": "M Ito",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/m-ito.png",
+   "platforms": [
+    "linux-x86_64",
+    "macos-arm64"
+   ],
+   "icon": null,
+   "stars": 19,
+   "updated_at": "2026-09-22T10:00:00Z",
+   "install": "pointman add m-ito/pointman-rss",
+   "readme": "# RSS\n\nFeeds as a board of cards, newest first.\n\n![RSS in a pane]({base}/v1/marketplace/media/m-ito/rss/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add m-ito/pointman-rss`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add m-ito/pointman-rss\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/rss) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "rss.run",
+      "title": "Run RSS"
+     }
+    ],
+    "panes": [
+     {
+      "id": "main",
+      "title": "RSS",
+      "format": "blocks"
+     }
+    ],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": true,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.1.0",
+     "tag": "v0.1.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.0.0",
+     "tag": "v0.0.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.0.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": null,
+   "keywords": [
+    "rss"
+   ]
+  },
+  {
+   "id": "pdftools",
+   "publisher": "sunfish",
+   "name": "PDF tools",
+   "repo": "sunfish/pointman-pdftools",
+   "summary": "Merge, split and OCR PDFs from a command.",
+   "version": "0.2.1",
+   "tier": "community",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "commands"
+   ],
+   "publisher_name": null,
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/sunfish.png",
+   "platforms": [
+    "macos-arm64"
+   ],
+   "icon": "{base}/v1/marketplace/icons/sunfish/pdftools.png",
+   "stars": 3,
+   "updated_at": "2026-09-21T10:00:00Z",
+   "install": "pointman add sunfish/pointman-pdftools",
+   "readme": "# PDF tools\n\nMerge, split and OCR PDFs from a command.\n\n![PDF tools in a pane]({base}/v1/marketplace/media/sunfish/pdftools/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add sunfish/pointman-pdftools`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add sunfish/pointman-pdftools\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/pdftools) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "pdftools.run",
+      "title": "Run PDF tools"
+     }
+    ],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": false,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.2.1",
+     "tag": "v0.2.1",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.2.0",
+     "tag": "v0.2.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.2.0"
+    }
+   ],
+   "license": "GPL-3.0",
+   "homepage": null,
+   "keywords": [
+    "pdftools"
+   ]
+  },
+  {
+   "id": "ollama",
+   "publisher": "jdoe",
+   "name": "Ollama",
+   "repo": "jdoe/pointman-ollama",
+   "summary": "Local models from Ollama as an MCP server.",
+   "version": "0.3.2",
+   "tier": "community",
+   "kind": "mcp",
+   "kinds": [
+    "mcp"
+   ],
+   "publisher_name": "Jdoe",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/jdoe.png",
+   "platforms": [
+    "linux-x86_64",
+    "macos-arm64"
+   ],
+   "icon": null,
+   "stars": 10,
+   "updated_at": "2026-09-20T10:00:00Z",
+   "install": "pointman add jdoe/pointman-ollama",
+   "readme": "# Ollama\n\nLocal models from Ollama as an MCP server.\n\n![Ollama in a pane]({base}/v1/marketplace/media/jdoe/ollama/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add jdoe/pointman-ollama`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add jdoe/pointman-ollama\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/ollama) for more.\n",
+   "manifest": {
+    "commands": [],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": true,
+     "secrets": [
+      "ollama.*"
+     ],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.3.2",
+     "tag": "v0.3.2",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.3.1",
+     "tag": "v0.3.1",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.3.1"
+    }
+   ],
+   "license": null,
+   "homepage": null,
+   "keywords": [
+    "ollama"
+   ]
+  },
+  {
+   "id": "stocks",
+   "publisher": "kat-codes",
+   "name": "Tickers",
+   "repo": "kat-codes/pointman-stocks",
+   "summary": "Prices and charts for a watch list.",
+   "version": "0.4.0",
+   "tier": "community",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "pane",
+    "commands"
+   ],
+   "publisher_name": null,
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/kat-codes.png",
+   "platforms": [
+    "macos-arm64"
+   ],
+   "icon": null,
+   "stars": 17,
+   "updated_at": "2026-09-19T10:00:00Z",
+   "install": "pointman add kat-codes/pointman-stocks",
+   "readme": "# Tickers\n\nPrices and charts for a watch list.\n\n![Tickers in a pane]({base}/v1/marketplace/media/kat-codes/stocks/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add kat-codes/pointman-stocks`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add kat-codes/pointman-stocks\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/stocks) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "stocks.run",
+      "title": "Run Tickers"
+     }
+    ],
+    "panes": [
+     {
+      "id": "main",
+      "title": "Tickers",
+      "format": "blocks"
+     }
+    ],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": false,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.4.0",
+     "tag": "v0.4.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.3.0",
+     "tag": "v0.3.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.3.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": null,
+   "keywords": [
+    "stocks"
+   ]
+  },
+  {
+   "id": "timer",
+   "publisher": "m-ito",
+   "name": "Timers",
+   "repo": "m-ito/pointman-timer",
+   "summary": "Named timers that post when they're done.",
+   "version": "0.0.1",
+   "tier": "community",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "commands"
+   ],
+   "publisher_name": "M Ito",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/m-ito.png",
+   "platforms": [
+    "linux-x86_64",
+    "macos-arm64"
+   ],
+   "icon": "{base}/v1/marketplace/icons/m-ito/timer.png",
+   "stars": 1,
+   "updated_at": "2026-09-18T10:00:00Z",
+   "install": "pointman add m-ito/pointman-timer",
+   "readme": "# Timers\n\nNamed timers that post when they're done.\n\n![Timers in a pane]({base}/v1/marketplace/media/m-ito/timer/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add m-ito/pointman-timer`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add m-ito/pointman-timer\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/timer) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "timer.run",
+      "title": "Run Timers"
+     }
+    ],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": true,
+     "secrets": [],
+     "rules": [
+      "Bash(curl:*)"
+     ],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.0.1",
+     "tag": "v0.0.1",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.0.0",
+     "tag": "v0.0.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.0.0"
+    }
+   ],
+   "license": "GPL-3.0",
+   "homepage": null,
+   "keywords": [
+    "timer"
+   ]
+  },
+  {
+   "id": "lint",
+   "publisher": "sunfish",
+   "name": "Lint rules",
+   "repo": "sunfish/pointman-lint",
+   "summary": "House style rules agents follow when they edit code.",
+   "version": "0.1.2",
+   "tier": "community",
+   "kind": "behavior",
+   "kinds": [
+    "behavior"
+   ],
+   "publisher_name": null,
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/sunfish.png",
+   "platforms": [
+    "macos-arm64"
+   ],
+   "icon": null,
+   "stars": 8,
+   "updated_at": "2026-09-17T10:00:00Z",
+   "install": "pointman add sunfish/pointman-lint",
+   "readme": "# Lint rules\n\nHouse style rules agents follow when they edit code.\n\n![Lint rules in a pane]({base}/v1/marketplace/media/sunfish/lint/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add sunfish/pointman-lint`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add sunfish/pointman-lint\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/lint) for more.\n",
+   "manifest": {
+    "commands": [],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": false,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [
+     "claude"
+    ],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.1.2",
+     "tag": "v0.1.2",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.1.1",
+     "tag": "v0.1.1",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.1.1"
+    }
+   ],
+   "license": null,
+   "homepage": null,
+   "keywords": [
+    "lint"
+   ]
+  },
+  {
+   "id": "sqlite",
+   "publisher": "jdoe",
+   "name": "SQLite",
+   "repo": "jdoe/pointman-sqlite",
+   "summary": "Browse a SQLite file as a table pane.",
+   "version": "0.2.0",
+   "tier": "community",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "pane",
+    "commands"
+   ],
+   "publisher_name": "Jdoe",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/jdoe.png",
+   "platforms": [
+    "linux-x86_64",
+    "macos-arm64"
+   ],
+   "icon": null,
+   "stars": 15,
+   "updated_at": "2026-09-16T10:00:00Z",
+   "install": "pointman add jdoe/pointman-sqlite",
+   "readme": "# SQLite\n\nBrowse a SQLite file as a table pane.\n\n![SQLite in a pane]({base}/v1/marketplace/media/jdoe/sqlite/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add jdoe/pointman-sqlite`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add jdoe/pointman-sqlite\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/sqlite) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "sqlite.run",
+      "title": "Run SQLite"
+     }
+    ],
+    "panes": [
+     {
+      "id": "main",
+      "title": "SQLite",
+      "format": "blocks"
+     }
+    ],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": true,
+     "secrets": [
+      "sqlite.*"
+     ],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.2.0",
+     "tag": "v0.2.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.1.0",
+     "tag": "v0.1.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.1.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": null,
+   "keywords": [
+    "sqlite"
+   ]
+  },
+  {
+   "id": "spotify",
+   "publisher": "kat-codes",
+   "name": "Now playing",
+   "repo": "kat-codes/pointman-spotify",
+   "summary": "What's playing on Spotify, and controls.",
+   "version": "0.3.1",
+   "tier": "community",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "commands"
+   ],
+   "publisher_name": null,
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/kat-codes.png",
+   "platforms": [
+    "macos-arm64"
+   ],
+   "icon": "{base}/v1/marketplace/icons/kat-codes/spotify.png",
+   "stars": 22,
+   "updated_at": "2026-09-15T10:00:00Z",
+   "install": "pointman add kat-codes/pointman-spotify",
+   "readme": "# Now playing\n\nWhat's playing on Spotify, and controls.\n\n![Now playing in a pane]({base}/v1/marketplace/media/kat-codes/spotify/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add kat-codes/pointman-spotify`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add kat-codes/pointman-spotify\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/spotify) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "spotify.run",
+      "title": "Run Now playing"
+     }
+    ],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": false,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.3.1",
+     "tag": "v0.3.1",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.3.0",
+     "tag": "v0.3.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.3.0"
+    }
+   ],
+   "license": "GPL-3.0",
+   "homepage": null,
+   "keywords": [
+    "spotify"
+   ]
+  },
+  {
+   "id": "calendar",
+   "publisher": "m-ito",
+   "name": "Calendar",
+   "repo": "m-ito/pointman-calendar",
+   "summary": "Today's events from a CalDAV calendar.",
+   "version": "0.4.2",
+   "tier": "community",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "today",
+    "commands"
+   ],
+   "publisher_name": "M Ito",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/m-ito.png",
+   "platforms": [
+    "linux-x86_64",
+    "macos-arm64"
+   ],
+   "icon": null,
+   "stars": 6,
+   "updated_at": "2026-09-14T10:00:00Z",
+   "install": "pointman add m-ito/pointman-calendar",
+   "readme": "# Calendar\n\nToday's events from a CalDAV calendar.\n\n![Calendar in a pane]({base}/v1/marketplace/media/m-ito/calendar/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add m-ito/pointman-calendar`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add m-ito/pointman-calendar\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/calendar) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "calendar.run",
+      "title": "Run Calendar"
+     }
+    ],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": true,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.4.2",
+     "tag": "v0.4.2",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.4.1",
+     "tag": "v0.4.1",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.4.1"
+    }
+   ],
+   "license": null,
+   "homepage": null,
+   "keywords": [
+    "calendar"
+   ]
+  },
+  {
+   "id": "unsplash",
+   "publisher": "sunfish",
+   "name": "Unsplash",
+   "repo": "sunfish/pointman-unsplash",
+   "summary": "Pictures for posts and pages, searched by agents.",
+   "version": "0.0.0",
+   "tier": "community",
+   "kind": "mcp",
+   "kinds": [
+    "mcp",
+    "pane"
+   ],
+   "publisher_name": null,
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/sunfish.png",
+   "platforms": [
+    "macos-arm64"
+   ],
+   "icon": null,
+   "stars": 13,
+   "updated_at": "2026-09-13T10:00:00Z",
+   "install": "pointman add sunfish/pointman-unsplash",
+   "readme": "# Unsplash\n\nPictures for posts and pages, searched by agents.\n\n![Unsplash in a pane]({base}/v1/marketplace/media/sunfish/unsplash/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add sunfish/pointman-unsplash`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add sunfish/pointman-unsplash\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/unsplash) for more.\n",
+   "manifest": {
+    "commands": [],
+    "panes": [
+     {
+      "id": "main",
+      "title": "Unsplash",
+      "format": "blocks"
+     }
+    ],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": false,
+     "secrets": [],
+     "rules": [
+      "Bash(curl:*)"
+     ],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.0.0",
+     "tag": "v0.0.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    }
+   ],
+   "license": "MIT",
+   "homepage": null,
+   "keywords": [
+    "unsplash"
+   ]
+  },
+  {
+   "id": "jira",
+   "publisher": "jdoe",
+   "name": "Jira",
+   "repo": "jdoe/pointman-jira",
+   "summary": "A Jira board drawn by Pointman's board.",
+   "version": "0.1.1",
+   "tier": "community",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "board",
+    "commands"
+   ],
+   "publisher_name": "Jdoe",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/jdoe.png",
+   "platforms": [
+    "linux-x86_64",
+    "macos-arm64"
+   ],
+   "icon": "{base}/v1/marketplace/icons/jdoe/jira.png",
+   "stars": 20,
+   "updated_at": "2026-09-12T10:00:00Z",
+   "install": "pointman add jdoe/pointman-jira",
+   "readme": "# Jira\n\nA Jira board drawn by Pointman's board.\n\n![Jira in a pane]({base}/v1/marketplace/media/jdoe/jira/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add jdoe/pointman-jira`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add jdoe/pointman-jira\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/jira) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "jira.run",
+      "title": "Run Jira"
+     }
+    ],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": true,
+     "secrets": [
+      "jira.*"
+     ],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.1.1",
+     "tag": "v0.1.1",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.1.0",
+     "tag": "v0.1.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.1.0"
+    }
+   ],
+   "license": "GPL-3.0",
+   "homepage": null,
+   "keywords": [
+    "jira"
+   ]
+  },
+  {
+   "id": "figma-ish",
+   "publisher": "kat-codes",
+   "name": "Frames",
+   "repo": "kat-codes/pointman-figma-ish",
+   "summary": "Frames from a design file as stills.",
+   "version": "0.2.2",
+   "tier": "community",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "commands"
+   ],
+   "publisher_name": null,
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/kat-codes.png",
+   "platforms": [
+    "macos-arm64"
+   ],
+   "icon": null,
+   "stars": 4,
+   "updated_at": "2026-09-11T10:00:00Z",
+   "install": "pointman add kat-codes/pointman-figma-ish",
+   "readme": "# Frames\n\nFrames from a design file as stills.\n\n![Frames in a pane]({base}/v1/marketplace/media/kat-codes/figma-ish/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add kat-codes/pointman-figma-ish`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add kat-codes/pointman-figma-ish\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/figma-ish) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "figma-ish.run",
+      "title": "Run Frames"
+     }
+    ],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": false,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.2.2",
+     "tag": "v0.2.2",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.2.1",
+     "tag": "v0.2.1",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.2.1"
+    }
+   ],
+   "license": null,
+   "homepage": null,
+   "keywords": [
+    "figma-ish"
+   ]
+  },
+  {
+   "id": "loc",
+   "publisher": "m-ito",
+   "name": "Line counts",
+   "repo": "m-ito/pointman-loc",
+   "summary": "Lines of code per language, as a chart.",
+   "version": "0.3.0",
+   "tier": "community",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "pane",
+    "commands"
+   ],
+   "publisher_name": "M Ito",
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/m-ito.png",
+   "platforms": [
+    "linux-x86_64",
+    "macos-arm64"
+   ],
+   "icon": null,
+   "stars": 11,
+   "updated_at": "2026-09-10T10:00:00Z",
+   "install": "pointman add m-ito/pointman-loc",
+   "readme": "# Line counts\n\nLines of code per language, as a chart.\n\n![Line counts in a pane]({base}/v1/marketplace/media/m-ito/loc/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add m-ito/pointman-loc`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add m-ito/pointman-loc\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/loc) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "loc.run",
+      "title": "Run Line counts"
+     }
+    ],
+    "panes": [
+     {
+      "id": "main",
+      "title": "Line counts",
+      "format": "blocks"
+     }
+    ],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": true,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.3.0",
+     "tag": "v0.3.0",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.2.0",
+     "tag": "v0.2.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.2.0"
+    }
+   ],
+   "license": "MIT",
+   "homepage": null,
+   "keywords": [
+    "loc"
+   ]
+  },
+  {
+   "id": "zen",
+   "publisher": "sunfish",
+   "name": "Zen",
+   "repo": "sunfish/pointman-zen",
+   "summary": "A quote a day.",
+   "version": "0.4.1",
+   "tier": "community",
+   "kind": "process",
+   "kinds": [
+    "process",
+    "today",
+    "commands"
+   ],
+   "publisher_name": null,
+   "publisher_avatar": "{base}/v1/marketplace/media/avatars/sunfish.png",
+   "platforms": [
+    "macos-arm64"
+   ],
+   "icon": "{base}/v1/marketplace/icons/sunfish/zen.png",
+   "stars": 18,
+   "updated_at": "2026-09-09T10:00:00Z",
+   "install": "pointman add sunfish/pointman-zen",
+   "readme": "# Zen\n\nA quote a day.\n\n![Zen in a pane]({base}/v1/marketplace/media/sunfish/zen/shot.png)\n\n## What it does\n\n- Works on every machine you add it to, from the apps or `pointman add sunfish/pointman-zen`.\n- Its settings are per machine, in **Settings › Extensions**.\n- Agents get its commands as tools once you grant it.\n\n## Install\n\n```\npointman add sunfish/pointman-zen\n```\n\n| Setting | What it does |\n|---|---|\n| defaults | Fine for most |\n\nSee [the docs](https://pointman.ai/docs/extensions/zen) for more.\n",
+   "manifest": {
+    "commands": [
+     {
+      "kind": "zen.run",
+      "title": "Run Zen"
+     }
+    ],
+    "panes": [],
+    "settings": {
+     "type": "object",
+     "properties": {}
+    },
+    "credentials": [],
+    "permissions": {
+     "network": false,
+     "secrets": [],
+     "rules": [],
+     "folders": [],
+     "drives_apps": [],
+     "gpu": false
+    },
+    "clients": [],
+    "links": []
+   },
+   "versions": [
+    {
+     "version": "0.4.1",
+     "tag": "v0.4.1",
+     "released_at": "2026-10-17T06:20:00Z",
+     "notes": "- Faster start on a cold node\n- Fixes a crash when no camera is attached"
+    },
+    {
+     "version": "0.4.0",
+     "tag": "v0.4.0",
+     "released_at": "2026-10-14T06:20:00Z",
+     "notes": "- Release 0.4.0"
+    }
+   ],
+   "license": "GPL-3.0",
+   "homepage": null,
+   "keywords": [
+    "zen"
+   ]
+  }
+ ]
+}

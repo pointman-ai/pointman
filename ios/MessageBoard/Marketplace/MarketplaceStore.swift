@@ -1,0 +1,230 @@
+import Foundation
+import Observation
+
+// What the extensions manager shows and does (James, thread 9921 [12540]): Browse's query and its pages of cards,
+// the pages opened, and installs. Installing goes through the workspace's own routes: the repo into its catalogue
+// (POST …/extensions {repo}), then onto the nodes picked (every one by default), followed until the nodes say so,
+// as Settings › Extensions follows an Add. Update and Remove are core's calls too. Shared with the Mac.
+
+extension Marketplace {
+    /// The index's address: the `MarketplaceURL` setting (a stand-in's, until api.pointman.ai serves it), else
+    /// api.pointman.ai.
+    static var base: URL {
+        guard let s = UserDefaults.standard.string(forKey: "MarketplaceURL"), let url = URL(string: s),
+              url.scheme == "https" || url.scheme == "http" else { return defaultBase }
+        return url
+    }
+}
+
+@MainActor @Observable
+final class MarketplaceStore {
+    /// what Browse asks for (its cursor unused: `more()` keeps its own)
+    var query = Marketplace.Query()
+    private(set) var cards: [Marketplace.Card] = []
+    /// the next page's cursor; nil: no more
+    private(set) var next: String?
+    private(set) var loading = false
+    /// why the list couldn't load
+    private(set) var failure: String?
+    /// the query `cards` answers (nil: nothing asked yet)
+    private(set) var answered: Marketplace.Query?
+    /// pages by `publisher/id`, once loaded
+    private(set) var details: [String: Marketplace.Detail] = [:]
+    private(set) var detailFailures: [String: String] = [:]
+    /// what's happening to an extension, by id: "Adding to the workspace…"
+    private(set) var working: [String: String] = [:]
+    /// how its last Install, Update or Remove went, by id, while it isn't working
+    private(set) var outcome: [String: Outcome] = [:]
+
+    struct Outcome: Hashable {
+        let text: String
+        let failed: Bool
+    }
+
+    @ObservationIgnored private let fixed: Marketplace.Client?
+    @ObservationIgnored private var searching: Task<Void, Never>?
+    /// how long a follow waits between reads of the workspace's list, and how many reads
+    @ObservationIgnored var followEvery: Duration = .seconds(3)
+    @ObservationIgnored var followReads = 20
+
+    /// `client`: a stand-in's (tests); else the index at `Marketplace.base` as it is at each request.
+    init(client: Marketplace.Client? = nil) {
+        fixed = client
+    }
+
+    var client: Marketplace.Client { fixed ?? Marketplace.Client(base: Marketplace.base) }
+
+    // MARK: Browse
+
+    /// The first page for `query`, after `wait` (typing: the words settle first). A newer search cancels this one.
+    func search(after wait: Duration = .zero) {
+        searching?.cancel()
+        let asked = query.first
+        searching = Task {
+            if wait > .zero { try? await Task.sleep(for: wait) }
+            guard !Task.isCancelled else { return }
+            await load(asked, more: false)
+        }
+    }
+
+    /// Searches again if the query changed since the list was answered (or nothing was asked yet).
+    func refreshIfNeeded() {
+        if answered != query.first || failure != nil { search() }
+    }
+
+    /// The next page, if there is one and none is loading.
+    func more() async {
+        guard let next, !loading, let answered else { return }
+        var q = answered
+        q.cursor = next
+        await load(q, more: true)
+    }
+
+    private func load(_ q: Marketplace.Query, more: Bool) async {
+        loading = true
+        defer { loading = false }
+        do {
+            let page = try await client.page(q)
+            guard !Task.isCancelled, q.first == query.first || more else { return }
+            cards = more ? cards + page.items.filter { c in !cards.contains { $0.path == c.path } } : page.items
+            next = page.next
+            answered = q.first
+            failure = nil
+        } catch is CancellationError {
+        } catch let e as URLError where e.code == .cancelled {
+        } catch {
+            guard !Task.isCancelled else { return }
+            if !more { cards = []; next = nil }
+            answered = q.first
+            failure = Self.words(error)
+        }
+    }
+
+    // MARK: pages
+
+    /// An extension's page, from the index (again, with `fresh`).
+    func detail(_ path: String, fresh: Bool = false) async {
+        guard fresh || details[path] == nil else { return }
+        let parts = path.split(separator: "/").map(String.init)
+        guard parts.count == 2 else { return }
+        do {
+            details[path] = try await client.detail(parts[0], parts[1])
+            detailFailures[path] = nil
+        } catch {
+            detailFailures[path] = Self.words(error)
+        }
+    }
+
+    /// A card for `path`: Browse's, else its page's.
+    func card(_ path: String) -> Marketplace.Card? {
+        cards.first { $0.path == path } ?? details[path]?.card
+    }
+
+    // MARK: in the workspace
+
+    /// Install: the repo into the workspace's catalogue, then on `nodes`, followed until they run it.
+    func install(_ card: Marketplace.Card, on nodes: McpScope, model: AppModel, machines: [String]) async {
+        guard Marketplace.installable(card) else { return }
+        await act(card, model: model, first: "Adding \(card.name) to the workspace…") { v1, ws in
+            try await v1.addToCatalogue(card.repo, in: ws)
+            self.working[card.id] = "Installing on \(ExtensionRow.machines(nodes))…"
+            try await v1.install(card.id, on: nodes, in: ws)
+        } done: { e in
+            ExtensionList.done(.add(nodes), e, machines: machines)
+        } said: { "Installed on \(ExtensionRow.machines(nodes))" }
+    }
+
+    /// Update: the index's newest release into the catalogue (core may not have had its release event), then onto
+    /// every machine it's on, at the newest.
+    func update(_ card: Marketplace.Card, model: AppModel) async {
+        guard let e = Marketplace.record(card, in: model.extensions) else { return }
+        let on = ExtensionList.installedOn(e)
+        guard !on.isEmpty else { return }
+        await act(card, model: model, first: "Getting \(card.name) \(card.version)…") { v1, ws in
+            try await v1.addToCatalogue(card.repo, in: ws)
+            self.working[card.id] = "Updating on \(ExtensionList.list(on))…"
+            try await v1.install(card.id, on: .some(on), want: "", in: ws)
+        } done: { e in
+            !Marketplace.older(Marketplace.lowest(e) ?? "", than: card.version)
+        } said: { "Updated to \(card.version)" }
+    }
+
+    /// Remove: off every machine it's on (it stays in the workspace's catalogue, as Settings › Extensions' Remove).
+    func remove(_ card: Marketplace.Card, model: AppModel, machines: [String]) async {
+        await act(card, model: model, first: "Removing \(card.name) from every machine…") { v1, ws in
+            try await v1.remove(card.id, from: .all, in: ws)
+        } done: { e in
+            ExtensionList.done(.remove(.all), e, machines: machines)
+        } said: { "Removed from every machine" }
+    }
+
+    private func act(_ card: Marketplace.Card, model: AppModel, first: String,
+                     _ call: @escaping (BoardV1, String) async throws -> Void,
+                     done: @escaping (BoardV1.Extension) -> Bool, said: () -> String) async {
+        guard working[card.id] == nil, let api = model.api else { return }
+        working[card.id] = first
+        outcome[card.id] = nil
+        defer { working[card.id] = nil }
+        do {
+            let v1 = BoardV1(api)
+            guard let ws = try await model.workspaceID(v1) else { return }
+            try await call(v1, ws)
+        } catch {
+            outcome[card.id] = Outcome(text: "Didn't go through: \(LoadFailure(error).message)", failed: true)
+            return
+        }
+        working[card.id] = "Waiting for the machines…"
+        for _ in 0..<followReads {
+            try? await Task.sleep(for: followEvery)
+            await model.refreshExtensions()
+            if let now = model.extensions?.first(where: { $0.id == card.id }), done(now) {
+                outcome[card.id] = Outcome(text: said(), failed: false)
+                return
+            }
+            if let now = model.extensions?.first(where: { $0.id == card.id }), let trouble = ExtensionList.problem(now) {
+                outcome[card.id] = Outcome(text: trouble, failed: true)
+                return
+            }
+        }
+        outcome[card.id] = Outcome(text: "The machines haven't said yet: it's in Settings › Extensions when they do", failed: false)
+    }
+
+    // MARK: words
+
+    static func words(_ error: Error) -> String {
+        if let f = error as? Marketplace.Failure { return f.message }
+        if let u = error as? URLError {
+            switch u.code {
+            case .notConnectedToInternet, .networkConnectionLost: return "You're offline."
+            case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed: return "The marketplace isn't reachable."
+            case .timedOut: return "The marketplace took too long to answer."
+            default: return u.localizedDescription
+            }
+        }
+        if error is DecodingError { return "The marketplace sent something this app can't read." }
+        return error.localizedDescription
+    }
+}
+
+extension Marketplace {
+    /// The oldest version on a machine that has it (nil: no node says), else the catalogue's.
+    static func lowest(_ e: BoardV1.Extension) -> String? {
+        let versions = (e.nodes ?? []).compactMap(\.version).filter { !$0.isEmpty }
+        return versions.min(by: older) ?? (e.version.isEmpty ? nil : e.version)
+    }
+}
+
+/// The pages links asked for (pointman://extensions/{publisher}/{id}), for a manager already open: the same page
+/// asked again opens again, though its panel's `listing` didn't change.
+@MainActor @Observable
+final class MarketplaceLinks {
+    static let shared = MarketplaceLinks()
+    private(set) var asked: String?
+    /// links so far
+    private(set) var count = 0
+
+    func ask(_ path: String) {
+        asked = path
+        count += 1
+    }
+}

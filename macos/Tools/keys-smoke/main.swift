@@ -1638,6 +1638,147 @@ func aacTone(seconds: Double) -> [Data] {
     videoStep("sound: done")
 }
 
+/// The extensions marketplace's index, in this process (URLSession's protocols): the stand-in's fixture
+/// (ios/MessageBoardTests/marketplace-fixture.json), searched by words, tier and kind, at http://market.smoke.
+final class MarketSmoke: URLProtocol {
+    nonisolated(unsafe) static var index: [[String: Any]] = []
+    nonisolated(unsafe) static var asked: [String] = []
+    static let lock = NSLock()
+
+    static func fill() {
+        let repo = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let file = repo.appending(path: "ios/MessageBoardTests/marketplace-fixture.json")
+        guard let text = try? String(contentsOf: file, encoding: .utf8),
+              let json = try? JSONSerialization.jsonObject(with: Data(text.replacingOccurrences(of: "{base}", with: "http://market.smoke").utf8)),
+              let all = (json as? [String: Any])?["extensions"] as? [[String: Any]] else { stop("no marketplace fixture at \(file.path)") }
+        index = all
+    }
+
+    static func saw(_ part: String) -> Bool { lock.withLock { asked.contains { $0.contains(part) } } }
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "market.smoke" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+    override func stopLoading() {}
+
+    override func startLoading() {
+        guard let url = request.url else { return }
+        Self.lock.withLock { Self.asked.append(url.absoluteString) }
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String { items.first { $0.name == name }?.value ?? "" }
+        let parts = url.path.split(separator: "/").map(String.init)
+        var status = 404
+        var body: Any = ["message": "Not a marketplace route."]
+        if parts == ["v1", "marketplace", "extensions"] {
+            let words = value("q").lowercased(), tiers = Set(value("tier").split(separator: ",").map(String.init)), kind = value("kind")
+            let found = Self.index.filter { e in
+                let text = "\(e["id"] ?? "") \(e["name"] ?? "") \(e["summary"] ?? "")".lowercased()
+                let kinds = (e["kinds"] as? [String] ?? []) + [e["kind"] as? String ?? ""]
+                return (words.isEmpty || text.contains(words)) && (tiers.isEmpty || tiers.contains(e["tier"] as? String ?? ""))
+                    && (kind.isEmpty || kinds.contains(kind))
+            }
+            let cards = found.prefix(30).map { e in e.filter { !["readme", "manifest", "versions", "license", "homepage", "keywords"].contains($0.key) } }
+            status = 200
+            body = ["items": Array(cards), "next": NSNull()]
+        } else if parts.count == 5, parts[2] == "extensions",
+                  let e = Self.index.first(where: { $0["publisher"] as? String == parts[3] && $0["id"] as? String == parts[4] }) {
+            status = 200
+            body = e
+        }
+        let data = (try? JSONSerialization.data(withJSONObject: body)) ?? Data()
+        let response = HTTPURLResponse(url: url, statusCode: status, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+}
+
+/// The extensions manager by keys (James, thread 9921 [12540]; keyboard-only, 5179 [5994]): its panel opens typing into
+/// the search, Return opens the first result's page, I installs it through core, h goes back, T filters by tier, / is the
+/// search again, the website's link opens a page in the panel there is, and a community one installs nothing.
+@MainActor func marketplaceChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
+    MarketSmoke.fill()
+    URLProtocol.registerClass(MarketSmoke.self)
+    UserDefaults.standard.set("http://market.smoke", forKey: "MarketplaceURL")
+    defer {
+        URLProtocol.unregisterClass(MarketSmoke.self)
+        UserDefaults.standard.removeObject(forKey: "MarketplaceURL")
+    }
+    let sent = Locked<[String]>([])
+    guard let api = model.api else { stop("no API") }
+    BoardV1.answer(api, with: StubTransport { method, path, _ in
+        sent.withLock { $0.append("\(method) \(path)") }
+        if path.hasSuffix("/me") {
+            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+        }
+        if method == "GET", path.hasSuffix("/workspaces/ws_1/extensions") { return (200, Data("[]".utf8)) }
+        if method == "POST", path.hasSuffix("/workspaces/ws_1/extensions") {
+            return (201, Data(#"{"id": "cam", "name": "Camera", "version": "0.1.1", "settings": {}}"#.utf8))
+        }
+        if method == "POST", path.hasSuffix("/install") {
+            return (202, Data(#"{"extension": "cam", "scope": "all", "jobs": [{"machine": "mac-m4", "job": "job_1"}]}"#.utf8))
+        }
+        return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+    })
+    _ = try? await model.workspaceID(BoardV1(api))
+    await model.refreshExtensions()
+    func posts() -> [String] { sent.withLock { $0.filter { $0.hasPrefix("POST") && $0.contains("/extensions") } } }   // not the engagement log's
+    func listing() -> String? { nav.panels.focusedPanel?.content?.listing }
+
+    window.makeFirstResponder(nil)
+    nav.panels.openExtensions(nil)
+    await settle(1.2)
+    let kind = nav.panels.focusedPanel?.content?.kind
+    check("Extensions opens as a panel, typing into its search", kind == .extensions && window.firstResponder is NSTextView,
+          "kind \(String(describing: kind)), first responder \(String(describing: window.firstResponder))")
+
+    await press("c", "a", "m", window: window)
+    for _ in 0..<20 where !MarketSmoke.saw("q=cam") { await settle(0.25) }
+    await settle(0.6)
+    await press("enter", window: window)
+    for _ in 0..<12 where listing() != "pointman-ai/cam" { await settle(0.25) }
+    check("typing searches the marketplace, and Return opens the first result's page",
+          MarketSmoke.saw("q=cam") && listing() == "pointman-ai/cam",
+          "asked \(MarketSmoke.lock.withLock { MarketSmoke.asked.suffix(3) }), listing \(listing() ?? "none")")
+
+    await settle(0.8)                                                           // its page loads
+    await press("i", window: window)
+    for _ in 0..<20 where !posts().contains("POST /v1/workspaces/ws_1/extensions/cam/install") { await settle(0.25) }
+    check("I on its page installs it: its repo into the catalogue, then onto every machine",
+          posts() == ["POST /v1/workspaces/ws_1/extensions", "POST /v1/workspaces/ws_1/extensions/cam/install"],
+          "posts \(posts()), first responder \(String(describing: window.firstResponder))")
+
+    await press("h", window: window)
+    for _ in 0..<12 where listing() != nil { await settle(0.25) }
+    check("h goes back from the page to the list", listing() == nil, "listing \(listing() ?? "none")")
+
+    await settle(0.4)
+    await press("t", window: window)
+    for _ in 0..<12 where !MarketSmoke.saw("tier=official") { await settle(0.25) }
+    check("T on the list filters by tier, official first", MarketSmoke.saw("tier=official"),
+          "asked \(MarketSmoke.lock.withLock { MarketSmoke.asked.suffix(2) })")
+
+    await press("/", window: window)
+    await settle(0.4)
+    check("/ goes back to typing in the search", window.firstResponder is NSTextView,
+          "first responder \(String(describing: window.firstResponder))")
+
+    let panelsBefore = nav.panels.tree.leaves.count
+    _ = nav.handle(URL(string: "pointman://extensions/jdoe/pomodoro")!)
+    for _ in 0..<12 where listing() != "jdoe/pomodoro" { await settle(0.25) }
+    check("pointman://extensions/{publisher}/{id} opens that page in the Extensions panel there is",
+          listing() == "jdoe/pomodoro" && nav.panels.tree.leaves.count == panelsBefore
+          && nav.panels.tree.leaves.filter { $0.content?.kind == .extensions }.count == 1,
+          "listing \(listing() ?? "none"), panels \(panelsBefore) → \(nav.panels.tree.leaves.count)")
+
+    await settle(1.0)
+    let postsBefore = posts().count
+    await press("i", window: window)
+    await settle(1.0)
+    check("I on a community extension's page installs nothing (unverified publisher)", posts().count == postsBefore,
+          "posts \(posts())")
+}
+
 Task { @MainActor in
     let now = Date().timeIntervalSince1970
     // its own settings only, and none from the last run (a draft kept in the reply box, panels, yours)
@@ -3475,6 +3616,8 @@ Task { @MainActor in
         await settle(0.5)
         check("e on a decided approval dismisses it", !model.shownApprovals().contains { $0.id == "apr_2" } && model.approvalsWaiting == 0,
               "shown \(model.shownApprovals().map(\.id)), waiting \(model.approvalsWaiting)")
+
+        await marketplaceChecks(model: model, nav: nav, window: window)
 
         let failed = results.filter { !$0.1 }
         print("\(results.count - failed.count) of \(results.count) passed")

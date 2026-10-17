@@ -91,7 +91,8 @@ INPUTS = ("tap", "submit", "select", "scroll_end", "resize", "move", "rank", "op
           "comment")
 # a layout's own kinds: core's data, drawn by the apps themselves (loupe, 5179 [5264]); a page by its
 # address stays until the spacesheep extension serves pages as panes
-NATIVE = ("thread", "project", "terminal", "inbox", "asset", "page")   # project: the Project pane (MB-376)
+NATIVE = ("thread", "project", "terminal", "inbox", "asset", "page", "extensions")   # project: the Project pane (MB-376);
+# extensions: the apps' extensions manager, on an extension's marketplace page if `listing` names one (thread 9921)
 
 
 class Refused(Exception):
@@ -1025,6 +1026,11 @@ def check_tree(root, count: list[int]) -> None:
                         and isinstance(pane.get("open"), str) and NAME.fullmatch(pane["open"]))):
                 raise Refused(400, "invalid_request", "layout: a pane is one of core's (" + ", ".join(NATIVE)
                               + ") or an extension's (extension, open, target)")
+            if pane.get("kind") == "extensions" and pane.get("listing") is not None and not (
+                    isinstance(pane["listing"], str) and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[a-z0-9][a-z0-9_-]{0,63}",
+                                                                      pane["listing"])):
+                raise Refused(400, "invalid_request", "layout: an extensions pane names a marketplace page as "
+                                                      "publisher/id (pointman-ai/cam), or none for the list")
             if pane.get("kind") == "project" and pane.get("project") is not None and not (
                     isinstance(pane["project"], str) and re.fullmatch(r"[A-Z][A-Z0-9]{1,9}", pane["project"])):
                 raise Refused(400, "invalid_request", "layout: a project pane names its project's key (like MB), "

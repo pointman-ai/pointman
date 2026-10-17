@@ -336,12 +336,26 @@ struct BoardV1 {
 
     /// Adds an extension to its nodes (owners and admins): every node, unless `nodes` names some. Each fetches it
     /// from core, checks it, installs and starts it. Core answers at once, a job for each node; the extensions
-    /// list shows it once it runs.
-    func install(_ ext: String, on nodes: McpScope = .all, in ws: String) async throws {
-        let body = try McpServers.generated(Components.Schemas.ExtensionInstallIn.self, from: ["nodes": nodes.json])
+    /// list shows it once it runs. `want` is the versions they keep to (`""`: any, so the newest: an Update); left out,
+    /// what each kept to before.
+    func install(_ ext: String, on nodes: McpScope = .all, want: String? = nil, in ws: String) async throws {
+        var fields: [String: JSONValue] = ["nodes": nodes.json]
+        if let want { fields["want"] = .string(want) }
+        let body = try McpServers.generated(Components.Schemas.ExtensionInstallIn.self, from: fields)
         switch try await client.installExtension(path: .init(ext: ext, ws: ws), body: .json(body)) {
         case .accepted: return
         case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take those machines.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Adds an extension from its own repo (`owner/pointman-<id>`) to the workspace's catalogue, its newest release
+    /// (owners and admins: `pointman add owner/repo`, and the marketplace's Install). Core fetches and checks it;
+    /// nodes install it after, with `install`.
+    func addToCatalogue(_ repo: String, in ws: String) async throws {
+        switch try await client.addToCatalogue(path: .init(ws: ws), body: .json(.init(repo: repo))) {
+        case .created: return
+        case .unprocessableContent: throw Failure(status: 422, code: "invalid_request", message: "Core couldn't take that repo.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

@@ -216,7 +216,7 @@ struct KeyAction: Identifiable, Equatable {
     /// acts only with two or more panels open, so it may share a key with one that doesn't
     let several: Bool
 
-    /// the id's first part: new, thread, view, go, focus, sidebar, list, post, files, panels
+    /// the id's first part: new, thread, view, go, focus, sidebar, list, post, files, extensions, panels
     var group: String { String(id.prefix { $0 != "." }) }
 
     /// the place whose view alone takes its keys: sidebar, list (the thread list), post (a selected post),
@@ -247,7 +247,7 @@ struct KeyAction: Identifiable, Equatable {
     /// the most keys an action takes
     static let most = 4
     /// the places whose keys only their views take
-    static let places: Set<String> = ["sidebar", "list", "post", "files"]
+    static let places: Set<String> = ["sidebar", "list", "post", "files", "extensions"]
     /// how long a sequence waits for its next press
     static let wait: TimeInterval = 1
 
@@ -320,6 +320,7 @@ struct KeyAction: Identifiable, Equatable {
         case "list": "In the Thread List"
         case "post": "On a Selected Post"
         case "files": "A File Open Full Size"
+        case "extensions": "In the Extensions Manager"
         default: group.prefix(1).uppercased() + group.dropFirst()
         }
     }

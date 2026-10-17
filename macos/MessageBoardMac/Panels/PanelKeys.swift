@@ -257,6 +257,7 @@ struct PanelCommands: Commands {
             item("Even Out", "panels.even", act)
             Divider()
             Button("Open Inbox in a Panel") { withAnimation(.snappy(duration: 0.2)) { panels.open(PanelContent(kind: .inbox)) } }
+            Button("Open Extensions in a Panel") { withAnimation(.snappy(duration: 0.2)) { panels.openExtensions(nil) } }
             Button("Open Claude Accounts in a Panel") {
                 withAnimation(.snappy(duration: 0.2)) { panels.open(PanelContent(kind: .accounts)) }
             }

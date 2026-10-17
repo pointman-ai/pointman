@@ -10,7 +10,7 @@ import Foundation
 
 /// What a panel shows.
 enum PanelKind: String, Codable, CaseIterable, Identifiable {
-    case thread, accounts, terminal, file, artifact, page, inbox, pane, project
+    case thread, accounts, terminal, file, artifact, page, inbox, pane, project, extensions
 
     var id: String { rawValue }
 
@@ -35,6 +35,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
         case .inbox: "Inbox"
         case .pane: "Pane"
         case .project: "Project"
+        case .extensions: "Extensions"
         }
     }
 
@@ -49,6 +50,7 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
         case .inbox: "tray"
         case .pane: "square.on.square"
         case .project: "rectangle.split.3x1"
+        case .extensions: "puzzlepiece.extension"
         }
     }
 }
@@ -73,6 +75,8 @@ struct PanelContent: Codable, Hashable {
     var pane: PaneLayout.Spec? = nil
     /// a Project panel's project, by key (MB, ALA); nil while it asks which (Panes/ProjectPane.swift)
     var project: String? = nil
+    /// an Extensions panel's page, `publisher/id` (pointman://extensions/…); nil: Browse
+    var listing: String? = nil
 
     static func thread(_ id: Int) -> PanelContent { .init(kind: .thread, thread: id) }
 }
@@ -434,6 +438,7 @@ enum PanelPlacement {
         case .inbox?: CGSize(width: 320, height: 280)
         case .terminal?: CGSize(width: 580, height: 280)
         case .page?: CGSize(width: 420, height: 320)
+        case .extensions?: CGSize(width: 340, height: 320)
         case .project?: CGSize(width: 560, height: 320)
         case .accounts?, .pane?: CGSize(width: 320, height: 240)
         case nil: CGSize(width: 300, height: 200)
