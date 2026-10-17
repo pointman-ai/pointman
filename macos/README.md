@@ -79,39 +79,35 @@ once for each one, and Always Allow ends that. New installs have nothing to carr
 4. It writes `Pointman-<version>.dmg`, the same file as `Pointman.dmg`, and their SHA-256s, in
    `$POINTMAN_BUILD_DIR/out` (default `~/Documents/pointman-release.noindex/out`).
 
-It publishes nothing.
+With `--publish` it also puts them up as the latest release of `pointman-ai/pointman-releases`, below.
 
 ```bash
-POINTMAN_SIGN_IDENTITY="Developer ID Application: … (73UM3JNDJ3)" \
-NOTARY_KEY_ID=… NOTARY_ISSUER=… NOTARY_KEY_PATH=~/keys/AuthKey_….p8 \
-  macos/Tools/release.sh
+POINTMAN_SIGN_IDENTITY="Developer ID Application: Aurelio Inc. (23RJZS8Y6M)" \
+NOTARY_KEY_ID=T2UVTRDGFQ NOTARY_ISSUER=… NOTARY_KEY_PATH=~/.appstoreconnect/private_keys/AuthKey_T2UVTRDGFQ.p8 \
+  macos/Tools/release.sh --publish
 ```
 
 Without `POINTMAN_SIGN_IDENTITY` it signs ad hoc, and says so: that's for trying it on this Mac only, since
 another Mac's Gatekeeper refuses it. Without the three `NOTARY_` variables it skips notarising, and says so.
 
-**What James makes, once:**
-1. **A Developer ID Application certificate.** Only the Account Holder can make one, at
-   https://developer.apple.com/account/resources/certificates/add (Developer ID Application, G2 Sub-CA). Make
-   its signing request in Keychain Access on the Mac that builds releases, then install the certificate there.
-   `security find-identity -v -p codesigning` then lists "Developer ID Application: … (73UM3JNDJ3)", which is
-   `POINTMAN_SIGN_IDENTITY`. For CI, export it with its key as a .p12.
-2. **An App Store Connect API key for notarising.** Make it at https://appstoreconnect.apple.com/access/integrations/api
-   (Team Keys, +) with the **Developer** role, which is enough for `notarytool`. Download the `.p8`, which can
-   only be downloaded once, and note its Key ID and the Issuer ID above the list: `NOTARY_KEY_PATH`,
-   `NOTARY_KEY_ID`, `NOTARY_ISSUER`. Keep the .p8 out of the repo (in the vault, for CI).
+**Signing and notarising** (set up 16 Oct, thread 9927):
+- **The Developer ID Application certificate** was made in Xcode (Settings › Accounts › Manage Certificates) on
+  mac-m4, so its key is in that Mac's login keychain. `security find-identity -v -p codesigning` lists it. For CI,
+  export it with its key as a .p12.
+- **Notarising** uses the App Store Connect API key TestFlight uploads already use (James's pick), with its Issuer ID.
+  The team's first notarisation took 50 minutes; later ones take about a minute.
 
-**Publishing** (proposed; where releases live is James's call):
-- **A. GitHub Releases on a public `pointman-ai/pointman-releases` repo (my pick).** It costs nothing and serves
-  from GitHub's CDN, with the checksums beside each file. The link stays put while each release replaces the
-  last: `https://github.com/pointman-ai/pointman-releases/releases/latest/download/Pointman.dmg`, which the
-  site's `/download/mac` redirects to. That's why the DMG also goes up as `Pointman.dmg`.
-  ```bash
-  gh release create mac-<version> --repo pointman-ai/pointman-releases --title "Pointman for Mac <version>" \
-      out/Pointman.dmg out/Pointman-<version>.dmg out/*.sha256
-  ```
-- **B. Our bucket**, e.g. `https://downloads.pointman.ai/mac/Pointman.dmg` behind Cloudflare. It keeps
-  downloads on our domain, but it's one more thing to run, and "latest" is a file we overwrite.
+**Publishing: GitHub Releases** (James, thread 9927) on the public `pointman-ai/pointman-releases` repo, which holds
+only a README. It costs nothing and serves from GitHub's CDN, with the checksums beside each file. The link stays
+put while each release replaces the last:
+`https://github.com/pointman-ai/pointman-releases/releases/latest/download/Pointman.dmg`, which the site's
+`/download/mac` redirects to. That's why the DMG also goes up as `Pointman.dmg`.
+
+`release.sh --publish` makes the release `mac-<version>`, marked latest, with both DMGs and both `.sha256` files:
+- **Before building,** it refuses unless the checkout is clean, `POINTMAN_SIGN_IDENTITY` is a Developer ID
+  Application identity, the three `NOTARY_` variables are set, and `gh` is signed in.
+- **After building,** it uploads nothing unless `spctl` accepts the app and the DMG and `stapler validate` passes for
+  both. So an ad hoc build never becomes the download.
 
 ## What it does
 

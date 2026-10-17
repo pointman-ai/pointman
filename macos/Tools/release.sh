@@ -1,6 +1,6 @@
 #!/bin/zsh
 # Pointman for Mac as one download (James, thread 9927 [11581]): the app with this Mac's node inside, in a DMG.
-#   macos/Tools/release.sh [--allow-dirty]
+#   macos/Tools/release.sh [--allow-dirty | --publish]
 # 1. builds the app (Release) and the node (node/, release, arm64: the app is Apple silicon only, as iroh's Mac
 #    slice is), and puts the node in Pointman.app/Contents/MacOS with its launchd job in Contents/Library/LaunchAgents
 #    (macos/Node), which the app registers with SMAppService: one Login Items switch, no script;
@@ -10,8 +10,11 @@
 # 3. notarises and staples the app, then the DMG, with an App Store Connect API key: NOTARY_KEY_ID, NOTARY_ISSUER
 #    and NOTARY_KEY_PATH (the .p8). Unset, or signed ad hoc, it says so and skips it;
 # 4. makes Pointman-<version>.dmg (the app and a link to Applications), the same as Pointman.dmg for the "latest"
-#    link, and their SHA-256s.
-# It publishes nothing: macos/README.md says how a release goes out.
+#    link, and their SHA-256s;
+# 5. with --publish only, puts them up as the latest release of pointman-ai/pointman-releases (James, thread 9927:
+#    GitHub Releases), whose releases/latest/download/Pointman.dmg the site's /download/mac goes to. It refuses
+#    before building unless it's committed, signed as Developer ID and notarised, and uploads nothing unless
+#    Gatekeeper takes the app and the DMG and both staples validate, so an ad hoc build never becomes the download.
 #
 # Where: POINTMAN_BUILD_DIR (default ~/Documents/pointman-release.noindex: Spotlight skips it, so a stray
 # Pointman.app there isn't what Finder opens) holds the derived data, cargo's target and out/. A release is what's
@@ -22,11 +25,29 @@ repo=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$repo"                     # rustup takes the node's Rust from rust-toolchain.toml here
 build=${POINTMAN_BUILD_DIR:-$HOME/Documents/pointman-release.noindex}
 out=$build/out
+releases=pointman-ai/pointman-releases
 allow_dirty=no
-[[ ${1:-} == --allow-dirty ]] && allow_dirty=yes
+publish=no
 
 say() { print -r -- "release: $*"; }
 die() { print -r -- "release: $*" >&2; exit 1; }
+
+for a in "$@"; do
+    case $a in
+        --allow-dirty) allow_dirty=yes ;;
+        --publish) publish=yes ;;
+        *) die "usage: release.sh [--allow-dirty | --publish]" ;;
+    esac
+done
+if [[ $publish == yes ]]; then      # what a download needs, checked before a 10-minute build
+    [[ $allow_dirty == no ]] || die "--publish takes what's committed: not with --allow-dirty"
+    [[ ${POINTMAN_SIGN_IDENTITY:-} == "Developer ID Application:"* ]] \
+        || die "--publish needs POINTMAN_SIGN_IDENTITY, a Developer ID Application identity"
+    [[ -n ${NOTARY_KEY_ID:-} && -n ${NOTARY_ISSUER:-} && -n ${NOTARY_KEY_PATH:-} ]] \
+        || die "--publish needs NOTARY_KEY_ID, NOTARY_ISSUER and NOTARY_KEY_PATH: a download is notarised"
+    command -v gh >/dev/null && gh auth status >/dev/null 2>&1 || die "--publish needs gh, signed in"
+    gh repo view "$releases" >/dev/null || die "--publish can't see $releases"
+fi
 
 if [[ -n $(git -C "$repo" status --porcelain) ]]; then
     [[ $allow_dirty == yes ]] || die "the worktree has changes: commit them, or pass --allow-dirty for a test build"
@@ -141,3 +162,15 @@ notarised=$([[ $notarise == yes ]] && print "notarised and stapled" || print "no
 say "made ${dmg:t} ($signed_as; $notarised)"
 say "  $dmg, and as $out/Pointman.dmg"
 say "  sha-256 $(cut -d' ' -f1 < "$dmg.sha256")"
+
+# ---- publishing (--publish): only what another Mac's Gatekeeper takes, as the latest release
+[[ $publish == yes ]] || exit 0
+[[ $sign_as != - && $notarise == yes ]] || die "not publishing: it isn't signed as Developer ID and notarised"
+spctl -a -vv -t exec "$app" || die "not publishing: Gatekeeper refuses the app"
+spctl -a -vv -t open --context context:primary-signature "$dmg" || die "not publishing: Gatekeeper refuses the DMG"
+xcrun stapler validate "$app" || die "not publishing: the app's staple doesn't validate"
+xcrun stapler validate "$dmg" || die "not publishing: the DMG's staple doesn't validate"
+gh release create "mac-$version" --repo "$releases" --latest --title "Pointman for Mac $version" \
+    --notes "Pointman for Mac $version, from https://github.com/pointman-ai/pointman/commit/$commit: signed as Developer ID, notarised and stapled. SHA-256 $(cut -d' ' -f1 < "$dmg.sha256")." \
+    "$dmg" "$out/Pointman.dmg" "$dmg.sha256" "$out/Pointman.dmg.sha256"
+say "published mac-$version: https://github.com/$releases/releases/latest/download/Pointman.dmg"
