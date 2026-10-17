@@ -61,7 +61,7 @@ version and for us.
    "platforms": ["macos-arm64", "macos-x86_64", "linux-x86_64", "linux-arm64"],
    "icon": "https://api.pointman.ai/v1/marketplace/icons/pointman-ai/cam.png",
    "stars": 12, "updated_at": "2026-10-17T06:20:00Z",
-   "install": "pm add pointman-ai/pointman-cam"}],
+   "install": "pointman add pointman-ai/pointman-cam"}],
  "next": "…"}
 ```
 
@@ -97,10 +97,10 @@ These fields are everything the apps and the site show; nothing else needs fetch
 ## Installing from it
 
 - **In the apps:** Install adds the repo to the workspace's catalogue
-  (`POST /v1/workspaces/{ws}/extensions {"repo": …}`, as `pm add owner/repo` does now), then installs it on
+  (`POST /v1/workspaces/{ws}/extensions {"repo": …}`, as `pointman add owner/repo` does now), then installs it on
   the nodes the person picks (all by default). A community one shows the warning first. Update and Remove
   are core's existing calls.
-- **On the web:** each page shows the `pm add owner/repo` line and an **Open in Pointman** button,
+- **On the web:** each page shows the `pointman add owner/repo` line and an **Open in Pointman** button,
   `pointman://extensions/{publisher}/{id}`. The apps open it on that extension's page in the manager, ready
   to install.
 - **Search engines:** the site's pages are rendered on the server from the API, with a title, a
