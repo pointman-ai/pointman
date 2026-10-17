@@ -1715,13 +1715,24 @@ final class MarketSmoke: URLProtocol {
     }
     let sent = Locked<[String]>([])
     let bodies = Locked<[String]>([])                                           // the catalogue adds', as sent
+    let pomodoroOn = Locked(false)                                             // the community one, once installed
     guard let api = model.api else { stop("no API") }
     BoardV1.answer(api, with: SmokeBodyStub(bodies: bodies) { method, path in
         sent.withLock { $0.append("\(method) \(path)") }
         if path.hasSuffix("/me") {
             return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
         }
-        if method == "GET", path.hasSuffix("/workspaces/ws_1/extensions") { return (200, Data("[]".utf8)) }
+        if method == "GET", path.hasSuffix("/workspaces/ws_1/extensions") {
+            guard pomodoroOn.withLock({ $0 }) else { return (200, Data("[]".utf8)) }
+            return (200, Data(#"[{"id": "pomodoro", "name": "Pomodoro", "version": "0.3.0", "settings": {}, "kind": "extension", "state": "ready", "source": {"repo": "jdoe/pointman-pomodoro"}, "nodes": [{"node": "mac-m4", "machine": "mac-m4", "state": "running", "version": "0.3.0"}]}]"#.utf8))
+        }
+        if method == "POST", path.hasSuffix("/extensions/pomodoro/install") {
+            pomodoroOn.withLock { $0 = true }
+            return (202, Data(#"{"extension": "pomodoro", "scope": "all", "jobs": [{"machine": "mac-m4", "job": "job_2"}]}"#.utf8))
+        }
+        if method == "POST", path.hasSuffix("/extensions/pomodoro/uninstall") {
+            return (202, Data(#"{"extension": "pomodoro", "scope": "all", "jobs": [{"machine": "mac-m4", "job": "job_3"}]}"#.utf8))
+        }
         if method == "POST", path.hasSuffix("/workspaces/ws_1/extensions") {
             return (201, Data(#"{"id": "cam", "name": "Camera", "version": "0.1.1", "settings": {}}"#.utf8))
         }
@@ -1793,6 +1804,14 @@ final class MarketSmoke: URLProtocol {
     await press("i", window: window)
     await settle(1.0)
     let warnedAgain = window.attachedSheet
+    if let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] {     // the page, and the warning over it
+        for (name, shot) in [("market-community", capture(window)), ("market-warning", warnedAgain.flatMap(capture))] {
+            guard let shot, let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: dir).appendingPathComponent("\(name).png") as CFURL,
+                                                                    "public.png" as CFString, 1, nil) else { continue }
+            CGImageDestinationAddImage(dest, shot, nil)
+            CGImageDestinationFinalize(dest)
+        }
+    }
     if let warnedAgain { await press("enter", window: warnedAgain, gap: 1.0) }
     for _ in 0..<20 where posts().count < postsBefore + 2 { await settle(0.25) }
     let added = bodies.withLock { Array($0.dropFirst(bodiesBefore)) }
@@ -1800,6 +1819,18 @@ final class MarketSmoke: URLProtocol {
           warned != nil && leftAlone && warnedAgain != nil && added.count == 1 && added.first?.contains(#""allow_unverified":true"#) == true
           && posts().count == postsBefore + 2,
           "asked \(warned != nil), left alone \(leftAlone), asked again \(warnedAgain != nil), sent \(added), posts \(posts())")
+
+    // installed now (its node runs it): ⌫ asks, and Return removes it from every machine
+    for _ in 0..<40 where model.extensions?.contains(where: { $0.id == "pomodoro" }) != true { await settle(0.25) }
+    await settle(0.6)
+    await press("delete", window: window)
+    await settle(1.0)
+    let removeAsked = window.attachedSheet
+    if let removeAsked { await press("enter", window: removeAsked, gap: 1.0) }
+    for _ in 0..<20 where !posts().contains("POST /v1/workspaces/ws_1/extensions/pomodoro/uninstall") { await settle(0.25) }
+    check("⌫ on an installed one's page asks, and Return removes it from every machine", removeAsked != nil
+          && posts().last == "POST /v1/workspaces/ws_1/extensions/pomodoro/uninstall" && window.attachedSheet == nil,
+          "asked \(removeAsked != nil), posts \(posts()), sheet left \(window.attachedSheet != nil)")
 }
 
 /// Core for the marketplace checks: StubTransport's answers, and each catalogue add's body kept (its JSON, keys sorted).
@@ -1889,6 +1920,10 @@ Task { @MainActor in
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "media" {         // just these: KEYS_SMOKE_ONLY=media
         await mediaZoomChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "market" {        // just these: KEYS_SMOKE_ONLY=market
+        await marketplaceChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "video" {         // just these: KEYS_SMOKE_ONLY=video

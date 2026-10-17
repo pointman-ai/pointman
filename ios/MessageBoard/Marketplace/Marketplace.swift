@@ -434,10 +434,11 @@ enum Marketplace {
     /// on its page, under Install
     static let unverifiedNote = "Unverified publisher: Pointman hasn't checked it"
 
-    /// The warning confirmed before it installs.
+    /// The warning confirmed before it installs. It names the GitHub account, never the name its publisher gave
+    /// themselves (anyone can call themselves Pointman).
     static func warning(_ card: Card) -> String {
-        "\(card.by) isn't a publisher Pointman has verified, and nobody here has checked \(card.name). Once installed it "
-            + "runs on the machines you picked with what its card lists. Install it only if you trust \(card.publisher)."
+        "\(card.publisher) on GitHub isn't a publisher Pointman has verified, and nobody here has checked \(card.name). "
+            + "Installed, it runs on the machines you picked with what its card lists. Install it only if you trust \(card.publisher)."
     }
 
     // MARK: dates

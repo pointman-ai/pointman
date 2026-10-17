@@ -257,7 +257,7 @@ final class MarketplaceTests: XCTestCase {
         XCTAssertFalse(Marketplace.unverified(try card(tier: "verified")))
         XCTAssertTrue(Marketplace.unverified(try card(tier: "community")))
         XCTAssertEqual(Marketplace.unverifiedNote, "Unverified publisher: Pointman hasn't checked it")
-        XCTAssertTrue(Marketplace.warning(try card("pomodoro", tier: "community")).hasPrefix("pointman-ai isn't a publisher Pointman has verified"))
+        XCTAssertTrue(Marketplace.warning(try card("pomodoro", tier: "community")).hasPrefix("pointman-ai on GitHub isn't a publisher Pointman has verified"))
         XCTAssertNil(Marketplace.Tier.community.badge)
         XCTAssertEqual(Marketplace.Tier.verified.badge, "✓ Verified")
     }

@@ -64,16 +64,17 @@ struct ExtensionsManager: View {
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
             // a community extension's Install, or one core said is unverified: its warning first (James, thread 9921
-            // [12616]); Install Anyway sends allow_unverified. Here, not beside Remove's: one dialog to a view
-            .confirmationDialog("Install \(shop.asking?.card.name ?? "it") from an unverified publisher?", isPresented: Binding(
-                get: { shop.asking != nil }, set: { if !$0 { shop.asking = nil } }), titleVisibility: .visible) {
-                if let ask = shop.asking {
-                    Button("Install Anyway") {
-                        Task { await shop.install(ask.card, on: ask.nodes, model: model, machines: machines, allowUnverified: true) }
-                    }
+            // [12616]); Install Anyway sends allow_unverified. An alert, as the sidebar's Delete: on the Mac a
+            // confirmationDialog's buttons take no Return. Here, not beside Remove's: one alert to a view
+            .alert(shop.asking.map { "Install \($0.card.name) from an unverified publisher?" } ?? "", isPresented: Binding(
+                get: { shop.asking != nil }, set: { if !$0 { shop.asking = nil } }), presenting: shop.asking) { ask in
+                Button("Install Anyway") {
+                    Task { await shop.install(ask.card, on: ask.nodes, model: model, machines: machines, allowUnverified: true) }
                 }
-            } message: {
-                if let ask = shop.asking { Text(Marketplace.warning(ask.card)) }
+                .keyboardShortcut(.defaultAction)                      // Return; Esc cancels
+                Button("Cancel", role: .cancel) {}
+            } message: { ask in
+                Text(Marketplace.warning(ask.card))
             }
         }
         .task {
@@ -97,12 +98,12 @@ struct ExtensionsManager: View {
         .onAppear { if focusWhen { focus = open == nil ? .field : .page } }
         .onChange(of: focusWhen) { _, now in if now { focus = open == nil ? .field : .page } }
         #endif
-        .confirmationDialog("Remove \(removing?.name ?? "it") from every machine?", isPresented: Binding(
-            get: { removing != nil }, set: { if !$0 { removing = nil } }), titleVisibility: .visible) {
-            if let card = removing {
-                Button("Remove", role: .destructive) { Task { await shop.remove(card, model: model, machines: machines) } }
-            }
-        } message: {
+        .alert(removing.map { "Remove \($0.name) from every machine?" } ?? "", isPresented: Binding(
+            get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { card in
+            Button("Remove", role: .destructive) { Task { await shop.remove(card, model: model, machines: machines) } }
+                .keyboardShortcut(.defaultAction)                      // Return, as the sidebar's Delete
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
             Text("Each node stops it and turns it off there. Agents on those machines lose what it adds; it can be installed again.")
         }
         .accessibilityIdentifier("extensions-manager")
