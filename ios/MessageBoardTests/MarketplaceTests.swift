@@ -400,10 +400,11 @@ final class MarketplaceTests: XCTestCase {
 
     /// A community one asks before anything reaches core; confirmed, it goes with `allow_unverified`. One core says is
     /// unverified (409 `unverified_publisher`: the index's tier changed since Browse loaded) asks the same; an Update
-    /// of a community one doesn't ask again (docs/dev/marketplace.md, "Installing from it").
+    /// of a community one in the catalogue goes without it, as core takes other versions of it (mktcore [12672]).
     func testACommunityOneAsksFirst() async throws {
         let calls = Locked<[String]>([])
         let state = Locked<String>("none")
+        let added = Locked(false)                                       // in the catalogue: core takes its versions
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_market_community")
         BoardV1.answer(api, with: BodyStub { method, path, body in
             calls.withLock { $0.append("\(method) \(path)" + (body.isEmpty ? "" : " \(body)")) }
@@ -412,9 +413,10 @@ final class MarketplaceTests: XCTestCase {
             }
             switch (method, path) {
             case ("POST", "/v1/workspaces/ws_1/extensions"):
-                guard body.contains(#""allow_unverified":true"#) else {
+                guard body.contains(#""allow_unverified":true"#) || added.withLock({ $0 }) else {
                     return (409, #"{"error": {"code": "unverified_publisher", "message": "jdoe isn't a verified publisher", "publisher": "jdoe", "repo": "jdoe/pointman-pomodoro", "tier": "community"}}"#)
                 }
+                added.withLock { $0 = true }
                 return (201, #"{"id": "pomodoro", "name": "Pomodoro", "version": "0.3.0", "settings": {}}"#)
             case ("POST", "/v1/workspaces/ws_1/extensions/pomodoro/install"):
                 state.withLock { $0 = "running" }
@@ -448,21 +450,24 @@ final class MarketplaceTests: XCTestCase {
         // the index said verified, core says community: the same warning, and nothing said as a failure
         let stale = try card("pomodoro", version: "0.3.0", tier: "verified")
         state.withLock { $0 = "none" }
+        added.withLock { $0 = false }
         await model.refreshExtensions()
         await store.install(stale, on: .all, model: model, machines: ["mac-m4"])
         XCTAssertEqual(store.asking, .init(card: stale, nodes: .all))
         XCTAssertNil(store.outcome["pomodoro"])
         XCTAssertNil(store.working["pomodoro"])
 
-        // installed, a newer release updates without asking again
+        // installed, a newer release updates without asking again, and without allow_unverified
         store.asking = nil
         state.withLock { $0 = "running" }
+        added.withLock { $0 = true }
+        let before = posts().count
         await model.refreshExtensions()
         let newer = try card("pomodoro", version: "0.4.0", tier: "community")
         await store.update(newer, model: model)
         XCTAssertNil(store.asking)
-        XCTAssertTrue(posts().contains(#"POST /v1/workspaces/ws_1/extensions {"allow_unverified":true,"repo":"pointman-ai\/pointman-pomodoro"}"#))
-        XCTAssertEqual(posts().last, #"POST /v1/workspaces/ws_1/extensions/pomodoro/install {"nodes":["mac-m4"],"want":""}"#)
+        XCTAssertEqual(Array(posts().dropFirst(before)), [#"POST /v1/workspaces/ws_1/extensions {"repo":"pointman-ai\/pointman-pomodoro"}"#,
+                                                          #"POST /v1/workspaces/ws_1/extensions/pomodoro/install {"nodes":["mac-m4"],"want":""}"#])
     }
 
     /// Core refusing (a repo outside the workspace's allowed owners): said, and nothing followed.

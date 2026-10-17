@@ -151,13 +151,14 @@ final class MarketplaceStore {
     }
 
     /// Update: the index's newest release into the catalogue (core may not have had its release event), then onto
-    /// every machine it's on, at the newest. A community one isn't asked about again: an owner or admin let it in.
+    /// every machine it's on, at the newest. A community one isn't asked about again, nor sent with allow_unverified: core
+    /// takes other versions of a repo already in the catalogue (mktcore, thread 9921 [12672]).
     func update(_ card: Marketplace.Card, model: AppModel) async {
         guard let e = Marketplace.record(card, in: model.extensions) else { return }
         let on = ExtensionList.installedOn(e)
         guard !on.isEmpty else { return }
         await act(card, model: model, first: "Getting \(card.name) \(card.version)…") { v1, ws in
-            try await v1.addToCatalogue(card.repo, allowUnverified: Marketplace.unverified(card), in: ws)
+            try await v1.addToCatalogue(card.repo, in: ws)
             self.working[card.id] = "Updating on \(ExtensionList.list(on))…"
             try await v1.install(card.id, on: .some(on), want: "", in: ws)
         } done: { e in
