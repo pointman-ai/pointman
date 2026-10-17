@@ -32,7 +32,7 @@ version and for us.
 
 | Tier | Who | Badge |
 |---|---|---|
-| `official` | repos of the `pointman-ai` GitHub organisation | Pointman |
+| `official` | repos of the `pointman-ai` GitHub organisation | Official, with Pointman's mark |
 | `verified` | publishers on our verified list: we've checked who they are and reviewed their extensions | ✓ Verified |
 | `community` | everyone else whose release passes | none |
 
@@ -80,8 +80,8 @@ version and for us.
   the same rendered and sanitised (no scripts, no iframes), for the site.
 - `manifest`: the parts people choose by: commands (kind, title), panes (id, title, format), settings,
   credentials (titles only), permissions (network, secrets' prefixes, rules), clients, links.
-- `versions`: `[{version, tag, released_at, notes}]`, newest first, `notes` being the release's text as
-  markdown.
+- `versions`: `[{version, tag, released_at, notes, notes_html}]`, newest first: `notes` is the release's
+  text as markdown, and `notes_html` the same rendered and sanitised as `readme_html` is (gtm, [12589]).
 - `license`, `homepage`, `keywords`: from the GitHub repo, since the manifest has none of them. `license` is
   its SPDX id, `homepage` its homepage, and `keywords` its topics without `pointman-extension`.
 
