@@ -82,12 +82,14 @@ version and for us.
   credentials (titles only), permissions (network, secrets' prefixes, rules), clients, links.
 - `versions`: `[{version, tag, released_at, notes}]`, newest first, `notes` being the release's text as
   markdown.
-- `license`, `homepage`, `keywords`.
+- `license`, `homepage`, `keywords`: from the GitHub repo, since the manifest has none of them. `license` is
+  its SPDX id, `homepage` its homepage, and `keywords` its topics without `pointman-extension`.
 
 `GET /v1/marketplace/publishers/{publisher}` gives `{publisher, name, avatar, tier, extensions: [card]}`.
 
-`GET /v1/marketplace/icons/{publisher}/{id}.png`: the extension's icon (`icon` in `[extension]`, a PNG at
-the tag, at most 256 KiB, served at 256×256), else none.
+`GET /v1/marketplace/icons/{publisher}/{id}.png`: the extension's icon, `icon.png` at the root of the repo at
+the tag (at most 256 KiB, served at 256×256), else none. It's a file, not a manifest key: core's checker
+takes no keys it doesn't know (mktindex, [12569]).
 
 `GET /v1/marketplace/index.json`: every listed extension's card, in one file (gzipped), for the site's
 build and its sitemap.
