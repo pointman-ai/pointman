@@ -7378,7 +7378,7 @@
     "properties": {
      "allow_unverified": {
       "default": false,
-      "description": "a community extension (the marketplace's index lists it, its publisher unverified): an owner or admin confirmed the warning; without it core answers 409 unverified_publisher",
+      "description": "an owner or admin confirmed the marketplace's warning for a community publisher's extension (a 409 `unverified_publisher` without it); a node's token can't",
       "title": "Allow Unverified",
       "type": "boolean"
      },
