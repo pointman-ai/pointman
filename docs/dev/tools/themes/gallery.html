@@ -106,7 +106,8 @@ function paint(canvas, t, time) {
     for (const s of sky.stops) g.addColorStop(s.at, hex(s.color, scheme));
     ctx.fillStyle = g; ctx.fillRect(0, 0, w, h);
     if (t.doc.scene) {
-      const sh = Math.min(h * 0.62, 620);
+      // the top 62%, fading into the sky; with reach = "full", all of it, no fade (BackdropLayer's)
+      const full = t.doc.scene.reach === "full", sh = full ? h : Math.min(h * 0.62, 620);
       const off = scratch(Math.round(w * scale), Math.round(sh * scale)), o = off.getContext("2d");
       o.setTransform(scale, 0, 0, scale, 0, 0);
       o.globalCompositeOperation = "source-over";
@@ -115,7 +116,7 @@ function paint(canvas, t, time) {
       o.fillStyle = scheme === "dark" ? "rgba(0,0,0,0.18)" : "rgba(255,255,255,0.25)";
       o.fillRect(0, 0, w, sh);
       const m = o.createLinearGradient(0, 0, 0, sh);
-      m.addColorStop(0, "#000"); m.addColorStop(0.7, "#000"); m.addColorStop(1, "rgba(0,0,0,0)");
+      m.addColorStop(0, "#000"); m.addColorStop(full ? 1 : 0.7, "#000"); m.addColorStop(1, full ? "#000" : "rgba(0,0,0,0)");
       o.globalCompositeOperation = "destination-in"; o.fillStyle = m; o.fillRect(0, 0, w, sh);
       ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(off, 0, 0); ctx.restore();
     }

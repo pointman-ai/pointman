@@ -76,6 +76,7 @@ doc = "The picture behind Today and the Mac's list panes"
 keys.caption = { type = "string", required = true, max = 40, doc = "Settings › Theme › Background's line" }
 keys.sky = { type = "colors", required = true, min = 2, max = 12, doc = "Its own gradient, top to bottom" }
 keys.motion = { type = "bool", default = false, doc = "True if any layer moves" }
+keys.reach = { type = "enum", default = "top", values = ["top", "full"], doc = "How much of Today and the Mac's list panes it covers: top, Today's top 62% and a pane's bottom, fading into the sky; full, all of them, no fade" }
 keys.layer = { type = "layers", default = [], max = 24, doc = "Back to front; each has a kind and that kind's keys" }
 
 # Scene layer kinds: x across from the left, y down from the top, sizes of the scene's width, all 0 to 1.

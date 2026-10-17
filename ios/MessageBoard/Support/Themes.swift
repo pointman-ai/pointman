@@ -450,7 +450,8 @@ struct Theme: Identifiable, Equatable {
             if case .layers(let list)? = s["layer"] { layers = list }
             var motion = false
             if case .bool(let b)? = s["motion"] { motion = b }
-            scene = ScenePalette(caption: string(s, "caption"), sky: colors(s, "sky"), motion: motion, layers: layers)
+            scene = ScenePalette(caption: string(s, "caption"), sky: colors(s, "sky"), motion: motion,
+                                 reach: ScenePalette.Reach(rawValue: string(s, "reach")) ?? .top, layers: layers)
         }
         var glow: Glow?
         if let g = checked["glow"] {
@@ -495,7 +496,16 @@ struct ScenePalette: Equatable {
     var sky: [Color]
     /// a layer moves (it only does with Motion on)
     var motion = false
+    /// how much of Today and the Mac's list panes it covers
+    var reach = Reach.top
     var layers: [SceneLayer]
+
+    enum Reach: String {
+        /// the top of Today (62%) and the bottom of a list pane, fading into the sky
+        case top
+        /// all of them, no fade (Blacklight's paint, below the cards as on the page James picked it from)
+        case full
+    }
 }
 
 // MARK: the registry

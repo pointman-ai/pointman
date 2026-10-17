@@ -38,6 +38,8 @@
     {"name": "a marble of one band", "from": "kind = \"stars\"\ncount = 80\ntwinkle = true", "to": "kind = \"marble\"\ncolors = [\"#1A1FFF\"]", "problems": [{"path": "scene.layer[1].colors", "line": 60}]},
     {"name": "a marble with no bands", "from": "kind = \"stars\"\ncount = 80\ntwinkle = true", "to": "kind = \"marble\"\ncover = 0.5", "problems": [{"path": "scene.layer[1].colors", "line": 58}]},
     {"name": "a marble more than all paint", "from": "kind = \"stars\"\ncount = 80\ntwinkle = true", "to": "kind = \"marble\"\ncolors = [\"#1A1FFF\", \"#FF149E\"]\ncover = 1.5", "problems": [{"path": "scene.layer[1].cover", "line": 61}]},
+    {"name": "a scene that reaches all of Today", "from": "motion = true", "to": "motion = true\nreach = \"full\"", "problems": []},
+    {"name": "a reach there isn't", "from": "motion = true", "to": "motion = true\nreach = \"half\"", "problems": [{"path": "scene.reach", "line": 48}]},
     {"name": "a disc of one colour in a list", "from": "disc = [\"#FFE66D\", \"#FF2E97\"]", "to": "disc = [\"#FFE66D\"]", "problems": [{"path": "scene.layer[0].disc", "line": 54}]},
     {"name": "a scene with no caption", "from": "caption = \"Neon sun over the grid\"\n", "to": "", "problems": [{"path": "scene.caption", "line": 44}]},
     {"name": "two problems at once", "from": "scheme = \"dark\"\norder = 120", "to": "scheme = \"dim\"\norder = \"first\"", "problems": [{"path": "theme.scheme", "line": 8}, {"path": "theme.order", "line": 9}]},

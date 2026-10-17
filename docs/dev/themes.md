@@ -81,6 +81,8 @@ strength = 0.85                    # how bright (0 to 1, default 0.7)
 caption = "Neon sun over the grid" # required with [scene]: Settings › Theme › Background's line
 sky = ["#1A0533", "#3B0A57", "#FF2E97"]   # its own gradient, top to bottom (2 or more)
 motion = false                     # optional: true if any layer moves (see Motion below)
+reach = "top"                      # optional: "top" (Today's top 62% and a pane's bottom, fading into the sky)
+                                   # or "full" (all of Today and the pane, no fade: Blacklight's)
 
 [[scene.layer]]                    # back to front. Each has a kind; its other keys are the kind's
 kind = "sun"
