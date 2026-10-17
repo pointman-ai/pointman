@@ -45,7 +45,9 @@ if [[ $publish == yes ]]; then      # what a download needs, checked before a 10
         || die "--publish needs POINTMAN_SIGN_IDENTITY, a Developer ID Application identity"
     [[ -n ${NOTARY_KEY_ID:-} && -n ${NOTARY_ISSUER:-} && -n ${NOTARY_KEY_PATH:-} ]] \
         || die "--publish needs NOTARY_KEY_ID, NOTARY_ISSUER and NOTARY_KEY_PATH: a download is notarised"
-    command -v gh >/dev/null && gh auth status >/dev/null 2>&1 || die "--publish needs gh, signed in"
+    # the active account only: another one signed in with a stale token mustn't stop it
+    command -v gh >/dev/null && gh auth status --active --hostname github.com >/dev/null 2>&1 \
+        || die "--publish needs gh, signed in to github.com"
     gh repo view "$releases" >/dev/null || die "--publish can't see $releases"
 fi
 
