@@ -43,8 +43,8 @@ struct TileContent: View {
                 AssetDetailView(assetId: asset, initialVersion: panel.content?.version)
             }
         case .accounts?:
-            ExtensionPane(slot: panel.id, request: .accounts(source: panel.content?.source),    // rota's pane only (P5)
-                          isGone: { [tiles, id = panel.id] in tiles.tree.panel(id) == nil })
+            // rota's pane only (P5); it closes when it leaves the tiles (TouchTiles' panesLeft)
+            ExtensionPane(slot: panel.id, request: .accounts(source: panel.content?.source))
         case .terminal?:
             TerminalTile(panel: panel)
         case .page?:
@@ -174,10 +174,10 @@ struct NewPaneMenu: View {
 }
 
 /// An extension's pane: opened through core into this panel's slot (its id), so a layout read back
-/// keeps it open. Closing the panel closes the pane.
+/// keeps it open. The pane closes when it leaves the tiles (the tile closed, something else put in it, core's
+/// layout: TouchTiles' panesLeft), not with this view.
 struct PaneTile: View {
     @Environment(AppModel.self) private var model
-    @Environment(TouchTiles.self) private var tiles
     let panel: Panel
     @State private var problem: String?
 
@@ -204,10 +204,6 @@ struct PaneTile: View {
         }
         .animation(.smooth(duration: 0.25), value: session == nil)
         .task(id: panel.content?.pane) { await open() }
-        .onDisappear {                              // the panel closed: its pane closes with it
-            let id = panel.id, hub = model.paneHub
-            DispatchQueue.main.async { if tiles.tree.panel(id) == nil { hub?.close(id) } }
-        }
     }
 
     private func open() async {

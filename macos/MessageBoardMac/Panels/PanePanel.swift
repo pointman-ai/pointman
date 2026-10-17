@@ -1,11 +1,11 @@
 import SwiftUI
 
 // An extension's pane as a panel (docs/dev/panes.md; MB-342): opened through core into this panel's
-// slot, which is the panel's id, so a layout read back keeps it open. Closing the panel closes the pane.
+// slot, which is the panel's id, so a layout read back keeps it open. The pane closes when it leaves the
+// panels (the panel closed, something else put in it, another layout: Panels' panesLeft), not with this view.
 
 struct PanePanel: View {
     @Environment(AppModel.self) private var model
-    @Environment(Navigator.self) private var nav
     let panel: Panel
     @State private var problem: String?
 
@@ -38,10 +38,6 @@ struct PanePanel: View {
             }
         }
         .task(id: panel.content?.pane) { await open() }
-        .onDisappear {                              // the panel closed (⌘W): its pane closes with it
-            let id = panel.id, hub = model.paneHub
-            DispatchQueue.main.async { if nav.panels.tree.panel(id) == nil { hub?.close(id) } }
-        }
     }
 
     private func open() async {

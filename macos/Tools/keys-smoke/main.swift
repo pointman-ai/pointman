@@ -1155,6 +1155,8 @@ final class VideoStandIn: @unchecked Sendable {
     var heard: [[String: Any]] { lock.withLock { heardFrames } }
     var hints: [[String: Any]] { heard.filter { $0["t"] as? String == "video_ctl" } }
     var attaches: Int { lock.withLock { attachedCount } }
+    /// the paths attached now: one the app closes is gone from here
+    var paths: Int { lock.withLock { connections.count } }
 
     private init(key: SymmetricKey, pane: String, size: (Int, Int)) throws {
         self.key = key
@@ -1290,6 +1292,7 @@ final class VideoStandIn: @unchecked Sendable {
             }
             guard let self, error == nil, let data, let frame = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
                 c.cancel()
+                self?.lock.withLock { self?.connections.removeAll { $0 === c } }
                 return
             }
             if attached {
@@ -1324,7 +1327,7 @@ final class VideoStandIn: @unchecked Sendable {
 
 /// 15. a video pane (docs/dev/video.md; #extensions "Cam", thread 11576) against a stand-in for this Mac's node: the pane's
 /// view in a window of its own, attached on 127.0.0.1 with `video_attach`, the pattern's frames drawn aspect-fit, the header's
-/// line, the hints (its width; `max_fps: 0` out of sight), a dropped path attached again, and "No direct path" when nothing
+/// line, the hints (its width; `max_fps: 0` out of sight, its place hidden too), a dropped path attached again, and "No direct path" when nothing
 /// listens. No core and no Keychain: the pane is made as the hub makes one from core's answer, with its key.
 /// a step of the video checks, printed as it starts (`·`), to see where one stops
 func videoStep(_ what: String) { print("·", Date().formatted(.iso8601.time(includingFractionalSeconds: true)), what) }
@@ -1358,13 +1361,14 @@ func videoStep(_ what: String) { print("·", Date().formatted(.iso8601.time(incl
         return [c.redComponent, c.greenComponent, c.blueComponent].map { ($0 * 255).rounded() }
     }
 
-    let session = pane("pane_31")
+    let session = pane("pane_31"), place = SmokePlace()
     let rect = NSRect(x: -9000, y: 300, width: 800, height: 600)            // 4:3 for a 16:9 picture: bars above and below
     let window = SmokeWindow(contentRect: rect, styleMask: [.titled, .fullSizeContentView], backing: .buffered, defer: false)
     window.isReleasedWhenClosed = false
     window.inSight = true                                                    // as if on screen: off at −9000 it's covered
     // and its scene active, as a panel's is in the app's WindowGroup: a bare NSHostingView's scenePhase is .background
-    window.contentView = NSHostingView(rootView: PaneView(pane: session).frame(width: rect.width, height: rect.height).environment(\.scenePhase, .active))
+    window.contentView = NSHostingView(rootView: PlacedPane(pane: session, place: place).frame(width: rect.width, height: rect.height)
+        .environment(\.scenePhase, .active))
     window.setFrame(rect, display: true)
     window.orderFrontRegardless()
     await settle(0.3)
@@ -1399,6 +1403,13 @@ func videoStep(_ what: String) { print("·", Date().formatted(.iso8601.time(incl
     window.inSight = true
     for _ in 0..<30 where node.hints.last?["max_fps"] as? Int != 15 { await settle(0.1) }
     check("back in sight, it asks for its rate again", node.hints.last?["max_fps"] as? Int == 15, "\(node.hints.map { $0["max_fps"] ?? "?" })")
+    place.hidden = true                                                      // its place hidden behind a zoomed panel
+    for _ in 0..<30 where node.hints.last?["max_fps"] as? Int != 0 { await settle(0.1) }
+    check("its place hidden in the layout (another panel zoomed), it asks for no frames and keeps its path",
+          node.hints.last?["max_fps"] as? Int == 0 && feed?.path == .thisMac, "\(node.hints.map { $0["max_fps"] ?? "?" })")
+    place.hidden = false
+    for _ in 0..<30 where node.hints.last?["max_fps"] as? Int != 15 { await settle(0.1) }
+    check("shown again, it asks for its rate again", node.hints.last?["max_fps"] as? Int == 15, "\(node.hints.map { $0["max_fps"] ?? "?" })")
 
     videoStep("video: dropping the path")
     node.dropPaths()                                                         // the path goes: found again, the seq goes on
@@ -1425,6 +1436,112 @@ func videoStep(_ what: String) { print("·", Date().formatted(.iso8601.time(incl
           away.video?.line ?? "")
     away.close()
     window.close()
+}
+
+/// A pane in its place in a layout, which can be hidden but kept (the Mac's panels with another zoomed: PanelsView).
+@Observable final class SmokePlace { var hidden = false }
+
+struct PlacedPane: View {
+    let pane: PaneSession
+    let place: SmokePlace
+    var body: some View { PaneView(pane: pane).environment(\.paneHidden, place.hidden) }
+}
+
+/// 17. a video pane leaving the panels (screenext, thread 11576 [12422]: Screen's pane went on capturing for half an hour under
+/// the thread put in its slot): a screen pane in a panel of the main window, through a hub of the smoke's own whose open
+/// answers with the stand-in's key, as core's does with this app's. Out of sight but still in the panels (another one zoomed),
+/// it stays open and attached; a thread dropped in its slot, its panel closed (⌘W) or another layout put up, its path closes
+/// at both ends and the pane closes on core.
+@MainActor func videoLeavesChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
+    videoStep("leaves: starting the stand-in")
+    let key = SymmetricKey(size: .bits256)
+    guard let node = await VideoStandIn.start(key: key, pane: "pane_51", size: (640, 360), fps: 15) else { stop("the video stand-in didn't start") }
+    defer { node.stop() }
+    var closedOnCore: [String] = []                                          // DELETE …/panes/{id}
+    let hub = PaneHub(connect: { QuietSocket() }, open: { r in
+        // only the screen's: a pane left open by an earlier part (rota's, in another window) asks this hub too
+        guard r.ext == "screen" else { throw URLError(.resourceUnavailable) }
+        var opened = PaneOpened(id: "pane_51", extension: r.ext, open: r.open, machine: "mac-m4", state: "opening", format: .video)
+        opened.video = VideoKey(raw: key.withUnsafeBytes { Data($0) }, machine: "mac-m4")
+        return opened
+    }, close: { @MainActor id in closedOnCore.append(id) })
+    let keptHub = model.paneHubFor, keptSight = window.inSight
+    model.paneHubFor = (model.api?.token ?? "", hub)
+    window.inSight = true                                                    // as if on screen: off at −9000 it's covered
+    PaneHub.parkFor = .milliseconds(300)
+    defer {
+        PaneHub.parkFor = .seconds(2)
+        model.paneHubFor = keptHub
+        window.inSight = keptSight
+    }
+    for leaf in nav.panels.tree.leaves where leaf.content != .thread(100) { nav.panels.close(leaf.id) }
+    nav.show(thread: 100)
+    await settle(0.4)
+    let screen = PanelContent(kind: .pane, pane: .ext("screen", open: "live", target: .object(["display": .string("main")])))
+    /// a screen pane in a new panel, once its frames come on a path from the stand-in
+    func openScreen() async -> (slot: UUID, pane: PaneSession, feed: VideoFeed)? {
+        let before = Set(nav.panels.tree.leaves.map(\.id))
+        nav.panels.open(screen)
+        guard let slot = nav.panels.tree.leaves.first(where: { !before.contains($0.id) })?.id else { return nil }
+        for _ in 0..<50 where hub.session(slot) == nil { await settle(0.1) }
+        guard let pane = hub.session(slot), let feed = pane.video else { return nil }
+        hub.take(["t": "pane_ctl", "id": "pane_51", "op": "opened", "format": "video", "title": "Screen",
+                  "video": ["codec": "mjpeg", "width": 640, "height": 360, "fps": 15], "direct": ["port": Int(node.port), "addrs": ["127.0.0.1"]]])
+        for _ in 0..<80 where feed.shown == nil || node.paths == 0 { await settle(0.1) }
+        return (slot, pane, feed)
+    }
+    /// how the pane and its path ended: "" when both ends of the path closed and core heard the close
+    func gone(_ open: (slot: UUID, pane: PaneSession, feed: VideoFeed), closes: Int) async -> String {
+        for _ in 0..<40 where open.feed.path != nil || node.paths > 0 || closedOnCore.count < closes { await settle(0.1) }
+        let closed = if case .closed = open.pane.phase { true } else { false }
+        if open.feed.path == nil, node.paths == 0, closed, hub.session(open.slot) == nil, closedOnCore.count == closes { return "" }
+        return "path \(String(describing: open.feed.path)), the stand-in's paths \(node.paths), phase \(open.pane.phase), " +
+            "in its slot \(hub.session(open.slot) != nil), closed on core \(closedOnCore)"
+    }
+
+    videoStep("leaves: a thread in its slot")
+    guard let first = await openScreen() else { check("a screen pane in a panel attaches to the stand-in", false, "no pane in the panel"); return }
+    check("a screen pane in a panel attaches to the stand-in", first.feed.path == .thisMac && node.paths == 1,
+          "path \(String(describing: first.feed.path)), the stand-in's paths \(node.paths)")
+    // the main window's scenePhase is .background (a bare NSHostingView), so here the pane always asks for no frames:
+    // its place hidden asking for none is checked in the pane's own window (videoChecks)
+    if let thread = nav.panels.tree.leaves.first(where: { $0.content == .thread(100) })?.id {
+        nav.panels.focus(thread)
+        nav.panels.toggleZoom()                                              // the thread fills the window: the pane's hidden
+    }
+    await settle(1.5)
+    check("another panel zoomed, still in the panels: its pane stays open and its path attached",
+          nav.panels.zoomed != nil && first.feed.path != nil && node.paths == 1 && first.pane.phase == .live && closedOnCore.isEmpty,
+          "zoomed \(nav.panels.zoomed != nil), path \(String(describing: first.feed.path)), the stand-in's paths \(node.paths), " +
+          "phase \(first.pane.phase), closed on core \(closedOnCore)")
+    nav.panels.toggleZoom()
+    await settle(0.3)
+    nav.panels.drop(.thread(101), on: first.slot, .middle)                  // as in [12422]: a thread put in the pane's slot
+    let replaced = await gone(first, closes: 1)
+    check("a thread put in its slot: its path closes at both ends, and the pane on core", replaced.isEmpty, replaced)
+
+    videoStep("leaves: its panel closed")
+    await settle(0.5)
+    if let second = await openScreen() {
+        nav.panels.close(second.slot)                                        // ⌘W
+        let closed = await gone(second, closes: 2)
+        check("its panel closed: its path closes at both ends, and the pane on core", closed.isEmpty, closed)
+    } else {
+        check("its panel closed: its path closes at both ends, and the pane on core", false, "no pane in the panel")
+    }
+
+    videoStep("leaves: another layout")
+    await settle(0.5)
+    if let third = await openScreen(), let chat = nav.panels.layouts.firstIndex(where: { $0.tree.paneSlots.isEmpty }) {
+        nav.panels.use(chat)                                                 // ⌃1–9
+        let switched = await gone(third, closes: 3)
+        check("another layout put up: its path closes at both ends, and the pane on core", switched.isEmpty, switched)
+    } else {
+        check("another layout put up: its path closes at both ends, and the pane on core", false, "no pane, or no layout without one")
+    }
+    for leaf in nav.panels.tree.leaves where leaf.content != .thread(100) { nav.panels.close(leaf.id) }
+    nav.show(thread: 100)
+    await settle(0.4)
 }
 
 /// `seconds` of a 440 Hz tone at 48 kHz, mono, as ADTS-wrapped AAC-LC packets from the system's encoder; [] if it can't.
@@ -1595,6 +1712,7 @@ Task { @MainActor in
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "video" {         // just these: KEYS_SMOKE_ONLY=video
         await videoChecks()
         await videoSoundChecks()
+        await videoLeavesChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
 
@@ -3224,6 +3342,7 @@ Task { @MainActor in
         await mediaZoomChecks(model: model, nav: nav, window: window)
         await videoChecks()
         await videoSoundChecks()
+        await videoLeavesChecks(model: model, nav: nav, window: window)
 
         // zoomed in or out, a click acts on what's drawn under it (1e; James, thread 1018 [10811]: Other… opened the picture
         // under it). Clicked, where SwiftUI takes it: a decision card's Other… in a long thread opens its field, and a click in

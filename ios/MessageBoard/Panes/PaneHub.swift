@@ -260,8 +260,8 @@ final class PaneHub: PaneLink {
         }
     }
 
-    /// A slot's view went: its pane closes on core unless another slot shows it, and an open under way
-    /// for the slot is closed when it answers.
+    /// A slot's view went (a layout's slot: its pane left the layout, PanelNode.panesLeft): its pane closes on
+    /// core unless another slot shows it, and an open under way for the slot is closed when it answers.
     func close(_ slot: UUID) {
         asks[slot] = nil
         if let pane = panes.removeValue(forKey: slot), !held(pane) { park(pane) }
@@ -419,6 +419,38 @@ final class PaneHub: PaneLink {
             for pane in panes.values { pane.resend() }
             if panes.values.contains(where: { $0.reopens || $0.unopened }) { retryWaiting(first: .milliseconds(200)) }
         }
+    }
+}
+
+extension PanelContent {
+    /// The pane a panel with this shows in its slot (the panel's id): an extension's pane, or rota's accounts.
+    var paneRequest: PaneRequest? {
+        switch kind {
+        case .pane: pane?.request()
+        case .accounts: .accounts(source: source)
+        default: nil
+        }
+    }
+}
+
+extension PanelNode {
+    /// The panes its panels show, by slot.
+    var paneSlots: [UUID: PaneRequest] {
+        var slots: [UUID: PaneRequest] = [:]
+        for p in leaves { if let r = p.content?.paneRequest { slots[p.id] = r } }
+        return slots
+    }
+
+    /// The slots whose pane isn't in `new` any more: the panel closed, given something else (a thread picked into
+    /// it), or not in the layout put up instead. Their panes close then, by the tiles (Panels, TouchTiles), not when
+    /// their views go: a slot given other content keeps its panel, so a view's check for the panel kept a screen's
+    /// video going for half an hour after a thread took its place (screenext, thread 11576 [12422]). One still in the
+    /// layout, seen or not, stays.
+    func panesLeft(for new: PanelNode) -> [UUID] {
+        let had = paneSlots
+        guard !had.isEmpty else { return [] }
+        let now = new.paneSlots
+        return had.compactMap { now[$0.key] == $0.value ? nil : $0.key }
     }
 }
 
