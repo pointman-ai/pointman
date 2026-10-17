@@ -173,6 +173,9 @@ SETTINGS: tuple[Setting, ...] = (
       "github"),
     S("EXTENSION_OWNERS", "list", "pointman-ai", "GitHub accounts whose extension releases may enter a "
       "workspace's catalogue, comma-separated. `*` allows any the workspace installed the App on.", "github"),
+    S("MARKETPLACE_URL", "url", "https://api.pointman.ai", "The extensions marketplace's index, asked about a repo "
+      "outside EXTENSION_OWNERS: its official and verified publishers' are added, a community one's once an owner "
+      "confirms its warning.", "github"),
     # integrations and push
     S("LINEAR_API_KEY", "secret", None, "Linear's API key, for Linear-led project mirrors. Unset, they don't "
       "sync.", "integrations"),
