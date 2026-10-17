@@ -114,7 +114,7 @@ struct MarketplacePage: View {
                 } else {
                     switch standing {
                     case .available:
-                        installButton(card, enabled: canEdit && Marketplace.installable(card))
+                        installButton(card, enabled: canEdit)
                     case .installed:
                         Label("Installed", systemImage: "checkmark.circle.fill").foregroundStyle(Tone.done)
                             .accessibilityIdentifier("market-installed")
@@ -132,11 +132,12 @@ struct MarketplacePage: View {
                     }
                 }
             }
-            if !Marketplace.installable(card), !standing.isInstalled {
+            if Marketplace.unverified(card), !standing.isInstalled {
                 Label(Marketplace.unverifiedNote, systemImage: "exclamationmark.shield")
                     .font(.caption).foregroundStyle(Tone.warm)
                     .accessibilityIdentifier("market-unverified")
-            } else if !canEdit, !standing.isInstalled {
+            }
+            if !canEdit, !standing.isInstalled {
                 Text("Only the workspace's owners and admins install extensions.").font(.caption).foregroundStyle(.secondary)
             }
             if let outcome = store.outcome[card.id] {
@@ -179,7 +180,7 @@ struct MarketplacePage: View {
         func k(_ id: String) -> String { Marketplace.key(id) }
         var parts: [String] = []
         switch standing {
-        case .available where Marketplace.installable(card):
+        case .available:
             parts.append("\(k("extensions.install")) Install on \(target.isAll ? "every machine" : ExtensionList.list(target.names))")
             if !machines.isEmpty { parts.append("\(k("extensions.machine")) Pick the machines") }
         case .update: parts.append("\(k("extensions.update")) Update")

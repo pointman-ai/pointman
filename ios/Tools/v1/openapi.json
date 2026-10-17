@@ -7376,6 +7376,12 @@
    },
    "ReleaseIn": {
     "properties": {
+     "allow_unverified": {
+      "default": false,
+      "description": "a community extension (the marketplace's index lists it, its publisher unverified): an owner or admin confirmed the warning; without it core answers 409 unverified_publisher",
+      "title": "Allow Unverified",
+      "type": "boolean"
+     },
      "repo": {
       "description": "<owner>/pointman-<id> (or the old mb-<id>), on an account the workspace installed the GitHub App on; or only the id, for its repo on any of them",
       "examples": [

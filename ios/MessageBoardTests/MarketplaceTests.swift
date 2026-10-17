@@ -45,7 +45,7 @@ final class MarketplaceTests: XCTestCase {
     }
 
     /// A card with no icon (a monogram), no publisher name (its account), an empty last page, and a tier this app
-    /// doesn't know (no badge, not installable).
+    /// doesn't know (no badge, and Install asks first, as for a community one).
     func testWhatACardMayLeaveOut() throws {
         let json = """
         {"items": [{"id": "dark-sky", "publisher": "lumen-dev", "name": "Dark Sky", "repo": "lumen-dev/pointman-dark-sky",
@@ -60,7 +60,7 @@ final class MarketplaceTests: XCTestCase {
         XCTAssertEqual(c.monogram, "DS")
         XCTAssertEqual(c.by, "lumen-dev")
         XCTAssertNil(c.tier)
-        XCTAssertFalse(Marketplace.installable(c))
+        XCTAssertTrue(Marketplace.unverified(c))
         XCTAssertNotNil(c.updated, "fractional seconds too")
     }
 
@@ -251,11 +251,13 @@ final class MarketplaceTests: XCTestCase {
         XCTAssertFalse(Marketplace.older("1", than: "nightly"))
     }
 
-    func testOnlyOfficialAndVerifiedInstall() throws {
-        XCTAssertTrue(Marketplace.installable(try card(tier: "official")))
-        XCTAssertTrue(Marketplace.installable(try card(tier: "verified")))
-        XCTAssertFalse(Marketplace.installable(try card(tier: "community")))
-        XCTAssertEqual(Marketplace.unverifiedNote, "Unverified publisher: installing these is coming")
+    /// Official and verified ones install in one step; a community one asks first (James, thread 9921 [12616]).
+    func testCommunityOnesAskFirst() throws {
+        XCTAssertFalse(Marketplace.unverified(try card(tier: "official")))
+        XCTAssertFalse(Marketplace.unverified(try card(tier: "verified")))
+        XCTAssertTrue(Marketplace.unverified(try card(tier: "community")))
+        XCTAssertEqual(Marketplace.unverifiedNote, "Unverified publisher: Pointman hasn't checked it")
+        XCTAssertTrue(Marketplace.warning(try card("pomodoro", tier: "community")).hasPrefix("pointman-ai isn't a publisher Pointman has verified"))
         XCTAssertNil(Marketplace.Tier.community.badge)
         XCTAssertEqual(Marketplace.Tier.verified.badge, "✓ Verified")
     }
@@ -394,11 +396,73 @@ final class MarketplaceTests: XCTestCase {
         XCTAssertEqual(store.outcome["cam"]?.text, "Removed from every machine")
         XCTAssertEqual(calls.withLock { $0 }.filter { $0.hasPrefix("POST") }.last,
                        #"POST /v1/workspaces/ws_1/extensions/cam/uninstall {"nodes":"all"}"#)
+    }
 
-        // a community one never reaches core
-        let before = calls.withLock { $0.count }
-        await store.install(try card("pomodoro", tier: "community"), on: .all, model: model, machines: ["mac-m4"])
-        XCTAssertEqual(calls.withLock { $0.count }, before)
+    /// A community one asks before anything reaches core; confirmed, it goes with `allow_unverified`. One core says is
+    /// unverified (409 `unverified_publisher`: the index's tier changed since Browse loaded) asks the same; an Update
+    /// of a community one doesn't ask again (docs/dev/marketplace.md, "Installing from it").
+    func testACommunityOneAsksFirst() async throws {
+        let calls = Locked<[String]>([])
+        let state = Locked<String>("none")
+        let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_market_community")
+        BoardV1.answer(api, with: BodyStub { method, path, body in
+            calls.withLock { $0.append("\(method) \(path)" + (body.isEmpty ? "" : " \(body)")) }
+            if path.hasSuffix("/me") {
+                return (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
+            }
+            switch (method, path) {
+            case ("POST", "/v1/workspaces/ws_1/extensions"):
+                guard body.contains(#""allow_unverified":true"#) else {
+                    return (409, #"{"error": {"code": "unverified_publisher", "message": "jdoe isn't a verified publisher", "publisher": "jdoe", "repo": "jdoe/pointman-pomodoro", "tier": "community"}}"#)
+                }
+                return (201, #"{"id": "pomodoro", "name": "Pomodoro", "version": "0.3.0", "settings": {}}"#)
+            case ("POST", "/v1/workspaces/ws_1/extensions/pomodoro/install"):
+                state.withLock { $0 = "running" }
+                return (202, #"{"extension": "pomodoro", "scope": "all", "jobs": [{"machine": "mac-m4", "job": "job_1"}]}"#)
+            case ("GET", "/v1/workspaces/ws_1/extensions"):
+                if state.withLock({ $0 }) == "none" { return (200, "[]") }
+                return (200, #"[{"id": "pomodoro", "name": "Pomodoro", "version": "0.3.0", "settings": {}, "state": "ready", "nodes": [{"node": "mac-m4", "machine": "mac-m4", "state": "running", "version": "0.3.0"}]}]"#)
+            default:
+                return (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#)
+            }
+        })
+        let model = AppModel(api: api)
+        model.nodes = [NodeInfo(node: "mac-m4", machine: "mac-m4", via: "stream", online: true)]
+        await model.refreshExtensions()
+        let store = MarketplaceStore(client: Marketplace.Client(base: URL(string: "https://market.invalid")!) { _ in throw URLError(.cancelled) })
+        store.followEvery = .milliseconds(10)
+        func posts() -> [String] { calls.withLock { $0 }.filter { $0.hasPrefix("POST") } }
+
+        let pomodoro = try card("pomodoro", version: "0.3.0", tier: "community")
+        await store.install(pomodoro, on: .some(["mac-m4"]), model: model, machines: ["mac-m4"])
+        XCTAssertEqual(store.asking, .init(card: pomodoro, nodes: .some(["mac-m4"])))
+        XCTAssertEqual(posts(), [], "nothing reaches core before the warning's confirmed")
+
+        store.asking = nil
+        await store.install(pomodoro, on: .some(["mac-m4"]), model: model, machines: ["mac-m4"], allowUnverified: true)
+        XCTAssertNil(store.asking)
+        XCTAssertEqual(store.outcome["pomodoro"], .init(text: "Installed on mac-m4", failed: false))
+        XCTAssertEqual(posts(), [#"POST /v1/workspaces/ws_1/extensions {"allow_unverified":true,"repo":"pointman-ai\/pointman-pomodoro"}"#,
+                                 #"POST /v1/workspaces/ws_1/extensions/pomodoro/install {"nodes":["mac-m4"]}"#])
+
+        // the index said verified, core says community: the same warning, and nothing said as a failure
+        let stale = try card("pomodoro", version: "0.3.0", tier: "verified")
+        state.withLock { $0 = "none" }
+        await model.refreshExtensions()
+        await store.install(stale, on: .all, model: model, machines: ["mac-m4"])
+        XCTAssertEqual(store.asking, .init(card: stale, nodes: .all))
+        XCTAssertNil(store.outcome["pomodoro"])
+        XCTAssertNil(store.working["pomodoro"])
+
+        // installed, a newer release updates without asking again
+        store.asking = nil
+        state.withLock { $0 = "running" }
+        await model.refreshExtensions()
+        let newer = try card("pomodoro", version: "0.4.0", tier: "community")
+        await store.update(newer, model: model)
+        XCTAssertNil(store.asking)
+        XCTAssertTrue(posts().contains(#"POST /v1/workspaces/ws_1/extensions {"allow_unverified":true,"repo":"pointman-ai\/pointman-pomodoro"}"#))
+        XCTAssertEqual(posts().last, #"POST /v1/workspaces/ws_1/extensions/pomodoro/install {"nodes":["mac-m4"],"want":""}"#)
     }
 
     /// Core refusing (a repo outside the workspace's allowed owners): said, and nothing followed.

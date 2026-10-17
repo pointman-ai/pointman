@@ -426,11 +426,19 @@ enum Marketplace {
         return x.pre < y.pre
     }
 
-    /// Whether Install is offered for it here: official and verified ones. Community ones wait for James's call
-    /// on how they install (the spec proposes a warning the owner confirms).
-    static func installable(_ card: Card) -> Bool { card.tier == .official || card.tier == .verified }
+    /// Whether Install asks first: a community one (or a tier this app doesn't know), its publisher not verified by
+    /// Pointman. An owner or admin confirms the warning, which sends `allow_unverified` (James, thread 9921 [12616];
+    /// docs/dev/marketplace.md, "Installing from it").
+    static func unverified(_ card: Card) -> Bool { card.tier != .official && card.tier != .verified }
 
-    static let unverifiedNote = "Unverified publisher: installing these is coming"
+    /// on its page, under Install
+    static let unverifiedNote = "Unverified publisher: Pointman hasn't checked it"
+
+    /// The warning confirmed before it installs.
+    static func warning(_ card: Card) -> String {
+        "\(card.by) isn't a publisher Pointman has verified, and nobody here has checked \(card.name). Once installed it "
+            + "runs on the machines you picked with what its card lists. Install it only if you trust \(card.publisher)."
+    }
 
     // MARK: dates
 

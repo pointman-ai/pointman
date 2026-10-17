@@ -41,6 +41,15 @@ final class MarketplaceStore {
         let failed: Bool
     }
 
+    /// An Install waiting on the unverified publisher's warning (the manager asks): a community card's, or one core
+    /// answered 409 `unverified_publisher` for (the index's tier changed since Browse loaded).
+    var asking: Asking?
+
+    struct Asking: Hashable {
+        let card: Marketplace.Card
+        let nodes: McpScope
+    }
+
     @ObservationIgnored private let fixed: Marketplace.Client?
     @ObservationIgnored private var searching: Task<Void, Never>?
     /// how long a follow waits between reads of the workspace's list, and how many reads
@@ -122,11 +131,18 @@ final class MarketplaceStore {
 
     // MARK: in the workspace
 
-    /// Install: the repo into the workspace's catalogue, then on `nodes`, followed until they run it.
-    func install(_ card: Marketplace.Card, on nodes: McpScope, model: AppModel, machines: [String]) async {
-        guard Marketplace.installable(card) else { return }
-        await act(card, model: model, first: "Adding \(card.name) to the workspace…") { v1, ws in
-            try await v1.addToCatalogue(card.repo, in: ws)
+    /// Install: the repo into the workspace's catalogue, then on `nodes`, followed until they run it. A community one
+    /// asks first (`asking`: the manager shows the warning) unless `allowUnverified`, its warning confirmed; so does one
+    /// core answers 409 `unverified_publisher` for.
+    func install(_ card: Marketplace.Card, on nodes: McpScope, model: AppModel, machines: [String],
+                 allowUnverified: Bool = false) async {
+        let ask = Asking(card: card, nodes: nodes)
+        if Marketplace.unverified(card), !allowUnverified {
+            asking = ask
+            return
+        }
+        await act(card, model: model, first: "Adding \(card.name) to the workspace…", asks: allowUnverified ? nil : ask) { v1, ws in
+            try await v1.addToCatalogue(card.repo, allowUnverified: allowUnverified, in: ws)
             self.working[card.id] = "Installing on \(ExtensionRow.machines(nodes))…"
             try await v1.install(card.id, on: nodes, in: ws)
         } done: { e in
@@ -135,13 +151,13 @@ final class MarketplaceStore {
     }
 
     /// Update: the index's newest release into the catalogue (core may not have had its release event), then onto
-    /// every machine it's on, at the newest.
+    /// every machine it's on, at the newest. A community one isn't asked about again: an owner or admin let it in.
     func update(_ card: Marketplace.Card, model: AppModel) async {
         guard let e = Marketplace.record(card, in: model.extensions) else { return }
         let on = ExtensionList.installedOn(e)
         guard !on.isEmpty else { return }
         await act(card, model: model, first: "Getting \(card.name) \(card.version)…") { v1, ws in
-            try await v1.addToCatalogue(card.repo, in: ws)
+            try await v1.addToCatalogue(card.repo, allowUnverified: Marketplace.unverified(card), in: ws)
             self.working[card.id] = "Updating on \(ExtensionList.list(on))…"
             try await v1.install(card.id, on: .some(on), want: "", in: ws)
         } done: { e in
@@ -158,7 +174,8 @@ final class MarketplaceStore {
         } said: { "Removed from every machine" }
     }
 
-    private func act(_ card: Marketplace.Card, model: AppModel, first: String,
+    /// `asks`: what to ask about if core answers 409 `unverified_publisher` (none: that's a failure like any other).
+    private func act(_ card: Marketplace.Card, model: AppModel, first: String, asks: Asking? = nil,
                      _ call: @escaping (BoardV1, String) async throws -> Void,
                      done: @escaping (BoardV1.Extension) -> Bool, said: () -> String) async {
         guard working[card.id] == nil, let api = model.api else { return }
@@ -169,6 +186,9 @@ final class MarketplaceStore {
             let v1 = BoardV1(api)
             guard let ws = try await model.workspaceID(v1) else { return }
             try await call(v1, ws)
+        } catch let f as BoardV1.Failure where f.code == "unverified_publisher" && asks != nil {
+            asking = asks
+            return
         } catch {
             outcome[card.id] = Outcome(text: "Didn't go through: \(LoadFailure(error).message)", failed: true)
             return

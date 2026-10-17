@@ -63,6 +63,18 @@ struct ExtensionsManager: View {
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
+            // a community extension's Install, or one core said is unverified: its warning first (James, thread 9921
+            // [12616]); Install Anyway sends allow_unverified. Here, not beside Remove's: one dialog to a view
+            .confirmationDialog("Install \(shop.asking?.card.name ?? "it") from an unverified publisher?", isPresented: Binding(
+                get: { shop.asking != nil }, set: { if !$0 { shop.asking = nil } }), titleVisibility: .visible) {
+                if let ask = shop.asking {
+                    Button("Install Anyway") {
+                        Task { await shop.install(ask.card, on: ask.nodes, model: model, machines: machines, allowUnverified: true) }
+                    }
+                }
+            } message: {
+                if let ask = shop.asking { Text(Marketplace.warning(ask.card)) }
+            }
         }
         .task {
             shop.refreshIfNeeded()

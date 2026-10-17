@@ -2,7 +2,9 @@ import AppKit
 import AVFoundation
 import CryptoKit
 import GhosttyTerminal
+import HTTPTypes
 import Network
+import OpenAPIRuntime
 import PDFKit
 import SwiftUI
 
@@ -1705,8 +1707,9 @@ final class MarketSmoke: URLProtocol {
         UserDefaults.standard.removeObject(forKey: "MarketplaceURL")
     }
     let sent = Locked<[String]>([])
+    let bodies = Locked<[String]>([])                                           // the catalogue adds', as sent
     guard let api = model.api else { stop("no API") }
-    BoardV1.answer(api, with: StubTransport { method, path, _ in
+    BoardV1.answer(api, with: SmokeBodyStub(bodies: bodies) { method, path in
         sent.withLock { $0.append("\(method) \(path)") }
         if path.hasSuffix("/me") {
             return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
@@ -1771,12 +1774,43 @@ final class MarketSmoke: URLProtocol {
           && nav.panels.tree.leaves.filter { $0.content?.kind == .extensions }.count == 1,
           "listing \(listing() ?? "none"), panels \(panelsBefore) → \(nav.panels.tree.leaves.count)")
 
+    // a community one (James, thread 9921 [12616]): I asks with the unverified publisher's warning; Esc leaves it,
+    // Return installs it with allow_unverified
     await settle(1.0)
-    let postsBefore = posts().count
+    let postsBefore = posts().count, bodiesBefore = bodies.withLock { $0.count }
     await press("i", window: window)
     await settle(1.0)
-    check("I on a community extension's page installs nothing (unverified publisher)", posts().count == postsBefore,
-          "posts \(posts())")
+    let warned = window.attachedSheet
+    if let warned { await press("escape", window: warned, gap: 1.0) }
+    let leftAlone = posts().count == postsBefore && window.attachedSheet == nil
+    await press("i", window: window)
+    await settle(1.0)
+    let warnedAgain = window.attachedSheet
+    if let warnedAgain { await press("enter", window: warnedAgain, gap: 1.0) }
+    for _ in 0..<20 where posts().count < postsBefore + 2 { await settle(0.25) }
+    let added = bodies.withLock { Array($0.dropFirst(bodiesBefore)) }
+    check("I on a community extension's page asks first (unverified publisher): Esc installs nothing, Return installs it with allow_unverified",
+          warned != nil && leftAlone && warnedAgain != nil && added.count == 1 && added.first?.contains(#""allow_unverified":true"#) == true
+          && posts().count == postsBefore + 2,
+          "asked \(warned != nil), left alone \(leftAlone), asked again \(warnedAgain != nil), sent \(added), posts \(posts())")
+}
+
+/// Core for the marketplace checks: StubTransport's answers, and each catalogue add's body kept (its JSON, keys sorted).
+struct SmokeBodyStub: ClientTransport {
+    let bodies: Locked<[String]>
+    let answer: @Sendable (_ method: String, _ path: String) async throws -> (Int, Data)
+
+    func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
+        let path = baseURL.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).isEmpty
+            ? request.path ?? "" : baseURL.path + (request.path ?? "")
+        if operationID == "addToCatalogue", let body, let data = try? await Data(collecting: body, upTo: 1 << 16),
+           let value = try? JSONSerialization.jsonObject(with: data),
+           let sorted = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) {
+            bodies.withLock { $0.append(String(decoding: sorted, as: UTF8.self)) }
+        }
+        let (status, data) = try await answer(request.method.rawValue, path)
+        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(data))
+    }
 }
 
 Task { @MainActor in

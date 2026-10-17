@@ -10202,6 +10202,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/ReleaseIn`.
         internal struct ReleaseIn: Codable, Hashable, Sendable {
+            /// a community extension (the marketplace's index lists it, its publisher unverified): an owner or admin confirmed the warning; without it core answers 409 unverified_publisher
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReleaseIn/allow_unverified`.
+            internal var allowUnverified: Swift.Bool?
             /// <owner>/pointman-<id> (or the old mb-<id>), on an account the workspace installed the GitHub App on; or only the id, for its repo on any of them
             ///
             /// - Remark: Generated from `#/components/schemas/ReleaseIn/repo`.
@@ -10213,16 +10217,20 @@ extension Components {
             /// Creates a new `ReleaseIn`.
             ///
             /// - Parameters:
+            ///   - allowUnverified: a community extension (the marketplace's index lists it, its publisher unverified): an owner or admin confirmed the warning; without it core answers 409 unverified_publisher
             ///   - repo: <owner>/pointman-<id> (or the old mb-<id>), on an account the workspace installed the GitHub App on; or only the id, for its repo on any of them
             ///   - tag: a release's tag; left out, its newest release
             internal init(
+                allowUnverified: Swift.Bool? = nil,
                 repo: Swift.String,
                 tag: Swift.String? = nil
             ) {
+                self.allowUnverified = allowUnverified
                 self.repo = repo
                 self.tag = tag
             }
             internal enum CodingKeys: String, CodingKey {
+                case allowUnverified = "allow_unverified"
                 case repo
                 case tag
             }
