@@ -301,6 +301,34 @@ def test_an_agent_picks_the_device(core):
     assert err and "no devices" in text, text
 
 
+def test_an_agent_opens_an_extensions_pane_on_a_machine_it_names(core):
+    """open_pane's machine: which node opens an extension's pane when more than one runs the extension (a
+    screen on nixos rather than mac-m4: #extensions "Cam" 11576 [12332]); read_layout says it."""
+    c, scene = core["c"], core["scene"]
+    assert c.delete(f"/v1/me/devices/{core['phone_id']}", headers=core["phone"]).status_code == 204
+    text, err = call(c, scene, "open_pane", extension="screen", pane="live", target={"app": "Blender"},
+                     machine="nixos")
+    assert not err, text
+
+    def panes(node):
+        if isinstance(node, dict):
+            if isinstance(node.get("pane"), dict):
+                yield node["pane"]
+            for v in node.values():
+                yield from panes(v)
+        elif isinstance(node, list):
+            for v in node:
+                yield from panes(v)
+    [opened] = [p for p in panes(c.get(L, headers=core["mac"]).json()) if p.get("extension") == "screen"]
+    assert (opened["open"], opened["target"], opened["machine"]) == ("live", {"app": "Blender"}, "nixos")
+    text, err = call(c, scene, "read_layout")
+    assert not err and "nixos" in text, text
+    text, err = call(c, scene, "open_pane", extension="screen", pane="live", machine="not a name!")
+    assert err and "isn't a machine's name" in text, text
+    text, err = call(c, scene, "open_pane", project="MB", machine="nixos")
+    assert err and "give extension too" in text, text
+
+
 def test_devices_have_short_names_for_addresses():
     from messageboard.server import pane_agents
 

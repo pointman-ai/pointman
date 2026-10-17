@@ -1662,7 +1662,7 @@ def build(ctx) -> MCPServer:
     async def open_pane(context: Context, extension: str | None = None, pane: str = "view",
                         target: dict | None = None, thread_id: int | None = None, terminal_of: str | None = None,
                         project: str | None = None, page: str | None = None, shell: dict | None = None,
-                        device: str | None = None,
+                        device: str | None = None, machine: str | None = None,
                         at: str | None = None, split: str = "h", new_tab: str | None = None) -> str:
         """Open a pane on a screen of the person you're working for (whoever's post woke you), to show
         them what you're talking about: an extension's pane (extension, pane = which of its [[panes]],
@@ -1671,7 +1671,8 @@ def build(ctx) -> MCPServer:
         its handle), or a web page (page = its https:// link, like a Spacesheep page you made: anything on the
         web you'd show them, unless they open links in their browser, when it says so), or a shell you type in
         to show them how to do something (shell = {"machine": "studio", "folder": "~/x"}; then terminal_wait,
-        terminal_send and terminal_read on its address). device: which of
+        terminal_send and terminal_read on its address). machine: for an extension's pane, which machine's node
+        opens it, when more than one runs the extension (like a screen on nixos rather than mac-m4). device: which of
         their devices (each has its own panes; read_layout lists them, with which is open now), needed when
         they have more than one. It goes beside `at` (iphone:w1:t2:p3, or a tab: iphone:t2), else beside the
         thread you're working in; split h or v; new_tab: in a new tab with that title. They see it at once,
@@ -1680,9 +1681,16 @@ def build(ctx) -> MCPServer:
             person, ws, handle = _for_person(conn, p)
             on, (at,) = _device(conn, person, device, at)
             working = pane_agents.working_in(conn, p.member_id)
+            if machine and not extension:
+                raise ToolError("machine names which node opens an extension's pane: give extension too (a shell "
+                                "names its machine in shell)")
             if extension:
                 spec = {"extension": extension.strip().lower(), "open": (pane or "view").strip().lower(),
                         "target": target or {}}
+                if machine:
+                    if not sessions.MACHINE_NAME.fullmatch(name := machine.strip()):
+                        raise ToolError(f"machine: {machine!r} isn't a machine's name (letters, digits, - and _)")
+                    spec["machine"] = name
             elif thread_id:
                 m = board.message(conn, thread_id)
                 spec = {"kind": "thread", "thread": f"thr_{m['thread_id'] or m['id']}"}
@@ -1767,7 +1775,8 @@ def build(ctx) -> MCPServer:
         lines = []
         for x in found:
             term = x.get("terminal") or {}
-            what = (f"{x['extension']}:{x.get('open')} {json.dumps(x.get('target') or {})}" if x.get("extension")
+            what = (f"{x['extension']}:{x.get('open')} {json.dumps(x.get('target') or {})}"
+                    + (f" on {x['machine']}" if x.get("machine") else "") if x.get("extension")
                     else x.get("thread") if x.get("kind") == "thread"
                     else _shell_line(conn, ws, person, term, x.get("ref"))
                     if x.get("kind") == "terminal" and term.get("kind") == "shell"

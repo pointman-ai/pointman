@@ -239,8 +239,8 @@ def places(layout: dict | None, device: dict | None = None) -> list[dict]:
     for wi, win in enumerate((layout or {}).get("windows") or []):
         for ti, tab in enumerate(win.get("tabs") or []):
             for n, (_, pane) in enumerate(tree_panes(tab.get("root"))):
-                what = {k: pane[k] for k in ("kind", "extension", "open", "target", "thread", "terminal", "project", "title",
-                                             "opened_by", "ref", "state") if k in pane}
+                what = {k: pane[k] for k in ("kind", "extension", "open", "target", "machine", "thread", "terminal", "project",
+                                             "title", "opened_by", "ref", "state") if k in pane}
                 out.append({"address": f"{on}w{wi + 1}:t{ti + 1}:p{n + 1}", "tab": tab.get("title") or f"Tab {ti + 1}",
                             "front": win.get("tab", 0) == ti, **what})
     return out
