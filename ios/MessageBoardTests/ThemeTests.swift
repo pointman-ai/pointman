@@ -83,6 +83,15 @@ final class ThemeTests: XCTestCase {
         XCTAssertTrue(Set(["sun", "stars", "ribbon", "ridge", "rain", "skyline"]).isSubset(of: Set(schema.layers.keys)))
     }
 
+    /// A scene's reach (#youtube "ideas" 3621 [12530]): Blacklight's paint covers all of Today and the Mac's
+    /// list panes; every other built-in's scene keeps to the top, as before.
+    func testSceneReach() throws {
+        for theme in ThemeRegistry(cache: nil).builtIns {
+            guard let scene = theme.scene else { continue }
+            XCTAssertEqual(scene.reach, theme.id == "blacklight" ? .full : .top, theme.id)
+        }
+    }
+
     func testEveryBuiltInLoads() throws {
         let folder = try XCTUnwrap(ThemeRegistry.folder)
         let files = try FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)

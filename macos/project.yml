@@ -115,6 +115,9 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/SceneKindsMore.swift
         group: Shared
+      # the marble layer's paint, drawn by the GPU
+      - path: ../ios/MessageBoard/Support/Marble.metal
+        group: Shared
       - path: ../ios/MessageBoard/Support/Estimate.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/DecisionCard.swift

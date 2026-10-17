@@ -1,0 +1,63 @@
+# Blacklight: UV-reactive paint under a black light (James, #youtube "ideas" 3621 [12445], from the blacklight
+# art he sent in [12413]). Pitch black; electric blue, hot magenta and red-orange paint folding through itself;
+# neon-green droplets. The text stays plain, so it reads easily (James, [12448]).
+format = 1
+
+[theme]
+id = "blacklight"
+name = "Blacklight"
+summary = "UV paint glowing in the dark: electric blue, magenta and neon green"
+scheme = "dark"
+order = 340
+
+[sky]
+stops = [{ color = "#000000", at = 0.0 }, { color = "#05031A", at = 0.45 }, { color = "#0A0224", at = 0.75 }, { color = "#000000", at = 1.0 }]
+surface = "#05030FCC"
+edge = "#8C95FF2E"
+track = "#FFFFFF1A"
+glows = [{ color = "#2B2BFF1F", x = 0.2, y = 0.0 }, { color = "#FF2E9A17", x = 0.85, y = 0.0 }]
+
+[hues]
+accent = "#6D7CFF"
+highlight = "#FF3DB4"
+alert = "#FF4A3D"
+warm = "#FFA51F"
+done = "#3DFF7A"
+ink = "#05031A"
+series = ["#5B6CFF", "#FF3DB4", "#3DFF7A", "#FF7A1C", "#FFE14D", "#B44DFF"]
+
+[syntax]
+plain = "#E6E8FF"
+keyword = "#FF3DB4"
+string = "#3DFF7A"
+number = "#FF7A1C"
+comment = "#6B6F9E"
+type = "#FFE14D"
+function = "#6E8CFF"
+key = "#C46BFF"
+added = "#3DFF7A"
+removed = "#FF4A5A"
+
+[terminal]
+background = "#000000"
+foreground = "#E6E8FF"
+cursor = "#3DFF7A"
+selection = "#5B6CFF40"
+palette = ["#0B0B1A", "#FF3D5A", "#3DFF7A", "#FFE14D", "#4D6BFF", "#FF3DB4", "#3DE8FF", "#D8DAF0",
+           "#3A3D66", "#FF7A8F", "#8AFFB0", "#FFF08A", "#8A9CFF", "#FF8AD2", "#8AF2FF", "#FFFFFF"]
+
+[scene]
+caption = "Paint glowing under a black light"
+sky = ["#000000", "#000000"]
+motion = true
+reach = "full"
+
+# fluorescent paint folding through itself in a slow spiral, black left between its bands, green specks
+# caught in it and yellow sparks on it; the top stays black, where Today's numbers sit (direction 1, the
+# pour, that James picked: [12493])
+[[scene.layer]]
+kind = "marble"
+colors = ["#1A1FFF", "#FF149E", "#1A1FFF", "#FF1A1F", "#6B1AFF", "#1A1FFF", "#FF149E", "#FF6B0A"]
+calm = 1
+specks = "#33FF59"
+sparks = "#FFE64D"

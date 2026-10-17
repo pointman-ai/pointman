@@ -81,6 +81,8 @@ strength = 0.85                    # how bright (0 to 1, default 0.7)
 caption = "Neon sun over the grid" # required with [scene]: Settings › Theme › Background's line
 sky = ["#1A0533", "#3B0A57", "#FF2E97"]   # its own gradient, top to bottom (2 or more)
 motion = false                     # optional: true if any layer moves (see Motion below)
+reach = "top"                      # optional: "top" (Today's top 62% and a pane's bottom, fading into the sky)
+                                   # or "full" (all of Today and the pane, no fade: Blacklight's)
 
 [[scene.layer]]                    # back to front. Each has a kind; its other keys are the kind's
 kind = "sun"
@@ -125,6 +127,7 @@ And these are new (SceneKindsMore.swift). Line widths and spacings are in points
 | `blobs` | Soft discs drifting up and down; with `goo`, a lava lamp's wax | `colors` (each blob's in turn; with `goo`, the wax's top to bottom); `count` (0: one a colour), `size` (0.25: a radius), `softness` (0.6: 1 fades from the middle, 0 is a hard edge), `goo` (false: they merge where they meet), `top` (0), `bottom` (1), `seed` (3), `blend` (`normal`, `add`, `screen` or `multiply`); `speed` (0, moves) |
 | `grain` | Film grain | `color` (`#000000`: dark on light, light on dark), `opacity` (0.08: the strongest speck), `size` (1), `seed` (5); `speed` (0, moves: jumps a second) |
 | `pixels` | A grid of dots or squares: a screen's pixels, or a halftone | `color`; `spacing` (6), `from` and `to` (0.3: a dot's width, of a step, at the band's top and bottom), `shape` (`dot` or `square`), `angle` (0: the grid turned), `top` (0), `bottom` (1), `blend` (as `blobs`'); `speed` (0, moves: a ripple) |
+| `marble` | Fluorescent paint folding through itself, drawn by the GPU at half the screen's resolution (Blacklight's); its light adds to what's below, and layers above it go over it | `colors` (2–12: its bands, in order; a colour's alpha dims it); `sharp` (0.82: how quickly a band turns into the next, 1 hard), `scale` (1.7: larger is finer), `warp` (4: how far it folds through itself), `cover` (0.5: how much is paint), `x`, `y` (0.62, 1.15: the point it folds round), `swirl` (1.1: how hard), `glow` (0.9: the hot cores), `specks` and `sparks` (colours of the specks caught in it and the sparks on it; left out, none), `calm` (0: 1 keeps the top dark, where Today's numbers sit), `seed` (0: another picture); `speed` (0.06, moves: how fast it flows) |
 
 Every number a layer takes has a `min` and `max` in schema.toml (its `[layer.<kind>]` line), its lists
 and strings have a longest, and a scene takes at most 24 layers. A file outside them is refused, naming the
@@ -132,7 +135,7 @@ key and line. The draws hold every number to the same bounds again (Swift's `hel
 both reading schema.toml), so nothing that slips past a check can hang or trap a scene.
 
 The theme gallery (docs/dev/tools/themes/) draws every theme's scene in a browser with the same numbers:
-`scene.js` is a port of both files, kind by kind, and `toml.js` reads the files. A change to a kind's
+`scene.js` is a port of both files, kind by kind (`marble`'s shader in WebGL, as Marble.metal), and `toml.js` reads the files. A change to a kind's
 drawing goes in both. `python docs/dev/tools/themes/build.py` writes the gallery as one page with
 nothing to fetch, docs/dev/tools/out/themes/index.html; `#view=today&size=pane&scheme=light&motion=off`
 on its link picks what it shows.

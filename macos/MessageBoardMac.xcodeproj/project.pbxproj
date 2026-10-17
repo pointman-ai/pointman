@@ -56,6 +56,7 @@
 		386AC03502669B1911340BE5 /* PanelTree.swift in Sources */ = {isa = PBXBuildFile; fileRef = D46B02EAE0025C0BEBB3E12D /* PanelTree.swift */; };
 		386F4B34FB3A8B390ACAB071 /* AppModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9F134BCC7642ADDA541638C9 /* AppModel.swift */; };
 		38E29BA356861BD99DBD55FD /* MessageBoardMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DA77E03DC6C0FF88F256588 /* MessageBoardMacApp.swift */; };
+		3A6E17B0796288D96189024F /* Marble.metal in Sources */ = {isa = PBXBuildFile; fileRef = 919FBC04C848C5E476C31C82 /* Marble.metal */; };
 		3B189AA15C0D680817782960 /* VignetteRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 777BC07DAF4B4D5D5187E5B8 /* VignetteRow.swift */; };
 		3B7A95FF73C5842FC3E1AE60 /* ChartSpec.swift in Sources */ = {isa = PBXBuildFile; fileRef = 82CD7247D6834DF952F5C93C /* ChartSpec.swift */; };
 		3D838137DAEFAEA75732FA7F /* Types+Components+Parameters.swift in Sources */ = {isa = PBXBuildFile; fileRef = C20D8D4E09BFA140B5A782B8 /* Types+Components+Parameters.swift */; };
@@ -420,6 +421,7 @@
 		90EEB10CB30355B501A8A876 /* PanelKeys.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelKeys.swift; sourceTree = "<group>"; };
 		90FAB3D20ED08F60F7E37403 /* PaneSound.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSound.swift; sourceTree = "<group>"; };
 		9184FCE4CC97B998CC18785E /* PaneSessionTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneSessionTests.swift; sourceTree = "<group>"; };
+		919FBC04C848C5E476C31C82 /* Marble.metal */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.metal; name = Marble.metal; path = ../ios/MessageBoard/Support/Marble.metal; sourceTree = "<group>"; };
 		948C67E2D8E32B7B255A211F /* TodayDoneTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayDoneTests.swift; sourceTree = "<group>"; };
 		94ED6845131D585A28350F59 /* PaneVideo.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneVideo.swift; sourceTree = "<group>"; };
 		950C67D30C266F76AA1D626D /* MediaZoom.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MediaZoom.swift; sourceTree = "<group>"; };
@@ -674,6 +676,7 @@
 				75957F8D1B253E7FB6744337 /* MachineHealth.swift */,
 				BD001FF693DB7A013842B5D4 /* MachineParts.swift */,
 				C39513EFB0CEFAED3EF5240A /* Machines.swift */,
+				919FBC04C848C5E476C31C82 /* Marble.metal */,
 				440423F34A982FF77B3CCAAA /* NeedsYou.swift */,
 				5E73331F4116C7A2A1151B18 /* Nodes.swift */,
 				7F537DB25DEDBFEEA8913B7F /* Outbox.swift */,
@@ -1235,6 +1238,7 @@
 				AA7E98A9257ABD567B321C82 /* MachineParts.swift in Sources */,
 				2C10A4E31FF12099AF4EC692 /* Machines.swift in Sources */,
 				2626F806E2039364629B1108 /* MainWindow.swift in Sources */,
+				3A6E17B0796288D96189024F /* Marble.metal in Sources */,
 				78BB9ED1BE18C17FD367C18C /* McpServerDraft.swift in Sources */,
 				9E56A7410B76DA999225A382 /* McpServerForm.swift in Sources */,
 				775CA063333DC3DA31212531 /* MediaCache.swift in Sources */,

@@ -177,6 +177,9 @@ struct SceneLayer: Equatable {
 /// called each frame of a moving scene (at most 30 a second), so it makes nothing it can make once.
 struct SceneKind {
     let name: String
+    /// a soft picture of light (marble's paint): ThemeScene draws it on its own at half the screen's
+    /// resolution, scaled up and added to what's below, for a third of the GPU (thread 3621 [12584])
+    var soft = false
     let draw: (GraphicsContext, CGSize, SceneLayer, Double) -> Void
 }
 
@@ -189,8 +192,35 @@ enum SceneKinds {
     static func draw(sky: [Color], layers: [SceneLayer], in ctx: GraphicsContext, size: CGSize, time: Double) {
         ctx.fill(Path(CGRect(origin: .zero, size: size)),
                  with: .linearGradient(Gradient(colors: sky), startPoint: .zero, endPoint: CGPoint(x: 0, y: size.height)))
+        draw(layers, in: ctx, size: size, time: time)
+    }
+
+    /// Layers back to front, over what's drawn already.
+    static func draw(_ layers: [SceneLayer], in ctx: GraphicsContext, size: CGSize, time: Double) {
         for layer in layers {
             all[layer.kind]?.draw(ctx, size, layer, time)
         }
     }
+
+    /// A scene's layers as ThemeScene draws them: each soft one on its own, the others together between them
+    /// (the first run, drawn over the sky, can be empty).
+    static func runs(_ layers: [SceneLayer]) -> [SceneRun] {
+        var runs = [SceneRun(soft: false, layers: [])]
+        for layer in layers {
+            if all[layer.kind]?.soft == true {
+                runs.append(SceneRun(soft: true, layers: [layer]))
+            } else if runs[runs.count - 1].soft {
+                runs.append(SceneRun(soft: false, layers: [layer]))
+            } else {
+                runs[runs.count - 1].layers.append(layer)
+            }
+        }
+        return runs
+    }
+}
+
+/// Layers drawn together: one soft layer, or the others between soft ones.
+struct SceneRun {
+    let soft: Bool
+    var layers: [SceneLayer]
 }

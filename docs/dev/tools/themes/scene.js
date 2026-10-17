@@ -684,6 +684,104 @@
     },
   };
 
+  // marble: fluorescent paint folding through itself (Blacklight's), drawn by the GPU: Marble.metal's
+  // shader in WebGL, number for number. Its light adds to what's below, so the sky shows between the bands;
+  // moving, it flows, `speed` a second, its clock starting at 20 seconds (the still frame is the page's first).
+  const MARBLE_FS = `#version 300 es
+precision highp float;
+uniform vec4 F, S, D, K, P;   // frame (w, h, time, calm); shape (scale, warp, sharp, cut); fold (x, y, swirl, glow); specks; sparks
+uniform vec2 E;               // the seed's offset
+uniform vec4 B[12];
+uniform int N;
+out vec4 o;
+float ss(float a, float b, float x) { float t = clamp((x - a) / (b - a), 0.0, 1.0); return t * t * (3.0 - 2.0 * t); }
+float h(vec2 p) { p -= 1024.0 * floor((p + 512.0) / 1024.0); p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float n(vec2 p) { vec2 i = floor(p), f = fract(p); vec2 u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h(i), h(i + vec2(1, 0)), u.x), mix(h(i + vec2(0, 1)), h(i + vec2(1, 1)), u.x), u.y); }
+float fbm(vec2 p) { float v = 0.0, a = 0.5; mat2 m = mat2(1.6, 1.2, -1.2, 1.6);
+  for (int i = 0; i < 5; i++) { v += a * n(p); p = m * p; a *= 0.5; } return v; }
+vec3 pal(float x, float sharp) { x = fract(x) * float(N); int i = min(int(floor(x)), N - 1); int j = (i + 1) % N; float f = x - float(i);
+  return mix(B[i].rgb * B[i].a, B[j].rgb * B[j].a, ss(sharp, 1.0, f)); }
+float specks(vec2 p, float scale, float size, float rate) { vec2 g = p * scale; vec2 i = floor(g); vec2 f = g - i;
+  vec2 c = 0.2 + 0.6 * vec2(h(i), h(i + 7.1)); float d = length(f - c); float on = step(rate, h(i + 3.7));
+  return on * (ss(size, size * 0.55, d) + 0.18 * ss(min(size * 1.6, 0.19), 0.0, d)); }
+void main() {
+  float t = F.z, calm = F.w, scale = S.x, warp = S.y, sharp = min(S.z, 0.999), cut = S.w;
+  vec2 uv = vec2(gl_FragCoord.x, F.y - gl_FragCoord.y) / F.xy;
+  float k = F.x / F.y;
+  vec2 p = vec2(uv.x * k, uv.y) * scale;
+  vec2 c = vec2(D.x * k, D.y) * scale, d = p - c;
+  float a = D.z * exp(-length(d) * 0.7) + t * 0.15;
+  p = c + vec2(d.x * cos(a) - d.y * sin(a), d.x * sin(a) + d.y * cos(a)) + E;
+  vec2 q = vec2(fbm(p + vec2(0.0, t)), fbm(p + vec2(5.2, 1.3 - t)));
+  vec2 r = vec2(fbm(p + warp * q + vec2(1.7 + 0.8 * t, 9.2 + 0.8 * t)), fbm(p + warp * q + vec2(8.3 - 0.6 * t, 2.8 - 0.6 * t)));
+  float f = fbm(p + warp * r);
+  vec3 hue = pal(f * 3.0 + r.x * 1.2, sharp);
+  float paint = ss(cut, cut + 0.06, f + 0.16 * (r.x - 0.5));
+  float core = ss(cut + 0.12, cut + 0.30, f);
+  vec3 col = hue * paint * (0.75 + D.w * core) + hue * (core * 0.5) * (core * 0.5) * (D.w / 0.9);
+  col += hue * ss(cut - 0.06, cut + 0.02, f) * (1.0 - paint) * 0.25;
+  col += K.rgb * K.a * specks(p + r * 0.4, 7.0, 0.055, 0.74) * ss(cut - 0.10, cut + 0.05, f) * 1.4;
+  col += P.rgb * P.a * specks(p + q, 12.0, 0.05, 0.9) * paint * 1.6;
+  col *= 1.0 - calm * (0.94 - 0.94 * ss(0.34, 0.80, uv.y));
+  o = vec4(1.0 - exp(-col * 1.6), 1.0);
+}`;
+  let marbleGL = null;                  // one WebGL canvas, kept and reused, so a frame makes none
+  function marbleCanvas(w, h) {
+    if (!marbleGL) {
+      const can = typeof OffscreenCanvas !== "undefined" ? new OffscreenCanvas(w, h) : Object.assign(document.createElement("canvas"), { width: w, height: h });
+      const gl = can.getContext("webgl2", { antialias: false, premultipliedAlpha: false, preserveDrawingBuffer: true });
+      if (!gl) return null;
+      const shader = (type, text) => { const o = gl.createShader(type); gl.shaderSource(o, text); gl.compileShader(o); return o; };
+      const prog = gl.createProgram();
+      gl.attachShader(prog, shader(gl.VERTEX_SHADER, "#version 300 es\nin vec2 a; void main() { gl_Position = vec4(a, 0.0, 1.0); }"));
+      gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, MARBLE_FS));
+      gl.linkProgram(prog);
+      if (gl.getProgramParameter(prog, gl.LINK_STATUS) === false) throw new Error(`marble: ${gl.getProgramInfoLog(prog)}`);
+      gl.useProgram(prog);
+      gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+      gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+      const at = gl.getAttribLocation(prog, "a");
+      gl.enableVertexAttribArray(at);
+      gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+      const u = {};
+      for (const name of ["F", "S", "D", "K", "P", "E", "B", "N"]) u[name] = gl.getUniformLocation(prog, name);
+      marbleGL = { can, gl, u };
+    }
+    if (marbleGL.can.width !== w || marbleGL.can.height !== h) { marbleGL.can.width = w; marbleGL.can.height = h; }
+    return marbleGL;
+  }
+  KINDS.marble = {
+    moves: (L) => L.num("speed", 0.06) !== 0,
+    draw(ctx, w, h, L, t) {
+      const bands = L.colors("colors").slice(0, 12);
+      if (bands.length < 2 || w <= 0 || h <= 0) return;
+      // soft: at half the canvas's resolution, scaled up, as the apps draw it (ThemeScene)
+      const scale = ctx.getTransform().a || 1, pw = Math.max(1, Math.round(w * scale / 2)), ph = Math.max(1, Math.round(h * scale / 2));
+      const m = marbleCanvas(pw, ph);
+      if (!m) return;
+      const { gl, u } = m, seed = L.int("seed", 0);
+      const dots = (k) => (L.has(k) ? L.color(k) : [0, 0, 0, 0]);
+      gl.viewport(0, 0, pw, ph);
+      gl.uniform4f(u.F, pw, ph, (t + 20) * L.num("speed", 0.06), L.num("calm", 0));
+      gl.uniform4f(u.S, L.num("scale", 1.7), L.num("warp", 4), L.num("sharp", 0.82), 0.75 - 0.5 * L.num("cover", 0.5));
+      gl.uniform4f(u.D, L.num("x", 0.62), L.num("y", 1.15), L.num("swirl", 1.1), L.num("glow", 0.9));
+      gl.uniform4f(u.K, ...dots("specks"));
+      gl.uniform4f(u.P, ...dots("sparks"));
+      gl.uniform2f(u.E, fract(seed * 0.618034) * 64, fract(seed * 0.414214) * 64);
+      const b = new Float32Array(48);
+      bands.forEach((c, i) => b.set(c, i * 4));
+      gl.uniform4fv(u.B, b);
+      gl.uniform1i(u.N, bands.length);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.globalCompositeOperation = "lighter";
+      ctx.drawImage(m.can, 0, 0, Math.round(w * scale), Math.round(h * scale));
+      ctx.restore();
+    },
+  };
+
   // ---- a scene -------------------------------------------------------------------------------------
 
   function draw(ctx, w, h, theme, t = 0) {

@@ -45,13 +45,15 @@ private struct BackdropLayer: View {
 
     var body: some View {
         GeometryReader { geo in
-            if on && theme.scene != nil {
+            if on, let scene = theme.scene {
+                // the top, fading into the sky; or with `reach = "full"`, all of Today, no fade
+                let full = scene.reach == .full
                 BackdropScene(theme: theme)
-                    .frame(width: geo.size.width, height: min(geo.size.height * 0.62, 620))
+                    .frame(width: geo.size.width, height: full ? geo.size.height : min(geo.size.height * 0.62, 620))
                     .clipped()
                     .overlay { VignetteShade() }                // as the sky under it darkens (app.vignette)
-                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.7),
-                                                 .init(color: .clear, location: 1)], startPoint: .top, endPoint: .bottom))
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: full ? 1 : 0.7),
+                                                 .init(color: full ? .black : .clear, location: 1)], startPoint: .top, endPoint: .bottom))
             }
         }
         .ignoresSafeArea()
@@ -94,15 +96,18 @@ struct PaneBackdrop: View {
             SkyBackground()
         case .scene:
             // the sky, with the scene's horizon (its ridges, sun or lights) along the bottom of the
-            // pane, softly blurred and fading up into the sky, so the rows above stay on the plain sky
+            // pane, softly blurred and fading up into the sky, so the rows above stay on the plain sky;
+            // with `reach = "full"`, the whole scene behind the whole pane, still soft, no fade
             GeometryReader { geo in
+                let theme = look.resolved(scheme), full = theme.scene?.reach == .full
                 ZStack(alignment: .bottom) {
                     SkyBackground().environment(\.vignette, .off)      // the vignette goes over both, once
-                    BackdropScene(theme: look.resolved(scheme))
-                        .frame(width: geo.size.width, height: max(geo.size.height * 0.55, 260))
+                    BackdropScene(theme: theme)
+                        .frame(width: geo.size.width, height: full ? geo.size.height : max(geo.size.height * 0.55, 260))
                         .blur(radius: 6)
                         .opacity(0.6)                      // under rows of text: there, not loud
-                        .mask(LinearGradient(stops: [.init(color: .clear, location: 0), .init(color: .black.opacity(0.7), location: 0.45),
+                        .mask(LinearGradient(stops: [.init(color: full ? .black : .clear, location: 0),
+                                                     .init(color: .black.opacity(full ? 1 : 0.7), location: 0.45),
                                                      .init(color: .black, location: 1)], startPoint: .top, endPoint: .bottom))
                 }
                 .frame(width: geo.size.width, height: geo.size.height)
@@ -283,9 +288,35 @@ struct ThemeScene: View {
         }
     }
 
-    static func canvas(_ scene: ScenePalette, time: Double) -> some View {
-        Canvas { ctx, size in
-            SceneKinds.draw(sky: scene.sky, layers: scene.layers, in: ctx, size: size, time: time)
+    /// One Canvas: the sky and the layers. A soft layer (marble's paint) is drawn on its own at half the
+    /// screen's resolution, scaled up and added to what's below, as it adds its light in one Canvas; layers
+    /// above it are drawn together, then over it (thread 3621 [12584]).
+    @ViewBuilder static func canvas(_ scene: ScenePalette, time: Double) -> some View {
+        let runs = SceneKinds.runs(scene.layers)
+        if runs.count == 1 {
+            Canvas { ctx, size in
+                SceneKinds.draw(sky: scene.sky, layers: scene.layers, in: ctx, size: size, time: time)
+            }
+        } else {
+            ZStack(alignment: .topLeading) {
+                Canvas { ctx, size in
+                    SceneKinds.draw(sky: scene.sky, layers: runs[0].layers, in: ctx, size: size, time: time)
+                }
+                ForEach(1..<runs.count, id: \.self) { i in
+                    let layers = runs[i].layers
+                    if runs[i].soft {
+                        GeometryReader { geo in
+                            Canvas { ctx, size in SceneKinds.draw(layers, in: ctx, size: size, time: time) }
+                                .frame(width: geo.size.width / 2, height: geo.size.height / 2)
+                                .drawingGroup()
+                                .scaleEffect(2, anchor: .topLeading)
+                        }
+                        .blendMode(.plusLighter)
+                    } else {
+                        Canvas { ctx, size in SceneKinds.draw(layers, in: ctx, size: size, time: time) }
+                    }
+                }
+            }
         }
     }
 }
