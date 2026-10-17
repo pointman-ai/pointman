@@ -150,7 +150,10 @@ struct PaneDeck<Board: View>: View {
     @Environment(PaneCards.self) private var motion
     let tab: Tab
     private let board: Board
-    @State private var width: CGFloat = 400
+    @State private var size = CGSize(width: 400, height: 800)
+    /// the pane in front pinched, or holding the ring (TileGestures.swift)
+    @State private var hands = TileHands()
+    private var width: CGFloat { size.width }
 
     init(tab: Tab, @ViewBuilder board: () -> Board) {
         self.tab = tab
@@ -171,15 +174,25 @@ struct PaneDeck<Board: View>: View {
             if current {
                 ForEach(shown, id: \.self) { id in
                     if let panel = tiles.tree.panel(id) {
-                        StackedPane(panel: panel)
+                        StackedPane(panel: panel, hands: hands, size: size)
+                            .scaleEffect(hands.scale(id), anchor: hands.anchor(id))
+                            .opacity(hands.pinch?.panel == id ? 0.35 + 0.65 * hands.scale(id) : 1)
                             .accessibilityAction(.escape) { motion.show(.board, tiles: tiles) }
                             .page(offset(.pane(id)), width: width)
                             .transition(.identity)
                     }
                 }
+                if let ring = hands.ring {
+                    TileRingView(items: ring.items, lit: ring.lit)
+                        .position(ring.center)
+                        .allowsHitTesting(false)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                }
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = max($0, 1) }
+        .coordinateSpace(.named(PaneDeckSpace.name))
+        .tileHaptics(hands)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = CGSize(width: max($0.width, 1), height: max($0.height, 1)) }
         // under the strip: a safe-area inset would leave the navigation bars' buttons behind it
         .padding(.top, tiles.hasPanes ? PaneStrip.height : 0)
         .gesture(EdgeSwipe(edge: .right, begins: { current && motion.begins(.right, tiles: tiles) },
@@ -221,14 +234,31 @@ private extension View {
     }
 }
 
-/// One pane: what it shows, in a stack of its own (the files and profiles it opens).
+/// The deck's own space: where the ring goes and a pinch's fingers are.
+enum PaneDeckSpace {
+    static let name = "pane-deck"
+}
+
+/// One pane: what it shows, in a stack of its own (the files and profiles it opens). Two fingers pinching in close
+/// it, and a hold and a drag opens the ring of what a new pane can show, as on the iPad's tiles (James, 12433
+/// [12440]); there's nowhere to move it to.
 private struct StackedPane: View {
     @Environment(TouchTiles.self) private var tiles
     let panel: Panel
+    let hands: TileHands
+    /// the deck's, which it fills
+    let size: CGSize
 
     var body: some View {
         NavigationStack(path: path) {
             TileContent(panel: panel)
+                .gesture(TileTouches(space: .named(PaneDeckSpace.name), allows: allows) { e in
+                    hands.handle(e, panel: panel.id, frame: CGRect(origin: .zero, size: size),
+                                 items: { TileRing.items(kinds: TileChooser.kinds.filter { $0 != .thread }, menu: ExtensionPanes.menu) },
+                                 close: { tiles.close(panel.id) },
+                                 open: { tiles.open($0, beside: panel.id) },
+                                 drop: { _ in })
+                })
                 .navigationDestination(for: Route.self) { RouteView(route: $0) }
         }
         .background { SkyBackground().ignoresSafeArea() }
@@ -238,6 +268,15 @@ private struct StackedPane: View {
 
     private var path: Binding<[Route]> {
         Binding(get: { tiles.paths[panel.id] ?? [] }, set: { tiles.paths[panel.id] = $0 })
+    }
+
+    /// the last pane stays, as in the strip's menu
+    private func allows(_ g: TileGesture) -> Bool {
+        switch g {
+        case .pinch: !tiles.isSingle
+        case .move: false
+        case .ring: true
+        }
     }
 }
 

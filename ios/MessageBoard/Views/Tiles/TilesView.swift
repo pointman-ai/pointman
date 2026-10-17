@@ -16,6 +16,8 @@ struct TilesView: View {
     @State private var dragging: (path: [Bool], ratio: Double)?
     /// a panel being moved by its number: which, and where the finger is
     @State private var moving: (panel: UUID, at: CGPoint)?
+    /// a tile pinched, lifted by two fingers, or holding the ring (TileGestures.swift)
+    @State private var hands = TileHands()
 
     static let gap = TouchTiles.gap
     static let spring = Animation.spring(duration: 0.35, bounce: 0.12)
@@ -27,18 +29,38 @@ struct TilesView: View {
             let frames = tiles.tree.frames(in: room, gap: Self.gap)
             ZStack(alignment: .topLeading) {
                 ForEach(Array(tiles.tree.leaves.enumerated()), id: \.element.id) { i, p in
-                    let f = frames[p.id] ?? .zero
+                    // full screen: that one fills the room; the others keep their size, unseen, so nothing reloads
+                    let f = tiles.zoomed == p.id ? room : frames[p.id] ?? .zero
+                    let hidden = tiles.zoomed != nil && tiles.zoomed != p.id
+                    let pinched = hands.pinch?.panel == p.id
+                    let lifted = hands.lift?.panel == p.id
                     TilePanel(panel: p, number: i + 1, chrome: multi, focused: p.id == tiles.focused,
-                              narrow: f.width < 360, moving: $moving, frames: frames)
+                              narrow: f.width < 360, moving: $moving, frame: f, frames: frames, hands: hands)
                         .frame(width: max(0, f.width), height: max(0, f.height))
-                        .offset(x: f.minX, y: f.minY)
-                        .scaleEffect(moving?.panel == p.id ? 0.96 : 1)
-                        .opacity(moving?.panel == p.id ? 0.7 : 1)
+                        // pinched: smaller under the fingers, and fainter the nearer it is to closing
+                        .scaleEffect(hands.scale(p.id), anchor: hands.anchor(p.id))
+                        .opacity(pinched ? 0.35 + 0.65 * hands.scale(p.id) : 1)
+                        .shadow(color: .black.opacity(lifted ? 0.3 : 0), radius: lifted ? 18 : 0, y: lifted ? 8 : 0)
+                        .offset(x: f.minX + hands.offset(p.id).width, y: f.minY + hands.offset(p.id).height)
+                        .scaleEffect(moving?.panel == p.id && !lifted ? 0.96 : 1)
+                        .opacity(moving?.panel == p.id ? 0.7 : lifted ? 0.9 : 1)
+                        .zIndex(lifted || pinched ? 1 : 0)
+                        .opacity(hidden ? 0 : 1)
+                        .allowsHitTesting(!hidden)
+                        .accessibilityHidden(hidden)
                         .transition(.scale(scale: 0.94).combined(with: .opacity))
                 }
-                if multi { dividers(room) }
+                if multi && tiles.zoomed == nil { dividers(room) }
                 if let target = moveTarget(frames), let f = frames[target.panel] {
                     TileDropHighlight(zone: target.zone, frame: f)
+                        .zIndex(2)
+                }
+                if let ring = hands.ring {
+                    TileRingView(items: ring.items, lit: ring.lit)
+                        .position(ring.center)
+                        .allowsHitTesting(false)
+                        .transition(.scale(scale: 0.6).combined(with: .opacity))
+                        .zIndex(3)
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height, alignment: .topLeading)
@@ -56,6 +78,8 @@ struct TilesView: View {
         .toolbar(multi ? .hidden : .automatic, for: .navigationBar)
         .toolbar { if !multi { ToolbarItem(placement: .topBarTrailing) { TileSplitButton() } } }
         .animation(.snappy(duration: 0.2), value: moving?.panel)
+        .animation(TilesView.spring, value: tiles.zoomed)
+        .tileHaptics(hands)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tiles")
     }
@@ -77,10 +101,10 @@ struct TilesView: View {
         return tree.frames(in: room(CGSize(width: width, height: 800), multi: true), gap: gap).values.allSatisfy { $0.width >= 200 }
     }
 
-    /// The panel and zone under a panel being moved, if it's over another.
+    /// The panel and zone under a panel being moved (by its number, or by two fingers), if it's over another.
     private func moveTarget(_ frames: [UUID: CGRect]) -> (panel: UUID, zone: PanelDropZone)? {
-        guard let moving, let (id, f) = frames.first(where: { $0.key != moving.panel && $0.value.contains(moving.at) }) else { return nil }
-        return (id, PanelDropZone.at(CGPoint(x: moving.at.x - f.minX, y: moving.at.y - f.minY), in: f.size))
+        guard let mover = hands.lift.map({ (panel: $0.panel, at: $0.at) }) ?? moving else { return nil }
+        return TilePanel.target(mover.at, moving: mover.panel, frames)
     }
 
     /// The gap between two panels: drag it to share the room differently, double-tap to even it out.
@@ -113,10 +137,15 @@ private struct TilePanel: View {
     /// too narrow for every button on its strip: split is in its menu
     let narrow: Bool
     @Binding var moving: (panel: UUID, at: CGPoint)?
+    /// its own room, and every panel's, in the tiles' space
+    let frame: CGRect
     let frames: [UUID: CGRect]
+    let hands: TileHands
     @State private var hovering = false
 
     private var bar: AppConfig.Bar { chrome ? (model.config ?? AppConfig()).panesBar : .hidden }
+    /// a page among several, without the focus: covered (Safari's touches never reach the app)
+    private var covered: Bool { chrome && !focused && panel.content?.kind == .page }
     /// how much of its own sky it draws (`app.panes.opacity`; alone, it has none of its own)
     private var opacity: Double { chrome ? (model.config ?? AppConfig()).panesOpacity : 1 }
 
@@ -126,6 +155,36 @@ private struct TilePanel: View {
             if bar == .always { strip }
             TileContent(panel: panel, focused: focused)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
+                // held still on blank space: its own menu (a post's, a terminal's and a page's holds are theirs)
+                .tileMenu(TileMenuItems.offered(panel)) {
+                    TileMenuItems(panel: panel, number: number, closes: chrome)
+                } preview: {
+                    TileMenuPreview(number: number, symbol: panel.content?.kind.symbol ?? "plus.square.dashed",
+                                    title: TileTitles.title(panel.content, model: model))
+                }
+                // a page without the focus: a cover takes its touches, as Safari's own process gets them and the app
+                // never would (loupe, 12433 [12568]). A tap on it focuses the tile, and the gestures below work on it;
+                // with the focus, it goes and the page gets every touch.
+                .overlay {
+                    if covered {
+                        // drawn, however faintly: touches over nothing drawn of the app's go to Safari's process
+                        Color.black.opacity(0.02)
+                            .onTapGesture { tiles.focus(panel.id) }
+                            .accessibilityHidden(true)
+                    }
+                }
+                // two fingers pinch it closed or move it; a hold and a drag opens the ring (not on its strip: that's the
+                // number's). A finger down focuses it, a video's or a terminal's too, which SwiftUI's gestures never see;
+                // on a page's cover only a tap does, so the cover stays under a pinch's second finger
+                .gesture(TileTouches(space: .named("tiles"), allows: allows, touched: { if !focused && !covered { tiles.focus(panel.id) } }) { e in
+                    hands.handle(e, panel: panel.id, frame: frame,
+                                 items: { TileRing.items(kinds: TileChooser.kinds, menu: ExtensionPanes.menu) },
+                                 close: { tiles.close(panel.id) },
+                                 open: { tiles.open($0, beside: panel.id) },
+                                 drop: { at in
+                                     if let (id, zone) = Self.target(at, moving: panel.id, frames) { tiles.move(panel.id, onto: id, zone) }
+                                 })
+                })
         }
         .overlay(alignment: .top) {
             if bar == .hover && (focused || hovering || moving?.panel == panel.id) { strip.transition(.opacity) }
@@ -145,7 +204,7 @@ private struct TilePanel: View {
         }
         // a touch anywhere in it focuses it first, so what it opens opens from here
         .simultaneousGesture(DragGesture(minimumDistance: 0).onChanged { _ in
-            if !focused { tiles.focus(panel.id) }
+            if !focused && !covered { tiles.focus(panel.id) }
         })
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("tile-\(number)")
@@ -206,9 +265,7 @@ private struct TilePanel: View {
                 }
                 .onEnded { value in
                     defer { moving = nil }
-                    guard case .second(true, let drag?) = value,
-                          let (id, f) = frames.first(where: { $0.key != panel.id && $0.value.contains(drag.location) }) else { return }
-                    let zone = PanelDropZone.at(CGPoint(x: drag.location.x - f.minX, y: drag.location.y - f.minY), in: f.size)
+                    guard case .second(true, let drag?) = value, let (id, zone) = Self.target(drag.location, moving: panel.id, frames) else { return }
                     withAnimation(TilesView.spring) { tiles.move(panel.id, onto: id, zone) }
                 })
             .sensoryFeedback(.impact(weight: .medium), trigger: moving?.panel == panel.id)
@@ -221,45 +278,115 @@ private struct TilePanel: View {
         tiles.focus(panel.id)
         withAnimation(TilesView.spring) { tiles.split(axis) }
     }
+
+    /// What its fingers may do now: one tile can't close or move, and a full-screen one has nowhere to go.
+    private func allows(_ g: TileGesture) -> Bool {
+        switch g {
+        case .pinch: tiles.count > 1
+        case .move: tiles.count > 1 && tiles.zoomed == nil
+        case .ring: true
+        }
+    }
+
+    /// The panel and zone at `at` (the tiles' space) for a panel being moved, if it's over another one.
+    static func target(_ at: CGPoint, moving: UUID, _ frames: [UUID: CGRect]) -> (panel: UUID, zone: PanelDropZone)? {
+        guard let (id, f) = frames.first(where: { $0.key != moving && $0.value.contains(at) }) else { return nil }
+        return (id, PanelDropZone.at(CGPoint(x: at.x - f.minX, y: at.y - f.minY), in: f.size))
+    }
 }
 
-/// A panel's menu: split it, show something else in it, even out, close; a thread's link.
+/// A panel's menu: split it, show something else in it, even out, full screen; a thread's link.
 private struct TileMenu: View {
-    @Environment(AppModel.self) private var model
-    @Environment(TouchTiles.self) private var tiles
     let panel: Panel
     let number: Int
 
     var body: some View {
         Menu {
-            if case .thread? = panel.content?.kind, let t = panel.content?.thread {
-                Button {
-                    UIPasteboard.general.string = PostActions.thread(t)
-                    model.notice = "Copied the thread's link"
-                } label: { Label("Copy Link", systemImage: "link") }
-                Divider()
-            }
-            Button { split(.h) } label: { Label("Split Right", systemImage: "rectangle.split.2x1") }
-            Button { split(.v) } label: { Label("Split Down", systemImage: "rectangle.split.1x2") }
-            Menu("Show Here") {
-                ForEach(TileChooser.kinds) { kind in
-                    Button { tiles.set(panel.id, content: PanelContent(kind: kind)) } label: { Label(kind.title, systemImage: kind.symbol) }
-                }
-            }
-            Button { withAnimation(TilesView.spring) { tiles.even() } } label: { Label("Even Out", systemImage: "equal.square") }
-            if tiles.canReopen {
-                Button { withAnimation(TilesView.spring) { tiles.reopen() } } label: { Label("Reopen Closed Panel", systemImage: "arrow.uturn.backward") }
-            }
+            TileMenuItems(panel: panel, number: number, closes: false)   // its strip has ✕
         } label: {
             Image(systemName: "ellipsis").frame(width: 40, height: 44)
         }
         .accessibilityLabel("More for panel \(number)")
         .accessibilityIdentifier("tile-menu-\(number)")
     }
+}
+
+/// What a panel's menu has: its strip's ⋯, and a hold on its blank space (with Close there, as there's no ✕ under a
+/// finger; James, 12433 [12440]).
+private struct TileMenuItems: View {
+    @Environment(AppModel.self) private var model
+    @Environment(TouchTiles.self) private var tiles
+    let panel: Panel
+    let number: Int
+    let closes: Bool
+
+    /// Whether a hold on its blank space opens it: a terminal's hold selects, and a page is Safari's own.
+    static func offered(_ panel: Panel) -> Bool {
+        switch panel.content?.kind {
+        case .terminal?, .page?: false
+        default: true
+        }
+    }
+
+    var body: some View {
+        if case .thread? = panel.content?.kind, let t = panel.content?.thread {
+            Button {
+                UIPasteboard.general.string = PostActions.thread(t)
+                model.notice = "Copied the thread's link"
+            } label: { Label("Copy Link", systemImage: "link") }
+            Divider()
+        }
+        Button { split(.h) } label: { Label("Split Right", systemImage: "rectangle.split.2x1") }
+        Button { split(.v) } label: { Label("Split Down", systemImage: "rectangle.split.1x2") }
+        Menu("Show Here") {
+            ForEach(TileChooser.kinds) { kind in
+                Button { tiles.set(panel.id, content: PanelContent(kind: kind)) } label: { Label(kind.title, systemImage: kind.symbol) }
+            }
+        }
+        Button { withAnimation(TilesView.spring) { tiles.even() } } label: { Label("Even Out", systemImage: "equal.square") }
+        if tiles.canReopen {
+            Button { withAnimation(TilesView.spring) { tiles.reopen() } } label: { Label("Reopen Closed Panel", systemImage: "arrow.uturn.backward") }
+        }
+        if !tiles.isSingle {
+            let full = tiles.zoomed == panel.id
+            Button { withAnimation(TilesView.spring) { tiles.toggleZoom(panel.id) } } label: {
+                Label(full ? "Exit Full Screen" : "Full Screen",
+                      systemImage: full ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+            }
+            if closes {
+                Divider()
+                Button(role: .destructive) { withAnimation(TilesView.spring) { tiles.close(panel.id) } } label: {
+                    Label("Close Panel", systemImage: "xmark")
+                }
+            }
+        }
+    }
 
     private func split(_ axis: PanelAxis) {
         tiles.focus(panel.id)
         withAnimation(TilesView.spring) { tiles.split(axis) }
+    }
+}
+
+/// What a hold on a panel's blank space lifts above its menu: the panel's number, kind and title, not the whole
+/// panel. Plain values: a menu's preview is drawn outside the app's environment (reading AppModel there crashed).
+private struct TileMenuPreview: View {
+    let number: Int
+    let symbol: String
+    let title: String
+
+    var body: some View {
+        HStack(spacing: Space.s) {
+            Text("\(number)")
+                .font(.caption.monospacedDigit().weight(.bold))
+                .foregroundStyle(Tone.ink)
+                .frame(minWidth: 26, minHeight: 26)
+                .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Tone.working))
+            Image(systemName: symbol).foregroundStyle(.secondary)
+            Text(title).font(.subheadline.weight(.semibold)).lineLimit(1)
+        }
+        .padding(.horizontal, Space.m).padding(.vertical, Space.s)
+        .frame(minWidth: 220, alignment: .leading)
     }
 }
 

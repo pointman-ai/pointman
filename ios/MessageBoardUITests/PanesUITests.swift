@@ -41,7 +41,8 @@ final class PanesUITests: XCTestCase {
         }
         let version = try call("GET", nil)["version"] as? Int ?? 0
         let body = #"{"version": \#(version), "windows": [{"tab": 0, "tabs": [{"title": "Panes", "root": \#(root)}]}]}"#
-        _ = try call("PUT", Data(body.utf8))
+        let put = try call("PUT", Data(body.utf8))
+        XCTAssertNil(put["error"], "core took the layout")
     }
 
     private func launch() throws -> XCUIApplication {
@@ -159,7 +160,10 @@ final class PanesUITests: XCTestCase {
         sleep(3)
         shot(app, "ipad-1-from-core")
 
-        // split the first panel down from its menu: a new panel asks what goes in it
+        // split the first panel down from its menu: a new panel asks what goes in it. The menu is on its bar, which
+        // hover mode shows on the focused tile only: focus it first (a test before may have left another focused)
+        app.descendants(matching: .any)["tile-1"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.3)).tap()
+        XCTAssertTrue(app.descendants(matching: .any)["tile-menu-1"].waitForExistence(timeout: 3))
         app.descendants(matching: .any)["tile-menu-1"].firstMatch.tap()
         app.buttons["Split Down"].tap()
         sleep(1)
@@ -186,6 +190,218 @@ final class PanesUITests: XCTestCase {
         app.typeKey("t", modifierFlags: [.command, .shift])
         sleep(1)
         shot(app, "ipad-6-reopened")
+    }
+
+    /// A tile's gestures (James, 12433 [12440]), side by side in landscape: a hold and a drag opens the ring and a tile of
+    /// the kind let go on, beside the held one; a hold still is a post's own menu on a post and the tile's on blank
+    /// space (Full Screen and back); a small pinch springs back and one past two thirds closes the tile; two fingers
+    /// together move a tile onto another. The board's thr_1 is "First thread", with a post "Hold me for my menu".
+    @MainActor
+    func testIPadPaneGestures() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        try setLayout(#"{"split": "h", "children": [\#(Self.thread1), \#(Self.thread2)]}"#)
+        let app = try launch()
+        let any = app.descendants(matching: .any)
+        XCTAssertTrue(any["tile-2"].waitForExistence(timeout: 20), "two tiles")
+        sleep(2)
+        shot(app, "gestures-1-two")
+
+        // hold, then drag toward the third of the five slices (Inbox): it opens below the first tile, its longer side
+        let start = any["tile-1"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.45))
+        let inbox = -Double.pi / 2 + 2 * (2 * Double.pi / 5)
+        // (a drag starts between the hold, 0.3 s, and the menu a hold still brings, about 0.5 s)
+        start.press(forDuration: 0.4, thenDragTo: start.withOffset(CGVector(dx: cos(inbox) * 85, dy: sin(inbox) * 85)),
+                    withVelocity: XCUIGestureVelocity(250), thenHoldForDuration: 0.8)
+        XCTAssertTrue(any["tile-3"].waitForExistence(timeout: 5), "the ring opened a tile")
+        XCTAssertTrue(any["tile-2"].staticTexts["Inbox"].exists, "Inbox, beside the held tile: under it")
+        sleep(1)
+        shot(app, "gestures-2-ring-opened-inbox")
+
+        // a hold and a drag let go in the hub opens nothing
+        start.press(forDuration: 0.4, thenDragTo: start.withOffset(CGVector(dx: 22, dy: 0)), withVelocity: XCUIGestureVelocity(200), thenHoldForDuration: 0.3)
+        sleep(1)
+        XCTAssertFalse(any["tile-4"].exists, "let go in the middle: nothing")
+        XCTAssertFalse(app.buttons["Full Screen"].exists, "nor the menu")
+        let away = app.windows.firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.1))   // the Today column's title
+
+        // held still on a post: the post's own menu, not the tile's
+        let post = any.matching(NSPredicate(format: "label CONTAINS %@", "Hold me for my menu")).firstMatch
+        if post.waitForExistence(timeout: 5) {
+            post.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).press(forDuration: 1.2)   // its text isn't "hittable"
+            XCTAssertTrue(app.buttons["Reply"].waitForExistence(timeout: 3), "the post's menu")
+            XCTAssertFalse(app.buttons["Full Screen"].exists, "not the tile's")
+            shot(app, "gestures-3-post-menu")
+            away.tap()                                                   // put it away
+            sleep(1)
+        }
+
+        // held still on blank space (the empty Inbox): the tile's menu, with Full Screen and Close
+        let blank = any["tile-2"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6))
+        blank.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Full Screen"].waitForExistence(timeout: 3), "the tile's own menu")
+        XCTAssertTrue(app.buttons["Close Panel"].exists)
+        shot(app, "gestures-4-tile-menu")
+        app.buttons["Full Screen"].tap()
+        sleep(1)
+        XCTAssertEqual(any["tile-2"].frame.width, any["tiles"].frame.width, accuracy: 40, "it fills the tiles' room")
+        XCTAssertGreaterThan(any["tile-2"].frame.height, any["tiles"].frame.height * 0.85)
+        shot(app, "gestures-5-full-screen")
+        blank.press(forDuration: 1.2)
+        XCTAssertTrue(app.buttons["Exit Full Screen"].waitForExistence(timeout: 3))
+        app.buttons["Exit Full Screen"].tap()
+        sleep(1)
+        XCTAssertTrue(any["tile-3"].exists, "all three again")
+
+        // a small pinch springs back; one past two thirds closes the tile. Two fingers 240 pt apart in the middle of the
+        // tile: XCUITest's pinch(withScale:velocity:) puts its fingers in the frame's corners, and a tile's top corner
+        // is on its bar, which isn't the content's (it neither scrolls nor pinches)
+        let t3 = any["tile-3"].firstMatch.frame
+        let mid = CGPoint(x: t3.midX, y: t3.midY)
+        try fingers([(CGPoint(x: mid.x, y: mid.y - 120), CGPoint(x: mid.x, y: mid.y - 85)),
+                     (CGPoint(x: mid.x, y: mid.y + 120), CGPoint(x: mid.x, y: mid.y + 85))], seconds: 0.5)
+        sleep(1)
+        XCTAssertTrue(any["tile-3"].exists, "a small pinch (to 0.7): back as it was")
+        try fingers([(CGPoint(x: mid.x, y: mid.y - 120), CGPoint(x: mid.x, y: mid.y - 30)),
+                     (CGPoint(x: mid.x, y: mid.y + 120), CGPoint(x: mid.x, y: mid.y + 30))], seconds: 0.8)
+        sleep(1)
+        XCTAssertFalse(any["tile-3"].exists, "pinched closed (to 0.25)")
+        shot(app, "gestures-6-pinched-closed")
+
+        // two fingers together carry the first tile onto the second's right edge: they change places
+        XCTAssertTrue(any["tile-1"].staticTexts["First thread"].exists)
+        let one = any["tile-1"].firstMatch.frame, two = any["tile-2"].firstMatch.frame
+        try twoFingerDrag(from: CGPoint(x: one.midX, y: one.midY), to: CGPoint(x: two.maxX - 40, y: two.midY))
+        sleep(1)
+        shot(app, "gestures-7-moved")
+        XCTAssertTrue(any["tile-2"].staticTexts["First thread"].exists, "the first tile is second now")
+    }
+
+    /// A tap inside a web page focuses its tile, so in hover mode its bar, with ✕, shows (loupe, 12433 [12535]): the page
+    /// keeps the touch, which SwiftUI's gestures round it never saw.
+    @MainActor
+    func testIPadTapInAPageFocusesItsTile() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        try setLayout(#"{"split": "h", "children": [\#(Self.thread1), {"pane": {"kind": "page", "url": "https://example.com/"}}]}"#)
+        let app = try launch()
+        let any = app.descendants(matching: .any)
+        XCTAssertTrue(any["tile-2"].waitForExistence(timeout: 20), "the thread and the page")
+        any["tile-1"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
+        sleep(2)
+        XCTAssertFalse(any["tile-close-2"].exists, "the thread has the focus: no bar on the page")
+        shot(app, "page-1-thread-focused")
+        any["tile-2"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.6)).tap()
+        XCTAssertTrue(any["tile-close-2"].waitForExistence(timeout: 3), "a tap in the page: its tile's bar, with ✕")
+        XCTAssertTrue(any["tile-2"].staticTexts["example.com"].exists, "the page's tile")
+        shot(app, "page-2-page-focused")
+
+        // focused, the page gets the taps: its link goes to IANA's page
+        let link = app.links.firstMatch
+        XCTAssertTrue(link.waitForExistence(timeout: 10), "example.com's link")
+        let before = link.label
+        link.tap()
+        let gone = NSPredicate(format: "exists == false")
+        expectation(for: gone, evaluatedWith: app.links[before], handler: nil)
+        waitForExpectations(timeout: 15)
+        shot(app, "page-3-link-followed")
+    }
+
+    /// A page without the focus pinched closed: the cover over it takes the two fingers (loupe, 12433 [12568]).
+    @MainActor
+    func testIPadPinchAnUnfocusedPageClosed() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        try setLayout(#"{"split": "h", "children": [\#(Self.thread1), {"pane": {"kind": "page", "url": "https://example.com/"}}]}"#)
+        let app = try launch()
+        let any = app.descendants(matching: .any)
+        XCTAssertTrue(any["tile-2"].waitForExistence(timeout: 20), "the thread and the page")
+        any["tile-1"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
+        sleep(3)
+        XCTAssertFalse(any["tile-close-2"].exists, "the page hasn't the focus")
+        let f = any["tile-2"].firstMatch.frame
+        try fingers([(CGPoint(x: f.midX, y: f.midY - 120), CGPoint(x: f.midX, y: f.midY - 30)),
+                     (CGPoint(x: f.midX, y: f.midY + 120), CGPoint(x: f.midX, y: f.midY + 30))], seconds: 0.8)
+        sleep(1)
+        XCTAssertFalse(any["tile-2"].exists, "pinched closed")
+    }
+
+    /// A tap in a tile's own UIKit view (here the reply box) focuses the tile, as one in a video or a terminal does:
+    /// the tile's recognizer sees it where SwiftUI's gestures don't.
+    @MainActor
+    func testIPadTapInATilesReplyBoxFocusesIt() throws {
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's") }
+        XCUIDevice.shared.orientation = .landscapeLeft
+        try setLayout(#"{"split": "h", "children": [\#(Self.thread1), \#(Self.thread2)]}"#)
+        let app = try launch()
+        let any = app.descendants(matching: .any)
+        XCTAssertTrue(any["tile-2"].waitForExistence(timeout: 20))
+        any["tile-1"].firstMatch.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4)).tap()
+        sleep(2)
+        XCTAssertFalse(any["tile-close-2"].exists, "the first has the focus")
+        let second = any["tile-2"].firstMatch
+        let box = second.textViews.firstMatch.exists ? second.textViews.firstMatch : second.textFields.firstMatch
+        XCTAssertTrue(box.exists, "the second thread's reply box")
+        box.tap()
+        XCTAssertTrue(any["tile-close-2"].waitForExistence(timeout: 3), "a tap in its reply box focuses the tile")
+    }
+
+    /// Two fingers moved together, 80 pt apart, from `from` to `to` (the app's points): XCUITest has no two-finger drag,
+    /// so XCTest's own event paths, as WebDriverAgent drives them. Skips where this XCTest hasn't got them.
+    private func twoFingerDrag(from: CGPoint, to: CGPoint, seconds: Double = 0.9) throws {
+        try fingers([(CGPoint(x: from.x - 40, y: from.y), CGPoint(x: to.x - 40, y: to.y)),
+                     (CGPoint(x: from.x + 40, y: from.y), CGPoint(x: to.x + 40, y: to.y))], seconds: seconds)
+    }
+
+    /// Fingers down together, each moved in a straight line from its start to its end (the app's points) over
+    /// `seconds`, then lifted.
+    private func fingers(_ paths: [(CGPoint, CGPoint)], seconds: Double = 0.9) throws {
+        guard let pathType = NSClassFromString("XCPointerEventPath"), let recordType = NSClassFromString("XCSynthesizedEventRecord") else {
+            throw XCTSkip("XCTest has no event paths here")
+        }
+        typealias StartPath = @convention(c) (AnyObject, Selector, CGPoint, Double) -> AnyObject
+        typealias MovePath = @convention(c) (AnyObject, Selector, CGPoint, Double) -> Void
+        typealias LiftPath = @convention(c) (AnyObject, Selector, Double) -> Void
+        typealias StartRecord = @convention(c) (AnyObject, Selector, NSString, Int) -> AnyObject
+        typealias AddPath = @convention(c) (AnyObject, Selector, AnyObject) -> Void
+        typealias Synthesize = @convention(c) (AnyObject, Selector, UnsafeMutablePointer<NSError?>?) -> Bool
+        func call<F>(_ target: AnyObject, _ name: String, as: F.Type) throws -> (F, Selector) {
+            let sel = NSSelectorFromString(name)
+            guard target.responds(to: sel), let imp = target.method(for: sel) else { throw XCTSkip("XCTest has no \(name)") }
+            return (unsafeBitCast(imp, to: F.self), sel)
+        }
+        func alloc(_ type: AnyClass) -> AnyObject { (type as! NSObject.Type).perform(NSSelectorFromString("alloc")).takeUnretainedValue() }
+        // the paths are the device's upright points whatever orientation the record is given (sideways, a point at
+        // the app's (x, y) is at the upright screen's (height - y, x) turned left, (y, width - x) turned right)
+        let screen = XCUIApplication().windows.firstMatch.frame.size
+        func upright(_ p: CGPoint) -> CGPoint {
+            switch XCUIDevice.shared.orientation {
+            case .landscapeLeft: CGPoint(x: screen.height - p.y, y: p.x)
+            case .landscapeRight: CGPoint(x: p.y, y: screen.width - p.x)
+            default: p
+            }
+        }
+        let record = alloc(recordType)
+        let (startRecord, s1) = try call(record, "initWithName:interfaceOrientation:", as: StartRecord.self)
+        let made = startRecord(record, s1, "fingers" as NSString, 1)
+        let steps = 12
+        for (from, to) in paths {
+            let path = alloc(pathType)
+            let (start, s2) = try call(path, "initForTouchAtPoint:offset:", as: StartPath.self)
+            let p = start(path, s2, upright(from), 0)
+            let (move, s3) = try call(p, "moveToPoint:atOffset:", as: MovePath.self)
+            for i in 1...steps {
+                let f = Double(i) / Double(steps)
+                move(p, s3, upright(CGPoint(x: from.x + (to.x - from.x) * f, y: from.y + (to.y - from.y) * f)), 0.15 + seconds * f)
+            }
+            let (lift, s4) = try call(p, "liftUpAtOffset:", as: LiftPath.self)
+            lift(p, s4, 0.15 + seconds + 0.3)
+            let (add, s5) = try call(made, "addPointerEventPath:", as: AddPath.self)
+            add(made, s5, p)
+        }
+        let (synthesize, s6) = try call(made, "synthesizeWithError:", as: Synthesize.self)
+        var error: NSError?
+        XCTAssertTrue(synthesize(made, s6, &error), "two fingers: \(error?.localizedDescription ?? "")")
     }
 
     @MainActor
@@ -221,6 +437,36 @@ final class PanesUITests: XCTestCase {
 
     /// "+" › New pane (James, thread 7235 [7239]): the Board's "+" lists what a pane can be, and picking one
     /// brings the stack up on it, beside the panes there were.
+    /// The iPhone's stack (James, 12433 [12440]): a hold and a drag on the pane in front opens the ring, and a kind let go
+    /// on opens a pane of it, in front; two fingers pinching in close it.
+    @MainActor
+    func testIPhonePaneGestures() throws {
+        guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }
+        try setLayout(#"{"split": "h", "children": [\#(Self.thread1), \#(Self.thread2)]}"#)
+        let app = try launch()
+        let pill = app.buttons["pane-chip-1"]
+        XCTAssertTrue(pill.waitForExistence(timeout: 15))
+        pill.tap()
+        let stack = app.descendants(matching: .any)["pane-stack"].firstMatch
+        XCTAssertTrue(stack.waitForExistence(timeout: 5))
+        sleep(2)
+        // the ring's four (no Thread on the iPhone): Project, Inbox, Terminal, Rota; right is Inbox
+        let start = stack.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.4))
+        start.press(forDuration: 0.4, thenDragTo: start.withOffset(CGVector(dx: 85, dy: 0)),
+                    withVelocity: XCUIGestureVelocity(250), thenHoldForDuration: 0.6)
+        XCTAssertTrue(app.buttons["pane-chip-3"].waitForExistence(timeout: 5), "a third pane")
+        sleep(1)
+        XCTAssertEqual(front(app, of: 3), 2, "the new pane, in front, after the one held")
+        XCTAssertTrue(app.buttons["pane-chip-2"].label.contains("Inbox"))
+        shot(app, "iphone-gestures-1-ring")
+        let f = stack.frame
+        try fingers([(CGPoint(x: f.midX, y: f.midY - 140), CGPoint(x: f.midX, y: f.midY - 35)),
+                     (CGPoint(x: f.midX, y: f.midY + 140), CGPoint(x: f.midX, y: f.midY + 35))], seconds: 0.8)
+        sleep(1)
+        XCTAssertFalse(app.buttons["pane-chip-3"].exists, "pinched closed: two panes again")
+        shot(app, "iphone-gestures-2-pinched")
+    }
+
     @MainActor
     func testIPhoneNewPaneFromPlus() throws {
         guard UIDevice.current.userInterfaceIdiom == .phone else { throw XCTSkip("the iPhone's") }
