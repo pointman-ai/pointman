@@ -338,11 +338,11 @@ struct ExtensionsManager: View {
 
     /// The keys, at the foot of the list.
     private var hints: some View {
-        let keys = Keys.shared
-        func k(_ id: String) -> String { keys.label(id) }
-        var line = "\(k("extensions.next"))\(k("extensions.previous")) Move · \(k("extensions.open")) Open · "
+        func k(_ id: String) -> String { Marketplace.key(id) }
+        var line = "\(k("extensions.next"))/\(k("extensions.previous")) Move · \(Keys.shared.label("extensions.open")) Open · "
         line.append("\(k("extensions.install")) Install on \(target.isAll ? "every machine" : ExtensionList.list(target.names))")
-        line.append(" (\(k("extensions.machine"))) · \(k("extensions.tier")) Tier · \(k("extensions.kind")) Kind · \(k("extensions.sort")) Sort")
+        line.append(" (\(k("extensions.machine")) picks) · \(k("extensions.tier")) Tier · \(k("extensions.kind")) Kind · \(k("extensions.sort")) Sort")
+        line.append(" · \(k("extensions.search")) Search")
         return Text(line)
             .font(.caption).foregroundStyle(.secondary).lineLimit(2)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -676,6 +676,11 @@ extension Marketplace {
         var seen = Set<String>()
         return (model.nodes ?? []).filter(\.online).map(\.machine).filter { seen.insert($0).inserted }.sorted()
     }
+
+    #if os(macOS)
+    /// An action's first key, as the hints say it ("j", "↩", "d d").
+    static func key(_ id: String) -> String { Keys.shared.keys(id).first.map(\.symbol) ?? "" }
+    #endif
 
     /// M: every machine, then each one alone, then every machine again.
     static func nextTarget(_ target: McpScope, machines: [String]) -> McpScope {

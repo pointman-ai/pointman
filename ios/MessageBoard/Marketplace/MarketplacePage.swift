@@ -176,20 +176,20 @@ struct MarketplacePage: View {
 
     #if os(macOS)
     private func keysLine(_ card: Marketplace.Card, _ standing: Marketplace.Standing) -> String {
-        let keys = Keys.shared
+        func k(_ id: String) -> String { Marketplace.key(id) }
         var parts: [String] = []
         switch standing {
         case .available where Marketplace.installable(card):
-            parts.append("\(keys.label("extensions.install")) Install on \(target.isAll ? "every machine" : ExtensionList.list(target.names))")
-            if !machines.isEmpty { parts.append("\(keys.label("extensions.machine")) Pick the machines") }
-        case .update: parts.append("\(keys.label("extensions.update")) Update")
+            parts.append("\(k("extensions.install")) Install on \(target.isAll ? "every machine" : ExtensionList.list(target.names))")
+            if !machines.isEmpty { parts.append("\(k("extensions.machine")) Pick the machines") }
+        case .update: parts.append("\(k("extensions.update")) Update")
         default: break
         }
         if standing.isInstalled, Marketplace.removable(card, in: model.extensions) {
-            parts.append("\(keys.label("extensions.remove")) Remove")
+            parts.append("\(Keys.shared.label("extensions.remove")) Remove")
         }
-        parts.append("\(keys.label("extensions.next"))\(keys.label("extensions.previous")) Sections")
-        parts.append("\(keys.label("extensions.back")) Back")
+        parts.append("\(k("extensions.next"))/\(k("extensions.previous")) Parts")
+        parts.append("\(k("extensions.back")) or esc Back")
         return parts.joined(separator: " · ")
     }
     #endif
