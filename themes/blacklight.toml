@@ -12,13 +12,13 @@ order = 340
 
 [sky]
 stops = [{ color = "#000000", at = 0.0 }, { color = "#05031A", at = 0.45 }, { color = "#0A0224", at = 0.75 }, { color = "#000000", at = 1.0 }]
-surface = "#B8BEFF10"
+surface = "#05030FCC"
 edge = "#8C95FF2E"
 track = "#FFFFFF1A"
 glows = [{ color = "#2B2BFF1F", x = 0.2, y = 0.0 }, { color = "#FF2E9A17", x = 0.85, y = 0.0 }]
 
 [hues]
-accent = "#5B6CFF"
+accent = "#6D7CFF"
 highlight = "#FF3DB4"
 alert = "#FF4A3D"
 warm = "#FFA51F"
@@ -50,6 +50,7 @@ palette = ["#0B0B1A", "#FF3D5A", "#3DFF7A", "#FFE14D", "#4D6BFF", "#FF3DB4", "#3
 caption = "Paint glowing under a black light"
 sky = ["#000000", "#000000"]
 motion = true
+reach = "full"
 
 # fluorescent paint folding through itself in a slow spiral, black left between its bands, green specks
 # caught in it and yellow sparks on it; the top stays black, where Today's numbers sit (direction 1, the
