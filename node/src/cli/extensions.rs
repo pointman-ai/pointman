@@ -193,8 +193,19 @@ impl<'a> Node<'a> {
         mcp_servers::catalogue(core, ws)
     }
 
+    /// `POST …/extensions`: a repo's release into the workspace's catalogue. One the marketplace lists as a
+    /// community publisher's is core's 409 `unverified_publisher`: that's said as a warning, and it's added only once
+    /// the person approves it on their device ([`add_unverified`]), since this node's token can't.
     fn add_extension(&self, repo: &str, tag: Option<&str>) -> Result<Value> {
-        self.call("POST", "/v1/workspaces/{ws}/extensions", Some(&json!({"repo": repo, "tag": tag})))
+        let (core, ws) = self.get()?;
+        let (path, body) = (format!("/v1/workspaces/{ws}/extensions"), json!({"repo": repo, "tag": tag}));
+        let (status, got) =
+            core.request("POST", &path, Some(&body), &[]).map_err(|e| said(server_said(&e, "POST", &path)))?;
+        match status {
+            409 if got["code"] == "unverified_publisher" => add_unverified(self.board, &got, body),
+            400.. => Err(said(format!("server: {}", s(&got["message"])))),
+            _ => Ok(got),
+        }
     }
 
     /// Each job sent, followed until its node says how it went (a line each, or with `done` each node that took
@@ -254,6 +265,30 @@ fn as_you(board: &Board, card: Card, what: &str) -> Result<(Core, String)> {
         .map_err(|e| said(e.to_string().replacen("this acts as you", &format!("{what} acts as you"), 1)))?;
     let ws = api::workspace(&core)?;
     Ok((core, ws))
+}
+
+/// A community publisher's extension (docs/dev/marketplace.md, "Installing from it"; James, thread 9921 [12616]):
+/// the marketplace's warning, then the "this acts as you" card on the person's device, so an agent running
+/// `pointman add` can't add one on its own, and core adds it with `allow_unverified` as them. Never without the card.
+fn add_unverified(board: &Board, refused: &Value, mut body: Value) -> Result<Value> {
+    let (publisher, repo) = (s(&refused["publisher"]), s(&refused["repo"]));
+    eprintln!("{}", unverified_warning(publisher, repo));
+    let card =
+        Card::new(format!("Add {repo}, from {publisher}, an unverified publisher, to the workspace's extensions"), 1)
+            .route("POST", "/v1/workspaces/{ws}/extensions");
+    let (core, ws) = as_you(board, card, "adding an unverified publisher's extension")?;
+    body["allow_unverified"] = json!(true);
+    let path = format!("/v1/workspaces/{ws}/extensions");
+    core.call("POST", &path, Some(&body)).map_err(|e| said(server_said(&e, "POST", &path)))
+}
+
+/// What's said before a community publisher's extension is added: the marketplace's own warning.
+fn unverified_warning(publisher: &str, repo: &str) -> String {
+    format!(
+        "{repo} is from {publisher}, an unverified publisher: Pointman hasn't checked who they are or reviewed \
+         their extensions. It runs on your machines with what its extension.toml asks for. Add it only if you trust \
+         {publisher}."
+    )
 }
 
 /// How long jobs are followed, and how often.

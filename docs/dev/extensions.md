@@ -553,7 +553,10 @@ shipwright's part; what it needs from the manifest:
   signature over the hash, made by a release key, and the node checks it too. Who holds that key
   is James's call. Until then, core takes only the repos of the GitHub accounts in
   `MB_EXTENSION_OWNERS`, a comma list. Unset, that's pointman-ai; `*` is any account the workspace
-  installed the App on, and empty is none. Widening it is James's call (thread 2484 [2584]).
+  installed the App on, and empty is none. Widening it is James's call (thread 2484 [2584]). Beside those,
+  what the marketplace lists (`MB_MARKETPLACE_URL`, api.pointman.ai unless set): official and verified
+  publishers' as they are, a community publisher's once an owner or admin confirms its warning
+  (`allow_unverified`), and a public repo's without the App ([marketplace.md](marketplace.md#installing-from-it)).
 - **Installed** under the node's extensions folder, `<id>/<version>/`, unpacked with tar's `data`
   filter (no paths outside it, no links out, no devices). A development copy linked at `<id>/` (with
   its own `extension.toml`) wins over installed versions.

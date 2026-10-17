@@ -648,21 +648,31 @@ class ReleaseIn(BaseModel):
                       description="<owner>/pointman-<id> (or the old mb-<id>), on an account the workspace "
                                   "installed the GitHub App on; or only the id, for its repo on any of them")
     tag: str | None = Field(None, examples=["v0.6.0"], description="a release's tag; left out, its newest release")
+    allow_unverified: bool = Field(False, description="an owner or admin confirmed the marketplace's warning for a "
+                                   "community publisher's extension (a 409 `unverified_publisher` without it); a "
+                                   "node's token can't")
 
 
-@router.post("/workspaces/{ws}/extensions", status_code=201, response_model=ExtensionOut, tags=["extensions"])
+@router.post("/workspaces/{ws}/extensions", status_code=201, response_model=ExtensionOut, tags=["extensions"],
+             responses={409: {"description": "`unverified_publisher`, with `publisher`, `repo` and `tier`: the "
+                                             "marketplace lists the repo as a community publisher's, so an owner or "
+                                             "admin confirms that with `allow_unverified`"}})
 def add_to_catalogue(body: ReleaseIn, request: Request, w: Workspace = Depends(workspace),
                      p=Depends(person_or_node), c: sqlite3.Connection = Depends(conn)):
     """Add an extension from its own repo to the workspace's catalogue (owners and admins, or one of the
-    workspace's nodes: `pm add owner/repo`): core fetches the release through the GitHub App, checks its
-    extension.toml (the repo's id, the tag's version), packs it and keeps it. Later releases come in by themselves,
-    from GitHub's release events. Nodes install it with `pointman add <id>`, or from the apps."""
+    workspace's nodes: `pm add owner/repo`): core fetches the release through the GitHub App (a public repo's from
+    GitHub's public API, without it), checks its extension.toml (the repo's id, the tag's version), packs it and
+    keeps it. Later releases come in by themselves, from GitHub's release events (a public repo's, asked for every
+    30 minutes). A repo outside MB_EXTENSION_OWNERS is the marketplace's to vouch for: official and verified ones
+    are added, a community one only with `allow_unverified` from an owner or admin (docs/dev/marketplace.md,
+    "Installing from it"). Nodes install it with `pointman add <id>`, or from the apps."""
     _changer(w, p, "change its catalogue of extensions")
     taken = extension_releases.taken(request.app.state.ctx.registry)
     try:
-        got = extension_releases.add(c, w.id, body.repo.strip(), body.tag, p, taken)
+        got = extension_releases.add(c, w.id, body.repo.strip(), body.tag, p, taken,
+                                     allow_unverified=body.allow_unverified and not node_binding.is_node(p))
     except extension_releases.ReleaseError as e:
-        raise ApiError(e.status, CODES.get(e.status, "unavailable"), str(e)) from None
+        raise ApiError(e.status, e.code or CODES.get(e.status, "unavailable"), str(e), more=e.more) from None
     except github_app.GitHubError as e:
         raise ApiError(e.status, "unavailable", str(e)) from None
     return extension_out(got.manifest, got.source)

@@ -21,9 +21,19 @@ covers joins that workspace's catalogue, beside the extensions core ships with.
 - **A core service's machine half:** GitHub's App stays in core, and its part on machines (gh, sign-in,
   the viewer) is the `github` extension from pointman-ai/pointman-github (James, thread 649 [4668]–[4673]).
   NODE_HALVES names such repos: that repo alone takes the service's id, and the two are one extension.
-- **Whose repos:** until releases are signed, only those of the GitHub accounts in
-  MB_EXTENSION_OWNERS (a comma list; `*` is any account the workspace installed the App on, empty is
-  none). Unset, pointman-ai's, as MB-37 was written; widening it is James's call (thread 2484 [2584]).
+- **Whose repos:** until releases are signed, those of the GitHub accounts in MB_EXTENSION_OWNERS (a
+  comma list; `*` is any account the workspace installed the App on, empty is none). Unset, pointman-ai's,
+  as MB-37 was written; widening it is James's call (thread 2484 [2584]).
+- **And the marketplace's** (docs/dev/marketplace.md, "Installing from it"; James, thread 9921 [12616]): a
+  repo outside MB_EXTENSION_OWNERS is asked about at the index (`MB_MARKETPLACE_URL`, api.pointman.ai's
+  `/v1/marketplace/repos/{owner}/{repo}`). Official and verified ones are added; a community one only with
+  `allow_unverified` from an owner or admin (a person, not a node: the CLI asks through the acts-as-you card),
+  audited as `extension.unverified_added`, else 409 `unverified_publisher`; what it doesn't list (or blocks)
+  is refused as before. The index down, the same, saying so.
+- **Without the App:** a public repo's release comes from GitHub's public API and its builds from their
+  download links, when the workspace hasn't installed the App on its owner; a private one needs the App.
+  GitHub's release deliveries only reach the App's installations, so core polls such repos for later
+  releases (`poll`), at the index first: GitHub is only asked when there's a new one.
 """
 
 from __future__ import annotations
@@ -34,10 +44,13 @@ import io
 import logging
 import re
 import tarfile
+import time
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
 from urllib.parse import quote
+
+import httpx
 
 from ..env import env
 from ..extensions import manifest
@@ -54,12 +67,19 @@ MAX_TARBALL = 20 << 20                     # what core takes from GitHub for one
 MAX_BUILD = 50 << 20                       # and for one platform's build of a compiled one
 MAX_FILES, MAX_BYTES = 2000, 50 << 20      # and what it unpacks from it
 SKIP = ("__pycache__", ".venv", ".git")
+MARKETPLACE = "https://api.pointman.ai"   # the index, unless MB_MARKETPLACE_URL says another
+INDEX_TIMEOUT = 3.0                       # what core waits for it
+INDEX_TTL, INDEX_KEEP = 120.0, 256        # how long an answer is kept, and how many at most
+TIERS = ("official", "verified", "community")
+POLL_SECONDS = 1800                       # how often repos fetched without the App are asked for a new release
 
 
 class ReleaseError(Exception):
-    def __init__(self, message: str, status: int = 400):
+    """`code` and `more`, when the caller is to tell it apart: a 409 `unverified_publisher` with its repo."""
+
+    def __init__(self, message: str, status: int = 400, code: str | None = None, more: dict | None = None):
         super().__init__(message)
-        self.status = status
+        self.status, self.code, self.more = status, code, more
 
 
 # ---------------------------------------------------------------- packing (core's own, and releases)
@@ -140,15 +160,97 @@ class Release:
     packages: dict[str, tuple[bytes, str]]     # platform ('' for source) → the package and its SHA-256
 
 
-def owner_allowed(owner: str) -> bool:
+def owner_allowed(owner: str, installed: bool = True) -> bool:
+    """Whether MB_EXTENSION_OWNERS lets an account's repos in; `installed`: the workspace installed the App on it."""
     raw = env("EXTENSION_OWNERS", "pointman-ai") or ""
     if raw.strip() == "*":
-        return True              # any account the workspace installed the App on
-    return owner.lower() in {o.strip().lower() for o in raw.split(",") if o.strip()}
+        return installed         # any account the workspace installed the App on
+    return owner.lower() in named_owners()
 
 
-def _releases(installation: int, repo: str) -> list[str] | None:
-    """The tags of a repo's published releases, newest first; None when the App can't see the repo."""
+def named_owners() -> set[str]:
+    """The accounts MB_EXTENSION_OWNERS names, lowercase (none for `*`)."""
+    raw = env("EXTENSION_OWNERS", "pointman-ai") or ""
+    return set() if raw.strip() == "*" else {o.strip().lower() for o in raw.split(",") if o.strip()}
+
+
+# ---------------------------------------------------------------- the marketplace's word on a repo
+
+class IndexDown(Exception):
+    """The index couldn't be asked, or didn't answer as it does."""
+
+
+_listings: dict[str, tuple[float, dict | None]] = {}       # repo, lowercase → (when, its card or None)
+
+
+def index_url() -> str:
+    return (env("MARKETPLACE_URL") or MARKETPLACE).rstrip("/")
+
+
+def index_http() -> httpx.Client:
+    return httpx.Client(timeout=INDEX_TIMEOUT)
+
+
+def listing(repo: str) -> dict | None:
+    """The index's card for an owner/name repo (its tier decides who may add it), None when it isn't listed or is
+    blocked. An answer is kept INDEX_TTL seconds. IndexDown when it couldn't say."""
+    key, now = repo.lower(), time.monotonic()
+    if (hit := _listings.get(key)) is not None and now - hit[0] < INDEX_TTL:
+        return hit[1]
+    owner, name = repo.split("/", 1)
+    try:
+        with index_http() as h:
+            r = h.get(f"{index_url()}/v1/marketplace/repos/{quote(owner, safe='')}/{quote(name, safe='')}")
+    except httpx.HTTPError as e:
+        raise IndexDown(str(e) or type(e).__name__) from None
+    card = None
+    if r.status_code == 200:
+        try:
+            card = r.json()
+        except ValueError:
+            card = None
+        if not isinstance(card, dict) or card.get("tier") not in TIERS or str(card.get("repo")).lower() != key:
+            raise IndexDown("its answer wasn't that repo's card")
+    elif r.status_code != 404:
+        raise IndexDown(f"it answered {r.status_code}")
+    if len(_listings) >= INDEX_KEEP:
+        _listings.clear()
+    _listings[key] = (now, card)
+    return card
+
+
+def _vouched(conn, workspace_id: int, repo: str, owner: str, allow_unverified: bool) -> bool:
+    """Whether a repo outside MB_EXTENSION_OWNERS comes in, as the index says (docs/dev/marketplace.md, "Installing
+    from it"): official and verified ones do; a community one with `allow_unverified` (an owner's or admin's, never a
+    node's), or one already in this catalogue (added so before, as its later releases are). True when the warning
+    was what let it in. What the index doesn't list, or blocks, is refused as before; the index down, the same."""
+    refused = ReleaseError(f"the GitHub App isn't installed on {owner} for this workspace: install it first") \
+        if (env("EXTENSION_OWNERS", "pointman-ai") or "").strip() == "*" else \
+        ReleaseError(f"core serves no extensions from {owner}'s repos (MB_EXTENSION_OWNERS)", 403)
+    try:
+        card = listing(repo)
+    except IndexDown as e:
+        raise ReleaseError(f"{refused}, and the marketplace ({index_url()}) couldn't say whether it lists {repo} "
+                           f"({e}): try again in a while", refused.status) from None
+    if card is None:
+        raise refused
+    if card["tier"] != "community":
+        return False
+    if allow_unverified:
+        return True
+    if conn.execute("SELECT 1 FROM extension_releases WHERE workspace_id = ? AND lower(repo) = lower(?) LIMIT 1",
+                    (workspace_id, repo)).fetchone():
+        return False
+    publisher = card.get("publisher") or owner
+    raise ReleaseError(f"{repo} is from {publisher}, an unverified publisher: Pointman hasn't checked who they are "
+                       "or reviewed their extensions. An owner or admin adds it by confirming that "
+                       "(allow_unverified)", 409, "unverified_publisher",
+                       {"publisher": publisher, "repo": card["repo"], "tier": card["tier"]})
+
+
+def _releases(installation: int | None, repo: str) -> list[str] | None:
+    """The tags of a repo's published releases, newest first; None when the App can't see the repo (with no
+    installation: when it isn't public)."""
     r = github_app.call("GET", f"/repos/{repo}/releases", installation=installation, params={"per_page": 30})
     if r.status_code != 200 or not isinstance(r.json(), list):
         return None
@@ -156,17 +258,27 @@ def _releases(installation: int, repo: str) -> list[str] | None:
             if isinstance(x, dict) and x.get("tag_name") and not x.get("draft") and not x.get("prerelease")]
 
 
-def _no_release(repo: str, tag: str | None, there: list[str] | None) -> str:
+def _no_release(repo: str, tag: str | None, there: list[str] | None, public: bool = False) -> str:
     """Why a release can't be had, with the ones there are (James, thread 2255 [3393])."""
+    if there is None and public:
+        return (f"{repo} isn't a public repo on GitHub, and the GitHub App isn't installed on {repo.split('/')[0]} "
+                "for this workspace: install it first")
     if there is None:
         return f"the GitHub App can't see {repo}"
     have = f": its releases are {', '.join(there)}" if there else ": it has no releases yet"
     return f"{repo} has no release{' ' + tag if tag else ''}{have}"
 
 
-def fetch(installation: int, repo: str, tag: str | None = None) -> Release:
-    """A repo's release (its newest, or the tag's) as core packs it, checked. It calls GitHub, so never
-    inside a transaction."""
+def _status(r: httpx.Response) -> str:
+    """GitHub's status, and why when it's its limit: 60 calls an hour for those without the App."""
+    if r.status_code in (403, 429) and r.headers.get("x-ratelimit-remaining") == "0":
+        return f"{r.status_code}: GitHub's hourly limit for calls without the GitHub App is used up, try again later"
+    return str(r.status_code)
+
+
+def fetch(installation: int | None, repo: str, tag: str | None = None) -> Release:
+    """A repo's release (its newest, or the tag's) as core packs it, checked: through the App's installation, or
+    with none, from GitHub's public API (a public repo). It calls GitHub, so never inside a transaction."""
     m = REPO.match(repo)
     if m is None:
         raise ReleaseError(f"{repo} isn't an extension's repo: those are named <owner>/pointman-<id>")
@@ -174,18 +286,18 @@ def fetch(installation: int, repo: str, tag: str | None = None) -> Release:
     r = github_app.call("GET", f"/repos/{repo}/releases/" + (f"tags/{quote(tag, safe='')}" if tag else "latest"),
                         installation=installation)
     if r.status_code == 404:
-        raise ReleaseError(_no_release(repo, tag, _releases(installation, repo)), 404)
+        raise ReleaseError(_no_release(repo, tag, _releases(installation, repo), installation is None), 404)
     if r.status_code != 200:
-        raise ReleaseError(f"GitHub didn't give {repo}'s release ({r.status_code})", 502)
+        raise ReleaseError(f"GitHub didn't give {repo}'s release ({_status(r)})", 502)
     assets = r.json().get("assets") or []
     tag = r.json().get("tag_name") or ""
     r = github_app.call("GET", f"/repos/{repo}/commits/{quote(tag, safe='')}", installation=installation)
     commit = (r.json().get("sha") if r.status_code == 200 else None) or ""
     if not COMMIT.match(commit):
-        raise ReleaseError(f"GitHub didn't give {repo} {tag}'s commit ({r.status_code})", 502)
+        raise ReleaseError(f"GitHub didn't give {repo} {tag}'s commit ({_status(r)})", 502)
     r = github_app.call("GET", f"/repos/{repo}/tarball/{commit}", installation=installation, follow_redirects=True)
     if r.status_code != 200:
-        raise ReleaseError(f"GitHub didn't give {repo} {tag}'s files ({r.status_code})", 502)
+        raise ReleaseError(f"GitHub didn't give {repo} {tag}'s files ({_status(r)})", 502)
     if len(r.content) > MAX_TARBALL:
         raise ReleaseError("the release is too big to pack")
     try:
@@ -216,11 +328,12 @@ def build_name(ext: str, version: str, platform: str) -> str:
     return f"{ext}-{version}-{platform}.tar.gz"
 
 
-def _builds(installation: int, repo: str, tag: str, assets: list, got: manifest.Manifest,
+def _builds(installation: int | None, repo: str, tag: str, assets: list, got: manifest.Manifest,
             toml: bytes) -> dict[str, tuple[bytes, str]]:
     """A compiled extension's packages, one per platform its manifest lists, each from the release's
     asset for it: its files at its top, its extension.toml the tag's, and with the file [run] starts.
-    That stays executable, as does any file the asset marks so."""
+    That stays executable, as does any file the asset marks so. With no installation, each from its
+    download link (a public repo's), which GitHub's hourly limit on its API doesn't count."""
     e, run = got.extension, got.run.command[0]
     have = {a["name"]: a for a in assets if isinstance(a, dict) and isinstance(a.get("name"), str)
             and a.get("state", "uploaded") == "uploaded"}
@@ -237,10 +350,18 @@ def _builds(installation: int, repo: str, tag: str, assets: list, got: manifest.
             raise ReleaseError(f"GitHub didn't give {repo} {tag}'s {name}", 502)
         if (asset.get("size") or 0) > MAX_BUILD:
             raise ReleaseError(f"{name} is too big to pack")
-        r = github_app.call("GET", f"/repos/{repo}/releases/assets/{asset['id']}", installation=installation,
-                            headers={"Accept": "application/octet-stream"}, follow_redirects=True)
+        if installation is None:
+            link = asset.get("browser_download_url")
+            if not isinstance(link, str) or not link.lower().startswith(f"https://github.com/{repo.lower()}/"
+                                                                        "releases/download/"):
+                raise ReleaseError(f"GitHub didn't give {repo} {tag}'s {name}'s link", 502)
+            with github_app.http() as h:
+                r = h.get(link, follow_redirects=True)
+        else:
+            r = github_app.call("GET", f"/repos/{repo}/releases/assets/{asset['id']}", installation=installation,
+                                headers={"Accept": "application/octet-stream"}, follow_redirects=True)
         if r.status_code != 200:
-            raise ReleaseError(f"GitHub didn't give {repo} {tag}'s {name} ({r.status_code})", 502)
+            raise ReleaseError(f"GitHub didn't give {repo} {tag}'s {name} ({_status(r)})", 502)
         if len(r.content) > MAX_BUILD:
             raise ReleaseError(f"{name} is too big to pack")
         try:
@@ -290,53 +411,73 @@ def keep(conn, workspace_id: int, rel: Release, member_id: int | None, via: str)
     return True
 
 
-def add(conn, workspace_id: int, repo: str, tag: str | None, p, taken) -> Entry:
+def add(conn, workspace_id: int, repo: str, tag: str | None, p, taken, allow_unverified: bool = False) -> Entry:
     """An owner adds a repo's release (`pointman add rota`): through the workspace's own App installation
-    on the repo's owner. Given only a name, its pointman-<name> repo (or mb-<name>) on any account the
-    workspace installed the App on whose repos core serves (James, thread 2255 [3341]: `pointman add rota`)."""
+    on the repo's owner, else from GitHub's public API. Given only a name, its pointman-<name> repo (or mb-<name>)
+    on any account the workspace installed the App on whose repos core serves (James, thread 2255 [3341]:
+    `pointman add rota`). A repo outside MB_EXTENSION_OWNERS is the marketplace's to vouch for (`_vouched`), a
+    community one with `allow_unverified`: the caller's an owner or admin who confirmed the warning."""
     if NAME.match(repo):
-        return add(conn, workspace_id, _repo_named(conn, workspace_id, repo, tag, taken), tag, p, taken)
+        return add(conn, workspace_id, _repo_named(conn, workspace_id, repo, tag, taken), tag, p, taken,
+                   allow_unverified)
     m = REPO.match(repo)
     if m is None:
         raise ReleaseError(f"{repo} isn't an extension's repo: those are named <owner>/pointman-<id>")
     if m["id"] in taken or not_its(m["id"], repo):
         raise ReleaseError(f"{m['id']} is one core ships: a repo can't take its name", 409)
-    if not owner_allowed(m["owner"]):
-        raise ReleaseError(f"core serves no extensions from {m['owner']}'s repos (MB_EXTENSION_OWNERS)", 403)
     inst = github_app.installation_for(conn, workspace_id, m["owner"])
-    if inst is None:
-        raise ReleaseError(f"the GitHub App isn't installed on {m['owner']} for this workspace: install it first")
-    rel = fetch(inst["id"], repo, tag)
+    unverified = False
+    if not owner_allowed(m["owner"], inst is not None):
+        unverified = _vouched(conn, workspace_id, repo, m["owner"], allow_unverified)
+    rel = fetch(inst["id"] if inst is not None else None, repo, tag)
     with db.transaction(conn):
         keep(conn, workspace_id, rel, p.member_id, "owner")
+        if unverified:
+            audit.by(conn, p, "extension.unverified_added", rel.ext,
+                     {"repo": rel.repo, "tag": rel.tag, "commit": rel.commit, "tier": "community"}, workspace_id)
     return catalogue(conn, workspace_id=workspace_id)[rel.ext]
 
 
 def _repo_named(conn, workspace_id: int, ext: str, tag: str | None, taken) -> str:
     """The repo a name comes from: <account>/pointman-<name>, else the old <account>/mb-<name>, on the
     first account the workspace installed the App on (oldest first) that core serves extensions from
-    and that has it. A repo that has it but not the release asked for says which releases it has."""
+    and that has it. A repo that has it but not the release asked for says which releases it has. None
+    has: the repo the catalogue has it from (a version pinned, `pointman add rota==0.5.0`, of one added
+    by its repo), else a public one of an account MB_EXTENSION_OWNERS names that the App isn't on."""
     if ext in taken:
         raise ReleaseError(f"{ext} is one core ships: it's in the catalogue already", 409)
     if ext in NODE_HALVES:
         return NODE_HALVES[ext]
-    accounts = [i["account"] for i in github_app.installations(conn, workspace_id)
-                if i["suspended_at"] is None and owner_allowed(i["account"])]
-    if not accounts:
-        raise ReleaseError("the workspace hasn't installed the GitHub App on an account core serves extensions "
-                           "from (MB_EXTENSION_OWNERS): name its repo, as <owner>/pointman-<id>", 404)
-    for account in accounts:
-        inst = github_app.installation_for(conn, workspace_id, account)
+    installed = [i["account"] for i in github_app.installations(conn, workspace_id) if i["suspended_at"] is None]
+    accounts = [(a, github_app.installation_for(conn, workspace_id, a)["id"]) for a in installed if owner_allowed(a)]
+    public = sorted(named_owners() - {a.lower() for a in installed})
+
+    def on(account: str, inst: int | None) -> str | None:
         for prefix in PREFIXES:
             repo = f"{account}/{prefix}-{ext}"
             r = github_app.call("GET", f"/repos/{repo}/releases/"
-                                + (f"tags/{quote(tag, safe='')}" if tag else "latest"), installation=inst["id"])
+                                + (f"tags/{quote(tag, safe='')}" if tag else "latest"), installation=inst)
             if r.status_code == 200:
                 return repo
-            if (there := _releases(inst["id"], repo)) is not None:
+            if (there := _releases(inst, repo)) is not None:
                 raise ReleaseError(_no_release(repo, tag, there), 404)
-    raise ReleaseError(f"no {' or '.join(f'{a}/pointman-{ext}' for a in accounts)} that the GitHub App can see",
-                       404)
+        return None
+
+    for account, inst in accounts:
+        if repo := on(account, inst):
+            return repo
+    if row := conn.execute("SELECT repo FROM extension_releases WHERE workspace_id = ? AND ext = ? "
+                           "ORDER BY id DESC LIMIT 1", (workspace_id, ext)).fetchone():
+        return row["repo"]
+    for account in public:
+        if repo := on(account, None):
+            return repo
+    if not accounts and not public:
+        raise ReleaseError("the workspace hasn't installed the GitHub App on an account core serves extensions "
+                           "from (MB_EXTENSION_OWNERS): name its repo, as <owner>/pointman-<id>", 404)
+    where = [f"{' or '.join(f'{a}/pointman-{ext}' for a, _ in accounts)} that the GitHub App can see"] * bool(accounts)
+    where += [f"public {' or '.join(f'{a}/pointman-{ext}' for a in public)}"] * bool(public)
+    raise ReleaseError(f"no {' nor '.join(where)}", 404)
 
 
 def on_release(db_path: Path, payload: dict, taken) -> None:
@@ -369,6 +510,64 @@ def on_release(db_path: Path, payload: dict, taken) -> None:
         log.exception("extensions: %s's release %s wasn't added", repo, release.get("tag_name"))
     finally:
         conn.close()
+
+
+def poll(db_path: Path, taken) -> int:
+    """Later releases of the repos core fetched without the App (a public repo, whose owner the workspace hasn't
+    installed the App on): GitHub's release deliveries only reach the App's installations, so core asks every
+    POLL_SECONDS. The index's card first, which has the newest release, so GitHub is only asked when there's a new
+    one; GitHub's latest release for a repo it doesn't list that MB_EXTENSION_OWNERS lets in. A repo it no longer
+    lists, or blocks, gets no more. A new release joins each such workspace's catalogue, by whoever added the
+    repo, as a delivery would. Returns how many joined; what goes wrong is logged."""
+    conn = db.connect(db_path)
+    joined = 0
+    try:
+        repos: dict[str, dict[int, dict]] = {}          # repo, lowercase → workspace → its repo, newest, who added it
+        for r in conn.execute("SELECT workspace_id, ext, repo, version, added_by FROM extension_releases ORDER BY id"):
+            if REPO.match(r["repo"]) and r["ext"] not in taken and not not_its(r["ext"], r["repo"]):
+                had = repos.setdefault(r["repo"].lower(), {}).get(r["workspace_id"])
+                newest = max(_version_key(r["version"]), had["newest"] if had else (-1, -1, -1))
+                repos[r["repo"].lower()][r["workspace_id"]] = {"repo": r["repo"], "newest": newest,
+                                                               "by": r["added_by"]}
+        for key, spaces in repos.items():
+            owner = key.split("/")[0]
+            spaces = {w: x for w, x in spaces.items() if github_app.installation_for(conn, w, owner) is None}
+            if not spaces:
+                continue                                # the App's deliveries bring its releases
+            repo = next(iter(spaces.values()))["repo"]
+            try:
+                tag = _newest_tag(repo, owner)
+                if tag is None or not any(_version_key(tag.removeprefix("v")) > x["newest"] for x in spaces.values()):
+                    continue
+                rel = fetch(None, repo, tag)
+                for w, x in spaces.items():
+                    if _version_key(rel.version) > x["newest"]:
+                        with db.transaction(conn):
+                            if keep(conn, w, rel, x["by"], "poll"):
+                                joined += 1
+                                log.info("extensions: %s %s (%s) joined workspace %s's catalogue", rel.ext,
+                                         rel.version, repo, w)
+            except (ReleaseError, github_app.GitHubError) as e:
+                log.warning("extensions: %s's newest release wasn't added: %s", repo, e)
+    finally:
+        conn.close()
+    return joined
+
+
+def _newest_tag(repo: str, owner: str) -> str | None:
+    """A repo's newest release's tag, for `poll`: the index's, else GitHub's for one MB_EXTENSION_OWNERS lets in
+    (the index down, or not listing it). None when neither may say."""
+    try:
+        if card := listing(repo):
+            return f"v{card['version']}"
+    except IndexDown as e:
+        log.info("extensions: the marketplace couldn't say %s's newest release: %s", repo, e)
+    if not owner_allowed(owner, installed=False):
+        return None
+    r = github_app.call("GET", f"/repos/{repo}/releases/latest")
+    if r.status_code != 200:
+        raise ReleaseError(f"GitHub didn't give {repo}'s newest release ({_status(r)})", 502)
+    return r.json().get("tag_name") or None
 
 
 @dataclass

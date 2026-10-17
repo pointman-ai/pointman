@@ -52,7 +52,8 @@ fn bytes(body: Vec<u8>, version: &str, filename: &str) -> Resp {
 }
 
 /// A stand-in core on 127.0.0.1: each request is answered from the routes ("GET /v1/extensions", without
-/// the query) as they are when it comes, else 404.
+/// the query) as they are when it comes, else 404. A route with its caller after it ("POST /v1/… Bearer james")
+/// answers that caller only, before the route's own.
 struct Core {
     url: String,
     routes: Arc<Mutex<HashMap<String, Resp>>>,
@@ -92,13 +93,18 @@ impl Core {
                 let mut buf = vec![0; len];
                 rd.read_exact(&mut buf).unwrap();
                 let key = format!("{method} {}", path.split('?').next().unwrap());
+                let by = format!("{key} {auth}");
                 seen.lock().unwrap().push(Got {
                     method,
                     path,
                     auth,
                     body: serde_json::from_slice(&buf).unwrap_or(Value::Null),
                 });
-                let resp = r.lock().unwrap().get(&key).cloned().unwrap_or_else(|| {
+                let resp = {
+                    let routes = r.lock().unwrap();
+                    routes.get(&by).or(routes.get(&key)).cloned()
+                }
+                .unwrap_or_else(|| {
                     answer(404, json!({"error": {"code": "not_found", "message": format!("no {key}")}}))
                 });
                 let mut head = format!(
@@ -374,6 +380,91 @@ fn add_list_and_upgrade_from_cores_package() {
     let (code, _, err) = m.pointman(&["add", "Demo", "--nodes", "studio"]);
     assert_eq!(code, 1);
     assert!(err.starts_with("'Demo' isn't an extension's name (rota)"), "{err}");
+}
+
+/// A community publisher's extension (docs/dev/marketplace.md, "Installing from it"): core refuses this node's add
+/// with 409 `unverified_publisher`, so the command says the marketplace's warning and asks the person on their device
+/// ("this acts as you"), and core adds it as them, with `allow_unverified`. Never with no card.
+#[test]
+fn a_community_publishers_extension_is_added_once_you_approve_it() {
+    let core = Core::start();
+    let m = Machine::new("unverified", &core, true);
+    core.set("GET /v1/me", answer(200, json!({"workspaces": [{"id": "ws_1"}]})));
+    core.set("GET /v1/extensions", answer(200, json!([{"id": "notes", "version": "0.1.0"}])));
+    let refused = json!({"error": {"code": "unverified_publisher", "message": "someone/pointman-notes is from someone, \
+        an unverified publisher", "publisher": "someone", "repo": "someone/pointman-notes", "tier": "community"}});
+    core.set("POST /v1/workspaces/ws_1/extensions", answer(409, refused));
+    let notes =
+        json!({"id": "notes", "name": "Notes", "version": "0.1.0", "source": {"repo": "someone/pointman-notes"}});
+    core.set("POST /v1/workspaces/ws_1/extensions Bearer james", answer(201, notes));
+    serve_package(&core, "notes", "Notes", "0.1.0", "");
+
+    let (code, out, err) = m.pointman(&["add", "someone/pointman-notes", "--nodes", "studio"]);
+    assert_eq!((code, out.as_str()), (0, "Notes 0.1.0 added on studio\n"), "{err}");
+    assert_eq!(
+        err,
+        "someone/pointman-notes is from someone, an unverified publisher: Pointman hasn't checked who they are or \
+         reviewed their extensions. It runs on your machines with what its extension.toml asks for. Add it only if you \
+         trust someone.\nThis acts as you: approve it on your device (waiting up to 10 minutes)\n"
+    );
+    let cards = m.cards();
+    assert_eq!(cards.len(), 1);
+    assert_eq!(cards[0]["command"], "pointman add someone/pointman-notes --nodes studio");
+    assert_eq!(
+        cards[0]["summary"],
+        "Add someone/pointman-notes, from someone, an unverified publisher, to the workspace's extensions"
+    );
+    assert_eq!(cards[0]["routes"], json!([{"method": "POST", "path": "/v1/workspaces/ws_1/extensions"}]));
+    assert_eq!((&cards[0]["limit"], &cards[0]["calls"]), (&json!(1), &json!(["POST /v1/workspaces/ws_1/extensions"])));
+    // first as this node, then as the person, confirming it
+    let posts: Vec<Got> =
+        core.got.lock().unwrap().iter().filter(|g| g.path == "/v1/workspaces/ws_1/extensions").cloned().collect();
+    let asked: Vec<(&str, &Value)> = posts.iter().map(|g| (g.auth.as_str(), &g.body)).collect();
+    assert_eq!(
+        asked,
+        [
+            (format!("Bearer {TOKEN}").as_str(), &json!({"repo": "someone/pointman-notes", "tag": null})),
+            ("Bearer james", &json!({"repo": "someone/pointman-notes", "tag": null, "allow_unverified": true})),
+        ]
+    );
+    assert!(m.installed("notes").join("0.1.0").exists());
+
+    // denied on the device, or no node here to ask it: nothing is added, and it says why
+    for (name, deny) in [("denied", true), ("nonode", false)] {
+        let m = Machine::new(name, &core, false);
+        let _node = deny.then(|| Approver::denying(&m.dir.join("home")));
+        core.calls();
+        let (code, out, err) = m.pointman(&["add", "someone/pointman-notes", "--nodes", "studio"]);
+        assert_eq!((code, out.as_str()), (1, ""));
+        let why = if deny {
+            "adding an unverified publisher's extension acts as you, and it was denied on your device\n"
+        } else {
+            "adding an unverified publisher's extension acts as you: this machine's node asks your device first, and \
+             it isn't running"
+        };
+        assert!(
+            err.starts_with("someone/pointman-notes is from someone, an unverified publisher") && err.contains(why),
+            "{err}"
+        );
+        assert_eq!(core.calls(), ["GET /v1/me", "POST /v1/workspaces/ws_1/extensions"]);
+        assert!(!m.installed("notes").exists());
+    }
+
+    // any other refusal is said as core says it, with no card
+    core.set(
+        "POST /v1/workspaces/ws_1/extensions",
+        answer(
+            403,
+            json!({"error": {"code": "forbidden", "message": "core serves no extensions from spammer's \
+                 repos (MB_EXTENSION_OWNERS)"}}),
+        ),
+    );
+    let (code, _, err) = m.pointman(&["add", "spammer/pointman-spam", "--nodes", "studio"]);
+    assert_eq!(
+        (code, err.as_str()),
+        (1, "server: core serves no extensions from spammer's repos (MB_EXTENSION_OWNERS)\n")
+    );
+    assert_eq!(m.cards().len(), 1);
 }
 
 #[test]

@@ -67,6 +67,17 @@ def _no_real_services(monkeypatch):
     # nor Anthropic's API: a core a test starts with ANTHROPIC_API_KEY in the shell would send the test board's
     # threads to the notes writer (notes.py). A test of it hands notes.tick a fake client
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    # nor the marketplace's index (api.pointman.ai) that core's add asks about others' repos: here it's down, so the
+    # old rule (MB_EXTENSION_OWNERS) decides. A test of it patches extension_releases.index_http with its own
+    import httpx
+
+    from messageboard.server import extension_releases
+
+    def no_index(request):
+        raise httpx.ConnectError("no marketplace in tests", request=request)
+
+    monkeypatch.setattr(extension_releases, "index_http", lambda: httpx.Client(transport=httpx.MockTransport(no_index)))
+    monkeypatch.setattr(extension_releases, "_listings", {})
 
 
 @pytest.fixture(autouse=True)

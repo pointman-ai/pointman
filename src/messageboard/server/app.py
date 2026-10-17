@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -715,6 +715,19 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     log.exception("search impressions pruning failed")
                 await asyncio.sleep(3600)
 
+        async def public_releases():
+            """Later releases of extensions core fetched without the GitHub App, whose deliveries don't reach it
+            (extension_releases.poll): a minute after it starts, then every 30 minutes."""
+            await asyncio.sleep(60)
+            while not changes.closing:
+                try:
+                    taken = extension_releases.taken(getattr(app.state.ctx, "registry", None))
+                    if n := await asyncio.to_thread(extension_releases.poll, db_path, taken):
+                        log.info("extensions: %d new release(s) from public repos", n)
+                except Exception:  # noqa: BLE001 - one bad pass mustn't stop it
+                    log.exception("extensions: polling public repos failed")
+                await asyncio.sleep(extension_releases.POLL_SECONDS)
+
         async def shadow_routing():
             """Routing in shadow (routing.py), when the router service is set (MB_ROUTER_URL): logs what
             each person's post with no @mention would wake. Changes nothing."""
@@ -850,6 +863,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         router = asyncio.create_task(shadow_routing())
         indexer = asyncio.create_task(search_indexing())
         note_writer = asyncio.create_task(notes_writing())
+        releases = asyncio.create_task(public_releases())
         asyncio.get_running_loop().run_in_executor(None, adopt_plain_images)
         asyncio.get_running_loop().run_in_executor(None, own_deploy)
         # the MCP app is mounted, and mounted apps don't get lifespan events: run its manager here
@@ -868,6 +882,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             router.cancel()
             indexer.cancel()
             note_writer.cancel()
+            releases.cancel()
             mirror.cancel()
             clock_task.cancel()
             waker.cancel()

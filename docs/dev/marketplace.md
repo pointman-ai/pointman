@@ -89,6 +89,9 @@ version and for us.
 
 `GET /v1/marketplace/publishers/{publisher}` gives `{publisher, name, avatar, tier, extensions: [card]}`.
 
+`GET /v1/marketplace/repos/{owner}/{repo}` gives a repo's card (any case), 404 when it isn't listed or is blocked:
+what core's add asks (below).
+
 `GET /v1/marketplace/icons/{publisher}/{id}.png`: the extension's icon, `icon.png` at the root of the repo at
 the tag (at most 256 KiB, served at 256×256), else none. It's a file, not a manifest key: core's checker
 takes no keys it doesn't know (mktindex, [12569]).
@@ -111,8 +114,16 @@ repo outside `MB_EXTENSION_OWNERS`, at `GET {MB_MARKETPLACE_URL}/v1/marketplace/
 | `community` otherwise | 409 `unverified_publisher`, with `{publisher, repo, tier}`, so the caller can ask |
 | not listed or blocked | `MB_EXTENSION_OWNERS` decides, as before |
 
+- **Asking:** a 3-second timeout, and each answer kept 2 minutes. The index down (or not answering as it does), the
+  old rule decides, and its refusal says the index couldn't be asked. A community repo already in the workspace's
+  catalogue takes its other versions without asking again, as its later releases come.
 - **Fetching:** a public repo's release and assets come from GitHub's public API and asset URLs, with no App
-  installation needed; a private one still goes through the App.
+  installation needed; a private one still goes through the App. When the workspace has installed the App on the
+  repo's owner, it goes through the App, as before.
+- **Later releases:** GitHub's release deliveries only reach the App's installations, so core polls the repos it
+  fetched without the App every 30 minutes (`extension_releases.poll`): the index's card first, which has the
+  newest version, so GitHub is only asked when there's a new one; GitHub's latest release for one the index doesn't
+  list that `MB_EXTENSION_OWNERS` lets in. One the index stops listing (blocked) gets no more.
 - **In the apps:** Install, then the trust card; a community extension shows the warning, and its confirm sends
   `allow_unverified: true`. Then installing on nodes, as now. Update and Remove are core's existing calls.
 - **From the CLI:** `pointman add owner/repo`. On `unverified_publisher` it shows the warning and asks for the

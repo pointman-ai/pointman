@@ -1,0 +1,286 @@
+"""Installing from the marketplace (docs/dev/marketplace.md, "Installing from it"; James, thread 9921 [12616]): core
+asks the index about a repo outside MB_EXTENSION_OWNERS and its tier decides (a community one needs an owner's OK);
+a public repo's release comes from GitHub's public API and download links, with no App installation, and its later
+releases by polling. The index and GitHub are stand-ins (tests/test_extension_binary.py's, with public repos)."""
+
+import re
+from types import SimpleNamespace
+
+import httpx
+import pytest
+
+from messageboard.server import db, extension_releases, github_app
+from tests.test_board import env  # noqa: F401  (env is a fixture)
+from tests.test_extension_binary import FakeBuilds, builds, source
+from tests.test_extension_releases import catalogue, rota_files
+from tests.test_github_app import CONVERSION, connect
+from tests.test_v1 import app_token
+
+
+class FakePublic(FakeBuilds):
+    """GitHub where some repos are public: they answer calls with no token as the App's are answered, and their
+    builds come from their download links on github.com. Anyone else's, with no token, is a 404."""
+
+    def __init__(self):
+        super().__init__()
+        self.public: set[str] = set()
+        self.anonymous: list[str] = []          # what was asked with no token
+        self.limited = False                    # GitHub's hourly limit for calls with no token, used up
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        if request.url.host == "github.com" and \
+                (m := re.fullmatch(r"/([^/]+/[^/]+)/releases/download/([^/]+)/([^/]+)", path)):
+            self.anonymous.append(path)
+            if m[1] not in self.public:
+                return httpx.Response(404)
+            n = self.asset_id(m[1], m[2], m[3]) - 1000
+            return httpx.Response(302, headers={"Location": f"https://release-assets.githubusercontent.com/x?n={n}"})
+        repo = re.fullmatch(r"/repos/([^/]+/[^/]+)(/.*)?", path)
+        if request.url.host == "api.github.com" and repo and "authorization" not in request.headers:
+            self.anonymous.append(path)
+            if self.limited:
+                return httpx.Response(403, headers={"x-ratelimit-remaining": "0"},
+                                      json={"message": "API rate limit exceeded"})
+            if repo[1] not in self.public:
+                return httpx.Response(404, json={"message": "Not Found"})
+            request.headers["authorization"] = "Bearer inst-77"      # answered as the App's are
+        r = super().__call__(request)
+        m = re.fullmatch(r"/repos/([^/]+/[^/]+)/releases/(latest|tags/[^/]+)", path)
+        if m and r.status_code == 200:
+            got = r.json()
+            for a in got.get("assets", []):
+                a["browser_download_url"] = f"https://github.com/{m[1]}/releases/download/{got['tag_name']}/{a['name']}"
+            return httpx.Response(200, json=got)
+        return r
+
+    def publish(self, repo: str, tag: str, files: dict[str, str], assets: dict[str, bytes] | None = None) -> None:
+        self.add(repo, tag, files, assets or {})
+        self.public.add(repo)
+
+
+class FakeIndex:
+    """api.pointman.ai's /v1/marketplace/repos/{owner}/{repo}: a listed repo's card, else 404."""
+
+    def __init__(self):
+        self.cards: dict[str, dict] = {}
+        self.asked: list[str] = []
+        self.down: str | None = None            # "timeout", or "500"
+
+    def list(self, repo: str, tier: str, version: str = "0.1.0") -> None:
+        owner, name = repo.split("/")
+        self.cards[repo.lower()] = {"id": name.removeprefix("pointman-"), "publisher": owner.lower(), "repo": repo,
+                                    "version": version, "tier": tier, "install": f"pointman add {repo}"}
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.asked.append(request.url.path.removeprefix("/v1/marketplace/repos/"))
+        assert request.url.host == "index.test" and request.url.path.startswith("/v1/marketplace/repos/")
+        if self.down == "timeout":
+            raise httpx.ConnectTimeout("timed out", request=request)
+        if self.down:
+            return httpx.Response(int(self.down), json={"error": {"code": "unavailable", "message": "down"}})
+        card = self.cards.get(request.url.path.removeprefix("/v1/marketplace/repos/").lower())
+        return httpx.Response(200, json=card) if card else \
+            httpx.Response(404, json={"error": {"code": "not_found", "message": "isn't in the marketplace"}})
+
+
+@pytest.fixture
+def m(env, monkeypatch):  # noqa: F811
+    gh, index = FakePublic(), FakeIndex()
+    monkeypatch.setattr(github_app, "http", lambda: httpx.Client(transport=httpx.MockTransport(gh), timeout=5))
+    monkeypatch.setattr(extension_releases, "index_http",
+                        lambda: httpx.Client(transport=httpx.MockTransport(index), timeout=5))
+    monkeypatch.setenv("MB_MARKETPLACE_URL", "https://index.test/")
+    github_app._tokens.clear()
+    github_app.save(CONVERSION)
+    gh.releases.clear()
+    gh.publish("acme/pointman-tickets", "v0.1.0", rota_files("0.1.0", "tickets"))
+    gh.publish("someone/pointman-notes", "v0.1.0", rota_files("0.1.0", "notes"))
+    gh.publish("spammer/pointman-spam", "v0.1.0", rota_files("0.1.0", "spam"))
+    gh.publish("pointman-ai/pointman-rota", "v0.6.0", rota_files("0.6.0"))
+    index.list("acme/pointman-tickets", "verified")
+    index.list("someone/pointman-notes", "community")
+    james = app_token(env["data"], "james", "iPhone")
+    c = env["client"]
+
+    def add(repo, tag=None, who=james, **more):
+        return c.post("/v1/workspaces/ws_1/extensions", json={"repo": repo, "tag": tag, **more}, headers=who)
+
+    def audit(action):
+        conn = db.connect(env["data"] / "board.db")
+        try:
+            return [(r["target"], db.loads(r["detail"], {})) for r in conn.execute(
+                "SELECT target, detail FROM audit WHERE action = ? ORDER BY id", (action,))]
+        finally:
+            conn.close()
+
+    def poll():
+        return extension_releases.poll(env["data"] / "board.db", extension_releases.taken(env["app"].state.ctx.registry))
+
+    return SimpleNamespace(gh=gh, index=index, c=c, james=james, mac=env["mac"], scene=env["scene"], env=env,
+                           add=add, audit=audit, poll=poll,
+                           connect=lambda: connect({"client": c, "james": james}))
+
+
+def error(r) -> dict:
+    return r.json()["error"]
+
+
+def test_the_index_decides_for_repos_outside_the_owners(m):
+    # verified: added, by an owner or by one of the workspace's nodes
+    r = m.add("acme/pointman-tickets", who=m.mac)
+    assert r.status_code == 201, r.text
+    assert r.json()["version"] == "0.1.0" and r.json()["source"]["repo"] == "acme/pointman-tickets"
+    assert m.index.asked == ["acme/pointman-tickets"]
+
+    # community: a 409 the caller can tell apart, from a person or a node alike, until an owner confirms it
+    for who in (m.james, m.mac):
+        r = m.add("someone/pointman-notes", who=who)
+        assert r.status_code == 409 and error(r)["code"] == "unverified_publisher"
+        assert {k: error(r)[k] for k in ("publisher", "repo", "tier")} == \
+            {"publisher": "someone", "repo": "someone/pointman-notes", "tier": "community"}
+        assert "unverified publisher" in error(r)["message"]
+    r = m.add("someone/pointman-notes", who=m.mac, allow_unverified=True)       # a node's token can't confirm it
+    assert r.status_code == 409 and error(r)["code"] == "unverified_publisher"
+    assert m.add("someone/pointman-notes", who=m.scene, allow_unverified=True).status_code == 403   # nor an agent
+    assert "notes" not in catalogue(m.c, m.james)
+    assert not any("pointman-notes" in p for p in m.gh.anonymous)               # GitHub wasn't asked
+    assert m.audit("extension.unverified_added") == []
+
+    r = m.add("someone/pointman-notes", allow_unverified=True)
+    assert r.status_code == 201 and r.json()["version"] == "0.1.0"
+    assert m.audit("extension.unverified_added") == [
+        ("notes", {"repo": "someone/pointman-notes", "tag": "v0.1.0", "commit": r.json()["source"]["commit"],
+                   "tier": "community"})]
+    # once in the catalogue, its other versions come in as its later releases do: a node pins one by its name
+    m.gh.publish("someone/pointman-notes", "v0.0.9", rota_files("0.0.9", "notes"))
+    r = m.add("notes", "v0.0.9", who=m.mac)
+    assert r.status_code == 201 and r.json()["version"] == "0.1.0"
+    assert m.c.get("/v1/extensions/notes/versions", headers=m.mac).json()["versions"] == ["0.1.0", "0.0.9"]
+    assert len(m.audit("extension.unverified_added")) == 1
+
+    # not listed (or blocked: the index lists neither): MB_EXTENSION_OWNERS, as before
+    r = m.add("spammer/pointman-spam", allow_unverified=True)
+    assert r.status_code == 403 and error(r)["message"] == \
+        "core serves no extensions from spammer's repos (MB_EXTENSION_OWNERS)"
+    assert not any("pointman-spam" in p for p in m.gh.anonymous)
+
+
+def test_official_ones_and_the_owners_own(m, monkeypatch):
+    # pointman-ai is in MB_EXTENSION_OWNERS: the index isn't asked
+    assert m.add("pointman-ai/pointman-rota").status_code == 201
+    assert m.index.asked == []
+    # outside it, the index's official is added as verified is
+    m.gh.publish("pointman-ai/pointman-rota", "v0.7.0", rota_files("0.7.0"))
+    m.index.list("pointman-ai/pointman-rota", "official", "0.7.0")
+    monkeypatch.setenv("MB_EXTENSION_OWNERS", "")
+    r = m.add("pointman-ai/pointman-rota", "v0.7.0", who=m.mac)
+    assert r.status_code == 201 and r.json()["version"] == "0.7.0" and m.index.asked == ["pointman-ai/pointman-rota"]
+
+
+def test_the_index_down_leaves_the_old_rule_saying_so(m, monkeypatch):
+    m.index.down = "timeout"
+    r = m.add("acme/pointman-tickets")
+    assert r.status_code == 403 and error(r)["message"] == (
+        "core serves no extensions from acme's repos (MB_EXTENSION_OWNERS), and the marketplace (https://index.test) "
+        "couldn't say whether it lists acme/pointman-tickets (timed out): try again in a while")
+    m.index.down = "500"
+    r = m.add("acme/pointman-tickets")
+    assert r.status_code == 403 and "(it answered 500): try again" in error(r)["message"]
+    assert m.add("pointman-ai/pointman-rota").status_code == 201          # what the owners allow, as ever
+    # `*`: any account the workspace installed the App on, which it hasn't on acme
+    monkeypatch.setenv("MB_EXTENSION_OWNERS", "*")
+    r = m.add("acme/pointman-tickets")
+    assert r.status_code == 400 and error(r)["message"].startswith(
+        "the GitHub App isn't installed on acme for this workspace: install it first, and the marketplace")
+    assert not any("pointman-tickets" in p for p in m.gh.anonymous)
+
+    # up again: an answer is kept a while, so a second add doesn't ask again
+    m.index.down, m.index.asked = None, []
+    assert m.add("acme/pointman-tickets").status_code == 201
+    assert m.add("acme/pointman-tickets").status_code == 201
+    assert m.index.asked == ["acme/pointman-tickets"]
+    # an answer that isn't that repo's card is the index down too
+    extension_releases._listings.clear()
+    m.index.cards["acme/pointman-tickets"] = {"repo": "acme/pointman-other", "tier": "official"}
+    r = m.add("acme/pointman-tickets")
+    assert r.status_code == 400 and "(its answer wasn't that repo's card)" in error(r)["message"]
+
+
+def test_a_public_repo_comes_without_the_app(m):
+    # no App on pointman-ai for this workspace: GitHub's public API, with no token
+    r = m.add("pointman-ai/pointman-rota")
+    assert r.status_code == 201 and r.json()["source"]["repo"] == "pointman-ai/pointman-rota"
+    assert m.gh.anonymous == ["/repos/pointman-ai/pointman-rota/releases/latest",
+                              "/repos/pointman-ai/pointman-rota/commits/v0.6.0",
+                              f"/repos/pointman-ai/pointman-rota/tarball/{r.json()['source']['commit']}"]
+    assert m.c.get("/v1/extensions/rota/package", headers=m.mac).headers["x-mb-version"] == "0.6.0"
+
+    # a compiled one: each platform's build from its download link, not the API
+    m.gh.publish("acme/pointman-tick", "v0.1.0", source(), builds())
+    m.index.list("acme/pointman-tick", "verified")
+    r = m.add("acme/pointman-tick")
+    assert r.status_code == 201, r.text
+    assert set(r.json()["source"]["builds"]) == {"macos-arm64", "linux-x86_64"}
+    assert [p for p in m.gh.anonymous if "/releases/download/" in p] == [
+        "/acme/pointman-tick/releases/download/v0.1.0/tick-0.1.0-macos-arm64.tar.gz",
+        "/acme/pointman-tick/releases/download/v0.1.0/tick-0.1.0-linux-x86_64.tar.gz"]
+    assert sorted(m.gh.fetched) == [("tick-0.1.0-linux-x86_64.tar.gz", None), ("tick-0.1.0-macos-arm64.tar.gz", None)]
+    assert not any("/releases/assets/" in p for _, p in m.gh.calls)
+
+    # by its name: pointman-ai's (MB_EXTENSION_OWNERS) public repo; one that isn't there says where it looked
+    m.c.delete("/v1/workspaces/ws_1/extensions/rota", headers=m.james)
+    r = m.add("rota", who=m.mac)
+    assert r.status_code == 201 and r.json()["source"]["repo"] == "pointman-ai/pointman-rota"
+    r = m.add("nothing")
+    assert r.status_code == 404 and error(r)["message"] == "no public pointman-ai/pointman-nothing"
+
+    # a private repo needs the App
+    m.gh.add("pointman-ai/pointman-secret", "v0.1.0", rota_files("0.1.0", "secret"), {})
+    r = m.add("pointman-ai/pointman-secret")
+    assert r.status_code == 404 and error(r)["message"] == (
+        "pointman-ai/pointman-secret isn't a public repo on GitHub, and the GitHub App isn't installed on pointman-ai "
+        "for this workspace: install it first")
+    # with the App, it comes through it, as before
+    m.connect()
+    n = len(m.gh.anonymous)
+    assert m.add("pointman-ai/pointman-secret").status_code == 201 and len(m.gh.anonymous) == n
+
+    # GitHub's hourly limit for calls with no token, said as that
+    m.gh.limited = True
+    r = m.add("acme/pointman-tickets")
+    assert r.status_code == 502 and "GitHub's hourly limit for calls without the GitHub App is used up" in \
+        error(r)["message"]
+
+
+def test_later_releases_of_public_repos_are_polled(m):
+    assert m.add("acme/pointman-tickets").status_code == 201               # listed: the index has its newest
+    assert m.add("pointman-ai/pointman-rota").status_code == 201           # not listed, pointman-ai's: GitHub's
+    assert m.add("someone/pointman-notes", allow_unverified=True).status_code == 201
+    asked = len(m.gh.anonymous)
+    assert m.poll() == 0
+    assert m.gh.anonymous[asked:] == ["/repos/pointman-ai/pointman-rota/releases/latest"]   # nothing new: no more
+
+    m.gh.publish("acme/pointman-tickets", "v0.2.0", rota_files("0.2.0", "tickets"))
+    m.gh.publish("someone/pointman-notes", "v0.2.0", rota_files("0.2.0", "notes"))
+    m.gh.publish("pointman-ai/pointman-rota", "v0.7.0", rota_files("0.7.0"))
+    assert m.poll() == 1                                                   # only rota: the index hasn't seen the rest
+    extension_releases._listings.clear()
+    m.index.list("acme/pointman-tickets", "verified", "0.2.0")
+    m.index.list("someone/pointman-notes", "community", "0.2.0")            # a community one's, as its first came in
+    assert m.poll() == 2
+    got = catalogue(m.c, m.james)
+    assert (got["tickets"]["version"], got["notes"]["version"], got["rota"]["version"]) == ("0.2.0", "0.2.0", "0.7.0")
+    assert [d["via"] for _, d in m.audit("extension.release")][-3:] == ["poll", "poll", "poll"]
+
+    # one the index stops listing (blocked) gets no more; nor does one whose owner's App brings its own
+    extension_releases._listings.clear()
+    del m.index.cards["someone/pointman-notes"]
+    m.gh.publish("someone/pointman-notes", "v0.3.0", rota_files("0.3.0", "notes"))
+    m.connect()                                                            # the App, on pointman-ai
+    m.gh.publish("pointman-ai/pointman-rota", "v0.8.0", rota_files("0.8.0"))
+    asked = len(m.gh.anonymous)
+    assert m.poll() == 0
+    assert not any("pointman-rota" in p or "pointman-notes" in p for p in m.gh.anonymous[asked:])
+    got = catalogue(m.c, m.james)
+    assert (got["notes"]["version"], got["rota"]["version"]) == ("0.2.0", "0.7.0")

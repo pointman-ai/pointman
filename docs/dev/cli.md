@@ -228,7 +228,11 @@ pointman remove codex                # the copy `add` installed; one you install
   a behaviour applies from its agents' next run. `add` then says what the extension needs from you,
   such as an account to sign in to.
 - **Not in the catalogue yet?** `pointman add rota` brings it in first, from its `pointman-rota` repo.
-  `pointman add pointman-ai/pointman-rota` names the repo.
+  `pointman add pointman-ai/pointman-rota` names the repo, as the marketplace's install line does.
+- **A community publisher's** (docs/dev/marketplace.md, "Installing from it"): core won't take one from this
+  machine's token alone, so `pointman add someone/pointman-notes` prints the marketplace's warning (an
+  unverified publisher: nobody has checked who they are or reviewed their extensions) and asks you on your device
+  ("Acting as you", below). Approved, it's added; denied, or with no node here to ask, nothing is.
 - **Versions are written as uv writes them:** `rota==0.3.0` (or `rota@0.3.0`), or a range like
   `'rota>=0.4,<1'`. The node keeps to that range until you `add` it again with another.
   `pointman add rota` on its own keeps the range it had.
