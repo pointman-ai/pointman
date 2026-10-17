@@ -15,6 +15,8 @@ protocol TileTree: AnyObject {
     var changed: (() -> Void)? { get set }
     /// core's tree, the panels matched keeping their ids, with no `changed`
     func adopt(_ tree: PanelNode)
+    /// told, whatever changed the tree, of the slots whose pane left it (PanelNode.panesLeft)
+    var panesLeft: (([UUID]) -> Void)? { get set }
 }
 
 @MainActor
@@ -34,6 +36,11 @@ final class LayoutSync {
     init(panels: TileTree, model: AppModel) {
         self.panels = panels
         self.model = model
+        // a pane that leaves the tiles closes at once, a video pane's path with it (PaneHub.close)
+        panels.panesLeft = { [weak model] slots in
+            guard let hub = model?.paneHubFor?.hub else { return }
+            for slot in slots { hub.close(slot) }
+        }
     }
 
     private var terminal: (String) -> TerminalTarget? {

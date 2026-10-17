@@ -50,6 +50,7 @@ struct PanelsView: View {
                             .opacity(hidden ? 0 : 1)
                             .allowsHitTesting(!hidden)
                             .accessibilityHidden(hidden)
+                            .environment(\.paneHidden, hidden)            // a video pane there asks for no frames
                     }
                     // outside each panel's rounded corner, the column's sky over what the panel draws square there (a
                     // thread's title bar and reply box; James, 5966 [5967] and 6216 [6442]). Drawn over the panels,
@@ -452,9 +453,8 @@ private struct PanelBody: View {
         case .artifact?:
             if let asset = panel.content?.asset { ArtifactPanel(asset: asset) }
         case .accounts?:
-            // rota's own pane (P5), and only that (James, 5179 [5635])
-            ExtensionPane(slot: panel.id, request: .accounts(source: panel.content?.source),
-                          isGone: { [panels = nav.panels, id = panel.id] in panels.tree.panel(id) == nil })
+            // rota's own pane (P5), and only that (James, 5179 [5635]); it closes when it leaves the panels (Panels' panesLeft)
+            ExtensionPane(slot: panel.id, request: .accounts(source: panel.content?.source))
         case .terminal?:
             TerminalPanel(panel: panel)
         case .page?:
