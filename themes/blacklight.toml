@@ -1,5 +1,5 @@
 # Blacklight: UV-reactive paint under a black light (James, #youtube "ideas" 3621 [12445], from the blacklight
-# art he sent in [12413]). Pitch black; electric blue, hot magenta and red-orange swirling into a glowing vortex;
+# art he sent in [12413]). Pitch black; electric blue, hot magenta and red-orange paint folding through itself;
 # neon-green droplets. The text stays plain, so it reads easily (James, [12448]).
 format = 1
 
@@ -48,67 +48,15 @@ palette = ["#0B0B1A", "#FF3D5A", "#3DFF7A", "#FFE14D", "#4D6BFF", "#FF3DB4", "#3
 
 [scene]
 caption = "Paint glowing under a black light"
-sky = ["#000000", "#000000", "#04010F"]
+sky = ["#000000", "#000000"]
 motion = true
 
-# the swirl: arcs of fluorescent paint rising from a centre below the frame, turning slowly through its colours;
-# the top stays black, where Today's numbers sit
+# fluorescent paint folding through itself in a slow spiral, black left between its bands, green specks
+# caught in it and yellow sparks on it; the top stays black, where Today's numbers sit (direction 1, the
+# pour, that James picked: [12493])
 [[scene.layer]]
-kind = "flow"
-x = 0.5
-y = 1.2
-inner = 0.18
-gap = 0.05
-rings = 16
-squash = 0.55
-width = 2
-glow = 12
-speed = 0.05
-angle = -90
-sweep = 360
-colors = ["#2B2BFFB3", "#FF2E9AB3", "#FF3D2EB3", "#FF7A1CB3", "#3DFF7AA6", "#2B2BFFB3", "#FF2E9AB3", "#2B2BFFB3"]
-
-# their light, low down
-[[scene.layer]]
-kind = "blobs"
-colors = ["#2B2BFF26", "#FF2E9A21", "#FF3D2E1C"]
-count = 4
-size = 0.4
-softness = 1.0
-top = 0.75
-bottom = 1.25
-seed = 29
-speed = 0.06
-blend = "add"
-
-# marbled paint pooled along the bottom: blue, magenta and red-orange that merge where they meet
-[[scene.layer]]
-kind = "blobs"
-colors = ["#2B2BFF", "#FF2E9A", "#FF3D2E", "#2B2BFF", "#FF2E9A", "#5A2BFF"]
-count = 8
-size = 0.075
-softness = 0.3
-goo = true
-top = 0.78
-bottom = 1.12
-seed = 17
-speed = 0.1
-
-# neon-green droplets thrown off the swirl
-[[scene.layer]]
-kind = "blobs"
-colors = ["#3DFF7A", "#7CFF3A", "#3DFF7A", "#FFE14D"]
-count = 12
-size = 0.01
-softness = 0.2
-top = 0.6
-bottom = 1.0
-seed = 41
-speed = 0.15
-
-[[scene.layer]]
-kind = "stars"
-count = 50
-color = "#3DFF7ACC"
-seed = 13
-twinkle = true
+kind = "marble"
+colors = ["#1A1FFF", "#FF149E", "#1A1FFF", "#FF1A1F", "#6B1AFF", "#1A1FFF", "#FF149E", "#FF6B0A"]
+calm = 1
+specks = "#33FF59"
+sparks = "#FFE64D"
