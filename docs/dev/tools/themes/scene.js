@@ -756,7 +756,8 @@ void main() {
     draw(ctx, w, h, L, t) {
       const bands = L.colors("colors").slice(0, 12);
       if (bands.length < 2 || w <= 0 || h <= 0) return;
-      const scale = ctx.getTransform().a || 1, pw = Math.max(1, Math.round(w * scale)), ph = Math.max(1, Math.round(h * scale));
+      // soft: at half the canvas's resolution, scaled up, as the apps draw it (ThemeScene)
+      const scale = ctx.getTransform().a || 1, pw = Math.max(1, Math.round(w * scale / 2)), ph = Math.max(1, Math.round(h * scale / 2));
       const m = marbleCanvas(pw, ph);
       if (!m) return;
       const { gl, u } = m, seed = L.int("seed", 0);
@@ -776,7 +777,7 @@ void main() {
       ctx.save();
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       ctx.globalCompositeOperation = "lighter";
-      ctx.drawImage(m.can, 0, 0, pw, ph);
+      ctx.drawImage(m.can, 0, 0, Math.round(w * scale), Math.round(h * scale));
       ctx.restore();
     },
   };

@@ -288,9 +288,35 @@ struct ThemeScene: View {
         }
     }
 
-    static func canvas(_ scene: ScenePalette, time: Double) -> some View {
-        Canvas { ctx, size in
-            SceneKinds.draw(sky: scene.sky, layers: scene.layers, in: ctx, size: size, time: time)
+    /// One Canvas: the sky and the layers. A soft layer (marble's paint) is drawn on its own at half the
+    /// screen's resolution, scaled up and added to what's below, as it adds its light in one Canvas; layers
+    /// above it are drawn together, then over it (thread 3621 [12584]).
+    @ViewBuilder static func canvas(_ scene: ScenePalette, time: Double) -> some View {
+        let runs = SceneKinds.runs(scene.layers)
+        if runs.count == 1 {
+            Canvas { ctx, size in
+                SceneKinds.draw(sky: scene.sky, layers: scene.layers, in: ctx, size: size, time: time)
+            }
+        } else {
+            ZStack(alignment: .topLeading) {
+                Canvas { ctx, size in
+                    SceneKinds.draw(sky: scene.sky, layers: runs[0].layers, in: ctx, size: size, time: time)
+                }
+                ForEach(1..<runs.count, id: \.self) { i in
+                    let layers = runs[i].layers
+                    if runs[i].soft {
+                        GeometryReader { geo in
+                            Canvas { ctx, size in SceneKinds.draw(layers, in: ctx, size: size, time: time) }
+                                .frame(width: geo.size.width / 2, height: geo.size.height / 2)
+                                .drawingGroup()
+                                .scaleEffect(2, anchor: .topLeading)
+                        }
+                        .blendMode(.plusLighter)
+                    } else {
+                        Canvas { ctx, size in SceneKinds.draw(layers, in: ctx, size: size, time: time) }
+                    }
+                }
+            }
         }
     }
 }

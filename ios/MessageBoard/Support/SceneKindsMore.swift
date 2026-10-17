@@ -279,8 +279,8 @@ extension SceneKinds {
     /// `cover` how much of the scene is paint, `x` and `y` the point it folds round and `swirl` how hard,
     /// `calm` keeps the top dark. Its light adds to what's below, so the sky shows between the bands.
     /// Moving, it flows, `speed` a second. Its clock starts at 20 seconds, as the page James picked it
-    /// from did, so its still frame is that page's first.
-    static let marble = SceneKind(name: "marble") { ctx, size, layer, time in
+    /// from did, so its still frame is that page's first. Soft: a scene draws it at half resolution.
+    static let marble = SceneKind(name: "marble", soft: true) { ctx, size, layer, time in
         let bands = rgba(layer, "colors")
         guard bands.count > 1, size.width > 0, size.height > 0 else { return }
         func dots(_ key: String) -> Shader.Argument {
