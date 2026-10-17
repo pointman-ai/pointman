@@ -124,6 +124,7 @@ extension SettingsItem {
     static let agentPanes = SettingsItem(id: "agents.panes", title: "Let agents arrange my panes", page: .agents, words: "agents panes open move close permission app.panes.agents app.panes.blocked block")
     static let extensions = SettingsItem(id: "agents.extensions", title: "Extensions", page: .agents, words: "integrations plugins mcp servers tools connectors github linear notion oauth sign in headers secrets machines nodes add remove edit accounts")
     static let addMcpServer = SettingsItem(id: "agents.mcp-add", title: "Add MCP Server", page: .agents, words: "mcp server new url command stdio http connect")
+    static let browseExtensions = SettingsItem(id: "agents.browse-extensions", title: "Browse Extensions", page: .agents, words: "marketplace store find search install update new extensions plugins official verified community")
 
     static let machineKeys = SettingsItem(id: "security.machines", title: "Machine keys", page: .security, words: "machines approve fingerprint nodes keys secrets")
     static let vault = SettingsItem(id: "security.vault", title: "Vault", page: .security, words: "secrets passwords tokens api keys revoke")
@@ -140,7 +141,7 @@ extension SettingsItem {
         theme, background, motion, vignette, paneBar, paneOpacity,
         vim, shortcuts,
         terminalApp, onExit, terminalTheme, terminalOpacity,
-        thisMac, agentPanes, extensions, addMcpServer,
+        thisMac, agentPanes, extensions, addMcpServer, browseExtensions,
         machineKeys, vault,
         connection, storage, files, about,
     ]

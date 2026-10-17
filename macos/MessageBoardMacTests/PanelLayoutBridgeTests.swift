@@ -49,7 +49,8 @@ final class PanelLayoutBridgeTests: XCTestCase {
         let kinds: [PanelContent] = [
             PanelContent(kind: .inbox), PanelContent(kind: .file, asset: 1392, version: 2, title: "a.png"),
             PanelContent(kind: .artifact, asset: 7), PanelContent(kind: .page, thread: 12, url: "https://spacesheep.dev/x"),
-            PanelContent(kind: .accounts, source: "rota/accounts@mac-m4")]
+            PanelContent(kind: .accounts, source: "rota/accounts@mac-m4"), PanelContent(kind: .extensions),
+            PanelContent(kind: .extensions, listing: "pointman-ai/cam")]
         for c in kinds {
             let s = PanelLayoutBridge.spec(c)
             XCTAssertEqual(PanelLayoutBridge.content(s), c, "\(c.kind)")

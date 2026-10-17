@@ -395,12 +395,16 @@ def test_a_layout_is_one_per_person_with_a_version_and_an_event_for_their_apps(c
     # the Mac's own tiles are core's kinds too (loupe, 5179 [5264])
     mac = windows({"split": "h", "children": [{"pane": {"kind": "inbox"}},
                                               {"pane": {"kind": "asset", "asset": "asset_1392", "version": 2}},
-                                              {"pane": {"kind": "page", "url": "https://spacesheep.dev/@james/x"}}]})
+                                              {"pane": {"kind": "page", "url": "https://spacesheep.dev/@james/x"}},
+                                              {"pane": {"kind": "extensions"}},
+                                              {"pane": {"kind": "extensions", "listing": "pointman-ai/cam"}}]})
     assert c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 2, "windows": mac}).status_code == 200
     page = windows({"pane": {"kind": "page", "url": "javascript:alert(1)"}})
     assert c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 3, "windows": page}).status_code == 400
     for bad in ({"pane": {"id": "pane_3"}},                                           # a pane's id, never
                 {"pane": {"kind": "browser"}},
+                {"pane": {"kind": "extensions", "listing": "../etc/passwd"}},             # a marketplace page, or none
+                {"pane": {"kind": "extensions", "listing": 7}},
                 {"split": "x", "children": [{"pane": {"kind": "thread"}}]},
                 {"split": "h", "ratio": 2, "children": [{"pane": {"kind": "thread"}}]},
                 {"split": "h", "children": [{"pane": {"kind": "project", "project": "MB"}}] * 9},

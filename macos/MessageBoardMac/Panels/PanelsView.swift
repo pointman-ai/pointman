@@ -446,6 +446,13 @@ private struct PanelBody: View {
             }
         case .inbox?:
             InboxListView(inColumn: false).paneBackdrop(.sky)
+        case .extensions?:
+            // the extensions manager (James, thread 9921 [12540]), on its page for a link's `listing`
+            ExtensionsManager(start: panel.content?.listing, focusWhen: focused,
+                              opened: { [panels = nav.panels, id = panel.id] page in
+                                  panels.set(id, content: PanelContent(kind: .extensions, listing: page))
+                              })
+                .paneBackdrop(.sky)
         case .file?:
             if let asset = panel.content?.asset {
                 AssetDetailView(assetId: asset, initialVersion: panel.content?.version)
@@ -483,13 +490,13 @@ private struct PanelBody: View {
 }
 
 /// A new panel: what goes in it, by keyboard (KeyPicker; James, 5179 [5994]): type to find it, ↑/↓ and
-/// Return, or its number (1 a thread, 2 a project … 7 Inbox, then the extensions' menu panes); Esc closes
+/// Return, or its number (1 a thread, 2 a project … 7 Inbox, 8 Extensions, then the extensions' menu panes); Esc closes
 /// the panel. A click works too.
 private struct PanelChooser: View {
     @Environment(Navigator.self) private var nav
     let panel: Panel
 
-    private static let kinds: [PanelKind] = [.thread, .project, .accounts, .terminal, .file, .artifact, .inbox]
+    private static let kinds: [PanelKind] = [.thread, .project, .accounts, .terminal, .file, .artifact, .inbox, .extensions]
 
     var body: some View {
         KeyPicker(title: "What goes here?", prompt: "Find what goes here", rows: rows, numbered: true,

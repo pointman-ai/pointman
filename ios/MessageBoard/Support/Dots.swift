@@ -89,7 +89,7 @@ struct MarkLoader: View {
 }
 
 /// The mark's dots and their light at a moment, or lit and still (no time).
-private struct MarkLight {
+struct MarkLight {
     let height: CGFloat
     let scheme: ColorScheme
 

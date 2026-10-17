@@ -1,3 +1,28 @@
+				E21833C9164F9186E91F903E /* Marketplace.swift in Sources */,
+				3AD3169E0D5A1E419C95D9B6 /* MarketplacePage.swift in Sources */,
+				5AEA0C9CB1C745AF8483054E /* MarketplaceStore.swift in Sources */,
+				403C54175899D937EFA28624 /* ExtensionsManager.swift in Sources */,
+		A8B109760AB271AC06AFD175 /* Marketplace */ = {
+			isa = PBXGroup;
+			children = (
+				1A267805DE19243B9472741C /* ExtensionsManager.swift */,
+				87B5A4C515B08D8E817C3CA8 /* Marketplace.swift */,
+				8EFAEAC69DAA3432100D36CA /* MarketplacePage.swift */,
+				23CBEE12A01937A285429AA3 /* MarketplaceStore.swift */,
+			);
+			name = Marketplace;
+			path = ../ios/MessageBoard/Marketplace;
+			sourceTree = "<group>";
+		};
+				A8B109760AB271AC06AFD175 /* Marketplace */,
+		8EFAEAC69DAA3432100D36CA /* MarketplacePage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarketplacePage.swift; sourceTree = "<group>"; };
+		87B5A4C515B08D8E817C3CA8 /* Marketplace.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Marketplace.swift; sourceTree = "<group>"; };
+		23CBEE12A01937A285429AA3 /* MarketplaceStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarketplaceStore.swift; sourceTree = "<group>"; };
+		1A267805DE19243B9472741C /* ExtensionsManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExtensionsManager.swift; sourceTree = "<group>"; };
+		E21833C9164F9186E91F903E /* Marketplace.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87B5A4C515B08D8E817C3CA8 /* Marketplace.swift */; };
+		5AEA0C9CB1C745AF8483054E /* MarketplaceStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 23CBEE12A01937A285429AA3 /* MarketplaceStore.swift */; };
+		403C54175899D937EFA28624 /* ExtensionsManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A267805DE19243B9472741C /* ExtensionsManager.swift */; };
+		3AD3169E0D5A1E419C95D9B6 /* MarketplacePage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8EFAEAC69DAA3432100D36CA /* MarketplacePage.swift */; };
 // !$*UTF8*$!
 {
 	archiveVersion = 1;
