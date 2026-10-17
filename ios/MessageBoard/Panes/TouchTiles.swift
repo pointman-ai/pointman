@@ -12,7 +12,12 @@ import Observation
 @MainActor
 @Observable
 final class TouchTiles: TileTree {
-    private(set) var tree: PanelNode
+    private(set) var tree: PanelNode {
+        didSet {
+            let left = oldValue.panesLeft(for: tree)
+            if !left.isEmpty { panesLeft?(left) }
+        }
+    }
     private(set) var focused: UUID
     private(set) var closed: [ClosedPanel] = []
     /// panes an agent opened that you haven't looked at yet (the stack's badge), with who opened each
@@ -27,6 +32,9 @@ final class TouchTiles: TileTree {
 
     /// told after each change made here, so the layout in core follows (LayoutSync)
     @ObservationIgnored var changed: (() -> Void)?
+    /// the slots whose pane a change took out (a tile closed, a thread put in its place, core's layout), so the
+    /// pane closes (LayoutSync)
+    @ObservationIgnored var panesLeft: (([UUID]) -> Void)?
     /// shown one at a time (the iPhone, a narrow iPad window), not as tiles
     @ObservationIgnored var stacked = false
     /// the tiles' room (TilesView's), for where a new one goes (PanelPlacement)

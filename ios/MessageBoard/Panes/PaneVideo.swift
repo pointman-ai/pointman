@@ -563,18 +563,33 @@ extension AppModel {
     /// Opens a pane through core (the hub's opener): a `video` pane by its manifest with a fresh key sealed to
     /// its machine and the open signed by this device; any other as it is.
     func openPane(_ r: PaneRequest, on api: API) async throws -> PaneOpened {
-        guard await paneFormat(r, api: api) == .video else { return try await api.openPane(r) }
-        return try await openVideoPane(r, api: api)
+        try await Self.openPane(r, list: {
+            let v1 = BoardV1(api)
+            guard let ws = try await self.workspaceID(v1) else { throw TerminalProblem("Couldn't find the workspace.") }
+            return try await v1.extensions(in: ws)
+        }, plain: { try await api.openPane(r) }, video: { try await self.openVideoPane(r, api: api) })
     }
 
-    /// The format a pane's manifest gives it, as last learned from the extensions list; asked for again when
-    /// it's not known (a layout restored before the list came).
-    private func paneFormat(_ r: PaneRequest, api: API) async -> PaneFormat? {
-        if let known = ExtensionPanes.format(r.ext, r.open) { return known }
-        let v1 = BoardV1(api)
-        guard let ws = try? await workspaceID(v1), let list = try? await v1.extensions(in: ws) else { return nil }
-        ExtensionPanes.learn(from: list)
-        return ExtensionPanes.format(r.ext, r.open)
+    /// By the format a pane's manifest gives it, as last learned from the extensions list (`list`), which is asked
+    /// for when it's not known (a layout restored before the list came); a list that doesn't come says why. A plain
+    /// open that fails learns the formats again, since the ones kept here can be stale (James's iPad sent Screen
+    /// plain, thread 11576 [12421]), and opens as video once if the pane turns out to be; else its failure stands.
+    static func openPane(_ r: PaneRequest, list: () async throws -> [BoardV1.Extension],
+                         plain: () async throws -> PaneOpened, video: () async throws -> PaneOpened) async throws -> PaneOpened {
+        func learned() async throws -> PaneFormat? {
+            do { ExtensionPanes.learn(from: try await list()) } catch is CancellationError { throw CancellationError() } catch {
+                throw TerminalProblem("Couldn't tell whether it's a video pane: \(LoadFailure(error).message)")
+            }
+            return ExtensionPanes.format(r.ext, r.open)
+        }
+        var format = ExtensionPanes.format(r.ext, r.open)
+        let kept = format != nil
+        if !kept { format = try await learned() }
+        if format == .video { return try await video() }
+        do { return try await plain() } catch is CancellationError { throw CancellationError() } catch {
+            guard kept, (try? await learned()) == .video else { throw error }
+            return try await video()
+        }
     }
 
     /// A video pane (docs/dev/video.md, "Opening one"): its machine (the one asked for, else the one that runs

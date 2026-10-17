@@ -9,7 +9,12 @@ import UniformTypeIdentifiers
 @MainActor
 @Observable
 final class Panels: TileTree {
-    private(set) var tree: PanelNode
+    private(set) var tree: PanelNode {
+        didSet {
+            let left = oldValue.panesLeft(for: tree)
+            if !left.isEmpty { panesLeft?(left) }
+        }
+    }
     private(set) var focused: UUID
     /// one panel filling the window (⇧⌘↩); the others keep their places
     var zoomed: UUID?
@@ -29,6 +34,9 @@ final class Panels: TileTree {
 
     /// told after each change, so the layout in core follows (LayoutSync)
     @ObservationIgnored var changed: (() -> Void)?
+    /// the slots whose pane a change took out (a panel closed, a thread put in its place, another layout), so
+    /// the pane closes (LayoutSync)
+    @ObservationIgnored var panesLeft: (([UUID]) -> Void)?
     /// the panels' room (PanelsView's), for where a new one goes (PanelPlacement)
     @ObservationIgnored var room: CGSize = .zero
 

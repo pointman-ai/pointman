@@ -2,15 +2,16 @@ import SwiftUI
 
 // A video pane's picture (docs/dev/video.md; Panes/PaneVideo.swift): the newest frame, aspect-fit on black,
 // and one line while there's no picture or no path. Its size goes to the node as a hint, and going out of
-// sight (the panel gone, the app in the background, the Mac's window covered or minimised) pauses it with
-// `max_fps: 0`. A pane with sound has a speaker button (Panes/PaneSound.swift). The header (the panel's subtitle)
-// says how it comes: VideoFeed.line. Shared with the Mac.
+// sight (the panel gone, the app in the background, the Mac's window covered or minimised, its place hidden
+// behind a zoomed panel) pauses it with `max_fps: 0`. A pane with sound has a speaker button
+// (Panes/PaneSound.swift). The header (the panel's subtitle) says how it comes: VideoFeed.line. Shared with the Mac.
 
 struct PaneVideoView: View {
     let pane: PaneSession
     let feed: VideoFeed
     @Environment(\.displayScale) private var scale
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.paneHidden) private var hidden
     @State private var onScreen = false
     @State private var width: CGFloat = 0
     /// the Mac's window is on screen and not covered (its occlusion state)
@@ -60,6 +61,7 @@ struct PaneVideoView: View {
             hint()
         }
         .onChange(of: scenePhase) { hint() }
+        .onChange(of: hidden) { hint() }
         #if os(macOS)
         .background(WindowShows { shows in
             windowShows = shows
@@ -99,12 +101,17 @@ struct PaneVideoView: View {
         return nil
     }
 
-    private var visible: Bool { onScreen && windowShows && scenePhase != .background }
+    private var visible: Bool { onScreen && windowShows && !hidden && scenePhase != .background }
 
     private func hint() {
         guard width > 0 else { return }
         feed.want(width: Int((width * scale).rounded()), visible: visible)
     }
+}
+
+extension EnvironmentValues {
+    /// Its place in the layout is kept but hidden (the Mac's panels with another zoomed): out of sight.
+    @Entry var paneHidden = false
 }
 
 #if os(macOS)

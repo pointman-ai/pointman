@@ -275,6 +275,74 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(t.order.map(\.id), [pane, thread], "moved, not drawn anew")
     }
 
+    // MARK: panes leaving the tiles (screenext, thread 11576 [12422]: a screen's video went on under a thread)
+
+    static let screen = PaneLayout.Spec.ext("screen", open: "live", target: .object(["display": .string("main")]))
+
+    /// A pane's slot given a thread, another pane or nothing, its tile closed, or core's layout without it: the
+    /// slot is told once, whatever changed the tree. One still in the tiles is never told, out of sight or moved.
+    func testAPaneThatLeavesTheTilesIsToldAndOneStillThereIsnt() {
+        let t = tiles()
+        var left: [UUID] = []
+        t.panesLeft = { left += $0 }
+        t.set(t.focused, content: PanelContent(kind: .pane, pane: Self.screen))
+        let pane = t.focused
+        t.split(.h, content: .thread(1))
+        t.setRatio(at: [], 0.3)
+        t.swap(.left)
+        t.even()
+        t.stacked = true
+        t.focus(t.order.first { $0.id != pane }!.id)                     // the stack shows the thread: the pane's out of sight
+        XCTAssertEqual(left, [], "still in the tiles, seen or not")
+
+        t.set(pane, content: .thread(10399))
+        XCTAssertEqual(left, [pane], "a thread in its slot")
+
+        left = []
+        t.set(pane, content: PanelContent(kind: .pane, pane: Self.screen))
+        t.set(pane, content: PanelContent(kind: .pane, pane: .ext("cam", open: "live", target: .object([:]))))
+        XCTAssertEqual(left, [pane], "another pane in its slot")
+
+        left = []
+        t.set(pane, content: PanelContent(kind: .accounts))
+        t.set(pane, content: nil)
+        XCTAssertEqual(left, [pane, pane], "rota's accounts are a pane too")
+
+        left = []
+        t.set(pane, content: PanelContent(kind: .pane, pane: Self.screen))
+        t.close(pane)
+        XCTAssertEqual(left, [pane], "its tile closed")
+    }
+
+    /// Core's layout followed: a pane it keeps (matched, or moved) stays; one it hasn't goes.
+    func testCoresLayoutWithoutAPaneTellsItsSlot() {
+        let t = tiles()
+        adopt(t, .split(axis: .h, ratio: nil, children: [.pane(.thread("thr_1")), .pane(Self.screen)]))
+        let pane = t.order[1].id
+        var left: [UUID] = []
+        t.panesLeft = { left += $0 }
+        adopt(t, .split(axis: .v, ratio: nil, children: [.pane(Self.screen), .pane(.thread("thr_1"))]))
+        XCTAssertEqual(t.order.first?.id, pane)
+        XCTAssertEqual(left, [], "moved, not gone")
+        adopt(t, .split(axis: .v, ratio: nil, children: [.pane(.thread("thr_10399")), .pane(.thread("thr_1"))]))
+        XCTAssertEqual(left, [pane])
+    }
+
+    func testPanesLeftComparesWhatEachSlotShows() {
+        let a = Panel(content: PanelContent(kind: .pane, pane: Self.screen))
+        let b = Panel(content: PanelContent(kind: .accounts, source: "rota/accounts@mac-m4"))
+        let old = PanelNode.split(axis: .h, ratio: 0.5, first: .leaf(a), second: .leaf(b))
+        XCTAssertEqual(old.paneSlots, [a.id: Self.screen.request()!, b.id: .accounts(source: "rota/accounts@mac-m4")])
+        XCTAssertEqual(old.panesLeft(for: old), [])
+        var moved = Self.screen
+        moved.raw["opened_by"] = .string("screenext")                     // what core adds isn't another pane
+        XCTAssertEqual(old.panesLeft(for: .split(axis: .v, ratio: 0.2, first: .leaf(b), second: .leaf(Panel(id: a.id, content:
+            PanelContent(kind: .pane, pane: moved))))), [])
+        XCTAssertEqual(old.panesLeft(for: .leaf(b)), [a.id])
+        XCTAssertEqual(Set(old.panesLeft(for: .leaf(Panel(id: b.id, content: .thread(1))))), [a.id, b.id])
+        XCTAssertEqual(PanelNode.leaf(Panel(content: .thread(1))).panesLeft(for: old), [], "a pane coming in isn't one leaving")
+    }
+
     func testFocusLeavesAClosedPanelForAThread() {
         let t = tiles()
         t.adopt(PanelLayoutBridge.tree(.split(axis: .h, ratio: nil, children: [
