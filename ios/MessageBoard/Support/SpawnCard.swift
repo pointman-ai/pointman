@@ -25,10 +25,10 @@ struct SpawnInfo: Codable, Hashable {
         enum CodingKeys: String, CodingKey { case approvals, who = "for" }
     }
 
-    /// "Waiting on @james to set it up"
+    /// "Waiting on @james" (its setup card's), short enough for the card's one line on a phone
     var setupWaiting: String {
         let who = setup?.who ?? []
-        return who.isEmpty ? "Waiting for its setup" : "Waiting on \(ExtensionList.list(who)) to set it up"
+        return who.isEmpty ? "Waiting for its setup" : "Waiting on \(ExtensionList.list(who))"
     }
 }
 

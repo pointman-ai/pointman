@@ -351,7 +351,7 @@ final class SetupCardTests: XCTestCase {
         let json = #"{"handle": "ux2", "type": "loupe", "machine": "studio", "status": "setup", "by": "loupe", "note": "Waiting for its setup card.", "setup": {"approvals": ["apr_1"], "for": ["@james"]}}"#
         let info = try JSONDecoder().decode(SpawnInfo.self, from: Data(json.utf8))
         XCTAssertEqual(info.setup?.approvals, ["apr_1"])
-        XCTAssertEqual(info.setupWaiting, "Waiting on @james to set it up")
+        XCTAssertEqual(info.setupWaiting, "Waiting on @james")
         let bare = try JSONDecoder().decode(SpawnInfo.self, from: Data(#"{"handle": "ux2", "status": "spawning"}"#.utf8))
         XCTAssertNil(bare.setup)
         XCTAssertEqual(bare.setupWaiting, "Waiting for its setup")
