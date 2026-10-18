@@ -739,6 +739,10 @@ extension Components {
             internal var expiresAt: Swift.String
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/id`.
             internal var id: Swift.String
+            /// command: a node's command acting as you; setup: core's card for a spawn from an agent profile whose dependencies aren't in place, whose calls core runs itself once it's approved
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/kind`.
+            internal var kind: Swift.String?
             /// how many calls at most
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/limit`.
@@ -749,12 +753,36 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/person`.
             internal var person: Swift.String
-            /// what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, each as served here
+            /// what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup`, each as served here
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/request_sha256`.
             internal var requestSha256: Swift.String
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/routes`.
             internal var routes: [Components.Schemas.ApprovalRoute]
+            /// a setup card's: {profile, version, agent, machine, needs, rules, capabilities}, each need {id, kind, required, state, why?, version?, tier?, action?, name?} (dependencies.py). Its hash covers it, as served
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/setup`.
+            internal struct SetupPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `SetupPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// a setup card's: {profile, version, agent, machine, needs, rules, capabilities}, each need {id, kind, required, state, why?, version?, tier?, action?, name?} (dependencies.py). Its hash covers it, as served
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/setup`.
+            internal var setup: Components.Schemas.ApprovalOut.SetupPayload?
             /// pending | approved | denied | expired | done
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/state`.
@@ -773,11 +801,13 @@ extension Components {
             ///   - endsAt: approved: its calls run until then (or done)
             ///   - expiresAt: pending until then: decided by then, or expired
             ///   - id:
+            ///   - kind: command: a node's command acting as you; setup: core's card for a spawn from an agent profile whose dependencies aren't in place, whose calls core runs itself once it's approved
             ///   - limit: how many calls at most
             ///   - machine:
             ///   - person: whose devices decide (a handle)
-            ///   - requestSha256: what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, each as served here
+            ///   - requestSha256: what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup`, each as served here
             ///   - routes:
+            ///   - setup: a setup card's: {profile, version, agent, machine, needs, rules, capabilities}, each need {id, kind, required, state, why?, version?, tier?, action?, name?} (dependencies.py). Its hash covers it, as served
             ///   - state: pending | approved | denied | expired | done
             ///   - summary:
             internal init(
@@ -790,11 +820,13 @@ extension Components {
                 endsAt: Swift.String? = nil,
                 expiresAt: Swift.String,
                 id: Swift.String,
+                kind: Swift.String? = nil,
                 limit: Swift.Int,
                 machine: Swift.String,
                 person: Swift.String,
                 requestSha256: Swift.String,
                 routes: [Components.Schemas.ApprovalRoute],
+                setup: Components.Schemas.ApprovalOut.SetupPayload? = nil,
                 state: Swift.String,
                 summary: Swift.String
             ) {
@@ -807,11 +839,13 @@ extension Components {
                 self.endsAt = endsAt
                 self.expiresAt = expiresAt
                 self.id = id
+                self.kind = kind
                 self.limit = limit
                 self.machine = machine
                 self.person = person
                 self.requestSha256 = requestSha256
                 self.routes = routes
+                self.setup = setup
                 self.state = state
                 self.summary = summary
             }
@@ -825,11 +859,13 @@ extension Components {
                 case endsAt = "ends_at"
                 case expiresAt = "expires_at"
                 case id
+                case kind
                 case limit
                 case machine
                 case person
                 case requestSha256 = "request_sha256"
                 case routes
+                case setup
                 case state
                 case summary
             }
@@ -1631,15 +1667,45 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CommandResult/reply`.
             internal var reply: Swift.String
+            /// `pointman spawn` from a profile whose dependencies need setting up: {approval: "apr_12", for: ["@james"]}, the setup card it waits on and whose it is (approvals.py)
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandResult/setup`.
+            internal struct SetupPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `SetupPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// `pointman spawn` from a profile whose dependencies need setting up: {approval: "apr_12", for: ["@james"]}, the setup card it waits on and whose it is (approvals.py)
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandResult/setup`.
+            internal var setup: Components.Schemas.CommandResult.SetupPayload?
             /// Creates a new `CommandResult`.
             ///
             /// - Parameters:
             ///   - reply: markdown, for the person who ran it only (it can hold a new token)
-            internal init(reply: Swift.String) {
+            ///   - setup: `pointman spawn` from a profile whose dependencies need setting up: {approval: "apr_12", for: ["@james"]}, the setup card it waits on and whose it is (approvals.py)
+            internal init(
+                reply: Swift.String,
+                setup: Components.Schemas.CommandResult.SetupPayload? = nil
+            ) {
                 self.reply = reply
+                self.setup = setup
             }
             internal enum CodingKeys: String, CodingKey {
                 case reply
+                case setup
             }
         }
         /// - Remark: Generated from `#/components/schemas/CommandRun`.
@@ -2852,6 +2918,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/ExtensionInstallIn`.
         internal struct ExtensionInstallIn: Codable, Hashable, Sendable {
+            /// an owner or admin confirmed the marketplace's warning for a required dependency from a community publisher, so it's added too; a node's token can't
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionInstallIn/allow_unverified`.
+            internal var allowUnverified: Swift.Bool?
             /// "all" (left out: every node, ones that join later too) or machines' names
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionInstallIn/nodes`.
@@ -2916,16 +2986,20 @@ extension Components {
             /// Creates a new `ExtensionInstallIn`.
             ///
             /// - Parameters:
+            ///   - allowUnverified: an owner or admin confirmed the marketplace's warning for a required dependency from a community publisher, so it's added too; a node's token can't
             ///   - nodes: "all" (left out: every node, ones that join later too) or machines' names
             ///   - want: the versions those nodes keep to (`pm add rota==0.3.0`), as uv's; empty: any, the newest. Left out: what each kept to before
             internal init(
+                allowUnverified: Swift.Bool? = nil,
                 nodes: Components.Schemas.ExtensionInstallIn.NodesPayload? = nil,
                 want: Swift.String? = nil
             ) {
+                self.allowUnverified = allowUnverified
                 self.nodes = nodes
                 self.want = want
             }
             internal enum CodingKeys: String, CodingKey {
+                case allowUnverified = "allow_unverified"
                 case nodes
                 case want
             }
@@ -2963,6 +3037,32 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionJobsOut/jobs`.
             internal var jobs: [Components.Schemas.ExtensionJobOut]
+            /// - Remark: Generated from `#/components/schemas/ExtensionJobsOut/NeedsPayload`.
+            internal struct NeedsPayloadPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `NeedsPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// its dependencies (dependencies.py), once per state: {id, kind, required, why, version, state, tier, action, name, machines (where that state holds), added (to the catalogue by this call), jobs (the installs this call sent for it), error? (why it wasn't added)}. The required ones are added and installed with it, a community publisher's only with allow_unverified; the optional ones are listed
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionJobsOut/needs`.
+            internal typealias NeedsPayload = [Components.Schemas.ExtensionJobsOut.NeedsPayloadPayload]
+            /// its dependencies (dependencies.py), once per state: {id, kind, required, why, version, state, tier, action, name, machines (where that state holds), added (to the catalogue by this call), jobs (the installs this call sent for it), error? (why it wasn't added)}. The required ones are added and installed with it, a community publisher's only with allow_unverified; the optional ones are listed
+            ///
+            /// - Remark: Generated from `#/components/schemas/ExtensionJobsOut/needs`.
+            internal var needs: Components.Schemas.ExtensionJobsOut.NeedsPayload?
             /// where it's meant to be now
             ///
             /// - Remark: Generated from `#/components/schemas/ExtensionJobsOut/scope`.
@@ -3025,19 +3125,23 @@ extension Components {
             /// - Parameters:
             ///   - _extension:
             ///   - jobs: one per node asked now; a node that's off, or joins later, is asked when it connects
+            ///   - needs: its dependencies (dependencies.py), once per state: {id, kind, required, why, version, state, tier, action, name, machines (where that state holds), added (to the catalogue by this call), jobs (the installs this call sent for it), error? (why it wasn't added)}. The required ones are added and installed with it, a community publisher's only with allow_unverified; the optional ones are listed
             ///   - scope: where it's meant to be now
             internal init(
                 _extension: Swift.String,
                 jobs: [Components.Schemas.ExtensionJobOut],
+                needs: Components.Schemas.ExtensionJobsOut.NeedsPayload? = nil,
                 scope: Components.Schemas.ExtensionJobsOut.ScopePayload
             ) {
                 self._extension = _extension
                 self.jobs = jobs
+                self.needs = needs
                 self.scope = scope
             }
             internal enum CodingKeys: String, CodingKey {
                 case _extension = "extension"
                 case jobs
+                case needs
                 case scope
             }
         }

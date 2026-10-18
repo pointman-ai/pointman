@@ -3770,7 +3770,8 @@ internal struct Client: APIProtocol {
     ///
     /// Approve it, signed by one of your devices that's in: `signed.payload` is `{op: "approval", id,
     /// request_sha256, ws, machine, ts, nonce}`, its request_sha256 the card's. Then the node's calls on its routes run
-    /// as you, up to its limit, for 2 minutes; audited with the device that signed.
+    /// as you, up to its limit, for 2 minutes; audited with the device that signed. A setup card's calls core runs
+    /// at once, before it answers (`calls` has each one's status), and its spawn goes on.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/approvals/{aid}/approve`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/{aid}/approve/post(approve)`.

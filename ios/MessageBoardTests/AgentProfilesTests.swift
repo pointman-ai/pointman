@@ -321,6 +321,31 @@ final class SetupCardTests: XCTestCase {
         XCTAssertTrue(a.matchesCard, a.card.text)
     }
 
+    /// Through the generated client, as core serves it: depcore's sample from ap4/core's test run decodes to a setup
+    /// card whose hash matches, so it can be approved.
+    func testCoresSampleThroughTheClient() async throws {
+        let sample = #"{"id": "apr_1", "person": "james", "machine": "studio", "asked_by": "james", "command": "/spawn ux2 loupe studio ~/agents/ux2", "summary": "Set up @ux2 from loupe 0.3.0 on studio: install opendesign", "routes": [{"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign/install"}], "limit": 1, "request_sha256": "297d059036cfe17196f520e74f1df83acbf9deec0e3f007425bd91c99ce94ddf", "state": "pending", "created_at": "2026-10-18T12:42:28.839Z", "expires_at": "2026-10-19T12:42:28.839Z", "approved_at": null, "ends_at": null, "decided_by_device": null, "calls": [], "kind": "setup", "setup": {"profile": "loupe", "version": "0.3.0", "agent": "ux2", "machine": "studio", "needs": [{"id": "opendesign", "kind": "node", "required": true, "why": "Makes the designs.", "version": ">=0.1,<1", "state": "missing", "action": "install", "name": "Open Design"}, {"id": "karpathy", "kind": "node", "required": false, "version": ">=0.3", "state": "not_in_catalogue", "action": "add"}], "rules": ["Bash(xcodebuild:*)"], "capabilities": []}}"#
+        let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_setup_sample")
+        BoardV1.answer(api, with: StubTransport { _, path, _ in
+            if path.hasSuffix("/approvals/apr_1") { return (200, Data(sample.utf8)) }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        let a = try await BoardV1(api).approval("apr_1", in: "ws_1")
+        XCTAssertTrue(a.isSetup)
+        XCTAssertEqual(a.setup?.needs.map(\.id), ["opendesign", "karpathy"])
+        XCTAssertEqual(a.setup?.needs.first?.required, true)
+        XCTAssertTrue(a.matchesCard, a.card.text)
+        // a command's card, from a core before setup cards: kind command, no setup
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(sample.utf8)) as? [String: Any])
+        fields["kind"] = nil
+        fields["setup"] = nil
+        let older = try JSONSerialization.data(withJSONObject: fields)
+        BoardV1.answer(api, with: StubTransport { _, _, _ in (200, older) })
+        let plain = try await BoardV1(api).approval("apr_1", in: "ws_1")
+        XCTAssertEqual(plain.kind, "command")
+        XCTAssertNil(plain.setup)
+    }
+
     /// The spawn card while its setup card waits: `status: setup`, and whose devices decide.
     func testTheSpawnCardWaitsOnItsSetup() throws {
         let json = #"{"handle": "ux2", "type": "loupe", "machine": "studio", "status": "setup", "by": "loupe", "note": "Waiting for its setup card.", "setup": {"approvals": ["apr_1"], "for": ["@james"]}}"#

@@ -534,6 +534,12 @@
       "title": "Id",
       "type": "string"
      },
+     "kind": {
+      "default": "command",
+      "description": "command: a node's command acting as you; setup: core's card for a spawn from an agent profile whose dependencies aren't in place, whose calls core runs itself once it's approved",
+      "title": "Kind",
+      "type": "string"
+     },
      "limit": {
       "description": "how many calls at most",
       "title": "Limit",
@@ -549,7 +555,7 @@
       "type": "string"
      },
      "request_sha256": {
-      "description": "what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, each as served here",
+      "description": "what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup`, each as served here",
       "title": "Request Sha256",
       "type": "string"
      },
@@ -559,6 +565,12 @@
       },
       "title": "Routes",
       "type": "array"
+     },
+     "setup": {
+      "additionalProperties": true,
+      "description": "a setup card's: {profile, version, agent, machine, needs, rules, capabilities}, each need {id, kind, required, state, why?, version?, tier?, action?, name?} (dependencies.py). Its hash covers it, as served",
+      "title": "Setup",
+      "type": "object"
      },
      "state": {
       "description": "pending | approved | denied | expired | done",
@@ -1160,6 +1172,12 @@
       "description": "markdown, for the person who ran it only (it can hold a new token)",
       "title": "Reply",
       "type": "string"
+     },
+     "setup": {
+      "additionalProperties": true,
+      "description": "`pointman spawn` from a profile whose dependencies need setting up: {approval: \"apr_12\", for: [\"@james\"]}, the setup card it waits on and whose it is (approvals.py)",
+      "title": "Setup",
+      "type": "object"
      }
     },
     "required": [
@@ -2085,6 +2103,12 @@
    },
    "ExtensionInstallIn": {
     "properties": {
+     "allow_unverified": {
+      "default": false,
+      "description": "an owner or admin confirmed the marketplace's warning for a required dependency from a community publisher, so it's added too; a node's token can't",
+      "title": "Allow Unverified",
+      "type": "boolean"
+     },
      "nodes": {
       "anyOf": [
        {
@@ -2155,6 +2179,16 @@
        "$ref": "#/components/schemas/ExtensionJobOut"
       },
       "title": "Jobs",
+      "type": "array"
+     },
+     "needs": {
+      "default": [],
+      "description": "its dependencies (dependencies.py), once per state: {id, kind, required, why, version, state, tier, action, name, machines (where that state holds), added (to the catalogue by this call), jobs (the installs this call sent for it), error? (why it wasn't added)}. The required ones are added and installed with it, a community publisher's only with allow_unverified; the optional ones are listed",
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Needs",
       "type": "array"
      },
      "scope": {
@@ -12390,7 +12424,7 @@
   },
   "/workspaces/{ws}/approvals/{aid}/approve": {
    "post": {
-    "description": "Approve it, signed by one of your devices that's in: `signed.payload` is `{op: \"approval\", id,\nrequest_sha256, ws, machine, ts, nonce}`, its request_sha256 the card's. Then the node's calls on its routes run\nas you, up to its limit, for 2 minutes; audited with the device that signed.",
+    "description": "Approve it, signed by one of your devices that's in: `signed.payload` is `{op: \"approval\", id,\nrequest_sha256, ws, machine, ts, nonce}`, its request_sha256 the card's. Then the node's calls on its routes run\nas you, up to its limit, for 2 minutes; audited with the device that signed. A setup card's calls core runs\nat once, before it answers (`calls` has each one's status), and its spawn goes on.",
     "operationId": "approve",
     "parameters": [
      {
