@@ -523,9 +523,13 @@ private struct PanelChooser: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// the app's own kinds, then extensions' panes that open by hand (opens "menu") where a node runs them
+    /// the app's own kinds, Inbox's lists beside it (Needs you, Machines, Telemetry: James, thread 5179 [12954]), then
+    /// extensions' panes that open by hand (opens "menu") where a node runs them
     private var rows: [KeyPick] {
-        Self.kinds.map { KeyPick(id: "kind:\($0.rawValue)", title: $0.title, mark: .symbol($0.symbol), unavailable: unavailable($0)) }
+        Self.kinds.flatMap { kind -> [KeyPick] in
+            guard kind == .inbox else { return [KeyPick(id: "kind:\(kind.rawValue)", title: kind.title, mark: .symbol(kind.symbol), unavailable: unavailable(kind))] }
+            return PanelList.allCases.map { KeyPick(id: "list:\($0.rawValue)", title: $0.title, mark: .symbol($0.symbol)) }
+        }
             + ExtensionPanes.menu.map { KeyPick(id: "menu:\($0.id)", title: $0.title, detail: $0.ext, mark: .symbol(PanelKind.pane.symbol)) }
     }
 
@@ -539,7 +543,9 @@ private struct PanelChooser: View {
     }
 
     private func choose(_ r: KeyPick) {
-        if let kind = Self.kinds.first(where: { "kind:\($0.rawValue)" == r.id }) {
+        if let list = PanelList.allCases.first(where: { "list:\($0.rawValue)" == r.id }) {
+            nav.panels.set(panel.id, content: .list(list))
+        } else if let kind = Self.kinds.first(where: { "kind:\($0.rawValue)" == r.id }) {
             nav.panels.set(panel.id, content: Self.content(kind, nav: nav))
         } else if let pick = ExtensionPanes.menu.first(where: { "menu:\($0.id)" == r.id }) {
             nav.panels.set(panel.id, content: PanelContent(kind: .pane, pane: pick.spec))
