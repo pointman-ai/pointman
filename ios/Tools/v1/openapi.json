@@ -1803,6 +1803,10 @@
       "$ref": "#/components/schemas/ExtensionChange",
       "description": "extension.updated: which extension, and how it changed (GET \u2026/extensions has the list)"
      },
+     "follow": {
+      "$ref": "#/components/schemas/SideFollowOut",
+      "description": "follow.updated: the side thread you follow, now"
+     },
      "item": {
       "$ref": "#/components/schemas/ItemOut",
       "description": "item.created / item.updated / item.moved: the item as it is now"
@@ -1880,9 +1884,18 @@
       "title": "Read Through",
       "type": "string"
      },
+     "root": {
+      "description": "side.updated: the side thread's root",
+      "title": "Root",
+      "type": "string"
+     },
      "run": {
       "$ref": "#/components/schemas/RunOut",
       "description": "run.updated: the run as it is now"
+     },
+     "side": {
+      "$ref": "#/components/schemas/SideOut",
+      "description": "side.updated: its replies now"
      },
      "status": {
       "description": "thread.status: what's going on in the thread now",
@@ -3059,7 +3072,7 @@
       "type": "boolean"
      },
      "why": {
-      "description": "mention | dm | reply",
+      "description": "mention | dm | reply | side | needs",
       "title": "Why",
       "type": "string"
      }
@@ -5415,6 +5428,12 @@
    },
    "NewPost": {
     "properties": {
+     "also_in_thread": {
+      "default": false,
+      "description": "with side_of: shown in the main stream too",
+      "title": "Also In Thread",
+      "type": "boolean"
+     },
      "files": {
       "default": [],
       "description": "files to attach (ids from POST \u2026/files), in order",
@@ -5424,6 +5443,22 @@
       "maxItems": 12,
       "title": "Files",
       "type": "array"
+     },
+     "reply_to": {
+      "description": "the post it answers, in this thread",
+      "title": "Reply To",
+      "type": "string"
+     },
+     "side": {
+      "default": false,
+      "description": "put it in reply_to's side thread",
+      "title": "Side",
+      "type": "boolean"
+     },
+     "side_of": {
+      "description": "the main-stream post whose side thread it goes in",
+      "title": "Side Of",
+      "type": "string"
      },
      "text": {
       "default": "",
@@ -5711,6 +5746,12 @@
    "NewThread": {
     "description": "A title alone starts a thread (James, thread 1018 [2216]); text and files are optional.",
     "properties": {
+     "also_in_thread": {
+      "default": false,
+      "description": "with side_of: shown in the main stream too",
+      "title": "Also In Thread",
+      "type": "boolean"
+     },
      "files": {
       "default": [],
       "description": "files to attach (ids from POST \u2026/files), in order",
@@ -5720,6 +5761,22 @@
       "maxItems": 12,
       "title": "Files",
       "type": "array"
+     },
+     "reply_to": {
+      "description": "the post it answers, in this thread",
+      "title": "Reply To",
+      "type": "string"
+     },
+     "side": {
+      "default": false,
+      "description": "put it in reply_to's side thread",
+      "title": "Side",
+      "type": "boolean"
+     },
+     "side_of": {
+      "description": "the main-stream post whose side thread it goes in",
+      "title": "Side Of",
+      "type": "string"
      },
      "text": {
       "default": "",
@@ -6686,6 +6743,12 @@
    },
    "PostOut": {
     "properties": {
+     "also_in_thread": {
+      "default": false,
+      "description": "a side-thread post shown in the main stream too",
+      "title": "Also In Thread",
+      "type": "boolean"
+     },
      "author": {
       "$ref": "#/components/schemas/AuthorOut"
      },
@@ -6783,11 +6846,29 @@
       "title": "Reactions",
       "type": "array"
      },
+     "reply_quote": {
+      "$ref": "#/components/schemas/ReplyQuoteOut",
+      "description": "what `reply_to` says, to draw its quote"
+     },
+     "reply_to": {
+      "description": "the post it answers, in the same thread (docs/dev/replies.md)",
+      "title": "Reply To",
+      "type": "string"
+     },
      "secret_request": {
       "additionalProperties": true,
       "description": "an agent asking for a secret (request_secret): {name, why, by, status: open | stored, stored_by}; the apps draw it as a card with Add it",
       "title": "Secret Request",
       "type": "object"
+     },
+     "side": {
+      "$ref": "#/components/schemas/SideOut",
+      "description": "a side thread's root: its replies"
+     },
+     "side_of": {
+      "description": "the post whose side thread it's in; none: the main stream",
+      "title": "Side Of",
+      "type": "string"
      },
      "text": {
       "title": "Text",
@@ -7465,6 +7546,30 @@
     "title": "RenditionOut",
     "type": "object"
    },
+   "ReplyQuoteOut": {
+    "description": "The post a reply answers, for its one-line quote.",
+    "properties": {
+     "author": {
+      "$ref": "#/components/schemas/AuthorOut"
+     },
+     "id": {
+      "title": "Id",
+      "type": "string"
+     },
+     "text": {
+      "description": "its first 140 characters",
+      "title": "Text",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "author",
+     "text"
+    ],
+    "title": "ReplyQuoteOut",
+    "type": "object"
+   },
    "RepoOut": {
     "properties": {
      "account": {
@@ -8111,6 +8216,84 @@
      }
     },
     "title": "Settle",
+    "type": "object"
+   },
+   "SideFollowOut": {
+    "description": "A side thread you follow.",
+    "properties": {
+     "done": {
+      "default": false,
+      "title": "Done",
+      "type": "boolean"
+     },
+     "followed_at": {
+      "title": "Followed At",
+      "type": "string"
+     },
+     "latest": {
+      "$ref": "#/components/schemas/PostOut"
+     },
+     "reason": {
+      "description": "started | replied | mentioned | manual",
+      "title": "Reason",
+      "type": "string"
+     },
+     "root": {
+      "$ref": "#/components/schemas/PostOut"
+     },
+     "thread": {
+      "$ref": "#/components/schemas/ThreadOut"
+     },
+     "unread": {
+      "default": 0,
+      "title": "Unread",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "root",
+     "thread",
+     "reason",
+     "followed_at"
+    ],
+    "title": "SideFollowOut",
+    "type": "object"
+   },
+   "SideOut": {
+    "description": "A side thread's replies, on its root.",
+    "properties": {
+     "count": {
+      "title": "Count",
+      "type": "integer"
+     },
+     "last_at": {
+      "title": "Last At",
+      "type": "string"
+     },
+     "last_id": {
+      "title": "Last Id",
+      "type": "string"
+     },
+     "people": {
+      "default": [],
+      "description": "who replied (handles, at most 5)",
+      "items": {
+       "type": "string"
+      },
+      "title": "People",
+      "type": "array"
+     },
+     "unread": {
+      "default": 0,
+      "description": "replies you haven't read",
+      "title": "Unread",
+      "type": "integer"
+     }
+    },
+    "required": [
+     "count"
+    ],
+    "title": "SideOut",
     "type": "object"
    },
    "SignIn": {
@@ -14662,6 +14845,68 @@
     ]
    }
   },
+  "/workspaces/{ws}/follows": {
+   "get": {
+    "description": "The side threads you follow: unread first, then the rest.",
+    "operationId": "listSideFollows",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "unread",
+      "required": false,
+      "schema": {
+       "default": false,
+       "title": "Unread",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/SideFollowOut"
+         },
+         "title": "Response Listsidefollows",
+         "type": "array"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "List Side Follows",
+    "tags": [
+     "attention"
+    ]
+   }
+  },
   "/workspaces/{ws}/github/app": {
    "post": {
     "description": "Ask for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes\nit owns it, so only they get the link). Once per core.",
@@ -18615,6 +18860,161 @@
     ]
    }
   },
+  "/workspaces/{ws}/posts/{post}/follow": {
+   "delete": {
+    "description": "Stop following a post's side thread.",
+    "operationId": "unfollowPost",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "post",
+      "required": true,
+      "schema": {
+       "title": "Post",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Unfollow Post",
+    "tags": [
+     "attention"
+    ]
+   },
+   "put": {
+    "description": "Follow a post's side thread.",
+    "operationId": "followPost",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "post",
+      "required": true,
+      "schema": {
+       "title": "Post",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/SideFollowOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Follow Post",
+    "tags": [
+     "attention"
+    ]
+   }
+  },
+  "/workspaces/{ws}/posts/{post}/follow/done": {
+   "post": {
+    "description": "Done with a side thread you follow, until something new comes.",
+    "operationId": "followDone",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "post",
+      "required": true,
+      "schema": {
+       "title": "Post",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "204": {
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Follow Done",
+    "tags": [
+     "attention"
+    ]
+   }
+  },
   "/workspaces/{ws}/posts/{post}/reactions/{emoji}": {
    "delete": {
     "operationId": "removeReaction",
@@ -21314,6 +21714,17 @@
         "newest"
        ],
        "title": "Order",
+       "type": "string"
+      }
+     },
+     {
+      "description": "that side thread's posts, not the main stream",
+      "in": "query",
+      "name": "side_of",
+      "required": false,
+      "schema": {
+       "description": "that side thread's posts, not the main stream",
+       "title": "Side Of",
        "type": "string"
       }
      }

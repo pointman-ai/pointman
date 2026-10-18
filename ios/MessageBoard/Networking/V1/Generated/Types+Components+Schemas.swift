@@ -2443,6 +2443,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/extension`.
             internal var _extension: Components.Schemas.ExtensionChange?
+            /// follow.updated: the side thread you follow, now
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/follow`.
+            internal var follow: Components.Schemas.SideFollowOut?
             /// item.created / item.updated / item.moved: the item as it is now
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/item`.
@@ -2501,10 +2505,18 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/read_through`.
             internal var readThrough: Swift.String?
+            /// side.updated: the side thread's root
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/root`.
+            internal var root: Swift.String?
             /// run.updated: the run as it is now
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/run`.
             internal var run: Components.Schemas.RunOut?
+            /// side.updated: its replies now
+            ///
+            /// - Remark: Generated from `#/components/schemas/EventOut/side`.
+            internal var side: Components.Schemas.SideOut?
             /// thread.status: what's going on in the thread now
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/status`.
@@ -2541,6 +2553,7 @@ extension Components {
             ///   - counts: thread.created, post.created, post.deleted, thread.read: your badges after it, so the apps needn't ask
             ///   - cursor: pass back as `after` to continue from here
             ///   - _extension: extension.updated: which extension, and how it changed (GET …/extensions has the list)
+            ///   - follow: follow.updated: the side thread you follow, now
             ///   - item: item.created / item.updated / item.moved: the item as it is now
             ///   - job: job.updated: the job as it is now
             ///   - layout: layout.updated: this device's layout as it is now
@@ -2556,7 +2569,9 @@ extension Components {
             ///   - projects: project.updated: the workspace's projects as GET /v1/workspaces/{ws}/projects lists them now
             ///   - question: question.updated: the question as it is now (also in `post`)
             ///   - readThrough: thread.read: read up to this post
+            ///   - root: side.updated: the side thread's root
             ///   - run: run.updated: the run as it is now
+            ///   - side: side.updated: its replies now
             ///   - status: thread.status: what's going on in the thread now
             ///   - themes: themes.updated (yours): your themes' version now; GET /v1/me/themes has them
             ///   - thread:
@@ -2574,6 +2589,7 @@ extension Components {
                 counts: Components.Schemas.EventCounts? = nil,
                 cursor: Swift.String,
                 _extension: Components.Schemas.ExtensionChange? = nil,
+                follow: Components.Schemas.SideFollowOut? = nil,
                 item: Components.Schemas.ItemOut? = nil,
                 job: Components.Schemas.JobOut? = nil,
                 layout: Components.Schemas.LayoutOut? = nil,
@@ -2589,7 +2605,9 @@ extension Components {
                 projects: [Components.Schemas.ConnectedProject]? = nil,
                 question: Components.Schemas.QuestionOut? = nil,
                 readThrough: Swift.String? = nil,
+                root: Swift.String? = nil,
                 run: Components.Schemas.RunOut? = nil,
+                side: Components.Schemas.SideOut? = nil,
                 status: [Components.Schemas.StatusLineOut]? = nil,
                 themes: Components.Schemas.ThemesVersion? = nil,
                 thread: Swift.String? = nil,
@@ -2607,6 +2625,7 @@ extension Components {
                 self.counts = counts
                 self.cursor = cursor
                 self._extension = _extension
+                self.follow = follow
                 self.item = item
                 self.job = job
                 self.layout = layout
@@ -2622,7 +2641,9 @@ extension Components {
                 self.projects = projects
                 self.question = question
                 self.readThrough = readThrough
+                self.root = root
                 self.run = run
+                self.side = side
                 self.status = status
                 self.themes = themes
                 self.thread = thread
@@ -2641,6 +2662,7 @@ extension Components {
                 case counts
                 case cursor
                 case _extension = "extension"
+                case follow
                 case item
                 case job
                 case layout
@@ -2656,7 +2678,9 @@ extension Components {
                 case projects
                 case question
                 case readThrough = "read_through"
+                case root
                 case run
+                case side
                 case status
                 case themes
                 case thread
@@ -4250,7 +4274,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/InboxItem/unread`.
             internal var unread: Swift.Bool
-            /// mention | dm | reply
+            /// mention | dm | reply | side | needs
             ///
             /// - Remark: Generated from `#/components/schemas/InboxItem/why`.
             internal var why: Swift.String
@@ -4260,7 +4284,7 @@ extension Components {
             ///   - post:
             ///   - threadTitle:
             ///   - unread: newer than what you've seen of your inbox
-            ///   - why: mention | dm | reply
+            ///   - why: mention | dm | reply | side | needs
             internal init(
                 post: Components.Schemas.PostOut,
                 threadTitle: Swift.String? = nil,
@@ -7576,10 +7600,26 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/NewPost`.
         internal struct NewPost: Codable, Hashable, Sendable {
+            /// with side_of: shown in the main stream too
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPost/also_in_thread`.
+            internal var alsoInThread: Swift.Bool?
             /// files to attach (ids from POST …/files), in order
             ///
             /// - Remark: Generated from `#/components/schemas/NewPost/files`.
             internal var files: [Swift.String]?
+            /// the post it answers, in this thread
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPost/reply_to`.
+            internal var replyTo: Swift.String?
+            /// put it in reply_to's side thread
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPost/side`.
+            internal var side: Swift.Bool?
+            /// the main-stream post whose side thread it goes in
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPost/side_of`.
+            internal var sideOf: Swift.String?
             /// text, files, or both
             ///
             /// - Remark: Generated from `#/components/schemas/NewPost/text`.
@@ -7587,17 +7627,33 @@ extension Components {
             /// Creates a new `NewPost`.
             ///
             /// - Parameters:
+            ///   - alsoInThread: with side_of: shown in the main stream too
             ///   - files: files to attach (ids from POST …/files), in order
+            ///   - replyTo: the post it answers, in this thread
+            ///   - side: put it in reply_to's side thread
+            ///   - sideOf: the main-stream post whose side thread it goes in
             ///   - text: text, files, or both
             internal init(
+                alsoInThread: Swift.Bool? = nil,
                 files: [Swift.String]? = nil,
+                replyTo: Swift.String? = nil,
+                side: Swift.Bool? = nil,
+                sideOf: Swift.String? = nil,
                 text: Swift.String? = nil
             ) {
+                self.alsoInThread = alsoInThread
                 self.files = files
+                self.replyTo = replyTo
+                self.side = side
+                self.sideOf = sideOf
                 self.text = text
             }
             internal enum CodingKeys: String, CodingKey {
+                case alsoInThread = "also_in_thread"
                 case files
+                case replyTo = "reply_to"
+                case side
+                case sideOf = "side_of"
                 case text
             }
         }
@@ -7928,10 +7984,26 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/NewThread`.
         internal struct NewThread: Codable, Hashable, Sendable {
+            /// with side_of: shown in the main stream too
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewThread/also_in_thread`.
+            internal var alsoInThread: Swift.Bool?
             /// files to attach (ids from POST …/files), in order
             ///
             /// - Remark: Generated from `#/components/schemas/NewThread/files`.
             internal var files: [Swift.String]?
+            /// the post it answers, in this thread
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewThread/reply_to`.
+            internal var replyTo: Swift.String?
+            /// put it in reply_to's side thread
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewThread/side`.
+            internal var side: Swift.Bool?
+            /// the main-stream post whose side thread it goes in
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewThread/side_of`.
+            internal var sideOf: Swift.String?
             /// text, files, or both
             ///
             /// - Remark: Generated from `#/components/schemas/NewThread/text`.
@@ -7941,20 +8013,36 @@ extension Components {
             /// Creates a new `NewThread`.
             ///
             /// - Parameters:
+            ///   - alsoInThread: with side_of: shown in the main stream too
             ///   - files: files to attach (ids from POST …/files), in order
+            ///   - replyTo: the post it answers, in this thread
+            ///   - side: put it in reply_to's side thread
+            ///   - sideOf: the main-stream post whose side thread it goes in
             ///   - text: text, files, or both
             ///   - title:
             internal init(
+                alsoInThread: Swift.Bool? = nil,
                 files: [Swift.String]? = nil,
+                replyTo: Swift.String? = nil,
+                side: Swift.Bool? = nil,
+                sideOf: Swift.String? = nil,
                 text: Swift.String? = nil,
                 title: Swift.String
             ) {
+                self.alsoInThread = alsoInThread
                 self.files = files
+                self.replyTo = replyTo
+                self.side = side
+                self.sideOf = sideOf
                 self.text = text
                 self.title = title
             }
             internal enum CodingKeys: String, CodingKey {
+                case alsoInThread = "also_in_thread"
                 case files
+                case replyTo = "reply_to"
+                case side
+                case sideOf = "side_of"
                 case text
                 case title
             }
@@ -9193,6 +9281,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/PostOut`.
         internal struct PostOut: Codable, Hashable, Sendable {
+            /// a side-thread post shown in the main stream too
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/also_in_thread`.
+            internal var alsoInThread: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/PostOut/author`.
             internal var author: Components.Schemas.AuthorOut
             /// - Remark: Generated from `#/components/schemas/PostOut/BlocksPayload`.
@@ -9311,6 +9403,14 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/reactions`.
             internal var reactions: [Components.Schemas.ReactionOut]?
+            /// what `reply_to` says, to draw its quote
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/reply_quote`.
+            internal var replyQuote: Components.Schemas.ReplyQuoteOut?
+            /// the post it answers, in the same thread (docs/dev/replies.md)
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/reply_to`.
+            internal var replyTo: Swift.String?
             /// an agent asking for a secret (request_secret): {name, why, by, status: open | stored, stored_by}; the apps draw it as a card with Add it
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/secret_request`.
@@ -9335,6 +9435,14 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/secret_request`.
             internal var secretRequest: Components.Schemas.PostOut.SecretRequestPayload?
+            /// a side thread's root: its replies
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/side`.
+            internal var side: Components.Schemas.SideOut?
+            /// the post whose side thread it's in; none: the main stream
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/side_of`.
+            internal var sideOf: Swift.String?
             /// - Remark: Generated from `#/components/schemas/PostOut/text`.
             internal var text: Swift.String
             /// - Remark: Generated from `#/components/schemas/PostOut/thread`.
@@ -9342,6 +9450,7 @@ extension Components {
             /// Creates a new `PostOut`.
             ///
             /// - Parameters:
+            ///   - alsoInThread: a side-thread post shown in the main stream too
             ///   - author:
             ///   - blocks: what to draw in place of `text` (MB-276): text {markdown}, chart {spec: chart/v1}, actions {buttons: [{title, command, params, confirm?}]}; a button is POST …/posts/{id}/actions/{n}
             ///   - blocksVersion: the blocks' version: an app that knows an older one draws `text`
@@ -9359,10 +9468,15 @@ extension Components {
             ///   - permission: a permission rule asked for in a machine's settings (kind permission): the apps draw it as a card an owner approves, signed
             ///   - question: a question an agent's session is waiting on (kind question): the apps draw it as a card with its options
             ///   - reactions: in the order they were first added
+            ///   - replyQuote: what `reply_to` says, to draw its quote
+            ///   - replyTo: the post it answers, in the same thread (docs/dev/replies.md)
             ///   - secretRequest: an agent asking for a secret (request_secret): {name, why, by, status: open | stored, stored_by}; the apps draw it as a card with Add it
+            ///   - side: a side thread's root: its replies
+            ///   - sideOf: the post whose side thread it's in; none: the main stream
             ///   - text:
             ///   - thread:
             internal init(
+                alsoInThread: Swift.Bool? = nil,
                 author: Components.Schemas.AuthorOut,
                 blocks: Components.Schemas.PostOut.BlocksPayload? = nil,
                 blocksVersion: Swift.Int? = nil,
@@ -9380,10 +9494,15 @@ extension Components {
                 permission: Components.Schemas.Permission? = nil,
                 question: Components.Schemas.QuestionOut? = nil,
                 reactions: [Components.Schemas.ReactionOut]? = nil,
+                replyQuote: Components.Schemas.ReplyQuoteOut? = nil,
+                replyTo: Swift.String? = nil,
                 secretRequest: Components.Schemas.PostOut.SecretRequestPayload? = nil,
+                side: Components.Schemas.SideOut? = nil,
+                sideOf: Swift.String? = nil,
                 text: Swift.String,
                 thread: Swift.String
             ) {
+                self.alsoInThread = alsoInThread
                 self.author = author
                 self.blocks = blocks
                 self.blocksVersion = blocksVersion
@@ -9401,11 +9520,16 @@ extension Components {
                 self.permission = permission
                 self.question = question
                 self.reactions = reactions
+                self.replyQuote = replyQuote
+                self.replyTo = replyTo
                 self.secretRequest = secretRequest
+                self.side = side
+                self.sideOf = sideOf
                 self.text = text
                 self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
+                case alsoInThread = "also_in_thread"
                 case author
                 case blocks
                 case blocksVersion = "blocks_version"
@@ -9423,7 +9547,11 @@ extension Components {
                 case permission
                 case question
                 case reactions
+                case replyQuote = "reply_quote"
+                case replyTo = "reply_to"
                 case secretRequest = "secret_request"
+                case side
+                case sideOf = "side_of"
                 case text
                 case thread
             }
@@ -10314,6 +10442,39 @@ extension Components {
                 case width
             }
         }
+        /// The post a reply answers, for its one-line quote.
+        ///
+        /// - Remark: Generated from `#/components/schemas/ReplyQuoteOut`.
+        internal struct ReplyQuoteOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/ReplyQuoteOut/author`.
+            internal var author: Components.Schemas.AuthorOut
+            /// - Remark: Generated from `#/components/schemas/ReplyQuoteOut/id`.
+            internal var id: Swift.String
+            /// its first 140 characters
+            ///
+            /// - Remark: Generated from `#/components/schemas/ReplyQuoteOut/text`.
+            internal var text: Swift.String
+            /// Creates a new `ReplyQuoteOut`.
+            ///
+            /// - Parameters:
+            ///   - author:
+            ///   - id:
+            ///   - text: its first 140 characters
+            internal init(
+                author: Components.Schemas.AuthorOut,
+                id: Swift.String,
+                text: Swift.String
+            ) {
+                self.author = author
+                self.id = id
+                self.text = text
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case author
+                case id
+                case text
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/RepoOut`.
         internal struct RepoOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/RepoOut/account`.
@@ -11098,6 +11259,110 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case choice
                 case text
+            }
+        }
+        /// A side thread you follow.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SideFollowOut`.
+        internal struct SideFollowOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SideFollowOut/done`.
+            internal var done: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/SideFollowOut/followed_at`.
+            internal var followedAt: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SideFollowOut/latest`.
+            internal var latest: Components.Schemas.PostOut?
+            /// started | replied | mentioned | manual
+            ///
+            /// - Remark: Generated from `#/components/schemas/SideFollowOut/reason`.
+            internal var reason: Swift.String
+            /// - Remark: Generated from `#/components/schemas/SideFollowOut/root`.
+            internal var root: Components.Schemas.PostOut
+            /// - Remark: Generated from `#/components/schemas/SideFollowOut/thread`.
+            internal var thread: Components.Schemas.ThreadOut
+            /// - Remark: Generated from `#/components/schemas/SideFollowOut/unread`.
+            internal var unread: Swift.Int?
+            /// Creates a new `SideFollowOut`.
+            ///
+            /// - Parameters:
+            ///   - done:
+            ///   - followedAt:
+            ///   - latest:
+            ///   - reason: started | replied | mentioned | manual
+            ///   - root:
+            ///   - thread:
+            ///   - unread:
+            internal init(
+                done: Swift.Bool? = nil,
+                followedAt: Swift.String,
+                latest: Components.Schemas.PostOut? = nil,
+                reason: Swift.String,
+                root: Components.Schemas.PostOut,
+                thread: Components.Schemas.ThreadOut,
+                unread: Swift.Int? = nil
+            ) {
+                self.done = done
+                self.followedAt = followedAt
+                self.latest = latest
+                self.reason = reason
+                self.root = root
+                self.thread = thread
+                self.unread = unread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case done
+                case followedAt = "followed_at"
+                case latest
+                case reason
+                case root
+                case thread
+                case unread
+            }
+        }
+        /// A side thread's replies, on its root.
+        ///
+        /// - Remark: Generated from `#/components/schemas/SideOut`.
+        internal struct SideOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/SideOut/count`.
+            internal var count: Swift.Int
+            /// - Remark: Generated from `#/components/schemas/SideOut/last_at`.
+            internal var lastAt: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SideOut/last_id`.
+            internal var lastId: Swift.String?
+            /// who replied (handles, at most 5)
+            ///
+            /// - Remark: Generated from `#/components/schemas/SideOut/people`.
+            internal var people: [Swift.String]?
+            /// replies you haven't read
+            ///
+            /// - Remark: Generated from `#/components/schemas/SideOut/unread`.
+            internal var unread: Swift.Int?
+            /// Creates a new `SideOut`.
+            ///
+            /// - Parameters:
+            ///   - count:
+            ///   - lastAt:
+            ///   - lastId:
+            ///   - people: who replied (handles, at most 5)
+            ///   - unread: replies you haven't read
+            internal init(
+                count: Swift.Int,
+                lastAt: Swift.String? = nil,
+                lastId: Swift.String? = nil,
+                people: [Swift.String]? = nil,
+                unread: Swift.Int? = nil
+            ) {
+                self.count = count
+                self.lastAt = lastAt
+                self.lastId = lastId
+                self.people = people
+                self.unread = unread
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case count
+                case lastAt = "last_at"
+                case lastId = "last_id"
+                case people
+                case unread
             }
         }
         /// - Remark: Generated from `#/components/schemas/SignIn`.

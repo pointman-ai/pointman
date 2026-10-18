@@ -708,6 +708,13 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `GET /workspaces/{ws}/folders`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/folders/get(browse)`.
     func browse(_ input: Operations.Browse.Input) async throws -> Operations.Browse.Output
+    /// List Side Follows
+    ///
+    /// The side threads you follow: unread first, then the rest.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/follows`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/follows/get(listSideFollows)`.
+    func listSideFollows(_ input: Operations.ListSideFollows.Input) async throws -> Operations.ListSideFollows.Output
     /// Offer App
     ///
     /// Ask for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes
@@ -1207,6 +1214,27 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/posts/{post}/answer`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/answer/post(answerDecision)`.
     func answerDecision(_ input: Operations.AnswerDecision.Input) async throws -> Operations.AnswerDecision.Output
+    /// Follow Post
+    ///
+    /// Follow a post's side thread.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/posts/{post}/follow`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/follow/put(followPost)`.
+    func followPost(_ input: Operations.FollowPost.Input) async throws -> Operations.FollowPost.Output
+    /// Unfollow Post
+    ///
+    /// Stop following a post's side thread.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/posts/{post}/follow`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/follow/delete(unfollowPost)`.
+    func unfollowPost(_ input: Operations.UnfollowPost.Input) async throws -> Operations.UnfollowPost.Output
+    /// Follow Done
+    ///
+    /// Done with a side thread you follow, until something new comes.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/posts/{post}/follow/done`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/follow/done/post(followDone)`.
+    func followDone(_ input: Operations.FollowDone.Input) async throws -> Operations.FollowDone.Output
     /// Add Reaction
     ///
     /// Add your reaction (doing it twice is the same as once).
@@ -2978,6 +3006,23 @@ extension APIProtocol {
             headers: headers
         ))
     }
+    /// List Side Follows
+    ///
+    /// The side threads you follow: unread first, then the rest.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/follows`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/follows/get(listSideFollows)`.
+    internal func listSideFollows(
+        path: Operations.ListSideFollows.Input.Path,
+        query: Operations.ListSideFollows.Input.Query = .init(),
+        headers: Operations.ListSideFollows.Input.Headers = .init()
+    ) async throws -> Operations.ListSideFollows.Output {
+        try await listSideFollows(Operations.ListSideFollows.Input(
+            path: path,
+            query: query,
+            headers: headers
+        ))
+    }
     /// Offer App
     ///
     /// Ask for the board's GitHub App to be made: core DMs the owner a one-time link (whoever makes
@@ -4051,6 +4096,51 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// Follow Post
+    ///
+    /// Follow a post's side thread.
+    ///
+    /// - Remark: HTTP `PUT /workspaces/{ws}/posts/{post}/follow`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/follow/put(followPost)`.
+    internal func followPost(
+        path: Operations.FollowPost.Input.Path,
+        headers: Operations.FollowPost.Input.Headers = .init()
+    ) async throws -> Operations.FollowPost.Output {
+        try await followPost(Operations.FollowPost.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Unfollow Post
+    ///
+    /// Stop following a post's side thread.
+    ///
+    /// - Remark: HTTP `DELETE /workspaces/{ws}/posts/{post}/follow`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/follow/delete(unfollowPost)`.
+    internal func unfollowPost(
+        path: Operations.UnfollowPost.Input.Path,
+        headers: Operations.UnfollowPost.Input.Headers = .init()
+    ) async throws -> Operations.UnfollowPost.Output {
+        try await unfollowPost(Operations.UnfollowPost.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Follow Done
+    ///
+    /// Done with a side thread you follow, until something new comes.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/posts/{post}/follow/done`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/follow/done/post(followDone)`.
+    internal func followDone(
+        path: Operations.FollowDone.Input.Path,
+        headers: Operations.FollowDone.Input.Headers = .init()
+    ) async throws -> Operations.FollowDone.Output {
+        try await followDone(Operations.FollowDone.Input(
+            path: path,
+            headers: headers
         ))
     }
     /// Add Reaction
