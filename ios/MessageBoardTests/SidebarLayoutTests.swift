@@ -21,14 +21,14 @@ final class SidebarLayoutTests: XCTestCase {
     }
 
     func testReadsWhatItCanAndLeavesOutTheRest() {
-        let l = layout(folded: ["channels", "dms", "projects"], groups: [
+        let l = layout(folded: ["board", "channels", "dms", "projects"], groups: [
             group("Spark", [12, 40], folded: true),
             group("  Ops ", [3, 12, 7]),                       // 12 is Spark's already
             group("spark", [9]),                              // a name used already, in any case
             .object(["channels": .array([.number(5)])]),      // no name
             .object(["name": .string("Odd"), "channels": .array([.number(-1), .number(2.5), .string("8"), .number(8)])]),
         ])
-        XCTAssertEqual(l.folded, [.projects, .channels], "dms isn't a section that folds")
+        XCTAssertEqual(l.folded, [.projects, .board], "channels (Board's old name) and dms aren't sections that fold")
         XCTAssertEqual(l.groups, [Layout.Group(name: "Spark", channels: [12, 40], folded: true),
                                   Layout.Group(name: "Ops", channels: [3, 7]),
                                   Layout.Group(name: "Odd", channels: [8])])
@@ -47,14 +47,37 @@ final class SidebarLayoutTests: XCTestCase {
     }
 
     func testSentAsItReadsAndNullWhenTheresNothing() throws {
-        var l = Layout(folded: [.channels], groups: [Layout.Group(name: "Spark", channels: [12, 40], folded: true)])
+        var l = Layout(folded: [.board], groups: [Layout.Group(name: "Spark", channels: [12, 40], folded: true)])
         XCTAssertEqual(Layout(AppConfig(values: l.values)), l)
-        XCTAssertEqual(l.values[Layout.foldedKey], .array([.string("channels")]))
+        XCTAssertEqual(l.values[Layout.foldedKey], .array([.string("board")]))
         XCTAssertEqual(l.values[Layout.groupsKey], .array([group("Spark", [12, 40], folded: true)]))
         let data = try JSONEncoder().encode(l.values[Layout.groupsKey])
         XCTAssertEqual(String(decoding: data, as: UTF8.self).contains("12.0"), false, "ids go as whole numbers")
         l = Layout()
         XCTAssertEqual(l.values, [Layout.foldedKey: .null, Layout.groupsKey: .null], "back to the defaults")
+    }
+
+    /// The items in your order, each once, the ones it doesn't know left out; none: Today alone; unset: Today,
+    /// Needs you, Extensions and Board (James, thread 9921 [12920], [12928]).
+    func testItemsInYourOrder() {
+        func items(_ list: JSONValue?) -> [Layout.Item] {
+            Layout(AppConfig(values: list.map { [Layout.itemsKey: $0] } ?? [:])).items
+        }
+        XCTAssertEqual(items(nil), [.today, .needsYou, .extensions, .board])
+        XCTAssertEqual(Layout.defaultItems, [.today, .needsYou, .extensions, .board])
+        XCTAssertEqual(items(.array(["board", "needs_you", "channels", "board", "machines"].map(JSONValue.string))),
+                       [.board, .needsYou, .machines], "channels isn't an item now: Board is")
+        XCTAssertEqual(items(.array([])), [], "none set reads as none")
+        XCTAssertEqual(Layout(items: []).shown, [.today], "and the sidebar draws Today alone, so there's somewhere to be")
+        XCTAssertTrue(Layout(items: []).shows(.today))
+        XCTAssertEqual(items(.string("today")), Layout.defaultItems, "not a list: the default")
+        let l = Layout(items: [.inbox, .board])
+        XCTAssertEqual(l.itemsList, [.string("inbox"), .string("board")])
+        XCTAssertTrue(l.shows(.board))
+        XCTAssertFalse(l.shows(.extensions))
+        XCTAssertEqual(Layout.Item.allCases.map(\.rawValue),
+                       ["today", "needs_you", "inbox", "extensions", "board", "projects", "usage", "machines"],
+                       "settings/app.toml's values, in its order")
     }
 
     func testFolds() {
