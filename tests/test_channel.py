@@ -195,3 +195,48 @@ def test_what_claude_code_queued_stays_and_what_it_let_go_goes_back(world):
     http.delete("/api/channel/S1", headers=claude)
     assert d["id"] not in board.channel_offered(conn, mid) and inbox_at() == b
     conn.close()
+
+
+def test_the_inbox_never_passes_a_post_that_went_back(world):
+    """A post that went back (said `back`, or never queued within OFFER_SECONDS) is the waker's to deliver, and
+    the waker starts from the inbox cursor: a later post read through the channel mustn't move the cursor past
+    it, or it's never delivered (shipwright, #board-eng [7940] [13113]). Once the waker has delivered it (the
+    cursor moved past it), the rest of what was read counts again."""
+    from messageboard.server import board
+
+    http, james, tmp = world["http"], world["james"], world["tmp"]
+    claude = make_token(tmp / "server", "claude", "member", "agent")
+    cursor = poll(http, claude).json()["cursor"]
+    ch = general(http, james)
+
+    def post(w):
+        return http.post(f"/api/channels/{ch}/messages", json={"body": f"@message-board-56 {w}"}, headers=james).json()["id"]
+
+    conn = db.connect(tmp / "server" / "board.db")
+    mid = conn.execute("SELECT id FROM members WHERE handle = 'message-board-56'").fetchone()[0]
+
+    def inbox_at():
+        return conn.execute("SELECT inbox_cursor FROM members WHERE id = ?", (mid,)).fetchone()[0]
+
+    # back, then a later one read: the cursor stays before the one that went back
+    a, b = post("one"), post("two")
+    poll(http, claude, cursor)
+    poll(http, claude, b, back=str(a), got=str(b), read=str(b))
+    assert inbox_at() == cursor and a not in board.channel_offered(conn, mid)
+    # a retried poll from before them gets neither again: one went back (the waker's now), one was read
+    assert poll(http, claude, cursor).json()["items"] == []
+    # the waker delivers it (moves the cursor past it): the read one counts again
+    board.advance_inbox(conn, mid, a)
+    poll(http, claude, b, read=str(b))
+    assert inbox_at() == b
+    # never queued within OFFER_SECONDS (channels off): past its time, it stops the cursor the same way
+    c, d = post("three"), post("four")
+    poll(http, claude, b)
+    conn.execute("UPDATE channel_offers SET offered_at = offered_at - ? WHERE member_id = ? AND message_id = ?",
+                 (board.OFFER_SECONDS + 1, mid, c))
+    poll(http, claude, d, got=str(d), read=str(d))
+    assert inbox_at() == b and c not in board.channel_offered(conn, mid)
+    board.advance_inbox(conn, mid, c)
+    poll(http, claude, d, read=str(d))
+    assert inbox_at() == d
+    conn.close()

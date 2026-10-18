@@ -1228,31 +1228,36 @@ def channel_offered(conn, member_id: int) -> dict[int, tuple[float, float | None
     (it's gone back)."""
     return {r[0]: (r[1], r[2], r[3]) for r in conn.execute(
         """SELECT message_id, offered_at, enqueued_at, confirmed_at FROM channel_offers WHERE member_id = ?
-           AND (confirmed_at IS NOT NULL OR enqueued_at IS NOT NULL OR offered_at > ?)""",
+           AND (confirmed_at IS NOT NULL OR back_at IS NULL AND (enqueued_at IS NOT NULL OR offered_at > ?))""",
         (member_id, db.now() - OFFER_SECONDS))}
 
 
 
-# an offer still in hand: not read, and queued or recent (the second ? is now - OFFER_SECONDS)
-_IN_HAND = "member_id = ? AND confirmed_at IS NULL AND (enqueued_at IS NOT NULL OR offered_at > ?)"
+# an offer still in hand: not read, not gone back, and queued or recent (the second ? is now - OFFER_SECONDS)
+_IN_HAND = ("member_id = ? AND confirmed_at IS NULL AND back_at IS NULL "
+            "AND (enqueued_at IS NOT NULL OR offered_at > ?)")
 
 
 def channel_note(conn, member_id: int, got: list[int], read: list[int], back: list[int]) -> list[int]:
     """What a session's channel says Claude Code did with what it was handed, as Claude Code's own transcript
     shows it (`pointman channel`): `got`, queued (in hand: it doesn't go back after OFFER_SECONDS); `read`, put into
     the conversation (taken from the inbox now, with 👀, as a woken run does); `back`, never taken or let go
-    (in hand no more: core's waker delivers it). The inbox moves only past posts read with none still in hand
-    before them. Under the member's row lock, as the waker takes posts, so a post never goes both ways. Returns
-    those read now. Writing a post into the session isn't delivering it: Claude Code drops every one when its
+    (in hand no more: core's waker delivers it). The inbox moves only past posts read, never past an unread one
+    (in hand, gone back or past its time: the waker moves it as it delivers those). Under the member's row lock,
+    as the waker takes posts, so a post never goes both ways. Returns those read now. Writing a post into the session isn't delivering it: Claude Code drops every one when its
     org has channels off (#board-eng [7940])."""
     if not (got or read or back):
         return []           # (no write: every statement wakes core's long polls)
     t = db.now()
     with db.transaction(conn):
         conn.execute("SELECT 1 FROM members WHERE id = ? FOR UPDATE", (member_id,))
+        cursor = conn.execute("SELECT inbox_cursor FROM members WHERE id = ?", (member_id,)).fetchone()[0] or 0
+        # unread, and the inbox has moved past it (the waker delivered it): nothing more to say about it
+        conn.execute("DELETE FROM channel_offers WHERE member_id = ? AND confirmed_at IS NULL AND message_id <= ?",
+                     (member_id, cursor))
         if back:
-            conn.execute(f"DELETE FROM channel_offers WHERE {_IN_HAND} AND message_id = ANY(?)",
-                         (member_id, t - OFFER_SECONDS, back))
+            conn.execute(f"UPDATE channel_offers SET back_at = ? WHERE {_IN_HAND} AND message_id = ANY(?)",
+                         (t, member_id, t - OFFER_SECONDS, back))
         if got or read:
             conn.execute(f"UPDATE channel_offers SET enqueued_at = ? WHERE {_IN_HAND} AND enqueued_at IS NULL "
                          "AND message_id = ANY(?)", (t, member_id, t - OFFER_SECONDS, list({*got, *read})))
@@ -1262,8 +1267,9 @@ def channel_note(conn, member_id: int, got: list[int], read: list[int], back: li
         for mid in now_read:
             conn.execute("INSERT INTO reactions (message_id, member_id, emoji, created_at) "
                          "VALUES (?, ?, '👀', ?) ON CONFLICT DO NOTHING", (mid, member_id, t))
-        first_open = conn.execute(f"SELECT MIN(message_id) FROM channel_offers WHERE {_IN_HAND}",
-                                  (member_id, t - OFFER_SECONDS)).fetchone()[0]
+        # the first post above the inbox that wasn't read, whatever became of it: the inbox stops before it
+        first_open = conn.execute("SELECT MIN(message_id) FROM channel_offers WHERE member_id = ? "
+                                  "AND confirmed_at IS NULL AND message_id > ?", (member_id, cursor)).fetchone()[0]
         upto = conn.execute("""SELECT MAX(message_id) FROM channel_offers WHERE member_id = ? AND confirmed_at IS NOT NULL
                                AND (CAST(? AS BIGINT) IS NULL OR message_id < CAST(? AS BIGINT))""",
                             (member_id, first_open, first_open)).fetchone()[0]
@@ -1303,17 +1309,21 @@ def channel_take(conn, member_id: int, after: int, session_id: str) -> tuple[int
             cursor = conn.execute("SELECT inbox_cursor FROM members WHERE id = ? FOR UPDATE", (member_id,)).fetchone()[0]
             offered = channel_offered(conn, member_id)
 
-            def still_its(mid: int) -> bool:    # in its inbox, or offered and not read (a retried poll)
-                return offered[mid][2] is None if mid in offered else mid > (cursor or 0)
+            gone = {r[0] for r in conn.execute("SELECT message_id FROM channel_offers WHERE member_id = ? "
+                                               "AND back_at IS NOT NULL", (member_id,))}
+
+            def still_its(mid: int) -> bool:    # in its inbox and not gone back, or offered and unread (retried)
+                return offered[mid][2] is None if mid in offered else mid > (cursor or 0) and mid not in gone
 
             items = [i for i in candidates if still_its(i["id"])]
-            conn.execute("""DELETE FROM channel_offers WHERE member_id = ? AND (confirmed_at IS NULL AND enqueued_at IS NULL
-                            AND offered_at < ? OR confirmed_at < ?)""", (member_id, t - OFFER_SECONDS, t - OFFERS_KEPT))
+            conn.execute("""DELETE FROM channel_offers WHERE member_id = ? AND (confirmed_at IS NULL AND message_id <= ?
+                            OR confirmed_at < ?)""", (member_id, cursor or 0, t - OFFERS_KEPT))
             for i in items:
                 conn.execute("""INSERT INTO channel_offers (member_id, message_id, session_id, offered_at)
                                 VALUES (?, ?, ?, ?) ON CONFLICT (member_id, message_id) DO UPDATE
                                 SET session_id = excluded.session_id, offered_at = excluded.offered_at
-                                WHERE channel_offers.confirmed_at IS NULL""", (member_id, i["id"], session_id, t))
+                                WHERE channel_offers.confirmed_at IS NULL AND channel_offers.back_at IS NULL""",
+                             (member_id, i["id"], session_id, t))
     return rows[-1][0]["id"], items
 
 

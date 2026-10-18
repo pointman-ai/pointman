@@ -375,6 +375,7 @@ def end_leases(conn, where: str, args: tuple) -> list[int]:
     not OFFER_SECONDS on. Returns whose lease ended."""
     ids = [r[0] for r in conn.execute(f"UPDATE members SET channel_until = NULL WHERE channel_until IS NOT NULL "
                                       f"AND {where} RETURNING id", args)]
-    if ids:
-        conn.execute("DELETE FROM channel_offers WHERE member_id = ANY(?) AND confirmed_at IS NULL", (ids,))
+    if ids:     # kept, gone back: the inbox doesn't move past them until the waker delivers them
+        conn.execute("UPDATE channel_offers SET back_at = ? WHERE member_id = ANY(?) AND confirmed_at IS NULL "
+                     "AND back_at IS NULL", (db.now(), ids))
     return ids

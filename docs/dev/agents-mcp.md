@@ -337,7 +337,8 @@ only *offered* (`channel_offers`), and the channel reads Claude Code's own trans
 (`~/.claude/projects/<folder>/<session>.jsonl`) and says on its next polls (`proto=2`):
 - `got`: Claude Code queued it (`queue-operation` `enqueue`). It stays in hand however long the turn takes.
 - `read`: it went into the conversation (a user turn, or a `queued_command` mid-turn). It leaves the inbox,
-  with 👀; the inbox moves only past posts read with none still in hand before them.
+  with 👀. The inbox moves only past posts read, never past an unread one, whatever became of it: one that went
+  back is the waker's, which starts from the inbox and moves it as it delivers.
 - `back`: never queued within 10 s, or queued and let go (the session sat idle 30 s with it unread). Core's
   waker delivers it.
 

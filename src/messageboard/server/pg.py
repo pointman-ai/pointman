@@ -1464,8 +1464,9 @@ CREATE TABLE IF NOT EXISTS agent_edges (
 CREATE INDEX IF NOT EXISTS agent_edges_dst ON agent_edges (workspace_id, dst_member_id);
 -- what a session's channel was handed (board.channel_take), each post until Claude Code's transcript shows it
 -- read (confirmed_at: then it leaves the inbox, with 👀). Queued (enqueued_at) it stays in hand; one neither
--- queued within board.OFFER_SECONDS nor read before its session ends goes back, and core's waker delivers it
--- as usual (boardsmith, #board-eng [7940])
+-- queued within board.OFFER_SECONDS nor read before its session ends goes back (back_at, or past that time),
+-- and core's waker delivers it as usual. The inbox never moves past one that went back: the waker does, as it
+-- delivers it (boardsmith, #board-eng [7940])
 CREATE TABLE IF NOT EXISTS channel_offers (
     member_id bigint NOT NULL,
     message_id bigint NOT NULL,
@@ -1473,6 +1474,7 @@ CREATE TABLE IF NOT EXISTS channel_offers (
     offered_at double precision NOT NULL,
     enqueued_at double precision,
     confirmed_at double precision,
+    back_at double precision,
     PRIMARY KEY (member_id, message_id)
 );
 
