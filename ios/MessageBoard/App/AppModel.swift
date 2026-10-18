@@ -12,6 +12,7 @@ enum Route: Hashable {
     case requests
     case channel(Int, focus: Int? = nil)     // a channel's threads
     case thread(Int, focus: Int? = nil)      // a thread's posts (focus: one of them)
+    case side(Int, root: Int)                // a post's side thread, in its thread (Support/SideThread.swift)
     case message(Int)                        // every attachment of one post
     case profile(String)                     // someone's profile and posts (by handle)
     case doc(URL)                            // one of our docs, rendered (Support/Docs.swift)
@@ -220,6 +221,14 @@ final class AppModel {
     let upkeep = UpkeepModel()
     /// others' new posts as they arrive on API v1's events, by thread (Support/LivePosts.swift)
     var arrived: [Int: [Message]] = [:]
+    /// side threads as events say (docs/dev/replies.md, Support/Replies.swift), by root: each root's line as
+    /// `side.updated` last said, others' new posts in it as they arrive, and the cursor of a post in it the
+    /// events couldn't draw whole (files): its open side thread reloads
+    var sides: [Int: SideInfo] = [:]
+    var sideArrived: [Int: [Message]] = [:]
+    var sideRevs: [Int: String] = [:]
+    /// the side threads you follow (GET …/follows), once asked for; `follow.updated` keeps them current
+    var follows: [SideFollow]?
     /// files added to a draft, by its place, while you're elsewhere (Support/Drafts.swift, MB-179)
     @ObservationIgnored var draftFiles: [String: [PendingUpload]] = [:]
     /// what's going on in a thread as `thread.status` events say, by thread (Support/ThreadStatus.swift)
@@ -756,6 +765,12 @@ final class AppModel {
                 for e in page.items {
                     guard let post = LivePosts.message(e, members: members), post.message.author?.id != me?.id else { continue }
                     Perf.mark("post \(post.message.id) arrived on events")
+                    if let root = post.message.sideOf {          // in a side thread: there, and in the stream only if put there too
+                        var side = sideArrived[root] ?? []
+                        if !side.contains(where: { $0.id == post.message.id }) { side.append(post.message) }
+                        sideArrived[root] = Array(side.suffix(LivePosts.keep))
+                        if post.message.alsoInThread != true { continue }
+                    }
                     var list = arrived[post.thread] ?? []
                     if !list.contains(where: { $0.id == post.message.id }) { list.append(post.message) }
                     arrived[post.thread] = Array(list.suffix(LivePosts.keep))
@@ -843,6 +858,17 @@ final class AppModel {
                 todayStore.changed(e.today?.sections, version: e.today?.version, self)
                 continue
             }
+            if e._type == "side.updated" {                  // a side thread's line: its replies now (docs/dev/replies.md)
+                if let root = BoardV1.number(e.root), let s = e.side {
+                    sides[root] = SideInfo(count: s.count, lastAt: BoardV1.seconds(s.lastAt), lastId: BoardV1.number(s.lastId),
+                                           people: s.people ?? [], unread: s.unread ?? 0)
+                }
+                continue
+            }
+            if e._type == "follow.updated" {                // one of yours followed, unfollowed, read or done
+                keepFollow(e.follow.flatMap(V1Models.follow), root: BoardV1.number(e.root))
+                continue
+            }
             if e._type == "run.updated", let r = e.run, let run = V1Models.run(r) {
                 var all = liveRunsAll
                 all.removeAll { $0.id == run.id }
@@ -860,6 +886,11 @@ final class AppModel {
                 for p in e.present ?? [] { if let one = V1Models.presence(p) { here.append(one) } }
                 if threadPresent[thread] != here { threadPresent[thread] = here }
             case "thread.created", "post.created":
+                // a side thread's post: only that side thread reloads, unless it's in the stream too
+                if let root = BoardV1.number(e.post?.sideOf) {
+                    sideRevs[root] = e.cursor
+                    if e.post?.alsoInThread != true { break }
+                }
                 threadRevs[thread] = e.cursor
             case "post.edited", "reaction.changed", "question.updated", "permission.updated":   // cards follow their pane, or their node
                 guard let post = e.post, var m = V1Models.message(post) else { break }

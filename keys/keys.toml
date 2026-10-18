@@ -526,6 +526,13 @@ doc = "In Needs you: mark the selected one done, or dismiss a done record or a d
 on = ["mac"]
 
 [[action]]
+id = "list.followed"
+name = "Followed"
+keys = ["f"]
+doc = "In the inbox: the side threads you follow, with what's new in each, or back to what's for you"
+on = ["mac"]
+
+[[action]]
 id = "list.deny"
 name = "Deny"
 keys = ["delete"]
@@ -601,7 +608,21 @@ on = ["mac"]
 id = "post.reply"
 name = "Reply"
 keys = ["o", "enter"]
-doc = "Reply to the selected post (o: a new line below, as in Neovim)"
+doc = "Reply to the selected post in its side thread, beside the thread, starting one if it has none (o: a new line below, as in Neovim)"
+on = ["mac"]
+
+[[action]]
+id = "post.quote"
+name = "Quote in Thread"
+keys = ["q"]
+doc = "Answer the selected post in the thread itself, with its quote above your reply"
+on = ["mac"]
+
+[[action]]
+id = "post.follow"
+name = "Follow Side Thread"
+keys = ["f"]
+doc = "Follow the selected post's side thread, so its replies come to your inbox, or stop"
 on = ["mac"]
 
 [[action]]

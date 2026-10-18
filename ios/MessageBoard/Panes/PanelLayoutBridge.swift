@@ -26,7 +26,9 @@ enum PanelLayoutBridge {
     private static func computed(_ c: PanelContent, terminal: (String) -> TerminalTarget?) -> PaneLayout.Spec {
         switch c.kind {
         case .thread:
-            return .thread(c.thread.map { "thr_\($0)" })
+            var spec = PaneLayout.Spec.thread(c.thread.map { "thr_\($0)" })
+            if let root = c.root { spec.raw["root"] = .string("post_\(root)") }   // a side thread's (docs/dev/replies.md)
+            return spec
         case .terminal:
             if let s = c.session, let target = terminal(s) { return terminalSpec(target) }
             return c.pane ?? PaneLayout.Spec(["kind": .string("terminal"), "terminal": .object([:])])
@@ -98,7 +100,8 @@ enum PanelLayoutBridge {
         }
         switch s.kind {
         case "thread":
-            return number("thread", "thr_").map(PanelContent.thread)
+            guard let thread = number("thread", "thr_") else { return nil }
+            return number("root", "post_").map { .side(thread, root: $0) } ?? .thread(thread)
         case "terminal":
             return PanelContent(kind: .terminal, pane: s)
         case "inbox":

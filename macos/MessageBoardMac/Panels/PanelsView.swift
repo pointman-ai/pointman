@@ -122,6 +122,11 @@ struct PanelsView: View {
             withAnimation(.snappy(duration: 0.2)) { panels.closePages(showing: link) }
             nav.closeDoc(link)
         }
+        // a post's side thread (Reply, its line): beside its thread
+        .onReceive(NotificationCenter.default.publisher(for: .openSideThread)) { note in
+            guard let ref = note.object as? SideRef else { return }
+            withAnimation(.snappy(duration: 0.2)) { panels.openSide(ref) }
+        }
         // Open as Panel on a file's card: where there's room, from the focused panel
         .onReceive(NotificationCenter.default.publisher(for: .openPanel)) { note in
             guard let content = note.object as? PanelContent else { return }
@@ -181,6 +186,7 @@ enum PanelTitles {
     static func title(_ content: PanelContent?, model: AppModel) -> String {
         guard let content else { return "New panel" }
         switch content.kind {
+        case .thread where content.root != nil: return "Side thread"
         case .thread: return content.thread.map { model.knownThread($0)?.title ?? "Thread \($0)" } ?? "Thread"
         case .file, .artifact: return content.title ?? content.asset.map { "\(content.kind.title) \($0)" } ?? content.kind.title
         case .terminal:
@@ -435,7 +441,9 @@ private struct PanelBody: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)   // the whole pane: the sky behind it (1018 [2856])
             }
         case .thread?:
-            if let thread = panel.content?.thread {
+            if let thread = panel.content?.thread, let root = panel.content?.root {
+                SideThreadView(thread: thread, root: root).id(root)        // a side thread (Support/SideThread.swift)
+            } else if let thread = panel.content?.thread {
                 PageSplit(thread: thread, open: nav.pages[thread], full: focused && nav.pageFull) {
                     // what the app has of it, in the first frame (MB-309)
                     ThreadView(threadId: thread, focus: focused ? nav.focus : nil, cached: model.threadCache[thread], me: model.me?.id).id(thread)

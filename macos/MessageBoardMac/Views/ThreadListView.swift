@@ -203,8 +203,10 @@ enum ListKeys {
     /// `picked`: a row is selected; `done`: the list has a Done (Needs you); `act`: the selected row isn't a
     /// thread's (a Needs you record, an approval), so Return does this (its button) and → has no posts to go into;
     /// `deny`: the selected row is an approval, which ⌫ denies. Held down, only J/K go on.
+    /// `followed`: the inbox's switch between what's for you and the side threads you follow.
     static func press(_ press: KeyPress, _ nav: Navigator, picked: Bool, move: (Move) -> Void,
-                      done: (() -> Void)? = nil, act: (() -> Void)? = nil, deny: (() -> Void)? = nil) -> KeyPress.Result {
+                      done: (() -> Void)? = nil, act: (() -> Void)? = nil, deny: (() -> Void)? = nil,
+                      followed: (() -> Void)? = nil) -> KeyPress.Result {
         let outcome = Keys.shared.pressed(in: "list")
         guard case .act(let id) = outcome else { return outcome.unacted }
         if press.phase == .repeat, id != "list.next", id != "list.previous" { return .handled }
@@ -218,6 +220,7 @@ enum ListKeys {
         case "list.to_sidebar": NotificationCenter.default.post(name: .keyAction, object: "focus.sidebar")
         case "list.done" where picked && done != nil: done?()
         case "list.deny" where picked && deny != nil: deny?()
+        case "list.followed" where followed != nil: followed?()
         case "list.search": NotificationCenter.default.post(name: .focusSearch, object: nil)
         case "list.shortcuts": NotificationCenter.default.post(name: .keyMap, object: nil)
         default: return .ignored
@@ -332,27 +335,42 @@ struct InboxListView: View {
     @State private var selection: Int?
     @State private var failure: LoadFailure?
     @State private var loaded = false
+    /// the side threads you follow, in place of what's for you (docs/dev/replies.md): F, or the switch on top
+    @State private var followed = false
     @FocusState private var listFocused: Bool
+
+    private var follows: [SideFollow] { model.follows ?? [] }
 
     var body: some View {
         List(selection: Binding(get: { selection }, set: {
             if $0 != nil && NSApp.currentEvent?.type == .leftMouseDown { nav.replyFocus = true }
             selection = $0
         })) {
-            if !model.shownApprovals().isEmpty {      // a command asking to act as you: its keys are in Needs you
-                ApprovalCards().listRowSeparator(.hidden).selectionDisabled()
-            }
-            ForEach(items) { item in
-                InboxRow(item: item, channel: model.channels.first { $0.id == item.message.channelId }?.title ?? "")
-                    .themedRow(item.id, selection: selection)
-                    .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
-                    .onDrag { PanelDrag.thread(item.threadId ?? item.message.threadId ?? item.message.id) }
+            if followed {
+                ForEach(follows) { f in
+                    FollowRow(follow: f)
+                        .themedRow(f.id, selection: selection)
+                        .onDrag { PanelDrag.thread(f.thread.id) }
+                }
+            } else {
+                if !model.shownApprovals().isEmpty {      // a command asking to act as you: its keys are in Needs you
+                    ApprovalCards().listRowSeparator(.hidden).selectionDisabled()
+                }
+                ForEach(items) { item in
+                    InboxRow(item: item, channel: model.channels.first { $0.id == item.message.channelId }?.title ?? "")
+                        .themedRow(item.id, selection: selection)
+                        .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
+                        .onDrag { PanelDrag.thread(item.threadId ?? item.message.threadId ?? item.message.id) }
+                }
             }
         }
         .listStyle(.inset)
         .focused($listFocused)
         .environment(\.listHasKeys, listFocused)
-        .onKeyPress(phases: [.down, .repeat]) { ListKeys.press($0, nav, picked: selection != nil, move: move) }
+        .onKeyPress(phases: [.down, .repeat]) {
+            ListKeys.press($0, nav, picked: selection != nil, move: move, done: followed ? { done() } : nil,
+                           followed: { switchList() })
+        }
         .onChange(of: nav.listFocus, initial: true) { _, back in
             guard back else { return }
             nav.listFocus = false
@@ -364,22 +382,49 @@ struct InboxListView: View {
         }
         .windowTitle("Inbox", subtitle: model.inboxUnread > 0 ? "\(model.inboxUnread) new" : "")   // not from a panel
         .onChange(of: selection) { _, id in
+            if followed {
+                guard let f = follows.first(where: { $0.id == id }) else { return }
+                show(SideRef(thread: f.thread.id, root: f.root.id))
+                return
+            }
             guard let item = items.first(where: { $0.id == id }) else { return }
             let thread = item.threadId ?? item.message.threadId ?? item.message.id
             model.engagements.note(.thread(thread), .mention)
-            nav.show(thread: thread, focus: item.message.id)
+            if let root = item.message.sideOf {          // in a side thread: the thread at its root, the side thread beside it
+                show(SideRef(thread: thread, root: root))
+            } else {
+                nav.show(thread: thread, focus: item.message.id)
+            }
         }
         .overlay {
-            if loaded && items.isEmpty && model.shownApprovals().isEmpty {     // not over an approval's card
+            if followed {
+                if model.follows?.isEmpty == true {
+                    ContentUnavailableView("No side threads followed", systemImage: "bubble.left.and.bubble.right",
+                                           description: Text("You follow a side thread when you start one, reply in it or are mentioned there."))
+                } else if model.follows == nil {
+                    LoadingView()
+                }
+            } else if loaded && items.isEmpty && model.shownApprovals().isEmpty {     // not over an approval's card
                 ContentUnavailableView("Nothing for you yet", systemImage: "tray",
-                                       description: Text("Mentions, direct messages and replies in your threads show up here."))
+                                       description: Text("Mentions, direct messages, replies to you and side threads you follow show up here."))
             } else if items.isEmpty && model.shownApprovals().isEmpty {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if loaded, let failure { StaleBanner(failure: failure) { await load() } }
+            VStack(spacing: 0) {
+                Picker("Show", selection: Binding(get: { followed }, set: { if $0 != followed { switchList() } })) {
+                    Text("For you").tag(false)
+                    Text(unreadFollows > 0 ? "Followed · \(unreadFollows)" : "Followed").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .help(Keys.shared.hint("What's for you, or the side threads you follow", "list.followed"))
+                .accessibilityIdentifier("inbox-followed")
+                if loaded, let failure { StaleBanner(failure: failure) { await load() } }
+            }
         }
+        .task(id: followed) { if followed { await model.loadFollows() } }
         .reload(on: model.boardRev) { await load() }                    // at most every 3 s while events come (MB-311)
         .onChange(of: active) { _, now in if now == .key { Task { await load() } } }
         .onReceive(NotificationCenter.default.publisher(for: .refresh)) { _ in Task { await load() } }
@@ -397,11 +442,35 @@ struct InboxListView: View {
 
     /// The next item down the list or up it, or an end.
     private func move(_ m: ListKeys.Move) {
-        if let i = m.index(from: items.firstIndex { $0.id == selection }, count: items.count) { selection = items[i].id }
+        let ids = followed ? follows.map(\.id) : items.map(\.id)
+        if let i = m.index(from: ids.firstIndex { $0 == selection }, count: ids.count) { selection = ids[i] }
+    }
+
+    private var unreadFollows: Int { follows.filter { $0.unread > 0 }.count }
+
+    /// What's for you, or the side threads you follow.
+    private func switchList() {
+        selection = nil
+        followed.toggle()
+    }
+
+    /// A side thread: its thread at its root, and the side thread beside it.
+    private func show(_ ref: SideRef) {
+        nav.show(thread: ref.thread, focus: ref.root)
+        NotificationCenter.default.post(name: .openSideThread, object: ref)
+    }
+
+    /// E on a followed side thread: done with it until something new comes.
+    private func done() {
+        guard let root = selection else { return }
+        Task {
+            do { try await model.markDone(root) } catch { model.notice = "Couldn't mark it done: \(error.localizedDescription)" }
+        }
     }
 
     private func load() async {
         guard let api = model.api else { return }
+        if followed { await model.loadFollows() }
         do {
             let page = try await api.inbox()
             if page.items != items { items = page.items }
@@ -689,11 +758,11 @@ struct InboxRow: View {
             Avatar(member: m.author, size: 28)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 5) {
-                    Image(systemName: icon).font(.caption2).foregroundStyle(.tint)
+                    Image(systemName: icon).font(.caption2).foregroundStyle(InboxWhy.tone(item.why))
                     // what it is, whole, with its channel where that fits too: cut as one, a narrow list read
                     // "New in your threa…"
                     ViewThatFits(in: .horizontal) {
-                        Text(item.why == "dm" ? kind : "\(kind) in \(channel)").fixedSize()
+                        Text(InboxWhy.showsChannel(item.why) ? "\(kind) in \(channel)" : kind).fixedSize()
                         Text(kind).fixedSize()
                         Text(kind).lineLimit(1)
                     }
@@ -718,20 +787,12 @@ struct InboxRow: View {
         .padding(.vertical, 4)
     }
 
-    private var icon: String {
-        switch item.why {
-        case "mention": return "at"
-        case "dm": return "bubble.left.fill"
-        default: return "arrowshape.turn.up.left.fill"
-        }
-    }
+    private var icon: String { InboxWhy.icon(item.why) }
 
+    /// why it's here (Support/Replies.swift), and a side thread's post says so
     private var kind: String {
-        switch item.why {
-        case "mention": return "Mentioned you"
-        case "dm": return "Direct message"
-        default: return "New in your thread"
-        }
+        let why = InboxWhy.label(item.why)
+        return item.message.sideOf != nil && item.why != "side" ? "\(why) in a side thread" : why
     }
 }
 

@@ -578,6 +578,7 @@ struct RouteView: View {
             }
         case .message(let id): MessageAttachmentsView(messageId: id)
         case .thread(let id, let focus): ThreadView(threadId: id, focus: focus)
+        case .side(let thread, let root): SideThreadView(thread: thread, root: root)
         case .profile(let handle): ProfileView(handle: handle)
         case .doc(let url): DocPageView(url: url)
         case .project(let key): ProjectScreen(key: key, open: { nav.detailPath.append(.item($0)) })

@@ -59,6 +59,8 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
 struct PanelContent: Codable, Hashable {
     var kind: PanelKind
     var thread: Int? = nil
+    /// a thread panel on one root's side thread, not its main stream (Support/SideThread.swift)
+    var root: Int? = nil
     /// a file's or an artifact's asset, and a file's version (nil: its latest)
     var asset: Int? = nil
     var version: Int? = nil

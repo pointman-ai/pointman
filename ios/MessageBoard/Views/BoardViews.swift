@@ -463,7 +463,10 @@ private struct ThreadPostRow: View, Equatable {
     let newCount: Int
     let highlighted: Bool
     let expanded: Bool
+    let onQuote: (Int) -> Void
+    let onSide: () -> Void
     let onReply: () -> Void
+    let onQuoteInThread: () -> Void
     let onReact: (String) -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
@@ -482,7 +485,9 @@ private struct ThreadPostRow: View, Equatable {
             if row.firstUnread { NewPostsDivider(count: newCount) }
             if !happened.isEmpty { ThreadEventRows(happened: happened) }
             MessageRow(message: m, showHeader: row.showHeader, inThread: true, highlighted: highlighted, expanded: expanded,
-                       onReply: onReply, onReact: onReact, onEdit: onEdit, onDelete: onDelete)
+                       quote: m.replyQuote, onQuote: onQuote, onSide: onSide, onReply: onReply,
+                       onQuoteInThread: m.sideOf == nil ? onQuoteInThread : nil,
+                       onReact: onReact, onEdit: onEdit, onDelete: onDelete)
         }
     }
 }
@@ -542,6 +547,11 @@ struct ThreadView: View {
     @State private var deleting: Message?
     /// bumped to put the cursor in the reply box (Reply on a post)
     @State private var replyFocus = 0
+    /// Quote in thread: the post the next reply answers, its quote over the box (Support/Replies.swift); a quote's
+    /// tap scrolls to its post; and a side thread pushed in (the iPhone: the iPad opens it in a tile)
+    @State private var answer: PostAnswer?
+    @State private var jumpTarget: Int?
+    @State private var sidePushed: SideRef?
     /// posts that just arrived (they glow for a moment), whether you're at the newest post, and
     /// a tick per post you send (a light tap)
     @State private var arrived: Set<Int> = []
@@ -600,6 +610,11 @@ struct ThreadView: View {
                 }
             }
             .jumpToLatest(posts: posts, proxy: proxy)
+            .onChange(of: jumpTarget) { _, id in               // a quote's tap: to the post it quotes
+                guard let id else { return }
+                jumpTarget = nil
+                withAnimation(reduceMotion ? nil : .snappy) { proxy.scrollTo(id, anchor: .center) }
+            }
             .onScrollGeometryChange(for: Bool.self) { g in    // at the newest post (as JumpToLatest measures)
                 g.contentSize.height + g.contentInsets.bottom - g.visibleRect.maxY < 120
             } action: { _, now in atBottom = now }
@@ -634,6 +649,9 @@ struct ThreadView: View {
                         .frame(maxWidth: .infinity)
                         .background(.bar)
                     }
+                    if answer != nil {
+                        AnswerBar(answer: $answer).padding(.horizontal, 12).padding(.top, 8).background(.bar)
+                    }
                     Composer(text: $text, pending: $pending, placeholder: lead == nil ? "Reply" : "Comment",
                              mentions: MentionContext(thread: threadId, channel: thread?.channelId), sending: false,
                              focusTrigger: replyFocus,
@@ -655,6 +673,7 @@ struct ThreadView: View {
         .background { SkyBackground() }
         .navigationTitle(title ?? thread?.title ?? "Thread")
         .navigationBarTitleDisplayMode(.inline)
+        .navigationDestination(item: $sidePushed) { ref in SideThreadView(thread: ref.thread, root: ref.root) }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
@@ -738,6 +757,9 @@ struct ThreadView: View {
             .onChange(of: model.removed[threadId]) { _, now in
                 if let changed = ThreadPages.changed(posts, edited: [], removed: now ?? []) { withAnimation { posts = changed } }
             }
+            .onChange(of: model.sides) { _, sides in        // a root's side-thread line, as side.updated says
+                if let changed = Replies.applying(sides, to: posts) { posts = changed }
+            }
             .onChange(of: model.runRevs[threadId]) { _, _ in runsChanged += 1 }
             .onChange(of: model.liveRuns[threadId]) { old, new in          // the runs as their events say
                 let now = LiveRuns.merged(runs, with: LiveRuns.changed(old, new))
@@ -778,7 +800,7 @@ struct ThreadView: View {
                     postRow(row, after: placed.before[row.id] ?? [])
                 }
                 if !placed.after.isEmpty { eventRows(placed.after) }
-                ForEach(model.outbox[threadId] ?? []) { post in
+                ForEach((model.outbox[threadId] ?? []).filter { Replies.inMainStream($0.answer) }) { post in
                     OutgoingRow(post: post, me: model.me,
                                 onRetry: { Task { await deliver(post.id) } },
                                 onEdit: { edit(post) },
@@ -821,7 +843,10 @@ struct ThreadView: View {
         let m = row.message
         return ThreadPostRow(row: row, happened: happened, newCount: newCount,
                              highlighted: m.id == focus || arrived.contains(m.id), expanded: m.id == focus,
-                             onReply: { reply(to: m) },
+                             onQuote: { id in quoteTapped(id) },
+                             onSide: { openSide(m) },
+                             onReply: { openSide(m) },
+                             onQuoteInThread: { quoteInThread(m) },
                              onReact: { e in Task { await react(m, e) } },
                              onEdit: { editing = m; editText = Drafts.text("edit-\(m.id)").isEmpty ? m.body : Drafts.text("edit-\(m.id)") },
                              onDelete: { deleting = m })
@@ -1056,7 +1081,8 @@ struct ThreadView: View {
         guard !body.isEmpty || !files.isEmpty || !uploads.isEmpty else { return nil }
         text = ""
         pending = []
-        return model.queue(body, files: files, uploads: uploads, in: threadId)
+        defer { answer = nil }
+        return model.queue(body, files: files, uploads: uploads, answer: answer, in: threadId)
     }
 
     private func deliver(_ id: UUID) async {
@@ -1107,9 +1133,25 @@ struct ThreadView: View {
     }
 
     /// Reply to a post: into the reply box, starting with its author's @handle (unless it's yours).
-    private func reply(to m: Message) {
-        text = PostActions.reply(to: m, me: model.me?.id, draft: text)
+    // MARK: replies (Support/Replies.swift)
+
+    /// A post's side thread, its reply box ready (Reply, the swipe, the line under a root): a tile beside the thread on
+    /// the iPad, pushed in on the iPhone.
+    private func openSide(_ m: Message) {
+        let ref = SideRef(thread: threadId, root: Replies.root(of: m))
+        if model.columns { SideThreads.open(ref) } else { SideThreads.typingIn = ref.root; sidePushed = ref }
+    }
+
+    /// Quote in thread: the reply box answers the post in the main stream, its quote over the box.
+    private func quoteInThread(_ m: Message) {
+        answer = Replies.quoteInThread(m)
         replyFocus += 1
+    }
+
+    /// A quote's tap: to the post it quotes, when it's loaded here.
+    private func quoteTapped(_ id: Int) {
+        if posts.contains(where: { $0.id == id }) { jumpTarget = id }
+        else { model.notice = "That post is further back, or in a side thread" }
     }
 
     /// Runs one of your actions on the board; if it fails, says so (nothing you do fails quietly).
@@ -1277,71 +1319,46 @@ struct InboxView: View {
     @State private var failure: LoadFailure?
     @State private var loaded = false
     @State private var onScreen = false
+    /// the side threads you follow, in place of what's for you (docs/dev/replies.md)
+    @State private var followed: Bool
+
+    init(followed: Bool = false) { _followed = State(initialValue: followed) }
 
     var body: some View {
         List {
-            if !model.waitingDevices.isEmpty {        // one of your devices waiting to be let in (N3)
-                Section { DeviceWaitingCards().listRowBackground(Color.clear) }
-            }
-            if !model.shownApprovals().isEmpty {      // a command on one of your machines asking to act as you
-                Section { ApprovalCards().listRowBackground(Color.clear) }
-            }
-            // what's waiting on you, until you answer or mark it Done, and the records (a program blocked in a shell,
-            // a session waiting for permission, a failed or done build), newest first
-            let waiting = NeedsEntry.merge(posts: needs, records: model.needsRecords)
-            if !waiting.isEmpty {
-                Section {
-                    ForEach(waiting) { entry in
-                        switch entry {
-                        case .post(let item):
-                            Button { open(item) } label: { NeedsYouRow(item: item) }
-                                .buttonStyle(.plain)
-                                .listRowBackground(model.isOpen(.thread(item.thread.id)) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
-                                .swipeActions(edge: .trailing) {
-                                    Button { Task { await done(item) } } label: { Label("Done", systemImage: "checkmark") }
-                                        .tint(.green)
-                                }
-                        case .record(let record):
-                            NeedsRecordRow(record: record) { openURL($0) }
-                                .listRowBackground(Color.clear)
-                                .swipeActions(edge: .trailing) {
-                                    if record.isDone {           // blocked and failed ones go when their program says so
-                                        Button { Task { await model.markSeen(record) } } label: { Label("Dismiss", systemImage: "checkmark") }
-                                            .tint(.green)
-                                    }
-                                }
-                        }
-                    }
-                } header: {
-                    Text("Needs you").lineLimit(1).minimumScaleFactor(0.5)   // a narrow tile at the largest sizes broke it mid-word
-                        .accessibilityIdentifier("needs-you")
-                }
-            }
-            Section {
-                ForEach(items) { item in
-                    Button { open(item) } label: { InboxRow(item: item, channel: channelTitle(item.message.channelId)) }
-                        .buttonStyle(.plain)
-                        .listRowBackground(model.isOpen(.thread(threadId(item))) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
-                        .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
-                }
-            } header: {
-                if !waiting.isEmpty { Text("Everything else").lineLimit(1).minimumScaleFactor(0.5) }
-            }
+            if followed { followedRows } else { forYou }
         }
         .listStyle(.plain)
         .timesScrolling("inbox")
         .lookSky()
         .overlay {
-            if loaded && items.isEmpty && needs.isEmpty && model.needsRecords.isEmpty && model.shownApprovals().isEmpty {
+            if followed {
+                if model.follows?.isEmpty == true {
+                    ContentUnavailableView("No side threads followed", systemImage: "bubble.left.and.bubble.right",
+                                           description: Text("You follow a side thread when you start one, reply in it or are mentioned there."))
+                } else if model.follows == nil {
+                    LoadingView()
+                }
+            } else if loaded && items.isEmpty && needs.isEmpty && model.needsRecords.isEmpty && model.shownApprovals().isEmpty {
                 ContentUnavailableView("Nothing for you yet", systemImage: "tray",
-                                       description: Text("Mentions, direct messages and replies in your threads show up here."))
+                                       description: Text("Mentions, direct messages, replies to you and side threads you follow show up here."))
             } else if items.isEmpty && needs.isEmpty && model.needsRecords.isEmpty && model.shownApprovals().isEmpty {
                 if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
             }
         }
         .safeAreaInset(edge: .top, spacing: 0) {
-            if loaded, let failure { StaleBanner(failure: failure) { await load() } }
+            VStack(spacing: 0) {
+                Picker("Show", selection: $followed) {
+                    Text("For you").tag(false)
+                    Text(unreadFollows > 0 ? "Followed · \(unreadFollows)" : "Followed").tag(true)
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                .padding(.horizontal, 12).padding(.vertical, 6)
+                .accessibilityIdentifier("inbox-followed")
+                if loaded, let failure { StaleBanner(failure: failure) { await load() } }
+            }
         }
+        .task(id: followed) { if followed { await model.loadFollows() } }
         .navigationTitle("Inbox")
         .toolbar {                                  // the iPad's sidebar has it already
             if !model.columns { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
@@ -1349,9 +1366,11 @@ struct InboxView: View {
         .refreshable {
             async let records: Void = model.loadNeedsRecords()      // asked for only here: the events bring them
             async let approvals: Void = model.loadApprovals()       // and these
+            async let follows: Void = model.loadFollows()
             await load()
             await records
             await approvals
+            await follows
         }
         // only while on screen: loading marks the inbox seen (a covered inbox would eat new badges). Only
         // the events that can change it, not every page of events (a run's step, someone's status), and no
@@ -1369,6 +1388,79 @@ struct InboxView: View {
         }
         .onDisappear { onScreen = false }
         .task { await load() }
+    }
+
+    private var unreadFollows: Int { (model.follows ?? []).filter { $0.unread > 0 }.count }
+
+    /// The side threads you follow: unread first; a swipe says you're done with one until something new comes.
+    @ViewBuilder private var followedRows: some View {
+        ForEach(model.follows ?? []) { f in
+            Button { open(SideRef(thread: f.thread.id, root: f.root.id), focus: f.root.id) } label: { FollowRow(follow: f) }
+                .buttonStyle(.plain)
+                .listRowBackground(Color.clear)
+                .swipeActions(edge: .trailing) {
+                    if !f.done || f.unread > 0 {
+                        Button {
+                            Task {
+                                do { try await model.markDone(f.root.id) }
+                                catch { model.notice = "Couldn't mark it done: \(error.localizedDescription)" }
+                            }
+                        } label: { Label("Done", systemImage: "checkmark") }
+                        .tint(.green)
+                    }
+                }
+        }
+    }
+
+    /// What's for you: what needs you, then mentions, DMs, replies to you and your side threads' posts.
+    @ViewBuilder private var forYou: some View {
+        if !model.waitingDevices.isEmpty {        // one of your devices waiting to be let in (N3)
+            Section { DeviceWaitingCards().listRowBackground(Color.clear) }
+        }
+        if !model.shownApprovals().isEmpty {      // a command on one of your machines asking to act as you
+            Section { ApprovalCards().listRowBackground(Color.clear) }
+        }
+        // what's waiting on you, until you answer or mark it Done, and the records (a program blocked in a shell,
+        // a session waiting for permission, a failed or done build), newest first
+        let waiting = NeedsEntry.merge(posts: needs, records: model.needsRecords)
+        if !waiting.isEmpty {
+            Section {
+                ForEach(waiting) { entry in
+                    switch entry {
+                    case .post(let item):
+                        Button { open(item) } label: { NeedsYouRow(item: item) }
+                            .buttonStyle(.plain)
+                            .listRowBackground(model.isOpen(.thread(item.thread.id)) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
+                            .swipeActions(edge: .trailing) {
+                                Button { Task { await done(item) } } label: { Label("Done", systemImage: "checkmark") }
+                                    .tint(.green)
+                            }
+                    case .record(let record):
+                        NeedsRecordRow(record: record) { openURL($0) }
+                            .listRowBackground(Color.clear)
+                            .swipeActions(edge: .trailing) {
+                                if record.isDone {           // blocked and failed ones go when their program says so
+                                    Button { Task { await model.markSeen(record) } } label: { Label("Dismiss", systemImage: "checkmark") }
+                                        .tint(.green)
+                                }
+                            }
+                    }
+                }
+            } header: {
+                Text("Needs you").lineLimit(1).minimumScaleFactor(0.5)   // a narrow tile at the largest sizes broke it mid-word
+                    .accessibilityIdentifier("needs-you")
+            }
+        }
+        Section {
+            ForEach(items) { item in
+                Button { open(item) } label: { InboxRow(item: item, channel: channelTitle(item.message.channelId)) }
+                    .buttonStyle(.plain)
+                    .listRowBackground(model.isOpen(.thread(threadId(item))) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
+                    .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
+            }
+        } header: {
+            if !waiting.isEmpty { Text("Everything else").lineLimit(1).minimumScaleFactor(0.5) }
+        }
     }
 
     private func channelTitle(_ id: Int) -> String {
@@ -1399,9 +1491,25 @@ struct InboxView: View {
     private func threadId(_ item: InboxItem) -> Int { item.threadId ?? item.message.threadId ?? item.message.id }
 
     private func open(_ item: InboxItem) {
+        if let root = item.message.sideOf {          // in a side thread: its thread at the root, and the side thread
+            return open(SideRef(thread: threadId(item), root: root), focus: root)
+        }
         let route = Route.thread(threadId(item), focus: item.message.id)
         model.engagements.note(route, .mention)
         model.open(route, in: .inbox)
+    }
+
+    /// A side thread: on the iPad its thread with the side thread in a tile beside it, on the iPhone pushed in on its
+    /// thread.
+    private func open(_ side: SideRef, focus: Int) {
+        let route = Route.thread(side.thread, focus: focus)
+        model.engagements.note(route, .mention)
+        model.open(route, in: .inbox)
+        if model.columns {
+            Task { try? await Task.sleep(for: .milliseconds(100)); NotificationCenter.default.post(name: .openSideThread, object: side) }
+        } else {
+            model.open(.side(side.thread, root: side.root), in: .inbox)
+        }
     }
 
     private func open(_ item: NeedsYouItem) {
@@ -1435,7 +1543,7 @@ struct InboxRow: View {
             Avatar(member: m.author, size: 34)
             VStack(alignment: .leading, spacing: Space.xs) {
                 if typeSize.isAccessibilitySize {     // the largest sizes: why on one line, when on the next
-                    (Text(Image(systemName: icon)).foregroundStyle(.tint) + Text(" " + label))
+                    (Text(Image(systemName: icon)).foregroundStyle(InboxWhy.tone(item.why)) + Text(" " + label))
                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                     HStack(spacing: 5) {
                         Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
@@ -1443,7 +1551,7 @@ struct InboxRow: View {
                     }
                 } else {
                     HStack(spacing: 5) {
-                        Image(systemName: icon).font(.caption2).foregroundStyle(.tint)
+                        Image(systemName: icon).font(.caption2).foregroundStyle(InboxWhy.tone(item.why))
                         Text(label).font(.caption.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
                         Spacer()
                         Text(Fmt.ago(m.createdAt)).font(.caption).foregroundStyle(.secondary)
@@ -1468,20 +1576,13 @@ struct InboxRow: View {
         .contentShape(Rectangle())
     }
 
-    private var icon: String {
-        switch item.why {
-        case "mention": return "at"
-        case "dm": return "bubble.left.fill"
-        default: return "arrowshape.turn.up.left.fill"
-        }
-    }
+    private var icon: String { InboxWhy.icon(item.why) }
 
+    /// why it's here (Support/Replies.swift), where, and a side thread's post says so
     private var label: String {
-        switch item.why {
-        case "mention": return "Mentioned you in \(channel)"
-        case "dm": return "Direct message"
-        default: return "New in your thread in \(channel)"
-        }
+        var why = InboxWhy.label(item.why)
+        if item.message.sideOf != nil && item.why != "side" { why += " in a side thread" }
+        return InboxWhy.showsChannel(item.why) ? "\(why) in \(channel)" : why
     }
 }
 

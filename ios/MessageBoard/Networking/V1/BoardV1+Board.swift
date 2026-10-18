@@ -129,12 +129,61 @@ extension BoardV1 {
 
     // MARK: posts
 
-    /// A reply in a thread, with files by id. `key` makes a retry safe: core answers it once.
-    func reply(in thr: String, ws: String, text: String, files: [String], key: String = UUID().uuidString) async throws -> Post {
-        switch try await client.reply(path: .init(thr: thr, ws: ws), headers: .init(idempotencyKey: key),
-                                      body: .json(.init(files: files, text: text))) {
+    /// A reply in a thread, with files by id. `key` makes a retry safe: core answers it once. `answer`: the
+    /// post it answers and the side thread it goes in (docs/dev/replies.md); none, a plain post.
+    func reply(in thr: String, ws: String, text: String, files: [String], answer: PostAnswer? = nil,
+               key: String = UUID().uuidString) async throws -> Post {
+        let body = Components.Schemas.NewPost(alsoInThread: answer?.alsoInThread == true ? true : nil, files: files,
+                                              replyTo: answer?.replyTo.map { "post_\($0)" },
+                                              sideOf: answer?.sideOf.map { "post_\($0)" }, text: text)
+        switch try await client.reply(path: .init(thr: thr, ws: ws), headers: .init(idempotencyKey: key), body: .json(body)) {
         case .created(let created): return try created.body.json
         case .unprocessableContent: throw Failure.invalid("Core couldn't take that post.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// A side thread's posts (`?side_of=`): its root first, then its replies in time order, a page at a time.
+    func sidePosts(_ thr: String, root: String, in ws: String, after: String? = nil, limit: Int = 200) async throws -> (items: [Post], next: String?) {
+        switch try await client.listPosts(path: .init(thr: thr, ws: ws), query: .init(after: after, limit: limit, sideOf: root)) {
+        case .ok(let ok):
+            let page = try ok.body.json
+            return (page.items, page.next)
+        case .unprocessableContent: throw Failure.invalid("That isn't a post in this thread's main stream.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Follow a post's side thread, or stop (`on: false`).
+    func follow(_ post: String, in ws: String, on: Bool) async throws {
+        if on {
+            switch try await client.followPost(path: .init(post: post, ws: ws)) {
+            case .ok: return
+            case .unprocessableContent: throw Failure.invalid("That post can't have a side thread.")
+            case .undocumented(let status, let payload): throw await Failure(status, payload)
+            }
+        }
+        switch try await client.unfollowPost(path: .init(post: post, ws: ws)) {
+        case .noContent: return
+        case .unprocessableContent: throw Failure.invalid("That isn't a post's id.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Done with a side thread you follow (it's read, too), until something new comes.
+    func followDone(_ post: String, in ws: String) async throws {
+        switch try await client.followDone(path: .init(post: post, ws: ws)) {
+        case .noContent: return
+        case .unprocessableContent: throw Failure.invalid("You don't follow that side thread.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// The side threads you follow: unread first, then the rest (`unread`: only those with unread replies).
+    func follows(in ws: String, unread: Bool = false) async throws -> [Components.Schemas.SideFollowOut] {
+        switch try await client.listSideFollows(path: .init(ws: ws), query: .init(unread: unread ? true : nil)) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("That isn't a workspace's id.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

@@ -42,8 +42,37 @@ enum V1Models {
         if p.blocksVersion == PostBlock.version, let raw = p.blocks { m.blocks = raw.compactMap { json($0).flatMap(PostBlock.init) } }
         m.question = p.question.map(question)
         m.permission = p.permission.map(permission)
+        answers(p, into: &m)
         if first { m.title = title }
         return m
+    }
+
+    /// What a post answers and where it is (docs/dev/replies.md): its quote, its side thread, and on a
+    /// root, that side thread's replies. Posts drawn from events take them too (LivePosts).
+    static func answers(_ p: BoardV1.Post, into m: inout Message) {
+        m.replyTo = BoardV1.number(p.replyTo)
+        m.replyQuote = p.replyQuote.flatMap(quote)
+        m.sideOf = BoardV1.number(p.sideOf)
+        m.alsoInThread = p.alsoInThread == true ? true : nil
+        m.side = p.side.flatMap(side)
+    }
+
+    static func quote(_ q: Components.Schemas.ReplyQuoteOut) -> ReplyQuote? {
+        BoardV1.number(q.id).map { ReplyQuote(id: $0, handle: q.author.handle, name: q.author.name, text: q.text) }
+    }
+
+    /// A root's side thread; nil before its first reply.
+    static func side(_ s: Components.Schemas.SideOut) -> SideInfo? {
+        guard s.count > 0 else { return nil }
+        return SideInfo(count: s.count, lastAt: BoardV1.seconds(s.lastAt), lastId: BoardV1.number(s.lastId),
+                        people: s.people ?? [], unread: s.unread ?? 0)
+    }
+
+    /// A side thread you follow, as the inbox's Followed list draws it.
+    static func follow(_ f: Components.Schemas.SideFollowOut) -> SideFollow? {
+        guard let t = thread(f.thread), let root = message(f.root, thread: f.thread) else { return nil }
+        return SideFollow(root: root, thread: t, latest: f.latest.flatMap { message($0, thread: f.thread) },
+                          unread: f.unread ?? 0, done: f.done ?? false, reason: f.reason)
     }
 
     /// A resident session's prompt on its post (MB-259).

@@ -22,21 +22,24 @@ struct OutgoingPost: Identifiable, Equatable {
     var uploads: [PendingUpload] = []
     /// why it wasn't sent; nil while it's sending
     var failed: String?
+    /// what it answers and the side thread it goes in (Support/Replies.swift); nil, a plain post
+    var answer: PostAnswer? = nil
 
     /// still uploading some of its files
     @MainActor var uploading: Bool { uploads.contains { $0.result == nil && $0.error == nil } }
 
     static func == (a: OutgoingPost, b: OutgoingPost) -> Bool {
         a.id == b.id && a.body == b.body && a.files == b.files && a.uploads.map(\.id) == b.uploads.map(\.id)
-            && a.failed == b.failed
+            && a.failed == b.failed && a.answer == b.answer
     }
 }
 
 extension AppModel {
     /// Puts a reply in the thread's outbox and returns its id; `deliver` sends it. `uploads`: its
     /// files still on their way up.
-    func queue(_ body: String, files: [OutgoingFile], uploads: [PendingUpload] = [], in thread: Int) -> UUID {
-        let post = OutgoingPost(body: body, files: files, uploads: uploads)
+    func queue(_ body: String, files: [OutgoingFile], uploads: [PendingUpload] = [], answer: PostAnswer? = nil,
+               in thread: Int) -> UUID {
+        let post = OutgoingPost(body: body, files: files, uploads: uploads, answer: answer)
         outbox[thread, default: []].append(post)
         Perf.start("send-\(post.id)")                // until core's copy is back (MB-199)
         Perf.start("shown-\(post.id)")               // until it's drawn in the thread (MB-310)
@@ -82,7 +85,7 @@ extension AppModel {
         }
         do {
             let m = try await api.reply(in: thread, body: post.body,
-                                        attachments: files.map { ($0.assetId, Optional($0.versionId)) })
+                                        attachments: files.map { ($0.assetId, Optional($0.versionId)) }, answer: post.answer)
             Perf.end("send-\(id)", files.isEmpty ? "" : "\(files.count) file\(files.count == 1 ? "" : "s")", as: "send")
             return m
         } catch {

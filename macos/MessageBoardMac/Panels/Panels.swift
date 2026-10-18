@@ -57,7 +57,7 @@ final class Panels: TileTree {
             layouts = [SavedLayout.chat]
             current = 0
         }
-        lastThread = tree.leaves.first { $0.content?.kind == .thread }?.id
+        lastThread = tree.leaves.first { $0.content?.isMainThread == true }?.id
         isSingle = tree.count == 1
     }
 
@@ -74,7 +74,7 @@ final class Panels: TileTree {
     func focus(_ id: UUID) {
         guard tree.panel(id) != nil, id != focused else { return }
         focused = id
-        if tree.panel(id)?.content?.kind == .thread { lastThread = id }
+        if tree.panel(id)?.content?.isMainThread == true { lastThread = id }
         if zoomed != nil { zoomed = id }
         persist()
     }
@@ -82,12 +82,14 @@ final class Panels: TileTree {
     /// A thread picked in the list, Inbox, a link or ⌘K: where it's open already, that panel;
     /// else the focused panel if it holds a thread (or nothing yet), else the thread panel used last.
     func show(thread id: Int) {
+        if focusedPanel?.content?.root != nil, focusedPanel?.content?.thread == id { return }   // its side thread's panel
         if let there = tree.leaves.first(where: { $0.content == .thread(id) }) {
             focus(there.id)
             return
         }
-        let kind = focusedPanel?.content?.kind
-        let target = kind == nil || kind == .thread ? focused : lastThread.flatMap { tree.panel($0) != nil ? $0 : nil } ?? focused
+        let content = focusedPanel?.content
+        let target = content == nil || content?.isMainThread == true ? focused
+            : lastThread.flatMap { tree.panel($0) != nil ? $0 : nil } ?? focused
         tree.set(target, content: .thread(id))
         focus(target)
         lastThread = target
@@ -103,8 +105,24 @@ final class Panels: TileTree {
 
     func set(_ id: UUID, content: PanelContent?) {
         tree.set(id, content: content)
-        if content?.kind == .thread { lastThread = id }
+        if content?.isMainThread == true { lastThread = id }
         persist()
+    }
+
+    // MARK: side threads
+
+    /// A post's side thread (docs/dev/replies.md), beside its thread: in the side panel that thread has open already
+    /// (on this root now), else a new panel by the thread where there's room. It takes the focus.
+    func openSide(_ ref: SideRef) {
+        let content = PanelContent.side(ref.thread, root: ref.root)
+        if let there = tree.leaves.first(where: { $0.content?.root != nil && $0.content?.thread == ref.thread }) {
+            if there.content != content { tree.set(there.id, content: content) }
+            if zoomed != nil { zoomed = nil }
+            focused = there.id
+            persist()
+            return
+        }
+        open(content, from: tree.leaves.first { $0.content == .thread(ref.thread) }?.id)
     }
 
     // MARK: terminals
@@ -212,7 +230,7 @@ final class Panels: TileTree {
         let new = Panel(content: content)
         guard tree.split(id, axis, with: new, before: before) else { return }
         focused = new.id
-        if content?.kind == .thread { lastThread = new.id }
+        if content?.isMainThread == true { lastThread = new.id }
         persist()
     }
 
@@ -285,7 +303,7 @@ final class Panels: TileTree {
         zoomed = nil
         guard tree.move(id, onto: target, side) else { return }
         focused = id
-        if tree.panel(id)?.content?.kind == .thread { lastThread = id }
+        if tree.panel(id)?.content?.isMainThread == true { lastThread = id }
         persist()
     }
 
@@ -340,7 +358,7 @@ final class Panels: TileTree {
         if let was, let p = focusedPanel, p.content == nil || (p.content?.kind == .thread && p.content?.thread == nil) {
             tree.set(focused, content: .thread(was))
         }
-        lastThread = tree.leaves.first { $0.content?.kind == .thread }?.id
+        lastThread = tree.leaves.first { $0.content?.isMainThread == true }?.id
         persist()
     }
 
@@ -367,7 +385,7 @@ final class Panels: TileTree {
         tree = new
         if tree.panel(focused) == nil { focused = tree.leaves.first { $0.content?.kind == .thread }?.id ?? tree.leaves[0].id }
         if let z = zoomed, tree.panel(z) == nil { zoomed = nil }
-        lastThread = tree.leaves.first { $0.content?.kind == .thread }?.id
+        lastThread = tree.leaves.first { $0.content?.isMainThread == true }?.id
         persist(quietly: true)
     }
 

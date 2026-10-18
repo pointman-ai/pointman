@@ -183,7 +183,14 @@ struct MessageRow: View {
     /// shown whole from the start, with no "Show more" (the post you came to read); a post that
     /// only glows as it arrives still folds, or a long one opens and then jumps shut
     var expanded = false
+    /// the post it answers, as a one-line quote above it (Support/Replies.swift); a tap goes there (`onQuote`)
+    var quote: ReplyQuote? = nil
+    var onQuote: (Int) -> Void = { _ in }
+    /// opens its side thread from the line under it; nil: no line (in the side thread itself)
+    var onSide: (() -> Void)? = nil
+    /// Reply (in its side thread: menu, swipe) and Quote in thread (menu; nil: not offered)
     var onReply: () -> Void = {}
+    var onQuoteInThread: (() -> Void)? = nil
     var onReact: (String) -> Void = { _ in }
     var onEdit: () -> Void = {}
     var onDelete: () -> Void = {}
@@ -233,6 +240,9 @@ struct MessageRow: View {
                         }
                     }
                 }
+                if let quote, !message.deleted {
+                    ReplyQuoteLine(quote: quote) { onQuote(quote.id) }
+                }
                 if message.deleted {
                     Text("Message deleted").font(.subheadline.italic()).foregroundStyle(.secondary)
                 } else if let info = message.spawn {
@@ -274,6 +284,9 @@ struct MessageRow: View {
                 }
                 if !message.reactions.isEmpty {
                     ReactionsRow(reactions: message.reactions, onReact: onReact)
+                }
+                if let side = message.side, let onSide {
+                    SideThreadLine(side: side, onOpen: onSide)
                 }
                 if message.replyCount > 0 && !inThread {
                     NavigationLink(value: Route.thread(message.id)) {
@@ -338,7 +351,19 @@ struct MessageRow: View {
             } label: { Label("More reactions", systemImage: "face.smiling") }
         }
         Button { onReply() } label: {
-            Label(inThread ? "Reply" : "Reply in thread", systemImage: "arrowshape.turn.up.left")
+            Label(inThread ? (message.sideOf == nil ? "Reply in side thread" : "Reply") : "Reply in thread",
+                  systemImage: "arrowshape.turn.up.left")
+        }
+        if let onQuoteInThread, !message.deleted {
+            Button { onQuoteInThread() } label: { Label("Quote in thread", systemImage: "quote.opening") }
+        }
+        if inThread, message.side != nil, let on = model.following(Replies.root(of: message)) {
+            Button {
+                Task {
+                    do { try await model.setFollowing(Replies.root(of: message), !on) }
+                    catch { model.notice = "Couldn't \(on ? "unfollow" : "follow"): \(error.localizedDescription)" }
+                }
+            } label: { Label(on ? "Unfollow side thread" : "Follow side thread", systemImage: on ? "bell.slash" : "bell") }
         }
         Button { copy(message.body, "Copied the post") } label: { Label("Copy text", systemImage: "doc.on.doc") }
         let tables = PostSegments.tables(message.body)

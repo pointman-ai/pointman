@@ -47,6 +47,8 @@ struct ThreadView: View {
     }
     @State private var text = ""
     @State private var pending: [PendingUpload] = []
+    /// Quote in Thread: the post the next reply answers, its quote over the box (Support/Replies.swift)
+    @State private var answer: PostAnswer?
     @State private var failure: LoadFailure?
     @State private var runs: [AgentRun] = []
     @State private var present: [Presence] = []
@@ -130,6 +132,10 @@ struct ThreadView: View {
                         ThreadPostRow(row: row, happened: placed.before[m.id] ?? [], newCount: newCount,
                                       highlighted: m.id == focus, selected: postsFocused && m.id == selected,
                                       reacting: reacting && postsFocused && m.id == selected,
+                                      onQuote: { id in jump(to: id, proxy) },
+                                      onSide: { openSide(m) },
+                                      onReply: { openSide(m) },
+                                      onQuoteInThread: { quoteInThread(m) },
                                       onReact: { e in Task { await react(m, e) } },
                                       onEdit: { editing = m },
                                       onDelete: { Task { await remove(m) } })
@@ -149,7 +155,7 @@ struct ThreadView: View {
                     if !placed.after.isEmpty {
                         VStack(alignment: .leading, spacing: 0) { ForEach(placed.after) { $0.view } }
                     }
-                    ForEach(model.outbox[threadId] ?? []) { post in
+                    ForEach((model.outbox[threadId] ?? []).filter { Replies.inMainStream($0.answer) }) { post in
                         OutgoingRow(post: post, me: model.me,
                                     onRetry: { Task { await deliver(post.id) } },
                                     onEdit: { edit(post) },
@@ -224,7 +230,8 @@ struct ThreadView: View {
                     .accessibilityHidden(true)
             }
             .onChange(of: nav?.postsFocus) { _, now in
-                guard now == true, let nav, nav.thread == threadId else { return }
+                // its side thread's panel focused: the keys are that panel's (Support/SideThread.swift)
+                guard now == true, let nav, nav.thread == threadId, nav.panels.focusedPanel?.content?.root == nil else { return }
                 nav.postsFocus = false
                 guard !posts.isEmpty else { return }
                 if selected == nil || !posts.contains(where: { $0.id == selected }) { selected = posts.last?.id }
@@ -248,6 +255,10 @@ struct ThreadView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 VStack(spacing: 0) {
                     atWork
+                    if answer != nil {
+                        AnswerBar(answer: $answer).padding(.horizontal, 16).padding(.top, 8)
+                            .frame(maxWidth: .infinity).skyEdgeBackground(top: false)
+                    }
                     Composer(text: $text, pending: $pending, placeholder: lead == nil ? "Reply to \(thread?.title ?? "the thread")" : "Comment on \(title ?? "it")",
                              sending: false, mentions: MentionContext(thread: threadId, channel: thread?.channelId),
                              onEditLast: {
@@ -386,6 +397,9 @@ struct ThreadView: View {
             }
             .onChange(of: model.removed[threadId]) { _, now in
                 if let changed = ThreadPages.changed(posts, edited: [], removed: now ?? []) { posts = changed }
+            }
+            .onChange(of: model.sides) { _, sides in        // a root's side-thread line, as side.updated says
+                if let changed = Replies.applying(sides, to: posts) { posts = changed }
             }
             .onChange(of: model.runRevs[threadId]) { _, _ in runsChanged += 1 }
             .onChange(of: model.liveRuns[threadId]) { old, new in          // the runs as their events say
@@ -713,10 +727,10 @@ struct ThreadView: View {
             if mine { editing = m } else { model.notice = "You can only edit your own posts" }
         case "post.delete":
             if mine { deleting = m } else { model.notice = "You can only delete your own posts" }
-        case "post.reply":
-            text = PostActions.reply(to: m, me: model.me?.id, draft: text)
-            postsFocused = false
-            nav?.replyFocus = true
+        case "post.reply": openSide(m)
+        case "post.quote":
+            if m.sideOf == nil { quoteInThread(m) } else { openSide(m) }
+        case "post.follow": Task { await toggleFollow(m) }
         case "post.copy_link":
             Pasteboard.copy(PostActions.link(m))
             model.notice = "Copied the post's link"
@@ -781,7 +795,43 @@ struct ThreadView: View {
         guard !body.isEmpty || !files.isEmpty || !uploads.isEmpty else { return nil }
         text = ""
         pending = []
-        return model.queue(body, files: files, uploads: uploads, in: threadId)
+        defer { answer = nil }
+        return model.queue(body, files: files, uploads: uploads, answer: answer, in: threadId)
+    }
+
+    // MARK: replies (Support/Replies.swift)
+
+    /// A post's side thread, beside the thread, its reply box ready (Reply, Return, the line under a root).
+    private func openSide(_ m: Message) {
+        postsFocused = false
+        SideThreads.open(SideRef(thread: threadId, root: Replies.root(of: m)))
+    }
+
+    /// Quote in Thread: the reply box answers the post in the main stream, its quote over the box.
+    private func quoteInThread(_ m: Message) {
+        answer = Replies.quoteInThread(m)
+        postsFocused = false
+        nav?.replyFocus = true
+    }
+
+    /// A quote's tap: to the post it quotes, here or (in a side thread) beside the thread.
+    private func jump(to id: Int, _ proxy: ScrollViewProxy) {
+        if posts.contains(where: { $0.id == id }) {
+            following = false
+            withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
+        } else {
+            nav?.show(thread: threadId, focus: id)
+        }
+    }
+
+    private func toggleFollow(_ m: Message) async {
+        let root = Replies.root(of: m)
+        if model.follows == nil { await model.loadFollows() }
+        guard let on = model.following(root) else { return }
+        do {
+            try await model.setFollowing(root, !on)
+            model.notice = on ? "Stopped following its side thread" : "Following its side thread: replies come to your inbox"
+        } catch { model.notice = "Couldn't \(on ? "unfollow" : "follow"): \(error.localizedDescription)" }
     }
 
     private func deliver(_ id: UUID) async {
@@ -973,6 +1023,10 @@ private struct ThreadPostRow: View, Equatable {
     let highlighted: Bool
     let selected: Bool
     let reacting: Bool
+    let onQuote: (Int) -> Void
+    let onSide: () -> Void
+    let onReply: () -> Void
+    let onQuoteInThread: () -> Void
     let onReact: (String) -> Void
     let onEdit: () -> Void
     let onDelete: () -> Void
@@ -991,6 +1045,8 @@ private struct ThreadPostRow: View, Equatable {
             if row.firstUnread { NewPostsDivider(count: newCount) }
             ForEach(happened) { $0.view }
             MessageRow(message: m, showHeader: row.showHeader, highlighted: highlighted, selected: selected,
+                       quote: m.replyQuote, onQuote: onQuote, onSide: onSide, onReply: onReply,
+                       onQuoteInThread: m.sideOf == nil ? onQuoteInThread : nil,
                        onReact: onReact, onEdit: onEdit, onDelete: onDelete)
                 .overlay(alignment: .bottomTrailing) {
                     if reacting { ReactKeysHint().padding(.trailing, 16) }

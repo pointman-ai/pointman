@@ -1887,6 +1887,137 @@ struct SmokeBodyStub: ClientTransport {
           "handled in the app \(kept), panels \(panels) → \(nav.panels.tree.leaves.count)")
 }
 
+/// Core for the replies' checks: a side thread's posts, a reply (its body kept), follows and reads, each request noted.
+struct ReplySmokeStub: ClientTransport {
+    let sent: Locked<[String]>
+    let bodies: Locked<[String]>
+    let answer: @Sendable (_ method: String, _ path: String) -> (Int, Data)
+
+    func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
+        let path = baseURL.path + (request.path ?? "")
+        sent.withLock { $0.append("\(request.method.rawValue) \(path)") }
+        if operationID == "reply", let body, let data = try? await Data(collecting: body, upTo: 1 << 16),   // compact, keys sorted
+           let value = try? JSONSerialization.jsonObject(with: data),
+           let sorted = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) {
+            bodies.withLock { $0.append(String(decoding: sorted, as: UTF8.self)) }
+        }
+        let (status, data) = answer(request.method.rawValue, path)
+        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(data))
+    }
+}
+
+/// Replies and side threads by keys (docs/dev/replies.md; keyboard-only, 5179 [5994]): Return on a post opens its side
+/// thread beside the thread, typing into its reply box, and a reply there goes in that side thread; Q quotes a post in
+/// the thread itself; F follows a post's side thread.
+@MainActor func replyChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
+    let now = Date().timeIntervalSince1970
+    model.adoptConfig(AppConfig(version: 900, values: [AppConfig.vimKey: .bool(false)]))   // Return sends
+    let james = member(9, "james", "James Briggs", kind: "human"), agent = member(5, "configurate", "Configurate")
+    let thread = decode(ForumThread.self, ["id": 107, "channel_id": 3, "title": "Side threads", "author": james,
+                                           "created_at": now - 86_400, "kind": "thread", "last_post_at": now, "reply_count": 2,
+                                           "unread": 0, "mentions": 0, "preview": "", "attachments": [], "attachment_count": 0])
+    func post(_ id: Int, _ by: [String: Any], _ body: String, _ extra: [String: Any] = [:]) -> [String: Any] {
+        var p: [String: Any] = ["id": id, "channel_id": 3, "thread_id": 107, "author": by, "body": body, "kind": "message", "meta": [:],
+                                "created_at": now - 300 + Double(id - 1070), "deleted": false, "reply_count": 0, "attachments": [],
+                                "attachment_count": 0, "reactions": [], "mentions": []]
+        p.merge(extra) { _, new in new }
+        return p
+    }
+    let root = post(1070, agent, "Should the inbox show every post?",
+                    ["side": ["count": 1, "last_at": now - 60, "last_id": 1075, "people": ["james"], "unread": 1]])
+    let quoted = post(1071, james, "No: what's for you.",
+                      ["reply_to": 1070, "reply_quote": ["id": 1070, "handle": "configurate", "name": "Configurate", "text": "Should the inbox show every post?"]])
+    model.threadCache[107] = ThreadDetail(thread: thread, posts: [decode(Message.self, root), decode(Message.self, quoted)])
+    let sent = Locked<[String]>([]), bodies = Locked<[String]>([])
+    let author = #"{"id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "human"}"#
+    let agentOut = #"{"id": "mem_5", "handle": "configurate", "name": "Configurate", "kind": "agent"}"#
+    @Sendable func postOut(_ id: Int, _ text: String, by: String, extra: String = "") -> String {
+        #"{"id": "post_\#(id)", "thread": "thr_107", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "2026-10-18T06:00:00Z"\#(extra)}"#
+    }
+    guard let api = model.api else { check("replies: an API", false); return }
+    BoardV1.answer(api, with: ReplySmokeStub(sent: sent, bodies: bodies) { method, path in
+        if path.hasSuffix("/me") {
+            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+        }
+        if method == "GET", path.contains("/threads/thr_107/posts"), path.contains("side_of=post_1070") {
+            let items = [postOut(1070, "Should the inbox show every post?", by: agentOut),
+                         postOut(1075, "Only what's for you.", by: author, extra: #", "side_of": "post_1070", "reply_to": "post_1070""#)]
+            return (200, Data(#"{"items": [\#(items.joined(separator: ", "))]}"#.utf8))
+        }
+        if method == "POST", path.hasSuffix("/threads/thr_107/posts") {
+            return (201, Data(postOut(1080, "sent", by: author).utf8))
+        }
+        if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
+        if method == "PUT", path.hasSuffix("/posts/post_1070/follow") {
+            let t = #"{"id": "thr_107", "channel": "ch_3", "title": "Side threads", "created_at": "2026-10-18T05:00:00Z", "replies": 2}"#
+            return (200, Data(#"{"root": \#(postOut(1070, "Should the inbox show every post?", by: agentOut)), "thread": \#(t), "reason": "manual", "followed_at": "2026-10-18T06:00:00Z"}"#.utf8))
+        }
+        if method == "POST", path.hasSuffix("/read") { return (204, Data()) }
+        return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+    })
+    _ = try? await model.workspaceID(BoardV1(api))
+    if nav.panels.zoomed != nil { nav.panels.toggleZoom() }
+    if let main = nav.panels.tree.leaves.first(where: { $0.content?.isMainThread == true }) { nav.panels.focus(main.id) }
+    nav.panels.show(thread: 107)
+    nav.show(thread: 107)
+    window.makeFirstResponder(nil)
+    await settle(1.2)
+    @MainActor func sideOpen() -> Bool { nav.panels.focusedPanel?.content == .side(107, root: 1070) }
+    @MainActor func replyBox() -> NSTextView? { textView(window).flatMap { $0.isFieldEditor ? $0 : nil } }
+    @MainActor func typeText(_ text: String) async {
+        for c in text { await press(c == " " ? "space" : String(c), window: window, gap: 0.05) }
+    }
+
+    // Return on the root: its side thread opens beside the thread, asks core for it, and takes the typing
+    nav.postsFocus = true
+    await settle(0.5)
+    await press("k", window: window)                                         // from the newest post up to the root
+    await press("enter", window: window)
+    for _ in 0..<20 where !sideOpen() { await settle(0.25) }
+    for _ in 0..<12 where replyBox() == nil { await settle(0.25) }
+    let asked = sent.withLock { $0 }.contains { $0.hasPrefix("GET") && $0.contains("side_of=post_1070") }
+    check("Return on a post opens its side thread beside the thread, its reply box typing",
+          sideOpen() && nav.panels.count >= 2 && asked && replyBox() != nil,
+          "focused \(String(describing: nav.panels.focusedPanel?.content)), panels \(nav.panels.count), asked \(asked), first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+
+    // a reply typed there goes in that side thread, answering its root
+    await typeText("on it")
+    await press("enter", window: window)
+    for _ in 0..<20 where bodies.withLock({ $0.isEmpty }) { await settle(0.25) }
+    let sideBody = bodies.withLock { $0.first } ?? ""
+    check("a reply in the side thread is posted in it, answering its root",
+          sideBody.contains(#""side_of":"post_1070""#) && sideBody.contains(#""reply_to":"post_1070""#) && sideBody.contains("on it"),
+          "body \(sideBody)")
+
+    // Q on a post in the thread: the thread's reply box answers it there, with its quote
+    if let main = nav.panels.tree.leaves.first(where: { $0.content == .thread(107) }) { nav.panels.focus(main.id) }
+    window.makeFirstResponder(nil)
+    await settle(0.6)
+    nav.postsFocus = true
+    await settle(0.5)
+    await press("q", window: window)                                         // the newest post: James's
+    for _ in 0..<12 where replyBox() == nil { await settle(0.25) }
+    await typeText("quoted")
+    await press("enter", window: window)
+    for _ in 0..<20 where bodies.withLock({ $0.count < 2 }) { await settle(0.25) }
+    let quoteBody = bodies.withLock { $0.count > 1 ? $0[1] : "" }
+    check("Q quotes the selected post in the thread itself, not in a side thread",
+          quoteBody.contains(#""reply_to":"post_1071""#) && !quoteBody.contains("side_of") && quoteBody.contains("quoted"),
+          "body \(quoteBody), focused \(String(describing: nav.panels.focusedPanel?.content))")
+
+    // F on the root follows its side thread
+    window.makeFirstResponder(nil)
+    await settle(0.4)
+    nav.postsFocus = true
+    await settle(0.5)
+    await press("k", window: window)
+    await press("f", window: window)
+    for _ in 0..<20 where !sent.withLock({ $0.contains { $0.hasPrefix("PUT") && $0.hasSuffix("/posts/post_1070/follow") } }) { await settle(0.25) }
+    let followed = sent.withLock { $0.contains { $0.hasPrefix("PUT") && $0.hasSuffix("/posts/post_1070/follow") } }
+    check("F follows the selected post's side thread", followed,
+          "sent \(sent.withLock { $0.filter { $0.contains("follow") } })")
+}
+
 Task { @MainActor in
     let now = Date().timeIntervalSince1970
     // its own settings only, and none from the last run (a draft kept in the reply box, panels, yours)
@@ -1962,6 +2093,10 @@ Task { @MainActor in
         await marketplaceChecks(model: model, nav: nav, window: window)
         consoleLinkCheck(nav: nav)
         await thisMacDownloadChecks(model: model)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "replies" {       // just these: KEYS_SMOKE_ONLY=replies
+        await replyChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "video" {         // just these: KEYS_SMOKE_ONLY=video
@@ -3734,6 +3869,7 @@ Task { @MainActor in
         await marketplaceChecks(model: model, nav: nav, window: window)
         consoleLinkCheck(nav: nav)
         await thisMacDownloadChecks(model: model)
+        await replyChecks(model: model, nav: nav, window: window)
 
         let failed = results.filter { !$0.1 }
         print("\(results.count - failed.count) of \(results.count) passed")

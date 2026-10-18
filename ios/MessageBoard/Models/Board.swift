@@ -389,6 +389,15 @@ struct Message: Codable, Hashable, Identifiable {
     var question: SessionQuestion? = nil
     /// a permission rule asked for in a machine's ~/.claude/settings.json, approved signed (Support/PermissionCard.swift)
     var permission: PermissionRequest? = nil
+    /// what it answers, and that post's start to draw as a quote above it (docs/dev/replies.md, Support/Replies.swift)
+    var replyTo: Int? = nil
+    var replyQuote: ReplyQuote? = nil
+    /// the main-stream post whose side thread it's in; nil: the thread's main stream
+    var sideOf: Int? = nil
+    /// a side-thread post shown in the main stream too
+    var alsoInThread: Bool? = nil
+    /// a side thread's root: its replies (none until it has one)
+    var side: SideInfo? = nil
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }
@@ -734,6 +743,37 @@ struct ProfilePost: Identifiable {
     let threadTitle: String?
     let channel: String?        // nil: a DM
     var id: Int { message.id }
+}
+
+/// The post a reply answers, as its quote draws it: who wrote it and its first 140 characters ("" once
+/// it's deleted).
+struct ReplyQuote: Codable, Hashable {
+    let id: Int
+    let handle: String
+    let name: String
+    let text: String
+}
+
+/// A side thread's replies, on its root: how many, the newest, who replied (at most 5 handles) and how
+/// many you haven't read.
+struct SideInfo: Codable, Hashable {
+    let count: Int
+    let lastAt: Double?
+    let lastId: Int?
+    let people: [String]
+    var unread: Int
+}
+
+/// A side thread you follow (GET …/follows): its root, the thread it's in, its newest reply, what you
+/// haven't read, whether you're done with it, and why you follow it (started, replied, mentioned, manual).
+struct SideFollow: Hashable, Identifiable {
+    let root: Message
+    let thread: ForumThread
+    let latest: Message?
+    var unread: Int
+    var done: Bool
+    let reason: String
+    var id: Int { root.id }
 }
 
 struct InboxItem: Codable, Hashable, Identifiable {

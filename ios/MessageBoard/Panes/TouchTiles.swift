@@ -110,12 +110,14 @@ final class TouchTiles: TileTree {
     /// the focused panel if it holds a thread (or nothing yet), else the first thread panel, else the
     /// focused one.
     func show(thread id: Int) {
+        if focusedPanel?.content?.root != nil, focusedPanel?.content?.thread == id { return }   // its side thread's tile
         if let there = tree.leaves.first(where: { $0.content == .thread(id) }) {
             focus(there.id)
             return
         }
-        let kind = focusedPanel?.content?.kind
-        let target = kind == nil || kind == .thread ? focused : tree.leaves.first { $0.content?.kind == .thread }?.id ?? focused
+        let content = focusedPanel?.content
+        let target = content == nil || content?.isMainThread == true ? focused
+            : tree.leaves.first { $0.content?.isMainThread == true }?.id ?? focused
         tree.set(target, content: .thread(id))
         paths[target] = nil
         if target != focused { take(target) }
@@ -149,6 +151,20 @@ final class TouchTiles: TileTree {
     /// by it where there's room, and in front (on the iPhone the stack comes up on it).
     func newPane(_ content: PanelContent) {
         if focusedPanel?.content == nil { set(focused, content: content) } else { open(content) }
+        if stacked { stackShown = true }
+    }
+
+    /// A post's side thread (docs/dev/replies.md), beside its thread, as on the Mac: in the side tile that thread has
+    /// open already (on this root now), else a new tile by the thread where there's room. It takes the focus; on the
+    /// iPhone the stack comes up on it.
+    func openSide(_ ref: SideRef) {
+        let content = PanelContent.side(ref.thread, root: ref.root)
+        if let there = tree.leaves.first(where: { $0.content?.root != nil && $0.content?.thread == ref.thread }) {
+            if there.content != content { set(there.id, content: content) }
+            focus(there.id)
+        } else {
+            open(content, from: tree.leaves.first { $0.content == .thread(ref.thread) }?.id)
+        }
         if stacked { stackShown = true }
     }
 

@@ -190,6 +190,10 @@ targets:
         group: Shared
       - path: ../ios/MessageBoard/Support/ThreadPages.swift
         group: Shared
+      - path: ../ios/MessageBoard/Support/Replies.swift
+        group: Shared
+      - path: ../ios/MessageBoard/Support/SideThread.swift
+        group: Shared
       - path: ../ios/MessageBoard/Support/Projects.swift
         group: Shared
       - path: ../ios/MessageBoard/Support/ProjectBoard.swift

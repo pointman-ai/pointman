@@ -28,7 +28,9 @@ struct TileContent: View {
         case nil:
             TileChooser(panel: panel)
         case .thread?:
-            if let thread = panel.content?.thread {
+            if let thread = panel.content?.thread, let root = panel.content?.root {
+                SideThreadView(thread: thread, root: root).id(root)       // a side thread (Support/SideThread.swift)
+            } else if let thread = panel.content?.thread {
                 ThreadView(threadId: thread, focus: focusPost(thread)).id(thread)
             } else {
                 ContentUnavailableView("Pick a thread", systemImage: "bubble.left",
@@ -81,6 +83,7 @@ enum TileTitles {
     static func title(_ content: PanelContent?, model: AppModel) -> String {
         guard let content else { return "New panel" }
         switch content.kind {
+        case .thread where content.root != nil: return "Side thread"
         case .thread: return content.thread.map { model.knownThread($0)?.title ?? "Thread \($0)" } ?? "Thread"
         case .file, .artifact: return content.title ?? content.asset.map { "\(content.kind.title) \($0)" } ?? content.kind.title
         case .page: return content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title

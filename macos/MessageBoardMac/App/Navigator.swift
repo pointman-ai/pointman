@@ -101,6 +101,9 @@ final class Navigator {
             if let focus { show(thread: focus) } else { thread = nil; detailPath = [] }
         case .thread(let id, let focus):
             show(thread: id, focus: focus)
+        case .side(let thread, let root):               // its thread at the root, the side thread beside it
+            show(thread: thread, focus: root)
+            NotificationCenter.default.post(name: .openSideThread, object: SideRef(thread: thread, root: root))
         case .asset, .message, .profile, .doc:
             detailPath.append(route)
         case .project(let key):

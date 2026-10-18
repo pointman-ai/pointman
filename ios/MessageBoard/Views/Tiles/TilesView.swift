@@ -68,6 +68,11 @@ struct TilesView: View {
             .onChange(of: room.size, initial: true) { _, size in tiles.room = size }   // where a new tile goes
         }
         .background { TileKeys() }
+        // a post's side thread (Reply, its line): a tile beside its thread
+        .onReceive(NotificationCenter.default.publisher(for: .openSideThread)) { note in
+            guard let ref = note.object as? SideRef else { return }
+            withAnimation(Self.spring) { tiles.openSide(ref) }
+        }
         .background {
             if multi {
                 // see-through panels (`app.panes.opacity`) show the theme's backdrop, its scene with Background on

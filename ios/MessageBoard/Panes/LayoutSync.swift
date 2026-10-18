@@ -135,6 +135,7 @@ final class LayoutSync {
         case .pane(let s) where s.kind == "thread":
             var raw = s.raw
             raw["thread"] = nil
+            if raw["root"] != nil { raw["root"] = .bool(true) }     // a side thread's panel, whichever root it's on
             return .pane(PaneLayout.Spec(raw))
         case .pane:
             return n

@@ -230,9 +230,37 @@ struct API {
         try await v1.threadFiles(id, in: try await ws())
     }
 
-    func reply(in thread: Int, body: String, attachments: [(Int, Int?)] = []) async throws -> Message {
-        let p = try await v1.reply(in: "thr_\(thread)", ws: try await ws(), text: body, files: attachments.map { "file_\($0.0)" })
+    func reply(in thread: Int, body: String, attachments: [(Int, Int?)] = [], answer: PostAnswer? = nil) async throws -> Message {
+        let p = try await v1.reply(in: "thr_\(thread)", ws: try await ws(), text: body, files: attachments.map { "file_\($0.0)" },
+                                   answer: answer)
         return try V1Models.message(p).orThrow()
+    }
+
+    // MARK: side threads (docs/dev/replies.md, Support/Replies.swift)
+
+    /// A side thread: its root, then its replies in time order (every page of them).
+    func sideThread(_ root: Int, in thread: Int) async throws -> [Message] {
+        let ws = try await ws()
+        var out: [Message] = []
+        var after: String?
+        repeat {
+            let page = try await v1.sidePosts("thr_\(thread)", root: "post_\(root)", in: ws, after: after)
+            out += page.items.compactMap { V1Models.message($0) }
+            after = page.next
+        } while after != nil && out.count < 2000
+        return out
+    }
+
+    func follow(_ root: Int, on: Bool) async throws {
+        try await v1.follow("post_\(root)", in: try await ws(), on: on)
+    }
+
+    func followDone(_ root: Int) async throws {
+        try await v1.followDone("post_\(root)", in: try await ws())
+    }
+
+    func follows(unread: Bool = false) async throws -> [SideFollow] {
+        try await v1.follows(in: try await ws(), unread: unread).compactMap(V1Models.follow)
     }
 
     func markThreadRead(_ id: Int, upTo message: Int? = nil) async throws {

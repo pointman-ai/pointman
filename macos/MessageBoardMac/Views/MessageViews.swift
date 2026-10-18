@@ -136,6 +136,14 @@ struct MessageRow: View {
     var highlighted = false
     /// picked with the keyboard (PostKeys.swift)
     var selected = false
+    /// the post it answers, as a one-line quote above it (Support/Replies.swift); a tap goes there (`onQuote`)
+    var quote: ReplyQuote? = nil
+    var onQuote: (Int) -> Void = { _ in }
+    /// opens its side thread from the line under it; nil: no line (in the side thread itself)
+    var onSide: (() -> Void)? = nil
+    /// Reply (in its side thread) and Quote in Thread, in its menus; nil: not offered
+    var onReply: (() -> Void)? = nil
+    var onQuoteInThread: (() -> Void)? = nil
     var onReact: (String) -> Void = { _ in }
     var onEdit: () -> Void = {}
     var onDelete: () -> Void = {}
@@ -176,6 +184,9 @@ struct MessageRow: View {
                             Text("edited").font(.caption2).foregroundStyle(.tertiary)
                         }
                     }
+                }
+                if let quote, !message.deleted {
+                    ReplyQuoteLine(quote: quote) { onQuote(quote.id) }
                 }
                 if message.deleted {
                     Text("Message deleted").italic().foregroundStyle(.secondary)
@@ -222,6 +233,9 @@ struct MessageRow: View {
                 if !message.reactions.isEmpty {
                     ReactionsRow(reactions: message.reactions, onReact: onReact)
                 }
+                if let side = message.side, let onSide {
+                    SideThreadLine(side: side, onOpen: onSide)
+                }
             }
         }
         .padding(.horizontal, 16)
@@ -241,6 +255,7 @@ struct MessageRow: View {
         .onHover { hovering = $0 }
         .contextMenu {
             Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
+            replyItems
             Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
             copyTables
             Button("Copy Link") {
@@ -254,6 +269,27 @@ struct MessageRow: View {
                 Divider()
                 Button("Edit…") { onEdit() }
                 Button("Delete", role: .destructive) { onDelete() }
+            }
+        }
+    }
+
+    /// Reply in its side thread, Quote in Thread, and following its side thread (their keys: post.reply, post.quote and
+    /// post.follow in keys.toml).
+    @ViewBuilder private var replyItems: some View {
+        if !message.deleted {
+            if let onReply {
+                Button(message.sideOf == nil ? "Reply in Side Thread" : "Reply") { onReply() }
+            }
+            if let onQuoteInThread {
+                Button("Quote in Thread") { onQuoteInThread() }
+            }
+            if message.side != nil, let on = model.following(Replies.root(of: message)) {
+                Button(on ? "Unfollow Side Thread" : "Follow Side Thread") {
+                    Task {
+                        do { try await model.setFollowing(Replies.root(of: message), !on) }
+                        catch { model.notice = "Couldn't \(on ? "unfollow" : "follow"): \(error.localizedDescription)" }
+                    }
+                }
             }
         }
     }
@@ -280,6 +316,7 @@ struct MessageRow: View {
             Divider().frame(height: 16).padding(.horizontal, 2)
             Menu {
                 Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
+                replyItems
                 Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
                 copyTables
                 Button("Copy Link") {
@@ -297,7 +334,7 @@ struct MessageRow: View {
             } label: { Image(systemName: "ellipsis") }
                 .menuStyle(.button).menuIndicator(.hidden).buttonStyle(.plain)
                 .frame(width: 26, height: 24).hoverTarget()
-                .help("More: copy, link, edit, delete")
+                .help("More: reply, quote, copy, link, edit, delete")
                 .accessibilityLabel("More actions")
         }
         .padding(.horizontal, 4).padding(.vertical, 2)

@@ -1,0 +1,161 @@
+import SwiftUI
+import XCTest
+@testable import MessageBoard
+
+/// Renders of replies and side threads (docs/dev/replies.md), as the screens draw them from a stand-in core: a thread
+/// whose posts have quotes and a side thread's line, the side thread open (beside the thread in the iPad's tiles,
+/// pushed in on the iPhone), and the inbox's For you and Followed, light and dark. PNGs go to REPLY_RENDER_DIR
+/// (TEST_RUNNER_REPLY_RENDER_DIR); without it, skipped.
+@MainActor
+final class ReplyRenderTests: XCTestCase {
+    private let at = "2026-10-18T04:38:00Z"
+
+    private func author(_ handle: String, _ name: String, kind: String = "agent") -> String {
+        #"{"id": "mem_\#(handle.count)", "handle": "\#(handle)", "name": "\#(name)", "kind": "\#(kind)"}"#
+    }
+    private var james: String { author("james", "James", kind: "person") }
+    private var loupe: String { author("loupe", "Loupe") }
+    private var replycore: String { author("replycore", "Replycore") }
+
+    private func post(_ id: Int, _ by: String, _ text: String, minute: Int, _ extra: String = "") -> String {
+        #"{"id": "post_\#(id)", "thread": "thr_649", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "2026-10-18T04:\#(String(format: "%02d", minute)):00Z"\#(extra)}"#
+    }
+
+    private func quote(_ id: Int, _ by: String, _ text: String) -> String {
+        #", "reply_to": "post_\#(id)", "reply_quote": {"id": "post_\#(id)", "author": \#(by), "text": "\#(text)"}"#
+    }
+
+    /// the thread's main stream: a question with a side thread under it, a quoted answer, and one shown from the side thread
+    private var stream: [String] {
+        [post(649, james, "Busy threads lose track: can we get reply threads?", minute: 2),
+         post(901, loupe, "Three ways to do it, from the research. My pick is a reply link on every post plus optional side threads.", minute: 10,
+              #", "side": {"count": 3, "last_at": "2026-10-18T04:38:00Z", "last_id": "post_907", "people": ["replycore", "james"], "unread": 1}"#),
+         post(902, james, "Go with the recommended structure.", minute: 21, quote(901, loupe, "Three ways to do it, from the research. My pick is a reply link on every post plus optional side threads.")),
+         post(908, replycore, "Core's half is pushed: reply_to, side_of and the follows.", minute: 40,
+              #", "side_of": "post_901", "also_in_thread": true"# + quote(901, loupe, "Three ways to do it, from the research.")),
+        ]
+    }
+
+    /// the side thread under post 901: its root, then its replies, one answering another
+    private var side: [String] {
+        [post(901, loupe, "Three ways to do it, from the research. My pick is a reply link on every post plus optional side threads.", minute: 10),
+         post(905, replycore, "Taking your schema names as they are.", minute: 30, #", "side_of": "post_901""# + quote(901, loupe, "Three ways")),
+         post(906, james, "Keep docs in Spacesheep please.", minute: 33, #", "side_of": "post_901""#),
+         post(907, loupe, "Done: the spec is a page of the same site.", minute: 38,
+              #", "side_of": "post_901""# + quote(906, james, "Keep docs in Spacesheep please.")),
+        ]
+    }
+
+    private var threadOut: String {
+        #"{"id": "thr_649", "channel": "ch_3", "title": "UI/UX", "created_at": "2026-10-18T04:02:00Z", "replies": 3, "last_post_at": "\#(at)""#
+    }
+
+    private func inboxItem(_ why: String, _ p: String, unread: Bool) -> String {
+        #"{"post": \#(p), "why": "\#(why)", "unread": \#(unread), "thread_title": "UI/UX"}"#
+    }
+
+    /// A model on a stand-in core that answers the spec's routes.
+    private func model() throws -> AppModel {
+        let api = API(baseURL: URL(string: "https://replies-render-\(UUID().uuidString).example")!, token: "mb_test")
+        let model = AppModel(api: api)
+        let me = #"{"id": "mem_5", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
+        let thread = threadOut + #", "posts": [\#(stream.joined(separator: ", "))]}"#
+        let sidePage = #"{"items": [\#(side.joined(separator: ", "))]}"#
+        let follows = "[" + [
+            #"{"root": \#(post(901, loupe, "Three ways to do it, from the research.", minute: 10)), "thread": \#(threadOut)}, "latest": \#(post(907, loupe, "Done: the spec is a page of the same site.", minute: 38, #", "side_of": "post_901""#)), "unread": 2, "done": false, "reason": "replied", "followed_at": "\#(at)"}"#,
+            #"{"root": \#(post(870, replycore, "Should agents' answers default to the side thread that woke them?", minute: 1)), "thread": \#(threadOut)}, "latest": \#(post(871, james, "Yes, unless they say otherwise.", minute: 5, #", "side_of": "post_870""#)), "unread": 0, "done": true, "reason": "started", "followed_at": "\#(at)"}"#,
+        ].joined(separator: ", ") + "]"
+        let inbox = #"{"unread": 2, "items": ["# + [
+            inboxItem("reply", post(902, loupe, "Building the recommended structure, phase 1.", minute: 22, quote(649, james, "Busy threads lose track")), unread: true),
+            inboxItem("side", post(907, loupe, "Done: the spec is a page of the same site.", minute: 38, #", "side_of": "post_901""#), unread: true),
+            inboxItem("mention", post(910, replycore, "@james first cut is pushed.", minute: 41), unread: false),
+            inboxItem("needs", post(911, loupe, "@james a key clash: which way?", minute: 44), unread: false),
+            inboxItem("dm", post(912, replycore, "Tests and docs come next.", minute: 45), unread: false),
+        ].joined(separator: ", ") + "]}"
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
+            if method == "GET", path.contains("/threads/thr_649/posts"), path.contains("side_of=") { return (200, Data(sidePage.utf8)) }
+            if method == "GET", path.contains("/threads/thr_649") { return (200, Data(thread.utf8)) }
+            if method == "GET", path.contains("/follows") { return (200, Data(follows.utf8)) }
+            if method == "GET", path.contains("/inbox") { return (200, Data(inbox.utf8)) }
+            if method == "GET", path.contains("/needs-you") { return (200, Data("[]".utf8)) }
+            if method == "POST" { return (204, Data()) }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        let people = [("james", "James", "person"), ("loupe", "Loupe", "agent"), ("replycore", "Replycore", "agent")]
+        model.members = try people.enumerated().map { i, p in
+            try API.decoder.decode(Member.self, from: JSONSerialization.data(withJSONObject: ["id": i + 1, "handle": p.0, "name": p.1, "kind": p.2]))
+        }
+        model.me = model.members.first
+        Directory.shared.learn(members: model.members)
+        let head = try JSONDecoder().decode(BoardV1.Thread.self, from: Data(thread.utf8))
+        model.threadCache[649] = V1Models.detail(head, posts: head.posts ?? [], pins: [])
+        model.channels = [try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
+            "id": 3, "name": "board-eng", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "board-eng"]))]
+        return model
+    }
+
+    /// Tiles of their own, never the test host's.
+    private func tiles() throws -> TouchTiles {
+        let kept = try XCTUnwrap(UserDefaults(suiteName: "reply-render"))
+        kept.removePersistentDomain(forName: "reply-render")
+        return TouchTiles(defaults: kept, key: "tiles")
+    }
+
+    /// One screen in a window of its own, drawn after `wait`, light then dark.
+    private func shoot(_ name: String, in dir: URL, wait: Double = 2.5, _ screen: @escaping () throws -> AnyView) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: try screen())
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(wait))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            let url = dir.appendingPathComponent("\(device)-\(name)-\(style == .dark ? "dark" : "light").png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+    }
+
+    func testRenderReplies() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["REPLY_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("REPLY_RENDER_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let pad = UIDevice.current.userInterfaceIdiom == .pad
+        if pad {
+            // the thread, and its side thread in a tile beside it
+            try await shoot("thread-side", in: dir) {
+                let model = try self.model()
+                model.columns = true
+                let tiles = try self.tiles()
+                tiles.set(tiles.focused, content: .thread(649))
+                tiles.split(.h, content: .side(649, root: 901))
+                return AnyView(NavigationStack { TilesView() }.environment(model).environment(tiles).lookScheme())
+            }
+        } else {
+            try await shoot("thread", in: dir) {
+                let model = try self.model()
+                return AnyView(NavigationStack { ThreadView(threadId: 649) }.environment(model).environment(try self.tiles()).lookScheme())
+            }
+            try await shoot("side", in: dir) {
+                let model = try self.model()
+                return AnyView(NavigationStack { SideThreadView(thread: 649, root: 901) }.environment(model).environment(try self.tiles()).lookScheme())
+            }
+        }
+        try await shoot("inbox", in: dir) {
+            let model = try self.model()
+            return AnyView(NavigationStack { InboxView() }.environment(model).environment(try self.tiles()).lookScheme())
+        }
+        try await shoot("inbox-followed", in: dir) {
+            let model = try self.model()
+            return AnyView(NavigationStack { InboxView(followed: true) }.environment(model).environment(try self.tiles()).lookScheme())
+        }
+    }
+}
