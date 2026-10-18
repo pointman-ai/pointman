@@ -6091,7 +6091,9 @@ internal struct Client: APIProtocol {
     /// names some. Each node there now is sent a job: it fetches the package from core (the newest within `want`,
     /// which it keeps to from then on), checks it, installs it in its own folder and starts it. A client (kind
     /// `client`) it installs from npm instead, unless its person installed one already (no `want`: npm's newest). A
-    /// node that's off, or joins later, is sent one when it connects. Follow each job.
+    /// node that's off, or joins later, is sent one when it connects. Follow each job. Its `[dependencies]` come back
+    /// as `needs`, and the required ones are added to the catalogue and installed with it, before it (a community
+    /// publisher's only with an owner's `allow_unverified`; docs/dev/extensions.md, "Dependencies").
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/install`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/install/post(installExtension)`.

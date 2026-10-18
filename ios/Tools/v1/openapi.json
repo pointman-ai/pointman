@@ -13963,7 +13963,7 @@
   },
   "/workspaces/{ws}/extensions/{ext}/install": {
    "post": {
-    "description": "Add an extension to nodes (owners and admins, or one of the workspace's nodes): every node unless `nodes`\nnames some. Each node there now is sent a job: it fetches the package from core (the newest within `want`,\nwhich it keeps to from then on), checks it, installs it in its own folder and starts it. A client (kind\n`client`) it installs from npm instead, unless its person installed one already (no `want`: npm's newest). A\nnode that's off, or joins later, is sent one when it connects. Follow each job.",
+    "description": "Add an extension to nodes (owners and admins, or one of the workspace's nodes): every node unless `nodes`\nnames some. Each node there now is sent a job: it fetches the package from core (the newest within `want`,\nwhich it keeps to from then on), checks it, installs it in its own folder and starts it. A client (kind\n`client`) it installs from npm instead, unless its person installed one already (no `want`: npm's newest). A\nnode that's off, or joins later, is sent one when it connects. Follow each job. Its `[dependencies]` come back\nas `needs`, and the required ones are added to the catalogue and installed with it, before it (a community\npublisher's only with an owner's `allow_unverified`; docs/dev/extensions.md, \"Dependencies\").",
     "operationId": "installExtension",
     "parameters": [
      {
