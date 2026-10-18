@@ -168,6 +168,12 @@ final class AgentProfilesTests: XCTestCase {
             }), 1100),
             ("spawn", AnyView(Self.composer("/spawn ux2 ")), 520),
             ("spawn-lo", AnyView(Self.composer("/spawn ux2 lo")), 360),
+            ("spawn-card", AnyView(VStack(alignment: .leading, spacing: 12) {
+                SpawnCard(info: SpawnInfo(handle: "ux2", type: "loupe", machine: "studio", status: "setup", by: "james",
+                                          note: "Waiting for its setup card.", setup: .init(approvals: ["apr_1"], who: ["@james"])))
+                SpawnCard(info: SpawnInfo(handle: "ux3", type: "loupe", machine: "mac-m4", status: "ready", by: "james"))
+                Spacer()
+            }.padding().padding(.top, 60)), 260),
             ("setup-card", AnyView(ScrollView {
                 ApprovalCard(approval: SetupCardTests.setup(expires: ApprovalsTests.expiry(23 * 3600), matching: true), showsRoutes: true)
                     .padding()
@@ -296,6 +302,34 @@ final class SetupCardTests: XCTestCase {
         XCTAssertEqual(setup.needs.filter(SetupWords.unverified).map(\.id), ["opendesign"], "community: unverified")
         XCTAssertEqual(SetupWords.warning([setup.needs[0]]),
                        "Open Design is from a publisher Pointman hasn't verified, and nobody here has checked it. Approve only if you trust them.")
+    }
+
+    /// Core's own setup card, from depcore's test run (thread 7431 [13411]): its hash is what this app works out.
+    func testCoresSampleCardMatches() {
+        var a = Approval(id: "apr_1", person: "james", machine: "studio", askedBy: "james", command: "/spawn ux2 loupe studio ~/agents/ux2",
+                         summary: "Set up @ux2 from loupe 0.3.0 on studio: install opendesign",
+                         routes: [.init(method: "POST", path: "/v1/workspaces/ws_1/extensions/opendesign/install")], limit: 1,
+                         requestSHA256: "297d059036cfe17196f520e74f1df83acbf9deec0e3f007425bd91c99ce94ddf", state: "pending",
+                         createdAt: "2026-10-18T12:42:28.839Z", expiresAt: "2026-10-19T12:42:28.839Z")
+        a.kind = "setup"
+        a.setup = .init(profile: "loupe", version: "0.3.0", agent: "ux2", machine: "studio",
+                        needs: [.init(id: "opendesign", kind: "node", required: true, state: "missing", why: "Makes the designs.",
+                                      version: ">=0.1,<1", action: "install", name: "Open Design"),
+                                .init(id: "karpathy", kind: "node", required: false, state: "not_in_catalogue", version: ">=0.3",
+                                      action: "add")],
+                        rules: ["Bash(xcodebuild:*)"], capabilities: [])
+        XCTAssertTrue(a.matchesCard, a.card.text)
+    }
+
+    /// The spawn card while its setup card waits: `status: setup`, and whose devices decide.
+    func testTheSpawnCardWaitsOnItsSetup() throws {
+        let json = #"{"handle": "ux2", "type": "loupe", "machine": "studio", "status": "setup", "by": "loupe", "note": "Waiting for its setup card.", "setup": {"approvals": ["apr_1"], "for": ["@james"]}}"#
+        let info = try JSONDecoder().decode(SpawnInfo.self, from: Data(json.utf8))
+        XCTAssertEqual(info.setup?.approvals, ["apr_1"])
+        XCTAssertEqual(info.setupWaiting, "Waiting on @james to set it up")
+        let bare = try JSONDecoder().decode(SpawnInfo.self, from: Data(#"{"handle": "ux2", "status": "spawning"}"#.utf8))
+        XCTAssertNil(bare.setup)
+        XCTAssertEqual(bare.setupWaiting, "Waiting for its setup")
     }
 
     /// A day to decide, said in hours.
