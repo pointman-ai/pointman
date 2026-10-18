@@ -224,6 +224,36 @@ def listing(repo: str) -> dict | None:
     return card
 
 
+def find(ext: str) -> dict | None:
+    """The index's card for an extension by its id alone, as a dependency names one (dependencies.py, AP4): of those
+    it lists with that id, an official one's, else a verified one's, else a community one's, and only when that tier
+    has one (two publishers' of the same tier: None, as it can't say which). Kept INDEX_TTL seconds, as listing's.
+    IndexDown when it couldn't say."""
+    key, now = f"id:{ext}", time.monotonic()
+    if (hit := _listings.get(key)) is not None and now - hit[0] < INDEX_TTL:
+        return hit[1]
+    try:
+        with index_http() as h:
+            r = h.get(f"{index_url()}/v1/marketplace/extensions", params={"q": ext})
+        items = r.json().get("items") if r.status_code == 200 else None
+    except (httpx.HTTPError, ValueError, AttributeError) as e:
+        raise IndexDown(str(e) or type(e).__name__) from None
+    if not isinstance(items, list):
+        raise IndexDown(f"it answered {r.status_code}")
+    named = [c for c in items if isinstance(c, dict) and c.get("id") == ext and c.get("tier") in TIERS
+             and (m := REPO.match(str(c.get("repo") or ""))) and m["id"] == ext]
+    card = None
+    for tier in TIERS:
+        got = [c for c in named if c["tier"] == tier]
+        if got:
+            card = got[0] if len(got) == 1 else None
+            break
+    if len(_listings) >= INDEX_KEEP:
+        _listings.clear()
+    _listings[key] = (now, card)
+    return card
+
+
 def _vouched(conn, workspace_id: int, repo: str, owner: str, allow_unverified: bool) -> bool:
     """Whether a repo outside MB_EXTENSION_OWNERS comes in, as the index says (docs/dev/marketplace.md, "Installing
     from it"): official and verified ones do; a community one with `allow_unverified` (an owner's or admin's, never a

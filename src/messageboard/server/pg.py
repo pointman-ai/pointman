@@ -2834,6 +2834,11 @@ CREATE TABLE IF NOT EXISTS approvals (
     calls text NOT NULL DEFAULT '[]'
 );
 CREATE INDEX IF NOT EXISTS approvals_person ON approvals(person_id, id);
+-- core's setup cards for spawns from agent profiles (AP4, MB-402; thread 7431 [13370]): kind 'setup', `setup` the
+-- JSON the card shows (and its hash covers), `plan` the JSON list of calls Allow runs, {method, path, body}
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'command';
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS setup text;
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS plan text;
 CREATE OR REPLACE FUNCTION events_approval() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO events (at, workspace_id, member_id, kind, subject)

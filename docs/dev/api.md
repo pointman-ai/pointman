@@ -326,6 +326,19 @@ POST /api/threads/1/posts  {"body": "/spawn thumbs codex"}
        "meta": {"spawn": {"handle": "thumbs", "type": "codex", "status": "spawning", "by": "james", …}}, …}
 ```
 
+From an agent profile whose required dependencies aren't in place on that machine, the card's `status` is
+`setup` and its job waits, behind a setup card for an owner (`GET /v1/workspaces/{ws}/approvals`, kind `setup`).
+Allowed, core installs what's missing and the job goes once the machine's health has it; denied, the card is
+`failed` and says why ([extensions.md, "Dependencies"](extensions.md#dependencies)):
+
+```http
+POST /api/threads/1/posts  {"body": "/spawn ux2 loupe"}
+→ 200 {"id": 6, "kind": "spawn",
+       "body": "⏳ Spawning **ux2** from the loupe profile (0.3.0): Claude Code (opus) on studio, working in `~/agents/ux2`.\n\n🧩 Its setup waits for @james to approve it: install opendesign.",
+       "meta": {"spawn": {"handle": "ux2", "status": "setup", "setup": {"approvals": ["apr_3"], "for": ["@james"]},
+                          "note": "Waiting for @james to approve its setup: install opendesign", …}}, …}
+```
+
 ## 14. Usage and telemetry
 
 | Method | Path | Role | Params / body | Returns |

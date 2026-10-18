@@ -5,7 +5,8 @@ runs, what needs doing, and doing it, from the CLI (`mb health`) and the apps.
   job (core's "check now"): the node itself,
   the coding clients, extensions, MCP servers, and what an extension knows of its own (its `parent`,
   like the swap extension's accounts). A part is {id, kind, parent, name, version, latest, state,
-  needs, why, for, want}; `want` is the versions an extension is kept to (`pointman add rota==0.3.0`). Ids are `node`, `client/claude`, `extension/blender`, `mcp/<name>` (user scope) or
+  needs, why, for, want, platform}; `want` is the versions an extension is kept to (`pointman add rota==0.3.0`),
+  and the `node` part's `platform` is the machine's as manifests name them (macos-arm64: dependencies.py). Ids are `node`, `client/claude`, `extension/blender`, `mcp/<name>` (user scope) or
   `mcp/<name>@<folder>` (a project's), and `extension/swap/<id>` under parent `extension/swap`. state
   is ok, failing, stopped or unknown; `needs` is any of update, auth, restart, with `why` in a line;
   `for` is the person an `auth` is theirs to do. Each report replaces that node's last.
@@ -31,7 +32,7 @@ COMMIT = re.compile(r"^[0-9a-f]{7,40}$")
 STALE_SECONDS = 3 * 3600      # nodes check hourly: a report older than this is out of date
 MAX_PARTS = 500
 FIELDS = {"id": 200, "kind": 32, "parent": 200, "name": 200, "version": 100, "latest": 100, "state": 32,
-          "why": 300, "for": 64, "want": 64}
+          "why": 300, "for": 64, "want": 64, "platform": 32}
 
 
 class HealthError(ValueError):

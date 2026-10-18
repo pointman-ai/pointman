@@ -1,6 +1,8 @@
 """Approvals on /v1 (approvals.py; thread 10562 [11205], [11215], [11217]): a node asks to run a command as a
 person, the person approves it signed from one of their devices, and the node's calls on its card run as them for
-two minutes. The node's routes take its own token; the person's, an app signed in as them."""
+two minutes. The node's routes take its own token; the person's, an app signed in as them. A setup card (kind
+`setup`, a spawn's: AP4, thread 7431 [13370]) is core's own: no node sees it, and once it's approved core runs its
+calls itself, then tells the spawn."""
 
 from __future__ import annotations
 
@@ -11,7 +13,7 @@ import sqlite3
 import httpx
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import approvals, audit, board, node_binding, sessions
+from .. import approvals, audit, board, node_binding, sessions, spawning
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, person, workspace
 from .models import ApprovalAsk, ApprovalCallIn, ApprovalOut, ApprovalSigned, ApprovalsPage
@@ -27,7 +29,7 @@ def out(c: sqlite3.Connection, a: dict) -> ApprovalOut:
         request_sha256=approvals.card_sha256(a), state=a["state"], created_at=iso(a["created_at"]),
         expires_at=iso(a["expires_at"]), approved_at=iso(a["approved_at"]), ends_at=iso(a["ends_at"]),
         decided_by_device=a["decided_by_device"],
-        calls=[{**x, "at": iso(x["at"])} for x in a["calls"]])
+        calls=[{**x, "at": iso(x["at"])} for x in a["calls"]], kind=a.get("kind") or "command", setup=a.get("setup"))
 
 
 def refused(e: approvals.Refused) -> ApiError:
@@ -52,7 +54,7 @@ def _node(c: sqlite3.Connection, p, machine: str) -> tuple[str, int]:
 def _asked(c: sqlite3.Connection, p, machine: str, aid: str, *, lock: bool = False) -> dict:
     """One this node asked for: another node's, or another machine's, is no such approval to it."""
     a = approvals.get(c, decode("approval", aid), lock=lock)
-    if a is None or a["machine"] != machine or a["asked_by"] != p.name:
+    if a is None or a["machine"] != machine or a["asked_by"] != p.name or a["kind"] != "command":
         raise ApiError(404, "not_found", "no such approval")
     return a
 
@@ -124,26 +126,89 @@ async def node_call(aid: str, body: ApprovalCallIn, request: Request, p=Depends(
         n, ws, token, index = await asyncio.to_thread(own, start)
     except approvals.Refused as e:
         raise refused(e) from None
-    headers = {"authorization": f"Bearer {token}"}
-    content = None
-    if body.body is not None:
-        headers["content-type"], content = "application/json", json.dumps(body.body)
-    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=request.app), base_url="http://approval.internal",
-                                 timeout=60) as inner:
-        resp = await inner.request(body.method.upper(), body.path[len("/v1"):], headers=headers, content=content)
-    try:
-        answer = resp.json()
-    except ValueError:
-        answer = resp.text or None
+    status, answer = await _as_person(request.app, token, body.method, body.path, body.body)
 
     def end(c):
         with core_db.transaction(c):
-            approvals.end_call(c, n, index, resp.status_code)
+            approvals.end_call(c, n, index, status)
             audit.by(c, p, "approval.call", encode("approval", n),
-                     {"method": body.method.upper(), "path": body.path, "status": resp.status_code}, ws)
+                     {"method": body.method.upper(), "path": body.path, "status": status}, ws)
 
     await asyncio.to_thread(own, end)
-    return {"status": resp.status_code, "body": answer}
+    return {"status": status, "body": answer}
+
+
+async def _as_person(app, token: str, method: str, path: str, body) -> tuple[int, object]:
+    """One call on /v1, in process, with the approval's token of its person's: its status and its answer."""
+    headers = {"authorization": f"Bearer {token}"}
+    content = None
+    if body is not None:
+        headers["content-type"], content = "application/json", json.dumps(body)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://approval.internal",
+                                 timeout=60) as inner:
+        resp = await inner.request(method.upper(), path[len("/v1"):], headers=headers, content=content)
+    try:
+        return resp.status_code, resp.json()
+    except ValueError:
+        return resp.status_code, resp.text or None
+
+
+def _own(db_path, fn):
+    c = core_db.connect(db_path)
+    try:
+        return fn(c)
+    finally:
+        c.close()
+
+
+def _why(answer) -> str:
+    """What a refused call's answer says, in a line."""
+    if isinstance(answer, dict):
+        err = answer.get("error")
+        said = err.get("message") if isinstance(err, dict) else answer.get("detail")
+        if said:
+            return " ".join(str(said).split())[:160]
+    return " ".join(str(answer or "").split())[:160]
+
+
+async def run_setup(app, db_path, a: dict, p) -> dict:
+    """A setup card just approved (approvals.py): its planned calls, one by one, as its person, each counted on the
+    card as a node's are; the first that's refused stops them. Then it's done, and its spawn hears how it went
+    (spawning.setup_ran). The card as it is then."""
+    failed = None
+    for step in a["plan"]:
+        def start(c, step=step):
+            with core_db.transaction(c):
+                return approvals.start_call(c, approvals.get(c, a["id"], lock=True), step["method"], step["path"])
+
+        try:
+            token, index = await asyncio.to_thread(_own, db_path, start)
+            status, answer = await _as_person(app, token, step["method"], step["path"], step.get("body"))
+        except approvals.Refused as e:
+            failed = f"{step['method']} {step['path']}: {e.message}"
+            break
+        except Exception as e:  # noqa: BLE001 - a call that broke ends the spawn, rather than leaving it waiting
+            failed = f"{step['method']} {step['path']}: {type(e).__name__}: {e}"
+            break
+
+        def end(c, index=index, status=status, step=step):
+            with core_db.transaction(c):
+                approvals.end_call(c, a["id"], index, status)
+                audit.by(c, p, "approval.call", encode("approval", a["id"]),
+                         {"method": step["method"], "path": step["path"], "status": status}, a["workspace_id"])
+
+        await asyncio.to_thread(_own, db_path, end)
+        if status >= 400:
+            failed = f"{step['method']} {step['path']} answered {status}: {_why(answer)}"
+            break
+
+    def finish(c):
+        with core_db.transaction(c):
+            got = approvals.done(c, approvals.get(c, a["id"], lock=True))
+            spawning.setup_ran(c, got, failed)
+            return got
+
+    return await asyncio.to_thread(_own, db_path, finish)
 
 
 # ---------------------------------------------------------------- the person's
@@ -174,19 +239,30 @@ def get_approval(aid: str, w: Workspace = Depends(workspace), p=Depends(person),
 
 
 @router.post("/workspaces/{ws}/approvals/{aid}/approve", response_model=ApprovalOut, tags=["approvals"])
-def approve(aid: str, body: ApprovalSigned, w: Workspace = Depends(workspace), p=Depends(person),
-            c: sqlite3.Connection = Depends(conn)):
+async def approve(aid: str, body: ApprovalSigned, request: Request, w: Workspace = Depends(workspace),
+                  p=Depends(person)):
     """Approve it, signed by one of your devices that's in: `signed.payload` is `{op: "approval", id,
     request_sha256, ws, machine, ts, nonce}`, its request_sha256 the card's. Then the node's calls on its routes run
-    as you, up to its limit, for 2 minutes; audited with the device that signed."""
-    try:
+    as you, up to its limit, for 2 minutes; audited with the device that signed. A setup card's calls core runs
+    at once, before it answers (`calls` has each one's status), and its spawn goes on."""
+    db_path = request.app.state.ctx.db_path
+
+    def decide(c):
         with core_db.transaction(c):
             a = approvals.approve(c, _yours(c, w, p, aid, lock=True), p.member_id, body.signed, encode("workspace", w.id))
             audit.by(c, p, "approval.approved", aid, {"device": a["decided_by_device"], "machine": a["machine"],
                                                       "command": a["command"]}, w.id)
+            if a["kind"] == "setup":
+                spawning.setup_approved(c, a)       # another owner's card for the same spawn closes
+        return a
+
+    try:
+        a = await asyncio.to_thread(_own, db_path, decide)
     except approvals.Refused as e:
         raise refused(e) from None
-    return out(c, a)
+    if a["kind"] == "setup":
+        a = await run_setup(request.app, db_path, a, p)
+    return await asyncio.to_thread(_own, db_path, lambda c: out(c, a))
 
 
 @router.post("/workspaces/{ws}/approvals/{aid}/deny", response_model=ApprovalOut, tags=["approvals"])

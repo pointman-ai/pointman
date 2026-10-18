@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -2051,6 +2051,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             ext_panels.on_done(conn, row, body.status, body.result)       # an extension's telemetry panel
         if r["kind"] == "spawn" and body.status == "failed" and r["status"] != "failed":
             spawning.failed(conn, row, body.message, body.result)
+        if r["kind"] == "extension.install" and body.status == "failed" and r["status"] != "failed":
+            with db.transaction(conn):
+                spawning.install_failed(conn, row, body.message)   # a spawn waiting for it ends (dependencies.py)
         if r["kind"] == terminals.DRIVE_KIND and body.status in ("done", "failed", "cancelled"):
             terminals.drive_waits.answered(rid)       # the agent's tool, waiting on it now
         if r["kind"] == terminals.ANSWER_KIND and body.status == "failed" and r["status"] != "failed":
@@ -3540,6 +3543,9 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     waking.stream_kinds = streams.kinds_on  # and who a mention wakes (who_is_available)
     spawning.stream_clients = streams.clients_on  # and the clients each machine's node has (spawns and wakes need theirs)
     spawning.stream_kinds = lambda machine: streams.kinds_on(machine) or None   # and what they take (profiles)
+    # and, for extensions' dependencies, the clients' versions and the services core runs (dependencies.py)
+    dependencies.stream_clients = streams.clients_of
+    dependencies.services = lambda: ctx.registry.services if getattr(ctx, "registry", None) is not None else {}
     # and the machines running each extension now, for one installed before it had a scope (ext_scope.py)
     ext_scope.running_on = lambda ws, ext: {n.machine for n in streams.nodes.values() if n.workspace_id == ws
                                             and n.machine and any(e.get("id") == ext

@@ -27,8 +27,8 @@ from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
 
 from ...extensions import manifest
-from .. import (agent_extensions, audit, ext_scope, extension_releases, github, github_app, mcp_servers,
-               node_binding, oauth, sessions, sign_ins, vault)
+from .. import (agent_extensions, audit, dependencies, ext_scope, extension_releases, github, github_app,
+               mcp_servers, node_binding, oauth, sessions, sign_ins, vault)
 from .. import db as core_db
 from .common import CODES, ApiError, Workspace, caller, conn, encode, iso, not_found, person, workspace
 from .conversations import actor
@@ -204,6 +204,9 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
         detail = {"server": m.mcp.url} if m.mcp else {"npm": m.client.npm} if m.client else {}
         if m.links:                         # its links in posts, drawn as pills where it runs (649 [3299])
             detail["links"] = [x.model_dump() for x in m.links]
+        if m.agent is not None:             # a profile: what an agent spawned from it is (apapps, 7431 [13379])
+            detail["agent"] = {"description": m.agent.description, "clients": list(m.agent.clients),
+                               "client": m.agent.client, "model": m.agent.model}
         base = extension_out(m, source).model_dump()
         if m.client is not None:
             base["version"] = ""            # npm's, on each node (`nodes`): the entry's own isn't one anybody runs
@@ -386,16 +389,75 @@ def install_extension(ext: str, body: ExtensionInstallIn, request: Request, w: W
                 from None
     every = body.nodes is None or body.nodes == ext_scope.ALL
     named = [] if every else _named(request, c, w, body.nodes)
-    was = ext_scope.scope(c, w.id, ext)
-    scope = ext_scope.ALL if every or was == ext_scope.ALL else sorted({*was, *named})
+    online = online_machines(request, c, w)
+    targets = sorted(online) if every else named
+    added = _add_required(request, c, w, p, m, targets, body.allow_unverified and not node_binding.is_node(p))
+    checker = dependencies.Checker(c, w.id)
+    on = {machine: checker.check(m, machine) for machine in targets or [None]}
     with core_db.transaction(c):
-        ext_scope.put(c, w.id, ext, scope, body.want, p.member_id)
-        jobs = _jobs(c, w, p, ext, "extension.install", online_machines(request, c, w) if every else named,
-                     body.want, None if m.client is not None else m.extension.version)
-        ext_scope.changed(c, w.id, ext, "installed")
-        audit.by(c, p, "extension.install", ext, {"nodes": body.nodes or ext_scope.ALL, "scope": scope,
-                                                  "jobs": [j.job for j in jobs]}, w.id)
-    return ExtensionJobsOut(extension=ext, scope=scope, jobs=jobs)
+        # its required dependencies first, where it goes, so its node installs them before it
+        dep_jobs: dict[str, list[ExtensionJobOut]] = {}
+        for dep, d in m.dependencies.items():
+            got = [(machine, n) for machine, needs in on.items() for n in needs if n["id"] == dep]
+            if d.optional or dep not in checker.catalogue or not got or got[0][1]["kind"] not in dependencies.HOLDS:
+                continue
+            wanting = [mc for mc, n in got if mc and n["action"] in ("install", "upgrade")]
+            if wanting or (every and ext_scope.scope(c, w.id, dep) != ext_scope.ALL):
+                # where it goes, as it does (every node, ones that join later too); kept to what it was kept to
+                dep_jobs[dep] = _install(c, w, p, dep, checker.catalogue[dep].manifest, every, wanting,
+                                         (ext_scope.get(c, w.id, dep) or {}).get("want"), f"{ext}'s dependency")[1]
+        scope, jobs = _install(c, w, p, ext, m, every, named if not every else sorted(online), body.want)
+    return ExtensionJobsOut(extension=ext, scope=scope, jobs=jobs, needs=_needs_out(on, added, dep_jobs))
+
+
+def _install(c: sqlite3.Connection, w: Workspace, p, ext: str, m, every: bool, machines: list[str], want,
+             why: str | None = None) -> tuple:
+    """An extension meant to be on every node (`every`) or on `machines` too, and an install job for each of
+    `machines` (inside the caller's transaction): its scope, and the jobs."""
+    was = ext_scope.scope(c, w.id, ext)
+    scope = ext_scope.ALL if every or was == ext_scope.ALL else sorted({*was, *machines})
+    ext_scope.put(c, w.id, ext, scope, want, p.member_id)
+    jobs = _jobs(c, w, p, ext, "extension.install", machines, want, None if m.client is not None else m.extension.version)
+    ext_scope.changed(c, w.id, ext, "installed")
+    audit.by(c, p, "extension.install", ext, {"nodes": ext_scope.ALL if every else machines, "scope": scope,
+                                              "jobs": [j.job for j in jobs], **({"for": why} if why else {})}, w.id)
+    return scope, jobs
+
+
+def _add_required(request: Request, c: sqlite3.Connection, w: Workspace, p, m, targets: list[str],
+                  allow_unverified: bool) -> dict[str, str | None]:
+    """Its required dependencies the catalogue hasn't got, added as `pointman add <id>` would (a community
+    publisher's only with `allow_unverified`, an owner's): id → None once added, or why it wasn't."""
+    out: dict[str, str | None] = {}
+    needs = dependencies.check(c, w.id, m, targets[0] if targets else None)
+    taken = extension_releases.taken(getattr(request.app.state.ctx, "registry", None))
+    for n in needs:
+        if not n["required"] or n["state"] != "not_in_catalogue":
+            continue
+        if n["tier"] == "community" and not allow_unverified:
+            out[n["id"]] = "an unverified publisher's: an owner adds it, confirming that (allow_unverified)"
+            continue
+        try:
+            extension_releases.add(c, w.id, n.get("repo") or n["id"], None, p, taken, allow_unverified=allow_unverified)
+            out[n["id"]] = None
+        except (extension_releases.ReleaseError, github_app.GitHubError) as e:
+            out[n["id"]] = str(e)
+    return out
+
+
+def _needs_out(on: dict, added: dict[str, str | None], jobs: dict[str, list[ExtensionJobOut]]) -> list[dict]:
+    """Each dependency's need once per state, with the machines it holds on (dependencies.py; depnode, thread 7431
+    [13380]): whether this call added it to the catalogue, the installs it sent, and why an add didn't happen."""
+    groups: dict[tuple[str, str], dict] = {}
+    for machine, needs in on.items():
+        for n in needs:
+            g = groups.setdefault((n["id"], n["state"]), {
+                **n, "machines": [], "added": added.get(n["id"], "") is None,
+                "jobs": [j.model_dump() for j in jobs.get(n["id"], [])],
+                **({"error": added[n["id"]]} if added.get(n["id"]) else {})})
+            if machine:
+                g["machines"].append(machine)
+    return list(groups.values())
 
 
 @router.post("/workspaces/{ws}/extensions/{ext}/uninstall", response_model=ExtensionJobsOut, status_code=202,

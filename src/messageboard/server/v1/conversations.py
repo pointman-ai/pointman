@@ -1047,7 +1047,8 @@ def run_command(body: CommandRun, request: Request, w: Workspace = Depends(works
                                                                    *agent_extensions.parse(body.text)))
         if spawning.parse_quietly(body.text) is not None:          # `pointman spawn|despawn`
             with core_db.transaction(c):
-                return CommandResult(reply=spawning.from_terminal(c, p.member_id, body.text, request.app.state.ctx))
+                reply, setup = spawning.from_terminal(c, p.member_id, body.text, request.app.state.ctx)
+            return CommandResult(reply=reply, setup=setup)
     except board.BoardError as e:
         raise ApiError(400, "invalid_request", str(e)) from None
     try:

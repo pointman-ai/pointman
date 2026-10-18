@@ -26,13 +26,20 @@ type's place: `/spawn ux2 loupe` (or `loupe:codex`, naming its client) makes @ux
 and `/spawn loupe` alone does too, unless there's a despawned @loupe to bring back. The profile gives
 its client, model, folder, description and face, and the registry row records it. Only a machine whose
 node lists PROFILE_KIND runs one.
+
+A profile's required dependencies (dependencies.py; AP4, MB-402, thread 7431 [13370]) must be in place first. With
+no machine named, the spawn goes where they are, else to the machine last seen; one a required dependency can't run
+on is refused, naming those that can. If anything needs setting up, the spawn waits in state `setup` behind one
+setup card (approvals.py) for the spawner if they're an owner or admin, else for each of the workspace's owners.
+Allowed, core runs its calls (adds, installs, grants), and the spawn job goes once that machine's health says every
+required node dependency is `ok`; denied or expired, the spawn ends and its card says why.
 """
 
 import difflib
 import logging
 import re
 
-from . import agent_registry, avatars, board, db, extension_releases
+from . import agent_registry, approvals, avatars, board, db, dependencies, extension_releases
 
 log = logging.getLogger("messageboard.spawning")
 
@@ -212,14 +219,17 @@ def run(conn, actor_id: int, text: str, *, thread_id: int | None, channel_id: in
                 channel_id=channel_id, task=brief(text), profile=parsed[5], profiles=found)
     audit.record(conn, actor_id, "agent.spawn", f"@{out['handle']}",
                  {"type": out["type"], "machine": out["machine"], "dir": out["dir"], "thread": thread_id,
-                  **({"profile": out["profile"]} if out.get("profile") else {})})
+                  **({"profile": out["profile"]} if out.get("profile") else {}),
+                  **({"setup": out["setup"]["approvals"]} if out.get("setup") else {})})
+    notify_setup(conn, ctx, out)
     return out["message_id"]
 
 
-def from_terminal(conn, actor_id: int, text: str, ctx=None) -> str:
+def from_terminal(conn, actor_id: int, text: str, ctx=None) -> tuple[str, dict | None]:
     """`pointman spawn|despawn` (James, thread 2255 [3327]: the CLI and the "/" commands alike): as if
     posted, but with no thread, so a new agent's card starts its own in #general, where it says hello.
-    What to tell the person. Inside the caller's transaction."""
+    What to tell the person, and the setup card a spawn waits on (`{approval, for}`) or None. Inside the
+    caller's transaction."""
     from . import audit
 
     parsed = parse(text or "")
@@ -228,17 +238,23 @@ def from_terminal(conn, actor_id: int, text: str, ctx=None) -> str:
     if parsed[0] == "despawn":
         out = despawn(conn, actor_id, parsed[1])
         audit.record(conn, actor_id, "agent.despawn", f"@{out['handle']}")
-        return f"Despawned **{out['handle']}**: no more sessions on {out['machine']}; its posts stay."
+        return f"Despawned **{out['handle']}**: no more sessions on {out['machine']}; its posts stay.", None
     found = profiles(conn, ctx, workspace_of(conn, actor_id, None, None))
     parsed = parse(text, found)
     out = spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], task=brief(text),
                 profile=parsed[5], profiles=found)
     audit.record(conn, actor_id, "agent.spawn", f"@{out['handle']}",
                  {"type": out["type"], "machine": out["machine"], "dir": out["dir"], "via": "terminal",
-                  **({"profile": out["profile"]} if out.get("profile") else {})})
+                  **({"profile": out["profile"]} if out.get("profile") else {}),
+                  **({"setup": out["setup"]["approvals"]} if out.get("setup") else {})})
+    notify_setup(conn, ctx, out)
     source = f" from the {out['profile']} profile" if out.get("profile") else ""
-    return (f"Spawning **{out['handle']}**{source}: {out['label']} on {out['machine']}, working in `{out['dir']}`. "
+    said = (f"Spawning **{out['handle']}**{source}: {out['label']} on {out['machine']}, working in `{out['dir']}`. "
             f"It says hello in #general, in \"New agent: {out['handle']}\".")
+    setup = out.get("setup")
+    if setup:
+        said += f"\n\nFirst, its setup waits for {_named(setup['for'])} to approve it: {setup['what']}."
+    return said, ({"approval": setup["approval"], "for": setup["for"]} if setup else None)
 
 
 def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | None = None, folder: str | None = None,
@@ -310,8 +326,21 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
         machine = match
     elif existing is not None and existing["spawned_machine"] in known:
         machine = existing["spawned_machine"]       # brought back: where its files are (editor, 1018 [2452])
-    else:
-        machine = known[0]
+    ws = workspace_of(conn, spawner_id, thread_id, channel_id)
+    checker = dependencies.Checker(conn, ws) if made is not None and made.dependencies else None
+    if checker is not None and not machine:
+        # none named: where its required dependencies are in place, else where they can run, else the last seen
+        on = {m: checker.check(made, m, handle) for m in known}
+        machine = next((m for m in known if not dependencies.blocking(on[m])),
+                       next((m for m in known if not dependencies.unsupported(on[m])), known[0]))
+    machine = machine or known[0]
+    needs = checker.check(made, machine, handle) if checker is not None else []
+    if cant := dependencies.unsupported(needs):
+        can = [m for m in known if m != machine and not dependencies.unsupported(checker.check(made, m, handle))]
+        runs = "; ".join(f"{n['id']} runs on {', '.join(checker.catalogue[n['id']].manifest.extension.platforms)}"
+                         for n in cant)
+        raise SpawnError(f"{machine} can't run what the {profile} profile needs ({runs}): "
+                         + (f"spawn it on {', '.join(can)}" if can else "no machine here can"))
     if missing := missing_client(machine, kind):
         raise SpawnError(f"{machine} doesn't have {missing}: {add_hint(kind, machine)} installs it, then spawn again")
     # a node from before profiles can't read [agent]: one that's on the stream must say it runs them (with none
@@ -345,23 +374,212 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
             "status": "spawning", "by": spawner["handle"], **({"model": model} if model else {}),
             **({"profile": profile, "profile_version": version} if made is not None else {}),
             **({"task": task[:300]} if task else {})}
+    # its required dependencies to put in place first: one setup card (one for each owner, when it isn't one's)
+    plan = dependencies.plan(needs, f"ws_{ws}", machine, handle)
+    setup = None
+    if plan:
+        deciders, what = _deciders(conn, ws, spawner), _what(plan)
+        names = [f"@{board.member(conn, d)['handle']}" for d in deciders]
+        command = f"/spawn {handle} {profile}" + (f":{kind}" if kind != made.agent.client else "") + \
+            f" {machine} {folder}"
+        shown = {"profile": profile, "version": version, "agent": handle, "machine": machine,
+                 "needs": [dependencies.shown(n) for n in needs], "rules": list(made.permissions.rules),
+                 "capabilities": list(made.permissions.capabilities)}
+        try:
+            cards = [approvals.ask_setup(conn, workspace_id=ws, person_id=d, machine=machine,
+                                         asked_by=spawner["handle"], command=command,
+                                         summary=f"Set up @{handle} from {profile} {version} on {machine}: {what}",
+                                         plan=plan, setup=shown)["id"] for d in deciders]
+        except approvals.Refused as e:
+            raise SpawnError(f"the {profile} profile's setup: {e.message}") from None
+        ids = [f"apr_{a}" for a in cards]
+        setup = {"approval": ids[0], "approvals": ids, "for": names, "what": what}
+        card |= {"status": "setup", "note": f"Waiting for {_named(names)} to approve its setup: {what}"[:200],
+                 "setup": {"approvals": ids, "for": names}}
+        status += f"\n\n🧩 Its setup waits for {_named(names)} to approve it: {what}."
     mid = board.post(conn, channel_id, spawner_id, status, thread_id=thread_id, kind="spawn", meta={"spawn": card},
                      title=None if thread_id else f"New agent: {handle}")
     thread_id = thread_id or mid
     t = db.now()
-    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at)
-                          VALUES ('spawn', ?, ?, ?, ?, ?, ?) RETURNING id""",
+    rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, machine, created_at, updated_at,
+                                                status, workspace_id)
+                          VALUES ('spawn', ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
                        (db.dumps({"handle": handle, "type": kind, "dir": folder, "thread_id": thread_id,
                                   "channel_id": channel_id, "spawned_by": spawner_id, "card_id": mid,
                                   **({"model": model} if model else {}),
                                   # the node checks it has the package; ready() seeds the registry from it
                                   **({"profile": profile, "profile_version": version,
                                       "resident": made.agent.resident} if made is not None else {}),
-                                  **({"task": task} if task else {})}),
-                        spawner["handle"], spawner_id, machine, t, t)).fetchone()[0]
+                                  **({"task": task} if task else {}),
+                                  # waiting on its setup card: the job goes once that's done (release)
+                                  **({"setup": {"approvals": cards}} if setup else {})}),
+                        spawner["handle"], spawner_id, machine, t, t, "setup" if setup else "queued",
+                        ws)).fetchone()[0]
     return {"handle": handle, "type": kind, "label": label, "machine": machine, "dir": folder,
-            "thread_id": thread_id, "message_id": mid, "request_id": rid,
+            "thread_id": thread_id, "message_id": mid, "request_id": rid, "setup": setup,
             **({"profile": profile, "profile_version": version} if made is not None else {})}
+
+
+def _named(handles: list[str]) -> str:
+    """'@a', '@a or @b', '@a, @b or @c'."""
+    return handles[0] if len(handles) == 1 else ", ".join(handles[:-1]) + " or " + handles[-1]
+
+
+def _what(plan: list[dict]) -> str:
+    """What a setup card's calls do, in words: 'add opendesign, install opendesign'."""
+    words = []
+    for step in plan:
+        tail = step["path"].rsplit("/", 1)[-1]
+        if step["method"] == "PUT":
+            words.append(f"give it {step['path'].split('/')[-3]}")
+        elif tail == "install":
+            words.append(f"install {step['path'].split('/')[-2]}")
+        else:
+            words.append(f"add {step['body']['repo']}" + (" (an unverified publisher's)"
+                                                          if step["body"].get("allow_unverified") else ""))
+    return ", ".join(words)
+
+
+def _deciders(conn, workspace_id: int, spawner) -> list[int]:
+    """Whose card a spawn's setup is: the spawner's, if they're an owner or admin of the workspace (a person: agents
+    have no device to sign with), else each of the workspace's owners'."""
+    role = conn.execute("SELECT role FROM workspace_members WHERE workspace_id = ? AND member_id = ?",
+                        (workspace_id, spawner["id"])).fetchone()
+    if spawner["kind"] == "human" and role is not None and role["role"] in ("owner", "admin"):
+        return [spawner["id"]]
+    owners = approvals.owners(conn, workspace_id)
+    if not owners:
+        raise SpawnError("its setup needs an owner to approve it, and the workspace has none")
+    return owners
+
+
+def notify_setup(conn, ctx, out: dict) -> None:
+    """A push to each person a spawn's setup card is for (approval.created tells their apps too)."""
+    setup, notifier = out.get("setup"), getattr(ctx, "notifier", None)
+    if not setup or notifier is None:
+        return
+    for aid in setup["approvals"]:
+        a = approvals.get(conn, int(aid[4:]))
+        notifier.send_async(conn_factory=lambda: db.connect(ctx.db_path), title=f"Set up @{out['handle']}?",
+                            body=a["summary"], member_id=a["person_id"], category="approval", data={"approval": aid})
+
+
+# ---------------------------------------------------------------- a spawn waiting on its setup
+
+
+def _waiting(conn, approval_id: int):
+    """The spawn a setup card is for, while it waits (state `setup`), or None."""
+    for r in conn.execute("SELECT * FROM requests WHERE kind = 'spawn' AND status = 'setup' ORDER BY id DESC"):
+        if approval_id in ((db.loads(r["params"], {}) or {}).get("setup") or {}).get("approvals", []):
+            return r
+    return None
+
+
+def _close_others(conn, req, approval_id: int) -> None:
+    """The other owners' cards for the same spawn: nobody needs to decide them now."""
+    for other in ((db.loads(req["params"], {}) or {}).get("setup") or {}).get("approvals", []):
+        if other != approval_id and (a := approvals.get(conn, other, lock=True)) is not None:
+            approvals.close(conn, approvals.current(conn, a))
+
+
+def _end_spawn(conn, req, note: str) -> None:
+    """A spawn that won't go: failed, its card saying why, and its agent off the lists (its machine never set it
+    up), so the same /spawn brings it back."""
+    p = db.loads(req["params"], {}) or {}
+    conn.execute("UPDATE requests SET status = 'failed', message = ?, updated_at = ? WHERE id = ?",
+                 (note[:300], db.now(), req["id"]))
+    conn.execute("UPDATE members SET despawned_at = ?, wake = 0 WHERE handle = ? AND despawned_at IS NULL",
+                 (db.now(), p.get("handle")))
+    update_card(conn, p.get("card_id"), status="failed", note=note[:200])
+
+
+def setup_approved(conn, a: dict) -> None:
+    """One of a spawn's setup cards approved (inside the caller's transaction): the others close."""
+    req = _waiting(conn, a["id"])
+    if req is not None:
+        _close_others(conn, req, a["id"])
+
+
+def setup_ended(conn, a: dict, state: str) -> None:
+    """A spawn's setup card denied or expired (approvals._end, inside its transaction): the spawn ends, and the
+    other owners' cards close."""
+    req = _waiting(conn, a["id"])
+    if req is None:
+        return
+    who = board.member(conn, a["person_id"])["handle"]
+    _end_spawn(conn, req, f"@{who} turned down its setup" if state == "denied" else
+               "nobody approved its setup in time")
+    _close_others(conn, req, a["id"])
+
+
+def setup_ran(conn, a: dict, failed: str | None) -> None:
+    """A spawn's setup card approved and its calls run (v1/approvals.run_setup, inside a transaction): one that
+    was refused ends the spawn, saying which; else it goes once its machine's health has what it needs."""
+    req = _waiting(conn, a["id"])
+    if req is None:
+        return
+    if failed:
+        _end_spawn(conn, req, f"its setup failed: {failed}")
+        return
+    p = db.loads(req["params"], {}) or {}
+    p["setup"] = {**p.get("setup", {}), "ran": True}
+    conn.execute("UPDATE requests SET params = ?, updated_at = ? WHERE id = ?", (db.dumps(p), db.now(), req["id"]))
+    update_card(conn, p.get("card_id"), note=f"Setting up on {req['machine']}: waiting for its node to install "
+                                             "what it needs")
+    release(conn, a["workspace_id"], req["machine"])
+
+
+def release(conn, workspace_id: int, machine: str) -> list[int]:
+    """The spawns on this machine whose setup ran and whose required node dependencies are all `ok` in its health
+    now: their jobs go (inside the caller's transaction; node health's report calls it). Their ids."""
+    went = []
+    for r in conn.execute("""SELECT * FROM requests WHERE kind = 'spawn' AND status = 'setup' AND machine = ?
+                             AND workspace_id = ? ORDER BY id""", (machine, workspace_id)).fetchall():
+        p = db.loads(r["params"], {}) or {}
+        if not (p.get("setup") or {}).get("ran"):
+            continue
+        entry = extension_releases.catalogue(conn, workspace_id=workspace_id,
+                                             only=(p["profile"], p["profile_version"])).get(p["profile"])
+        if entry is None:
+            _end_spawn(conn, r, f"the {p['profile']} profile ({p['profile_version']}) left the catalogue")
+            continue
+        if dependencies.blocking(dependencies.check(conn, workspace_id, entry.manifest, machine, p["handle"],
+                                                    index=False)):
+            continue
+        conn.execute("UPDATE requests SET status = 'queued', updated_at = ? WHERE id = ?", (db.now(), r["id"]))
+        _set_up(conn, p.get("card_id"))
+        went.append(r["id"])
+    return went
+
+
+def _set_up(conn, message_id: int | None) -> None:
+    """A spawn card whose setup is done: spawning again, its post's first paragraph alone."""
+    row = conn.execute("SELECT body FROM messages WHERE id = ? AND kind = 'spawn'", (message_id or 0,)).fetchone()
+    if row is None:
+        return
+    update_card(conn, message_id, status="spawning", note=None)
+    conn.execute("UPDATE messages SET body = ? WHERE id = ?", ((row["body"] or "").split("\n\n", 1)[0], message_id))
+
+
+def install_failed(conn, job, message: str | None) -> None:
+    """An `extension.install` job failed: a spawn on that machine whose setup ran and is waiting for that
+    extension ends, saying so (inside the caller's transaction)."""
+    ext = (db.loads(job["params"], {}) or {}).get("id")
+    if not ext or not job["machine"]:
+        return
+    for r in conn.execute("""SELECT * FROM requests WHERE kind = 'spawn' AND status = 'setup' AND machine = ?
+                             AND workspace_id = ?""", (job["machine"], job["workspace_id"])).fetchall():
+        p = db.loads(r["params"], {}) or {}
+        if (p.get("setup") or {}).get("ran") and ext in _needed(conn, r):
+            _end_spawn(conn, r, f"installing {ext} on {job['machine']} failed: {message or 'its node said no'}")
+
+
+def _needed(conn, req) -> set[str]:
+    """The ids a waiting spawn's required node dependencies are, from its profile's version."""
+    p = db.loads(req["params"], {}) or {}
+    entry = extension_releases.catalogue(conn, workspace_id=req["workspace_id"],
+                                         only=(p.get("profile"), p.get("profile_version"))).get(p.get("profile"))
+    return {i for i, d in entry.manifest.dependencies.items() if not d.optional} if entry else set()
 
 
 def spawn_request(conn, rid: int):
