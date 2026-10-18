@@ -190,6 +190,31 @@ final class AgentProfilesTests: XCTestCase {
         XCTAssertEqual(CommandInput.profileWords(pin, index: 0, profiles), [])
     }
 
+    /// Once `--profile` names a profile this app knows, the type chips are only its clients and their models: core
+    /// refuses another (loupe, thread 7431 [13668]). An id it doesn't know, or a profile with no clients listed, leaves them all.
+    func testANamedProfileNarrowsTheType() throws {
+        let profiles = ExtensionList.profiles(try extensions())
+        let cmd = Self.spawn
+        func types(_ text: String) -> [String]? {
+            guard case .arg(_, let i, let p, let e) = CommandInput.typing(text, commands: [cmd]), i == 1 else { return nil }
+            return CommandInput.choices(for: cmd.args[i], partial: p, earlier: e, except: CommandInput.profileWords(cmd, index: i, profiles),
+                                        within: CommandInput.profileClients(cmd, index: i, earlier: e, profiles))
+        }
+        XCTAssertEqual(types("/spawn ux2 --profile loupe "), ["claude", "codex", "claude:opus"], "loupe runs on Claude Code or Codex")
+        XCTAssertEqual(types("/spawn ux2 --profile cairn "), ["claude", "claude:opus"])
+        XCTAssertEqual(types("/spawn ux2 --profile Loupe "), ["claude", "codex", "claude:opus"], "its id as typed")
+        XCTAssertEqual(types("/spawn ux2 --profile shipwright "), ["claude", "codex", "gemini", "claude:opus"], "no clients listed")
+        XCTAssertEqual(types("/spawn ux2 --profile scout "), ["claude", "codex", "gemini", "claude:opus"], "an id it doesn't know")
+        XCTAssertEqual(types("/spawn ux2 "), ["claude", "codex", "gemini", "claude:opus"], "no profile yet")
+        XCTAssertEqual(types("/spawn ux2 --profile cairn c"), ["claude", "claude:opus"])
+        XCTAssertNil(CommandInput.profileClients(cmd, index: 2, earlier: ["profile": "loupe"], profiles), "only the type")
+        // and Tab takes from those
+        func tab(_ text: String) -> String? { CommandInput.takingFirst(text, commands: [cmd], profiles: profiles) }
+        XCTAssertEqual(tab("/spawn ux2 --profile cairn co"), nil, "codex isn't cairn's")
+        XCTAssertEqual(tab("/spawn ux2 --profile loupe co"), "/spawn ux2 --profile loupe codex ")
+        XCTAssertEqual(tab("/spawn ux2 --profile loupe g"), nil)
+    }
+
     /// Tab on the Mac: the first chip, else the first profile, else the flag; a flag's value is followed by a space,
     /// since the arguments can come after it.
     func testTabTakesTheFirstSuggestion() throws {

@@ -112,7 +112,8 @@ struct CommandSuggestions: View {
                          profiles: [AgentProfile], flags: [BoardCommand.Arg]) -> some View {
         let arg = cmd.args.indices.contains(index) ? cmd.args[index] : nil
         let choices = arg.map {
-            CommandInput.choices(for: $0, partial: partial, earlier: earlier, except: CommandInput.profileWords(cmd, index: index, allProfiles))
+            CommandInput.choices(for: $0, partial: partial, earlier: earlier, except: CommandInput.profileWords(cmd, index: index, allProfiles),
+                                 within: CommandInput.profileClients(cmd, index: index, earlier: earlier, allProfiles))
         } ?? []
         // a flag's start typed ("--pr"), or past the arguments: the flag is what's being typed
         let flagTyped = arg == nil || (!partial.isEmpty && !flags.isEmpty && choices.isEmpty && profiles.isEmpty)
@@ -473,8 +474,9 @@ enum CommandInput {
 
     /// What to offer for an argument: its choices (for the machine picked, when they depend on
     /// it), matched by the start of the whole value or of any part of it, the first five.
+    /// `within`: only these clients and their models (`claude`, `claude:opus`).
     static func choices(for arg: BoardCommand.Arg, partial: String, earlier: [String: String] = [:],
-                        except: Set<String> = []) -> [String] {
+                        except: Set<String> = [], within: Set<String>? = nil) -> [String] {
         var all = arg.choices ?? []
         if let by = arg.choicesBy {
             // one earlier argument, or several whose values together are the key ("allow DEER_API_KEY")
@@ -485,8 +487,18 @@ enum CommandInput {
                 all = own
             }
         }
+        if let within { all = all.filter { within.contains(String($0.split(separator: ":").first ?? "")) } }
         var seen = Set<String>()
         return Array(all.filter { !except.contains($0) && matches($0, partial) && seen.insert($0).inserted }.prefix(shown))
+    }
+
+    /// /spawn's type once `--profile` names a profile this app knows: only its clients (core refuses another), so its
+    /// type chips are those and their models. Nil otherwise (an id it doesn't know, or no clients listed): all of them.
+    static func profileClients(_ cmd: BoardCommand, index: Int, earlier: [String: String], _ all: [AgentProfile]) -> Set<String>? {
+        guard cmd.name == "spawn", cmd.args.indices.contains(index), cmd.args[index].name == "type",
+              let id = earlier["profile"]?.lowercased(), let p = all.first(where: { $0.id.lowercased() == id }), !p.clients.isEmpty
+        else { return nil }
+        return Set(p.clients)
     }
 
     /// After /spawn's `--profile`: the workspace's agent profiles core offers there (MB-403), those whose id matches what's
@@ -508,7 +520,8 @@ enum CommandInput {
     static func takingFirst(_ text: String, commands: [BoardCommand], profiles all: [AgentProfile]) -> String? {
         switch typing(text, commands: commands) {
         case .arg(let cmd, let index, let partial, let earlier):
-            let first = choices(for: cmd.args[index], partial: partial, earlier: earlier, except: profileWords(cmd, index: index, all)).first
+            let first = choices(for: cmd.args[index], partial: partial, earlier: earlier, except: profileWords(cmd, index: index, all),
+                                within: profileClients(cmd, index: index, earlier: earlier, all)).first
                 ?? profiles(cmd, index: index, partial: partial, in: all).first?.id
             if let first { return picking(first, in: text, cmd: cmd, index: index) }
             return flags(cmd, index: index, partial: partial, earlier: earlier).first.map { naming($0, in: text) }
