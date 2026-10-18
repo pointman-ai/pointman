@@ -315,6 +315,9 @@ def main() -> None:
             except subprocess.TimeoutExpired:
                 node.kill()
         core.stop()
+        # what's left of the run: the node keeps an agent's run going past its own end (run-keep), and core's
+        # Postgres stays up once this script has asked it for a connection (core.db)
+        subprocess.run(["pkill", "-f", scratch.name], capture_output=True)
         if failed or a.keep:
             print(f"     logs: {scratch}/core.log, {scratch}/node.log", flush=True)
         else:
