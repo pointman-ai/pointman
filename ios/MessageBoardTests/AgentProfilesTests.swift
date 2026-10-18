@@ -182,6 +182,7 @@ final class AgentProfilesTests: XCTestCase {
             ("upgrade-card-deps", AnyView(ScrollView {
                 ApprovalCard(approval: upgradeDeps, showsRoutes: true).padding()
             }.background(Color(uiColor: .systemGroupedBackground))), 900),
+            ("machine", AnyView(NavigationStack { List { MachinePartsList(machine: "studio") }.navigationTitle("studio") }), 700),
             ("notes-editor", AnyView(AgentNotesEditor(handle: "ux2", original: "Our brand is blue: #2A6F8F. Never ship a screen without a dark render.") { _ in }), 700),
             ("setup-card", AnyView(ScrollView {
                 ApprovalCard(approval: SetupCardTests.setup(expires: ApprovalsTests.expiry(23 * 3600), matching: true), showsRoutes: true)
@@ -242,6 +243,7 @@ final class AgentProfilesTests: XCTestCase {
         model.commandMenuAt = Date()
         await model.refreshExtensions()
         _ = try? await model.workspaceID(BoardV1(api))                   // its role, for the cards it may decide
+        await model.upkeep.load(api, ws: "ws_1")                         // studio's health: loupe's 0.4.0 waits
         model.keepApproval(try UpgradeCardTests.current(UpgradeCardTests.dependency, expires: ApprovalsTests.expiry(23 * 3600)))
         return model
     }
@@ -506,5 +508,19 @@ final class PendingProfileTests: XCTestCase {
         XCTAssertEqual(ExtensionList.upgradeCard(for: loupe, version: "0.4.0", in: [card])?.id, card.id)
         XCTAssertNil(ExtensionList.upgradeCard(for: loupe, version: "0.5.0", in: [card]))
         XCTAssertTrue(card.matchesCard)
+    }
+
+    /// On Machines, the profile's row says the version waiting, in the warm tone, rather than the node's own words.
+    func testMachinesSayItToo() throws {
+        let parts = try JSONDecoder().decode([BoardV1.NodeHealth].self, from: Data(Self.health.utf8))[0].parts
+        XCTAssertEqual(PartRow.detail(parts[0]), "0.3.0 · 0.4.0 waits for an owner's OK")
+        XCTAssertEqual(PartRow.status(parts[0]).words, "Waits for OK")
+        XCTAssertEqual(PartRow.detail(parts[1]), "0.1.0")
+        XCTAssertEqual(PartRow.status(parts[1]).words, "OK")
+        let failing = try JSONDecoder().decode(BoardV1.Part.self, from: Data(
+            #"{"id": "extension/loupe", "kind": "profile", "state": "failing", "pending": "0.4.0", "why": "its persona can't be read"}"#.utf8))
+        XCTAssertEqual(PartRow.detail(failing), "its persona can't be read", "failing says why it fails")
+        XCTAssertEqual(PartRow.status(failing).words, "Failing")
+        XCTAssertEqual(UpkeepModel.kindTitle("profile"), "Agent profiles", "a machine's profiles are a group of their own")
     }
 }
