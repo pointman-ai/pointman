@@ -877,13 +877,76 @@ fn resolve(raw: &Raw, id: &str, want: Option<&str>) -> Result<Option<String>> {
     if r.status != 200 {
         bail!("core didn't say {id}'s versions: {} {}", r.status, r.text(200));
     }
-    let have: Vec<String> = strings(r.json().get("versions")).into_iter().filter(|v| version::valid(v)).collect();
-    match have.iter().find(|v| in_range(v, want)) {
-        Some(v) => Ok(Some(v.clone())),
-        None => {
-            bail!("core has no {id} {want}: it has {}", if have.is_empty() { "none".into() } else { have.join(", ") })
-        }
+    let answer = r.json();
+    let have: Vec<String> = strings(answer.get("versions")).into_iter().filter(|v| version::valid(v)).collect();
+    if let Some(v) = have.iter().find(|v| in_range(v, want)) {
+        return Ok(Some(v.clone()));
     }
+    // only a version an owner hasn't allowed yet is in it (AP6, MB-404): said as it is, and never asked for again
+    if let Some(h) = held(&answer, Some(want), None) {
+        return Err(said(h.line(id)));
+    }
+    bail!("core has no {id} {want}: it has {}", if have.is_empty() { "none".into() } else { have.join(", ") })
+}
+
+/// A newer version of a profile that core holds until an owner allows it, because it asks for more than the one
+/// approved (AP6, MB-404; thread 7431 [13456]): in `GET /v1/extensions/{id}/versions`' `pending`, beside the
+/// approved `versions`, which are all that's installed or upgraded to meanwhile.
+#[derive(Debug, PartialEq)]
+struct Held {
+    version: String,
+    /// What it asks for that the approved one doesn't: each dependency, rule and capability added, in words.
+    asks: Vec<String>,
+}
+
+impl Held {
+    /// How `pointman list` says it, under the profile's row.
+    fn said(&self) -> String {
+        let asks = if self.asks.is_empty() { String::new() } else { format!(": it asks for {}", self.asks.join(", ")) };
+        format!("{} waits for approval{asks}", self.version)
+    }
+
+    /// How `pointman upgrade` says it.
+    fn line(&self, id: &str) -> String {
+        format!("{id} {}", self.said())
+    }
+}
+
+/// The newest held version in a versions answer within `want` (none, or "": any) and newer than `past`, if any.
+fn held(answer: &Value, want: Option<&str>, past: Option<&str>) -> Option<Held> {
+    let fits = |v: &str| {
+        version::valid(v)
+            && want.is_none_or(|w| w.is_empty() || in_range(v, w))
+            && past.is_none_or(|p| version::cmp(v, p).is_gt())
+    };
+    let p = items(&answer["pending"])
+        .iter()
+        .filter(|p| fits(s(&p["version"])))
+        .max_by(|a, b| version::cmp(s(&a["version"]), s(&b["version"])))?;
+    let added = &p["added"];
+    let mut asks = vec![];
+    for (key, what) in [("dependencies", "dependency"), ("rules", "rule"), ("capabilities", "capability")] {
+        asks.extend(strings(added.get(key)).into_iter().map(|x| format!("{x} ({what})")));
+    }
+    if p["persona_changed"] == true {
+        asks.push("changes to its persona or skills".into());
+    }
+    Some(Held { version: s(&p["version"]).to_string(), asks })
+}
+
+/// The newest held version of `id` within `want` and newer than `past` (AP6, MB-404), from core.
+fn held_now(raw: &Raw, id: &str, want: Option<&str>, past: &str) -> Result<Option<Held>> {
+    let r = raw.get(&format!("/v1/extensions/{id}/versions"), Duration::from_secs(30), true)?;
+    match r.status {
+        200 => Ok(held(&r.json(), want, Some(past))),
+        404 => Ok(None),
+        status => bail!("core didn't say {id}'s versions: {status} {}", r.text(200)),
+    }
+}
+
+/// Whether the copy of `id` the node runs from `root` is an agent profile: only a profile's upgrades wait for an OK.
+fn is_profile(root: &Path) -> bool {
+    Manifest::load(root).is_ok_and(|m| m.agent.is_some())
 }
 
 /// The one way an extension is installed or upgraded on a node (MB-230; extensions.py's `from_core`): core's
@@ -1770,9 +1833,8 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
             continue;
         }
         // None: every version it has failed to start, or none in range
-        let now = find(base, id, &outside(base, &here.state_dir, id))
-            .ok()
-            .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
+        let root = find(base, id, &outside(base, &here.state_dir, id)).ok();
+        let now = root.as_ref().and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()));
         let shown = now.as_deref().unwrap_or("?");
         let Some((_, newest)) = latest.get(id) else {
             println!("{id} {shown}: not in core's catalogue");
@@ -1788,27 +1850,39 @@ fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
             }
         };
         let within = kept.map(|k| format!(" (kept to {k})")).unwrap_or_default();
-        if let Some(now) = now.as_deref().filter(|n| version::cmp(&core, n).is_le()) {
+        // a profile's newer version that waits for an owner's OK (AP6, MB-404): said, and this stays on the approved
+        // one, which is all core serves meanwhile
+        let ahead = now.as_deref().filter(|n| version::cmp(&core, n).is_le());
+        let held = match root.as_deref().filter(|r| is_profile(r)) {
+            Some(_) => held_now(&raw, id, kept.map(String::as_str), ahead.unwrap_or(&core)),
+            None => Ok(None),
+        };
+        if let Some(now) = ahead {
             if core == now {
                 println!("{id} {now}: up to date{within}");
             } else {
                 println!("{id} {now}: newer than core's {core}; left as it is");
             }
-            continue;
+        } else {
+            let again = bad
+                .get(&core)
+                .map(|why| format!(" (it didn't start here before: {why}; trying it again)"))
+                .unwrap_or_default();
+            match from_core(&raw, id, base, &here.state_dir, kept.map(|_| core.as_str())) {
+                Ok((got, _)) => {
+                    println!("{id} {shown} → {}{within}{again}", got.version());
+                    println!("  {}", when_it_runs(&got, true));
+                }
+                Err(e) => {
+                    println!("{id} {shown} → {core}: {e:#}");
+                    trouble = true;
+                }
+            }
         }
-        let again = bad
-            .get(&core)
-            .map(|why| format!(" (it didn't start here before: {why}; trying it again)"))
-            .unwrap_or_default();
-        match from_core(&raw, id, base, &here.state_dir, kept.map(|_| core.as_str())) {
-            Ok((got, _)) => {
-                println!("{id} {shown} → {}{within}{again}", got.version());
-                println!("  {}", when_it_runs(&got, true));
-            }
-            Err(e) => {
-                println!("{id} {shown} → {core}: {e:#}");
-                trouble = true;
-            }
+        match held {
+            Ok(Some(h)) => println!("{}", h.line(id)),
+            Ok(None) => {}
+            Err(e) => println!("  ({id}'s versions waiting for approval weren't read: {e:#})"),
         }
     }
     Ok(trouble)
@@ -2086,18 +2160,28 @@ fn installed_list(here: &Here) -> Vec<Row> {
 
 fn list_here(here: &Here) -> Result<()> {
     let rows = installed_list(here);
-    let (mut latest, mut why) = (None, None);
+    let (mut core, mut why) = (None, None);
     if !rows.is_empty() {
-        match here.raw().and_then(|raw| catalogue(&raw)) {
-            Ok(c) => latest = Some(c),
+        match here.raw().and_then(|raw| catalogue(&raw).map(|c| (raw, c))) {
+            Ok(got) => core = Some(got),
             Err(e) => why = Some(e.to_string()),
         }
     }
     for r in &rows {
         let state = if r.on { "on" } else { "off" };
-        println!("  {:<14} {:<10} {:<9} {state:<12} {}", r.id, r.version, r.kind, latest_column(r, latest.as_ref()));
+        let latest = core.as_ref().map(|(_, c)| c);
+        println!("  {:<14} {:<10} {:<9} {state:<12} {}", r.id, r.version, r.kind, latest_column(r, latest));
         for (v, failed) in &r.failed {
             println!("  {:<14} {v} didn't start here: {failed}", "");
+        }
+        // a profile's newer version that waits for an owner's OK (AP6, MB-404), as `pointman upgrade` says it
+        if let Some((raw, latest)) = core.as_ref().filter(|_| r.kind == "agent" && !r.dev) {
+            let newest = latest.get(&r.id).map(|(_, v)| v.as_str()).filter(|v| version::cmp(v, &r.version).is_gt());
+            match held_now(raw, &r.id, r.want.as_deref(), newest.unwrap_or(&r.version)) {
+                Ok(Some(h)) => println!("  {:<14} {}", "", h.said()),
+                Ok(None) => {}
+                Err(e) => println!("  {:<14} (its versions waiting for approval weren't read: {e:#})", ""),
+            }
         }
     }
     if let Some(why) = why {
@@ -2722,7 +2806,40 @@ mod tests {
         );
         let kept = Row { want: Some("==0.1.0".into()), ..rows.into_iter().next().unwrap() };
         assert_eq!(latest_column(&kept, None), "(kept to ==0.1.0)");
+        // only a profile's upgrades wait for an OK (AP6, MB-404)
+        assert!(is_profile(&h.extensions_dir.join("loupe/0.3.0")));
+        assert!(!is_profile(&h.extensions_dir.join("blender/0.1.0")) && !is_profile(&dir.join("gone")));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// A newer version of a profile core holds for an owner's OK (AP6, MB-404; thread 7431 [13468]): the newest in
+    /// `pending` within the range kept to and newer than the one it'd be on, said with what it asks for.
+    #[test]
+    fn a_held_version_and_what_it_asks_for() {
+        let answer = json!({"id": "loupe", "versions": ["0.3.0", "0.2.0"], "pending": [
+            {"version": "0.5.0", "added": {"dependencies": [], "rules": [], "capabilities": ["projects"]},
+             "persona_changed": true},
+            {"version": "0.4.0", "added": {"dependencies": ["penpot", "figma"], "rules": ["Bash(npm:*)"],
+                                           "capabilities": []}, "persona_changed": false},
+            {"version": "../x", "added": {}}]});
+        let h = held(&answer, None, Some("0.3.0")).unwrap();
+        assert_eq!(
+            h.line("loupe"),
+            "loupe 0.5.0 waits for approval: it asks for projects (capability), changes to its persona or skills"
+        );
+        let h = held(&answer, Some(">=0.3,<0.5"), Some("0.3.0")).unwrap();
+        assert_eq!(
+            h.line("loupe"),
+            "loupe 0.4.0 waits for approval: it asks for penpot (dependency), figma (dependency), Bash(npm:*) (rule)"
+        );
+        assert_eq!(h.said(), h.line("loupe").strip_prefix("loupe ").unwrap());
+        // a range that leaves them out, one already as new, a core from before: none
+        assert_eq!(held(&answer, Some("==0.3.0"), Some("0.3.0")), None);
+        assert_eq!(held(&answer, None, Some("0.5.0")), None);
+        assert_eq!(held(&json!({"id": "loupe", "versions": ["0.3.0"]}), None, Some("0.3.0")), None);
+        // @latest is any range; nothing it asks for that's named: the plain line
+        let bare = json!({"pending": [{"version": "0.4.0"}]});
+        assert_eq!(held(&bare, Some(""), None).unwrap().line("loupe"), "loupe 0.4.0 waits for approval");
     }
 
     #[test]

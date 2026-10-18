@@ -378,6 +378,8 @@ pub struct Wake {
     /// Its profile's optional dependencies that aren't set up for it (AP4, MB-402): one line in the prompt says how
     /// to ask for each (profiles.rs).
     pub missing: Vec<crate::profiles::Missing>,
+    /// The workspace's notes for it (AP6, MB-404), "" for none: under their own heading after the persona (profiles.rs).
+    pub notes: String,
     /// Folders the session may read: its profile's skills, behaviours' files (`--add-dir`).
     pub add_dirs: Vec<PathBuf>,
     /// MCP servers granted to the agent (mcp_access.py): the claude.ai connectors it may load.
@@ -468,6 +470,7 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         Some(_) => return Err("profile: an extension id, or null".into()),
     };
     let (missing, left_out) = crate::profiles::parse_missing(p.get("missing"))?;
+    let notes = crate::profiles::parse_notes(p.get("notes"))?;
     for why in left_out {
         warn!("agent.wake: @{handle}'s {why}: left out");
     }
@@ -501,6 +504,7 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         prompt,
         profile,
         missing,
+        notes,
         add_dirs: Vec::new(),
         mcp_servers,
         mcp_records,
@@ -960,6 +964,7 @@ impl Launched {
             prompt: "(restarted)".into(),
             profile: self.profile.clone(),
             missing: Vec::new(),
+            notes: String::new(),
             add_dirs: Vec::new(),
             mcp_servers: self.connectors.clone(),
             mcp_records: self.records.clone(),
@@ -1038,6 +1043,7 @@ impl MoveSpec {
             prompt: "(moved)".into(),
             profile: None,
             missing: Vec::new(),
+            notes: String::new(),
             add_dirs: Vec::new(),
             mcp_servers: self.mcp_servers.clone(),
             mcp_records: self.mcp_records.clone(),
@@ -1674,10 +1680,9 @@ impl Waker {
             &self.opts.extensions_dir,
             &self.opts.extension_state,
         );
-        // then its optional dependencies that aren't set up for it, and how to ask (AP4, MB-402)
-        if let Some(line) = crate::profiles::missing_line(&wake.missing) {
-            persona.prompt.push_str(&format!("\n\n{line}\n"));
-        }
+        // then the workspace's notes for it (AP6, MB-404), and its optional dependencies that aren't set up for it,
+        // with how to ask (AP4, MB-402)
+        crate::profiles::with_notes_and_missing(&mut persona.prompt, &wake.notes, &wake.missing);
         {
             let mut missing = self.missing_profiles.lock().unwrap();
             match &persona.missing {
@@ -3236,6 +3241,15 @@ mod tests {
         assert_eq!(parse_wake(&with("profile", json!(""))).unwrap().profile, None);
         assert_eq!(parse_wake(&with("profile", json!("loupe"))).unwrap().profile.as_deref(), Some("loupe"));
         assert!(parse_wake(&with("profile", json!(["loupe"]))).unwrap_err().contains("profile"));
+    }
+
+    /// The workspace's notes for it (AP6, MB-404): text, null from a core with none, nothing from one before them.
+    #[test]
+    fn a_wake_carries_its_notes() {
+        assert_eq!(parse_wake(&wake_params()).unwrap().notes, "");
+        assert_eq!(parse_wake(&with("notes", json!(null))).unwrap().notes, "");
+        assert_eq!(parse_wake(&with("notes", json!("Ship on Fridays."))).unwrap().notes, "Ship on Fridays.");
+        assert!(parse_wake(&with("notes", json!(4))).unwrap_err().contains("notes"));
     }
 
     #[test]

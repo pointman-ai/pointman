@@ -126,6 +126,8 @@ async fn a_woken_run_has_its_persona_before_its_behaviours_and_goes_ahead_withou
     let mut first = wake(5, "ux2", "loupe");
     first["missing"] = json!([{"id": "opendesign", "why": "makes the designs",
                                "how": "ask an owner to run `pointman add opendesign`"}]);
+    // and the workspace's notes for it (AP6, MB-404), between the persona and that line
+    first["notes"] = json!("Ship on Fridays.");
     ctl.send(Ctl::Send(json!({"t": "command", "id": 71, "kind": "agent.wake", "params": first}))).unwrap();
     let report = core.seen(0, 10.0, |f| f["path"] == "/v1/node/requests/71").await.expect("the wake's report");
     assert_eq!(report["body"]["status"], "done", "{report}\n{}", node.log_text());
@@ -140,7 +142,7 @@ async fn a_woken_run_has_its_persona_before_its_behaviours_and_goes_ahead_withou
         said[0]["message"]["content"],
         format!(
             "You are @ux2. Design it.\n\n# Loupe\n\nYou design.\n\n(Your skills are in {}: read one when a task needs \
-             it.)\n\n\n(Optional extensions your profile has that aren't set up for you: opendesign (makes the designs): \
+             it.)\n\n\n# Notes from your workspace\n\nShip on Fridays.\n\n\n(Optional extensions your profile has that aren't set up for you: opendesign (makes the designs): \
              ask an owner to run `pointman add opendesign`.)\n\n\nThink first.\n",
             skills.display()
         )

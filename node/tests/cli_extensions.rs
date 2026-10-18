@@ -528,6 +528,56 @@ fn add_keeps_to_versions_as_uv_does() {
     assert_eq!(m.ok(&["remove", "rota", "--nodes", "studio"]), "rota isn't on studio's node\n");
 }
 
+/// A profile's newer release that asks for more waits for an owner's OK (AP6, MB-404; thread 7431 [13456], [13468]):
+/// core's versions answer has it in `pending`, and serves only the approved one meanwhile, so `pointman upgrade` says
+/// what it asks for and stays where it is (exit 0), as `pointman list` does; a range that leaves it out never says it.
+#[test]
+fn a_held_profile_upgrade_stays_on_the_approved_one() {
+    let core = Core::start();
+    let m = Machine::new("held", &core, false);
+    let root = m.installed("loupe").join("0.3.0");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(
+        root.join("extension.toml"),
+        "[extension]\nid = \"loupe\"\nname = \"Loupe\"\nversion = \"0.3.0\"\npublisher = \"pointman-ai\"\n\
+         summary = \"A designer.\"\n\n[agent]\nclients = [\"claude\"]\ndescription = \"Designs things.\"\n",
+    )
+    .unwrap();
+    std::fs::write(root.join("AGENT.md"), "# Loupe\n").unwrap();
+    core.set("GET /v1/extensions", answer(200, json!([{"id": "loupe", "version": "0.3.0"}])));
+    let pending = json!([{"version": "0.4.0", "persona_changed": false,
+                          "added": {"dependencies": ["penpot"], "rules": ["Bash(npm:*)"], "capabilities": []}}]);
+    core.set(
+        "GET /v1/extensions/loupe/versions",
+        answer(200, json!({"id": "loupe", "versions": ["0.3.0"], "pending": pending})),
+    );
+
+    let held = "loupe 0.4.0 waits for approval: it asks for penpot (dependency), Bash(npm:*) (rule)";
+    assert_eq!(m.ok(&["upgrade", "loupe"]), format!("loupe 0.3.0: up to date\n{held}\n"));
+    assert!(!core.calls().iter().any(|c| c.contains("/package")), "nothing fetched");
+    assert_eq!(
+        m.ok(&["list", "--nodes", "studio"]).lines().take(2).collect::<Vec<_>>(),
+        [
+            format!("  {:<14} {:<10} {:<9} {:<12} up to date", "loupe", "0.3.0", "agent", "on"),
+            format!("  {:<14} {}", "", held.strip_prefix("loupe ").unwrap()),
+        ]
+    );
+    // asked for by its version: none approved is in that range, so that's said, and core isn't asked to bring it in
+    let (code, _, err) = m.pointman(&["add", "loupe==0.4.0", "--nodes", "studio"]);
+    assert_eq!((code, err.as_str()), (1, format!("{held}\n").as_str()));
+    assert!(!core.calls().iter().any(|c| c.starts_with("POST ") || c.contains("/package")));
+
+    // kept to a range without it: never said
+    std::fs::create_dir_all(m.dir.join("state/extensions")).unwrap();
+    std::fs::write(m.dir.join("state/extensions/requirements.json"), r#"{"loupe": ">=0.3,<0.4"}"#).unwrap();
+    assert_eq!(m.ok(&["upgrade", "loupe"]), "loupe 0.3.0: up to date (kept to >=0.3,<0.4)\n");
+    assert!(!m.ok(&["list", "--nodes", "studio"]).contains("waits for approval"));
+    std::fs::write(m.dir.join("state/extensions/requirements.json"), "{}").unwrap();
+    // a core from before AP6: nothing held
+    core.set("GET /v1/extensions/loupe/versions", answer(200, json!({"id": "loupe", "versions": ["0.3.0"]})));
+    assert_eq!(m.ok(&["upgrade", "loupe"]), "loupe 0.3.0: up to date\n");
+}
+
 #[test]
 fn add_goes_where_the_extension_runs() {
     let core = Core::start();

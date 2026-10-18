@@ -244,6 +244,12 @@ pointman remove codex                # the copy `add` installed; one you install
   carry on. Then each agent session an earlier build of the node started restarts when it's next idle,
   so it has this build's settings (`pointman agents restart --outdated`, below); its last line says
   which. `--keep-sessions` leaves them as they are.
+- **A profile's upgrade that asks for more waits for an OK** (AP6, MB-404). A new release of an agent profile
+  that adds required dependencies, permission rules or capabilities is held until a workspace owner allows it
+  on its card. Core serves only the approved version meanwhile, so `upgrade` stays on it, says what the held one
+  asks for, and exits 0: `loupe 0.4.0 waits for approval: it asks for penpot (dependency), Bash(npm:*) (rule)`.
+  `pointman add 'loupe==0.4.0'` says the same and exits 1. Once it's allowed, the next `upgrade` moves to it. A
+  held version outside the range a profile is kept to is never mentioned.
 - **`pointman remove`** stops the extension and takes it off the nodes. Its files stay, so adding it back
   is quick, and the workspace's catalogue keeps it.
 - **What it depends on** (AP4, MB-402): core's answer to the install lists the extension's `[dependencies]`
@@ -372,7 +378,8 @@ grafana              mcp        ready
 
 This node's own list (`--nodes` naming it) ends each line `up to date`, `0.5.1 → 0.6.0`, `not in core's
 catalogue` or `development copy`, with any version range it's kept to, and any version that didn't start and
-why.
+why. A profile with a newer version waiting for an owner's OK has a line under it saying so, as `upgrade` does:
+`0.4.0 waits for approval: it asks for penpot (dependency)`.
 
 ---
 
@@ -395,7 +402,10 @@ one by default) and its folder (default `~/agents/<name>`). One brought back kee
 and folder unless you name others. When the agent runs on this machine, `spawn` then opens Claude Code as
 that agent in your terminal, with the MCP servers its runs get here: the workspace's granted it, from core
 (`pointman list`), never your own Claude Code config's. One spawned from a profile also gets its persona,
-skills and rules, from the profile core names (`GET /v1/node/agents/{handle}`). `--no-open` only spawns it.
+skills and rules, from the profile core names (`GET /v1/node/agents/{handle}`). The workspace's notes for the
+agent (AP6, MB-404: `/agent <handle> notes <text>`, from that answer's `notes`) follow its persona, under the
+heading "Notes from your workspace", as in its woken runs. A core from before notes sends none, and then nothing
+is added. `--no-open` only spawns it.
 
 A profile whose dependencies need setting up first waits on its setup card (AP4, MB-402), an approval for the
 workspace's owners. `spawn` prints core's reply, which says who has the card ("First, its setup waits for @james
@@ -527,6 +537,9 @@ The running node picks up a change within a few seconds.
   Organization settings › Claude Code › Channels. Rota's accounts are parts under rota.
   `pointman health fix [machine] [part]` updates, restarts or signs in what needs it (`--what
   update|auth|restart` for only one kind; `--force` restarts even while an agent's run is going).
+  A profile whose newer version waits for an owner's OK (AP6, MB-404) has core's `pending` on its part, and
+  `--all` ends its line `update waits for approval (0.4.0)`. `fix` leaves it alone: there's nothing to update
+  to until it's allowed.
 - **`pointman nodes`** lists the nodes core knows: how each reaches it, its jobs, its open sessions.
 
 ---

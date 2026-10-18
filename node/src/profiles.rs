@@ -15,6 +15,9 @@
 //!   granted rule is (patchbay, [13068]); never into other agents' runs (behaviors.rs leaves profiles out).
 //! - **Optional dependencies it lacks** (AP4, MB-402; [13370]): `agent.wake`'s `missing`, `[{id, why, how}]`, is
 //!   one line after the persona and before the behaviours, naming each and how to ask (`how` is core's words).
+//! - **The workspace's notes for it** (AP6, MB-404; [13456]): `agent.wake`'s `notes`, as `GET …/agents/{handle}` has
+//!   them for `pointman spawn`, under one heading after the persona and before the `missing` line, at most
+//!   [`NOTES_MAX`] characters. Owners set them in core; an agent with none gets nothing.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -214,6 +217,33 @@ pub fn missing_line(missing: &[Missing]) -> Option<String> {
         .then(|| format!("(Optional extensions your profile has that aren't set up for you: {}.)", each.join("; ")))
 }
 
+/// The most of an agent's notes a prompt gets, in characters, as core keeps them (`agent_settings.notes`).
+pub const NOTES_MAX: usize = 4000;
+
+/// An agent's notes as a wake or core's agent has them: text, or null or "" for none.
+pub fn parse_notes(v: Option<&Value>) -> Result<String, String> {
+    match v {
+        None | Some(Value::Null) => Ok(String::new()),
+        Some(Value::String(t)) => Ok(t.clone()),
+        Some(_) => Err("notes: text, or null".into()),
+    }
+}
+
+/// The prompt's part for the workspace's notes (core's prompt and the persona before it, the `missing` line after),
+/// or None when there are none: one heading, then the notes as written, cut at [`NOTES_MAX`] characters.
+pub fn notes_part(notes: &str) -> Option<String> {
+    let cut: String = notes.trim().chars().take(NOTES_MAX).collect();
+    let cut = cut.trim_end();
+    (!cut.is_empty()).then(|| format!("# Notes from your workspace\n\n{cut}"))
+}
+
+/// `prompt` with the persona `add` put in it, then the notes and the `missing` line, each after a blank line.
+pub fn with_notes_and_missing(prompt: &mut String, notes: &str, missing: &[Missing]) {
+    for part in [notes_part(notes), missing_line(missing)].into_iter().flatten() {
+        prompt.push_str(&format!("\n\n{part}\n"));
+    }
+}
+
 /// A profile package for tests: AGENT.md with frontmatter, and `skills/` when asked.
 #[cfg(test)]
 pub fn fixture(root: &Path, id: &str, extra: &str, skills: bool) {
@@ -344,6 +374,56 @@ mod tests {
         assert_eq!(parse_missing(None).unwrap(), (vec![], vec![]));
         assert_eq!(parse_missing(Some(&Value::Null)).unwrap(), (vec![], vec![]));
         assert!(parse_missing(Some(&serde_json::json!("figma"))).unwrap_err().contains("missing"));
+    }
+
+    /// The workspace's notes for an agent (AP6, MB-404): after the persona and before the `missing` line, under one
+    /// heading, at most NOTES_MAX characters; none, nothing.
+    #[test]
+    fn notes_go_after_the_persona_and_before_the_missing_line() {
+        let (dir, state) = (scratch("notes"), scratch("notes-state"));
+        fixture(&dir.join("loupe/0.3.0"), "loupe", "", false);
+        let missing = [Missing { id: "opendesign".into(), why: "".into(), how: "ask in your thread".into() }];
+        let mut got = add("You are @ux2.", Some("loupe"), &dir, &state);
+        with_notes_and_missing(&mut got.prompt, "\n  Ship on Fridays.\n\nAsk @james first.  \n", &missing);
+        assert_eq!(
+            got.prompt,
+            "You are @ux2.\n\n# Loupe\n\nYou design.\n\n\n# Notes from your workspace\n\nShip on Fridays.\n\nAsk @james \
+             first.\n\n\n(Optional extensions your profile has that aren't set up for you: opendesign: ask in your \
+             thread.)\n"
+        );
+        // no profile: after core's prompt, still before the line
+        let mut plain = "Hi.".to_string();
+        with_notes_and_missing(&mut plain, "Be brief.", &missing);
+        assert!(plain.starts_with("Hi.\n\n# Notes from your workspace\n\nBe brief.\n\n\n(Optional"), "{plain}");
+        // none, or only space: nothing added, the line as before
+        for none in ["", " \n\t "] {
+            let mut p = "Hi.".to_string();
+            with_notes_and_missing(&mut p, none, &[]);
+            assert_eq!(p, "Hi.");
+            assert_eq!(notes_part(none), None);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn notes_are_cut_at_4000_characters() {
+        let heading = "# Notes from your workspace\n\n";
+        let kept = |notes: &str| notes_part(notes).unwrap().strip_prefix(heading).unwrap().to_string();
+        // characters, not bytes: a 2-byte é counts once
+        let long = format!("{}{}", "é".repeat(NOTES_MAX - 1), "xyz");
+        assert_eq!(kept(&long), format!("{}x", "é".repeat(NOTES_MAX - 1)));
+        assert_eq!(kept(&"a".repeat(NOTES_MAX)).len(), NOTES_MAX, "exactly at the cap: whole");
+        // leading space doesn't use up the cap
+        assert_eq!(kept(&format!("\n\n{}", "a".repeat(NOTES_MAX))).len(), NOTES_MAX);
+    }
+
+    #[test]
+    fn notes_are_text_or_none() {
+        assert_eq!(parse_notes(None).unwrap(), "");
+        assert_eq!(parse_notes(Some(&Value::Null)).unwrap(), "");
+        assert_eq!(parse_notes(Some(&serde_json::json!("Be brief."))).unwrap(), "Be brief.");
+        assert!(parse_notes(Some(&serde_json::json!(["x"]))).unwrap_err().contains("notes"));
     }
 
     #[test]

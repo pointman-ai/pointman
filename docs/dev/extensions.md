@@ -478,6 +478,18 @@ shows it on its node. What the node does with it is in [`node/src/profiles.rs`](
   manifest's `[dependencies]` (`version`, `optional`, `why`; [`manifest.rs`](../../node/src/extensions/manifest.rs))
   and leaves out one it can't read, as it does an unknown field. Core checks them, at spawn and on
   `pointman add` (cli.md).
+- **The workspace's notes** (AP6, MB-404; thread 7431 [13456]): `agent.wake` may carry `notes`, the text owners
+  set for the agent (`agent_settings.notes`), or null. The node puts them after the persona and before the
+  `missing` line, under one heading: "# Notes from your workspace", then the notes as written, cut at 4000
+  characters. With none, nothing is added. They're the agent's, not the profile's, so an agent with no profile
+  gets them too. A session `pointman spawn <name>` opens reads them from the same `GET /v1/node/agents/{handle}`
+  answer as its `profile`. A core from before notes sends none.
+- **Upgrades that wait for an OK** (AP6, MB-404; [13468]): core's `GET /v1/extensions/{id}/versions` lists only
+  approved `versions`, and a newer release that asks for more is in `pending`:
+  `[{version, added: {dependencies, rules, capabilities}, persona_changed}]`, newest first. `pointman upgrade` and
+  `pointman list` say the newest held one within the profile's range ("loupe 0.4.0 waits for approval: it asks
+  for penpot (dependency)") and stay on the approved one. Health's part for it gets `pending` from core when
+  health is read (`update waits for approval (0.4.0)`); the node's own report doesn't change.
 - **Missing:** if the profile isn't installed, is turned off or isn't a profile, the run goes ahead
   without it. Node health lists each installed profile as `extension/<id>`, kind `profile`: ok, stopped
   when it's turned off, or failing when its persona can't be read. A profile a wake asked for that isn't

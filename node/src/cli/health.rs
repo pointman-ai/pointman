@@ -105,14 +105,18 @@ fn fix_items(nodes: &[Value], part: Option<&str>, what: Option<&str>, force: boo
     out
 }
 
-/// A part, as `mb health --all` lists it: id, state, version (→ the latest), what it needs.
+/// A part, as `mb health --all` lists it: id, state, version (→ the latest), what it needs, and a newer version of a
+/// profile that waits for an owner's OK (`pending`, AP6, MB-404), which needs nothing of the node yet.
 fn part_line(p: &Value) -> String {
     let mut v = s(&p["version"]).to_string();
     let latest = s(&p["latest"]);
     if !latest.is_empty() && latest != v {
         v = format!("{v} → {latest}");
     }
-    let needs: Vec<&str> = list(&p["needs"]).iter().filter_map(Value::as_str).collect();
+    let mut needs: Vec<String> = list(&p["needs"]).iter().filter_map(Value::as_str).map(str::to_string).collect();
+    if !s(&p["pending"]).is_empty() {
+        needs.push(format!("update waits for approval ({})", s(&p["pending"])));
+    }
     format!("  {:<36} {:<8} {:<24} {}", s(&p["id"]), s(&p["state"]), v, needs.join(", "))
 }
 
@@ -169,6 +173,16 @@ mod tests {
             json!({"id": "client/claude", "state": "ok", "version": "2.1.0", "latest": "2.1.3", "needs": ["update"]});
         assert!(part_line(&p).contains("2.1.0 → 2.1.3"));
         assert!(part_line(&p).ends_with("update"));
+        // a profile's newer version that waits for an owner's OK (AP6, MB-404): core's `pending`, no need of the node
+        let held = json!({"id": "extension/loupe", "kind": "profile", "state": "ok", "version": "0.3.0",
+                          "latest": "0.3.0", "pending": "0.4.0", "needs": []});
+        let line = part_line(&held);
+        assert!(line.contains(" 0.3.0 ") && !line.contains('→'), "{line}");
+        assert!(line.ends_with("  update waits for approval (0.4.0)"), "{line}");
+        let both = json!({"id": "extension/loupe", "version": "0.2.0", "latest": "0.3.0", "pending": "0.4.0",
+                          "needs": ["update"]});
+        assert!(part_line(&both).contains("0.2.0 → 0.3.0"), "{}", part_line(&both));
+        assert!(part_line(&both).ends_with("update, update waits for approval (0.4.0)"), "{}", part_line(&both));
         assert_eq!(encode("M4 Max/mac"), "M4%20Max%2Fmac");
     }
 }
