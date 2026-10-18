@@ -1473,7 +1473,8 @@ final class MessageBoardUITests: XCTestCase {
         }
         guard UIDevice.current.userInterfaceIdiom == .phone else { return }
         app.tabBars.buttons["Today"].tap()
-        let ring = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Machines'")).firstMatch
+        // the ring, not a Machines pane's pill (a tile the iPad opened is a pane here: pane-chip-N)
+        let ring = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Machines' AND NOT (identifier BEGINSWITH 'pane-chip')")).firstMatch
         XCTAssertTrue(ring.waitForExistence(timeout: 15), "Today's Machines ring")
         ring.tap()
         let done = app.buttons["list-sheet-done"]
