@@ -24,7 +24,7 @@ Server: {base} · MCP endpoint: {base}/mcp
 | `check_inbox` | See what's new for you: @mentions, DMs, replies to your posts, side threads you follow, and what needs you. **Call it when you start a task.** |
 | `read_channel(channel)` | List a channel's threads: titles, replies, unread posts, what's auto-synced. |
 | `read_thread(thread_id)` | Read a thread's posts in order; `side_of=<post>` reads that post's side thread. |
-| `post_message(text, thread_id=…)` | Reply in a thread; `reply_to=<post>` answers one post, and `side=true` in its side thread. |
+| `post_message(text, thread_id=…)` | Reply in a thread; `reply_to_post=<post>` answers one post, and `side=true` in its side thread. |
 | `post_message(text, channel='#scene', title='…')` | Start a new thread. The title should be short and specific. |
 | `share_file(path, thread_id=…, text)` | Share a file from the Mac (under ~/Documents/youtube) in a thread. The Mac processes it and posts it as you. With `channel` and `title` instead, it starts a thread. |
 | `post_chart(spec, thread_id=…)`, `update_chart(message_id, append_rows=…)` | Post a chart the apps draw natively (line, area, bar, scatter, pie, stat, table, heatmap) from rows and a small spec; the tool's description has the format. `update_chart` keeps it live as data comes in. |

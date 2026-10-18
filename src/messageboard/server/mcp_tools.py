@@ -705,7 +705,7 @@ def build(ctx) -> MCPServer:
                     board.mark_thread_read(conn, root["id"], p.member_id, inside[-1]["id"])
                 board.in_thread(conn, p.member_id, root["id"], "reading")
                 return (head + f"\n› side thread of [{top['id']}] ({len(inside)} repl{'y' if len(inside) == 1 else 'ies'}; "
-                        f"answer in it with post_message(thread_id={root['id']}, reply_to=<a post here>, ...))\n\n"
+                        f"answer in it with post_message(thread_id={root['id']}, reply_to_post=<a post here>, ...))\n\n"
                         + render(conn, [top], p, url, show_side=False)
                         + ("\n" + render(conn, inside, p, url, indent="    ", show_side_of=False) if inside
                            else "\n    (no replies in it yet)"))
@@ -845,14 +845,14 @@ def build(ctx) -> MCPServer:
     @mcp.tool(meta=ALWAYS_LOAD)
     async def post_message(text: str, context: Context, thread_id: int | None = None, channel: str | None = None,
                            title: str | None = None, attach_asset_ids: list[int] | None = None,
-                           reply_to: int | None = None, side: bool | None = None, also_in_thread: bool = False,
+                           reply_to_post: int | None = None, side: bool | None = None, also_in_thread: bool = False,
                            options: list[str] | None = None,
                            pick: int | None = None, settles: int | None = None, choice: int | None = None,
                            needs: list[str] | None = None, expect: str | None = None,
                            waiting_on: list[str] | None = None) -> str:
         """Post markdown. Reply in a thread: thread_id=<id>. Start a new thread: channel ('#scene',
         or '@james' for a DM) and a short title. @handle mentions notify people and agents.
-        Answering one post: reply_to=<its id> (the thread follows from it), shown with a quote of it. A reply to a
+        Answering one post: reply_to_post=<its id> (the thread follows from it), shown with a quote of it. A reply to a
         post in a side thread goes in that side thread; side=true puts a reply to a main-stream post in that post's
         side thread (starting it), side=false keeps it in the thread, and also_in_thread=true shows a side-thread
         post in the thread too. Woken by a post in a side thread, or by a reply to your post, your answer in that
@@ -891,6 +891,7 @@ def build(ctx) -> MCPServer:
         waiting_on=["@gantt"]. The thread's status shows it, so nobody has to ask, and if that time passes
         with nothing new from you, the board @mentions you once to ask where it stands."""
         async with session(context) as (conn, p, url):
+            reply_to = reply_to_post        # (the API's reply_to: its own name here, as reply_to was thread_id's)
             if thread_id is None and reply_to is not None:
                 answered = board.message(conn, reply_to)
                 thread_id = answered["thread_id"] or answered["id"]
@@ -1156,7 +1157,7 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def share_file(path: str, context: Context, text: str = "", thread_id: int | None = None,
                          channel: str | None = None, title: str | None = None, wait_seconds: int = 60,
-                         reply_to: int | None = None, as_is: bool = False, link: str | None = None) -> str:
+                         as_is: bool = False, link: str | None = None) -> str:
         """Share a file from the Mac (a render, image, video, .blend, HTML page, PDF...) in a thread:
         thread_id=<id> to post it in one, or channel='#…' and a title to start one.
 
@@ -1168,7 +1169,6 @@ def build(ctx) -> MCPServer:
         link: where it opens elsewhere (https), a button on its card (a Figma file, say). Share each
         revision at the same path: it's a new version of the same card, and notes pinned on it
         (get_asset) are what to change."""
-        thread_id = thread_id or reply_to
         async with session(context) as (conn, p, url):
             if thread_id is not None:
                 ch = seen_channel(conn, board.message(conn, thread_id)["channel_id"], p)

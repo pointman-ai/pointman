@@ -231,7 +231,7 @@ def test_waking_follows_the_rules(env):
     assert item["side_of"] == n(q["id"]) and [m["id"] for m in item["context"]] == [n(q["id"]), n(r["id"])]
     prompt = wake_prompts.prompt_v4("scene", [item])
     assert f"side thread of [{n(q['id'])}]" in prompt and "side thread so far:" in prompt
-    assert f"post_message(thread_id={n(first(t))}, reply_to={n(s['id'])}, text=...)" in prompt
+    assert f"post_message(thread_id={n(first(t))}, reply_to_post={n(s['id'])}, text=...)" in prompt
     assert f"side thread of [{n(q['id'])}]" in wake_prompts.resident_prompt([item])
     conn.close()
 
@@ -252,8 +252,8 @@ def test_agents_answer_where_they_were_woken(env):
     assert f", replying to [{n(a['id'])}]." in text and "side thread" not in text            # quoted in the thread
     text, _ = call(c, scene, "post_message", thread_id=tid, text="also here", also_in_thread=True)
     assert "(also in the thread)" in text
-    # a reply to a post in a side thread stays in it; reply_to alone finds the thread
-    text, _ = call(c, scene, "post_message", reply_to=n(a["id"]), text="answering a")
+    # a reply to a post in a side thread stays in it; reply_to_post alone finds the thread
+    text, _ = call(c, scene, "post_message", reply_to_post=n(a["id"]), text="answering a")
     assert f"in [{n(q['id'])}]'s side thread, replying to [{n(a['id'])}]" in text
 
     # a person's main-stream post next: the default goes back to the thread
@@ -268,8 +268,14 @@ def test_agents_answer_where_they_were_woken(env):
     call(c, scene, "check_inbox")
     text, _ = call(c, scene, "post_message", thread_id=tid, text="sure")
     assert f", replying to [{n(back['id'])}]." in text and "side thread" not in text
-    text, err = call(c, scene, "post_message", thread_id=tid, text="x", side=True, reply_to=n(first(t)) + 10_000)
+    text, err = call(c, scene, "post_message", thread_id=tid, text="x", side=True, reply_to_post=n(first(t)) + 10_000)
     assert err
+    # reply_to was thread_id's old name: a session that still passes it (the tools drop unknown arguments) is told
+    # to say where, rather than its post going somewhere else (loupe, 649 [13249])
+    text, err = call(c, scene, "post_message", reply_to=tid, text="stale")
+    assert err and "thread_id=" in text, text
+    text, err = call(c, scene, "share_file", path="scene/x.png", reply_to=tid)
+    assert err and "thread_id" in text, text
 
 
 def test_read_thread_and_get_message(env):

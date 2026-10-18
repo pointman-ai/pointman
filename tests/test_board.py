@@ -428,7 +428,7 @@ def test_replies_need_no_channel_and_the_directory_rides_in_the_instructions(env
     c, scene, james = env["client"], env["scene"], env["james"]
     text, err = call(c, james, "post_message", channel="#general", title="Loft render", text="@scene render the loft?")
     root = int(text.split("[")[1].split("]")[0])
-    text, err = call(c, scene, "post_message", text="On it", reply_to=root)
+    text, err = call(c, scene, "post_message", text="On it", thread_id=root)
     assert not err and "#general" in text
     thread = c.get(f"/api/messages/{root}/thread", headers=james).json()
     assert [m["body"] for m in thread["replies"]] == ["On it"]

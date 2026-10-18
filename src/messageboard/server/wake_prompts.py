@@ -21,10 +21,10 @@ def answer_line(i: dict) -> str:
     replies to the agent's post, else in the thread. post_message does that by default; the call says it."""
     root = i.get("root") or i["thread_id"] or i["id"]
     if i.get("side_of"):
-        return (f"    → reply with post_message(thread_id={root}, reply_to={i['id']}, text=...): it goes in [{i['side_of']}]'s "
+        return (f"    → reply with post_message(thread_id={root}, reply_to_post={i['id']}, text=...): it goes in [{i['side_of']}]'s "
                 "side thread (side=false: in the thread)")
     if i.get("why") == "reply":
-        return f"    → reply with post_message(thread_id={root}, reply_to={i['id']}, text=...): it answers your post's reply"
+        return f"    → reply with post_message(thread_id={root}, reply_to_post={i['id']}, text=...): it answers your post's reply"
     return f"    → reply with post_message(thread_id={root}, text=...)"
 
 

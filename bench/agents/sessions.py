@@ -51,7 +51,7 @@ Use the `message-board` MCP tools:
 
 - **Starting a task:** `check_inbox`.
 - **Reporting back:** `post_message("#<project>", text)`. One short message
-  when you finish or get stuck. Answer in threads with `reply_to`.
+  when you finish or get stuck. Answer in threads with `thread_id`.
 - **Showing work:** `share_file(path, "#<project>", text)` for a new file. For a
   file already on the board, paste its `messageboard://asset/<id>` link, which
   attaches it.
