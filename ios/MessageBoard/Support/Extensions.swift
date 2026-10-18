@@ -87,8 +87,10 @@ struct ExtensionsSection: View {
                     #if os(macOS)
                     openAsked()
                     #endif
-                    // where a node doesn't run a server (its health's mcp-server/<name> parts)
+                    // where a node doesn't run a server (its health's mcp-server/<name> parts), and a profile's
+                    // version waiting for an OK (its extension/<id> parts' `pending`), with its upgrade card
                     if let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) { await model.upkeep.load(api, ws: ws) }
+                    await model.loadApprovals()
                 }
         } footer: {
             Text("Anything added to Pointman, MCP servers and the clients agents run on too. Some run on your machines' nodes, some in core. What they make shows here with nothing to install.")
@@ -269,6 +271,17 @@ enum ExtensionList {
     /// The workspace's agent profiles, by id.
     static func profiles(_ list: [BoardV1.Extension]?) -> [AgentProfile] {
         (list ?? []).compactMap(profile).sorted { $0.id < $1.id }
+    }
+
+    /// A profile's newer version that waits for an owner's OK (AP6, MB-404): the `pending` its machines' health gives.
+    static func pending(_ e: BoardV1.Extension, in machines: [BoardV1.NodeHealth]) -> String? {
+        guard isProfile(e) else { return nil }
+        return machines.lazy.flatMap(\.parts).first { $0.id == "extension/\(e.id)" && $0.pending?.isEmpty == false }?.pending
+    }
+
+    /// Its upgrade card for that version, among those waiting on you.
+    static func upgradeCard(for e: BoardV1.Extension, version: String, in approvals: [Approval]) -> Approval? {
+        approvals.first { $0.upgrade?.profile == e.id && $0.upgrade?.to == version }
     }
 
     /// What an agent from it runs in: "Claude Code (opus), or Codex".
@@ -530,6 +543,11 @@ struct ExtensionRow: View {
                 if let trouble = ExtensionList.problem(ext) {
                     Text(trouble).font(.caption.weight(.medium)).foregroundStyle(Tone.needsYou)
                 }
+                if let pending {
+                    Text(upgradeCard == nil ? "\(pending) waits for an owner's OK" : "\(pending) waits for your OK")
+                        .font(.caption.weight(.medium)).foregroundStyle(Tone.warm)
+                        .accessibilityIdentifier("extension-pending-\(ext.id)")
+                }
                 Text(ExtensionList.place(ext)).font(.caption).foregroundStyle(.secondary)
                 if let yours = ExtensionList.signedIn(ext) {
                     Text(yours).font(.caption).foregroundStyle(.secondary)
@@ -578,9 +596,23 @@ struct ExtensionRow: View {
         .secretForm($account)
     }
 
-    /// The buttons on the right: GitHub's screen, Sign In, Add Account, or Add on a machine.
+    /// A profile's version waiting for an OK, and its card when it's yours to decide.
+    private var pending: String? { ExtensionList.pending(ext, in: model.upkeep.machines) }
+    private var upgradeCard: Approval? {
+        pending.flatMap { ExtensionList.upgradeCard(for: ext, version: $0, in: model.shownApprovals()) }
+    }
+
+    private func review(_ card: Approval) { model.approvalAsked = ApprovalAsked(id: card.id) }
+
+    /// The buttons on the right: a profile's upgrade card, GitHub's screen, Sign In, Add Account, or Add on a machine.
     private var actions: some View {
         VStack(alignment: .trailing, spacing: Space.xs) {
+            if let card = upgradeCard {
+                Button("Review…") { review(card) }
+                    .buttonStyle(.borderless)
+                    .accessibilityLabel("Review \(ext.name)'s upgrade to \(card.upgrade?.to ?? "")")
+                    .accessibilityIdentifier("extension-review-\(ext.id)")
+            }
             if let manage {
                 Button(ext.state == "needs_sign_in" ? "Connect…" : "Repos…", action: manage)
                     .buttonStyle(.borderless)
@@ -608,6 +640,7 @@ struct ExtensionRow: View {
 
     /// Return on the row (the Mac): the first of its buttons, as they're shown.
     private var primary: (() -> Void)? {
+        if let card = upgradeCard { return { review(card) } }
         if let manage { return manage }
         if ExtensionList.offersSignIn(ext), !signingIn { return { Task { await signIn() } } }
         if let form = model.extensionForms.first(where: { $0.ext == ext.id }) { return { account = SecretDraft(form: form) } }

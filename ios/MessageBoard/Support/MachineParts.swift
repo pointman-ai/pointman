@@ -240,6 +240,7 @@ final class UpkeepModel {
         case "client": "terminal"
         case "extension": "puzzlepiece.extension"
         case "behavior": "sparkles"
+        case "profile": "person.text.rectangle"
         case "credential": "key"
         case "mcp": "server.rack"
         default: "shippingbox"
@@ -252,6 +253,7 @@ final class UpkeepModel {
         case "client": "Clients"
         case "extension": "Extensions"
         case "behavior": "Behaviours"
+        case "profile": "Agent profiles"
         case "mcp": "MCP servers"
         default: kind.capitalized
         }
@@ -395,8 +397,8 @@ struct UpkeepRow: View {
     }
 }
 
-/// Everything one machine runs, by kind: the node, clients, extensions and MCP servers, each with
-/// its version and how it's doing (MB-32).
+/// Everything one machine runs, by kind: the node, clients, extensions, behaviours, agent profiles and MCP servers, each
+/// with its version and how it's doing (MB-32).
 struct MachinePartsList: View {
     @Environment(AppModel.self) private var model
     let machine: String
@@ -407,7 +409,7 @@ struct MachinePartsList: View {
             Text(model.upkeep.loadedOnce ? "\(machine) hasn't reported what it runs yet." : "Loading…")
                 .foregroundStyle(.secondary)
         }
-        ForEach(["node", "client", "extension", "behavior", "mcp"], id: \.self) { kind in
+        ForEach(["node", "client", "extension", "behavior", "profile", "mcp"], id: \.self) { kind in
             let some = parts.filter { $0.kind == kind && $0.parent == nil }
             if !some.isEmpty {
                 Section(UpkeepModel.kindTitle(kind)) {
@@ -439,7 +441,7 @@ struct MachineAccountsPane: View {
 }
 
 /// One part: its name and version, and its state in the board's colours (failing red, needing
-/// something warm, fine quiet).
+/// something warm, fine quiet). An agent profile's newer version waiting for an owner's OK says so (AP6, MB-404).
 struct PartRow: View {
     let part: BoardV1.Part
 
@@ -457,18 +459,32 @@ struct PartRow: View {
         .accessibilityElement(children: .combine)
     }
 
-    private var detail: String? {
+    private var detail: String? { Self.detail(part) }
+    private var status: (words: String, tone: Color) { Self.status(part) }
+
+    /// Its version and why; with a version waiting for an OK, its version alone (the status on the right says the rest:
+    /// loupe, thread 7431 [13530]).
+    static func detail(_ part: BoardV1.Part) -> String? {
         var bits: [String] = []
         if let v = part.version { bits.append(v) }
-        if let why = part.why, !why.isEmpty { bits.append(why) }
+        if pending(part) == nil, let why = part.why, !why.isEmpty {
+            bits.append(why)
+        }
         return bits.isEmpty ? nil : bits.joined(separator: " · ")
     }
 
-    private var status: (words: String, tone: Color) {
+    /// A newer version held for an OK, unless it's failing (then why it fails says more).
+    static func pending(_ part: BoardV1.Part) -> String? {
+        guard part.state != "failing", let p = part.pending, !p.isEmpty else { return nil }
+        return p
+    }
+
+    static func status(_ part: BoardV1.Part) -> (words: String, tone: Color) {
         if part.state == "failing" { return ("Failing", Tone.needsYou) }
         if let first = part.needs?.first {
             return (first == "update" ? "Update" : first == "auth" ? "Sign in" : "Restart", Tone.warm)
         }
+        if let pending = pending(part) { return ("\(pending) waits for OK", Tone.warm) }
         switch part.state {
         case "stopped": return ("Stopped", .secondary)
         case "unknown": return ("Unknown", .secondary)

@@ -28,6 +28,12 @@
       "title": "Model",
       "type": "string"
      },
+     "notes": {
+      "description": "the workspace's notes for it, added to its runs' prompts after its persona; \"\" or null for none",
+      "maxLength": 4000,
+      "title": "Notes",
+      "type": "string"
+     },
      "permissions": {
       "description": "Claude Code permission rules, the whole list; [] or null for none",
       "items": {
@@ -143,6 +149,11 @@
      },
      "name": {
       "title": "Name",
+      "type": "string"
+     },
+     "notes": {
+      "description": "the workspace's notes for it (at most 4000 characters): its node adds them after the persona, under \"Notes from your workspace\"; an upgrade of its profile never touches them",
+      "title": "Notes",
       "type": "string"
      },
      "permissions": {
@@ -536,7 +547,7 @@
      },
      "kind": {
       "default": "command",
-      "description": "command: a node's command acting as you; setup: core's card for a spawn from an agent profile whose dependencies aren't in place, whose calls core runs itself once it's approved",
+      "description": "command: a node's command acting as you; setup: core's card for a spawn from an agent profile whose dependencies aren't in place, whose calls core runs itself once it's approved; upgrade: core's card for an agent profile's release that asks for more than the version the workspace approved, run the same way",
       "title": "Kind",
       "type": "string"
      },
@@ -555,7 +566,7 @@
       "type": "string"
      },
      "plan": {
-      "description": "a setup card's: the calls Approve runs, in order, each {method, path, body?} (no `body` key for one that sends none). Its hash covers it, as served",
+      "description": "a setup or upgrade card's: the calls Approve runs, in order, each {method, path, body?} (no `body` key for one that sends none). Its hash covers it, as served",
       "items": {
        "additionalProperties": true,
        "type": "object"
@@ -564,7 +575,7 @@
       "type": "array"
      },
      "request_sha256": {
-      "description": "what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup` and `plan`, each as served here",
+      "description": "what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup` and `plan` (an upgrade card's `upgrade` and `plan`), each as served here",
       "title": "Request Sha256",
       "type": "string"
      },
@@ -589,6 +600,12 @@
      "summary": {
       "title": "Summary",
       "type": "string"
+     },
+     "upgrade": {
+      "additionalProperties": true,
+      "description": "an upgrade card's (upgrades.py): {profile, from, to, added: {dependencies, rules, capabilities}, persona_diff?}: the versions, the required dependencies' ids, rules and capabilities the new one adds, and a community publisher's persona and skills changes as a unified diff. Its hash covers it, as served",
+      "title": "Upgrade",
+      "type": "object"
      }
     },
     "required": [
@@ -3065,6 +3082,14 @@
      },
      "parent": {
       "title": "Parent",
+      "type": "string"
+     },
+     "pending": {
+      "description": "an agent profile's newer version (within `want`) that waits for an owner's OK (upgrades.py); `latest` is approved",
+      "examples": [
+       "0.4.0"
+      ],
+      "title": "Pending",
       "type": "string"
      },
      "state": {
