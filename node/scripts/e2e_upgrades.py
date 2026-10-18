@@ -3,7 +3,7 @@ memory a profile seeds, against a real local core (scripts/local_core.py) and th
 
 - The catalogue has loupe 0.3.0 (it needs opendesign; its `memory/` has two notes) and the opendesign and penpot
   behaviours. `pointman add loupe` installs it with opendesign.
-- `/spawn ux2 loupe`: at its first ready() core seeds @ux2's memories from loupe's `memory/`, once.
+- `/spawn ux2 --profile loupe`: at its first ready() core seeds @ux2's memories from loupe's `memory/`, once.
 - Notes for @ux2 (`PATCH …/agents/ux2`): the node's route has them, and a wake's prompt has them after the persona and
   before the behaviours, under their heading.
 - loupe 0.4.0 lands, asking for penpot and a rule: it's held. `pointman upgrade loupe` says so and stays on 0.3.0
@@ -230,8 +230,8 @@ def main() -> None:
                    "loupe and opendesign in node health")
 
         # 2. the first spawn from loupe seeds @ux2's memories from its memory/ folder
-        got = run(f"/spawn ux2 loupe {MACHINE}")
-        say("Spawning" in got.get("reply", ""), f"/spawn ux2 loupe goes ({json.dumps(got)[:160]})")
+        got = run(f"/spawn ux2 {MACHINE} --profile loupe")
+        say("Spawning" in got.get("reply", ""), f"/spawn ux2 --profile loupe goes ({json.dumps(got)[:160]})")
         wait_until(lambda: (home / ".config/pointman/agents/ux2.token").exists(), 60, "the node to set up @ux2")
         seeded = wait_until(lambda: memories("ux2"), 30, "@ux2's memories")
         say(seeded == ["# House style\n\nShort posts.", "James decides releases."],

@@ -205,7 +205,8 @@ fn readme(a: &Agent, r: &Repo) -> String {
     format!(
         "# {name}\n\n{}\n\nAn agent profile for [Pointman](https://pointman.ai): an agent's persona, the client and \
          model it runs on, and the extensions it needs.\n\n## Using it\n\n```\npointman add {p}/pointman-{id}\n```\n\n\
-         Then, in any thread: `/spawn <name> {id}` makes an agent from it.\n\n## What's here\n\n| File | What |\n|---|---|\n\
+         Then, in any thread: `/spawn <name> --profile {id}` makes an agent from it.\n\n## What's here\n\n\
+         | File | What |\n|---|---|\n\
          | `extension.toml` | Its client and model, what it depends on, and its permission rules |\n| `AGENT.md` | The \
          persona: added to every run of its agents |\n{}| `skills/`, `memory/` | Optional: skills its agents read, and \
          starting notes for each agent's memory (name them in `[agent]` as `skills` and `memory`) |\n\n## Releasing \

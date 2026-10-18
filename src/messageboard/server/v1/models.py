@@ -622,7 +622,7 @@ class WorkspaceExtensionOut(ExtensionOut):
                     "(guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and "
                     "removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in "
                     "`nodes` has it, `status.how` says how: pointman for `pm add`'s copy) | profile (an agent profile: "
-                    "/spawn <name> <profile>; `agents` are those spawned from it). An app shows a kind it "
+                    "/spawn <name> --profile <profile>; `agents` are those spawned from it). An app shows a kind it "
                     "doesn't know by its name, for a newer app to manage")
     scope: Scope = Field("all", examples=["all", ["mac-m4"]],
                          description="where it's meant to be: \"all\" (every node, ones that join later too) or "
@@ -631,7 +631,7 @@ class WorkspaceExtensionOut(ExtensionOut):
     adds: list[str] = Field([], description="what it adds, in this order: commands | tools (for agents) | events | "
                                             "mcp (an MCP server for sessions) | guidance (a behaviour) | links "
                                             "(link pills) | accounts (forms for its accounts) | agent (an agent "
-                                            "profile: /spawn <name> <profile>)")
+                                            "profile: /spawn <name> --profile <profile>)")
     state: str = Field("available", description="ready (on a node, connected, on for an agent, or a profile an "
                                                 "agent is from) | available (nothing has it yet) | needs_sign_in")
     sign_in: ExtensionSignInStateOut | None = Field(
@@ -1490,6 +1490,8 @@ class CommandArgOut(BaseModel):
     rest: bool = Field(False, description="takes the rest of the line")
     choices: list[str] | None = None
     prefixes: list[str] | None = None
+    flag: str | None = Field(None, description="an option written `<flag> <value>`, after any of the arguments "
+                                               "before it")
     choices_by: dict | None = Field(None, description="choices that depend on an earlier argument: {arg, values}")
     verbs: list[str] | None = Field(None, description="an extension's command: only after these verbs")
 

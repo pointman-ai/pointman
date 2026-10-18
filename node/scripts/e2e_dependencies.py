@@ -280,7 +280,7 @@ def main() -> None:
             "the spawn card says ready")
 
         # 5. a spawn from loupe with what it needs in place goes at once; its wake carries `missing`, in the prompt
-        got = run(f"/spawn ux2 loupe {MACHINE}")
+        got = run(f"/spawn ux2 {MACHINE} --profile loupe")
         say(got.get("setup") is None and "Spawning" in got.get("reply", ""),
             f"nothing to set up now: the spawn goes ({json.dumps(got)[:160]})")
         wait_until(lambda: (home / ".config/pointman/agents/ux2.token").exists(), 60, "the node to set up @ux2")

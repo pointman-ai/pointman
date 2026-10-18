@@ -265,7 +265,7 @@ def spawned(w, handle: str, profile: str = "loupe") -> None:
     """An agent spawned from a profile on studio, its required Open Design in place there."""
     health(w.c, w.mac, "studio", ext_part("opendesign"), *(
         [ext_part(profile, "0.1.0", kind="profile")] if profile != "loupe" else []))
-    r = say(w.c, w.james, w.tid, f"/spawn {handle} {profile}")
+    r = say(w.c, w.james, w.tid, f"/spawn {handle} --profile {profile}")
     assert r.status_code in (200, 201), r.text
     w.node.take("spawn")
 
@@ -358,10 +358,10 @@ def test_the_memory_seed_happens_once(world):
     say(w.c, w.james, w.tid, "/despawn sage1")
     w.node.take("despawn")
     health(w.c, w.mac, "studio", ext_part("opendesign"), ext_part("sage", "0.2.0", kind="profile"))
-    say(w.c, w.james, w.tid, "/spawn sage1 sage")
+    say(w.c, w.james, w.tid, "/spawn sage1 --profile sage")
     assert w.node.take("spawn")["params"]["profile_version"] == "0.2.0"
     assert memories(w, "sage1") == ["# House style\n\nShort posts.", "James decides releases."]
-    say(w.c, w.james, w.tid, "/spawn sage2 sage")
+    say(w.c, w.james, w.tid, "/spawn sage2 --profile sage")
     w.node.take("spawn")
     assert memories(w, "sage2") == ["Changed.", "More."]
     assert kept(w.data, "SELECT memory_seed FROM agent_settings WHERE member_id = "

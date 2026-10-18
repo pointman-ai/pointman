@@ -21,11 +21,11 @@ A type can name its model (`claude:haiku`), and the "/" menu suggests the ones i
 (models). A spawned agent whose run fails before it has said a word (a model Claude Code doesn't know)
 is despawned, its card says why, and @board tells whoever spawned it (never_started).
 
-An agent profile (an extension with `[agent]`; docs/dev/extensions.md, "Agent profiles") can take the
-type's place: `/spawn ux2 loupe` (or `loupe:codex`, naming its client) makes @ux2 from the loupe profile,
-and `/spawn loupe` alone does too, unless there's a despawned @loupe to bring back. The profile gives
-its client, model, folder, description and face, and the registry row records it. Only a machine whose
-node lists PROFILE_KIND runs one.
+An agent profile (an extension with `[agent]`; docs/dev/extensions.md, "Agent profiles") is named with a flag
+(James, thread 7431 [13557]): `/spawn ux2 --profile loupe` (or `codex --profile loupe`, naming its client) makes
+@ux2 from the loupe profile, and `/spawn loupe` alone does too, unless there's a despawned @loupe to bring back.
+The profile gives its client, model, folder, description and face, and the registry row records it. Only a machine
+whose node lists PROFILE_KIND runs one.
 
 A profile (installed on the machine, as its node needs) and its required dependencies (dependencies.py; AP4, MB-402,
 thread 7431 [13370], [13432]) must be in place first. With
@@ -105,10 +105,9 @@ def models(conn, days: int = 30, limit: int = 8) -> dict[str, list[str]]:
             for kind in TYPES}
 
 
-def type_choices(conn, profiles=()) -> list[str]:
-    """/spawn's type as the apps suggest it: each type, then each agent profile (`profiles`' ids), then each
-    type with a model (`claude:opus`)."""
-    return [*TYPES, *sorted(profiles), *(f"{kind}:{m}" for kind, names in models(conn).items() for m in names)]
+def type_choices(conn) -> list[str]:
+    """/spawn's type as the apps suggest it: each type, then each type with a model (`claude:opus`)."""
+    return [*TYPES, *(f"{kind}:{m}" for kind, names in models(conn).items() for m in names)]
 
 
 HOME = re.compile(r"^/(?:Users|home)/[^/]+(?=/|$)")
@@ -143,15 +142,19 @@ def folders(conn, limit: int = 20) -> tuple[list[str], dict[str, list[str]]]:
     return ranked(everywhere), {m: ranked(used[m]) for m in machines(conn) if m in used}
 
 
-def parse(text: str, profiles=()) -> tuple[str, ...] | None:
+USAGE = "/spawn <name> [claude|codex|gemini] [machine] [~/folder] [--profile <profile>]"
+
+
+def parse(text: str, profiles=(), machines=()) -> tuple[str, ...] | None:
     """'/spawn thumbs codex studio' -> ('spawn', 'thumbs', 'codex', 'studio', None, None); a last part that
     starts with ~ or / is its folder ('/spawn thumbs claude ~/work/x' -> (…, None, '~/work/x', None));
     '/despawn thumbs' -> ('despawn', 'thumbs'); None if the post is neither. Only the first line is
     the command: a /spawn's other lines are the new agent's task (see brief).
 
-    The word after the name is a client, else one of `profiles` (agent profiles' ids), whose `:client`
-    is the client ('/spawn ux2 loupe:codex studio' -> ('spawn', 'ux2', 'codex', 'studio', None, 'loupe')),
-    else the start of the machine."""
+    `--profile <id>`, anywhere after the name, is the agent profile it's made from (James, thread 7431 [13557]):
+    '/spawn ux2 codex studio --profile loupe' -> ('spawn', 'ux2', 'codex', 'studio', None, 'loupe'). It's taken
+    out first, and the other words read as without it. A profile's id where the type goes is refused, saying the
+    flag, unless it's one of `machines` too: one of `profiles` (agent profiles' ids) isn't a type any more."""
     parts = text.strip().split("\n", 1)[0].split()
     if not parts or parts[0] not in ("/spawn", "/despawn"):
         return None
@@ -159,15 +162,21 @@ def parse(text: str, profiles=()) -> tuple[str, ...] | None:
         if len(parts) != 2:
             raise SpawnError("usage: /despawn <name>")
         return "despawn", parts[1]
+    flags = [i for i, w in enumerate(parts) if w == "--profile"]
+    if len(flags) > 1 or any(i + 1 >= len(parts) for i in flags):
+        raise SpawnError(f"usage: {USAGE}")
+    profile = parts[flags[0] + 1].lower() if flags else None
+    parts = [w for i, w in enumerate(parts) if not flags or i not in (flags[0], flags[0] + 1)]
     if len(parts) < 2:
-        raise SpawnError("usage: /spawn <name> <claude|codex|gemini|profile> [machine] [~/folder]")
+        raise SpawnError(f"usage: {USAGE}")
     # the type can be left out when bringing an agent back: it keeps its own (James, 1018 [2457])
     word, _, client = (parts[2] if len(parts) > 2 else "").partition(":")
-    kind = profile = None
+    if profile is None and word.lower() in profiles and word.lower() not in {m.lower() for m in machines}:
+        meant = ["/spawn", parts[1], *filter(None, [client]), *parts[3:], "--profile", word.lower()]
+        raise SpawnError(f"{word.lower()} is an agent profile: {' '.join(meant)}")
+    kind = None
     if word.lower() in {*TYPES, *ALIASES}:
         kind, rest = parts[2], parts[3:]
-    elif word.lower() in profiles:
-        profile, kind, rest = word.lower(), client or None, parts[3:]
     else:
         rest = parts[2:]
     at = next((i for i, w in enumerate(rest) if w.startswith(("~", "/"))), len(rest))
@@ -220,7 +229,7 @@ def run(conn, actor_id: int, text: str, *, thread_id: int | None, channel_id: in
         audit.record(conn, actor_id, "agent.despawn", f"@{parsed[1].lstrip('@').lower()}")
         return out["message_id"]
     found = profiles(conn, ctx, workspace_of(conn, actor_id, thread_id, channel_id))
-    parsed = parse(text, found)
+    parsed = parse(text, found, machines(conn))
     out = spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], thread_id=thread_id,
                 channel_id=channel_id, task=brief(text), profile=parsed[5], profiles=found)
     audit.record(conn, actor_id, "agent.spawn", f"@{out['handle']}",
@@ -246,7 +255,7 @@ def from_terminal(conn, actor_id: int, text: str, ctx=None) -> tuple[str, dict |
         audit.record(conn, actor_id, "agent.despawn", f"@{out['handle']}")
         return f"Despawned **{out['handle']}**: no more sessions on {out['machine']}; its posts stay.", None
     found = profiles(conn, ctx, workspace_of(conn, actor_id, None, None))
-    parsed = parse(text, found)
+    parsed = parse(text, found, machines(conn))
     out = spawn(conn, actor_id, parsed[1], parsed[2], machine=parsed[3], folder=parsed[4], task=brief(text),
                 profile=parsed[5], profiles=found)
     audit.record(conn, actor_id, "agent.spawn", f"@{out['handle']}",
@@ -286,7 +295,7 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
                                ORDER BY id DESC LIMIT 1""", (handle,)).fetchone()
         prev = db.loads(row["params"], {}) if row else {}
     profiles = profiles or {}
-    named = profile is not None                  # the /spawn names it, rather than its name being one
+    named = profile is not None                  # the /spawn names it (--profile), rather than its name being one
     if profile is None and kind is None:
         # `/spawn loupe` alone: a despawned @loupe comes back as it was, else @loupe is made from the
         # loupe profile (thread 7431)
@@ -295,14 +304,14 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
     if profile is not None:
         made = profiles.get(profile)
         if made is None:
-            raise SpawnError(f"no agent profile called {profile!r} in the workspace's catalogue: add it with "
-                             f"`pointman add {profile}`" + (f", or bring @{handle} back as a plain agent with "
-                                                            f"`/spawn {handle} claude`" if existing else ""))
+            there = f"its profiles: {', '.join(sorted(profiles))}" if profiles else "it has none"
+            raise SpawnError(f"no agent profile called {profile!r} in the workspace's catalogue ({there}): add it "
+                             f"with `pointman add {profile}`" + (f", or bring @{handle} back as a plain agent with "
+                                                                 f"`/spawn {handle} claude`" if existing else ""))
         made = made[0]
-    bare = named and kind is None               # `/spawn ux2 loupe`, not `loupe:claude`
     # the type may name its model, `claude:haiku` (James, thread 2484 [4732]: small models for small work);
     # brought back without one, it keeps the model it had. Made from a profile (not brought back as it was),
-    # the profile's client and model, unless the /spawn names its client (`loupe:codex`)
+    # the profile's client and model, unless the /spawn names its client (`codex --profile loupe`)
     fresh = made is not None and (existing is None or named)
     kind, _, model = (kind or "").partition(":")
     model = model.strip() or (None if fresh else prev.get("model"))
@@ -312,8 +321,8 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
     if model and not agent_registry.MODEL.match(model):
         raise SpawnError(f"model {model!r}: a model's name, like haiku or claude-sonnet-5-5")
     if not kind:
-        raise SpawnError(f"usage: /spawn <name> <type> [machine] [~/folder], a new agent's type one of "
-                         f"{', '.join(TYPES)}, or an agent profile")
+        raise SpawnError(f"usage: {USAGE}, a new agent's type one of {', '.join(TYPES)}, or --profile and an "
+                         f"agent profile")
     kind = ALIASES.get(kind.strip().lower(), kind.strip().lower())
     if kind not in TYPES:
         raise SpawnError(f"type {kind!r}: one of {', '.join(TYPES)}")
@@ -322,9 +331,6 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
     known = machines(conn)
     if not known:
         raise SpawnError("no Mac agent has checked in yet, so there's nowhere to run it")
-    if bare and profile in {m.lower() for m in known}:
-        raise SpawnError(f"{profile} is an agent profile and a machine: write `{profile}:{kind}` for the profile, "
-                         f"or `{kind} {profile}` for the machine")
     if machine:
         match = next((m for m in known if m.lower() == machine.strip().lower()), None)
         if match is None:
@@ -388,8 +394,8 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
     if plan:
         deciders, what = _deciders(conn, ws, spawner), _what(plan)
         names = [f"@{board.member(conn, d)['handle']}" for d in deciders]
-        command = f"/spawn {handle} {profile}" + (f":{kind}" if kind != made.agent.client else "") + \
-            f" {machine} {folder}"
+        command = f"/spawn {handle}" + (f" {kind}" if kind != made.agent.client else "") + \
+            f" {machine} {folder} --profile {profile}"
         shown = {"profile": profile, "version": version, "agent": handle, "machine": machine,
                  "needs": [dependencies.shown(n) for n in needs], "rules": list(made.permissions.rules),
                  "capabilities": list(made.permissions.capabilities)}

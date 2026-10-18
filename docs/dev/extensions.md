@@ -258,13 +258,15 @@ opendesign = { version = ">=0.1,<1", why = "Makes the designs." }
 rules = ["Bash(xcodebuild:*)"]
 ```
 
-- **Spawning one.** `/spawn <name> <profile>[:client] [machine] [~/folder]`: the word after the name is a
-  client first, then a profile in the workspace's catalogue, then the machine (`/spawn ux2 claude loupe`
-  is a plain agent on a machine called loupe). `/spawn loupe` alone brings back a despawned @loupe as it
-  was; with none, it makes @loupe from the loupe profile. The client is the `:client` given, else the
-  profile's `client`, and must be one of its `clients`; the model is the profile's, for its own client
-  (`loupe:codex:o4-mini` names another). The folder is the one given, else the profile's `folder`. A word
-  that's both a profile and a machine is refused: `loupe:claude` is the profile, `claude loupe` the machine.
+- **Spawning one.** `/spawn <name> [claude|codex|gemini] [machine] [~/folder] --profile <profile>`, the flag
+  anywhere after the name (James, thread 7431 [13557]): `/spawn ux2 --profile loupe` makes @ux2 from the loupe
+  profile in the workspace's catalogue, and the other words read as without it. `/spawn loupe` alone brings
+  back a despawned @loupe as it was; with none, it makes @loupe from the loupe profile. The client is the one
+  given, else the profile's `client`, and must be one of its `clients`; the model is the profile's, for its own
+  client (`codex:o4-mini --profile loupe` names another). The folder is the one given, else the profile's
+  `folder`. A profile's id where the type goes (`/spawn ux2 loupe`) is refused, saying the flag
+  (`loupe is an agent profile: /spawn ux2 --profile loupe`), unless a machine has that name: then it's the
+  machine. A `--profile` that isn't in the catalogue is refused, naming the profiles that are.
 - **What core does.** The member's description is the profile's and its face the profile's `avatar`
   (once its node has set it up). The spawn job's params gain `profile`, `profile_version` and `resident`; the
   node refuses with `{"profile_missing": "<id>"}` unless it has that package installed, and the card says to

@@ -207,12 +207,15 @@ def test_typing_slash_lists_the_commands_with_their_choices_now(world):
     c, james, tid = world["c"], world["james"], world["tid"]
     c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james)
     cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
-    assert cmds["spawn"]["usage"] == "/spawn <name> <claude|codex|gemini|profile> [machine] [~/folder]"
+    assert cmds["spawn"]["usage"] == "/spawn <name> [claude|codex|gemini] [machine] [~/folder] [--profile <profile>]"
     args = {a["name"]: a for a in cmds["spawn"]["args"]}
     # each type, then Claude Code's names for its latest models (full names join once a machine runs them)
     assert args["type"]["choices"] == ["claude", "codex", "gemini", "claude:fable", "claude:opus", "claude:sonnet",
                                        "claude:haiku"]
     assert args["machine"]["choices"] == ["studio"] and args["machine"]["optional"]
+    # last, the agent profile as a flag (thread 7431 [13557]): the workspace's profiles, none here
+    assert cmds["spawn"]["args"][-1] == {"name": "profile", "flag": "--profile", "optional": True, "choices": [],
+                                         "hint": "the agent profile it's made from"}
     assert cmds["despawn"]["args"][0]["choices"] == ["thumbs"]       # what James may despawn now
     # every usage line is the one the parser asks for when a command is malformed
     for usage in (cmds["spawn"]["usage"], cmds["despawn"]["usage"]):

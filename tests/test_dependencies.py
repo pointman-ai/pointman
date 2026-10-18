@@ -285,7 +285,7 @@ def test_a_setup_card_core_asks_for(core):
         with db.transaction(conn):
             a = approvals.ask_setup(conn, workspace_id=1, person_id=conn.execute(
                 "SELECT id FROM members WHERE handle = 'james'").fetchone()[0], machine="studio", asked_by="james",
-                command="/spawn ux2 loupe studio ~/agents/ux2", summary="Set up @ux2", plan=plan, setup=setup)
+                command="/spawn ux2 studio ~/agents/ux2 --profile loupe", summary="Set up @ux2", plan=plan, setup=setup)
         with pytest.raises(approvals.Refused):            # never a route that makes trust
             approvals.ask_setup(conn, workspace_id=1, person_id=1, machine="studio", asked_by="james", command="x",
                                 summary="x", setup=setup, plan=[{"method": "POST", "path": "/v1/me/tokens"}])
@@ -376,7 +376,7 @@ def spawn_card(w, mid) -> dict:
 
 def test_a_missing_required_dependency_gives_a_setup_card_and_allow_installs_it(world):
     w = world
-    post = say(w.c, w.james, w.tid, "/spawn ux2 loupe\nReview the settings screen.").json()
+    post = say(w.c, w.james, w.tid, "/spawn ux2 --profile loupe\nReview the settings screen.").json()
     assert post["body"] == ("⏳ Spawning **ux2** from the loupe profile (0.3.0): Claude Code (opus) on studio, working "
                             "in `~/agents/ux2`.\n\n🧩 Its setup waits for @james to approve it: install opendesign.")
     spawn = post["meta"]["spawn"]
@@ -387,7 +387,7 @@ def test_a_missing_required_dependency_gives_a_setup_card_and_allow_installs_it(
     [a] = cards(w)
     assert spawn["setup"]["approvals"] == [a["id"]]
     assert (a["kind"], a["person"], a["machine"], a["asked_by"], a["limit"]) == ("setup", "james", "studio", "james", 1)
-    assert a["command"] == "/spawn ux2 loupe studio ~/agents/ux2"
+    assert a["command"] == "/spawn ux2 studio ~/agents/ux2 --profile loupe"
     assert a["summary"] == "Set up @ux2 from loupe 0.3.0 on studio: install opendesign"
     assert a["routes"] == [{"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign/install"}]
     assert a["setup"] == {
@@ -434,7 +434,7 @@ def test_a_machine_without_the_profile_installs_it_first(world):
     spawn waits for it in health as for its dependencies; with no machine named, one that has it is preferred."""
     w = world
     health(w.c, w.mac, "studio", profile=None)
-    post = say(w.c, w.james, w.tid, "/spawn ux4 loupe studio").json()
+    post = say(w.c, w.james, w.tid, "/spawn ux4 studio --profile loupe").json()
     assert post["meta"]["spawn"]["note"] == "Waiting for @james to approve its setup: install loupe, install opendesign"
     [a] = cards(w)
     assert a["routes"] == [{"method": "POST", "path": "/v1/workspaces/ws_1/extensions/loupe/install"},
@@ -454,18 +454,18 @@ def test_a_machine_without_the_profile_installs_it_first(world):
     assert spawn_card(w, post["id"])["meta"]["spawn"]["status"] == "ready"
     # the profile alone missing is a card too: installing it is a call
     health(w.c, w.mac, "studio", ext_part("opendesign"), profile=None)
-    assert say(w.c, w.james, w.tid, "/spawn ux5 loupe studio").json()["meta"]["spawn"]["note"] == (
+    assert say(w.c, w.james, w.tid, "/spawn ux5 studio --profile loupe").json()["meta"]["spawn"]["note"] == (
         "Waiting for @james to approve its setup: install loupe")
     # with no machine named, where it is: linbox has the profile and Open Design, studio has Open Design only
     health(w.c, w.lin, "linbox", ext_part("opendesign"), platform="linux-x86_64")
-    assert say(w.c, w.james, w.tid, "/spawn ux6 loupe").json()["meta"]["spawn"]["machine"] == "linbox"
+    assert say(w.c, w.james, w.tid, "/spawn ux6 --profile loupe").json()["meta"]["spawn"]["machine"] == "linbox"
 
 
 def test_a_changed_body_fails_the_signature(world):
     """The hash covers each planned call's body (shipwright's review, patchbay [13452]): a card whose plan changes
     after the device signed it (an install sent to another machine) isn't approved, and nothing runs."""
     w = world
-    say(w.c, w.james, w.tid, "/spawn ux2 loupe")
+    say(w.c, w.james, w.tid, "/spawn ux2 --profile loupe")
     [a] = cards(w)
     conn = db.connect(w.data / "board.db")
     try:
@@ -485,7 +485,7 @@ def test_a_changed_body_fails_the_signature(world):
 def test_with_everything_in_place_it_spawns_at_once(world):
     w = world
     health(w.c, w.mac, "studio", ext_part("opendesign", "0.1.1"))
-    post = say(w.c, w.james, w.tid, "/spawn ux2 loupe").json()
+    post = say(w.c, w.james, w.tid, "/spawn ux2 --profile loupe").json()
     assert "🧩" not in post["body"] and post["meta"]["spawn"]["status"] == "spawning"
     assert w.node.take("spawn")["params"]["handle"] == "ux2"
     assert cards(w, state=None) == []
@@ -493,7 +493,7 @@ def test_with_everything_in_place_it_spawns_at_once(world):
 
 def test_deny_ends_the_spawn(world):
     w = world
-    mid = say(w.c, w.james, w.tid, "/spawn ux3 loupe").json()["id"]
+    mid = say(w.c, w.james, w.tid, "/spawn ux3 --profile loupe").json()["id"]
     [a] = cards(w)
     r = w.c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}/deny", headers=w.james)
     assert r.status_code == 200 and r.json()["state"] == "denied" and r.json()["calls"] == []
@@ -504,7 +504,7 @@ def test_deny_ends_the_spawn(world):
     assert kept(w.data, "SELECT COUNT(*) FROM requests WHERE kind = 'extension.install'") == 0
     w.node.quiet(0.5)
     # it's off the lists, so the same /spawn brings it back, with a card of its own
-    again = say(w.c, w.james, w.tid, "/spawn ux3 loupe").json()
+    again = say(w.c, w.james, w.tid, "/spawn ux3 --profile loupe").json()
     assert again["body"].startswith("⏳ Bringing **ux3** back from the loupe profile")
     assert len(cards(w)) == 1
     # and a card nobody decides in time ends it too
@@ -521,7 +521,7 @@ def test_a_non_owners_spawn_asks_the_owners(world):
     """sam (a member) and scene (an agent) can spawn, but a setup is an owner's to allow: a card for each owner,
     and the first to decide closes the others."""
     w = world
-    mid = say(w.c, w.sam, w.tid, "/spawn ux4 loupe").json()["id"]
+    mid = say(w.c, w.sam, w.tid, "/spawn ux4 --profile loupe").json()["id"]
     spawn = spawn_card(w, mid)["meta"]["spawn"]
     assert spawn["setup"]["for"] == ["@james", "@kim"] and spawn["status"] == "setup"
     [mine], [kims] = cards(w), cards(w, w.kim)
@@ -533,12 +533,13 @@ def test_a_non_owners_spawn_asks_the_owners(world):
     try:
         with db.transaction(conn):
             scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
-            mid = spawning.run(conn, scene, "/spawn ux5 loupe", thread_id=w.tid)
+            mid = spawning.run(conn, scene, "/spawn ux5 --profile loupe", thread_id=w.tid)
     finally:
         conn.close()
     assert spawn_card(w, mid)["meta"]["spawn"]["setup"]["for"] == ["@james", "@kim"]
     # and `pointman spawn` says whose card it waits on
-    said = w.c.post("/v1/workspaces/ws_1/commands/run", json={"text": "/spawn ux6 loupe"}, headers=w.james).json()
+    said = w.c.post("/v1/workspaces/ws_1/commands/run", json={"text": "/spawn ux6 --profile loupe"},
+                    headers=w.james).json()
     assert said["setup"]["for"] == ["@james"] and said["setup"]["approval"].startswith("apr_")
     assert said["reply"].endswith("First, its setup waits for @james to approve it: install opendesign.")
 
@@ -546,7 +547,7 @@ def test_a_non_owners_spawn_asks_the_owners(world):
 def test_an_optional_one_missing_reaches_the_wake(world):
     w = world
     health(w.c, w.mac, "studio", ext_part("opendesign", "0.1.1"))
-    say(w.c, w.james, w.tid, "/spawn ux2 loupe")
+    say(w.c, w.james, w.tid, "/spawn ux2 --profile loupe")
     w.node.take("spawn")
     assert woke(w.node)["missing"] == [
         {"id": "karpathy", "why": None, "how": "ask an owner to run `pointman add karpathy --nodes studio`"}]
@@ -572,7 +573,7 @@ def test_a_community_dependency_needs_the_warning(world, monkeypatch):
                                        .replace("[permissions]", 'tickets = { why = "Files bugs." }\n[permissions]')))
     approved(w, "0.4.0")
     health(w.c, w.mac, "studio", ext_part("opendesign"))
-    mid = say(w.c, w.james, w.tid, "/spawn ux2 loupe").json()["id"]
+    mid = say(w.c, w.james, w.tid, "/spawn ux2 --profile loupe").json()["id"]
     [a] = cards(w)
     assert a["summary"] == ("Set up @ux2 from loupe 0.4.0 on studio: add someone/pointman-tickets (an unverified "
                             "publisher's), install tickets")
@@ -602,7 +603,7 @@ def test_a_failed_setup_call_or_install_ends_the_spawn(world, monkeypatch):
         raise extension_releases.ReleaseError("acme/pointman-tickets has no releases", 404)
 
     monkeypatch.setattr(extension_releases, "fetch", no_release)
-    mid = say(w.c, w.james, w.tid, "/spawn ux2 loupe").json()["id"]
+    mid = say(w.c, w.james, w.tid, "/spawn ux2 --profile loupe").json()["id"]
     got = allow(w, cards(w)[0]).json()
     assert [x["status"] for x in got["calls"]] == [404]       # the first refused stops the rest
     note = spawn_card(w, mid)["meta"]["spawn"]["note"]
@@ -610,7 +611,7 @@ def test_a_failed_setup_call_or_install_ends_the_spawn(world, monkeypatch):
                     "no releases")
     # an install its node fails ends a spawn waiting for it
     to_catalogue(w.data, profile_files(LOUPE.format(more="").replace('version = "0.3.0"', 'version = "0.5.0"')))
-    mid = say(w.c, w.james, w.tid, "/spawn ux4 loupe").json()["id"]
+    mid = say(w.c, w.james, w.tid, "/spawn ux4 --profile loupe").json()["id"]
     a = next(x for x in cards(w) if x["setup"]["agent"] == "ux4")
     assert allow(w, a).json()["state"] == "done"
     rid = kept(w.data, "SELECT id FROM requests WHERE kind = 'extension.install' ORDER BY id DESC LIMIT 1")
@@ -624,23 +625,23 @@ def test_unsupported_refuses_naming_machines_that_can(world):
     to_catalogue(w.data, profile_files(LOUPE.format(more="").replace('version = "0.3.0"', 'version = "0.4.0"')
                                        .replace("[permissions]", "resolve = {}\n[permissions]")))
     approved(w, "0.4.0")
-    r = say(w.c, w.james, w.tid, "/spawn ux2 loupe linbox")
+    r = say(w.c, w.james, w.tid, "/spawn ux2 linbox --profile loupe")
     assert r.status_code == 400 and r.json()["detail"] == (
         "linbox can't run what the loupe profile needs (resolve runs on macos-arm64, macos-x86_64): spawn it on studio")
     # none named: never there, even when it's the machine seen last
     w.c.post("/api/agent/sessions", headers=w.lin, json={"machine": "linbox", "sessions": [
         {"session_id": "S-linbox-2", "name": "x", "cwd": "/tmp", "status": "idle", "pid": 1}]})
-    assert say(w.c, w.james, w.tid, "/spawn ux3 loupe").json()["meta"]["spawn"]["machine"] == "studio"
+    assert say(w.c, w.james, w.tid, "/spawn ux3 --profile loupe").json()["meta"]["spawn"]["machine"] == "studio"
 
 
 def test_with_no_machine_named_it_goes_where_its_dependencies_are(world):
     w = world
     health(w.c, w.lin, "linbox", ext_part("opendesign", "0.1.1"), platform="linux-x86_64")
-    post = say(w.c, w.james, w.tid, "/spawn ux2 loupe").json()
+    post = say(w.c, w.james, w.tid, "/spawn ux2 --profile loupe").json()
     assert post["meta"]["spawn"]["machine"] == "linbox" and post["meta"]["spawn"]["status"] == "spawning"
     assert w.lin_node.take("spawn")["params"]["handle"] == "ux2"
     # named, it goes there, setup and all
-    assert say(w.c, w.james, w.tid, "/spawn ux3 loupe studio").json()["meta"]["spawn"]["status"] == "setup"
+    assert say(w.c, w.james, w.tid, "/spawn ux3 studio --profile loupe").json()["meta"]["spawn"]["status"] == "setup"
 
 
 # ---------------------------------------------------------------- `pointman add`, and the workspace's list
