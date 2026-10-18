@@ -34,7 +34,8 @@ pub struct Client {
     pub label: &'static str,
 }
 
-/// Every client a node can have (each workspace's catalogue has one entry each, from pointman-ai/pointman-<name>).
+/// Every client a node can have (each workspace's catalogue has one entry each, from pointman-ai/pointman-<name>;
+/// tests/fixtures/extensions has a copy).
 pub const CLIENTS: [Client; 3] = [
     Client { name: "claude", npm: "@anthropic-ai/claude-code", label: "Claude Code" },
     Client { name: "codex", npm: "@openai/codex", label: "Codex CLI" },
@@ -566,5 +567,19 @@ ln -sf "../lib/node_modules/$pkg/cli.js" "$prefix/bin/$name"
         s.claude = Some(given.clone());
         assert_eq!(s.find("claude").unwrap(), given);
         assert_eq!(s.find("codex"), None, "the node's claude is only claude");
+    }
+
+    #[test]
+    fn the_catalogue_s_entries_name_the_same_packages() {
+        // each workspace's catalogue entry (pointman-ai/pointman-<name>'s extension.toml, copied in
+        // tests/fixtures/extensions) and this table agree, so the apps show what's installed
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/extensions");
+        for c in &CLIENTS {
+            let text = std::fs::read_to_string(root.join(c.name).join("extension.toml")).unwrap();
+            let t: toml::Table = text.parse().unwrap();
+            assert_eq!(t["extension"]["id"].as_str(), Some(c.name));
+            assert_eq!(t["extension"]["name"].as_str(), Some(c.label));
+            assert_eq!(t["client"]["npm"].as_str(), Some(c.npm), "{}", c.name);
+        }
     }
 }
