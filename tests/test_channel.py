@@ -61,11 +61,11 @@ def test_a_sessions_channel_gets_its_messages_live(world):
     http.post(f"/api/channels/{ch}/messages", json={"body": "thanks!", "thread_id": msg["id"]}, headers=james)
     quiet = poll(http, claude, got["cursor"]).json()
     assert quiet["items"] == [] and quiet["cursor"] > got["cursor"]
-    # a person's reply in its thread does
+    # a person's post in its thread does (`thread`: a reply link to its post would be a `reply`, replies.md)
     reply = http.post(f"/api/channels/{ch}/messages", json={"body": "and the lights?", "thread_id": msg["id"]},
                       headers=james).json()
     items = poll(http, claude, quiet["cursor"]).json()["items"]
-    assert [(i["id"], i["why"]) for i in items] == [(reply["id"], "reply")]
+    assert [(i["id"], i["why"]) for i in items] == [(reply["id"], "thread")]
     assert "On it." in [m["body"] for m in items[0]["context"]]
     # someone else's token can't take this session's messages
     assert poll(http, james).status_code == 403

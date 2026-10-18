@@ -888,42 +888,47 @@ def thread(conn, message_id: int) -> tuple[sqlite3.Row, list[sqlite3.Row]]:
     return root, replies
 
 
-# what's for a member (:me) in their inbox, each rule as SQL over messages m JOIN channels c (docs/dev/replies.md,
-# "Following and the inbox"; James, thread 649 [13026]): not every post in every thread they've posted in any more.
-# needs: a post that names them in `needs`, or a decision put to them (each found by its partial index)
+# what's for a member (:me) in their inbox (docs/dev/replies.md, "Following and the inbox"; James, thread 649
+# [13026]): not every post in every thread they've posted in any more. Each rule finds its posts past :cursor by an
+# index of its own (an OR of the rules over every post, newest first, would read the whole table now that few posts
+# are any one member's), and a post is there for the first rule that has it: `why`, in this order.
+# needs: a post that names them in `needs`, or a decision put to them (each by its partial index)
 INBOX_RULES = {
-    "needs": """(m.id IN (SELECT n.id FROM messages n WHERE (n.meta::jsonb #>> '{needs}') IS NOT NULL
-                          AND (n.meta::jsonb -> 'needs') @> jsonb_build_array(CAST(:me AS BIGINT)))
-                OR m.id IN (SELECT n.id FROM messages n WHERE (n.meta::jsonb #> '{decision,for}') IS NOT NULL
-                          AND (n.meta::jsonb #> '{decision,for}') @> jsonb_build_array(CAST(:me AS BIGINT))))""",
-    "mention": "m.id IN (SELECT message_id FROM mentions WHERE member_id = :me)",
-    "dm": "(c.kind = 'dm' AND c.id IN (SELECT channel_id FROM channel_members WHERE member_id = :me))",
-    "reply": "(m.reply_to IS NOT NULL AND EXISTS (SELECT 1 FROM messages q WHERE q.id = m.reply_to AND q.author_id = :me))",
-    "side": """(m.side_of IS NOT NULL AND EXISTS (SELECT 1 FROM side_follows f WHERE f.member_id = :me
-                AND f.root_id = m.side_of AND f.followed_at <= m.created_at))""",
+    "needs": """SELECT n.id FROM messages n WHERE n.id > :cursor AND (n.meta::jsonb #>> '{needs}') IS NOT NULL
+                    AND (n.meta::jsonb -> 'needs') @> jsonb_build_array(CAST(:me AS BIGINT))
+                UNION SELECT n.id FROM messages n WHERE n.id > :cursor AND (n.meta::jsonb #> '{decision,for}') IS NOT NULL
+                    AND (n.meta::jsonb #> '{decision,for}') @> jsonb_build_array(CAST(:me AS BIGINT))""",
+    "mention": "SELECT x.message_id AS id FROM mentions x WHERE x.member_id = :me AND x.message_id > :cursor",
+    "dm": """SELECT d.id FROM channel_members cm JOIN channels dc ON dc.id = cm.channel_id AND dc.kind = 'dm'
+             JOIN messages d ON d.channel_id = dc.id AND d.id > :cursor WHERE cm.member_id = :me""",
+    "reply": """SELECT r.id FROM messages mine JOIN messages r ON r.reply_to = mine.id AND r.id > :cursor
+                WHERE mine.author_id = :me""",
+    "side": """SELECT s.id FROM side_follows f JOIN messages s ON s.side_of = f.root_id AND s.id > :cursor
+               AND s.created_at >= f.followed_at WHERE f.member_id = :me""",
 }
 # and what wakes an agent besides (docs/dev/replies.md, "Waking agents"): a person's main-stream post, with no reply
-# link and no mention, in a thread it has posted in, from when it joined (j: the joined CTE)
-WAKE_RULES = {**INBOX_RULES, "thread": """(m.thread_id IS NOT NULL AND m.side_of IS NULL AND m.reply_to IS NULL
-                AND m.id > j.since AND m.author_id IN (SELECT id FROM members WHERE kind = 'human')
-                AND NOT EXISTS (SELECT 1 FROM mentions x WHERE x.message_id = m.id))"""}
-JOINED = """WITH joined AS (SELECT COALESCE(thread_id, id) AS thread, MIN(id) AS since FROM messages
-                         WHERE author_id = :me GROUP BY COALESCE(thread_id, id))"""
+# link and no mention, in a thread it has posted in, from when it joined (the joined CTE)
+WAKE_RULES = {**INBOX_RULES, "thread": """
+    SELECT r.id FROM joined j JOIN messages r ON r.thread_id = j.thread AND r.id > j.since AND r.id > :cursor
+    WHERE r.side_of IS NULL AND r.reply_to IS NULL AND r.author_id IN (SELECT id FROM members WHERE kind = 'human')
+      AND NOT EXISTS (SELECT 1 FROM mentions x WHERE x.message_id = r.id)"""}
+JOINED = """joined AS (SELECT COALESCE(thread_id, id) AS thread, MIN(id) AS since FROM messages
+                       WHERE author_id = :me GROUP BY COALESCE(thread_id, id)),"""
 
 _INBOX = """
-    {joined}
+    WITH {joined} hits AS ({hits}),
+         found AS (SELECT id, MIN(rank) AS rank FROM hits GROUP BY id)
     SELECT {what}
-    FROM messages m JOIN channels c ON c.id = m.channel_id {join}
-    WHERE m.id > :cursor AND m.author_id != :me AND m.deleted = 0 AND c.deleted_at IS NULL{more} AND (
-        {rules})"""
+    FROM found f JOIN messages m ON m.id = f.id JOIN channels c ON c.id = m.channel_id
+    WHERE m.id > :cursor AND m.author_id != :me AND m.deleted = 0 AND c.deleted_at IS NULL{more}"""
 
 
 def _inbox_sql(what: str, more: str, wakes: bool) -> str:
     rules = WAKE_RULES if wakes else INBOX_RULES
-    return _INBOX.format(joined=JOINED if wakes else "", join="LEFT JOIN joined j ON j.thread = m.thread_id" if wakes else "",
-                         what=what.format(why="CASE " + " ".join(f"WHEN {sql} THEN '{why}'" for why, sql in rules.items())
-                                          + " END"),
-                         more=more, rules="\n        OR ".join(rules.values()))
+    hits = "\n        UNION ALL ".join(f"SELECT id, {rank} AS rank FROM ({sql}) AS r{rank}"
+                                     for rank, sql in enumerate(rules.values()))
+    why = "CASE f.rank " + " ".join(f"WHEN {rank} THEN '{name}'" for rank, name in enumerate(rules)) + " END"
+    return _INBOX.format(joined=JOINED if wakes else "", hits=hits, what=what.format(why=why), more=more)
 
 
 def inbox(conn, member_id: int, *, since: int | None = None, limit: int = 50, newest_first: bool = False,
