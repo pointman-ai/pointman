@@ -180,10 +180,10 @@ def test_the_channel_refuses_a_session_no_node_started(core, monkeypatch):
     named_session(conn, core["claude_id"], "S-out", "acta-23", handle=None)
     monkeypatch.setenv("MB_NODE_SESSIONS_ONLY", "1")
     before = members(conn)
-    r = c.get("/api/channel/next", headers=claude, params={"session_id": "S-out", "name": "acta-23", "wait": 0})
+    r = c.get("/api/channel/next", headers=claude, params={"session_id": "S-out", "name": "acta-23", "wait": 0, "proto": 2})
     assert r.status_code == 403 and r.json()["detail"] == LINE.format("acta-23")
     # the node's alias (the channel's), with /v1's errors
-    r = c.get("/v1/node/channel/next", headers=claude, params={"session_id": "S-none", "name": "x", "wait": 0})
+    r = c.get("/v1/node/channel/next", headers=claude, params={"session_id": "S-none", "name": "x", "wait": 0, "proto": 2})
     assert r.status_code == 403 and r.json()["error"]["message"] == LINE.format("<name>")
     assert members(conn) == before
     assert conn.execute("SELECT COUNT(*) FROM members WHERE channel_until IS NOT NULL").fetchone()[0] == 0
@@ -192,12 +192,12 @@ def test_the_channel_refuses_a_session_no_node_started(core, monkeypatch):
     general = channel_id(c, core["james"], "general")
     post = c.post(f"/api/channels/{general}/messages", headers=core["james"], json={"body": "@scene hi"}).json()
     open_run(core["data"], "scene", post["id"], "R1")
-    r = c.get("/v1/node/channel/next", headers=scene, params={"session_id": "R1", "name": "board @scene", "wait": 0})
+    r = c.get("/v1/node/channel/next", headers=scene, params={"session_id": "R1", "name": "board @scene", "wait": 0, "proto": 2})
     assert r.status_code == 200 and r.json()["handle"] == "scene"
 
     # off: as before, a session of its own
     monkeypatch.setenv("MB_NODE_SESSIONS_ONLY", "off")
-    r = c.get("/v1/node/channel/next", headers=claude, params={"session_id": "S-none", "name": "scratch", "wait": 0})
+    r = c.get("/v1/node/channel/next", headers=claude, params={"session_id": "S-none", "name": "scratch", "wait": 0, "proto": 2})
     assert r.status_code == 200 and r.json()["handle"] == "scratch"
 
 
@@ -262,7 +262,7 @@ def test_a_resident_session_is_its_agents_with_no_run(core, monkeypatch, only):
                             "ORDER BY p.id DESC LIMIT 1").fetchone()[0] == want
         assert sessions.member_for(conn, sid, member_id(conn, "claude" if want == "spark-triage" else want),
                                    "studio") == member_id(conn, want)
-        got = c.get("/v1/node/channel/next", headers=headers, params={"session_id": sid, "name": "board", "wait": 0})
+        got = c.get("/v1/node/channel/next", headers=headers, params={"session_id": sid, "name": "board", "wait": 0, "proto": 2})
         assert got.status_code == 200 and got.json()["handle"] == want, got.text
         assert conn.execute("SELECT channel_until FROM members WHERE handle = ?", (want,)).fetchone()[0] > time.time()
         assert c.delete(f"/v1/node/channel/{sid}", headers=headers).status_code == 200
@@ -327,7 +327,7 @@ def test_a_moved_session_is_its_agent_over_the_stream_and_on_its_channel(core, m
         assert over(ws, 2, "POST", "/v1/node/agent/resident", {"machine": "studio", "sessions": [
             {"handle": who, "state": "idle", "session_id": sid}]})["status"] == 200
         # its channel (pointman-agent-channel, on the same token) starts with it
-        got = c.get("/v1/node/channel/next", headers=headers, params={"session_id": sid, "name": "nvim-5", "wait": 0})
+        got = c.get("/v1/node/channel/next", headers=headers, params={"session_id": sid, "name": "nvim-5", "wait": 0, "proto": 2})
         assert got.status_code == 200 and got.json()["handle"] == who, got.text
         text, err = tool(ws, 3, "whoami")
         assert not err and f"@{who}" in text, text
@@ -394,8 +394,8 @@ def channel_in_flight(core):
     c, conn, james, scene = core["c"], core["conn"], core["james"], core["scene"]
     general = channel_id(c, james, "general")
     post = c.post(f"/api/channels/{general}/messages", headers=james, json={"body": "@scene hi"}).json()
-    open_run(core["data"], "scene", post["id"], "R1")
-    start = c.get("/api/channel/next", headers=scene, params={"session_id": "R1", "wait": 0}).json()
+    open_run(core["data"], "scene", post["id"], "R1", taken_through=post["id"])     # as a wake takes what it's given
+    start = c.get("/api/channel/next", headers=scene, params={"session_id": "R1", "wait": 0, "proto": 2}).json()
     scene_id = member_id(conn, "scene")
     conn.execute("UPDATE members SET channel_until = NULL WHERE id = ?", (scene_id,))
 
@@ -424,7 +424,7 @@ def test_a_channels_poll_takes_nothing_once_its_channel_has_closed(core):
     scene_id, cursor, attached = channel_in_flight(core)
     got = {}
     poll = threading.Thread(target=lambda: got.update(r=c.get("/api/channel/next", headers=scene, params={
-        "session_id": "R1", "after": cursor, "wait": 10})))
+        "session_id": "R1", "after": cursor, "wait": 10, "proto": 2})))
     started = time.monotonic()
     poll.start()
     attached()
@@ -465,7 +465,7 @@ def test_a_channels_poll_takes_nothing_once_its_client_has_gone(core):
 
         await c.app({"type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1", "method": "GET",
                      "scheme": "http", "path": "/api/channel/next", "raw_path": b"/api/channel/next", "root_path": "",
-                     "query_string": f"session_id=R1&after={cursor}&wait=10".encode(),
+                     "query_string": f"session_id=R1&after={cursor}&wait=10&proto=2".encode(),
                      "headers": [(b"host", b"testserver"), (b"authorization", scene["Authorization"].encode())],
                      "client": ("testclient", 50000), "server": ("testserver", 80),
                      "state": dict(getattr(c, "app_state", {}))}, receive, send)
