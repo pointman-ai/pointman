@@ -300,6 +300,16 @@ final class TouchSidebarTests: XCTestCase {
         XCTAssertEqual(model.sidebarPick, .channel(3))
     }
 
+    /// "What goes here?", Show Here and the + menu offer Needs you and Machines beside the Inbox (James, thread 5179
+    /// [12954]), not Telemetry, which is the Mac's.
+    func testThePickersOfferTheLists() {
+        let lists = TileChooser.contents.compactMap(\.shownList)
+        XCTAssertEqual(lists, [.inbox, .needsYou, .machines], "after one another, where the Inbox was")
+        XCTAssertEqual(Set(TileChooser.contents.map(TileChooser.id)).count, TileChooser.contents.count, "each its own row")
+        XCTAssertEqual(TileChooser.contents.map(\.label), ["Thread", "Project", "Inbox", "Needs you", "Machines", "Terminal",
+                                                         PanelKind.accounts.title, "Extensions"])
+    }
+
     // MARK: renders (TEST_RUNNER_SIDEBAR_PROOF_DIR=<dir>): the real MainTabs in a window, light and dark
 
     private let now = Date().timeIntervalSince1970

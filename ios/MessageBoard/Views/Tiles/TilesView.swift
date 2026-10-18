@@ -339,8 +339,8 @@ private struct TileMenuItems: View {
         Button { split(.h) } label: { Label("Split Right", systemImage: "rectangle.split.2x1") }
         Button { split(.v) } label: { Label("Split Down", systemImage: "rectangle.split.1x2") }
         Menu("Show Here") {
-            ForEach(TileChooser.kinds) { kind in
-                Button { tiles.set(panel.id, content: PanelContent(kind: kind)) } label: { Label(kind.title, systemImage: kind.symbol) }
+            ForEach(TileChooser.contents, id: \.self) { content in
+                Button { tiles.set(panel.id, content: content) } label: { Label(content.label, systemImage: content.symbol) }
             }
         }
         Button { withAnimation(TilesView.spring) { tiles.even() } } label: { Label("Even Out", systemImage: "equal.square") }
