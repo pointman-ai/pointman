@@ -753,7 +753,33 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/person`.
             internal var person: Swift.String
-            /// what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup`, each as served here
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/PlanPayload`.
+            internal struct PlanPayloadPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `PlanPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// a setup card's: the calls Approve runs, in order, each {method, path, body?} (no `body` key for one that sends none). Its hash covers it, as served
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/plan`.
+            internal typealias PlanPayload = [Components.Schemas.ApprovalOut.PlanPayloadPayload]
+            /// a setup card's: the calls Approve runs, in order, each {method, path, body?} (no `body` key for one that sends none). Its hash covers it, as served
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/plan`.
+            internal var plan: Components.Schemas.ApprovalOut.PlanPayload?
+            /// what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup` and `plan`, each as served here
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/request_sha256`.
             internal var requestSha256: Swift.String
@@ -805,7 +831,8 @@ extension Components {
             ///   - limit: how many calls at most
             ///   - machine:
             ///   - person: whose devices decide (a handle)
-            ///   - requestSha256: what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup`, each as served here
+            ///   - plan: a setup card's: the calls Approve runs, in order, each {method, path, body?} (no `body` key for one that sends none). Its hash covers it, as served
+            ///   - requestSha256: what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup` and `plan`, each as served here
             ///   - routes:
             ///   - setup: a setup card's: {profile, version, agent, machine, needs, rules, capabilities}, each need {id, kind, required, state, why?, version?, tier?, action?, name?} (dependencies.py). Its hash covers it, as served
             ///   - state: pending | approved | denied | expired | done
@@ -824,6 +851,7 @@ extension Components {
                 limit: Swift.Int,
                 machine: Swift.String,
                 person: Swift.String,
+                plan: Components.Schemas.ApprovalOut.PlanPayload? = nil,
                 requestSha256: Swift.String,
                 routes: [Components.Schemas.ApprovalRoute],
                 setup: Components.Schemas.ApprovalOut.SetupPayload? = nil,
@@ -843,6 +871,7 @@ extension Components {
                 self.limit = limit
                 self.machine = machine
                 self.person = person
+                self.plan = plan
                 self.requestSha256 = requestSha256
                 self.routes = routes
                 self.setup = setup
@@ -863,6 +892,7 @@ extension Components {
                 case limit
                 case machine
                 case person
+                case plan
                 case requestSha256 = "request_sha256"
                 case routes
                 case setup

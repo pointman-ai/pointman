@@ -241,9 +241,10 @@ final class AgentProfilesTests: XCTestCase {
 /// does about it.
 @MainActor
 final class SetupCardTests: XCTestCase {
-    /// core's canonical JSON for this card (Python's json.dumps, sort_keys, separators, ensure_ascii off) and its hash
-    static let canonical = #"{"command":"/spawn ux2 loupe studio","expires_at":"2026-10-19T12:30:00Z","limit":3,"machine":"studio","routes":[{"method":"POST","path":"/v1/workspaces/ws_1/extensions"},{"method":"POST","path":"/v1/workspaces/ws_1/extensions/opendesign/install"},{"method":"PUT","path":"/v1/workspaces/ws_1/extensions/spacesheep/agents/ux2"}],"setup":{"agent":"ux2","capabilities":[],"machine":"studio","needs":[{"action":"add","id":"opendesign","kind":"node","name":"Open Design","required":true,"state":"not_in_catalogue","tier":"community","version":">=0.1,<1","why":"Makes the designs."},{"action":"grant","id":"spacesheep","kind":"mcp","required":false,"state":"missing","tier":"official","why":"Publishes pages."},{"id":"karpathy","kind":"node","required":false,"state":"ok"}],"profile":"loupe","rules":["Bash(xcodebuild:*)","Bash(xcrun simctl:*)"],"version":"0.3.0"}}"#
-    static let sha = "cbd5299aed2d68a8449d4f015f9416b7e3fae93ff5d57a9ddb416a874dd97759"
+    /// core's canonical JSON for this card (Python's json.dumps, sort_keys, separators, ensure_ascii off) and its hash:
+    /// its setup and its plan, a body with a boolean, a null and an integer, and a call with no body
+    static let canonical = #"{"command":"/spawn ux2 loupe studio","expires_at":"2026-10-19T12:30:00Z","limit":3,"machine":"studio","plan":[{"body":{"allow_unverified":true,"repo":"opendesign-org/pointman-opendesign","want":null},"method":"POST","path":"/v1/workspaces/ws_1/extensions"},{"body":{"nodes":["studio"],"tries":2},"method":"POST","path":"/v1/workspaces/ws_1/extensions/opendesign/install"},{"method":"PUT","path":"/v1/workspaces/ws_1/extensions/spacesheep/agents/ux2"}],"routes":[{"method":"POST","path":"/v1/workspaces/ws_1/extensions"},{"method":"POST","path":"/v1/workspaces/ws_1/extensions/opendesign/install"},{"method":"PUT","path":"/v1/workspaces/ws_1/extensions/spacesheep/agents/ux2"}],"setup":{"agent":"ux2","capabilities":[],"machine":"studio","needs":[{"action":"add","id":"opendesign","kind":"node","name":"Open Design","required":true,"state":"not_in_catalogue","tier":"community","version":">=0.1,<1","why":"Makes the designs."},{"action":"grant","id":"spacesheep","kind":"mcp","required":false,"state":"missing","tier":"official","why":"Publishes pages."},{"id":"karpathy","kind":"node","required":false,"state":"ok"}],"profile":"loupe","rules":["Bash(xcodebuild:*)","Bash(xcrun simctl:*)"],"version":"0.3.0"}}"#
+    static let sha = "4512e9de8a149c62e3d1f0b3ba5bbf637130b207a2c7419646df7a067c5e4baa"
 
     nonisolated static func setup(expires: String = "2026-10-19T12:30:00Z", matching: Bool = false) -> Approval {
         var a = Approval(id: "apr_40", person: "james", machine: "studio", askedBy: "james", command: "/spawn ux2 loupe studio",
@@ -260,16 +261,23 @@ final class SetupCardTests: XCTestCase {
                                       tier: "official", action: "grant"),
                                 .init(id: "karpathy", kind: "node", required: false, state: "ok")],
                         rules: ["Bash(xcodebuild:*)", "Bash(xcrun simctl:*)"], capabilities: [])
+        a.plan = [.init(method: "POST", path: "/v1/workspaces/ws_1/extensions",
+                        body: .object(["repo": .string("opendesign-org/pointman-opendesign"), "allow_unverified": .bool(true),
+                                       "want": .null])),
+                  .init(method: "POST", path: "/v1/workspaces/ws_1/extensions/opendesign/install",
+                        body: .object(["nodes": .array([.string("studio")]), "tries": .number(2)])),
+                  .init(method: "PUT", path: "/v1/workspaces/ws_1/extensions/spacesheep/agents/ux2")]
         if matching {                                                   // a card for now, its hash its own
             let card = a
             a = Approval(id: card.id, person: card.person, machine: card.machine, askedBy: card.askedBy, command: card.command,
                          summary: card.summary, routes: card.routes, limit: card.limit, requestSHA256: card.cardSHA256,
-                         state: card.state, createdAt: card.createdAt, expiresAt: card.expiresAt, kind: card.kind, setup: card.setup)
+                         state: card.state, createdAt: card.createdAt, expiresAt: card.expiresAt, kind: card.kind, setup: card.setup,
+                         plan: card.plan)
         }
         return a
     }
 
-    func testTheSetupIsSignedAsCoreWritesIt() {
+    func testTheSetupAndPlanAreSignedAsCoreWritesThem() {
         let a = Self.setup()
         XCTAssertTrue(a.isSetup)
         XCTAssertEqual(a.card.text, Self.canonical)
@@ -280,9 +288,27 @@ final class SetupCardTests: XCTestCase {
         changed.setup = Approval.Setup(profile: "loupe", version: "0.3.0", agent: "ux2", machine: "studio",
                                        needs: Array(a.setup!.needs.dropLast()), rules: a.setup!.rules, capabilities: [])
         XCTAssertFalse(changed.matchesCard)
+        // so is a call whose body changed (patchbay, thread 7431 [13452]: what's signed is what runs)
+        var body = a
+        body.plan?[1].body = .object(["nodes": .array([.string("mac-m4")]), "tries": .number(2)])
+        XCTAssertFalse(body.matchesCard)
+        // and one with a number this app can't write as Python does
+        var fraction = a
+        fraction.plan?[1].body = .object(["nodes": .array([.string("studio")]), "tries": .number(2.5)])
+        XCTAssertNil(fraction.plan?[1].card)
+        XCTAssertFalse(fraction.matchesCard)
         // a command's card keeps its five keys
         XCTAssertFalse(ApprovalsTests.approval().card.text.contains("setup"))
+        XCTAssertFalse(ApprovalsTests.approval().card.text.contains("plan"))
         XCTAssertFalse(ApprovalsTests.approval().isSetup)
+    }
+
+    /// JSON as Python writes it, for a plan's bodies: null, booleans, whole numbers as integers, nested; a fraction
+    /// can't be promised, so it isn't written.
+    func testBodiesAreWrittenAsPythonWritesThem() {
+        let body: JSONValue = .object(["b": .array([.number(-3), .bool(false), .null]), "a": .string("é\n")])
+        XCTAssertEqual(body.canonical?.text, #"{"a":"é\n","b":[-3,false,null]}"#)
+        XCTAssertNil(JSONValue.array([.number(0.1)]).canonical)
     }
 
     func testEachNeedIsSaidInWords() throws {
@@ -307,27 +333,10 @@ final class SetupCardTests: XCTestCase {
                        "Open Design is from a publisher Pointman hasn't verified, and nobody here has checked it. Approve only if you trust them.")
     }
 
-    /// Core's own setup card, from depcore's test run (thread 7431 [13411]): its hash is what this app works out.
-    func testCoresSampleCardMatches() {
-        var a = Approval(id: "apr_1", person: "james", machine: "studio", askedBy: "james", command: "/spawn ux2 loupe studio ~/agents/ux2",
-                         summary: "Set up @ux2 from loupe 0.3.0 on studio: install opendesign",
-                         routes: [.init(method: "POST", path: "/v1/workspaces/ws_1/extensions/opendesign/install")], limit: 1,
-                         requestSHA256: "297d059036cfe17196f520e74f1df83acbf9deec0e3f007425bd91c99ce94ddf", state: "pending",
-                         createdAt: "2026-10-18T12:42:28.839Z", expiresAt: "2026-10-19T12:42:28.839Z")
-        a.kind = "setup"
-        a.setup = .init(profile: "loupe", version: "0.3.0", agent: "ux2", machine: "studio",
-                        needs: [.init(id: "opendesign", kind: "node", required: true, state: "missing", why: "Makes the designs.",
-                                      version: ">=0.1,<1", action: "install", name: "Open Design"),
-                                .init(id: "karpathy", kind: "node", required: false, state: "not_in_catalogue", version: ">=0.3",
-                                      action: "add")],
-                        rules: ["Bash(xcodebuild:*)"], capabilities: [])
-        XCTAssertTrue(a.matchesCard, a.card.text)
-    }
-
-    /// Through the generated client, as core serves it: depcore's sample from ap4/core's test run decodes to a setup
-    /// card whose hash matches, so it can be approved.
+    /// Through the generated client, as core serves it: depcore's sample from ap4/hash's test run (thread 7431 [13463]):
+    /// the profile as its first need, a plan with a body and a call without one. Its hash is what this app works out.
     func testCoresSampleThroughTheClient() async throws {
-        let sample = #"{"id": "apr_1", "person": "james", "machine": "studio", "asked_by": "james", "command": "/spawn ux2 loupe studio ~/agents/ux2", "summary": "Set up @ux2 from loupe 0.3.0 on studio: install opendesign", "routes": [{"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign/install"}], "limit": 1, "request_sha256": "297d059036cfe17196f520e74f1df83acbf9deec0e3f007425bd91c99ce94ddf", "state": "pending", "created_at": "2026-10-18T12:42:28.839Z", "expires_at": "2026-10-19T12:42:28.839Z", "approved_at": null, "ends_at": null, "decided_by_device": null, "calls": [], "kind": "setup", "setup": {"profile": "loupe", "version": "0.3.0", "agent": "ux2", "machine": "studio", "needs": [{"id": "opendesign", "kind": "node", "required": true, "why": "Makes the designs.", "version": ">=0.1,<1", "state": "missing", "action": "install", "name": "Open Design"}, {"id": "karpathy", "kind": "node", "required": false, "version": ">=0.3", "state": "not_in_catalogue", "action": "add"}], "rules": ["Bash(xcodebuild:*)"], "capabilities": []}}"#
+        let sample = #"{"id": "apr_1", "person": "james", "machine": "studio", "asked_by": "james", "command": "/spawn ux2 loupe studio ~/agents/ux2", "summary": "Set up @ux2 from loupe 0.4.0 on studio: install opendesign, give it linear", "routes": [{"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign/install"}, {"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/ux2"}], "limit": 2, "request_sha256": "33eae079edc42949a93344cb24e03d438f26ee66717114df423824ec20ee3c2f", "state": "pending", "created_at": "2026-10-18T14:20:46.690Z", "expires_at": "2026-10-19T14:20:46.690Z", "approved_at": null, "ends_at": null, "decided_by_device": null, "calls": [], "kind": "setup", "setup": {"profile": "loupe", "version": "0.4.0", "agent": "ux2", "machine": "studio", "needs": [{"id": "loupe", "kind": "node", "required": true, "why": "the profile @ux2 is made from", "state": "ok", "name": "Loupe"}, {"id": "opendesign", "kind": "node", "required": true, "why": "Makes the designs.", "version": ">=0.1,<1", "state": "missing", "action": "install", "name": "Open Design"}, {"id": "karpathy", "kind": "node", "required": false, "version": ">=0.3", "state": "not_in_catalogue", "action": "add"}, {"id": "linear", "kind": "mcp", "required": true, "why": "Projects.", "state": "ok", "action": "grant", "name": "linear"}], "rules": ["Bash(xcodebuild:*)"], "capabilities": []}, "plan": [{"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign/install", "body": {"nodes": ["studio"]}}, {"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/ux2"}]}"#
         let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_setup_sample")
         BoardV1.answer(api, with: StubTransport { _, path, _ in
             if path.hasSuffix("/approvals/apr_1") { return (200, Data(sample.utf8)) }
@@ -335,18 +344,24 @@ final class SetupCardTests: XCTestCase {
         })
         let a = try await BoardV1(api).approval("apr_1", in: "ws_1")
         XCTAssertTrue(a.isSetup)
-        XCTAssertEqual(a.setup?.needs.map(\.id), ["opendesign", "karpathy"])
+        XCTAssertEqual(a.setup?.needs.map(\.id), ["loupe", "opendesign", "karpathy", "linear"])
         XCTAssertEqual(a.setup?.needs.first?.required, true)
+        XCTAssertEqual(a.plan?.map(\.method), ["POST", "PUT"])
+        XCTAssertEqual(a.plan?.first?.body?.canonical?.text, #"{"nodes":["studio"]}"#)
+        XCTAssertNil(a.plan?.last?.body, "the grant sends no body")
+        XCTAssertEqual(a.cardSHA256, "33eae079edc42949a93344cb24e03d438f26ee66717114df423824ec20ee3c2f")
         XCTAssertTrue(a.matchesCard, a.card.text)
-        // a command's card, from a core before setup cards: kind command, no setup
+        // a command's card, from a core before setup cards: kind command, no setup, no plan
         var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(sample.utf8)) as? [String: Any])
         fields["kind"] = nil
         fields["setup"] = nil
+        fields["plan"] = nil
         let older = try JSONSerialization.data(withJSONObject: fields)
         BoardV1.answer(api, with: StubTransport { _, _, _ in (200, older) })
         let plain = try await BoardV1(api).approval("apr_1", in: "ws_1")
         XCTAssertEqual(plain.kind, "command")
         XCTAssertNil(plain.setup)
+        XCTAssertNil(plain.plan)
     }
 
     /// The spawn card while its setup card waits: `status: setup`, and whose devices decide.

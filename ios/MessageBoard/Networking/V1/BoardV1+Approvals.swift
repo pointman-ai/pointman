@@ -55,7 +55,14 @@ extension V1Models {
                  requestSHA256: a.requestSha256, state: a.state, createdAt: a.createdAt, expiresAt: a.expiresAt,
                  approvedAt: a.approvedAt, endsAt: a.endsAt, decidedByDevice: a.decidedByDevice,
                  calls: (a.calls ?? []).map { Approval.Call(method: $0.method, path: $0.path, status: $0.status, at: $0.at) },
-                 kind: a.kind ?? "command", setup: a.setup.flatMap(setup))
+                 kind: a.kind ?? "command", setup: a.setup.flatMap(setup), plan: a.plan.map { $0.compactMap(planCall) })
+    }
+
+    /// One call of a setup card's plan (free objects in the spec: depcore, thread 7431 [13463]). One it can't read is
+    /// left out, so the card's hash doesn't match and it can't be approved here.
+    static func planCall(_ p: BoardV1.ApprovalOut.PlanPayloadPayload) -> Approval.PlanCall? {
+        guard let data = try? JSONEncoder().encode(p) else { return nil }
+        return try? JSONDecoder().decode(Approval.PlanCall.self, from: data)
     }
 
     /// A setup card's `setup` (a free object in the spec: depcore, thread 7431 [13417]), read as the app shows and signs
