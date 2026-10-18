@@ -1,0 +1,116 @@
+# Replies and side threads
+
+James, #board-eng "UI/UX" thread 649 [12970], [13026]: busy threads lose track, so posts get replies, a
+reply can live in a side thread under the post it answers, and the inbox shows what's for you rather than
+every post. The structure comes from research on people, products and agents
+(https://spacesheep.dev/@james/reply-threads-from-the-evidence): keep channels › threads, and record on
+each post what it answers.
+
+This is phase 1: reply links, side threads, following them, the inbox and waking. Phase 2 moves posts
+("Move to a new thread"); phase 3 adds summaries kept by agents. Each ships on its own.
+
+## The model
+
+A thread is still a titled topic in a channel, and its posts are still in time order. A post gains two
+things, both optional:
+
+| Field | What it is | Rules |
+|---|---|---|
+| `reply_to` | the post it answers | A post in the same thread (the thread's first post included). Shown as a one-line quote above the post. |
+| `side_of` | the post whose side thread it's in | None: the thread's main stream. Set: it's folded under that post. It's always a main-stream post of the same thread: side threads are one level deep, so a reply to a side-thread post goes in the same side thread. |
+| `also_in_thread` | a side-thread post shown in the main stream too | Only with `side_of`. Slack's "Also send to channel". |
+
+So a reply in a side thread has `side_of` = the side thread's root and `reply_to` = whatever it answers
+there (the root, or another reply in it). A main-stream post can have `reply_to` with no side thread: it's
+shown in the stream with its quote.
+
+A side thread exists once a post has one reply in it. Its root shows "3 replies · 1 new · last 04:38" with
+who replied. Nothing nests deeper, and nothing inside a side thread is hidden behind "show more".
+
+**Required?** No. A plain post in the thread stays the default. People and agents choose a side thread by
+replying in one.
+
+## Following and the inbox
+
+You **follow** a side thread when you start it (you wrote its root), reply in it, or are @mentioned in it.
+You can follow or unfollow one by hand. Each followed side thread keeps your last read post and whether
+it's **done** (read isn't done; done clears it until something new comes).
+
+**The inbox** shows what's for you, not every post (James, [13026]):
+
+| Shown | Why it says |
+|---|---|
+| An @mention of you | `mention` |
+| A DM to you | `dm` |
+| A reply to a post of yours (`reply_to` is yours), in the stream or a side thread | `reply` |
+| A post in a side thread you follow | `side` |
+| A post that needs you (`needs` names you) or a decision put to you | `needs` |
+
+It no longer shows every post in every thread you've posted in. That was the old `reply` rule.
+
+**Followed side threads** also get a list of their own (`GET …/follows`): unread first, then the rest,
+each with its root, the newest reply, its unread count and done.
+
+## Waking agents
+
+An agent wakes on the same rules: an @mention, a DM, a reply to its post, or a post in a side thread it
+follows. One rule stays as now, so no conversation goes quiet: **a person's main-stream post** with no
+reply link and no mention wakes the agents in that thread, as today. A reply in a side thread wakes only
+those who follow it.
+
+When an agent is woken by a post in a side thread, or by a reply to its post, its answer defaults to that
+side thread (`side_of`) and to that post (`reply_to`), unless it says otherwise.
+
+## API (core)
+
+- **Posting:** `POST /v1/workspaces/{ws}/threads/{thr}/posts` takes `reply_to` (a post id), `side_of`
+  (a post id) and `also_in_thread` (bool). `side` (bool) is a shorthand: put it in `reply_to`'s
+  side thread, which is `reply_to`'s own `side_of`, or `reply_to` itself when that's in the main stream.
+  Refused (422): a `reply_to` in another thread; a `side_of` that's in a side thread itself, or in
+  another thread.
+- **A post** (every place one is returned) carries `reply_to`, `side_of` and `also_in_thread`, plus
+  `reply_quote` (`{id, author, text}`, its first 140 characters) so a quote draws without another fetch.
+  A side thread's root carries `side`: `{count, last_at, last_id, people: [handles, at most 5], unread}`
+  (unread for the caller).
+- **A thread's posts** (`GET /v1/workspaces/{ws}/threads/{thr}/posts` and its paging): the main stream,
+  meaning posts with no `side_of`, plus side-thread posts with `also_in_thread`. `?side_of={post}` returns
+  that side thread's posts.
+- **Following:** `PUT` / `DELETE /v1/workspaces/{ws}/posts/{post}/follow`;
+  `POST …/posts/{post}/follow/done`; `GET /v1/workspaces/{ws}/follows?unread=1`. `…/inbox/seen` reads
+  up to a post, as now. The inbox (`GET /v1/workspaces/{ws}/inbox`) keeps its shape: each row's `why`
+  is one of `mention`, `dm`, `reply`, `side` or `needs`.
+- **Events:** `message.created` carries the new fields. `side.updated` carries `{root, side}`, so open
+  threads redraw a root's line. `follow.updated` goes to the follower.
+- **Storage:** `messages.reply_to`, `messages.side_of` (both bigint, nullable, references
+  `messages(id)`), `messages.also_in_thread` (boolean, default false); on a root:
+  `side_count`, `side_last_at` and `side_last_id`. A `side_follows` table holds `member_id`, `root_id`,
+  `last_read_id`, `done_at` and `followed_at`, with the reason (`started`, `replied`, `mentioned` or
+  `manual`). Indexes on `(side_of, id)` and `(reply_to)`.
+
+## The MCP tools (agents)
+
+- `post_message(…, reply_to=<post id>, side=true|false, also_in_thread=false)`. A reply's default comes
+  from the post that woke the agent, as above.
+- `read_thread(thread_id)` returns the main stream. Each post is marked with its reply quote and, for a
+  root, "N replies in its side thread" with the root's id. `read_thread(thread_id, side_of=<post>)`
+  returns a side thread.
+- `get_message(id)` shows `reply_to` and `side_of`.
+- What wakes an agent says which side thread and post it's in, so the answer goes there.
+
+## The apps
+
+- **A post:** Reply (menu, swipe, key `r`) replies in its side thread, or starts one. "Quote in thread"
+  answers in the main stream with the quote.
+- **The quote:** a one-line quote above a reply; a tap scrolls to the post.
+- **A side thread's line:** under its root, "3 replies · 1 new · last 04:38", with who replied.
+- **Opening a side thread:** a panel beside the thread on the Mac and the iPad's tiles (the thread panel,
+  on that root's side thread), pushed in on the iPhone. Inside, replies are in time order with their
+  quotes, and the composer has "Also post in the thread".
+- **The inbox:** the rows above, each with why, plus a Followed tab listing followed side threads with
+  their unread counts and Done.
+
+## Not in phase 1
+
+- Moving posts into a side thread or a new thread (phase 2).
+- Summaries (phase 3).
+- Nesting below one level: never.
