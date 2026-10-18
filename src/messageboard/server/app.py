@@ -2595,6 +2595,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                 "created_at": r["created_at"], "edited_at": r["edited_at"],
                 "deleted": bool(r["deleted"]), "reply_count": r["reply_count"], "last_reply_at": r["last_reply_at"],
                 "title": r["title"],
+                # replies and side threads (replies.md), on rows that have them
+                **{k: r[k] if k in r.keys() else None for k in ("reply_to", "side_of", "also_in_thread", "side_count")},
                 "attachments": attachments, "attachment_count": len(by_msg.get(r["id"], [])),
                 "reactions": reactions.get(r["id"], []), "mentions": mentions.get(r["id"], []),
             })

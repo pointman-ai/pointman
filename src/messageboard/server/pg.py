@@ -580,9 +580,28 @@ CREATE TABLE IF NOT EXISTS messages (
     last_post_id bigint,
     updated_at double precision,
     machine text,
-    traceparent text
+    traceparent text,
+    reply_to bigint REFERENCES messages(id),
+    side_of bigint REFERENCES messages(id),
+    also_in_thread boolean NOT NULL DEFAULT false,
+    side_count bigint NOT NULL DEFAULT 0,
+    side_last_at double precision,
+    side_last_id bigint
 );
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS traceparent text;   -- the trace it was posted in (otel.py, MB-71)
+-- replies and side threads (docs/dev/replies.md; James, thread 649 [13026]): the post one answers, the main-stream
+-- post whose side thread it's in (one level deep), and one shown in the main stream too; a root keeps its side
+-- thread's count and newest reply
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS reply_to bigint REFERENCES messages(id);
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS side_of bigint REFERENCES messages(id);
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS also_in_thread boolean NOT NULL DEFAULT false;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS side_count bigint NOT NULL DEFAULT 0;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS side_last_at double precision;
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS side_last_id bigint;
+CREATE INDEX IF NOT EXISTS messages_side ON messages(side_of, id) WHERE side_of IS NOT NULL;
+CREATE INDEX IF NOT EXISTS messages_reply_to ON messages(reply_to) WHERE reply_to IS NOT NULL;
+-- decisions put to someone (the inbox's `needs`: board.inbox), as messages_needs is for posts that name them
+CREATE INDEX IF NOT EXISTS messages_decisions ON messages(id) WHERE (meta::jsonb #> '{decision,for}') IS NOT NULL;
 CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id, id);
 CREATE INDEX IF NOT EXISTS messages_thread ON messages(thread_id, id);
 CREATE INDEX IF NOT EXISTS messages_threads ON messages(channel_id, last_post_id) WHERE thread_id IS NULL;
@@ -1268,6 +1287,59 @@ CREATE OR REPLACE TRIGGER events_thread_read_more AFTER UPDATE OF last_read ON t
     FOR EACH ROW WHEN (new.last_read > old.last_read) EXECUTE FUNCTION events_thread_read();
 CREATE OR REPLACE TRIGGER events_thread_present AFTER INSERT OR UPDATE ON thread_presence
     FOR EACH ROW EXECUTE FUNCTION events_thread_present();
+-- side threads one follows (replies.py; docs/dev/replies.md): started (wrote its root), replied, mentioned or
+-- manual. last_read_id: read up to there; done_at: dealt with, until something new comes
+CREATE TABLE IF NOT EXISTS side_follows (
+    member_id bigint NOT NULL REFERENCES members(id),
+    root_id bigint NOT NULL REFERENCES messages(id),
+    last_read_id bigint,
+    done_at double precision,
+    followed_at double precision NOT NULL,
+    reason text NOT NULL,
+    PRIMARY KEY (member_id, root_id)
+);
+CREATE INDEX IF NOT EXISTS side_follows_root ON side_follows(root_id);
+-- where an agent's answer in a thread goes unless it says otherwise (replies.handed): the post that last woke it
+-- there, when that was in a side thread (side_of) or a reply to its post (reply_to alone)
+CREATE TABLE IF NOT EXISTS answer_to (
+    member_id bigint NOT NULL REFERENCES members(id),
+    thread_id bigint NOT NULL REFERENCES messages(id),
+    post_id bigint NOT NULL REFERENCES messages(id),
+    reply_to bigint,
+    side_of bigint,
+    at double precision NOT NULL,
+    PRIMARY KEY (member_id, thread_id)
+);
+-- a side thread's count or newest reply changed: `side.updated`, so open threads redraw the root's line
+CREATE OR REPLACE FUNCTION events_side() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, channel_id, kind, subject)
+    VALUES (mb_now(), (SELECT workspace_id FROM channels WHERE id = new.channel_id), new.channel_id,
+            'side.updated', new.id);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_side AFTER UPDATE OF side_count, side_last_id ON messages
+    FOR EACH ROW WHEN (new.side_count IS DISTINCT FROM old.side_count
+                       OR new.side_last_id IS DISTINCT FROM old.side_last_id)
+    EXECUTE FUNCTION events_side();
+-- a follow made, read further, done or gone: `follow.updated`, to the follower only
+CREATE OR REPLACE FUNCTION events_follow() RETURNS trigger LANGUAGE plpgsql AS $$
+DECLARE
+    f side_follows;
+BEGIN
+    IF TG_OP = 'DELETE' THEN f := old; ELSE f := new; END IF;
+    INSERT INTO events (at, workspace_id, channel_id, member_id, kind, subject)
+    SELECT mb_now(), c.workspace_id, c.id, f.member_id, 'follow.updated', f.root_id
+    FROM messages m JOIN channels c ON c.id = m.channel_id WHERE m.id = f.root_id;
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_lock BEFORE INSERT OR UPDATE OR DELETE ON side_follows
+    FOR EACH STATEMENT EXECUTE FUNCTION events_lock();
+CREATE OR REPLACE TRIGGER events_follow AFTER INSERT OR DELETE ON side_follows
+    FOR EACH ROW EXECUTE FUNCTION events_follow();
+CREATE OR REPLACE TRIGGER events_follow_changed AFTER UPDATE ON side_follows
+    FOR EACH ROW WHEN (new.last_read_id IS DISTINCT FROM old.last_read_id OR new.done_at IS DISTINCT FROM old.done_at)
+    EXECUTE FUNCTION events_follow();
 -- each run's activity as it changed, with when (James, thread 2484 [2725]): what an agent has been
 -- doing, behind its line in a thread's status (GET …/runs/{run}/activity). Kept 30 days (db.prune_events)
 CREATE TABLE IF NOT EXISTS run_activity (

@@ -54,8 +54,9 @@ def test_threads_mentions_and_inbox(env):
     assert again["thread_id"] == root["id"]
     thread = c.get(f"/api/messages/{root['id']}/thread", headers=james).json()
     assert thread["root"]["reply_count"] == 2 and [m["body"] for m in thread["replies"]] == ["On it", "thanks"]
-    # james gets the reply in his inbox; the channel shows only top-level messages
-    assert [i["why"] for i in c.get("/api/inbox", headers=james).json()["items"]] == ["reply"]
+    # a plain post in james's thread isn't in his inbox any more (only replies to his posts are: replies.md); the
+    # channel shows only top-level messages
+    assert [i["why"] for i in c.get("/api/inbox", headers=james).json()["items"]] == []
     assert [m["id"] for m in c.get(f"/api/channels/{general}/messages", headers=james).json()["messages"]] == [root["id"]]
 
     # unread threads, read markers, reactions
@@ -94,12 +95,12 @@ def test_pending_wakes_looks_only_where_something_is_waiting(env):
     c.post(f"/api/threads/{root['id']}/posts", json={"body": "On it"}, headers=env["scene"])
     c.post("/api/inbox/seen", json={"message_id": root["id"]}, headers=env["scene"])
     assert board._maybe_inbox(conn) == set()
-    c.post(f"/api/threads/{root['id']}/posts", json={"body": "warmer, please"}, headers=james)   # a reply in its thread
+    c.post(f"/api/threads/{root['id']}/posts", json={"body": "warmer, please"}, headers=james)   # a person's, in its thread
     dm = c.post("/api/dms", json={"handle": "editor"}, headers=james).json()
     c.post(f"/api/channels/{dm['id']}/messages", json={"body": "cut the intro"}, headers=james)
     assert board._maybe_inbox(conn) == {ids["scene"], ids["editor"]}
     pending = board.pending_wakes(conn)
-    assert [(i["why"], i["body"]) for i in pending["scene"]] == [("reply", "warmer, please")]
+    assert [(i["why"], i["body"]) for i in pending["scene"]] == [("thread", "warmer, please")]
     assert [(i["why"], i["body"]) for i in pending["editor"]] == [("dm", "cut the intro")]
 
     # core reads only the inboxes of the agents it wakes now (MB-315)
@@ -870,11 +871,11 @@ def test_joining_a_thread_brings_only_what_comes_after(env):
     assert c.get("/api/inbox", params={"since": 0}, headers=scene).json()["items"] == []
     assert pending(env["data"])["scene"] == []
     later = c.post(f"/api/threads/{t['id']}/posts", json={"body": "Go ahead"}, headers=james).json()
-    items = c.get("/api/inbox", params={"since": 0}, headers=scene).json()["items"]
-    assert [(i["why"], i["message"]["id"]) for i in items] == [("reply", later["id"])]
-    assert [i["id"] for i in pending(env["data"])["scene"]] == [later["id"]]
-    # whoever started the thread gets every reply
-    assert len(c.get("/api/inbox", params={"since": 0}, headers=james).json()["items"]) == 1     # scene's
+    # a person's post in the thread wakes it (not its inbox: that's what's for it, replies.md)
+    assert c.get("/api/inbox", params={"since": 0}, headers=scene).json()["items"] == []
+    assert [(i["why"], i["id"]) for i in pending(env["data"])["scene"]] == [("thread", later["id"])]
+    # nor does whoever started the thread get every post in it any more
+    assert c.get("/api/inbox", params={"since": 0}, headers=james).json()["items"] == []
 
 
 def test_mention_suggestions_start_with_whos_here(env, monkeypatch):

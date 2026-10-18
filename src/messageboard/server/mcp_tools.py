@@ -22,7 +22,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, memory, needs, node_binding, pane_agents, panes, permissions, pins, secret_requests, sessions, spawning, splits, terminals, thread_status, unheard, vault
+from . import audit, avatars, board, charts, db, decisions, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, memory, needs, node_binding, pane_agents, panes, permissions, pins, replies, secret_requests, sessions, spawning, splits, terminals, thread_status, unheard, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -399,6 +399,10 @@ def build(ctx) -> MCPServer:
 
     # ------------------------------------------------------------ formatting
 
+    # why a post is in check_inbox (board.inbox)
+    INBOX_LABELS = {"needs": "needs you", "mention": "mentioned you", "dm": "DM", "reply": "replied to your post",
+                    "side": "in a side thread you follow", "thread": "a person's post in your thread"}
+
     def ago(t: float | None) -> str:
         if not t:
             return "never"
@@ -460,7 +464,11 @@ def build(ctx) -> MCPServer:
         body = "(deleted)" if m["deleted"] else (m["body"] or "")
         edited = " (edited)" if m["edited_at"] and m["kind"] != "dailies" else ""
         head = f"“{m['title']}” " if m.get("title") and m["thread_id"] is None else ""
-        lines = [f"{indent}[{m['id']}] {head}{when(m['created_at'])} {who}{edited}:"]
+        where = (f" (in [{m['side_of']}]'s side thread{', also in the thread' if m.get('also_in_thread') else ''})"
+                 if m.get("side_of") and m.get("show_side_of", True) else "")
+        lines = [f"{indent}[{m['id']}] {head}{when(m['created_at'])} {who}{edited}{where}:"]
+        if q := m.get("quote"):
+            lines.append(f"{indent}  ↪ replying to [{q['id']}] @{q['author']}: “{q['text'] or '(deleted)'}”")
         lines += [f"{indent}  {line}" for line in body.splitlines() or [""]]
         d = m.get("decision")
         if d and not m["deleted"]:
@@ -493,6 +501,12 @@ def build(ctx) -> MCPServer:
         if m["reply_count"] and m["thread_id"] is None and not indent:
             lines.append(f"{indent}  ↳ {m['reply_count']} repl{'y' if m['reply_count'] == 1 else 'ies'} "
                          f"(read_thread {m['id']})")
+        if (side := m.get("side")) and m.get("show_side", True):
+            new = f", {side['unread']} new" if side["unread"] else ""
+            people = ", ".join(f"@{h}" for h in side["people"])
+            lines.append(f"{indent}  ↳ {side['count']} repl{'y' if side['count'] == 1 else 'ies'} in its side thread"
+                         f"{new}, last {when(side['last_at'])} ({people}): read_thread({m['thread_id'] or m['id']}, "
+                         f"side_of={m['id']})")
         return "\n".join(lines)
 
     def channel_label(conn, ch, me: int) -> str:
@@ -501,9 +515,24 @@ def build(ctx) -> MCPServer:
             return "DM with " + ", ".join(f"@{h}" for h in others)
         return f"#{ch['name']}"
 
-    def render(conn, rows, p, url_base, indent="") -> str:
-        msgs = ctx.messages_out(conn, rows, p.member_id)
-        return "\n".join(message_text(m, url_base, indent) for m in msgs)
+    def annotated(conn, rows, p, **kw) -> list[dict]:
+        """Posts as message_text draws them: with what each answers (quote) and, for a root, its side thread."""
+        rows = list(rows)
+        msgs = ctx.messages_out(conn, rows, p.member_id, **kw)
+        quoted = replies.quotes(conn, rows)
+        sides = replies.sides(conn, p.member_id, rows)
+        ids = list({q["author_id"] for q in quoted.values()})
+        handles = {r[0]: r[1] for r in conn.execute(
+            f"SELECT id, handle FROM members WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else {}
+        for m in msgs:
+            if q := quoted.get(m["id"]):
+                m["quote"] = {**q, "author": handles.get(q["author_id"], "?")}
+            m["side"] = sides.get(m["id"])
+        return msgs
+
+    def render(conn, rows, p, url_base, indent="", **shown) -> str:
+        """shown: show_side_of / show_side False leave those lines out (a side thread read as one)."""
+        return "\n".join(message_text({**m, **shown}, url_base, indent) for m in annotated(conn, rows, p))
 
     # ------------------------------------------------------------ tools
 
@@ -653,22 +682,38 @@ def build(ctx) -> MCPServer:
                                                          "starts one)") + more
 
     @mcp.tool(meta=ALWAYS_LOAD)
-    async def read_thread(thread_id: int, context: Context) -> str:
-        """A thread: its title and every post, first to last (reply with post_message(thread_id=...))."""
+    async def read_thread(thread_id: int, context: Context, side_of: int | None = None) -> str:
+        """A thread: its title and its main stream, first to last (reply with post_message(thread_id=...)). Each post
+        shows what it replies to; a post with a side thread says how many replies are in it: read that with
+        read_thread(thread_id, side_of=<that post>)."""
         async with session(context) as (conn, p, url):
             m = board.message(conn, thread_id)
             ch = seen_channel(conn, m["channel_id"], p)
-            root, replies = board.thread(conn, thread_id)
-            replies = [r for r in replies if not r["deleted"]]
+            root, posts = board.thread(conn, thread_id)
             sync = conn.execute("SELECT path FROM syncs WHERE thread_id = ?", (root["id"],)).fetchone()
             head = (f"“{root['title']}” (thread {root['id']}) in {channel_label(conn, ch, p.member_id)}"
                     + (f" · ↻ auto-synced from {sync['path']}" if sync else ""))
             if pinned := pins.listing(conn, root["id"]):
                 head += "\n📌 Pinned: " + " · ".join(f"{x['title']} ({x['url']})" for x in pinned)
-            board.mark_thread_read(conn, root["id"], p.member_id)
+            if side_of is not None:
+                top = replies.side_root(conn, root["id"], side_of)
+                if top is None:
+                    raise ToolError(f"side_of: [{side_of}] isn't a post in thread {root['id']}'s main stream (side "
+                                    "threads are one level deep: use its root's id)")
+                inside = [r for r in posts if r["side_of"] == top["id"] and not r["deleted"]]
+                if inside:
+                    board.mark_thread_read(conn, root["id"], p.member_id, inside[-1]["id"])
+                board.in_thread(conn, p.member_id, root["id"], "reading")
+                return (head + f"\n› side thread of [{top['id']}] ({len(inside)} repl{'y' if len(inside) == 1 else 'ies'}; "
+                        f"answer in it with post_message(thread_id={root['id']}, reply_to=<a post here>, ...))\n\n"
+                        + render(conn, [top], p, url, show_side=False)
+                        + ("\n" + render(conn, inside, p, url, indent="    ", show_side_of=False) if inside
+                           else "\n    (no replies in it yet)"))
+            main = [r for r in posts if not r["deleted"] and (r["side_of"] is None or r["also_in_thread"])]
+            board.mark_thread_read(conn, root["id"], p.member_id, main[-1]["id"] if main else root["id"])
             board.in_thread(conn, p.member_id, root["id"], "reading")
             return (head + "\n\n" + render(conn, [root], p, url)
-                    + ("\n" + render(conn, replies, p, url, indent="    ") if replies else "\n    (no replies yet)"))
+                    + ("\n" + render(conn, main, p, url, indent="    ") if main else "\n    (no replies yet)"))
 
     @mcp.tool(meta=ALWAYS_LOAD)
     async def get_message(message_id: int, context: Context) -> str:
@@ -676,7 +721,7 @@ def build(ctx) -> MCPServer:
         async with session(context) as (conn, p, url):
             m = board.message(conn, message_id)
             seen_channel(conn, m["channel_id"], p)
-            out = ctx.messages_out(conn, [m], p.member_id, attachment_limit=None)[0]
+            out = annotated(conn, [m], p, attachment_limit=None)[0]
             board.in_thread(conn, p.member_id, message_id, "reading")
             return message_text(out, url)
 
@@ -800,12 +845,18 @@ def build(ctx) -> MCPServer:
     @mcp.tool(meta=ALWAYS_LOAD)
     async def post_message(text: str, context: Context, thread_id: int | None = None, channel: str | None = None,
                            title: str | None = None, attach_asset_ids: list[int] | None = None,
-                           reply_to: int | None = None, options: list[str] | None = None,
+                           reply_to: int | None = None, side: bool | None = None, also_in_thread: bool = False,
+                           options: list[str] | None = None,
                            pick: int | None = None, settles: int | None = None, choice: int | None = None,
                            needs: list[str] | None = None, expect: str | None = None,
                            waiting_on: list[str] | None = None) -> str:
         """Post markdown. Reply in a thread: thread_id=<id>. Start a new thread: channel ('#scene',
         or '@james' for a DM) and a short title. @handle mentions notify people and agents.
+        Answering one post: reply_to=<its id> (the thread follows from it), shown with a quote of it. A reply to a
+        post in a side thread goes in that side thread; side=true puts a reply to a main-stream post in that post's
+        side thread (starting it), side=false keeps it in the thread, and also_in_thread=true shows a side-thread
+        post in the thread too. Woken by a post in a side thread, or by a reply to your post, your answer in that
+        thread goes there by default, replying to it, unless you say otherwise.
         attach_asset_ids: files already on the board to attach (share_file posts new ones).
         Every link in full, so it taps: https://spacesheep.dev/settings/api-keys, never spacesheep.dev/...
         without https:// (James, thread 1018 [9947]); a post on the board as pointman://thread/<id>?post=<id>,
@@ -838,10 +889,11 @@ def build(ctx) -> MCPServer:
         Going quiet in a thread for a while (ending your turn mid-task, or handing a part to a helper or
         another agent): say when you'll next report, expect="45m", and whom you're waiting on,
         waiting_on=["@gantt"]. The thread's status shows it, so nobody has to ask, and if that time passes
-        with nothing new from you, the board @mentions you once to ask where it stands.
-        (reply_to is the old name for thread_id.)"""
-        thread_id = thread_id or reply_to
+        with nothing new from you, the board @mentions you once to ask where it stands."""
         async with session(context) as (conn, p, url):
+            if thread_id is None and reply_to is not None:
+                answered = board.message(conn, reply_to)
+                thread_id = answered["thread_id"] or answered["id"]
             if thread_id is not None:
                 root = board.message(conn, thread_id)
                 ch = seen_channel(conn, root["channel_id"], p)
@@ -911,35 +963,51 @@ def build(ctx) -> MCPServer:
                     options, pick = decisions.check(options, pick)
                 except board.BoardError as e:
                     raise ToolError(str(e)) from e
-            with db.transaction(conn):
-                mid = board.post(conn, ch["id"], p.member_id, text, thread_id=thread_id, title=title,
-                                 attachments=[(a, None) for a in attach_asset_ids or []],
-                                 machine=machine_of(conn, p, context))
-                if options is not None:
-                    decisions.attach(conn, mid, options, pick)
-                if needs:
-                    who = []
-                    for h in needs:
-                        m = board.member_by_handle(conn, str(h).lstrip("@").lower())
-                        if m is None or m["kind"] != "human":
-                            raise ToolError(f"Not posted: needs is people (@handles), and @{h} isn't one here.")
-                        who.append(m["id"])
-                    meta = db.loads(board.message(conn, mid)["meta"], {}) or {}
-                    meta["needs"] = sorted(set(who))
-                    conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
-                if expect or waiting_on:
-                    try:
-                        thread_status.promise(conn, mid, expect=expect, waiting_on=waiting_on)
-                    except board.BoardError as e:
-                        raise ToolError(f"Not posted: {e}") from e
-                if settles is not None:
-                    try:
-                        first = next((ln for ln in text.splitlines() if ln.strip()), "")
-                        decisions.settle(conn, settles, p.member_id, choice=choice,
-                                         text=None if choice is not None else first, where=mid, how="asker")
-                    except board.BoardError as e:
-                        raise ToolError(f"Not posted: decision [{settles}]: {e}") from e
-                board.in_thread(conn, p.member_id, mid, "posting")
+            side_of = None
+            if thread_id is not None:
+                thread_root = board.message(conn, thread_id)
+                thread_root = thread_root["thread_id"] or thread_root["id"]
+                if reply_to is None:
+                    # where the post that woke it here says (replies.handed): its side thread, replying to it
+                    reply_to, woke_side = replies.answer_default(conn, p.member_id, thread_root)
+                    if side is None:
+                        side_of = woke_side
+                elif side is None:
+                    # a reply to a post in a side thread stays in that side thread
+                    side = board.message(conn, reply_to)["side_of"] is not None
+            try:
+                with db.transaction(conn):
+                    mid = board.post(conn, ch["id"], p.member_id, text, thread_id=thread_id, title=title,
+                                     attachments=[(a, None) for a in attach_asset_ids or []],
+                                     machine=machine_of(conn, p, context), reply_to=reply_to, side_of=side_of,
+                                     side=side, also_in_thread=also_in_thread)
+                    if options is not None:
+                        decisions.attach(conn, mid, options, pick)
+                    if needs:
+                        who = []
+                        for h in needs:
+                            m = board.member_by_handle(conn, str(h).lstrip("@").lower())
+                            if m is None or m["kind"] != "human":
+                                raise ToolError(f"Not posted: needs is people (@handles), and @{h} isn't one here.")
+                            who.append(m["id"])
+                        meta = db.loads(board.message(conn, mid)["meta"], {}) or {}
+                        meta["needs"] = sorted(set(who))
+                        conn.execute("UPDATE messages SET meta = ? WHERE id = ?", (db.dumps(meta), mid))
+                    if expect or waiting_on:
+                        try:
+                            thread_status.promise(conn, mid, expect=expect, waiting_on=waiting_on)
+                        except board.BoardError as e:
+                            raise ToolError(f"Not posted: {e}") from e
+                    if settles is not None:
+                        try:
+                            first = next((ln for ln in text.splitlines() if ln.strip()), "")
+                            decisions.settle(conn, settles, p.member_id, choice=choice,
+                                             text=None if choice is not None else first, where=mid, how="asker")
+                        except board.BoardError as e:
+                            raise ToolError(f"Not posted: decision [{settles}]: {e}") from e
+                    board.in_thread(conn, p.member_id, mid, "posting")
+            except replies.Misplaced as e:
+                raise ToolError(f"Not posted: {e}") from e
             where = channel_label(conn, ch, p.member_id)
             asked = ""
             if options is not None:
@@ -958,7 +1026,10 @@ def build(ctx) -> MCPServer:
             if still and options is None:
                 asked += (f" Your decision [{still[-1]}] here is still open: if this conversation has settled it, "
                           f"post with settles={still[-1]} (and choice=n) so its card fills in.")
-            return f"Posted [{mid}] in “{board.message(conn, root_id)['title']}” ({where}).{asked}"
+            made = board.message(conn, mid)
+            placed = ((f", in [{made['side_of']}]'s side thread" + (" (also in the thread)" if made["also_in_thread"] else ""))
+                      if made["side_of"] else "") + (f", replying to [{made['reply_to']}]" if made["reply_to"] else "")
+            return f"Posted [{mid}] in “{board.message(conn, root_id)['title']}” ({where}){placed}.{asked}"
 
     @mcp.tool()
     async def post_chart(spec: dict, context: Context, thread_id: int | None = None, channel: str | None = None,
@@ -1034,25 +1105,29 @@ def build(ctx) -> MCPServer:
 
     @mcp.tool(meta=ALWAYS_LOAD)
     async def check_inbox(context: Context, limit: int = 20, peek: bool = False) -> str:
-        """What needs your attention: messages that @mention you, DMs to you, and replies in threads you're in.
+        """What's for you: posts that @mention you, DMs to you, replies to your posts, posts in side threads you
+        follow, what needs you, and a person's posts in the threads you're in.
 
         Items are marked as taken unless peek=True, so each call returns only what's new."""
         async with session(context) as (conn, p, url):
-            items = board.inbox(conn, p.member_id, limit=max(1, min(limit, 100)))
+            wakes = p.kind == "agent"      # an agent's inbox is what wakes it (board.WAKE_RULES)
+            items = board.inbox(conn, p.member_id, limit=max(1, min(limit, 100)), wakes=wakes)
             if not items:
                 return "Inbox empty: nothing new for you."
             out = []
             for row, why in items:
                 ch = board.channel(conn, row["channel_id"])
-                label = {"mention": "mentioned you", "dm": "DM", "reply": "reply in your thread"}[why]
+                label = INBOX_LABELS[why]
                 where = channel_label(conn, ch, p.member_id)
                 root_id = row["thread_id"] or row["id"]
                 title = board.message(conn, root_id)["title"] or ""
                 out.append(f"— {label} in {where} › “{title}” (thread {root_id})\n"
                            + render(conn, [row], p, url, indent="  "))
             if not peek:
-                board.advance_inbox(conn, p.member_id, items[-1][0]["id"])
-            rest = board.unread_inbox(conn, p.member_id) if not peek else 0
+                with db.transaction(conn):
+                    board.advance_inbox(conn, p.member_id, items[-1][0]["id"])
+                    replies.handed(conn, p.member_id, [r["id"] for r, _ in items])     # where its answers go
+            rest = board.unread_inbox(conn, p.member_id, wakes=wakes) if not peek else 0
             return "\n\n".join(out) + (f"\n\n({rest} more waiting: call check_inbox again)" if rest else "")
 
     @mcp.tool(meta=ALWAYS_LOAD)
@@ -1065,7 +1140,7 @@ def build(ctx) -> MCPServer:
         while True:
             seen = changes.inbox if changes else 0
             async with session(context) as (conn, p, url):
-                if board.unread_inbox(conn, p.member_id):
+                if board.unread_inbox(conn, p.member_id, wakes=p.kind == "agent"):
                     break
             left = deadline - time.monotonic()
             if changes and changes.closing:

@@ -21,7 +21,7 @@ import logging
 import time
 import uuid
 
-from . import agent_moves, audit, board, db, mcp_servers, otel, settings, spawning
+from . import agent_moves, audit, board, db, mcp_servers, otel, replies, settings, spawning
 from .sessions import end_leases
 
 log = logging.getLogger("messageboard.waking")
@@ -330,7 +330,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
             # (run_ended does, once), but the inbox moves past it with this one. The newest of it fill what's left
             # of the prompt after what's new; older ones leave the inbox with it, still in their threads
             room = PROMPT_ITEMS - len(items)
-            back = [i for r, why in board.inbox(conn, m["id"], since=row["given_back"] - 1, limit=200)
+            back = [i for r, why in board.inbox(conn, m["id"], since=row["given_back"] - 1, limit=200, wakes=True)
                     if r["id"] <= row["last_id"] and r["id"] not in offered   # a channel's has had it
                     and (i := board.wake_item(conn, r, why, handle))
                     and i["author"] not in daemons and not i.get("thanks") and not i.get("skip")] if room > 0 else []
@@ -348,6 +348,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                 if not _claim(conn, m["id"], items):
                     continue        # its channel took one meanwhile: next look
                 board.advance_inbox(conn, m["id"], through)
+                replies.handed(conn, m["id"], [i["id"] for i in items[:PROMPT_ITEMS]])
                 rid = _queue(conn, "agent.prompt", {"run_id": running["id"], "handle": handle,
                                                     "text": resident_prompt(items)}, a.get("machine"), m["id"],
                              items[0]["id"])
@@ -377,6 +378,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
         with db.transaction(conn):
             if not _claim(conn, m["id"], items):
                 continue            # its channel took one meanwhile: next look
+            replies.handed(conn, m["id"], [i["id"] for i in items[:PROMPT_ITEMS]])    # where its answers go
             if open_:
                 # its session's open: the posts go in as a new run of it
                 session_id = open_["session_id"] or known or str(uuid.uuid5(NAMESPACE, f"{handle}:{now}"))

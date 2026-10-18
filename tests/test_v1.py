@@ -207,7 +207,8 @@ def test_decisions_inbox_needs_you_and_read(env):
     me = c.get("/v1/me", headers=james).json()["id"]
     assert d["options"] == ["SDXL", "FLUX"] and d["pick"] == 2 and d["status"] == "open" and d["for"] == [me]
     inbox = c.get("/v1/workspaces/ws_1/inbox", headers=james).json()
-    assert inbox["items"][0]["post"]["id"] == asked["id"] and inbox["items"][0]["why"] == "mention"
+    # a decision put to him (and @mentioning him): why says it needs him (replies.md: needs before mention)
+    assert inbox["items"][0]["post"]["id"] == asked["id"] and inbox["items"][0]["why"] == "needs"
     r = c.post(f"/v1/workspaces/ws_1/posts/{asked['id']}/answer", json={"choice": 2}, headers=james)
     assert r.status_code == 200
     out = r.json()
@@ -228,7 +229,8 @@ def test_the_inbox_pages_newest_first_and_counts_unread(env):
                    if ch["name"] == "general")
     t = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Paging", "text": "go"},
                headers=james).json()
-    ids = [c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": f"reply {i}"}, headers=scene).json()["id"]
+    ids = [c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts",            # each a reply to james's first post
+                  json={"text": f"reply {i}", "reply_to": t["id"].replace("thr", "post")}, headers=scene).json()["id"]
            for i in range(5)]
     got, after = [], None
     while True:
@@ -799,7 +801,8 @@ def test_what_the_apps_draw(env):
     assert t["first_file"]["id"] == f["id"] and t["unread"] == 0 and t["read_through"]
     first = c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "warmer, @james?"},
                    headers=scene).json()
-    c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "or cooler"}, headers=scene)
+    c.post(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", json={"text": "or cooler", "reply_to": t["id"].replace("thr", "post")},
+           headers=scene)
     c.put(f"/v1/workspaces/ws_1/posts/{first['id']}/reactions/👍", headers=james)
     # the channel's threads: what's new for james, and the newest reply
     listed = c.get(f"/v1/workspaces/ws_1/channels/{general}/threads", headers=james).json()["items"][0]
@@ -814,6 +817,9 @@ def test_what_the_apps_draw(env):
     posts = c.get(f"/v1/workspaces/ws_1/threads/{t['id']}/posts", headers=james).json()["items"]
     assert posts[1]["reactions"] == [{"emoji": "👍", "count": 1, "by": ["james"], "mine": True}]
     assert posts[0]["kind"] == "message" and posts[0]["files"][0]["kind"] == "image"
+    # a reply carries what it answers, quoted (replies.md)
+    assert posts[2]["reply_to"] == posts[0]["id"] and posts[2]["side_of"] is None and not posts[2]["also_in_thread"]
+    assert posts[2]["reply_quote"] == {"id": posts[0]["id"], "author": posts[0]["author"], "text": "**Too** blue?"}
     # the inbox: unread per item, the thread's title, the total
     inbox = c.get("/v1/workspaces/ws_1/inbox", headers=james).json()
     assert inbox["unread"] >= 2 and inbox["items"][0]["thread_title"] == "Loft" and inbox["items"][0]["unread"]
