@@ -26,6 +26,7 @@ enum V1Models {
               let channel = BoardV1.number(p.channel), let at = BoardV1.seconds(p.createdAt) else { return nil }
         var meta: [String: JSONValue] = [:]
         if let chart = p.chart, let value = json(chart) { meta["chart"] = value }
+        if let spawn = p.spawn, let value = json(spawn) { meta["spawn"] = value }   // the spawn card (MB-285)
         let first = id == thread
         var m = Message(id: id, channelId: channel, threadId: first ? nil : thread,
                         author: member(p.author), body: p.text, kind: p.kind ?? "message",
