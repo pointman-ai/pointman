@@ -256,7 +256,7 @@ anything.
 | `GET /api/changes?after=&wait=25` | Apps | The member's summary changes |
 | `GET /api/agent/next?after=&wait=20` | Daemon | Queued requests, notes or syncs change |
 | `GET /api/agent/lookups?after=&wait=20` | Daemon | New tool-use ids to identify |
-| `GET /api/channel/next?session_id=&after=&wait=50` | A session's channel | New items arrive (taken from the inbox) |
+| `GET /api/channel/next?session_id=&proto=2&after=&wait=50` | A session's channel | New items arrive (offered; taken from the inbox once Claude Code has read them) |
 
 `wait` is capped at 55 s.
 

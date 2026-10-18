@@ -3356,16 +3356,27 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.get("/api/channel/next")
     async def channel_next(request: Request, session_id: str, after: int | None = None, name: str | None = None,
-                           cwd: str | None = None, wait: float = Query(50, ge=0, le=55),
+                           cwd: str | None = None, wait: float = Query(50, ge=0, le=55), proto: int | None = None,
+                           got: str | None = None, read: str | None = None, back: str | None = None,
                            p: Principal = Depends(token_principal), conn=Depends(get_db)):
         """Long poll for a session's channel (`pointman channel`, with the session's own board token):
-        its new mentions, DMs and people's replies in its threads. Each is offered: a poll from past
-        it (`after`) says the channel wrote it into the session, and only then does it leave the inbox,
-        with 👀 (board.channel_confirm); one never confirmed goes back to core's waker. The first call
-        (no `after`) returns where to start: the member's inbox cursor, so what was already waiting
-        comes on the next. It stops taking once its session has gone (its channel closed, or the client
-        with it). With MB_NODE_SESSIONS_ONLY, a session no node started gets 403 saying how to move it in
-        (MB-418)."""
+        its new mentions, DMs and people's replies in its threads. Each is only offered: the channel says on
+        its next polls what Claude Code's own transcript shows it did with each (board.channel_note): `got`
+        (queued: in hand), `read` (in the conversation: it leaves the inbox, with 👀) or `back` (never taken,
+        or let go). One neither queued nor read goes back to core's waker. The first call (no `after`)
+        returns where to start: the member's inbox cursor, so what was already waiting comes on the next. It
+        stops taking once its session has gone (its channel closed, or the client with it). A channel from
+        before that (no `proto=2`) is refused before it attaches, so the waker delivers that session's posts:
+        it counted a post written as delivered, and lost every one Claude Code dropped (#board-eng [7940]).
+        With MB_NODE_SESSIONS_ONLY, a session no node started gets 403 saying how to move it in (MB-418)."""
+        if proto != 2:
+            raise HTTPException(409, "this channel is older than core: update pointman (`pointman upgrade`) and "
+                                     "start the session again. Until then core's waker brings it its posts.")
+        try:
+            said = {k: [int(x) for x in (v or "").split(",") if x.strip()] for k, v in
+                    (("got", got), ("read", read), ("back", back))}
+        except ValueError:
+            raise HTTPException(400, "got, read and back are post ids, with commas between")
         if sessions.node_only() and not await sessions.started_by_node(conn, changes, session_id,
                                                                        mcp_tools.REPORT_WAIT):
             raise HTTPException(403, sessions.not_from_node(conn, session_id))
@@ -3373,10 +3384,10 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         mid = await asyncio.to_thread(sessions.attach, conn, session_id, p.member_id, name, cwd, until)
         if mid is None:
             raise HTTPException(403, "that session uses another member's token")
+        await asyncio.to_thread(board.channel_note, conn, mid, said["got"], said["read"], said["back"])
         me = board.member(conn, mid)
         if after is None:
             return {"handle": me["handle"], "items": [], "cursor": me["inbox_cursor"] or 0}
-        await asyncio.to_thread(board.channel_confirm, conn, mid, after)
         handle = me["handle"]
         deadline = time.monotonic() + wait
         gone = asyncio.Event()

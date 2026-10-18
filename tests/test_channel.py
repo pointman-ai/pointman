@@ -10,7 +10,7 @@ from tests.test_server import make_token
 
 
 def poll(http, token, after=None, **params):
-    params = {"session_id": "S1", "name": "message-board-56", "wait": 0, **params}
+    params = {"session_id": "S1", "name": "message-board-56", "wait": 0, "proto": 2, **params}
     if after is not None:
         params["after"] = after
     return http.get("/api/channel/next", params=params, headers=token)
@@ -28,7 +28,7 @@ def test_a_sessions_channel_gets_its_messages_live(world):
     got = poll(http, claude, first["cursor"]).json()
     assert [i["id"] for i in got["items"]] == [msg["id"]] and got["items"][0]["why"] == "mention"
     assert got["cursor"] == msg["id"]
-    # only offered: still in its inbox, no 👀, until the channel says it wrote it into the session
+    # only offered: still in its inbox, no 👀, until the channel says Claude Code read it
     conn = db.connect(tmp / "server" / "board.db")
 
     def me():
@@ -42,13 +42,16 @@ def test_a_sessions_channel_gets_its_messages_live(world):
     # a retried poll gets the same messages again
     assert [i["id"] for i in poll(http, claude, first["cursor"]).json()["items"]] == [msg["id"]]
     assert me()["inbox_cursor"] == first["cursor"]
-    # the next mention comes in on the channel too, and that poll (from past the first) confirms the first:
-    # taken from its inbox, with 👀 so James sees it arrived
+    # Claude Code queued it (its transcript says so): still in its inbox, in the channel's hand
     more = http.post(f"/api/channels/{ch}/messages", json={"body": "@message-board-56 and the doors?"},
                      headers=james).json()
-    got = poll(http, claude, got["cursor"]).json()
+    got = poll(http, claude, got["cursor"], got=str(msg["id"])).json()
     assert [i["id"] for i in got["items"]] == [more["id"]]
+    assert me()["inbox_cursor"] == first["cursor"] and not eyes(msg["id"])
+    # and read it: taken from its inbox, with 👀 so James sees it arrived
+    got = poll(http, claude, got["cursor"], read=str(msg["id"])).json()
     assert me()["inbox_cursor"] == msg["id"] and eyes(msg["id"]) and not eyes(more["id"])
+    poll(http, claude, got["cursor"], read=str(more["id"]))
     # thanks, and another agent's post in its thread, don't reach it (as they don't wake agents)
     scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
     conn.execute("INSERT INTO messages (channel_id, author_id, body, kind, thread_id, created_at) "
@@ -72,9 +75,9 @@ def test_a_sessions_channel_gets_its_messages_live(world):
 
 
 def test_a_post_the_channel_never_confirms_goes_back(world):
-    """A post handed to the channel stays the session's until the channel's next poll says it wrote it into
-    Claude Code: one never confirmed (the channel died, or Claude Code dropped the line before it read
-    it) goes back after OFFER_SECONDS, for a channel that starts again or core's waker (#board-eng [7940])."""
+    """A post handed to the channel stays the session's until the channel says Claude Code queued or read it:
+    one never queued (the channel died, or Claude Code dropped it: channels off) goes back after OFFER_SECONDS,
+    for a channel that starts again or core's waker (#board-eng [7940])."""
     from messageboard.server import board
 
     http, james, tmp = world["http"], world["james"], world["tmp"]
@@ -85,7 +88,7 @@ def test_a_post_the_channel_never_confirms_goes_back(world):
     assert [i["id"] for i in poll(http, claude, cursor).json()["items"]] == [msg["id"]]
     conn = db.connect(tmp / "server" / "board.db")
     mid = conn.execute("SELECT id FROM members WHERE handle = 'message-board-56'").fetchone()[0]
-    assert board.channel_offered(conn, mid)[msg["id"]][1] is None
+    assert board.channel_offered(conn, mid)[msg["id"]][1:] == (None, None)
     # the channel starts again (a new process: no `after`), still within the time: its first poll starts at
     # the inbox cursor, so the post comes again
     again = poll(http, claude).json()
@@ -95,7 +98,7 @@ def test_a_post_the_channel_never_confirms_goes_back(world):
     conn.execute("UPDATE channel_offers SET offered_at = offered_at - ? WHERE member_id = ?",
                  (board.OFFER_SECONDS + 1, mid))
     assert board.channel_offered(conn, mid) == {}
-    assert board.channel_confirm(conn, mid, msg["id"]) == []
+    assert board.channel_note(conn, mid, [msg["id"]], [msg["id"]], []) == []
     assert conn.execute("SELECT inbox_cursor FROM members WHERE id = ?", (mid,)).fetchone()[0] == cursor
     # taken some other way meanwhile (check_inbox, core's waker): a channel from before doesn't hand it over
     board.advance_inbox(conn, mid, msg["id"])
@@ -137,3 +140,58 @@ def test_the_channel_long_polls(world):
     msg = http.post(f"/api/channels/{ch}/messages", json={"body": "@message-board-56 quick one"}, headers=james).json()
     th.join(10)
     assert got["s"] < 3 and [i["id"] for i in got["r"]["items"]] == [msg["id"]], got
+
+
+def test_an_old_channel_is_refused_before_it_attaches(world):
+    """A channel without protocol 2 counted a post written into the session as delivered, and lost every one
+    Claude Code dropped: it's refused before it attaches, so the session's posts come from core's waker."""
+    http, tmp = world["http"], world["tmp"]
+    claude = make_token(tmp / "server", "claude", "member", "agent")
+    old = http.get("/api/channel/next", params={"session_id": "S1", "name": "message-board-56", "wait": 0},
+                   headers=claude)
+    assert old.status_code == 409 and "pointman upgrade" in old.text
+    conn = db.connect(tmp / "server" / "board.db")
+    assert conn.execute("SELECT channel_until FROM members WHERE handle = 'message-board-56'").fetchone() in (None, (None,))
+    assert poll(http, claude, got="x").status_code == 400
+    conn.close()
+
+
+def test_what_claude_code_queued_stays_and_what_it_let_go_goes_back(world):
+    """Queued (`got`) is in hand however long the turn takes, and goes back with the session (its lease
+    ending); `back` gives one back at once. The inbox moves only past posts read with none in hand before."""
+    from messageboard.server import board
+
+    http, james, tmp = world["http"], world["james"], world["tmp"]
+    claude = make_token(tmp / "server", "claude", "member", "agent")
+    cursor = poll(http, claude).json()["cursor"]
+    ch = general(http, james)
+    posts = [http.post(f"/api/channels/{ch}/messages", json={"body": f"@message-board-56 {w}"}, headers=james).json()
+             for w in ("one", "two", "three")]
+    a, b, c = (p["id"] for p in posts)
+    assert [i["id"] for i in poll(http, claude, cursor).json()["items"]] == [a, b, c]
+    conn = db.connect(tmp / "server" / "board.db")
+    mid = conn.execute("SELECT id FROM members WHERE handle = 'message-board-56'").fetchone()[0]
+
+    def inbox_at():
+        return conn.execute("SELECT inbox_cursor FROM members WHERE id = ?", (mid,)).fetchone()[0]
+
+    # a queued, b read, c let go: b is read but a is still in hand before it, so the inbox stays
+    poll(http, claude, c, got=f"{a},{b}", read=str(b), back=str(c))
+    held = board.channel_offered(conn, mid)
+    assert set(held) == {a, b} and held[a][1] and held[a][2] is None and held[b][2]
+    assert inbox_at() == cursor
+    # past OFFER_SECONDS, a queued post is still in hand (a long turn)
+    conn.execute("UPDATE channel_offers SET offered_at = offered_at - ? WHERE member_id = ?",
+                 (board.OFFER_SECONDS + 1, mid))
+    assert a in board.channel_offered(conn, mid)
+    # read: the inbox moves past both
+    poll(http, claude, c, read=str(a))
+    assert inbox_at() == b
+    # the session ends with one queued and unread: it goes back with the lease
+    d = http.post(f"/api/channels/{ch}/messages", json={"body": "@message-board-56 four"}, headers=james).json()
+    poll(http, claude, c)
+    poll(http, claude, d["id"], got=str(d["id"]))
+    assert d["id"] in board.channel_offered(conn, mid)
+    http.delete("/api/channel/S1", headers=claude)
+    assert d["id"] not in board.channel_offered(conn, mid) and inbox_at() == b
+    conn.close()

@@ -19,11 +19,19 @@
 //! Claude Code drops a channel's events silently when the session wasn't started with it as a
 //! channel, so in a session started without that flag this server stays idle and takes nothing (the
 //! Mac wakes the session as before). Stdout is the protocol, so logs go to stderr.
+//!
+//! Writing an event isn't delivering it: Claude Code drops every one in a session whose org has channels
+//! off (a Team plan's default), and the posts were lost (#board-eng [7940]). So what core counts is what
+//! Claude Code itself records in the session's transcript ([`Transcript`]): a post it queued is `got`
+//! (core keeps it in hand), one it put into the conversation is `read` (core takes it from the inbox, 👀),
+//! and one it never took, or queued and then let go while the session sat idle, goes `back`, for core's
+//! waker to deliver another way. Each poll says them (protocol 2).
 
-use std::io::{BufRead, Write};
+use std::collections::{BTreeMap, BTreeSet};
+use std::io::{BufRead, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant, SystemTime};
 
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -40,6 +48,15 @@ pub const DEV_FLAG: &str = "--dangerously-load-development-channels";
 pub const HANDSHAKE_VERSIONS: [&str; 4] = ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 /// Seconds each long poll waits on the board.
 const WAIT: u64 = 50;
+/// Seconds a poll waits while posts are out and not yet read, so what the transcript shows reaches core soon.
+const WAIT_OUT: u64 = 5;
+/// The protocol core speaks with this channel: `got`, `read` and `back` (core refuses a poll without it).
+pub const PROTOCOL: &str = "2";
+/// A post written that Claude Code hasn't queued in this long never will be: it dropped it (channels off).
+const NOT_TAKEN: Duration = Duration::from_secs(10);
+/// A queued post still unread once the session has been idle this long was let go (an interrupt cleared the
+/// queue): an idle session has put everything queued into the conversation.
+const DRAINED_SECS: f64 = 30.0;
 /// Characters of each message shown (longer: get_message has the rest), as wake.py's PROMPT_BODY.
 const PROMPT_BODY: usize = 1500;
 
@@ -94,6 +111,8 @@ pub struct Session {
     pub session_id: String,
     pub name: Option<String>,
     pub cwd: Option<String>,
+    /// when it went idle (seconds since the epoch), while Claude Code says it is
+    pub idle_since: Option<f64>,
 }
 
 /// That process's session now (its id changes on /clear and /resume).
@@ -101,7 +120,176 @@ pub fn session(pid: i64, registry: &Path) -> Option<Session> {
     let d: Value = serde_json::from_slice(&std::fs::read(registry.join(format!("{pid}.json"))).ok()?).ok()?;
     let text = |k: &str| d[k].as_str().map(str::to_string);
     let session_id = text("sessionId").filter(|s| !s.is_empty())?;
-    Some(Session { session_id, name: text("name"), cwd: text("cwd") })
+    let idle_since = (d["status"] == "idle").then(|| d["statusUpdatedAt"].as_f64().map(|ms| ms / 1000.0)).flatten();
+    Some(Session { session_id, name: text("name"), cwd: text("cwd"), idle_since })
+}
+
+// ---------------------------------------------------------------- what Claude Code took
+
+/// What Claude Code did with one of this channel's posts, as its transcript records it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Taken {
+    /// queued (`queue-operation` `enqueue`): it took the event, and it goes into the conversation at its
+    /// next turn
+    Queued,
+    /// put into the conversation: a user turn, or a `queued_command` taken mid-turn
+    Read,
+}
+
+/// The post a transcript line records Claude Code taking from channel `name`, if it's one: the line's own
+/// text starts with the event's tag, `<channel source="name" … message_id="N">` (a line that only quotes
+/// it, as instructions or a reply might, doesn't count).
+pub fn taken(line: &[u8], name: &str) -> Option<(Taken, i64)> {
+    if !line.windows(11).any(|w| w == b"message_id=") {
+        return None; // (most lines: not worth parsing)
+    }
+    let d: Value = serde_json::from_slice(line).ok()?;
+    let (what, said) = match d["type"].as_str()? {
+        "queue-operation" if d["operation"] == "enqueue" => (Taken::Queued, d["content"].as_str()?),
+        "attachment" if d["attachment"]["type"] == "queued_command" => {
+            (Taken::Read, d["attachment"]["prompt"].as_str()?)
+        }
+        "user" => (
+            Taken::Read,
+            match &d["message"]["content"] {
+                Value::String(s) => s.as_str(),
+                Value::Array(parts) => parts.iter().find_map(|p| p["text"].as_str())?,
+                _ => return None,
+            },
+        ),
+        _ => return None,
+    };
+    let tag = said.trim_start().strip_prefix(&format!("<channel source=\"{name}\""))?;
+    let tag = &tag[..tag.find('>')?];
+    let id = tag.split("message_id=\"").nth(1)?.split('"').next()?;
+    Some((what, id.parse().ok()?))
+}
+
+/// The session's transcript (`<projects>/<folder>/<session>.jsonl`, Claude Code's own record of the
+/// conversation), read from where it was when the channel attached: only what's appended is looked at.
+pub struct Transcript {
+    session: String,
+    path: Option<PathBuf>,
+    at: u64,
+    rest: Vec<u8>,
+}
+
+impl Transcript {
+    /// For a session: its transcript from its end now, or from its start when it appears later (a new
+    /// session's file is made with its first turn).
+    pub fn new(session: &str, projects: &Path) -> Transcript {
+        let mut t = Transcript { session: session.to_string(), path: None, at: 0, rest: vec![] };
+        if let Some(p) = t.find(projects) {
+            t.at = std::fs::metadata(&p).map(|m| m.len()).unwrap_or(0);
+            t.path = Some(p);
+        }
+        t
+    }
+
+    fn find(&self, projects: &Path) -> Option<PathBuf> {
+        let file = format!("{}.jsonl", self.session);
+        std::fs::read_dir(projects).ok()?.flatten().map(|d| d.path().join(&file)).find(|p| p.is_file())
+    }
+
+    /// What Claude Code has taken from channel `name` since the last look.
+    pub fn look(&mut self, projects: &Path, name: &str) -> Vec<(Taken, i64)> {
+        if self.path.is_none() {
+            self.path = self.find(projects);
+        }
+        let Some(path) = &self.path else { return vec![] };
+        let Ok(mut f) = std::fs::File::open(path) else { return vec![] };
+        let len = f.metadata().map(|m| m.len()).unwrap_or(0);
+        if len < self.at {
+            (self.at, self.rest) = (0, vec![]); // (rewritten: read it again)
+        }
+        let mut new = vec![];
+        if f.seek(SeekFrom::Start(self.at)).is_err() || f.read_to_end(&mut new).is_err() {
+            return vec![];
+        }
+        self.at += new.len() as u64;
+        self.rest.extend_from_slice(&new);
+        let Some(end) = self.rest.iter().rposition(|b| *b == b'\n') else { return vec![] };
+        let whole: Vec<u8> = self.rest.drain(..=end).collect();
+        whole.split(|b| *b == b'\n').filter_map(|l| taken(l, name)).collect()
+    }
+}
+
+/// Seconds since the epoch.
+fn epoch() -> f64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.0)
+}
+
+/// The posts this channel has out in one session, and what's still to tell core about them.
+#[derive(Default)]
+pub struct Outbox {
+    /// written into the session, not yet queued by Claude Code
+    pub written: BTreeMap<i64, Instant>,
+    /// queued, not yet put into the conversation
+    pub queued: BTreeMap<i64, Instant>,
+    pub got: BTreeSet<i64>,
+    pub read: BTreeSet<i64>,
+    pub back: BTreeSet<i64>,
+}
+
+impl Outbox {
+    /// Takes in what the transcript showed, and gives back what Claude Code never took, or let go while idle.
+    pub fn update(&mut self, seen: &[(Taken, i64)], idle_since: Option<f64>, now: Instant) {
+        for (what, id) in seen {
+            let ours = self.written.remove(id).is_some() | self.queued.contains_key(id);
+            if !ours {
+                continue;
+            }
+            match what {
+                Taken::Queued => {
+                    self.queued.insert(*id, now);
+                    self.got.insert(*id);
+                }
+                Taken::Read => {
+                    self.queued.remove(id);
+                    self.read.insert(*id);
+                }
+            }
+        }
+        let never: Vec<i64> =
+            self.written.iter().filter(|(_, t)| now.duration_since(**t) >= NOT_TAKEN).map(|(i, _)| *i).collect();
+        for id in never {
+            self.written.remove(&id);
+            log(&format!(
+                "Claude Code didn't take [{id}] (are channels off for this account?): it goes back to the board"
+            ));
+            self.back.insert(id);
+        }
+        // idle long enough that everything queued before has gone into the conversation
+        let drained = idle_since.is_some_and(|t| epoch() - t >= DRAINED_SECS);
+        let let_go: Vec<i64> = self
+            .queued
+            .iter()
+            .filter(|(_, t)| drained && now.duration_since(**t).as_secs_f64() >= DRAINED_SECS)
+            .map(|(i, _)| *i)
+            .collect();
+        for id in let_go {
+            self.queued.remove(&id);
+            self.back.insert(id);
+        }
+    }
+
+    /// Posts out and not yet read: the next poll comes soon, so core hears quickly.
+    pub fn busy(&self) -> bool {
+        !self.written.is_empty() || !self.queued.is_empty()
+    }
+
+    /// The poll's `got`, `read` and `back`, as told so far.
+    pub fn told(&self) -> [(&'static str, String); 3] {
+        let ids = |s: &BTreeSet<i64>| s.iter().map(i64::to_string).collect::<Vec<_>>().join(",");
+        [("got", ids(&self.got)), ("read", ids(&self.read)), ("back", ids(&self.back))]
+    }
+
+    /// Core has heard them.
+    pub fn sent(&mut self) {
+        self.got.clear();
+        self.read.clear();
+        self.back.clear();
+    }
 }
 
 /// Whether Claude Code was started with this server as a channel. A custom channel only registers
@@ -278,9 +466,10 @@ pub struct Channel {
     board: Mutex<Option<(String, String)>>,
     /// The session the board is delivering to.
     attached: Mutex<Option<String>>,
-    /// Claude Code's session registry and config (tests point them elsewhere).
+    /// Claude Code's session registry, config and transcripts (tests point them elsewhere).
     registry: PathBuf,
     claude_json: PathBuf,
+    projects: PathBuf,
     env: fn(&str) -> Option<String>,
     /// This machine's core (agent.toml's server), for a board entry that names none
     here: Option<String>,
@@ -297,6 +486,7 @@ impl Channel {
             attached: Mutex::new(None),
             registry: config::home().join(".claude/sessions"),
             claude_json: config::home().join(".claude.json"),
+            projects: config::home().join(".claude/projects"),
             env: real_env,
             here: super::setup().ok().map(|s| s.server),
         }
@@ -413,7 +603,8 @@ impl Channel {
             }
         }
         let (mut after, mut delay, mut announced): (Option<String>, u64, Option<String>) = (None, 2, None);
-        let wait = WAIT.to_string();
+        let mut transcript: Option<Transcript> = None;
+        let mut out = Outbox::default();
         while !self.stop.is_set() {
             let Some(s) = session(pid, &self.registry) else {
                 self.stop.wait(Duration::from_secs(5));
@@ -423,16 +614,31 @@ impl Channel {
             // the first poll is out still detaches it
             let attached = self.attached.lock().unwrap().replace(s.session_id.clone());
             if let Some(old) = attached.as_ref().filter(|a| **a != s.session_id) {
-                detach(&url, &token, old);
+                detach(&url, &token, old); // (core gives back what that one had out and hadn't read)
+                out = Outbox::default();
             }
+            if transcript.as_ref().is_none_or(|t| t.session != s.session_id) {
+                transcript = Some(Transcript::new(&s.session_id, &self.projects));
+            }
+            if let Some(t) = transcript.as_mut() {
+                out.update(&t.look(&self.projects, &self.name), s.idle_since, Instant::now());
+            }
+            let wait = if out.busy() { WAIT_OUT } else { WAIT }.to_string();
+            let told = out.told();
             let mut q = vec![
                 ("session_id", s.session_id.as_str()),
                 ("name", s.name.as_deref().unwrap_or("")),
                 ("cwd", s.cwd.as_deref().unwrap_or("")),
                 ("wait", wait.as_str()),
+                ("proto", PROTOCOL),
             ];
             if let Some(a) = &after {
                 q.push(("after", a.as_str()));
+            }
+            for (k, ids) in &told {
+                if !ids.is_empty() {
+                    q.push((k, ids.as_str()));
+                }
             }
             let path = format!("/v1/node/channel/next{}", api::query(&q));
             let d = match core.request("GET", &path, None, &[]) {
@@ -451,6 +657,7 @@ impl Channel {
                 }
                 Ok((_, d)) => d,
             };
+            out.sent();
             delay = 2;
             if announced.as_deref() != Some(s.session_id.as_str()) {
                 log(&format!("delivering @{}'s board messages into session {}", text(&d["handle"]), s.session_id));
@@ -459,6 +666,9 @@ impl Channel {
             for item in d["items"].as_array().into_iter().flatten() {
                 if self.push(item).is_err() {
                     return;
+                }
+                if let Some(id) = item["id"].as_i64() {
+                    out.written.insert(id, Instant::now());
                 }
             }
             after = match &d["cursor"] {
@@ -559,6 +769,7 @@ mod tests {
         let mut c = Channel::new(NAME, Box::new(out.clone()));
         c.registry = dir.join("sessions");
         c.claude_json = dir.join("claude.json");
+        c.projects = dir.join("projects");
         c.env = |_| None;
         (c, out)
     }
@@ -664,8 +875,19 @@ mod tests {
         assert_eq!(claude_pid(100, &reg, |p| parents.get(&p).copied().unwrap_or(0)), Some(300));
         assert_eq!(claude_pid(200, &reg, |p| if p == 200 { 1 } else { 0 }), None);
         assert_eq!(claude_pid(100, &reg, |p| p + 1), None); // six steps up, none in the registry
-        let s9 = Session { session_id: "S9".into(), name: Some("scene-3".into()), cwd: Some("/p/scene".into()) };
+        let s9 = Session {
+            session_id: "S9".into(),
+            name: Some("scene-3".into()),
+            cwd: Some("/p/scene".into()),
+            idle_since: None,
+        };
         assert_eq!(session(300, &reg), Some(s9));
+        // idle, since Claude Code says when (milliseconds); busy, not
+        let at = |status: &str| json!({"sessionId": "S7", "status": status, "statusUpdatedAt": 1792302471147u64});
+        std::fs::write(reg.join("700.json"), at("idle").to_string()).unwrap();
+        assert_eq!(session(700, &reg).unwrap().idle_since, Some(1792302471.147));
+        std::fs::write(reg.join("700.json"), at("busy").to_string()).unwrap();
+        assert_eq!(session(700, &reg).unwrap().idle_since, None);
         assert_eq!(session(400, &reg), None);
         assert_eq!(session(500, &reg), None);
         assert_eq!(session(600, &reg), None);
@@ -819,6 +1041,97 @@ mod tests {
         }
     }
 
+    /// Transcript lines as Claude Code writes them, for channel `name` and post `id`.
+    fn queued(name: &str, id: i64) -> String {
+        let tag =
+            format!(r#"<channel source=\"{name}\" from=\"james\" thread_id=\"5\" message_id=\"{id}\">\n[{id}] hi"#);
+        format!(
+            r#"{{"type":"queue-operation","operation":"enqueue","timestamp":"t","sessionId":"S1","content":"{tag}"}}"#
+        )
+    }
+
+    #[test]
+    fn what_claude_code_took_is_read_from_its_transcript() {
+        let tag = r#"<channel source=\"pointman-agent-channel\" from=\"james\" thread_id=\"7940\" message_id=\"13060\">\n[13060] mention"#;
+        let line = |l: String| taken(l.as_bytes(), "pointman-agent-channel");
+        assert_eq!(line(queued("pointman-agent-channel", 13060)), Some((Taken::Queued, 13060)));
+        // put into the conversation: a user turn (text, or parts), or a queued command taken mid-turn
+        assert_eq!(
+            line(format!(r#"{{"type":"user","message":{{"role":"user","content":"{tag}"}}}}"#)),
+            Some((Taken::Read, 13060))
+        );
+        assert_eq!(
+            line(format!(r#"{{"type":"user","message":{{"content":[{{"type":"text","text":"{tag}"}}]}}}}"#)),
+            Some((Taken::Read, 13060))
+        );
+        assert_eq!(
+            line(format!(r#"{{"type":"attachment","attachment":{{"type":"queued_command","prompt":"{tag}"}}}}"#)),
+            Some((Taken::Read, 13060))
+        );
+        // another channel's, a removal from the queue, and text that only quotes the tag aren't ours
+        assert_eq!(line(queued("message-board-channel", 13060)), None);
+        assert_eq!(line(format!(r#"{{"type":"queue-operation","operation":"remove","content":"{tag}"}}"#)), None);
+        assert_eq!(
+            line(format!(r#"{{"type":"user","message":{{"content":"see {tag}"}}}}"#)),
+            None,
+            "quoted, not its own"
+        );
+        assert_eq!(line(r#"{"type":"assistant","message":{"content":"ok"}}"#.into()), None);
+        assert_eq!(line("not json message_id=".into()), None);
+    }
+
+    #[test]
+    fn the_transcript_is_read_from_where_it_was_on_attaching() {
+        let dir = tmp("transcript");
+        let projects = dir.join("projects");
+        std::fs::create_dir_all(projects.join("-p-mb")).unwrap();
+        let file = projects.join("-p-mb/S1.jsonl");
+        std::fs::write(&file, format!("{}\n", queued(NAME, 1))).unwrap();
+        // what was there before isn't news
+        let mut t = Transcript::new("S1", &projects);
+        assert_eq!(t.look(&projects, NAME), vec![]);
+        // a whole line appended is; half a line waits for the rest
+        let two = queued(NAME, 2);
+        let (head, tail) = two.split_at(20);
+        let mut f = std::fs::OpenOptions::new().append(true).open(&file).unwrap();
+        write!(f, "{}\n{head}", queued(NAME, 3)).unwrap();
+        assert_eq!(t.look(&projects, NAME), vec![(Taken::Queued, 3)]);
+        writeln!(f, "{tail}").unwrap();
+        assert_eq!(t.look(&projects, NAME), vec![(Taken::Queued, 2)]);
+        // a new session's file comes later: all of it is news
+        let mut fresh = Transcript::new("S2", &projects);
+        assert_eq!(fresh.look(&projects, NAME), vec![]);
+        std::fs::write(projects.join("-p-mb/S2.jsonl"), format!("{}\n", queued(NAME, 4))).unwrap();
+        assert_eq!(fresh.look(&projects, NAME), vec![(Taken::Queued, 4)]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn posts_out_are_got_read_or_given_back() {
+        let t0 = Instant::now();
+        let mut o = Outbox::default();
+        for id in [1, 2, 3, 4] {
+            o.written.insert(id, t0);
+        }
+        o.update(&[(Taken::Queued, 1), (Taken::Queued, 2), (Taken::Read, 2), (Taken::Queued, 9)], None, t0);
+        assert_eq!(o.told()[0].1, "1,2");
+        assert_eq!(o.told()[1].1, "2");
+        assert!(o.busy());
+        o.sent();
+        // never queued in NOT_TAKEN: Claude Code dropped them (channels off), so they go back
+        o.update(&[], None, t0 + NOT_TAKEN);
+        assert_eq!(o.told()[2].1, "3,4");
+        o.sent();
+        // queued and still unread, the session busy: in hand however long its turn takes
+        o.update(&[], None, t0 + Duration::from_secs(600));
+        assert_eq!(o.told()[2].1, "");
+        // idle long enough to have drained its queue: let go
+        let idle = Some(epoch() - DRAINED_SECS - 1.0);
+        o.update(&[], idle, t0 + Duration::from_secs(600));
+        assert_eq!(o.told()[2].1, "1");
+        assert!(!o.busy());
+    }
+
     #[test]
     fn the_relay_pushes_each_message_into_the_session() {
         let dir = tmp("relay");
@@ -844,10 +1157,25 @@ mod tests {
         until("the next poll", || seen.lock().unwrap().len() >= 2);
         {
             let seen = seen.lock().unwrap();
-            let first = "GET /v1/node/channel/next?session_id=S1&name=message-board-56&cwd=%2Fp%2Fmb&wait=50 ";
+            let first = "GET /v1/node/channel/next?session_id=S1&name=message-board-56&cwd=%2Fp%2Fmb&wait=50&proto=2 ";
             assert!(seen[0].starts_with(first), "{}", seen[0]);
-            assert!(seen[1].contains("&wait=50&after=77 "), "{}", seen[1]);
+            // a post out and not yet read: the next polls come soon, so what Claude Code does reaches core
+            assert!(seen[1].contains("&wait=5&proto=2&after=77 "), "{}", seen[1]);
         }
+        // Claude Code queues it, then puts it into the conversation: core hears both
+        std::fs::create_dir_all(dir.join("projects/-p-mb")).unwrap();
+        let tag = r#"<channel source=\"message-board-channel\" from=\"james\" thread_id=\"77\" message_id=\"77\">\n[77] mention"#;
+        std::fs::write(
+            dir.join("projects/-p-mb/S1.jsonl"),
+            format!(
+                "{}\n{}\n",
+                format_args!(r#"{{"type":"queue-operation","operation":"enqueue","content":"{tag}"}}"#),
+                format_args!(r#"{{"type":"user","message":{{"role":"user","content":"{tag}"}}}}"#)
+            ),
+        )
+        .unwrap();
+        until("got and read", || seen.lock().unwrap().iter().any(|l| l.contains("&got=77&read=77 ")));
+        until("a long poll again", || seen.lock().unwrap().last().is_some_and(|l| l.contains("&wait=50&")));
         // after /clear the session has a new id: the old one is detached and the new one polled
         std::fs::write(dir.join("sessions/4242.json"), entry("S2").to_string()).unwrap();
         until("the new session", || c.attached.lock().unwrap().as_deref() == Some("S2"));

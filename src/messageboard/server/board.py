@@ -1215,67 +1215,100 @@ def _maybe_inbox(conn, only: set[str] | None = None, after: dict[str, int] | Non
         (list(a), [int(v or 0) for v in a.values()], handles, handles))}
 
 
-# a post handed to a session's channel and not confirmed in this long goes back: core's waker delivers it
+# a post handed to a session's channel that Claude Code hasn't queued in this long goes back: core's waker
+# delivers it (the channel says `back` sooner, once it's sure)
 OFFER_SECONDS = 90
 # confirmed offers are kept this long, for the channel watchdog (waking.py)
 OFFERS_KEPT = 86400
 
 
-def channel_offered(conn, member_id: int) -> dict[int, tuple[float, float | None]]:
-    """The member's posts its channel has had: {post id: (when it was offered, when it was confirmed or None
-    while it's only offered)}. Offers past OFFER_SECONDS that weren't confirmed aren't among them (they've
-    gone back)."""
-    return {r[0]: (r[1], r[2]) for r in conn.execute(
-        """SELECT message_id, offered_at, confirmed_at FROM channel_offers WHERE member_id = ?
-           AND (confirmed_at IS NOT NULL OR offered_at > ?)""", (member_id, db.now() - OFFER_SECONDS))}
+def channel_offered(conn, member_id: int) -> dict[int, tuple[float, float | None, float | None]]:
+    """The member's posts its channel has had: {post id: (when it was offered, when Claude Code queued it, when it
+    read it)}, None for what hasn't happened. One neither queued nor read within OFFER_SECONDS isn't among them
+    (it's gone back)."""
+    return {r[0]: (r[1], r[2], r[3]) for r in conn.execute(
+        """SELECT message_id, offered_at, enqueued_at, confirmed_at FROM channel_offers WHERE member_id = ?
+           AND (confirmed_at IS NOT NULL OR enqueued_at IS NOT NULL OR offered_at > ?)""",
+        (member_id, db.now() - OFFER_SECONDS))}
 
 
-def channel_confirm(conn, member_id: int, after: int) -> list[int]:
-    """A channel's poll from `after` says it wrote everything it was handed up to there into its session
-    (it asks from past a post only once it has written it to Claude Code's stdin): those posts are taken
-    from the inbox now, 👀 on each, as a woken run does. Returns them."""
-    t = db.now()
-    pending = [r[0] for r in conn.execute(
-        """SELECT message_id FROM channel_offers WHERE member_id = ? AND message_id <= ? AND confirmed_at IS NULL
-           AND offered_at > ?""", (member_id, after, t - OFFER_SECONDS))]
-    if not pending:
+
+# an offer still in hand: not read, and queued or recent (the second ? is now - OFFER_SECONDS)
+_IN_HAND = "member_id = ? AND confirmed_at IS NULL AND (enqueued_at IS NOT NULL OR offered_at > ?)"
+
+
+def channel_note(conn, member_id: int, got: list[int], read: list[int], back: list[int]) -> list[int]:
+    """What a session's channel says Claude Code did with what it was handed, as Claude Code's own transcript
+    shows it (`pointman channel`): `got`, queued (in hand: it doesn't go back after OFFER_SECONDS); `read`, put into
+    the conversation (taken from the inbox now, with 👀, as a woken run does); `back`, never taken or let go
+    (in hand no more: core's waker delivers it). The inbox moves only past posts read with none still in hand
+    before them. Under the member's row lock, as the waker takes posts, so a post never goes both ways. Returns
+    those read now. Writing a post into the session isn't delivering it: Claude Code drops every one when its
+    org has channels off (#board-eng [7940])."""
+    if not (got or read or back):
         return []           # (no write: every statement wakes core's long polls)
+    t = db.now()
     with db.transaction(conn):
-        conn.execute("UPDATE channel_offers SET confirmed_at = ? WHERE member_id = ? AND message_id = ANY(?)",
-                     (t, member_id, pending))
-        advance_inbox(conn, member_id, max(pending))
-        for mid in pending:
+        conn.execute("SELECT 1 FROM members WHERE id = ? FOR UPDATE", (member_id,))
+        if back:
+            conn.execute(f"DELETE FROM channel_offers WHERE {_IN_HAND} AND message_id = ANY(?)",
+                         (member_id, t - OFFER_SECONDS, back))
+        if got or read:
+            conn.execute(f"UPDATE channel_offers SET enqueued_at = ? WHERE {_IN_HAND} AND enqueued_at IS NULL "
+                         "AND message_id = ANY(?)", (t, member_id, t - OFFER_SECONDS, list({*got, *read})))
+        now_read = [r[0] for r in conn.execute(
+            f"UPDATE channel_offers SET confirmed_at = ? WHERE {_IN_HAND} AND message_id = ANY(?) RETURNING message_id",
+            (t, member_id, t - OFFER_SECONDS, read))] if read else []
+        for mid in now_read:
             conn.execute("INSERT INTO reactions (message_id, member_id, emoji, created_at) "
                          "VALUES (?, ?, '👀', ?) ON CONFLICT DO NOTHING", (mid, member_id, t))
-    return pending
+        first_open = conn.execute(f"SELECT MIN(message_id) FROM channel_offers WHERE {_IN_HAND}",
+                                  (member_id, t - OFFER_SECONDS)).fetchone()[0]
+        upto = conn.execute("""SELECT MAX(message_id) FROM channel_offers WHERE member_id = ? AND confirmed_at IS NOT NULL
+                               AND (CAST(? AS BIGINT) IS NULL OR message_id < CAST(? AS BIGINT))""",
+                            (member_id, first_open, first_open)).fetchone()[0]
+        if upto:
+            advance_inbox(conn, member_id, upto)
+    return now_read
+
+
+def channel_in_hand(conn, member_id: int, ids: list[int]) -> bool:
+    """Whether any of these posts is in its channel's hand (offered, and queued or recent, not read): the waker
+    leaves those to it. Call it inside the waker's transaction, after locking the member's row."""
+    return bool(ids) and conn.execute(f"SELECT 1 FROM channel_offers WHERE {_IN_HAND} AND message_id = ANY(?) LIMIT 1",
+                                      (member_id, db.now() - OFFER_SECONDS, ids)).fetchone() is not None
 
 
 def channel_take(conn, member_id: int, after: int, session_id: str) -> tuple[int, list[dict]]:
     """For a session's channel: what's reached its inbox after message `after` that would wake it (not
     thanks, nor the Mac's posts), and how far it has looked. Chosen by `after`, so a poll that's retried
     gets the same messages again; a post taken from its inbox some other way meanwhile (core's waker,
-    check_inbox) isn't handed over again. Each is only offered: it stays in the inbox until the channel's
-    next poll confirms it (channel_confirm), and one that isn't confirmed goes back after OFFER_SECONDS.
-    Taking them here, before the channel had written a line, lost posts whenever Claude Code dropped
-    them (#board-eng [7940])."""
+    check_inbox) isn't handed over again. Each is only offered: it stays in the inbox until the channel says
+    Claude Code read it (channel_note), and one it didn't queue goes back after OFFER_SECONDS. Taking them
+    here, before the channel had written a line, lost posts whenever Claude Code dropped them (#board-eng
+    [7940])."""
     rows = inbox(conn, member_id, since=after, limit=50)
     if not rows:
         return after, []
-    me = member(conn, member_id)
-    offered = channel_offered(conn, member_id)
-
-    def still_its(mid: int) -> bool:        # in its inbox and not confirmed, or offered (a retried poll)
-        return offered[mid][1] is None if mid in offered else mid > me["inbox_cursor"]
-
     daemons = {r[0] for r in conn.execute("SELECT member_id FROM tokens WHERE role = 'daemon'")}
-    items = [i for row, why in rows
-             if row["author_id"] not in daemons and still_its(row["id"])
-             and (i := wake_item(conn, row, why, me["handle"])) and not i["thanks"]]
-    if items:
+    handle = member(conn, member_id)["handle"]
+    candidates = [i for row, why in rows
+                  if row["author_id"] not in daemons and (i := wake_item(conn, row, why, handle)) and not i["thanks"]]
+    items: list[dict] = []
+    if candidates:
         t = db.now()
         with db.transaction(conn):
-            conn.execute("""DELETE FROM channel_offers WHERE member_id = ? AND (confirmed_at IS NULL AND offered_at < ?
-                            OR confirmed_at < ?)""", (member_id, t - OFFER_SECONDS, t - OFFERS_KEPT))
+            # the member's row lock, as the waker takes posts: one it delivered meanwhile (its cursor moved past
+            # it) isn't offered too, so a post never goes both ways
+            cursor = conn.execute("SELECT inbox_cursor FROM members WHERE id = ? FOR UPDATE", (member_id,)).fetchone()[0]
+            offered = channel_offered(conn, member_id)
+
+            def still_its(mid: int) -> bool:    # in its inbox, or offered and not read (a retried poll)
+                return offered[mid][2] is None if mid in offered else mid > (cursor or 0)
+
+            items = [i for i in candidates if still_its(i["id"])]
+            conn.execute("""DELETE FROM channel_offers WHERE member_id = ? AND (confirmed_at IS NULL AND enqueued_at IS NULL
+                            AND offered_at < ? OR confirmed_at < ?)""", (member_id, t - OFFER_SECONDS, t - OFFERS_KEPT))
             for i in items:
                 conn.execute("""INSERT INTO channel_offers (member_id, message_id, session_id, offered_at)
                                 VALUES (?, ?, ?, ?) ON CONFLICT (member_id, message_id) DO UPDATE

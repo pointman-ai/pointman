@@ -250,25 +250,35 @@ def hold(conn, handle: str, woke: dict, since: float) -> None:
         conn.execute("UPDATE core_wakes SET held_at = ? WHERE handle = ?", (db.now(), handle))
 
 
-def held(waiting: list[dict], offered: dict[int, tuple[float, float | None]], lease: bool,
+def held(waiting: list[dict], offered: dict[int, tuple[float, float | None, float | None]], lease: bool,
          now: float) -> tuple[int | None, float]:
     """Where the waker stops for an agent whose session has a channel (sessions.attach, board.channel_take):
-    at the first post it would deliver that the channel has in hand (offered, not yet confirmed) or, while
-    the channel's lease is live, one too new for the channel to have offered yet (CHANNEL_GRACE). Posts after
-    it wait too, so the inbox never moves past one the channel may still lose. Returns where (an index into
-    `waiting`, or None) and when it can go. Before, a live lease skipped the agent outright, and every post
-    Claude Code dropped was lost (#board-eng [7940])."""
+    at the first post it would deliver that the channel has in hand (offered and not read: queued in its
+    session, or not yet past OFFER_SECONDS) or, while the channel's lease is live, one too new for the channel
+    to have offered yet (CHANNEL_GRACE). Posts after it wait too, so the inbox never moves past one the channel
+    may still lose. Returns where (an index into `waiting`, or None) and when to look again. Before, a live
+    lease skipped the agent outright, and every post Claude Code dropped was lost (#board-eng [7940])."""
     for n, i in enumerate(waiting):
         if i.get("skip") or i.get("thanks"):
             continue        # not delivered anyway
         if i["id"] in offered:
-            offered_at, confirmed_at = offered[i["id"]]
-            if confirmed_at is None:
-                return n, offered_at + board.OFFER_SECONDS
-            continue        # confirmed: the channel delivered it
+            offered_at, enqueued_at, read_at = offered[i["id"]]
+            if read_at is not None:
+                continue    # read: the channel delivered it
+            if enqueued_at is not None:
+                return n, now + CHANNEL_GRACE     # queued in its session: in hand until read or its session ends
+            return n, offered_at + board.OFFER_SECONDS
         if lease and (i.get("posted") or 0) > now - CHANNEL_GRACE:
             return n, i["posted"] + CHANNEL_GRACE
     return None, 0.0
+
+
+def _claim(conn, member_id: int, items: list[dict]) -> bool:
+    """The waker takes these posts, inside its transaction: under the member's row lock, as the channel's take
+    is, and only if none is in its channel's hand meanwhile, so a post never goes both ways (shipwright,
+    #board-eng [7940])."""
+    conn.execute("SELECT 1 FROM members WHERE id = ? FOR UPDATE", (member_id,))
+    return not board.channel_in_hand(conn, member_id, [i["id"] for i in items])
 
 
 def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
@@ -335,6 +345,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
             if running["status"] != "running":
                 continue
             with db.transaction(conn):
+                if not _claim(conn, m["id"], items):
+                    continue        # its channel took one meanwhile: next look
                 board.advance_inbox(conn, m["id"], through)
                 rid = _queue(conn, "agent.prompt", {"run_id": running["id"], "handle": handle,
                                                     "text": resident_prompt(items)}, a.get("machine"), m["id"],
@@ -363,6 +375,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                              (a.get("machine"), handle, *OPEN)).fetchone()
         known = session_of(conn, handle)
         with db.transaction(conn):
+            if not _claim(conn, m["id"], items):
+                continue            # its channel took one meanwhile: next look
             if open_:
                 # its session's open: the posts go in as a new run of it
                 session_id = open_["session_id"] or known or str(uuid.uuid5(NAMESPACE, f"{handle}:{now}"))

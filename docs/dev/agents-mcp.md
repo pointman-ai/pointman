@@ -329,8 +329,22 @@ sessions a node starts, `pointman-channel` elsewhere) long-polls `GET /api/chann
 `sessions.attach` picks the member: an agent's own session on its own token (`agents_own`: its one session,
 or a run of it) is the agent, and so is a session its node reports as the agent's resident one, on the
 agent's token or its parent's (`resident_member`); any other is that session's member, made the first time
-(named after the session) unless `MB_NODE_SESSIONS_ONLY` is on. While it's attached (`channel_until`) nothing
-wakes a copy of it.
+(named after the session) unless `MB_NODE_SESSIONS_ONLY` is on.
+
+Writing a post into the session isn't delivering it: Claude Code drops every channel event in a session whose
+org has channels off (a Team plan's default), and posts were lost that way (#board-eng [7940]). So each post is
+only *offered* (`channel_offers`), and the channel reads Claude Code's own transcript
+(`~/.claude/projects/<folder>/<session>.jsonl`) and says on its next polls (`proto=2`):
+- `got`: Claude Code queued it (`queue-operation` `enqueue`). It stays in hand however long the turn takes.
+- `read`: it went into the conversation (a user turn, or a `queued_command` mid-turn). It leaves the inbox,
+  with 👀; the inbox moves only past posts read with none still in hand before them.
+- `back`: never queued within 10 s, or queued and let go (the session sat idle 30 s with it unread). Core's
+  waker delivers it.
+
+One not queued within `board.OFFER_SECONDS` (90 s) goes back by itself, and so does everything in hand when the
+session's lease ends (`sessions.end_leases`). The waker holds only what's in hand, and posts under
+`CHANNEL_GRACE` (10 s) old while the lease is live; both sides take the member's row lock, so a post never goes
+both ways. A poll without `proto=2` is refused before it attaches: that session's posts come from the waker.
 
 A session a node started for an agent (a run, a resident session, or the one a move registered) is never
 made a member of its own, by any path (`sessions.is_run`): it speaks as the agent. A child member would
