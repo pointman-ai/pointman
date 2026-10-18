@@ -164,6 +164,13 @@ final class TouchSidebarTests: XCTestCase {
 
     private func layout(_ items: [String]?) -> SidebarLayout { SidebarLayout(config(items)) }
 
+    /// Tiles of their own, empty: not the tests' shared panels.touch.tests, which other tests leave tiles in.
+    private func freshTiles() throws -> TouchTiles {
+        let kept = try XCTUnwrap(UserDefaults(suiteName: "touch-sidebar"))
+        kept.removePersistentDomain(forName: "touch-sidebar")
+        return TouchTiles(defaults: kept, key: "tiles")
+    }
+
     /// iPad rows, as the sidebar lays them out (the Board's sections on their own), and the iPhone's tabs.
     private func check(_ items: [String]?, rows: [[SidebarLayout.Item]], tabs: [Tab], _ why: String,
                        file: StaticString = #filePath, line: UInt = #line) {
@@ -203,10 +210,11 @@ final class TouchSidebarTests: XCTestCase {
                 XCTAssertEqual(pick.tab, tab, "\(item)'s row is its tab")
                 XCTAssertEqual(BoardSidebar.item(for: pick), item)
             } else {
-                XCTAssertEqual(tab, .board, "the Board's rows are its channels")
-                XCTAssertEqual(SidebarPick.channel(3).tab, .board)
+                XCTAssertTrue([.board, .needsYou, .inbox, .extensions, .mac].contains(tab), "\(item): the Board's channels, or a tile")
             }
         }
+        XCTAssertEqual(SidebarPick.channel(3).tab, .board)
+        XCTAssertEqual(BoardSidebar.item(for: .channel(3)), .board)
     }
 
     /// On the iPhone, a ring's or a link's list that isn't one of your tabs opens in its sheet, its own stack, and a
@@ -239,7 +247,7 @@ final class TouchSidebarTests: XCTestCase {
         XCTAssertEqual(model.tab, .board)
         XCTAssertEqual(model.paths[.board], [.channel(3), .thread(42)])
 
-        model.go(.machines)                          // ⌘3
+        model.go(.mac)                               // ⌘3
         XCTAssertEqual(model.listSheet, .mac)
         model.config = config(["today", "inbox", "machines"])
         model.listSheet = nil
@@ -250,20 +258,46 @@ final class TouchSidebarTests: XCTestCase {
         XCTAssertEqual(model.tab, .mac)
     }
 
-    /// On the iPad a ring's list shows in the middle column, row or no row; narrowed to the tabs, one that isn't a tab
-    /// is its sheet, and widened again, its row.
-    func testTheIPadPicksAndTheSheetCarries() {
+    /// On the iPad, Needs you, Inbox, Machines and Extensions open as tiles from the sidebar, a ring or a key, or bring
+    /// forward the one showing them (James, thread 5179 [12954]); the middle column keeps what it had. Narrowed to the
+    /// tabs a list's sheet carries back as its tile.
+    func testTheIPadOpensListsAsTiles() throws {
         let model = AppModel()
+        let tiles = try freshTiles()
+        tiles.connect(model)
         model.config = config(["today", "board"])
         model.useColumns(true)
-        model.go(to: .machines)
-        XCTAssertEqual(model.sidebarPick, .machines, "the middle column, though it has no row")
-        model.useColumns(false)
-        XCTAssertEqual(model.listSheet, .mac, "narrowed: Machines isn't a tab, so its sheet")
-        XCTAssertEqual(model.tab, .today)
-        model.useColumns(true)
+        model.sidebarPick = .channel(3)
+
+        model.go(to: .machines)                      // Today's Machines ring
+        XCTAssertEqual(tiles.focusedPanel?.content?.shownList, .machines, "a Machines tile, in front")
+        XCTAssertEqual(model.sidebarPick, .channel(3), "the middle column keeps the channel")
+        let one = tiles.count
+        model.go(.inbox)                             // ⌘1
+        XCTAssertEqual(tiles.focusedPanel?.content?.shownList, .inbox)
+        XCTAssertEqual(tiles.count, one + 1, "an Inbox tile beside it")
+        model.go(.mac)                               // ⌘3
+        XCTAssertEqual(tiles.focusedPanel?.content?.shownList, .machines)
+        XCTAssertEqual(tiles.count, one + 1, "the Machines tile there is, brought forward: no new one")
+        model.openTile?(.extensions)                 // the sidebar's Extensions
+        XCTAssertEqual(tiles.focusedPanel?.content?.kind, .extensions)
+        model.go(to: .needsYou)
+        XCTAssertEqual(tiles.focusedPanel?.content?.shownList, .needsYou)
+        XCTAssertEqual(tiles.focusedPanel?.content?.label, "Needs you", "its tile's title")
+        XCTAssertNil(model.listSheet, "no sheets over the iPad's columns")
+
+        model.useColumns(false)                      // narrowed: the channel goes to the Board's tab
+        XCTAssertEqual(model.tab, .board)
+        XCTAssertEqual(model.paths[.board], [.channel(3)])
+        tiles.close(tiles.focused)                   // Needs you's tile gone
+        model.go(to: .needsYou)
+        XCTAssertEqual(model.listSheet, .needsYou, "on the iPhone, its sheet")
+        let before = tiles.count
+        model.useColumns(true)                       // widened: the sheet's list as a tile
         XCTAssertNil(model.listSheet)
-        XCTAssertEqual(model.sidebarPick, .machines, "widened: its row again")
+        XCTAssertEqual(tiles.focusedPanel?.content?.shownList, .needsYou)
+        XCTAssertEqual(tiles.count, before + 1)
+        XCTAssertEqual(model.sidebarPick, .channel(3))
     }
 
     // MARK: renders (TEST_RUNNER_SIDEBAR_PROOF_DIR=<dir>): the real MainTabs in a window, light and dark
@@ -320,11 +354,13 @@ final class TouchSidebarTests: XCTestCase {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         for (look, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
             let model = try proofModel(items)
+            let tiles = try freshTiles()
+            tiles.connect(model)
             setUp(model)
             let window = UIWindow(windowScene: scene)
             window.windowLevel = .alert + 1
             window.overrideUserInterfaceStyle = style
-            window.rootViewController = UIHostingController(rootView: MainTabs().environment(model).environment(TouchTiles()))
+            window.rootViewController = UIHostingController(rootView: MainTabs().environment(model).environment(tiles))
             window.makeKeyAndVisible()
             try await Task.sleep(for: .seconds(2))
             let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
@@ -338,21 +374,19 @@ final class TouchSidebarTests: XCTestCase {
         }
     }
 
-    /// The default: Today, Needs you (picked, its list beside it), Extensions and the Board.
+    /// The default: Today, Needs you (open: its tab, or its tile on the iPad), Extensions and the Board.
     func testRenderTheDefault() async throws {
-        try await shoot("default", items: nil) { model in
-            if model.columns { model.sidebarPick = .needsYou } else { model.tab = .needsYou }
-        }
+        try await shoot("default", items: nil) { model in model.go(to: .needsYou) }
     }
 
-    /// Every item, Telemetry left out: on the iPhone, More holds those past five.
+    /// Every item, Telemetry left out: on the iPhone, More holds those past five; on the iPad, Extensions' tile.
     func testRenderEveryItem() async throws {
         try await shoot("every", items: SidebarLayout.Item.allCases.map(\.rawValue)) { model in
-            if model.columns { model.sidebarPick = .extensions } else { model.tab = .today }
+            if model.columns { model.openTile?(.extensions) }
         }
     }
 
-    /// A list that isn't a tab, from its ring: Machines' sheet over the tabs (the iPad: its middle column, no row).
+    /// A list that isn't a tab, from its ring: Machines' sheet over the tabs (the iPad: its tile).
     func testRenderAHiddenList() async throws {
         try await shoot("hidden", items: ["today", "board"]) { model in model.go(to: .machines) }
     }

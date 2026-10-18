@@ -159,7 +159,7 @@ private struct TilePanel: View {
                 .tileMenu(TileMenuItems.offered(panel)) {
                     TileMenuItems(panel: panel, number: number, closes: chrome)
                 } preview: {
-                    TileMenuPreview(number: number, symbol: panel.content?.kind.symbol ?? "plus.square.dashed",
+                    TileMenuPreview(number: number, symbol: panel.content?.symbol ?? "plus.square.dashed",
                                     title: TileTitles.title(panel.content, model: model))
                 }
                 // a page without the focus: a cover takes its touches, as Safari's own process gets them and the app
@@ -213,7 +213,7 @@ private struct TilePanel: View {
     private var strip: some View {
         HStack(spacing: Space.xs) {
             handle
-            Image(systemName: panel.content?.kind.symbol ?? "plus.square.dashed").foregroundStyle(.secondary)
+            Image(systemName: panel.content?.symbol ?? "plus.square.dashed").foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 0) {
                 Text(TileTitles.title(panel.content, model: model)).font(.subheadline.weight(.semibold)).lineLimit(1)
                 if let sub = TileTitles.subtitle(panel.content, model: model) {

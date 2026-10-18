@@ -37,7 +37,17 @@ struct TileContent: View {
                     .background { SkyBackground() }
             }
         case .inbox?:
-            InboxView()
+            // the list it names (James, thread 5179 [12954]): Telemetry is the Mac's
+            switch panel.content?.shownList ?? .inbox {
+            case .inbox: InboxView()
+            case .needsYou: NeedsYouView()
+            case .machines: MachinesView()
+            case .usage:
+                ContentUnavailableView("Telemetry is on the Mac", systemImage: PanelList.usage.symbol,
+                                       description: Text("This panel shows Telemetry in the Mac app."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background { SkyBackground() }
+            }
         case .extensions?:
             // the extensions manager (James, thread 9921 [12540]), on its page for a link's `listing`
             ExtensionsManager(start: panel.content?.listing, focusWhen: false,
@@ -92,7 +102,7 @@ enum TileTitles {
         case .pane:
             let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
             return open?.title ?? content.pane?.raw["extension"]?.string?.capitalized ?? content.kind.title
-        default: return content.kind.title
+        default: return content.label         // an Inbox panel's list: Needs you, Machines
         }
     }
 }

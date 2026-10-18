@@ -275,7 +275,8 @@ struct TabList: View {
     }
 }
 
-/// The extensions manager as a list of its own (James, thread 9921 [12920]): the iPhone's tab, the iPad's middle column.
+/// The extensions manager as a list of its own (James, thread 9921 [12920]): the iPhone's tab, or its sheet. On the iPad
+/// it's a tile (TouchTiles.openExtensions).
 struct ExtensionsList: View {
     var body: some View {
         ExtensionsManager()

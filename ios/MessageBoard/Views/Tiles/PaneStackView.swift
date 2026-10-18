@@ -363,7 +363,7 @@ struct PaneStrip: View {
         let on = card == nearest
         let panel: Panel? = if case .pane(let id) = card { tiles.tree.panel(id) } else { nil }
         let title = panel.map { TileTitles.title($0.content, model: model) } ?? model.tab.name   // the Board's pill: its tab, as the tab bar says
-        let symbol = panel.map { $0.content?.kind.symbol ?? "plus.square.dashed" } ?? model.tab.symbol
+        let symbol = panel.map { $0.content?.symbol ?? "plus.square.dashed" } ?? model.tab.symbol
         let waiting = panel.flatMap { tiles.waiting[$0.id] }
         return Button {
             motion.show(card, tiles: tiles)

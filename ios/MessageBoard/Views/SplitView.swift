@@ -81,11 +81,7 @@ struct SplitView: View {
     @ViewBuilder private var middle: some View {
         switch model.sidebarPick {
         case .today: TodayView(open: { model.show($0) }, go: { model.go(to: $0) })
-        case .needsYou: NeedsYouView()
-        case .inbox: InboxView()
-        case .extensions: ExtensionsList()
         case .projects: ProjectsView()
-        case .machines: MachinesView()
         case .channel(let id): CategoryView(channelId: id).id(id)
         case nil: ContentUnavailableView("Nothing picked", systemImage: "sidebar.left")
         }
@@ -93,7 +89,9 @@ struct SplitView: View {
 }
 
 /// The iPad's sidebar: your items in your order (app.sidebar.items; James, thread 9921 [12920], [12929]), by default
-/// Today, Needs you, Extensions and the Board (the channels, then the DMs), with their counts.
+/// Today, Needs you, Extensions and the Board (the channels, then the DMs), with their counts. Today, Projects and a
+/// channel are listed in the middle column; Needs you, Inbox, Machines and Extensions open as tiles, or bring forward
+/// the one showing them (James, thread 5179 [12954]).
 struct BoardSidebar: View {
     @Environment(AppModel.self) private var model
     @State private var newChannel = false
@@ -116,7 +114,10 @@ struct BoardSidebar: View {
             }
         }
         .listStyle(.sidebar)
-        .navigationTitle("Board")
+        // the workspace's, not "Board" (one of its sections now): large, as Mail's Mailboxes, as inline beside the
+        // buttons there was room for "Board" only
+        .navigationTitle(model.workspaceName ?? "Pointman")
+        .navigationBarTitleDisplayMode(.large)
         .refreshable { await model.refreshBoard() }
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -139,20 +140,32 @@ struct BoardSidebar: View {
             else { NewThreadSheet(channelId: channels.first?.id) }
         }
         .task { _ = await model.launchAnswer() }        // the board as the launch brought it; events keep it current
-        // a row taken out while it's picked: the first one instead (a list opened by its ring or a link keeps its pick)
+        .task(id: model.api?.token) {                   // the workspace's name for the title (asked once per token)
+            if let api = model.api { _ = try? await model.workspaceID(BoardV1(api)) }
+        }
+        // a row taken out while it's picked: the first one there is to pick instead
         .onChange(of: items) { _, now in
-            guard let pick = model.sidebarPick, !now.contains(Self.item(for: pick)), let first = now.first else { return }
-            model.sidebarPick = Self.pick(for: first) ?? (model.lastChannel ?? channels.first?.id).map { .channel($0) }
+            guard let pick = model.sidebarPick, !now.contains(Self.item(for: pick)) else { return }
+            let channel = now.contains(.board) ? (model.lastChannel ?? channels.first?.id).map { SidebarPick.channel($0) } : nil
+            model.sidebarPick = now.lazy.compactMap(Self.pick(for:)).first ?? channel ?? .today
         }
     }
 
-    /// An item's row: the Board is its sections (board), and Telemetry isn't on the iPad.
+    /// An item's row: Today and Projects are picked, the lists open their tile; the Board is its sections (board), and
+    /// Telemetry isn't on the iPad.
     @ViewBuilder private func row(_ item: SidebarLayout.Item) -> some View {
-        if let tab = Tab(item), let pick = SidebarPick(tab) {
-            Label(tab.name, systemImage: tab.symbol)
-                .badge(model.badge(tab))
-                .tag(pick)
-                .accessibilityIdentifier("sidebar-" + item.rawValue.replacingOccurrences(of: "_", with: "-"))
+        if let tab = Tab(item) {
+            let label = Label(tab.name, systemImage: tab.symbol)
+            Group {
+                if let pick = SidebarPick(tab) {
+                    label.tag(pick)
+                } else {
+                    Button { model.openTile?(tab) } label: { label.frame(maxWidth: .infinity, alignment: .leading).contentShape(Rectangle()) }
+                        .buttonStyle(.plain)
+                }
+            }
+            .badge(model.badge(tab))
+            .accessibilityIdentifier("sidebar-" + item.rawValue.replacingOccurrences(of: "_", with: "-"))
         }
     }
 
@@ -190,16 +203,12 @@ struct BoardSidebar: View {
     static func item(for pick: SidebarPick) -> SidebarLayout.Item {
         switch pick {
         case .today: .today
-        case .needsYou: .needsYou
-        case .inbox: .inbox
-        case .extensions: .extensions
         case .projects: .projects
-        case .machines: .machines
         case .channel: .board
         }
     }
 
-    /// what picking an item picks: the Board's is nil (its channels are its rows)
+    /// what picking an item picks: nil for the Board (its channels are its rows) and the lists that open as tiles
     static func pick(for item: SidebarLayout.Item) -> SidebarPick? {
         Tab(item).flatMap(SidebarPick.init)
     }
@@ -250,20 +259,23 @@ struct GoCommands: Commands {
         CommandMenu("Go") {
             Button("Inbox") { model.go(.inbox) }.keyboardShortcut("1")
             Button("Channels") { model.go(nil) }.keyboardShortcut("2")
-            Button("Machines") { model.go(.machines) }.keyboardShortcut("3")
+            Button("Machines") { model.go(.mac) }.keyboardShortcut("3")
         }
     }
 }
 
 extension AppModel {
-    /// ⌘1–3: Inbox, the channel you were last in (nil), Machines.
-    func go(_ pick: SidebarPick?) {
+    /// ⌘1–3: Inbox, the channel you were last in (nil), Machines: on the iPad, the lists as tiles.
+    func go(_ list: Tab?) {
         if columns {
-            if let pick { sidebarPick = pick; return }
+            if let list, list != .board {
+                if let pick = SidebarPick(list) { sidebarPick = pick } else { openTile?(list) }
+                return
+            }
             if case .channel? = sidebarPick { return }
             if let id = lastChannel ?? channels.first(where: { !$0.isDM })?.id { sidebarPick = .channel(id) }
         } else {
-            showList(pick?.tab ?? .board)
+            showList(list ?? .board)
         }
     }
 

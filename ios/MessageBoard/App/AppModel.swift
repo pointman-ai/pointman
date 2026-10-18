@@ -23,33 +23,26 @@ enum Route: Hashable {
 }
 
 #if os(iOS)
-/// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift).
+/// What the iPad's sidebar has picked: the list in its middle column (SplitView.swift), Today, Projects or a channel's
+/// threads. Needs you, Inbox, Machines and Extensions open as tiles instead (James, thread 5179 [12954]: openTile).
 enum SidebarPick: Hashable {
-    case today, needsYou, inbox, extensions, projects, machines, channel(Int)
+    case today, projects, channel(Int)
 
     /// the iPhone's tab for it: a channel's is the Board
     var tab: Tab {
         switch self {
         case .today: .today
-        case .needsYou: .needsYou
-        case .inbox: .inbox
-        case .extensions: .extensions
         case .projects: .projects
-        case .machines: .mac
         case .channel: .board
         }
     }
 
-    /// the row for a tab; nil for the Board, whose rows are its channels
+    /// the row for a tab; nil for the Board, whose rows are its channels, and for the lists that open as tiles
     init?(_ tab: Tab) {
         switch tab {
         case .today: self = .today
-        case .needsYou: self = .needsYou
-        case .inbox: self = .inbox
-        case .extensions: self = .extensions
         case .projects: self = .projects
-        case .mac: self = .machines
-        case .board: return nil
+        case .needsYou, .inbox, .extensions, .mac, .board: return nil
         }
     }
 }
@@ -133,6 +126,9 @@ final class AppModel {
     /// On the iPhone, a list that isn't one of your tabs, opened by a ring, a link or a key: in a sheet over the tabs,
     /// with its own stack (paths[its tab]), until Done (loupe, thread 9921 [12943]; the Mac opens those too)
     var listSheet: Tab?
+    /// On the iPad, a list opened as a tile (Needs you, Inbox, Machines, Extensions), brought forward where one shows it
+    /// (James, thread 5179 [12954]); TouchTiles.connect sets it
+    @ObservationIgnored var openTile: ((Tab) -> Void)?
     /// your tabs (app.sidebar.items), in your order
     var tabs: [Tab] { sidebarLayout.tabs }
 
@@ -357,6 +353,8 @@ final class AppModel {
 
     /// your role in it: owner | admin | member | guest
     @ObservationIgnored private(set) var workspaceRole: String?
+    /// its name: the iPad's sidebar title
+    private(set) var workspaceName: String?
 
     @ObservationIgnored private var docsAskedAt: Date?
 
@@ -428,6 +426,7 @@ final class AppModel {
     func workspaceID(_ v1: BoardV1) async throws -> String? {
         let w = try await v1.workspace()
         workspaceRole = w.role
+        if workspaceName != w.name { workspaceName = w.name }
         return w.id
     }
 
@@ -1353,7 +1352,6 @@ final class AppModel {
             detailRoot = focus.map { .thread($0) }
             detailPath = []
         case .thread:
-            if tab == .inbox { sidebarPick = .inbox }
             detailRoot = route
             detailPath = []
         default:
@@ -1378,11 +1376,12 @@ final class AppModel {
     func useColumns(_ on: Bool) {
         guard on != columns else { return }
         if on {
-            let from = listSheet ?? tab              // a list's sheet becomes its row
+            let from = listSheet ?? tab              // a list's sheet becomes its row, or its tile
             let carried = paths[from] ?? []
             paths = Self.noPaths
             listSheet = nil
             sidebarPick = SidebarPick(from) ?? sidebarPick
+            if SidebarPick(from) == nil, from != .board { openTile?(from) }
             columns = true
             for route in carried { show(route, from: from) }
         } else {
