@@ -613,6 +613,29 @@ def owners_job(c: sqlite3.Connection, job: sqlite3.Row, doing: str) -> Workspace
     return Workspace(ws["id"], ws["slug"], ws["name"], ws["role"])
 
 
+@router.get("/node/agents/{handle}", include_in_schema=False)
+def node_agent(handle: str, machine: str = Query(min_length=1, max_length=64), p=Depends(caller),
+               c: sqlite3.Connection = Depends(conn)) -> dict:
+    """One of the machine's agents, as its node opens a session for it (`pointman spawn <name>`): the agent profile
+    it's from, whose persona the session gets (docs/dev/extensions.md, "Agent profiles"; null: none), so a PATCH
+    reaches opened sessions as it does woken runs. Only an agent the registry runs on this node's own machine, in
+    that machine's workspace, and not despawned: any other is no such agent."""
+    if not node_binding.is_node(p):
+        raise ApiError(403, "forbidden", "this is a node's, with its node's token")
+    machine = sessions.clean_machine(machine)
+    try:
+        node_binding.check(c, p, machine)
+    except node_binding.Mismatch as e:
+        raise ApiError(403, "forbidden", str(e)) from None
+    row = c.execute(f"""SELECT m.handle, s.profile FROM members m JOIN agent_settings s ON s.member_id = m.id
+                        WHERE m.handle = ? AND m.kind = 'agent' AND {IN_REGISTRY} AND m.despawned_at IS NULL
+                        AND s.machine = ? AND m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)""",
+                    (handle.lstrip("@").lower(), machine, node_binding.workspace_of_machine(c, machine))).fetchone()
+    if row is None:
+        raise not_found("agent")
+    return {"handle": row["handle"], "profile": row["profile"]}
+
+
 @router.put("/node/agents/{handle}/registration", response_model=AgentOut, include_in_schema=False)
 def node_register_agent(handle: str, body: NodeAgentRegistration, p=Depends(caller),
                         c: sqlite3.Connection = Depends(conn)):

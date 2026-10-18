@@ -408,3 +408,48 @@ def test_the_marketplace_lists_a_profile_as_one():
     for bad in ("-pointman", "pointman ai", "x" * 40):
         with pytest.raises(ManifestError, match="publisher"):
             parse(LOUPE.format(more="").replace('publisher = "aurelio"', f'publisher = "{bad}"'))
+
+
+def test_a_node_reads_the_profile_of_an_agent_it_opens(world):
+    """`pointman spawn <name>` opening a session for an agent there already is (thread 7431 [13120]–[13123]): its
+    node asks core for the agent's profile, so a PATCH reaches opened sessions as it does woken runs. Only one of
+    its own machine's agents, in that machine's workspace."""
+    from messageboard.server import agent_registry
+
+    c, james, mac, tid, node, data = (world[k] for k in ("c", "james", "mac", "tid", "node", "data"))
+    url = "/v1/node/agents/{}"
+    say(c, james, tid, "/spawn ux2 loupe")
+    node.take("spawn")
+    woke(node)
+    say(c, james, tid, "/spawn plain claude")
+    node.take("spawn")
+    woke(node)
+    assert c.get(url.format("ux2"), params={"machine": "studio"}, headers=mac).json() == {"handle": "ux2",
+                                                                                          "profile": "loupe"}
+    assert c.get(url.format("@Plain"), params={"machine": "studio"}, headers=mac).json() == {"handle": "plain",
+                                                                                             "profile": None}
+    # a PATCH shows at once
+    assert c.patch("/v1/workspaces/ws_1/agents/plain", json={"profile": "loupe"}, headers=james).status_code == 200
+    assert c.get(url.format("plain"), params={"machine": "studio"}, headers=mac).json()["profile"] == "loupe"
+    # a person's token is refused; another machine's node, or another machine named, finds no such agent
+    assert c.get(url.format("ux2"), params={"machine": "studio"}, headers=james).status_code == 403
+    assert c.get(url.format("ux2"), params={"machine": "oldbox"}, headers=world["oldnode"].headers).status_code == 404
+    assert c.get(url.format("ux2"), headers=mac).status_code == 422          # the machine is the node's to say
+    # nor does another workspace's agent on a machine of the same name, a despawned one, or one there isn't
+    conn = db.connect(data / "board.db")
+    try:
+        conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'acme', 'Acme', 0)")
+        other = db.ensure_member(conn, "acmebot", "Acmebot", "agent", None)
+        conn.execute("DELETE FROM workspace_members WHERE member_id = ?", (other,))
+        conn.execute("INSERT INTO workspace_members VALUES (2, ?, 'member', 0)", (other,))
+        with db.transaction(conn):
+            agent_registry.from_spawn(conn, other, "studio", "~/agents/acmebot", "claude", None, "loupe")
+    finally:
+        conn.close()
+    assert kept(data, "SELECT workspace_id FROM agent_settings WHERE member_id = ?", other) == 2
+    assert c.get(url.format("acmebot"), params={"machine": "studio"}, headers=mac).status_code == 404
+    say(c, james, tid, "/despawn ux2")
+    node.take("despawn")
+    for handle in ("ux2", "nobody"):
+        r = c.get(url.format(handle), params={"machine": "studio"}, headers=mac)
+        assert r.status_code == 404 and r.json()["error"]["code"] == "not_found", handle

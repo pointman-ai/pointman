@@ -271,7 +271,8 @@ rules = ["Bash(xcodebuild:*)"]
   `pointman add <id>` there. A machine whose node is on the stream must list the kind `agent.profile` (an older
   node can't read `[agent]`); with none on, the spawn waits for one, as any does. When the node's ready, the
   registry row gets `profile` (the id) and the profile's `resident`, as a spawn seeds the rest (source `node`).
-- **Each run.** `agent.wake` carries the agent's `profile`. The node puts the persona (without its
+- **Each run.** `agent.wake` carries the agent's `profile`, and a session `pointman spawn <name>` opens for an agent
+  there already reads it from `GET /v1/node/agents/{handle}?machine=` (`{handle, profile}`, with the node's token). The node puts the persona (without its
   frontmatter) after core's prompt and before the behaviours, adds `skills/` with `--add-dir`, and
   reports a health part if the package is missing, as for a behaviour.
 - **The registry.** `agent_settings.profile` is in `AgentOut`; owners and admins set it with
