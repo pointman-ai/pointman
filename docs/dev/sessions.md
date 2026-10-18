@@ -358,6 +358,12 @@ yet; then the rest, and the Python waker retires agent by agent.
 - **One run at a time:** while an agent's run goes, posts from any thread go into it (`agent.prompt`
   with that run). After it, an open session gets `agent.prompt` with a new run; otherwise `agent.wake`
   resumes the session.
+- **Posts a run couldn't take** (waking.py `give_back`): a refused `agent.prompt` gives its posts back to the
+  agent's inbox. A run whose turn is over but that lives on (its own tasks going) is left alone, and its end wakes
+  the agent for them. One that has ended (a `claude -p` run ends with its turn) is refused with `result: {"reason":
+  "run_ended"}`: the node says so once the run has gone, within 5 seconds, and core then wakes the agent with
+  those posts in a new run at once, and points nothing more at the old one (`core_wakes.ended_run`). Before, a
+  post that came as a run ended waited for the agent's next new post (MB-520).
 - **Its channel:** a resident session's `pointman-channel`, on the agent's own token, attaches as the
   agent itself (not a session member) and reads the agent's inbox; while it's attached
   (`channel_until`), core's waker sends the agent nothing.

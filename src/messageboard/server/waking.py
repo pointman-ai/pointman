@@ -27,6 +27,9 @@ from .sessions import end_leases
 log = logging.getLogger("messageboard.waking")
 
 KINDS = ("agent.wake", "agent.prompt", "agent.stop")
+# a refused agent.prompt's `result.reason` when the `claude -p` run it was for had ended on its node (MB-520): its
+# posts wake the agent in a new run at once (wake_again)
+RUN_ENDED = "run_ended"
 # a node that also takes this runs agents that aren't resident (`claude -p`, the Rust node's runs.rs): core then
 # wakes every agent on its machine, not only resident ones (James, thread 649 [4328]: Rust-only)
 RUNS = "agent.run"
@@ -210,6 +213,18 @@ def run_ended(conn, run) -> None:
                  (run["member_id"],))
 
 
+def wake_again(conn, request) -> None:
+    """An agent.prompt its node refused because the run it was for had ended there (`run_ended`, MB-520), after
+    give_back: those posts wake the agent in a new run now, and the waker doesn't point them at that run again, which
+    core may still have as running until its end comes in. Before, they waited for the agent's next new post: the
+    run's end had reached core first, so run_ended() had nothing to wake it for (upnode's AP6 end to end, thread
+    7431 [13486]). Inside the caller's transaction."""
+    run = (json.loads(request["params"] or "{}") or {}).get("run_id")
+    conn.execute("""UPDATE core_wakes SET last_id = LEAST(last_id, given_back - 1), given_back = NULL, ended_run = ?
+                    WHERE handle = (SELECT handle FROM members WHERE id = ?) AND given_back IS NOT NULL""",
+                 (run, request["member_id"]))
+
+
 def _root(i: dict) -> int:
     return i.get("root") or i["thread_id"] or i["id"]
 
@@ -297,7 +312,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
             continue
         if handle in moving:
             continue      # it's being moved (agent_moves.py): its posts wait, so no copy starts at either end
-        row = conn.execute("SELECT last_id, starts, given_back FROM core_wakes WHERE handle = ?", (handle,)).fetchone()
+        row = conn.execute("SELECT last_id, starts, given_back, ended_run FROM core_wakes WHERE handle = ?",
+                           (handle,)).fetchone()
         waiting = pending.get(handle, [])
         # through its session's channel: what that has in hand waits on it, and what it has confirmed is done
         lease = (m["channel_until"] or 0) > now
@@ -317,7 +333,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
             # the whole backlog, not only what's in view (the oldest 50): the newest post from before then
             seen = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages WHERE created_at < ?", (born,)).fetchone()[0]
             conn.execute("INSERT INTO core_wakes (handle, last_id) VALUES (?, ?)", (handle, seen))
-            row = {"last_id": seen, "starts": None, "given_back": None}
+            row = {"last_id": seen, "starts": None, "given_back": None, "ended_run": None}
         new = [i for i in waiting if i["id"] > row["last_id"] and i["author"] not in daemons]
         items = [i for i in new if not i.get("thanks") and not i.get("skip")]
         if new and not items:
@@ -336,9 +352,10 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                     and (i := board.wake_item(conn, r, why, handle))
                     and i["author"] not in daemons and not i.get("thanks") and not i.get("skip")] if room > 0 else []
             items = back[len(back) - room:] + items if back else items
+        # (not one its node said has ended, whose end hasn't reached core yet: wake_again)
         running = conn.execute("""SELECT id, status FROM agent_runs WHERE member_id = ?
-                                  AND status IN ('running', 'cancelling') ORDER BY id DESC LIMIT 1""",
-                               (m["id"],)).fetchone()
+                                  AND status IN ('running', 'cancelling') AND id <> ? ORDER BY id DESC LIMIT 1""",
+                               (m["id"], row["ended_run"] or 0)).fetchone()
         through = max(i["id"] for i in items[:PROMPT_ITEMS])      # the rest stay in its inbox (check_inbox)
         if running:
             # one run at a time: posts from every thread go into the one going. One being stopped gets
