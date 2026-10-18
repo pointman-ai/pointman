@@ -326,6 +326,8 @@ struct BoardCommand: Codable, Hashable, Identifiable {
         let choicesBy: ChoicesBy?
         /// an extension's: the verbs it belongs to (`/rota usage` has its own); nil for every verb
         var verbs: [String]? = nil
+        /// an option written `<flag> <value>` (`--profile loupe`), after any of the arguments before it
+        var flag: String? = nil
     }
     /// One of an extension's slash commands: `/rota usage` (MB-276)
     struct Verb: Codable, Hashable {

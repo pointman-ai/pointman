@@ -5,7 +5,7 @@ import XCTest
 
 /// Agent profiles in the apps (MB-403, AP5; thread 7431): a profile among the workspace's extensions (kind `profile`,
 /// its `[agent]` table in `detail.agent`), the agents spawned from it, the profile an agent is from, the marketplace's
-/// card for an installed one, and /spawn offering profiles after the name with their descriptions.
+/// card for an installed one, and /spawn offering `--profile` after the name, then the profiles with their descriptions.
 @MainActor
 final class AgentProfilesTests: XCTestCase {
     static let list = """
@@ -30,15 +30,18 @@ final class AgentProfilesTests: XCTestCase {
         try JSONDecoder().decode([BoardV1.Extension].self, from: Data(json.utf8))
     }
 
-    /// /spawn as core lists it: its type's choices are the clients, then the workspace's profiles, then models.
+    /// /spawn as core lists it (flagcore, thread 7431 [13561]): its type's choices are the clients and their models, and
+    /// its last argument is the `--profile` flag, the workspace's profiles its choices.
     static let spawn = BoardCommand(
-        name: "spawn", usage: "/spawn <name> <claude|codex|gemini|profile> [machine] [~/folder]",
+        name: "spawn", usage: "/spawn <name> [claude|codex|gemini] [machine] [~/folder] [--profile <profile>]",
         summary: "Start a new agent in this thread",
         args: [.init(name: "name", hint: "a new handle", choices: nil, optional: nil, rest: nil, prefixes: nil, choicesBy: nil),
-               .init(name: "type", hint: nil, choices: ["claude", "codex", "gemini", "cairn", "loupe", "shipwright", "claude:opus"],
-                     optional: nil, rest: nil, prefixes: nil, choicesBy: nil),
+               .init(name: "type", hint: nil, choices: ["claude", "codex", "gemini", "claude:opus"],
+                     optional: true, rest: nil, prefixes: nil, choicesBy: nil),
                .init(name: "machine", hint: nil, choices: ["mac-m4", "nixos"], optional: true, rest: true, prefixes: nil, choicesBy: nil),
-               .init(name: "folder", hint: "where it works", choices: [], optional: true, rest: nil, prefixes: ["~", "/"], choicesBy: nil)])
+               .init(name: "folder", hint: "where it works", choices: [], optional: true, rest: nil, prefixes: ["~", "/"], choicesBy: nil),
+               .init(name: "profile", hint: "the agent profile it's made from", choices: ["cairn", "loupe", "shipwright"],
+                     optional: true, rest: nil, prefixes: nil, choicesBy: nil, flag: "--profile")])
 
     func testAProfileIsAKindOfItsOwnWithItsAgentTable() throws {
         let list = try extensions()
@@ -48,11 +51,9 @@ final class AgentProfilesTests: XCTestCase {
         XCTAssertEqual(loupe.description, "Designer and UI/UX engineer for the apps.")
         XCTAssertEqual(loupe.clients, ["claude", "codex"])
         XCTAssertEqual(loupe.defaultClient, "claude")
-        XCTAssertEqual(loupe.otherTypes, ["loupe:codex"], "/spawn's word for its other client")
         XCTAssertEqual(ExtensionList.runsIn(loupe), "Claude Code (opus), or Codex")
         let cairn = try XCTUnwrap(ExtensionList.profile(list[1]))
         XCTAssertEqual(cairn.defaultClient, "claude", "no client named: the first of its clients")
-        XCTAssertEqual(cairn.otherTypes, [])
         XCTAssertEqual(ExtensionList.runsIn(cairn), "Claude Code")
         XCTAssertNil(ExtensionList.profile(list[3]), "a behaviour isn't a profile")
         XCTAssertEqual(ExtensionList.profiles(list).map(\.id), ["cairn", "loupe", "shipwright"])
@@ -65,7 +66,6 @@ final class AgentProfilesTests: XCTestCase {
         XCTAssertEqual(shipwright.clients, [])
         XCTAssertNil(shipwright.defaultClient)
         XCTAssertNil(ExtensionList.runsIn(shipwright))
-        XCTAssertEqual(shipwright.otherTypes, [])
     }
 
     /// Its row: what it adds, where it's installed (a spawn needs it there) and the agents spawned from it.
@@ -104,48 +104,114 @@ final class AgentProfilesTests: XCTestCase {
         XCTAssertEqual(Marketplace.path(of: list[0]), "pointman-ai/loupe")
     }
 
-    /// After the name, /spawn offers the clients and models as chips and the profiles as rows (with their
-    /// descriptions), each with its other clients' words; what's typed narrows both.
-    func testSpawnOffersProfilesAfterTheName() throws {
+    /// After the name, /spawn offers the clients and models as chips and `--profile` (with its hint) beside them, in the
+    /// place of any argument or past them all, until it's given; never before the name, nor once what's typed isn't it.
+    func testSpawnOffersTheProfileFlagAfterTheName() throws {
+        let cmd = Self.spawn
+        func at(_ text: String) -> (index: Int, partial: String, earlier: [String: String])? {
+            guard case .arg(_, let i, let p, let e) = CommandInput.typing(text, commands: [cmd]) else { return nil }
+            return (i, p, e)
+        }
+        func flags(_ text: String) -> [String] {
+            switch CommandInput.typing(text, commands: [cmd]) {
+            case .arg(_, let i, let p, let e): CommandInput.flags(cmd, index: i, partial: p, earlier: e).compactMap(\.flag)
+            case .flag(_, let p, let e): CommandInput.flags(cmd, index: cmd.args.count, partial: p, earlier: e).compactMap(\.flag)
+            default: []
+            }
+        }
+        let type = try XCTUnwrap(at("/spawn ux2 "))
+        XCTAssertEqual(type.index, 1)
+        XCTAssertEqual(CommandInput.choices(for: cmd.args[1], partial: "", except: CommandInput.profileWords(cmd, index: 1, [])),
+                       ["claude", "codex", "gemini", "claude:opus"])
+        XCTAssertEqual(flags("/spawn ux2 "), ["--profile"])
+        XCTAssertEqual(CommandInput.flags(cmd, index: 1, partial: "", earlier: [:]).first?.hint, "the agent profile it's made from")
+        XCTAssertEqual(flags("/spawn "), [], "not before the name")
+        XCTAssertEqual(flags("/spawn ux2 -"), ["--profile"])
+        XCTAssertEqual(flags("/spawn ux2 --pr"), ["--profile"])
+        XCTAssertEqual(flags("/spawn ux2 --profile"), ["--profile"], "the whole word, no space yet")
+        XCTAssertEqual(flags("/spawn ux2 cl"), [], "a client's being typed")
+        XCTAssertEqual(at("/spawn ux2 claude mac-m4 ")?.index, 3, "the folder")
+        XCTAssertEqual(flags("/spawn ux2 claude mac-m4 "), ["--profile"])
+        XCTAssertEqual(flags("/spawn ux2 claude mac-m4 ~/x "), ["--profile"], "past the arguments, only the flag")
+        guard case .flag = CommandInput.typing("/spawn ux2 claude mac-m4 ~/x ", commands: [cmd]) else { return XCTFail("past them") }
+        // once given, it's out of the words: the rest read as before, and it isn't offered again
+        let given = try XCTUnwrap(at("/spawn ux2 --profile loupe "))
+        XCTAssertEqual(given.index, 1)
+        XCTAssertEqual(given.earlier["profile"], "loupe")
+        XCTAssertEqual(flags("/spawn ux2 --profile loupe "), [])
+        XCTAssertEqual(at("/spawn ux2 --profile loupe claude mac-m4 ")?.index, 3)
+        XCTAssertEqual(at("/spawn ux2 --profile loupe claude mac-m4 ")?.earlier["machine"], "mac-m4")
+        XCTAssertNil(CommandInput.typing("/spawn ux2 --profile loupe claude mac-m4 ~/x ", commands: [cmd]), "nothing left")
+        XCTAssertNil(CommandInput.typing("/spawn ux2 claude mac-m4 ~/x a ", commands: [cmd]))
+        // a command without flags is read as ever
+        let pin = BoardCommand(name: "pin", usage: "/pin <link>", summary: "",
+                               args: [.init(name: "link", hint: nil, choices: nil, optional: nil, rest: nil, prefixes: nil, choicesBy: nil)])
+        XCTAssertNil(CommandInput.typing("/pin a ", commands: [pin]))
+        XCTAssertEqual(CommandInput.flags(pin, index: 0, partial: "", earlier: [:]).count, 0)
+    }
+
+    /// After `--profile `, its choices are the profiles as rows (their descriptions and clients), not chips; what's typed
+    /// narrows them, and the arguments before it still count. The type is no place for a profile now.
+    func testAfterTheFlagItsChoicesAreTheProfiles() throws {
         let profiles = ExtensionList.profiles(try extensions())
         let cmd = Self.spawn
-        guard case .arg(_, let index, let partial, let earlier) = CommandInput.typing("/spawn ux2 ", commands: [cmd]) else {
-            return XCTFail("the type is being typed")
+        guard case .arg(_, let index, let partial, let earlier) = CommandInput.typing("/spawn ux2 --profile ", commands: [cmd]) else {
+            return XCTFail("the profile is being typed")
         }
-        XCTAssertEqual(index, 1)
+        XCTAssertEqual(index, 4)
+        XCTAssertEqual(partial, "")
+        XCTAssertEqual(earlier["name"], "ux2")
+        XCTAssertEqual(CommandInput.profiles(cmd, index: index, partial: partial, in: profiles).map(\.id), ["cairn", "loupe", "shipwright"])
         let except = CommandInput.profileWords(cmd, index: index, profiles)
-        XCTAssertEqual(CommandInput.choices(for: cmd.args[index], partial: partial, earlier: earlier, except: except),
-                       ["claude", "codex", "gemini", "claude:opus"], "profiles aren't chips too")
-        XCTAssertEqual(CommandInput.profiles(cmd, index: index, partial: partial, in: profiles).map(\.id),
-                       ["cairn", "loupe", "shipwright"])
-        XCTAssertEqual(CommandInput.profiles(cmd, index: 1, partial: "lo", in: profiles).map(\.id), ["loupe"])
-        XCTAssertEqual(CommandInput.profiles(cmd, index: 1, partial: "loupe:", in: profiles).map(\.id), ["loupe"],
-                       "loupe:codex is still loupe's")
-        XCTAssertEqual(CommandInput.profiles(cmd, index: 1, partial: "zz", in: profiles).map(\.id), [])
-        XCTAssertEqual(CommandInput.profiles(cmd, index: 2, partial: "", in: profiles).map(\.id), [], "not for the machine")
-        // a profile core doesn't offer there (another workspace's catalogue, or a core from before profiles) isn't a row
-        let older = BoardCommand(name: cmd.name, usage: cmd.usage, summary: cmd.summary,
-                                 args: [cmd.args[0], .init(name: "type", hint: nil, choices: ["claude", "codex", "gemini"],
-                                                           optional: nil, rest: nil, prefixes: nil, choicesBy: nil)] + cmd.args.dropFirst(2))
-        XCTAssertEqual(CommandInput.profiles(older, index: 1, partial: "", in: profiles).map(\.id), [])
+        XCTAssertEqual(CommandInput.choices(for: cmd.args[index], partial: partial, except: except), [], "rows, not chips too")
+        XCTAssertEqual(CommandInput.flags(cmd, index: index, partial: partial, earlier: earlier).count, 0, "its value, not a flag")
+        XCTAssertEqual(CommandInput.profiles(cmd, index: 4, partial: "lo", in: profiles).map(\.id), ["loupe"])
+        XCTAssertEqual(CommandInput.profiles(cmd, index: 4, partial: "zz", in: profiles).map(\.id), [])
+        XCTAssertEqual(CommandInput.profiles(cmd, index: 1, partial: "", in: profiles).map(\.id), [], "not for the type")
+        XCTAssertEqual(CommandInput.profileWords(cmd, index: 1, profiles), [])
+        // after the other arguments too, which are still read
+        guard case .arg(_, let late, let p, let e) = CommandInput.typing("/spawn ux2 claude:opus nixos --profile lo", commands: [cmd])
+        else { return XCTFail("the profile is being typed") }
+        XCTAssertEqual(late, 4)
+        XCTAssertEqual(p, "lo")
+        XCTAssertEqual(e["type"], "claude:opus")
+        XCTAssertEqual(e["machine"], "nixos")
+        // one core offers that this app has no record of is a chip, so it can still be picked
+        var newer = cmd.args
+        newer[4] = .init(name: "profile", hint: nil, choices: ["cairn", "loupe", "scout"], optional: true, rest: nil, prefixes: nil,
+                         choicesBy: nil, flag: "--profile")
+        let more = BoardCommand(name: cmd.name, usage: cmd.usage, summary: cmd.summary, args: newer)
+        XCTAssertEqual(CommandInput.choices(for: newer[4], partial: "", except: CommandInput.profileWords(more, index: 4, profiles)), ["scout"])
+        XCTAssertEqual(CommandInput.profiles(more, index: 4, partial: "", in: profiles).map(\.id), ["cairn", "loupe"])
         // another command's arguments are as they were
         let pin = BoardCommand(name: "pin", usage: "/pin <link>", summary: "",
-                               args: [.init(name: "type", hint: nil, choices: ["loupe"], optional: nil, rest: nil, prefixes: nil, choicesBy: nil)])
+                               args: [.init(name: "profile", hint: nil, choices: ["loupe"], optional: nil, rest: nil, prefixes: nil, choicesBy: nil)])
         XCTAssertEqual(CommandInput.profiles(pin, index: 0, partial: "", in: profiles).map(\.id), [])
         XCTAssertEqual(CommandInput.profileWords(pin, index: 0, profiles), [])
     }
 
-    /// Tab on the Mac: the first chip, else the first profile (or its other client's word, when that's what's typed).
+    /// Tab on the Mac: the first chip, else the first profile, else the flag; a flag's value is followed by a space,
+    /// since the arguments can come after it.
     func testTabTakesTheFirstSuggestion() throws {
         let profiles = ExtensionList.profiles(try extensions())
         let cmds = [Self.spawn]
-        XCTAssertEqual(CommandInput.takingFirst("/spawn ux2 ", commands: cmds, profiles: profiles), "/spawn ux2 claude ")
-        XCTAssertEqual(CommandInput.takingFirst("/spawn ux2 lo", commands: cmds, profiles: profiles), "/spawn ux2 loupe ")
-        XCTAssertEqual(CommandInput.takingFirst("/spawn ux2 loupe:c", commands: cmds, profiles: profiles), "/spawn ux2 loupe:codex ")
-        XCTAssertEqual(CommandInput.takingFirst("/spawn ux2 loupe ", commands: cmds, profiles: profiles), "/spawn ux2 loupe mac-m4 ")
-        XCTAssertNil(CommandInput.takingFirst("/spawn ux2 zz", commands: cmds, profiles: profiles), "nothing offered: Tab as ever")
-        XCTAssertNil(CommandInput.takingFirst("/spawn ", commands: cmds, profiles: profiles), "a new name has no choices")
-        XCTAssertNil(CommandInput.takingFirst("hello", commands: cmds, profiles: profiles))
+        func tab(_ text: String) -> String? { CommandInput.takingFirst(text, commands: cmds, profiles: profiles) }
+        XCTAssertEqual(tab("/spawn ux2 "), "/spawn ux2 claude ")
+        XCTAssertEqual(tab("/spawn ux2 -"), "/spawn ux2 --profile ")
+        XCTAssertEqual(tab("/spawn ux2 --pr"), "/spawn ux2 --profile ")
+        XCTAssertEqual(tab("/spawn ux2 --profile "), "/spawn ux2 --profile cairn ")
+        XCTAssertEqual(tab("/spawn ux2 --profile l"), "/spawn ux2 --profile loupe ")
+        XCTAssertEqual(tab("/spawn ux2 --profile loupe "), "/spawn ux2 --profile loupe claude ")
+        XCTAssertEqual(tab("/spawn ux2 --profile loupe claude:o"), "/spawn ux2 --profile loupe claude:opus ")
+        XCTAssertEqual(tab("/spawn ux2 claude "), "/spawn ux2 claude mac-m4 ")
+        XCTAssertEqual(tab("/spawn ux2 claude --profile lo"), "/spawn ux2 claude --profile loupe ")
+        XCTAssertEqual(tab("/spawn ux2 claude mac-m4 "), "/spawn ux2 claude mac-m4 --profile ", "no folders to offer: the flag")
+        XCTAssertEqual(tab("/spawn ux2 claude mac-m4 ~/x "), "/spawn ux2 claude mac-m4 ~/x --profile ")
+        XCTAssertNil(tab("/spawn ux2 lo"), "a profile isn't a type now")
+        XCTAssertNil(tab("/spawn ux2 --profile zz"), "nothing offered: Tab as ever")
+        XCTAssertNil(tab("/spawn ux2 --profile loupe claude mac-m4 ~/x "))
+        XCTAssertNil(tab("/spawn "), "a new name has no choices")
+        XCTAssertNil(tab("hello"))
     }
 
     /// Settings › Extensions with profiles, an agent from one, and /spawn's suggestions, drawn (PROFILES_PROOF_DIR, else
@@ -169,8 +235,12 @@ final class AgentProfilesTests: XCTestCase {
             ("agent", AnyView(NavigationStack {
                 List { AgentSettingsSection(handle: "ux2"); AgentExtensionsSection(handle: "ux2") }.navigationTitle("UX2")
             }), 1100),
-            ("spawn", AnyView(Self.composer("/spawn ux2 ")), 520),
-            ("spawn-lo", AnyView(Self.composer("/spawn ux2 lo")), 360),
+            ("spawn", AnyView(Self.composer("/spawn ux2 ")), 360),
+            ("spawn-flag", AnyView(Self.composer("/spawn ux2 --pr")), 300),
+            ("spawn-profiles", AnyView(Self.composer("/spawn ux2 --profile ")), 520),
+            ("spawn-profile-l", AnyView(Self.composer("/spawn ux2 --profile l")), 360),
+            ("spawn-after", AnyView(Self.composer("/spawn ux2 --profile loupe ")), 360),
+            ("spawn-past", AnyView(Self.composer("/spawn ux2 claude mac-m4 ~/agents/ux2 ")), 300),
             ("spawn-card", AnyView(VStack(alignment: .leading, spacing: 12) {
                 SpawnCard(info: SpawnInfo(handle: "ux2", type: "loupe", machine: "studio", status: "setup", by: "james",
                                           note: "Waiting for its setup card.", setup: .init(approvals: ["apr_1"], who: ["@james"])))
