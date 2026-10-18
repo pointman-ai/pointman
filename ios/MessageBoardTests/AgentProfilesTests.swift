@@ -300,6 +300,9 @@ final class SetupCardTests: XCTestCase {
         XCTAssertEqual(need("missing", nil, required: false), "Not on studio · Skipped: @ux2 is told how to ask for it")
         XCTAssertEqual(SetupWords.symbol("mcp"), "server.rack")
         XCTAssertEqual(setup.needs.filter(SetupWords.unverified).map(\.id), ["opendesign"], "community: unverified")
+        // a tier this app doesn't know is unverified too, so its row is badged Community, as the warning says
+        XCTAssertTrue(SetupWords.unverified(.init(id: "x", kind: "node", required: true, state: "missing", tier: "gold")))
+        XCTAssertFalse(SetupWords.unverified(.init(id: "x", kind: "node", required: true, state: "missing")), "no tier: not in the index")
         XCTAssertEqual(SetupWords.warning([setup.needs[0]]),
                        "Open Design is from a publisher Pointman hasn't verified, and nobody here has checked it. Approve only if you trust them.")
     }

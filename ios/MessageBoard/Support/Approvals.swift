@@ -453,9 +453,11 @@ struct ApprovalCard: View {
         let open = a.isOpen(at: now)
         return VStack(alignment: .leading, spacing: Space.s) {
             header(now: now, open: open)
-            Text(a.summary)
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
+            if !a.isSetup {                       // a setup card's headline says it all (loupe, thread 7431 [13429])
+                Text(a.summary)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             command
             if let setup = a.setup {
                 SetupNeeds(setup: setup)
@@ -499,7 +501,8 @@ struct ApprovalCard: View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
             Label {
                 if let setup = a.setup {
-                    (Text("Set up ") + Text("@\(setup.agent)").fontWeight(.semibold) + Text(" from \(setup.profile) \(setup.version)"))
+                    (Text("Set up ") + Text("@\(setup.agent)").fontWeight(.semibold)
+                        + Text(" from \(setup.profile) \(setup.version) on \(setup.machine)"))
                         .font(.headline)
                 } else {
                     (Text(a.machine).fontWeight(.semibold) + Text(" asks to act as you"))
@@ -748,7 +751,14 @@ struct SetupNeeds: View {
                         .padding(.horizontal, Space.xs + 1).padding(.vertical, 1)
                         .background(Capsule().fill(need.required ? Tone.working.opacity(Fill.chip) : Color.primary.opacity(0.06)))
                         .fixedSize()
-                    if let tier = need.tier.flatMap(Marketplace.Tier.init(rawValue:)) {
+                    if SetupWords.unverified(need) {     // the warning below names it: this says why
+                        Text("Community")
+                            .font(.caption2.weight(.semibold)).foregroundStyle(Tone.needsYou)
+                            .padding(.horizontal, Space.xs + 1).padding(.vertical, 1)
+                            .background(Capsule().fill(Tone.needsYou.opacity(Fill.chip)))
+                            .fixedSize()
+                            .accessibilityLabel("Community: an unverified publisher")
+                    } else if let tier = need.tier.flatMap(Marketplace.Tier.init(rawValue:)) {
                         TierBadge(tier: tier)
                     }
                 }
@@ -802,7 +812,7 @@ enum SetupWords {
         return then.map { now + " · " + $0 } ?? now
     }
 
-    /// From a publisher Pointman hasn't verified: community, or a tier this app doesn't know.
+    /// From a publisher Pointman hasn't verified: community, or a tier this app doesn't know (badged Community).
     static func unverified(_ need: Approval.Setup.Need) -> Bool {
         guard let tier = need.tier else { return false }
         return tier != Marketplace.Tier.official.rawValue && tier != Marketplace.Tier.verified.rawValue
