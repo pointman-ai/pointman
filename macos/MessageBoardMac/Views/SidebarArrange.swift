@@ -1,27 +1,37 @@
 import SwiftUI
 
-// The sidebar as you arrange it (James, thread 649 [11146]): Projects and Channels fold, channels go in groups of
-// your own that fold too, and a channel is renamed or deleted from it. Every action by keys (keys.toml's
-// sidebar.*, while the sidebar has the focus) as well as the context menu, and channels dragged into a group and
-// along it. The layout is SidebarLayout, in your settings, the same on every device of yours; a rename or a delete
-// is core's, for everyone.
+// The sidebar as you arrange it (James, thread 649 [11146]): its items in your order, some left out (app.sidebar.items;
+// 9921 [12920]), Projects and Board fold, channels go in groups of your own that fold too, and a channel is renamed or
+// deleted from it. Every action by keys (keys.toml's sidebar.*, while the sidebar has the focus) as well as the context
+// menu, and channels dragged into a group and along it. The layout is SidebarLayout, in your settings, the same on
+// every device of yours; a rename or a delete is core's, for everyone.
 
-/// A row of the sidebar: something that opens, or a heading that folds. The headings are rows, so the keys reach them.
+/// A row of the sidebar: something that opens in the middle column, a panel it opens, or a heading that folds. The
+/// headings are rows, so the keys reach them.
 enum SidebarRow: Hashable {
     case item(SidebarItem)
+    case panel(SidebarPanel)
     case heading(SidebarHeading)
 }
 
+/// What the sidebar opens as a panel (James, thread 5179 [12954]): Inbox, Needs you, Machines or Telemetry in the one
+/// Inbox panel, and the extensions manager in its own.
+enum SidebarPanel: Hashable {
+    case list(PanelList)
+    case extensions
+}
+
 enum SidebarHeading: Hashable {
-    case projects, channels
+    /// Board is what was Channels: the groups, the channels and the direct messages
+    case projects, board
     /// one of your groups, by its name
     case group(String)
 
-    /// the section it folds, for Projects and Channels
+    /// the section it folds, for Projects and Board
     var section: SidebarLayout.Section? {
         switch self {
         case .projects: .projects
-        case .channels: .board
+        case .board: .board
         case .group: nil
         }
     }
@@ -45,7 +55,7 @@ struct SidebarUndo: Identifiable {
     let run: @MainActor () async -> Void
 }
 
-/// The channels under Channels, a group's (with its heading) or the plain list's: what shows of them, and all of
+/// The channels under Board, a group's (with its heading) or the plain list's: what shows of them, and all of
 /// them for a folded group's count.
 struct SidebarBlock: Identifiable {
     let group: SidebarLayout.Group?
@@ -55,7 +65,7 @@ struct SidebarBlock: Identifiable {
     var id: String { group.map { "group:\($0.name)" } ?? "rest" }
 }
 
-/// A heading: a section's (Projects, Channels), small and quiet with its chevron at the end as the system's
+/// A heading: a section's (Projects, Board), small and quiet with its chevron at the end as the system's
 /// section headings, or a group's, a row with a folder. A click folds or unfolds it, as F does with it selected.
 struct SidebarHeadingRow: View {
     let title: String
@@ -100,6 +110,18 @@ struct SidebarHeadingRow: View {
     }
 }
 
+/// A heading inside a section, that doesn't fold or take the keys: Board's Direct messages.
+struct SidebarSubheading: View {
+    let title: String
+
+    var body: some View {
+        Text(title)
+            .font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+            .padding(.top, 6)
+            .accessibilityAddTraits(.isHeader)
+    }
+}
+
 /// A name typed in place of a row's: Return keeps it, Esc puts the old one back, and so does clicking away.
 struct SidebarRenameField: View {
     @Binding var text: String
@@ -134,7 +156,7 @@ struct MoveToGroupSheet: View {
             KeyPick(id: "group:\(g.name)", title: g.name, mark: .symbol("folder"), unavailable: g.name == here ? "it's in it" : nil)
         }
         if here != nil {
-            rows.append(KeyPick(id: "none", title: "No group", detail: "the plain list under Channels", mark: .symbol("number")))
+            rows.append(KeyPick(id: "none", title: "No group", detail: "the plain list under Board", mark: .symbol("number")))
         }
         rows.append(KeyPick(id: "new", title: "New group", mark: .symbol("folder.badge.plus"), action: true))
         return rows
@@ -199,11 +221,11 @@ extension Sidebar {
 
     var showsRoadmap: Bool { !layout.isFolded(.projects) || nav.sidebar == .roadmap }
 
-    /// Channels' groups and its plain list, as they show. Folded, a section or a group shows only the channel open
+    /// Board's groups and its plain list, as they show. Folded, a section or a group shows only the channel open
     /// (as Slack's sections do), so what's open is never out of sight.
     var channelBlocks: [SidebarBlock] {
         let open = openChannel
-        if layout.isFolded(.channels) {
+        if layout.isFolded(.board) {
             let shown = channels.filter { $0.id == open }
             return [SidebarBlock(group: nil, shown: shown, all: shown)]
         }
@@ -212,43 +234,73 @@ extension Sidebar {
             + [SidebarBlock(group: nil, shown: a.rest, all: a.rest)]
     }
 
-    /// what it lists, top to bottom, headings among them: J/K go through these
-    var rows: [SidebarRow] {
-        var out: [SidebarRow] = [.today, .needsYou, .inbox, .usage, .machines].map(SidebarRow.item)
-        if !model.projects.projects.isEmpty {
-            out.append(.heading(.projects))
-            if showsRoadmap { out.append(.item(.roadmap)) }
-            out += shownProjects.map { .item(.project($0.ref ?? $0.id)) }
-        }
-        out.append(.heading(.channels))
-        for b in channelBlocks {
-            if let g = b.group { out.append(.heading(.group(g.name))) }
-            out += b.shown.map { .item(.channel($0.id)) }
-        }
-        return out + dms.map { .item(.channel($0.id)) }
+    /// Board's direct messages, after its channels: all of them, or folded only the one open.
+    var shownDMs: [Channel] {
+        guard layout.isFolded(.board) else { return dms }
+        return dms.filter { nav.sidebar == .channel($0.id) }
     }
 
-    /// where the keys are: a heading, or what's open
-    var cursor: SidebarRow? { heading.map(SidebarRow.heading) ?? nav.sidebar.map(SidebarRow.item) }
+    /// what it lists, top to bottom, headings among them, as `part` draws them: J/K go through these
+    var rows: [SidebarRow] { layout.shown.flatMap(rows(of:)) }
 
-    /// The list's selection: a row that opens opens; a heading only takes the keys, what's open stays.
+    func rows(of item: SidebarLayout.Item) -> [SidebarRow] {
+        switch item {
+        case .today: return [.item(.today)]
+        case .needsYou: return [.panel(.list(.needsYou))]
+        case .inbox: return [.panel(.list(.inbox))]
+        case .extensions: return [.panel(.extensions)]
+        case .usage: return [.panel(.list(.usage))]
+        case .machines: return [.panel(.list(.machines))]
+        case .projects:
+            guard !model.projects.projects.isEmpty else { return [] }
+            return [.heading(.projects)] + (showsRoadmap ? [.item(.roadmap)] : []) + shownProjects.map { .item(.project($0.ref ?? $0.id)) }
+        case .board:
+            var out: [SidebarRow] = [.heading(.board)]
+            for b in channelBlocks {
+                if let g = b.group { out.append(.heading(.group(g.name))) }
+                out += b.shown.map { .item(.channel($0.id)) }
+            }
+            return out + shownDMs.map { .item(.channel($0.id)) }
+        }
+    }
+
+    /// where the keys are: a heading, a panel's row, or what's open
+    var cursor: SidebarRow? { heading.map(SidebarRow.heading) ?? pointed.map(SidebarRow.panel) ?? nav.sidebar.map(SidebarRow.item) }
+
+    /// The list's selection: a row that opens opens; a panel's opens its panel when clicked (the keys only point at it:
+    /// `pick`); a heading only takes the keys, what's open stays.
     var selection: Binding<SidebarRow?> {
         Binding(get: { cursor }, set: { row in
             switch row {
-            case .heading(let h)?: heading = h
+            case .heading(let h)?:
+                heading = h
+                pointed = nil
+            case .panel(let p)?:                       // ↑↓ (the list's own) point at it as J and K do
+                heading = nil
+                if NSApp.currentEvent?.type == .leftMouseDown { openPanel(p) } else { pointed = p }
             case .item(let item)?:
                 heading = nil
+                pointed = nil
                 nav.sidebar = item
             case nil:
                 heading = nil
-                nav.sidebar = nil
+                pointed = nil
             }
         })
     }
 
+    /// Its panel, brought forward or opened where there's room, with the keys (the manager's in its search).
+    func openPanel(_ p: SidebarPanel) {
+        pointed = nil
+        switch p {
+        case .list(let list): nav.openList(list)
+        case .extensions: nav.openExtensions()
+        }
+    }
+
     /// the channel the keys are on, if it's one (not a DM, which can't be renamed, deleted or grouped)
     var selectedChannel: Channel? {
-        guard heading == nil, let id = openChannel else { return nil }
+        guard heading == nil, pointed == nil, let id = openChannel else { return nil }
         return channels.first { $0.id == id }
     }
 
@@ -268,11 +320,13 @@ extension Sidebar {
     /// keys go to its heading.
     func foldKey() {
         if let heading { return toggle(heading) }
+        guard pointed == nil else { return }                      // a panel's row is in no section
         let h: SidebarHeading
         switch nav.sidebar {
         case .project?, .roadmap?: h = .projects
         case .channel(let id)? where channels.contains(where: { $0.id == id }):
-            h = layout.group(of: id).map(SidebarHeading.group) ?? .channels
+            h = layout.group(of: id).map(SidebarHeading.group) ?? .board
+        case .channel(let id)? where dms.contains(where: { $0.id == id }): h = .board
         default: return
         }
         if !isFolded(h) { toggle(h) }
@@ -283,7 +337,7 @@ extension Sidebar {
     func newGroup(with channel: Int? = nil) {
         let name = layout.freeName()
         arrange { l in
-            if l.isFolded(.channels) { l.toggle(.channels) }
+            if l.isFolded(.board) { l.toggle(.board) }
             try l.addGroup(name, with: channel)
         }
         heading = .group(name)
@@ -344,7 +398,7 @@ extension Sidebar {
         guard let i = layout.group(named: name) else { return }
         let gone = layout.groups[i]
         arrange { $0.deleteGroup(name) }
-        heading = .channels
+        heading = .board
         undo = SidebarUndo(text: "Took away the group \(gone.name)") { [model] in
             await model.arrangeSidebar { l in
                 guard l.group(named: gone.name) == nil else { return }
@@ -377,12 +431,12 @@ extension Sidebar {
         }
     }
 
-    /// The channel after it in the sidebar, else the one before, else the inbox: where you go when it's deleted.
+    /// The channel after it in the sidebar, else the one before, else Today: where you go when it's deleted.
     func neighbour(of id: Int) -> SidebarItem {
         let order = model.sidebarChannels
-        guard let i = order.firstIndex(where: { $0.id == id }) else { return .inbox }
+        guard let i = order.firstIndex(where: { $0.id == id }) else { return .today }
         let next = order.indices.contains(i + 1) ? order[i + 1] : (i > 0 ? order[i - 1] : nil)
-        return next.map { .channel($0.id) } ?? .inbox
+        return next.map { .channel($0.id) } ?? .today
     }
 
     /// ⇧J ⇧K: the selected channel down or up, past a group's edge into the next; a group heading among the groups.
@@ -400,7 +454,7 @@ extension Sidebar {
     }
 
     /// A channel dragged here (its link, pointman://channel/<id>): onto a channel, before it in its group or into the
-    /// plain list; onto a group's heading, to its end; onto Channels, out of every group.
+    /// plain list; onto a group's heading, to its end; onto Board, out of every group.
     func drop(_ urls: [URL], on row: SidebarRow) -> Bool {
         guard let url = urls.first, case .channel(let id, _)? = AppModel.route(for: url),
               channels.contains(where: { $0.id == id }) else { return false }
@@ -410,7 +464,7 @@ extension Sidebar {
             let group = layout.group(of: target)
             moveChannel(id, to: group, before: group == nil ? nil : target)
         case .heading(.group(let name)): moveChannel(id, to: name)
-        case .heading(.channels): moveChannel(id, to: nil)
+        case .heading(.board): moveChannel(id, to: nil)
         default: return false
         }
         return true

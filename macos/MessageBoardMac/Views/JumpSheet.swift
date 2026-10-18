@@ -241,7 +241,7 @@ struct JumpSheet: View {
         dismiss()
         switch item.target {
         case .inbox:
-            nav.sidebar = .inbox
+            nav.openList(.inbox)                        // its panel (James, thread 5179 [12954])
         case .channel(let id):
             nav.open(.channel(id))
         case .thread(let id, let channel, let focus):
