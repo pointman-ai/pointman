@@ -17,8 +17,8 @@ final class ReplyRenderTests: XCTestCase {
     private var loupe: String { author("loupe", "Loupe") }
     private var replycore: String { author("replycore", "Replycore") }
 
-    private func post(_ id: Int, _ by: String, _ text: String, minute: Int, _ extra: String = "") -> String {
-        #"{"id": "post_\#(id)", "thread": "thr_649", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "2026-10-18T04:\#(String(format: "%02d", minute)):00Z"\#(extra)}"#
+    private func post(_ id: Int, _ by: String, _ text: String, minute: Int, _ extra: String = "", thread: Int = 649, channel: Int = 3) -> String {
+        #"{"id": "post_\#(id)", "thread": "thr_\#(thread)", "channel": "ch_\#(channel)", "author": \#(by), "text": "\#(text)", "created_at": "2026-10-18T04:\#(String(format: "%02d", minute)):00Z"\#(extra)}"#
     }
 
     private func quote(_ id: Int, _ by: String, _ text: String) -> String {
@@ -50,8 +50,8 @@ final class ReplyRenderTests: XCTestCase {
         #"{"id": "thr_649", "channel": "ch_3", "title": "UI/UX", "created_at": "2026-10-18T04:02:00Z", "replies": 3, "last_post_at": "\#(at)""#
     }
 
-    private func inboxItem(_ why: String, _ p: String, unread: Bool) -> String {
-        #"{"post": \#(p), "why": "\#(why)", "unread": \#(unread), "thread_title": "UI/UX"}"#
+    private func inboxItem(_ why: String, _ p: String, unread: Bool, title: String = "UI/UX") -> String {
+        #"{"post": \#(p), "why": "\#(why)", "unread": \#(unread), "thread_title": "\#(title)"}"#
     }
 
     /// A model on a stand-in core that answers the spec's routes.
@@ -70,7 +70,8 @@ final class ReplyRenderTests: XCTestCase {
             inboxItem("side", post(907, loupe, "Done: the spec is a page of the same site.", minute: 38, #", "side_of": "post_901""#), unread: true),
             inboxItem("mention", post(910, replycore, "@james first cut is pushed.", minute: 41), unread: false),
             inboxItem("needs", post(911, loupe, "@james a key clash: which way?", minute: 44), unread: false),
-            inboxItem("dm", post(912, replycore, "Tests and docs come next.", minute: 45), unread: false),
+            inboxItem("dm", post(912, replycore, "Tests and docs come next.", minute: 45, thread: 912, channel: 9), unread: false,
+                      title: "Core's tests"),                       // a DM's: its own channel and thread
         ].joined(separator: ", ") + "]}"
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
@@ -90,8 +91,10 @@ final class ReplyRenderTests: XCTestCase {
         Directory.shared.learn(members: model.members)
         let head = try JSONDecoder().decode(BoardV1.Thread.self, from: Data(thread.utf8))
         model.threadCache[649] = V1Models.detail(head, posts: head.posts ?? [], pins: [])
-        model.channels = [try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
-            "id": 3, "name": "board-eng", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "board-eng"]))]
+        model.channels = try [(3, "board-eng", "channel"), (9, "replycore", "dm")].map { id, name, kind in
+            try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
+                "id": id, "name": name, "kind": kind, "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": name]))
+        }
         return model
     }
 
