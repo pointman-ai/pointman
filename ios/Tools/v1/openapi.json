@@ -1805,7 +1805,7 @@
      },
      "follow": {
       "$ref": "#/components/schemas/SideFollowOut",
-      "description": "follow.updated: the side thread you follow, now"
+      "description": "follow.updated (yours): the follow as GET \u2026/follows lists it now (null: you don't follow it any more)"
      },
      "item": {
       "$ref": "#/components/schemas/ItemOut",
@@ -1885,7 +1885,7 @@
       "type": "string"
      },
      "root": {
-      "description": "side.updated: the side thread's root",
+      "description": "side.updated, follow.updated: the side thread's root post",
       "title": "Root",
       "type": "string"
      },
@@ -1895,7 +1895,7 @@
      },
      "side": {
       "$ref": "#/components/schemas/SideOut",
-      "description": "side.updated: its replies now"
+      "description": "side.updated: the root's side thread now (unread: yours)"
      },
      "status": {
       "description": "thread.status: what's going on in the thread now",
@@ -1918,7 +1918,7 @@
       "description": "today.updated: which of Today's sections changed, and its version now"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`) | side.updated (a side thread's count or newest reply changed: `root`, `side`) | follow.updated (yours: a side thread you follow, read, marked done, or followed or unfollowed: `root`, `follow`)",
       "examples": [
        "post.created"
       ],
@@ -3072,7 +3072,7 @@
       "type": "boolean"
      },
      "why": {
-      "description": "mention | dm | reply | side | needs",
+      "description": "mention | dm | reply (to a post of yours) | side (in a side thread you follow) | needs (it needs you, or puts a decision to you)",
       "title": "Why",
       "type": "string"
      }
@@ -5427,10 +5427,11 @@
     "type": "object"
    },
    "NewPost": {
+    "description": "A post in a thread: in its main stream, or in a post's side thread (replies.md).",
     "properties": {
      "also_in_thread": {
       "default": false,
-      "description": "with side_of: shown in the main stream too",
+      "description": "with a side thread: shown in the main stream too",
       "title": "Also In Thread",
       "type": "boolean"
      },
@@ -5451,7 +5452,7 @@
      },
      "side": {
       "default": false,
-      "description": "put it in reply_to's side thread",
+      "description": "in reply_to's side thread: reply_to's own side_of, or reply_to itself when it's in the main stream",
       "title": "Side",
       "type": "boolean"
      },
@@ -5746,12 +5747,6 @@
    "NewThread": {
     "description": "A title alone starts a thread (James, thread 1018 [2216]); text and files are optional.",
     "properties": {
-     "also_in_thread": {
-      "default": false,
-      "description": "with side_of: shown in the main stream too",
-      "title": "Also In Thread",
-      "type": "boolean"
-     },
      "files": {
       "default": [],
       "description": "files to attach (ids from POST \u2026/files), in order",
@@ -5761,22 +5756,6 @@
       "maxItems": 12,
       "title": "Files",
       "type": "array"
-     },
-     "reply_to": {
-      "description": "the post it answers, in this thread",
-      "title": "Reply To",
-      "type": "string"
-     },
-     "side": {
-      "default": false,
-      "description": "put it in reply_to's side thread",
-      "title": "Side",
-      "type": "boolean"
-     },
-     "side_of": {
-      "description": "the main-stream post whose side thread it goes in",
-      "title": "Side Of",
-      "type": "string"
      },
      "text": {
       "default": "",
@@ -6848,10 +6827,10 @@
      },
      "reply_quote": {
       "$ref": "#/components/schemas/ReplyQuoteOut",
-      "description": "what `reply_to` says, to draw its quote"
+      "description": "what `reply_to` says, so the quote draws without another fetch"
      },
      "reply_to": {
-      "description": "the post it answers, in the same thread (docs/dev/replies.md)",
+      "description": "the post it answers, in the same thread (replies.md): drawn as `reply_quote` above it",
       "title": "Reply To",
       "type": "string"
      },
@@ -6863,10 +6842,10 @@
      },
      "side": {
       "$ref": "#/components/schemas/SideOut",
-      "description": "a side thread's root: its replies"
+      "description": "a side thread's root (one reply or more): its line under the post"
      },
      "side_of": {
-      "description": "the post whose side thread it's in; none: the main stream",
+      "description": "the main-stream post whose side thread it's in; none: the thread's main stream",
       "title": "Side Of",
       "type": "string"
      },
@@ -7547,17 +7526,20 @@
     "type": "object"
    },
    "ReplyQuoteOut": {
-    "description": "The post a reply answers, for its one-line quote.",
+    "description": "The post a reply answers, as its one-line quote shows it.",
     "properties": {
      "author": {
       "$ref": "#/components/schemas/AuthorOut"
      },
      "id": {
+      "examples": [
+       "post_1803"
+      ],
       "title": "Id",
       "type": "string"
      },
      "text": {
-      "description": "its first 140 characters",
+      "description": "its first 140 characters (empty once it's deleted)",
       "title": "Text",
       "type": "string"
      }
@@ -8219,10 +8201,11 @@
     "type": "object"
    },
    "SideFollowOut": {
-    "description": "A side thread you follow.",
+    "description": "A side thread you follow (replies.md): you started it, replied in it, were @mentioned in it, or chose to.",
     "properties": {
      "done": {
       "default": false,
+      "description": "you marked it done, and nothing new has come since",
       "title": "Done",
       "type": "boolean"
      },
@@ -8231,7 +8214,8 @@
       "type": "string"
      },
      "latest": {
-      "$ref": "#/components/schemas/PostOut"
+      "$ref": "#/components/schemas/PostOut",
+      "description": "its newest reply"
      },
      "reason": {
       "description": "started | replied | mentioned | manual",
@@ -8246,6 +8230,7 @@
      },
      "unread": {
       "default": 0,
+      "description": "replies from others since where you've read it to",
       "title": "Unread",
       "type": "integer"
      }
@@ -8260,7 +8245,7 @@
     "type": "object"
    },
    "SideOut": {
-    "description": "A side thread's replies, on its root.",
+    "description": "A side thread, as its root's line shows it: \"3 replies \u00b7 1 new \u00b7 last 04:38\", with who replied.",
     "properties": {
      "count": {
       "title": "Count",
@@ -8271,12 +8256,13 @@
       "type": "string"
      },
      "last_id": {
+      "description": "its newest reply",
       "title": "Last Id",
       "type": "string"
      },
      "people": {
       "default": [],
-      "description": "who replied (handles, at most 5)",
+      "description": "who replied (handles), the latest first, at most 5",
       "items": {
        "type": "string"
       },
@@ -8285,7 +8271,7 @@
      },
      "unread": {
       "default": 0,
-      "description": "replies you haven't read",
+      "description": "replies from others you haven't read",
       "title": "Unread",
       "type": "integer"
      }
@@ -14847,7 +14833,7 @@
   },
   "/workspaces/{ws}/follows": {
    "get": {
-    "description": "The side threads you follow: unread first, then the rest.",
+    "description": "The side threads you follow (you started one, replied in it, were @mentioned in it, or chose to): those with\nunread replies first, then the rest, the latest reply first; each with its root, its newest reply, what's unread\nand whether it's done.",
     "operationId": "listSideFollows",
     "parameters": [
      {
@@ -14860,11 +14846,13 @@
       }
      },
      {
+      "description": "only those with replies you haven't read",
       "in": "query",
       "name": "unread",
       "required": false,
       "schema": {
        "default": false,
+       "description": "only those with replies you haven't read",
        "title": "Unread",
        "type": "boolean"
       }
@@ -15641,7 +15629,7 @@
   },
   "/workspaces/{ws}/inbox": {
    "get": {
-    "description": "What's for you, newest first: mentions, DMs, and replies in threads you're in, each saying\nwhether it's newer than what you've seen, with its thread's title; and how many are unread.",
+    "description": "What's for you, newest first (replies.md): @mentions, DMs, replies to your posts, posts in side threads you\nfollow, and posts that need you or put a decision to you, each saying why, whether it's newer than what you've\nseen, and its thread's title; and how many are unread. Not every post in threads you're in.",
     "operationId": "listInbox",
     "parameters": [
      {
@@ -18862,7 +18850,7 @@
   },
   "/workspaces/{ws}/posts/{post}/follow": {
    "delete": {
-    "description": "Stop following a post's side thread.",
+    "description": "Stop following a post's side thread. Replying in it again, or an @mention there, follows it again.",
     "operationId": "unfollowPost",
     "parameters": [
      {
@@ -18910,7 +18898,7 @@
     ]
    },
    "put": {
-    "description": "Follow a post's side thread.",
+    "description": "Follow a post's side thread (it needn't have one yet): its replies come to your inbox (`side`). Following it\nalready is the same as once.",
     "operationId": "followPost",
     "parameters": [
      {
@@ -18967,7 +18955,7 @@
   },
   "/workspaces/{ws}/posts/{post}/follow/done": {
    "post": {
-    "description": "Done with a side thread you follow, until something new comes.",
+    "description": "A side thread you follow is done (and read): it's off your unread follows until something new comes. 404 if\nyou don't follow it.",
     "operationId": "followDone",
     "parameters": [
      {
@@ -21659,7 +21647,7 @@
   },
   "/workspaces/{ws}/threads/{thr}/posts": {
    "get": {
-    "description": "A thread's posts, oldest first after `after`; or (order=newest) newest first, before `after`.",
+    "description": "A thread's main stream (its posts that aren't in a side thread, and side-thread posts also in the thread),\noldest first after `after`; or (order=newest) newest first, before `after`. With side_of, that side thread.",
     "operationId": "listPosts",
     "parameters": [
      {
@@ -21718,12 +21706,12 @@
       }
      },
      {
-      "description": "that side thread's posts, not the main stream",
+      "description": "a main-stream post: its side thread (the post first, then the replies in it) instead of the main stream",
       "in": "query",
       "name": "side_of",
       "required": false,
       "schema": {
-       "description": "that side thread's posts, not the main stream",
+       "description": "a main-stream post: its side thread (the post first, then the replies in it) instead of the main stream",
        "title": "Side Of",
        "type": "string"
       }
@@ -21762,7 +21750,7 @@
     ]
    },
    "post": {
-    "description": "Reply in a thread. @mentions in the text reach who they name.",
+    "description": "Reply in a thread: in its main stream, or in a post's side thread (side_of, or `side`: reply_to's), answering\na post there (reply_to), shown in the main stream too with also_in_thread (replies.md). 422: a reply_to or\nside_of not in this thread, a side_of that's in a side thread itself, also_in_thread with no side thread, side\nwith no reply_to. @mentions in the text reach who they name.",
     "operationId": "reply",
     "parameters": [
      {

@@ -2443,7 +2443,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/extension`.
             internal var _extension: Components.Schemas.ExtensionChange?
-            /// follow.updated: the side thread you follow, now
+            /// follow.updated (yours): the follow as GET …/follows lists it now (null: you don't follow it any more)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/follow`.
             internal var follow: Components.Schemas.SideFollowOut?
@@ -2505,7 +2505,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/read_through`.
             internal var readThrough: Swift.String?
-            /// side.updated: the side thread's root
+            /// side.updated, follow.updated: the side thread's root post
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/root`.
             internal var root: Swift.String?
@@ -2513,7 +2513,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/run`.
             internal var run: Components.Schemas.RunOut?
-            /// side.updated: its replies now
+            /// side.updated: the root's side thread now (unread: yours)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/side`.
             internal var side: Components.Schemas.SideOut?
@@ -2531,7 +2531,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/today`.
             internal var today: Components.Schemas.TodayUpdated?
-            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`)
+            /// thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`) | side.updated (a side thread's count or newest reply changed: `root`, `side`) | follow.updated (yours: a side thread you follow, read, marked done, or followed or unfollowed: `root`, `follow`)
             ///
             /// - Remark: Generated from `#/components/schemas/EventOut/type`.
             internal var _type: Swift.String
@@ -2553,7 +2553,7 @@ extension Components {
             ///   - counts: thread.created, post.created, post.deleted, thread.read: your badges after it, so the apps needn't ask
             ///   - cursor: pass back as `after` to continue from here
             ///   - _extension: extension.updated: which extension, and how it changed (GET …/extensions has the list)
-            ///   - follow: follow.updated: the side thread you follow, now
+            ///   - follow: follow.updated (yours): the follow as GET …/follows lists it now (null: you don't follow it any more)
             ///   - item: item.created / item.updated / item.moved: the item as it is now
             ///   - job: job.updated: the job as it is now
             ///   - layout: layout.updated: this device's layout as it is now
@@ -2569,14 +2569,14 @@ extension Components {
             ///   - projects: project.updated: the workspace's projects as GET /v1/workspaces/{ws}/projects lists them now
             ///   - question: question.updated: the question as it is now (also in `post`)
             ///   - readThrough: thread.read: read up to this post
-            ///   - root: side.updated: the side thread's root
+            ///   - root: side.updated, follow.updated: the side thread's root post
             ///   - run: run.updated: the run as it is now
-            ///   - side: side.updated: its replies now
+            ///   - side: side.updated: the root's side thread now (unread: yours)
             ///   - status: thread.status: what's going on in the thread now
             ///   - themes: themes.updated (yours): your themes' version now; GET /v1/me/themes has them
             ///   - thread:
             ///   - today: today.updated: which of Today's sections changed, and its version now
-            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`)
+            ///   - _type: thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`) | side.updated (a side thread's count or newest reply changed: `root`, `side`) | follow.updated (yours: a side thread you follow, read, marked done, or followed or unfollowed: `root`, `follow`)
             ///   - work: work.updated: that agent at work now, as GET …/at-work shows it (empty: it's stopped)
             ///   - workspace:
             internal init(
@@ -4274,7 +4274,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/InboxItem/unread`.
             internal var unread: Swift.Bool
-            /// mention | dm | reply | side | needs
+            /// mention | dm | reply (to a post of yours) | side (in a side thread you follow) | needs (it needs you, or puts a decision to you)
             ///
             /// - Remark: Generated from `#/components/schemas/InboxItem/why`.
             internal var why: Swift.String
@@ -4284,7 +4284,7 @@ extension Components {
             ///   - post:
             ///   - threadTitle:
             ///   - unread: newer than what you've seen of your inbox
-            ///   - why: mention | dm | reply | side | needs
+            ///   - why: mention | dm | reply (to a post of yours) | side (in a side thread you follow) | needs (it needs you, or puts a decision to you)
             internal init(
                 post: Components.Schemas.PostOut,
                 threadTitle: Swift.String? = nil,
@@ -7598,9 +7598,11 @@ extension Components {
                 case why
             }
         }
+        /// A post in a thread: in its main stream, or in a post's side thread (replies.md).
+        ///
         /// - Remark: Generated from `#/components/schemas/NewPost`.
         internal struct NewPost: Codable, Hashable, Sendable {
-            /// with side_of: shown in the main stream too
+            /// with a side thread: shown in the main stream too
             ///
             /// - Remark: Generated from `#/components/schemas/NewPost/also_in_thread`.
             internal var alsoInThread: Swift.Bool?
@@ -7612,7 +7614,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NewPost/reply_to`.
             internal var replyTo: Swift.String?
-            /// put it in reply_to's side thread
+            /// in reply_to's side thread: reply_to's own side_of, or reply_to itself when it's in the main stream
             ///
             /// - Remark: Generated from `#/components/schemas/NewPost/side`.
             internal var side: Swift.Bool?
@@ -7627,10 +7629,10 @@ extension Components {
             /// Creates a new `NewPost`.
             ///
             /// - Parameters:
-            ///   - alsoInThread: with side_of: shown in the main stream too
+            ///   - alsoInThread: with a side thread: shown in the main stream too
             ///   - files: files to attach (ids from POST …/files), in order
             ///   - replyTo: the post it answers, in this thread
-            ///   - side: put it in reply_to's side thread
+            ///   - side: in reply_to's side thread: reply_to's own side_of, or reply_to itself when it's in the main stream
             ///   - sideOf: the main-stream post whose side thread it goes in
             ///   - text: text, files, or both
             internal init(
@@ -7984,26 +7986,10 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/NewThread`.
         internal struct NewThread: Codable, Hashable, Sendable {
-            /// with side_of: shown in the main stream too
-            ///
-            /// - Remark: Generated from `#/components/schemas/NewThread/also_in_thread`.
-            internal var alsoInThread: Swift.Bool?
             /// files to attach (ids from POST …/files), in order
             ///
             /// - Remark: Generated from `#/components/schemas/NewThread/files`.
             internal var files: [Swift.String]?
-            /// the post it answers, in this thread
-            ///
-            /// - Remark: Generated from `#/components/schemas/NewThread/reply_to`.
-            internal var replyTo: Swift.String?
-            /// put it in reply_to's side thread
-            ///
-            /// - Remark: Generated from `#/components/schemas/NewThread/side`.
-            internal var side: Swift.Bool?
-            /// the main-stream post whose side thread it goes in
-            ///
-            /// - Remark: Generated from `#/components/schemas/NewThread/side_of`.
-            internal var sideOf: Swift.String?
             /// text, files, or both
             ///
             /// - Remark: Generated from `#/components/schemas/NewThread/text`.
@@ -8013,36 +7999,20 @@ extension Components {
             /// Creates a new `NewThread`.
             ///
             /// - Parameters:
-            ///   - alsoInThread: with side_of: shown in the main stream too
             ///   - files: files to attach (ids from POST …/files), in order
-            ///   - replyTo: the post it answers, in this thread
-            ///   - side: put it in reply_to's side thread
-            ///   - sideOf: the main-stream post whose side thread it goes in
             ///   - text: text, files, or both
             ///   - title:
             internal init(
-                alsoInThread: Swift.Bool? = nil,
                 files: [Swift.String]? = nil,
-                replyTo: Swift.String? = nil,
-                side: Swift.Bool? = nil,
-                sideOf: Swift.String? = nil,
                 text: Swift.String? = nil,
                 title: Swift.String
             ) {
-                self.alsoInThread = alsoInThread
                 self.files = files
-                self.replyTo = replyTo
-                self.side = side
-                self.sideOf = sideOf
                 self.text = text
                 self.title = title
             }
             internal enum CodingKeys: String, CodingKey {
-                case alsoInThread = "also_in_thread"
                 case files
-                case replyTo = "reply_to"
-                case side
-                case sideOf = "side_of"
                 case text
                 case title
             }
@@ -9403,11 +9373,11 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/reactions`.
             internal var reactions: [Components.Schemas.ReactionOut]?
-            /// what `reply_to` says, to draw its quote
+            /// what `reply_to` says, so the quote draws without another fetch
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/reply_quote`.
             internal var replyQuote: Components.Schemas.ReplyQuoteOut?
-            /// the post it answers, in the same thread (docs/dev/replies.md)
+            /// the post it answers, in the same thread (replies.md): drawn as `reply_quote` above it
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/reply_to`.
             internal var replyTo: Swift.String?
@@ -9435,11 +9405,11 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/secret_request`.
             internal var secretRequest: Components.Schemas.PostOut.SecretRequestPayload?
-            /// a side thread's root: its replies
+            /// a side thread's root (one reply or more): its line under the post
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/side`.
             internal var side: Components.Schemas.SideOut?
-            /// the post whose side thread it's in; none: the main stream
+            /// the main-stream post whose side thread it's in; none: the thread's main stream
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/side_of`.
             internal var sideOf: Swift.String?
@@ -9468,11 +9438,11 @@ extension Components {
             ///   - permission: a permission rule asked for in a machine's settings (kind permission): the apps draw it as a card an owner approves, signed
             ///   - question: a question an agent's session is waiting on (kind question): the apps draw it as a card with its options
             ///   - reactions: in the order they were first added
-            ///   - replyQuote: what `reply_to` says, to draw its quote
-            ///   - replyTo: the post it answers, in the same thread (docs/dev/replies.md)
+            ///   - replyQuote: what `reply_to` says, so the quote draws without another fetch
+            ///   - replyTo: the post it answers, in the same thread (replies.md): drawn as `reply_quote` above it
             ///   - secretRequest: an agent asking for a secret (request_secret): {name, why, by, status: open | stored, stored_by}; the apps draw it as a card with Add it
-            ///   - side: a side thread's root: its replies
-            ///   - sideOf: the post whose side thread it's in; none: the main stream
+            ///   - side: a side thread's root (one reply or more): its line under the post
+            ///   - sideOf: the main-stream post whose side thread it's in; none: the thread's main stream
             ///   - text:
             ///   - thread:
             internal init(
@@ -10442,7 +10412,7 @@ extension Components {
                 case width
             }
         }
-        /// The post a reply answers, for its one-line quote.
+        /// The post a reply answers, as its one-line quote shows it.
         ///
         /// - Remark: Generated from `#/components/schemas/ReplyQuoteOut`.
         internal struct ReplyQuoteOut: Codable, Hashable, Sendable {
@@ -10450,7 +10420,7 @@ extension Components {
             internal var author: Components.Schemas.AuthorOut
             /// - Remark: Generated from `#/components/schemas/ReplyQuoteOut/id`.
             internal var id: Swift.String
-            /// its first 140 characters
+            /// its first 140 characters (empty once it's deleted)
             ///
             /// - Remark: Generated from `#/components/schemas/ReplyQuoteOut/text`.
             internal var text: Swift.String
@@ -10459,7 +10429,7 @@ extension Components {
             /// - Parameters:
             ///   - author:
             ///   - id:
-            ///   - text: its first 140 characters
+            ///   - text: its first 140 characters (empty once it's deleted)
             internal init(
                 author: Components.Schemas.AuthorOut,
                 id: Swift.String,
@@ -11261,14 +11231,18 @@ extension Components {
                 case text
             }
         }
-        /// A side thread you follow.
+        /// A side thread you follow (replies.md): you started it, replied in it, were @mentioned in it, or chose to.
         ///
         /// - Remark: Generated from `#/components/schemas/SideFollowOut`.
         internal struct SideFollowOut: Codable, Hashable, Sendable {
+            /// you marked it done, and nothing new has come since
+            ///
             /// - Remark: Generated from `#/components/schemas/SideFollowOut/done`.
             internal var done: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/SideFollowOut/followed_at`.
             internal var followedAt: Swift.String
+            /// its newest reply
+            ///
             /// - Remark: Generated from `#/components/schemas/SideFollowOut/latest`.
             internal var latest: Components.Schemas.PostOut?
             /// started | replied | mentioned | manual
@@ -11279,18 +11253,20 @@ extension Components {
             internal var root: Components.Schemas.PostOut
             /// - Remark: Generated from `#/components/schemas/SideFollowOut/thread`.
             internal var thread: Components.Schemas.ThreadOut
+            /// replies from others since where you've read it to
+            ///
             /// - Remark: Generated from `#/components/schemas/SideFollowOut/unread`.
             internal var unread: Swift.Int?
             /// Creates a new `SideFollowOut`.
             ///
             /// - Parameters:
-            ///   - done:
+            ///   - done: you marked it done, and nothing new has come since
             ///   - followedAt:
-            ///   - latest:
+            ///   - latest: its newest reply
             ///   - reason: started | replied | mentioned | manual
             ///   - root:
             ///   - thread:
-            ///   - unread:
+            ///   - unread: replies from others since where you've read it to
             internal init(
                 done: Swift.Bool? = nil,
                 followedAt: Swift.String,
@@ -11318,7 +11294,7 @@ extension Components {
                 case unread
             }
         }
-        /// A side thread's replies, on its root.
+        /// A side thread, as its root's line shows it: "3 replies · 1 new · last 04:38", with who replied.
         ///
         /// - Remark: Generated from `#/components/schemas/SideOut`.
         internal struct SideOut: Codable, Hashable, Sendable {
@@ -11326,13 +11302,15 @@ extension Components {
             internal var count: Swift.Int
             /// - Remark: Generated from `#/components/schemas/SideOut/last_at`.
             internal var lastAt: Swift.String?
+            /// its newest reply
+            ///
             /// - Remark: Generated from `#/components/schemas/SideOut/last_id`.
             internal var lastId: Swift.String?
-            /// who replied (handles, at most 5)
+            /// who replied (handles), the latest first, at most 5
             ///
             /// - Remark: Generated from `#/components/schemas/SideOut/people`.
             internal var people: [Swift.String]?
-            /// replies you haven't read
+            /// replies from others you haven't read
             ///
             /// - Remark: Generated from `#/components/schemas/SideOut/unread`.
             internal var unread: Swift.Int?
@@ -11341,9 +11319,9 @@ extension Components {
             /// - Parameters:
             ///   - count:
             ///   - lastAt:
-            ///   - lastId:
-            ///   - people: who replied (handles, at most 5)
-            ///   - unread: replies you haven't read
+            ///   - lastId: its newest reply
+            ///   - people: who replied (handles), the latest first, at most 5
+            ///   - unread: replies from others you haven't read
             internal init(
                 count: Swift.Int,
                 lastAt: Swift.String? = nil,

@@ -15194,7 +15194,9 @@ internal enum Operations {
     }
     /// List Side Follows
     ///
-    /// The side threads you follow: unread first, then the rest.
+    /// The side threads you follow (you started one, replied in it, were @mentioned in it, or chose to): those with
+    /// unread replies first, then the rest, the latest reply first; each with its root, its newest reply, what's unread
+    /// and whether it's done.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/follows`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/follows/get(listSideFollows)`.
@@ -15216,12 +15218,14 @@ internal enum Operations {
             internal var path: Operations.ListSideFollows.Input.Path
             /// - Remark: Generated from `#/paths/workspaces/{ws}/follows/GET/query`.
             internal struct Query: Sendable, Hashable {
+                /// only those with replies you haven't read
+                ///
                 /// - Remark: Generated from `#/paths/workspaces/{ws}/follows/GET/query/unread`.
                 internal var unread: Swift.Bool?
                 /// Creates a new `Query`.
                 ///
                 /// - Parameters:
-                ///   - unread:
+                ///   - unread: only those with replies you haven't read
                 internal init(unread: Swift.Bool? = nil) {
                     self.unread = unread
                 }
@@ -17837,8 +17841,9 @@ internal enum Operations {
     }
     /// List Inbox
     ///
-    /// What's for you, newest first: mentions, DMs, and replies in threads you're in, each saying
-    /// whether it's newer than what you've seen, with its thread's title; and how many are unread.
+    /// What's for you, newest first (replies.md): @mentions, DMs, replies to your posts, posts in side threads you
+    /// follow, and posts that need you or put a decision to you, each saying why, whether it's newer than what you've
+    /// seen, and its thread's title; and how many are unread. Not every post in threads you're in.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/inbox`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/inbox/get(listInbox)`.
@@ -27658,7 +27663,8 @@ internal enum Operations {
     }
     /// Follow Post
     ///
-    /// Follow a post's side thread.
+    /// Follow a post's side thread (it needn't have one yet): its replies come to your inbox (`side`). Following it
+    /// already is the same as once.
     ///
     /// - Remark: HTTP `PUT /workspaces/{ws}/posts/{post}/follow`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/follow/put(followPost)`.
@@ -27846,7 +27852,7 @@ internal enum Operations {
     }
     /// Unfollow Post
     ///
-    /// Stop following a post's side thread.
+    /// Stop following a post's side thread. Replying in it again, or an @mention there, follows it again.
     ///
     /// - Remark: HTTP `DELETE /workspaces/{ws}/posts/{post}/follow`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/follow/delete(unfollowPost)`.
@@ -28018,7 +28024,8 @@ internal enum Operations {
     }
     /// Follow Done
     ///
-    /// Done with a side thread you follow, until something new comes.
+    /// A side thread you follow is done (and read): it's off your unread follows until something new comes. 404 if
+    /// you don't follow it.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/posts/{post}/follow/done`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/posts/{post}/follow/done/post(followDone)`.
@@ -35962,7 +35969,8 @@ internal enum Operations {
     }
     /// List Posts
     ///
-    /// A thread's posts, oldest first after `after`; or (order=newest) newest first, before `after`.
+    /// A thread's main stream (its posts that aren't in a side thread, and side-thread posts also in the thread),
+    /// oldest first after `after`; or (order=newest) newest first, before `after`. With side_of, that side thread.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/threads/{thr}/posts`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/posts/get(listPosts)`.
@@ -36006,7 +36014,7 @@ internal enum Operations {
                 ///
                 /// - Remark: Generated from `#/paths/workspaces/{ws}/threads/{thr}/posts/GET/query/order`.
                 internal var order: Operations.ListPosts.Input.Query.OrderPayload?
-                /// that side thread's posts, not the main stream
+                /// a main-stream post: its side thread (the post first, then the replies in it) instead of the main stream
                 ///
                 /// - Remark: Generated from `#/paths/workspaces/{ws}/threads/{thr}/posts/GET/query/side_of`.
                 internal var sideOf: Swift.String?
@@ -36016,7 +36024,7 @@ internal enum Operations {
                 ///   - after:
                 ///   - limit:
                 ///   - order: newest: the latest first, so a long thread opens on its newest posts; `next` pages back
-                ///   - sideOf: that side thread's posts, not the main stream
+                ///   - sideOf: a main-stream post: its side thread (the post first, then the replies in it) instead of the main stream
                 internal init(
                     after: Swift.String? = nil,
                     limit: Swift.Int? = nil,
@@ -36194,7 +36202,10 @@ internal enum Operations {
     }
     /// Reply
     ///
-    /// Reply in a thread. @mentions in the text reach who they name.
+    /// Reply in a thread: in its main stream, or in a post's side thread (side_of, or `side`: reply_to's), answering
+    /// a post there (reply_to), shown in the main stream too with also_in_thread (replies.md). 422: a reply_to or
+    /// side_of not in this thread, a side_of that's in a side thread itself, also_in_thread with no side thread, side
+    /// with no reply_to. @mentions in the text reach who they name.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/threads/{thr}/posts`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/threads/{thr}/posts/post(reply)`.
