@@ -11,6 +11,8 @@
 - Allow, signed: core installs opendesign on the machine, node health has it within seconds, and the spawn goes.
 - A spawn from loupe now goes at once. Its agent's wake carries `missing` (figma), and the run's prompt has the
   line saying how to ask for it, after the persona and before the behaviours.
+- A spawn from lens, which the machine hasn't got: the card installs lens first, then penpot, one job each, and the
+  spawn goes once node health has both.
 
 Never touches the production core, this machine's node, its services or its Keychain: a scratch home, the node's
 own socket, and a stand-in claude.
@@ -296,15 +298,31 @@ def main() -> None:
         say(0 <= at("You design.") < at(line) < at("Open Design's guidance."),
             "after the persona, before the behaviours")
 
-        # 6. what a setup card does for a profile the machine hasn't got: noted, not checked
+        # 6. a spawn from a profile the machine hasn't got: the card installs the profile first, then what it needs
         got = run(f"/spawn ux4 lens {MACHINE}")
-        print("     (note) /spawn ux4 lens, a profile studio hasn't got →", json.dumps(got.get("reply", got))[:300],
-              flush=True)
-        card = next((x for x in pending("setup") if x["setup"]["agent"] == "ux4"), None)
-        if card:
-            calls = [(x["method"], x["path"], x["status"]) for x in allow_card(card).json().get("calls", [])]
-            time.sleep(20)
-            print(f"     (note) allowed: {calls}; then the spawn card says {spawn_card('ux4')}", flush=True)
+        say("install lens" in got.get("reply", "") and "penpot" in got.get("reply", ""),
+            f"a spawn from lens, which studio hasn't got: {json.dumps(got.get('reply', got))[-120:]}")
+        card = next((x for x in pending("setup") if x["setup"]["agent"] == "ux4"), {})
+        ids = [n["id"] for n in card.get("setup", {}).get("needs", []) if n.get("required")]
+        say(ids[:2] == ["lens", "penpot"], f"its setup card lists lens, then penpot ({ids})")
+        r = allow_card(card)
+        calls = [(x["method"], x["path"], x["status"]) for x in r.json().get("calls", [])]
+        say(calls[:2] == [("POST", "/v1/workspaces/ws_1/extensions/lens/install", 202),
+                          ("POST", "/v1/workspaces/ws_1/extensions/penpot/install", 202)],
+            f"Allow installs the profile first, then its dependency: {calls}")
+        t = time.monotonic()
+        wait_until(lambda: (home / ".config/pointman/agents/ux4.token").exists(), 90, "the node to set up @ux4")
+        took = time.monotonic() - t
+        have = health()
+        say(all(have.get(f"extension/{i}", {}).get("state") == "ok" for i in ("lens", "penpot")) and took < 30,
+            f"node health has lens and penpot, and @ux4 is spawned {took:.0f} s after Allow")
+        say(wait_until(lambda: spawn_card("ux4").get("status") == "ready", 30, "@ux4's spawn card ready"),
+            "its spawn card says ready")
+        with core.db() as db:
+            jobs = db.execute("SELECT params FROM requests WHERE kind = 'extension.install' AND machine = %s",
+                              (MACHINE,)).fetchall()
+        sent = [json.loads(j[0]).get("id") for j in jobs]
+        say(sent.count("lens") == 1 and sent.count("penpot") == 1, f"one install job each ({sent})")
         if failed:
             print(json.dumps(prompt), flush=True)
     finally:
