@@ -332,3 +332,22 @@ def test_an_agents_pane_goes_beside_the_thread_not_its_side_thread():
     assert pane_agents._thread_place(layout, "thr_7") == (0, 0, "1")
     layout = {"windows": [{"tabs": [{"root": side}]}]}
     assert pane_agents._thread_place(layout, "thr_7") is None
+
+
+def test_a_sessions_channel_says_where_its_answers_go(env):
+    """A post a session's channel read into the conversation (channel_note's `read`) decides where the agent's
+    answer goes, as a wake does (MB-412's offers: the post is the agent's once Claude Code has read it)."""
+    from messageboard.server import replies
+
+    c, data, james, scene = env["client"], env["data"], env["james"], env["scene"]
+    t = start(c, james)
+    q = say(c, scene, t["id"], "warmer?")
+    a = say(c, james, t["id"], "yes, warmer", reply_to=q["id"], side=True)
+    conn = db.connect(data / "board.db")
+    me = member_id(data, "scene")
+    _, items = board.channel_take(conn, me, n(q["id"]), "S1")
+    assert [i["id"] for i in items] == [n(a["id"])] and items[0]["side_of"] == n(q["id"])
+    assert replies.answer_default(conn, me, n(first(t))) == (None, None)            # offered isn't read
+    board.channel_note(conn, me, got=[], read=[n(a["id"])], back=[])
+    assert replies.answer_default(conn, me, n(first(t))) == (n(a["id"]), n(q["id"]))
+    conn.close()
