@@ -3,6 +3,7 @@ node is on the stream becomes agent.wake for that node; a post for one that's op
 an idle one is put away. One agent is one session (James, thread 1018 [5655]): whatever thread a post is in, it goes to the agent's one session, into the run
 that's going if there is one."""
 
+import json
 import time
 from contextlib import contextmanager
 
@@ -339,6 +340,52 @@ def test_a_wake_or_prompt_its_node_refuses_gives_its_posts_back(core):
         again = command(ws)
         assert again["kind"] == "agent.wake" and "and the hay" in again["params"]["prompt"], queue(core, again)
         assert "and the barn" not in again["params"]["prompt"]
+
+
+def test_a_prompt_refused_because_its_run_ended_wakes_the_agent_at_once(core):
+    """MB-520 (upnode's AP6 end to end, thread 7431 [13486]): a post pointed at a run as it ended was refused, and the
+    run's end had reached core first, so nothing woke the agent for it until its next new post. Refused saying
+    `run_ended`, it wakes the agent in a new run at once: no new post, a run that did nothing, its end not in yet. And
+    nothing more is pointed at the run that ended."""
+    from messageboard.server import db
+
+    c, mac, james = core["c"], core["mac"], core["james"]
+    ch = general(c, james)
+
+    def jobs_after(rid: int) -> list[tuple[str, int | None]]:
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            return [(r["kind"], json.loads(r["params"]).get("run_id")) for r in conn.execute(
+                "SELECT kind, params FROM requests WHERE id > ? ORDER BY id", (rid,))]
+        finally:
+            conn.close()
+
+    with node(c, mac) as ws:
+        c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"})   # first sight: baseline
+        time.sleep(0.3)
+        thread(c, james, ch, "Loft", "@scene relight the loft")
+        wake = command(ws)
+        assert wake["kind"] == "agent.wake", queue(core, wake)
+        run = wake["params"]["run_id"]
+        c.patch(f"/api/requests/{wake['id']}", headers=mac, json={"status": "done", "message": "started"})
+        hay = thread(c, james, ch, "Hay", "@scene and the hay")
+        prompt = command(ws)
+        assert prompt["kind"] == "agent.prompt" and prompt["params"]["run_id"] == run, queue(core, prompt)
+        c.patch(f"/api/requests/{prompt['id']}", headers=mac, json={
+            "status": "failed", "message": f"@scene's run {run} has ended", "result": {"reason": waking.RUN_ENDED}})
+        deadline = time.monotonic() + 5            # within seconds (read from the queue: the stream would wait on)
+        while not jobs_after(prompt["id"]) and time.monotonic() < deadline:
+            time.sleep(0.1)
+        assert jobs_after(prompt["id"]), "nothing woke it"
+        again = command(ws)
+        assert again["kind"] == "agent.wake" and "and the hay" in again["params"]["prompt"], queue(core, again)
+        assert again["params"]["run_id"] != run and again["params"]["thread"] == hay["id"]
+        assert "relight the loft" not in again["params"]["prompt"]         # what that run had is its own
+        # its end comes in later: nothing more for it, and no prompt was pointed at it again
+        c.patch(f"/api/requests/{again['id']}", headers=mac, json={"status": "done", "message": "started"})
+        c.patch(f"/api/runs/{run}", headers=mac, json={"status": "done"})
+        time.sleep(0.5)
+        assert jobs_after(prompt["id"]) == [("agent.wake", again["params"]["run_id"])]
 
 
 def test_posts_given_back_dont_hide_new_ones(core):

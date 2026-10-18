@@ -1295,12 +1295,14 @@ async fn a_wake_for_an_agent_whose_run_is_going_goes_into_it_or_waits_for_its_en
         .unwrap_or_else(|| panic!("run 7 isn't working:\n{}", node.log_text()));
     tokio::time::sleep(Duration::from_millis(500)).await; // its turn's over; it lingers
 
-    // a prompt now is refused, and run 7 isn't failed for it: it ends as it does (thread 6216 [6324])
+    // a prompt now is refused, and run 7 isn't failed for it: it ends as it does (thread 6216 [6324]). The refusal
+    // waits for that end and says so, so core wakes the agent with the posts at once (MB-520)
     ctl.send(Ctl::Send(json!({"t": "command", "id": 80, "kind": "agent.prompt",
                               "params": {"handle": "scene", "run_id": 7, "text": "Also this."}})))
         .unwrap();
     let report = core.call(10.0, |f| f["path"] == "/v1/node/requests/80").await.expect("the prompt's report");
     assert_eq!(report["body"]["status"], "failed", "{report}");
+    assert_eq!(report["body"]["result"], json!({"reason": "run_ended"}), "{report}");
     ctl.send(Ctl::Send(json!({"t": "command", "id": 82, "kind": "agent.wake",
                               "params": wake_of(8, &folder, "You are @scene. Second.")})))
         .unwrap();
@@ -1347,6 +1349,8 @@ async fn posts_for_a_run_that_lives_on_after_its_turn_are_given_back() {
         .unwrap();
     let report = core.call(20.0, |f| f["path"] == "/v1/node/requests/92").await.expect("the prompt's report");
     assert_eq!(report["body"]["status"], "failed", "given back: {report}");
+    // it hasn't ended, so core leaves the posts for its end, not a new run beside it (MB-520)
+    assert!(report["body"]["result"].is_null(), "{report}");
     let nine = core.seen(0, 0.5, |f| f["path"] == "/v1/node/runs/9" && body_of(f)["status"].is_string()).await;
     assert!(nine.is_none(), "run 9 goes on, not failed for it: {nine:?}\n{}", node.log_text());
     let input = std::fs::read_to_string(dir.path("bin/input")).unwrap();
@@ -1354,6 +1358,37 @@ async fn posts_for_a_run_that_lives_on_after_its_turn_are_given_back() {
     ctl.send(Ctl::Send(json!({"t": "command", "id": 93, "kind": "agent.stop", "params": {"handle": "scene"}})))
         .unwrap();
     core.call(10.0, |f| f["path"] == "/v1/node/runs/9" && body_of(f)["status"].is_string()).await.expect("its end");
+}
+
+/// A prompt for a run that ended before it came (its end on its way to core, MB-520: upnode's AP6 end to end lost
+/// the post) is refused at once, saying so, so core wakes the agent with it in a new run.
+#[tokio::test]
+async fn a_prompt_for_a_run_that_has_ended_says_so() {
+    let dir = Scratch::new("ranended");
+    let (mut core, node, ctl, folder) = run_node(&dir, LINGERS).await;
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 95, "kind": "agent.wake",
+                              "params": wake_of(10, &folder, "You are @scene. First.")})))
+        .unwrap();
+    let end = core.call(15.0, |f| f["path"] == "/v1/node/runs/10" && body_of(f)["status"].is_string()).await;
+    assert_eq!(end.unwrap_or_else(|| panic!("run 10 never ended:\n{}", node.log_text()))["body"]["status"], "done");
+    let asked = std::time::Instant::now();
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 96, "kind": "agent.prompt",
+                              "params": {"handle": "scene", "run_id": 10, "text": "Also this."}})))
+        .unwrap();
+    let report = core.call(10.0, |f| f["path"] == "/v1/node/requests/96").await.expect("the prompt's report");
+    assert_eq!(
+        (&report["body"]["status"], &report["body"]["result"], &report["body"]["message"]),
+        (&json!("failed"), &json!({"reason": "run_ended"}), &json!("@scene's run 10 has ended")),
+        "{report}"
+    );
+    assert!(asked.elapsed() < Duration::from_secs(2), "at once: {:?}", asked.elapsed());
+    // and one for a run this node never had is refused as before, with no reason
+    ctl.send(Ctl::Send(json!({"t": "command", "id": 97, "kind": "agent.prompt",
+                              "params": {"handle": "scene", "run_id": 99, "text": "Also this."}})))
+        .unwrap();
+    let report = core.call(10.0, |f| f["path"] == "/v1/node/requests/97").await.expect("the other prompt's report");
+    assert_eq!(report["body"]["status"], "failed", "{report}");
+    assert!(report["body"]["result"].is_null(), "{report}");
 }
 
 /// Claude Code's cost as it says it: its session's running total, kept on `--resume` (each turn adds 0.5),

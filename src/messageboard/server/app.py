@@ -2038,6 +2038,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if r["kind"] in ("agent.wake", "agent.prompt") and body.status == "failed" and r["status"] != "failed":
             with db.transaction(conn):
                 waking.give_back(conn, r)         # refused: its posts aren't lost (waking.py)
+                if r["kind"] == "agent.prompt" and (body.result or {}).get("reason") == waking.RUN_ENDED:
+                    waking.wake_again(conn, r)    # its run had ended: they wake it in a new one now (MB-520)
                 unheard.refused(conn, r, body.message)   # and if it's stuck on a question, the thread is told
         if r["kind"] == docs.KIND and body.status == "done" and r["status"] != "done":
             with db.transaction(conn):

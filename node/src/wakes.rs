@@ -1134,6 +1134,30 @@ const FOLLOW_EVERY: Duration = Duration::from_secs(30);
 const MOVED_STAYS: f64 = 120.0;
 /// How long a wake waits for the agent's run that's finished its turn to end, before it's refused.
 const RUN_ENDING_WAIT: Duration = Duration::from_secs(20);
+/// How long a prompt its run couldn't take waits for that run to end, so its refusal can say so ([`RUN_ENDED`]).
+const PROMPT_ENDING_WAIT: Duration = Duration::from_secs(5);
+/// A refused `agent.prompt`'s `result.reason` when the `claude -p` run it was for has ended here: core then wakes the
+/// agent with those posts in a new run at once (MB-520). Before, they waited for its next new post, as the run's
+/// end had reached core before the refusal did (upnode's AP6 end to end, thread 7431 [13486]).
+pub const RUN_ENDED: &str = "run_ended";
+
+/// Why an `agent.*` command wasn't done, and for a prompt its run had ended for, [`RUN_ENDED`].
+struct Refused {
+    why: String,
+    reason: Option<&'static str>,
+}
+
+impl From<String> for Refused {
+    fn from(why: String) -> Refused {
+        Refused { why, reason: None }
+    }
+}
+
+impl From<&str> for Refused {
+    fn from(why: &str) -> Refused {
+        why.to_string().into()
+    }
+}
 /// A wake this slow says where its time went.
 const SLOW_WAKE: Duration = Duration::from_secs(1);
 /// How long `/exit` has to end a session being restarted.
@@ -1414,17 +1438,17 @@ impl Waker {
         let run_id = cmd.params.get("run_id").and_then(Value::as_i64);
         let out = match cmd.machine.as_deref() {
             Some(m) if m != self.opts.relay.machine => {
-                Err(format!("this command is for machine {m}; this node is on {}", self.opts.relay.machine))
+                Err(format!("this command is for machine {m}; this node is on {}", self.opts.relay.machine).into())
             }
             _ => match cmd.kind.as_str() {
-                "agent.wake" => self.wake(&cmd.params).await,
+                "agent.wake" => self.wake(&cmd.params).await.map_err(Refused::from),
                 "agent.prompt" => self.prompt(&cmd.params).await,
-                _ => self.stop(&cmd.params).await,
+                _ => self.stop(&cmd.params).await.map_err(Refused::from),
             },
         };
         match out {
             Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
-            Err(why) => {
+            Err(Refused { why, reason }) => {
                 warn!("{} refused or failed: {why}", cmd.kind);
                 // a prompt's run that's still going here ends as it does and says so itself: a prompt it
                 // couldn't take (its turn over) doesn't fail it (thread 6216 [6324]: run 1964 was failed
@@ -1438,7 +1462,7 @@ impl Waker {
                 if let Some(run) = run_id.filter(|r| cmd.kind != "agent.stop" && !going(*r)) {
                     self.finish_run(run, "failed", Some(why.clone()));
                 }
-                Outcome { status: "failed", message: why, result: None }
+                Outcome { status: "failed", message: why, result: reason.map(|r| json!({"reason": r})) }
             }
         }
     }
@@ -1818,7 +1842,7 @@ impl Waker {
         Ok(handle)
     }
 
-    async fn prompt(&self, params: &Value) -> Result<(String, Value), String> {
+    async fn prompt(&self, params: &Value) -> Result<(String, Value), Refused> {
         let handle = Self::handle_of(params)?;
         self.mcp_settled(&handle).await;
         if let Some(held) = self.held.lock().unwrap().get_mut(&handle) {
@@ -1836,11 +1860,18 @@ impl Waker {
         if text.chars().count() > 20_000 {
             return Err("the text is over 20,000 characters".into());
         }
-        if self.runs.has(&handle).is_some() {
+        if let Some(going) = self.runs.has(&handle) {
             // a `claude -p` run going on: the posts reach it at its next step
-            let run = self.runs.prompt(&handle, text).await?;
+            let run = match self.runs.prompt(&handle, text).await {
+                Ok(run) => run,
+                Err(why) => return Err(self.ending(&handle, going, why).await),
+            };
             info!("agent.prompt: @{handle}: into run {run}");
             return Ok((format!("gave @{handle}'s run the posts"), json!({"state": "working"})));
+        }
+        if let Some(run) = run_id.filter(|r| self.runs.ended_lately(*r)) {
+            // the `claude -p` run they were for ended before they came (MB-520)
+            return Err(Refused { why: format!("@{handle}'s run {run} has ended"), reason: Some(RUN_ENDED) });
         }
         // on the account the hooks pick now: one that moved since it started is resumed there first
         let lock = self.move_lock(&handle);
@@ -1862,6 +1893,18 @@ impl Waker {
         }
         info!("agent.prompt: @{handle}: {state}{}", run_id.map(|r| format!(" (run {r})")).unwrap_or_default());
         Ok((format!("typed into @{handle}'s session"), json!({"state": state})))
+    }
+
+    /// A prompt the agent's `run` couldn't take (its turn over, its input gone): once that run has ended here, within
+    /// [`PROMPT_ENDING_WAIT`], the refusal says [`RUN_ENDED`], so core wakes the agent with the posts in a new run. A
+    /// run that lives on after its turn (its own tasks going) is refused as before: core gives the posts back, and the
+    /// run's end wakes the agent for them.
+    async fn ending(&self, handle: &str, run: i64, why: String) -> Refused {
+        let until = tokio::time::Instant::now() + PROMPT_ENDING_WAIT;
+        while self.runs.has(handle) == Some(run) && tokio::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        Refused { why, reason: self.runs.ended_lately(run).then_some(RUN_ENDED) }
     }
 
     async fn stop(&self, params: &Value) -> Result<(String, Value), String> {
