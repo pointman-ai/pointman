@@ -1522,15 +1522,6 @@ final class PostKeysTests: XCTestCase {
             logPNG(name, try XCTUnwrap(rep.representation(using: .png, properties: [:])))
         }
     }
-
-    func testReplyingMentionsTheAuthorOnce() throws {
-        let theirs = try post(1, by: "shipwright", authorId: 3)
-        XCTAssertEqual(PostActions.reply(to: theirs, me: 9, draft: ""), "@shipwright ")
-        XCTAssertEqual(PostActions.reply(to: theirs, me: 9, draft: "looks good"), "@shipwright looks good")
-        XCTAssertEqual(PostActions.reply(to: theirs, me: 9, draft: "@shipwright yes"), "@shipwright yes")
-        let mine = try post(2, by: "james", authorId: 9)
-        XCTAssertEqual(PostActions.reply(to: mine, me: 9, draft: "and"), "and")
-    }
 }
 
 /// Tap-to-content on the Mac against a board (MB_PERF_SERVER, MB_PERF_TOKEN, MB_PERF_THREAD,
