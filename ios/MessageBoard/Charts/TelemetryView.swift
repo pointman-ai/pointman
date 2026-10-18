@@ -26,16 +26,46 @@ struct TelemetryView: View {
     /// takes one, medium half the row, full all of it.
     private var columns: Int { width < 560 ? 2 : 4 }
 
+    private var period: some View {
+        Picker("Period", selection: $days) {
+            Text("Today").tag(1)
+            Text("7 days").tag(7)
+            Text("30 days").tag(30)
+        }
+        .pickerStyle(.segmented)
+        .labelsHidden()
+    }
+
+    /// a chart the board can add, from the ones it has (its layout's `addable`)
+    @ViewBuilder private var addPanel: some View {
+        if let board, !board.addable.isEmpty {
+            Menu {
+                ForEach(board.addable) { o in
+                    Button { Task { await add(o) } } label: {
+                        Text(o.title)
+                        if let d = o.description { Text(d) }
+                    }
+                }
+            } label: { Label("Add Panel", systemImage: "plus") }
+            #if os(macOS)
+            .menuStyle(.button).buttonStyle(.borderless).fixedSize()
+            #endif
+            .accessibilityIdentifier("add-panel")
+        }
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-                Picker("Period", selection: $days) {
-                    Text("Today").tag(1)
-                    Text("7 days").tag(7)
-                    Text("30 days").tag(30)
+                #if os(macOS)
+                // a panel on the Mac (James, thread 5179 [12954]): its own header, not the window's title or toolbar
+                HStack(spacing: 12) {
+                    period
+                    addPanel
                 }
-                .pickerStyle(.segmented)
-                .labelsHidden()
+                #else
+                period
+                #endif
                 if let error {
                     Text(error).font(.callout).foregroundStyle(.secondary)
                 }
@@ -68,23 +98,9 @@ struct TelemetryView: View {
         }
         #if os(iOS)
         .lookSky()                                  // the theme's sky, as the iPhone's other screens
-        #endif
         .navigationTitle("Telemetry")
-        .toolbar {
-            if let board, !board.addable.isEmpty {
-                ToolbarItem {
-                    Menu {
-                        ForEach(board.addable) { o in
-                            Button { Task { await add(o) } } label: {
-                                Text(o.title)
-                                if let d = o.description { Text(d) }
-                            }
-                        }
-                    } label: { Label("Add Panel", systemImage: "plus") }
-                    .accessibilityIdentifier("add-panel")
-                }
-            }
-        }
+        .toolbar { if let board, !board.addable.isEmpty { ToolbarItem { addPanel } } }
+        #endif
         .overlay { if loading && panels.isEmpty { MarkLoader() } }
         .refreshable { await load() }
         .task(id: days) { await load() }

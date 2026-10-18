@@ -2019,10 +2019,25 @@ final class MarketSmoke: URLProtocol {
     await press("opt+cmd+1", window: window, gap: 0.6)
     await press("g", "g", "j", window: window, gap: 0.3)
     await press("enter", window: window, gap: 1.2)
-    check("Machines and Telemetry open as Inbox panels showing them", machines && focusedShows(.inbox, .usage)
-          && showing(.inbox, .machines) == 1 && showing(.inbox, .usage) == 1 && nav.sidebar == .channel(3),
-          "machines \(machines), then \(said())")
+    let title = window.title
+    check("Machines and Telemetry open as Inbox panels showing them, Telemetry's title its panel's, not the window's",
+          machines && focusedShows(.inbox, .usage) && showing(.inbox, .machines) == 1 && showing(.inbox, .usage) == 1
+          && nav.sidebar == .channel(3) && !title.contains("Telemetry"),
+          "machines \(machines), then \(said()), window title \(title.debugDescription)")
     model.config = configBefore
+
+    // What goes here? offers the four lists, Inbox's beside it: 8 is Needs you, 9 Machines, and "tele" Return Telemetry
+    await onePanel()
+    var chosen: [String] = []
+    for keys in [["8"], ["9"], ["t", "e", "l", "e", "enter"]] {
+        nav.panels.open(nil)
+        await settle(0.8)
+        let asking = nav.panels.focused
+        for k in keys { await press(k, window: window, gap: 0.2) }
+        await settle(0.6)
+        chosen.append(nav.panels.tree.leaves.first { $0.id == asking }?.content?.label ?? "nothing")
+    }
+    check("What goes here? offers Needs you, Machines and Telemetry beside Inbox", chosen == ["Needs you", "Machines", "Telemetry"], "\(chosen)")
     await onePanel()
 }
 
