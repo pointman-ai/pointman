@@ -189,39 +189,44 @@ struct MainTabs: View {
         .environment(cards)
         .onChange(of: tiles.front) { old, new in cards.follow(from: old, to: new, in: tiles.cards) }
         .sensoryFeedback(.impact(weight: .light), trigger: cards.moved)
-        .sheet(isPresented: Bindable(SettingsNav.shared).shown) { SettingsView() }
         .environment(\.showSettings, {
             SettingsNav.shared.path = []
             SettingsNav.shared.shown = true
         })
         // a terminal (MB-265): its sheet; while the sheet is away, its live banner (over the tab bar, or the columns)
         .animation(.snappy(duration: 0.25), value: model.terminalShown)
-        .terminalPresentation(model)
-        .machineKeyCheck(model)
+        .frontSheets(model, on: model.listSheet == nil)        // else from the list's sheet, as a view shows one sheet
     }
 
+    /// Your tabs (app.sidebar.items; James, thread 9921 [12929]), in your order: by default Today, Needs you, Extensions
+    /// and the Board. Past five, iOS's More holds the rest.
     private var tabs: some View {
         return TabView(selection: tabPick) {
-            stack(.today) { TodayView(open: { model.open($0, in: .today) }, go: { model.go(to: $0) }) }
-                .tabItem { Label("Today", systemImage: "sun.horizon.fill") }
-                .tag(Tab.today)
-            stack(.board) { BoardView() }
-                .tabItem { Label("Board", systemImage: "bubble.left.and.bubble.right.fill") }
-                .badge(model.boardBadge)
-                .tag(Tab.board)
-            stack(.inbox) { InboxView() }
-                .tabItem { Label("Inbox", systemImage: "tray.fill") }
-                .badge(model.inboxUnread)
-                .tag(Tab.inbox)
-            stack(.projects) { ProjectsView() }
-                .tabItem { Label("Projects", systemImage: "rectangle.split.3x1.fill") }
-                .tag(Tab.projects)
-            stack(.mac) { MachinesView() }
-                .tabItem { Label("Machines", systemImage: "desktopcomputer") }
-                .badge(model.machinesBadge)
-                .tag(Tab.mac)
+            ForEach(model.tabs) { tab in
+                stack(tab) { TabList(tab: tab) }
+                    .tabItem { Label(tab.name, systemImage: tab.symbol) }
+                    .badge(model.badge(tab))
+                    .tag(tab)
+            }
         }
         .overlay(alignment: .top) { if tiles.hasPanes { PaneStrip() } }     // the panes' pills, over every page
+        // a tab taken out while it's open (or one that isn't yours at launch): the first instead
+        .onChange(of: model.tabs, initial: true) { _, now in
+            if !now.contains(model.tab), let first = now.first { model.tab = first }
+        }
+        // a list that isn't one of your tabs, opened by its ring, a link or a key: over the tabs, with its own stack
+        .sheet(item: Bindable(model).listSheet) { list in
+            NavigationStack(path: model.binding(for: list)) {
+                TabList(tab: list)
+                    .navigationDestination(for: Route.self) { RouteView(route: $0) }
+                    .toolbar {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Done") { model.listSheet = nil }.accessibilityIdentifier("list-sheet-done")
+                        }
+                    }
+            }
+            .frontSheets(model, on: true)
+        }
     }
 
     /// A tab tapped while a pane is in front goes back to the Board, on that tab (straight there for another
@@ -248,6 +253,47 @@ struct MainTabs: View {
         }
     }
 
+}
+
+/// A tab's list, in its tab or (when it isn't one of your tabs) in its sheet over them.
+struct TabList: View {
+    @Environment(AppModel.self) private var model
+    let tab: Tab
+
+    var body: some View {
+        switch tab {
+        case .today: TodayView(open: { model.open($0, in: .today) }, go: { model.go(to: $0) })
+        case .needsYou: NeedsYouView()
+        case .extensions:
+            ExtensionsList()
+                .toolbar { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
+        case .board: BoardView()
+        case .inbox: InboxView()
+        case .projects: ProjectsView()
+        case .mac: MachinesView()
+        }
+    }
+}
+
+/// The extensions manager as a list of its own (James, thread 9921 [12920]): the iPhone's tab, or its sheet. On the iPad
+/// it's a tile (TouchTiles.openExtensions).
+struct ExtensionsList: View {
+    var body: some View {
+        ExtensionsManager()
+            .background { SkyBackground() }
+            .navigationTitle("Extensions")
+            .navigationBarTitleDisplayMode(.inline)
+    }
+}
+
+extension View {
+    /// What comes up over everything (Settings, a terminal, a machine's key check), from what's in front: the tabs, or
+    /// a list's sheet over them (`on` for the one in front).
+    func frontSheets(_ model: AppModel, on: Bool) -> some View {
+        sheet(isPresented: Binding(get: { on && SettingsNav.shared.shown }, set: { SettingsNav.shared.shown = $0 })) { SettingsView() }
+            .terminalPresentation(model, on: on)
+            .machineKeyCheck(model, on: on)
+    }
 }
 
 struct RouteView: View {

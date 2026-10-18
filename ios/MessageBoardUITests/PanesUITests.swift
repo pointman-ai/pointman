@@ -12,12 +12,15 @@ final class PanesUITests: XCTestCase {
     override func setUp() {
         super.setUp()
         XCUIDevice.shared.orientation = .portrait
+        // each test from an empty layout; the one that wants tiles sets them (setLayout)
+        if let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] { resetLayout(server: server, token: token) }
     }
 
     private func board() throws -> (String, String) {
         guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else {
             throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER and TEST_RUNNER_DAILIES_TOKEN")
         }
+        setSidebarItems(testedTabs, server: server, token: token)      // the Board and Inbox tabs these tap
         return (server, token)
     }
 

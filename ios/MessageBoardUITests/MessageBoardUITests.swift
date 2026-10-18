@@ -1,5 +1,69 @@
 import XCTest
 
+/// The tabs these tests were written for: Today, the Board, Inbox, Projects and Machines. Since app.sidebar.items (James,
+/// thread 9921 [12920]) they aren't the default (Today, Needs you, Extensions, Board), so a test that taps them sets them
+/// on its board first and taps what it always did; on the iPad they're the sidebar's rows.
+let testedTabs = ["today", "board", "inbox", "projects", "machines"]
+
+/// Empties the test board's saved layout (one empty panel), so a test starts without the tiles or panes another left
+/// there (loupe, thread 9921 [13138]: an earlier test's thread tile put a second "general" on the iPad).
+func resetLayout(server: String, token: String, file: StaticString = #filePath, line: UInt = #line) {
+    func call(_ method: String, _ body: [String: Any]?) -> (Int, [String: Any]) {
+        var req = URLRequest(url: URL(string: server + "/v1/workspaces/ws_1/layout")!)
+        req.httpMethod = method
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        var out: (Int, [String: Any]) = (0, [:])
+        let done = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: req) { data, response, _ in
+            out = ((response as? HTTPURLResponse)?.statusCode ?? 0,
+                   (data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:])
+            done.signal()
+        }.resume()
+        _ = done.wait(timeout: .now() + 10)
+        return out
+    }
+    let empty: [String: Any] = ["tab": 0, "tabs": [["title": "Panes", "root": ["pane": ["kind": "thread"]]]]]
+    var status = 0
+    for _ in 0..<2 where status != 200 {          // once more when another write moved the version (409)
+        let version = call("GET", nil).1["version"] as? Int ?? 0
+        status = call("PUT", ["version": version, "windows": [empty]]).0
+    }
+    XCTAssertEqual(status, 200, "the test board's layout emptied", file: file, line: line)
+}
+
+/// Sets `app.sidebar.items` for the test board's person (PUT /v1/me/config at the version core has; nil: the default),
+/// before the app is launched.
+func setSidebarItems(_ items: [String]?, server: String, token: String, file: StaticString = #filePath, line: UInt = #line) {
+    func call(_ method: String, _ body: [String: Any]?) -> (Int, [String: Any]) {
+        var req = URLRequest(url: URL(string: server + "/v1/me/config")!)
+        req.httpMethod = method
+        req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if let body {
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.httpBody = try? JSONSerialization.data(withJSONObject: body)
+        }
+        var out: (Int, [String: Any]) = (0, [:])
+        let done = DispatchSemaphore(value: 0)
+        URLSession.shared.dataTask(with: req) { data, response, _ in
+            out = ((response as? HTTPURLResponse)?.statusCode ?? 0,
+                   (data.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }) ?? [:])
+            done.signal()
+        }.resume()
+        _ = done.wait(timeout: .now() + 10)
+        return out
+    }
+    var status = 0
+    for _ in 0..<2 where status != 200 {          // once more when another write moved the version (409)
+        let version = call("GET", nil).1["version"] as? Int ?? 0
+        status = call("PUT", ["version": version, "values": ["app.sidebar.items": items.map { $0 as Any } ?? NSNull()]]).0
+    }
+    XCTAssertEqual(status, 200, "the test board took app.sidebar.items", file: file, line: line)
+}
+
 /// Drives the app against a running Message Board server. Run with
 ///   TEST_RUNNER_DAILIES_SERVER=http://localhost:8799 TEST_RUNNER_DAILIES_TOKEN=dl_... \
 ///   xcodebuild test -scheme MessageBoard -destination 'platform=iOS Simulator,name=iPhone 17 Pro'
@@ -12,12 +76,14 @@ final class MessageBoardUITests: XCTestCase {
     override func setUp() {
         super.setUp()
         XCUIDevice.shared.orientation = .portrait
+        if let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] { resetLayout(server: server, token: token) }
     }
 
     private func launch(_ extra: [String] = []) throws -> XCUIApplication {
         guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else {
             throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER and TEST_RUNNER_DAILIES_TOKEN")
         }
+        setSidebarItems(testedTabs, server: server, token: token)
         let app = XCUIApplication()
         app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token] + extra
         app.launch()
@@ -1394,6 +1460,61 @@ final class MessageBoardUITests: XCTestCase {
             print("ipad-hold: landscape")
             Thread.sleep(forTimeInterval: hold)
         }
+    }
+
+    /// By default the tabs are Today, Needs you, Extensions and the Board, each with its gear (James, thread 9921 [12920],
+    /// [12928]); on the iPad they're the sidebar's rows, with the Board's channels. A list that isn't one of them opens
+    /// from Today's ring: on the iPhone in a sheet over the tabs until Done (loupe, [12943]).
+    func testTheDefaultTabs() throws {
+        guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else {
+            throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER and TEST_RUNNER_DAILIES_TOKEN")
+        }
+        setSidebarItems(nil, server: server, token: token)
+        let app = XCUIApplication()
+        app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token]
+        app.launch()
+        let any = app.descendants(matching: .any)
+        if UIDevice.current.userInterfaceIdiom == .phone {
+            for name in ["Today", "Needs you", "Extensions", "Board"] {
+                let tab = app.tabBars.buttons[name]
+                XCTAssertTrue(tab.waitForExistence(timeout: 15), name)
+                tab.tap()
+                XCTAssertTrue(app.navigationBars.buttons["Settings"].firstMatch.waitForExistence(timeout: 10), "\(name): a gear")
+                shot(app, "default-tab-\(name)")
+            }
+            XCTAssertEqual(app.tabBars.buttons.count, 4, "four tabs, no More")
+            XCTAssertFalse(app.tabBars.buttons["Inbox"].exists)
+            XCTAssertFalse(app.tabBars.buttons["Machines"].exists)
+        } else {
+            for id in ["sidebar-today", "sidebar-needs-you", "sidebar-extensions"] {
+                XCTAssertTrue(any[id].waitForExistence(timeout: 15), id)
+            }
+            XCTAssertTrue(app.staticTexts["general"].exists, "the Board's channels")
+            XCTAssertFalse(any["sidebar-inbox"].exists)
+            XCTAssertFalse(any["sidebar-machines"].exists)
+            shot(app, "default-sidebar")
+            // Needs you and Extensions open as tiles, the middle column keeping Today (James, thread 5179 [12954])
+            any["sidebar-needs-you"].tap()
+            XCTAssertTrue(app.staticTexts["Nothing needs you"].waitForExistence(timeout: 10), "Needs you's tile")
+            any["sidebar-extensions"].tap()
+            XCTAssertTrue(any["extensions-manager"].waitForExistence(timeout: 10), "the extensions manager's tile")
+            XCTAssertTrue(app.staticTexts["Nothing needs you"].exists, "beside Needs you's")
+            XCTAssertTrue(app.staticTexts["Agents at work"].exists, "Today (its rings) stays in the middle")
+            shot(app, "default-sidebar-tiles")
+        }
+        guard UIDevice.current.userInterfaceIdiom == .phone else { return }
+        app.tabBars.buttons["Today"].tap()
+        // the ring, not a Machines pane's pill (a tile the iPad opened is a pane here: pane-chip-N)
+        let ring = app.buttons.matching(NSPredicate(format: "label CONTAINS 'Machines' AND NOT (identifier BEGINSWITH 'pane-chip')")).firstMatch
+        XCTAssertTrue(ring.waitForExistence(timeout: 15), "Today's Machines ring")
+        ring.tap()
+        let done = app.buttons["list-sheet-done"]
+        XCTAssertTrue(done.waitForExistence(timeout: 10), "Machines isn't a tab: its sheet, with Done")
+        XCTAssertTrue(app.navigationBars["Machines"].exists, "Machines, in the sheet")
+        shot(app, "default-machines-sheet")
+        done.tap()
+        XCTAssertTrue(done.waitForNonExistence(timeout: 5), "Done closes it")
+        XCTAssertTrue(app.tabBars.buttons["Today"].isSelected, "back on Today")
     }
 
     /// Several agents at work: one line above the reply box that opens their rows; typing closes

@@ -11,6 +11,8 @@ final class TerminalUITests: XCTestCase {
         guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"], let machine = env["DAILIES_TERMINAL_MACHINE"] else {
             throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER, _TOKEN and _TERMINAL_MACHINE")
         }
+        setSidebarItems(testedTabs, server: server, token: token)      // the tab it opens on is one of them
+        resetLayout(server: server, token: token)
         let app = XCUIApplication()
         app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesTab", "mac",
                                "-MBTerminal", "shell \(machine)"]

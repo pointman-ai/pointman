@@ -115,7 +115,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             else if let thread { model?.openFromPush(.thread(thread, focus: int("message_id"))) }
             else if let channel { model?.open(.channel(channel, focus: int("message_id")), in: .board) }
             else if let asset { model?.open(.asset(asset), in: .board) }
-            else { model?.go(to: .needsYou) }             // the Inbox: its tab, or its row in the iPad's columns
+            else { model?.go(to: .needsYou) }             // Needs you: its tab or sheet, or its row in the iPad's columns
         }
     }
 }

@@ -507,8 +507,9 @@ struct KeyBar: View {
 extension View {
     /// The terminal's sheet while it's shown, and its banner over the tabs while it's put away. Not over the iPad's
     /// columns: there a tile shows it (SplitView), with no sheet over it even for a moment (James, 5179 [10123]).
-    func terminalPresentation(_ model: AppModel) -> some View {
-        sheet(isPresented: Binding(get: { model.terminalShown && model.terminal != nil && !model.columns },
+    /// `on`: from this view (false while a list's sheet is over it: that one shows it).
+    func terminalPresentation(_ model: AppModel, on: Bool = true) -> some View {
+        sheet(isPresented: Binding(get: { on && model.terminalShown && model.terminal != nil && !model.columns },
                                    set: { if !model.columns { model.terminalShown = $0 } })) {
             if let session = model.terminal { TerminalSheet(session: session).id(session.id) }   // a new one starts afresh
         }

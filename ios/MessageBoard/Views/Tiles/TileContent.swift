@@ -37,7 +37,17 @@ struct TileContent: View {
                     .background { SkyBackground() }
             }
         case .inbox?:
-            InboxView()
+            // the list it names (James, thread 5179 [12954]): Telemetry is the Mac's
+            switch panel.content?.shownList ?? .inbox {
+            case .inbox: InboxView()
+            case .needsYou: NeedsYouView()
+            case .machines: MachinesView()
+            case .usage:
+                ContentUnavailableView("Telemetry is on the Mac", systemImage: PanelList.usage.symbol,
+                                       description: Text("This panel shows Telemetry in the Mac app."))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background { SkyBackground() }
+            }
         case .extensions?:
             // the extensions manager (James, thread 9921 [12540]), on its page for a link's `listing`
             ExtensionsManager(start: panel.content?.listing, focusWhen: false,
@@ -92,7 +102,7 @@ enum TileTitles {
         case .pane:
             let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
             return open?.title ?? content.pane?.raw["extension"]?.string?.capitalized ?? content.kind.title
-        default: return content.kind.title
+        default: return content.label         // an Inbox panel's list: Needs you, Machines
         }
     }
 }
@@ -125,6 +135,15 @@ struct TileChooser: View {
 
     static let kinds: [PanelKind] = [.thread, .project, .inbox, .terminal, .accounts, .extensions]
 
+    /// What a new panel can hold, as "What goes here?", Show Here and the + menu list it: the kinds, with the Inbox
+    /// panel's Needs you and Machines after the Inbox (James, thread 5179 [12954]; Telemetry is the Mac's). The ring
+    /// (TileRing, 8 slices) keeps to the kinds.
+    static let contents: [PanelContent] = kinds.flatMap { kind in
+        kind == .inbox ? [PanelList.inbox, .needsYou, .machines].map(PanelContent.list) : [PanelContent(kind: kind)]
+    }
+
+    static func id(_ c: PanelContent) -> String { c.list.map { "list:\($0.rawValue)" } ?? "kind:\(c.kind.rawValue)" }
+
     var body: some View {
         VStack(spacing: Space.m) {
             KeyPicker(title: "What goes here?", prompt: "Find what goes here", rows: rows, numbered: true, focusWhen: false,
@@ -140,14 +159,14 @@ struct TileChooser: View {
 
     /// the app's own kinds, then extensions' panes that open by hand (opens "menu") where a node runs them
     private var rows: [KeyPick] {
-        Self.kinds.map { KeyPick(id: "kind:\($0.rawValue)", title: $0.title, mark: .symbol($0.symbol)) }
+        Self.contents.map { KeyPick(id: Self.id($0), title: $0.label, mark: .symbol($0.symbol)) }
             + ExtensionPanes.menu.map { KeyPick(id: "menu:\($0.id)", title: $0.title, detail: $0.ext, mark: .symbol(PanelKind.pane.symbol)) }
     }
 
     private func choose(_ r: KeyPick) {
         withAnimation(.snappy(duration: 0.2)) {
-            if let kind = Self.kinds.first(where: { "kind:\($0.rawValue)" == r.id }) {
-                tiles.set(panel.id, content: PanelContent(kind: kind))
+            if let content = Self.contents.first(where: { Self.id($0) == r.id }) {
+                tiles.set(panel.id, content: content)
             } else if let pick = ExtensionPanes.menu.first(where: { "menu:\($0.id)" == r.id }) {
                 tiles.set(panel.id, content: PanelContent(kind: .pane, pane: pick.spec))
             }
@@ -162,8 +181,8 @@ struct NewPaneMenu: View {
 
     var body: some View {
         Menu {
-            ForEach(TileChooser.kinds.filter { $0 != .thread || !tiles.stacked }, id: \.self) { kind in
-                Button { open(PanelContent(kind: kind)) } label: { Label(kind.title, systemImage: kind.symbol) }
+            ForEach(TileChooser.contents.filter { $0.kind != .thread || !tiles.stacked }, id: \.self) { content in
+                Button { open(content) } label: { Label(content.label, systemImage: content.symbol) }
             }
             ForEach(ExtensionPanes.menu) { pick in
                 Button { open(PanelContent(kind: .pane, pane: pick.spec)) } label: { Label(pick.title, systemImage: PanelKind.pane.symbol) }

@@ -10,11 +10,18 @@ final class TourUITests: XCTestCase {
     private var env: [String: String] { ProcessInfo.processInfo.environment }
     private var phone: Bool { UIDevice.current.userInterfaceIdiom == .phone }
 
+    /// Each test from an empty saved layout, not another's tiles (loupe, thread 9921 [13138]).
+    override func setUp() {
+        super.setUp()
+        if let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] { resetLayout(server: server, token: token) }
+    }
+
     private func launch() throws -> XCUIApplication {
         guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else {
             throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER and TEST_RUNNER_DAILIES_TOKEN")
         }
         let app = XCUIApplication()
+        setSidebarItems(testedTabs, server: server, token: token)
         app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token]
         if let size = env["TOUR_TEXT"] { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launch()
