@@ -3,8 +3,8 @@ in core (GitHub, whose webhooks arrive with every machine off) or on nodes (Reso
 Spacesheep, and behaviours, whose text a node adds to its runs' prompts; James, [3295]), and some
 have a sign-in of their own. Here:
 
-- **The workspace's list,** what Settings › Extensions shows: core's catalogue (registry.py, and the
-  workspace's from their own repos, extension_releases.py), the workspace's MCP servers (kind `mcp`,
+- **The workspace's list,** what Settings › Extensions shows: its catalogue (extensions from their own repos,
+  extension_releases.py), core's GitHub (registry.py), the workspace's MCP servers (kind `mcp`,
   mcp_servers.py; James, thread 10562 [10780]), the coding clients agents run on (kind `client`: James, thread 10399
   [10869]; each node installs one from npm itself), the nodes that run each, from the stream and from the Python
   nodes' heartbeats, where each is meant to be (`scope`, ext_scope.py), whether it's signed in, and what
@@ -22,8 +22,6 @@ from __future__ import annotations
 import asyncio
 import sqlite3
 import time
-from functools import lru_cache
-from pathlib import Path
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 from pydantic import BaseModel, Field
@@ -59,8 +57,8 @@ def extension_out(m, source: dict | None = None) -> ExtensionOut:
 @router.get("/extensions", response_model=list[ExtensionOut], tags=["extensions"])
 def list_extensions(request: Request, p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
     """Every extension the caller can install: what it adds (commands, tools for agents) and its
-    settings, as a JSON Schema the apps draw as a form. Core's own, then those from their own repos
-    in the caller's workspaces (MB-37), each with its `source`. `version` is the latest."""
+    settings, as a JSON Schema the apps draw as a form: those from their own repos in the caller's
+    workspaces (MB-37), each with its `source`. `version` is the latest."""
     got = extension_releases.manifests(request.app.state.ctx.registry, c, member_id=p.member_id)
     return [extension_out(m, source) for m, source in got.values()]
 
@@ -255,72 +253,38 @@ def list_workspace_extensions(request: Request, w: Workspace = Depends(workspace
 
 # ---------------------------------------------------------------- installing one on a machine
 
-def _folder(request: Request, ext: str) -> tuple[object, Path]:
-    registry = getattr(request.app.state.ctx, "registry", None)
-    m = registry.manifests.get(ext) if registry else None
-    if m is None or registry.path is None:
-        raise not_found("extension")
-    for f in sorted(Path(registry.path).glob("*/extension.toml")):
-        try:
-            if manifest.load(f).extension.id == ext:
-                return m, f.parent
-        except (manifest.ManifestError, OSError):
-            continue
-    raise not_found("extension")
-
-
-@lru_cache(maxsize=16)
-def _pack(folder: str, version: str) -> tuple[bytes, str]:
-    """The extension's folder as a .tar.gz, the same bytes every time for the same files (sorted, no
-    times or owners), so its SHA-256 names it. Caches and environments are left out."""
-    return extension_releases.pack(extension_releases.folder_files(Path(folder)))
-
-
 @router.get("/extensions/{ext}/package", tags=["extensions"], response_class=Response,
             responses={200: {"content": {"application/gzip": {}}}})
 def extension_package(ext: str, request: Request, version: str | None = None,
                       platform: str | None = Query(None, pattern=r"^[a-z0-9_]{1,16}-[a-z0-9_]{1,16}$",
                                                    examples=["macos-arm64"]),
                       p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
-    """An extension's package: one core ships, its folder as a .tar.gz, else the newest release core
-    keeps from its own repo for one of the caller's workspaces (MB-37), or the release `version` names
-    (`pointman add rota==0.3.0`). A compiled one (`runtime = "binary"`) has a package per platform:
+    """An extension's package: the newest release core keeps from its own repo for one of the caller's
+    workspaces (MB-37), or the release `version` names (`pointman add rota==0.3.0`). A compiled one (`runtime = "binary"`) has a package per platform:
     `platform` (the node's own, as `macos-arm64`) picks one, and one with no build for it is a 404 that
     says which it has; others ignore it. Its SHA-256 is in `X-MB-SHA256`, its version in
     `X-MB-Version` and a build's platform in `X-MB-Platform`. A node installs from it, after checking
     the hash."""
-    registry = getattr(request.app.state.ctx, "registry", None)
     build = ""
-    client = ApiError(400, "invalid_request", f"{ext} is a client: each node installs it from npm (`pm add {ext}`)")
-    if registry is not None and ext in registry.manifests:
-        if registry.manifests[ext].client is not None:
-            raise client
-        m, folder = _folder(request, ext)
-        if version and version != m.extension.version:
-            raise not_found("extension version")        # core ships one version of its own
-        version = m.extension.version
-        data, sha = _pack(str(folder), version)
+    got = extension_releases.catalogue(c, member_id=p.member_id, only=(ext, version) if version else None).get(ext)
+    if got is None or ext in extension_releases.taken(getattr(request.app.state.ctx, "registry", None)):
+        raise not_found("extension")
+    if got.manifest.client is not None:
+        raise ApiError(400, "invalid_request", f"{ext} is a client: each node installs it from npm (`pm add {ext}`)")
+    version = got.manifest.extension.version
+    if got.manifest.binary:
+        builds = got.source.get("builds") or {}         # none: kept as source before builds were
+        has = ", ".join(builds) or "none"
+        if not platform:
+            raise ApiError(400, "invalid_request", f"{ext} is compiled: say which platform's build "
+                                                   f"(platform: {has})", more={"platforms": list(builds)})
+        if platform not in builds:
+            raise ApiError(404, "not_found", f"{ext} {version} has no build for {platform}: it has {has}",
+                           more={"platforms": list(builds)})
+        build, sha = platform, builds[platform]
     else:
-        got = extension_releases.catalogue(c, member_id=p.member_id,
-                                           only=(ext, version) if version else None).get(ext)
-        if got is None or ext in extension_releases.taken(registry):
-            raise not_found("extension")
-        if got.manifest.client is not None:            # codex, from its own repo
-            raise client
-        version = got.manifest.extension.version
-        if got.manifest.binary:
-            builds = got.source.get("builds") or {}         # none: kept as source before builds were
-            has = ", ".join(builds) or "none"
-            if not platform:
-                raise ApiError(400, "invalid_request", f"{ext} is compiled: say which platform's build "
-                                                       f"(platform: {has})", more={"platforms": list(builds)})
-            if platform not in builds:
-                raise ApiError(404, "not_found", f"{ext} {version} has no build for {platform}: it has {has}",
-                               more={"platforms": list(builds)})
-            build, sha = platform, builds[platform]
-        else:
-            sha = got.source["sha256"]
-        data = extension_releases.package(c, got, build)
+        sha = got.source["sha256"]
+    data = extension_releases.package(c, got, build)
     name = f"{ext}-{version}-{build}" if build else f"{ext}-{version}"
     return Response(data, media_type="application/gzip", headers={
         "X-MB-SHA256": sha, "X-MB-Version": version, **({"X-MB-Platform": build} if build else {}),
@@ -330,12 +294,9 @@ def extension_package(ext: str, request: Request, version: str | None = None,
 @router.get("/extensions/{ext}/versions", tags=["extensions"])
 def extension_versions(ext: str, request: Request, p=Depends(caller), c: sqlite3.Connection = Depends(conn)) -> dict:
     """Every version of an extension the caller can install, newest first: core keeps each release from
-    its own repo, and ships one of its own. What `pointman add rota>=0.4,<1` picks from, as uv does."""
-    registry = getattr(request.app.state.ctx, "registry", None)
-    if registry is not None and ext in registry.manifests:
-        return {"id": ext, "versions": [registry.manifests[ext].extension.version]}
+    its own repo. What `pointman add rota>=0.4,<1` picks from, as uv does."""
     got = extension_releases.versions(c, member_id=p.member_id).get(ext)
-    if not got or ext in extension_releases.taken(registry):
+    if not got or ext in extension_releases.taken(getattr(request.app.state.ctx, "registry", None)):
         raise not_found("extension")
     return {"id": ext, "versions": got}
 

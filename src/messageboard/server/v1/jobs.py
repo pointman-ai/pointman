@@ -96,7 +96,7 @@ def new_job(body: NewJob, request: Request, idempotency_key: str | None = Header
     ctx = request.app.state.ctx
     if w.role == "guest":
         raise ApiError(403, "forbidden", "guests can't ask machines for work")
-    # an extension's commands, core's own or from its own repo (rota.status: MB-44's buttons, MB-276)
+    # an extension's commands, from its own repo (rota.status: MB-44's buttons, MB-276)
     if body.kind.startswith(HIDDEN + terminals.CORE_KINDS) or (body.kind not in ctx.request_kinds
                                         and body.kind not in ext_commands.kinds(ctx.registry, c, w.id)):
         raise ApiError(400, "invalid_request", f"unknown kind {body.kind!r}: see GET /v1/extensions")

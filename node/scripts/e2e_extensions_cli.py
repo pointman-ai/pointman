@@ -6,8 +6,8 @@
 - Each command runs on one in Rust and on the other in Python: the exit code and printed lines must match,
   the machines' folders and job ids aside, and in the end their files must match too (what's installed,
   enabled.json, requirements.json, failed.json, node-allow.toml).
-- The catalogue is core's own, from tests/fixtures/extensions (copies of blender, resolve, …, whose own repos release
-  them): nothing comes from GitHub.
+- The catalogue is tests/fixtures/extensions' (copies of blender, resolve, …, as their own repos release them), put
+  in by local_core.py: nothing comes from GitHub.
 
 Never touches the production core, this machine's node, its services or its Keychain: each command runs
 with a scratch home, and fakes of uv, launchctl, systemctl, security and claude first on its PATH.

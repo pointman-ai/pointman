@@ -3,35 +3,22 @@
 put a behaviour on its list, it on one of the workspace's MCP servers, or a claude.ai connector on its list. Owners
 and admins only; anything for a whole node is pointed at `pm add`."""
 
-import shutil
-from pathlib import Path
-
 import pytest
 
-from messageboard.server.registry import Registry
+from tests.conftest import put_in_catalogue
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_integrations import SHEEP
 from tests.test_server import make_token
 from tests.test_v1 import app_token
 
-BUILT_IN = Path(__file__).resolve().parent / "fixtures" / "extensions"
-
-
 @pytest.fixture
-def catalogue(env, tmp_path):  # noqa: F811
-    """Blender, an MCP server's extension (sheep), and a behaviour, terse, as core's own."""
-    folder = tmp_path / "extensions"
-    shutil.copytree(BUILT_IN / "blender", folder / "blender")
-    (folder / "sheep").mkdir(parents=True)
-    (folder / "sheep" / "extension.toml").write_text(SHEEP)
-    (folder / "terse").mkdir(parents=True)
-    (folder / "terse" / "SKILL.md").write_text("Say less.\n")
-    (folder / "terse" / "extension.toml").write_text(
+def catalogue(env):  # noqa: F811
+    """Beside the workspace's defaults (Blender, the behaviours spacesheep and walkthrough), an MCP server's
+    extension (sheep) and a behaviour, terse."""
+    put_in_catalogue(env["data"] / "board.db", {"extension.toml": SHEEP})
+    put_in_catalogue(env["data"] / "board.db", {"SKILL.md": "Say less.\n", "extension.toml": (
         '[extension]\nid = "terse"\nname = "Terse"\nversion = "0.1.0"\npublisher = "aurelio"\n'
-        'summary = "Short answers."\n\n[behavior]\n')
-    registry = Registry(folder)
-    env["app"].state.ctx.registry = registry
-    next(r.app for r in env["app"].routes if getattr(r, "path", "") == "/v1").state.ctx.registry = registry
+        'summary = "Short answers."\n\n[behavior]\n')})
     return env
 
 

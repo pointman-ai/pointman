@@ -75,17 +75,19 @@ def test_a_service_runs_in_core_and_says_what_its_links_show():
         parse(MINIMAL.replace('platforms = ["macos-arm64"]\n', ""))
 
 
-def test_the_registry_keeps_services_apart(tmp_path):
+def test_the_registry_has_core_s_services_only(tmp_path, caplog):
     from messageboard.server.registry import Registry
 
-    # core's own folder has only its services now: Blender and the rest come from their own repos (thread 9921 [12842])
     r = Registry(ROOT / "extensions")
-    assert set(r.services) == {"github"} and r.manifests == {}
+    assert set(r.services) == {"github"} and not hasattr(r, "manifests")
     assert r.links("github", "pull") == ["state", "number", "checks", "lines"] and r.links("github", "release") is None
+    # one that runs on nodes comes from its own repo: put back in the folder, it's left out and takes no id
+    # (thread 9921 [12842])
     shutil.copytree(ROOT / "extensions" / "github", tmp_path / "github")
     shutil.copytree(FIXTURES / "blender", tmp_path / "blender")
     r = Registry(tmp_path)
-    assert set(r.services) == {"github"} and set(r.manifests) == {"blender"}
+    assert set(r.services) == {"github"}
+    assert "blender/extension.toml left out: it runs on nodes, so it comes from its own repo" in caplog.text
 
 
 @pytest.mark.parametrize("ext", ["resolve", "blender"])

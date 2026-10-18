@@ -24,7 +24,7 @@ import time
 from pathlib import Path
 
 # nothing a local core does may reach a real service: no push, search, routing or bucket settings, and no default
-# extensions fetched from GitHub (--extensions gives it some of its own)
+# extensions fetched from GitHub (--extensions puts some in its catalogue)
 for key in list(os.environ):
     if key.startswith(("MB_", "DAILIES_")):
         del os.environ[key]
@@ -52,6 +52,25 @@ def make_token(data_dir: Path, name: str, role: str, kind: str) -> Path:
     path.write_text(token + "\n", encoding="utf-8")
     path.chmod(0o600)
     return path
+
+
+def catalogue_from(data_dir: Path, folder: Path) -> None:
+    """Each <folder>/<id>/ in the workspace's catalogue, as its pointman-ai/pointman-<id> release would be."""
+    from messageboard.extensions import manifest
+    from messageboard.server import extension_releases
+
+    conn = db.connect(data_dir / "board.db")
+    try:
+        for ext in sorted(p for p in folder.iterdir() if (p / "extension.toml").is_file()):
+            files = extension_releases.folder_files(ext)
+            toml = files["extension.toml"].decode("utf-8")
+            e = manifest.parse(toml, str(ext)).extension
+            rel = extension_releases.Release(e.id, f"pointman-ai/pointman-{e.id}", f"v{e.version}", "0" * 40,
+                                             e.version, toml, {"": extension_releases.pack(files)})
+            with db.transaction(conn):
+                extension_releases.keep(conn, 1, rel, None, "local")
+    finally:
+        conn.close()
 
 
 def fake_bucket() -> str:
@@ -83,16 +102,16 @@ def main() -> None:
                     help="a token to make, e.g. mac:daemon:agent or editor:member:agent (repeatable); "
                          "default: localnode:daemon:agent, scene:member:agent, james:admin:human")
     ap.add_argument("--s3", action="store_true", help="keep files in a fake bucket (moto) instead of the data dir")
-    ap.add_argument("--extensions", metavar="DIR", help="a folder of extensions (<id>/extension.toml) core ships as its "
-                                                         "own, as MB_EXTENSIONS: tests/fixtures/extensions has Blender, "
-                                                         "Resolve and the rest")
+    ap.add_argument("--extensions", metavar="DIR", help="a folder of extensions (<id>/extension.toml) to put in the "
+                                                         "workspace's catalogue, as their repos' releases would: "
+                                                         "tests/fixtures/extensions has Blender, Resolve and the rest")
     a = ap.parse_args()
-    if a.extensions:
-        os.environ["MB_EXTENSIONS"] = str(Path(a.extensions).resolve())
     data = Path(a.dir).resolve()
     data.mkdir(parents=True, exist_ok=True)
     bucket = fake_bucket() if a.s3 else None
     app = create_app(data)
+    if a.extensions:
+        catalogue_from(data, Path(a.extensions).resolve())
     wanted = [t.split(":") for t in a.token] or [["localnode", "daemon", "agent"], ["scene", "member", "agent"],
                                                   ["james", "admin", "human"]]
     files = {}

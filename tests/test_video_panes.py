@@ -16,6 +16,7 @@ from fastapi.testclient import TestClient
 from messageboard.extensions.manifest import parse
 from messageboard.server import db, panes
 from messageboard.server.app import create_app
+from tests.conftest import put_in_catalogue
 from tests.test_panes import claim
 from tests.test_server import make_token
 from tests.test_terminals import device, device_key, eventually, next_of, rows, sealed_key, sign, stream
@@ -71,7 +72,7 @@ def core(tmp_path, monkeypatch):
 
 def made(c, tmp_path) -> dict:
     """James's phone (a device's app, with its key registered), the Mac's node, and cam in the catalogue."""
-    c.app.state.ctx.registry.manifests["cam"] = parse(CAM)
+    put_in_catalogue(tmp_path / "board.db", {"extension.toml": CAM})
     james = make_token(tmp_path, "james", "admin")
     device(tmp_path, "james")
     k, public = device_key()

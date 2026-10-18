@@ -42,7 +42,7 @@ CORE_VERBS = {"github": github_watch.ACTIONS}
 
 
 def manifests(registry, conn, workspace_id: int) -> dict:
-    """Every extension the workspace can have: core's own and those from their own repos."""
+    """Every extension the workspace can have: those in its catalogue, from their own repos."""
     return {i: m for i, (m, _) in extension_releases.manifests(registry, conn, workspace_id=workspace_id).items()}
 
 

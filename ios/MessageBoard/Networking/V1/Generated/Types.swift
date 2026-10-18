@@ -39,8 +39,8 @@ internal protocol APIProtocol: Sendable {
     /// List Extensions
     ///
     /// Every extension the caller can install: what it adds (commands, tools for agents) and its
-    /// settings, as a JSON Schema the apps draw as a form. Core's own, then those from their own repos
-    /// in the caller's workspaces (MB-37), each with its `source`. `version` is the latest.
+    /// settings, as a JSON Schema the apps draw as a form: those from their own repos in the caller's
+    /// workspaces (MB-37), each with its `source`. `version` is the latest.
     ///
     /// - Remark: HTTP `GET /extensions`.
     /// - Remark: Generated from `#/paths//extensions/get(listExtensions)`.
@@ -54,9 +54,8 @@ internal protocol APIProtocol: Sendable {
     func extensionsDetect(_ input: Operations.ExtensionsDetect.Input) async throws -> Operations.ExtensionsDetect.Output
     /// Extension Package
     ///
-    /// An extension's package: one core ships, its folder as a .tar.gz, else the newest release core
-    /// keeps from its own repo for one of the caller's workspaces (MB-37), or the release `version` names
-    /// (`pointman add rota==0.3.0`). A compiled one (`runtime = "binary"`) has a package per platform:
+    /// An extension's package: the newest release core keeps from its own repo for one of the caller's
+    /// workspaces (MB-37), or the release `version` names (`pointman add rota==0.3.0`). A compiled one (`runtime = "binary"`) has a package per platform:
     /// `platform` (the node's own, as `macos-arm64`) picks one, and one with no build for it is a 404 that
     /// says which it has; others ignore it. Its SHA-256 is in `X-MB-SHA256`, its version in
     /// `X-MB-Version` and a build's platform in `X-MB-Platform`. A node installs from it, after checking
@@ -68,7 +67,7 @@ internal protocol APIProtocol: Sendable {
     /// Extension Versions
     ///
     /// Every version of an extension the caller can install, newest first: core keeps each release from
-    /// its own repo, and ships one of its own. What `pointman add rota>=0.4,<1` picks from, as uv does.
+    /// its own repo. What `pointman add rota>=0.4,<1` picks from, as uv does.
     ///
     /// - Remark: HTTP `GET /extensions/{ext}/versions`.
     /// - Remark: Generated from `#/paths//extensions/{ext}/versions/get(extensionVersions)`.
@@ -1648,8 +1647,8 @@ extension APIProtocol {
     /// List Extensions
     ///
     /// Every extension the caller can install: what it adds (commands, tools for agents) and its
-    /// settings, as a JSON Schema the apps draw as a form. Core's own, then those from their own repos
-    /// in the caller's workspaces (MB-37), each with its `source`. `version` is the latest.
+    /// settings, as a JSON Schema the apps draw as a form: those from their own repos in the caller's
+    /// workspaces (MB-37), each with its `source`. `version` is the latest.
     ///
     /// - Remark: HTTP `GET /extensions`.
     /// - Remark: Generated from `#/paths//extensions/get(listExtensions)`.
@@ -1667,9 +1666,8 @@ extension APIProtocol {
     }
     /// Extension Package
     ///
-    /// An extension's package: one core ships, its folder as a .tar.gz, else the newest release core
-    /// keeps from its own repo for one of the caller's workspaces (MB-37), or the release `version` names
-    /// (`pointman add rota==0.3.0`). A compiled one (`runtime = "binary"`) has a package per platform:
+    /// An extension's package: the newest release core keeps from its own repo for one of the caller's
+    /// workspaces (MB-37), or the release `version` names (`pointman add rota==0.3.0`). A compiled one (`runtime = "binary"`) has a package per platform:
     /// `platform` (the node's own, as `macos-arm64`) picks one, and one with no build for it is a 404 that
     /// says which it has; others ignore it. Its SHA-256 is in `X-MB-SHA256`, its version in
     /// `X-MB-Version` and a build's platform in `X-MB-Platform`. A node installs from it, after checking
@@ -1691,7 +1689,7 @@ extension APIProtocol {
     /// Extension Versions
     ///
     /// Every version of an extension the caller can install, newest first: core keeps each release from
-    /// its own repo, and ships one of its own. What `pointman add rota>=0.4,<1` picks from, as uv does.
+    /// its own repo. What `pointman add rota>=0.4,<1` picks from, as uv does.
     ///
     /// - Remark: HTTP `GET /extensions/{ext}/versions`.
     /// - Remark: Generated from `#/paths//extensions/{ext}/versions/get(extensionVersions)`.

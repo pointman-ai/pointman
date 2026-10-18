@@ -87,27 +87,41 @@ def _no_real_services(monkeypatch):
 FIXTURES = Path(__file__).resolve().parent / "fixtures" / "extensions"
 
 
+def put_in_catalogue(db_path, files: dict, workspace_id: int = 1, repo: str | None = None, via: str = "test") -> str:
+    """An extension in a workspace's catalogue as its repo's release puts it there (extension_releases.keep), by
+    nobody: `files` (path → text or bytes) with its extension.toml at the top, from pointman-ai/pointman-<id> unless
+    `repo` says. Extensions that run on nodes only come so (core's folder has its services alone). Returns its id."""
+    from messageboard.extensions import manifest
+    from messageboard.server import db, extension_releases
+
+    raw = {k: v.encode() if isinstance(v, str) else v for k, v in files.items()}
+    toml = raw["extension.toml"].decode("utf-8")
+    e = manifest.parse(toml, "extension.toml").extension
+    rel = extension_releases.Release(e.id, repo or f"pointman-ai/pointman-{e.id}", f"v{e.version}", "0" * 40,
+                                     e.version, toml, {"": extension_releases.pack(raw)})
+    conn = db.connect(db_path)
+    try:
+        with db.transaction(conn):
+            extension_releases.keep(conn, workspace_id, rel, None, via)
+    finally:
+        conn.close()
+    return e.id
+
+
 def seed_defaults(db_path, workspace_id: int = 1) -> None:
     """The default extensions in a workspace's catalogue, as core's fill puts their repos' releases there
     (extension_releases.fill; thread 9921 [12842]), from tests/fixtures/extensions/: copies of their folders at the
     versions first released. The template's workspace has them, so every test board's does."""
-    from messageboard.extensions import manifest
     from messageboard.server import db, extension_releases
 
-    conn = db.connect(db_path)
-    try:
-        for folder in sorted(p for p in FIXTURES.iterdir() if (p / "extension.toml").is_file()):
-            files = extension_releases.folder_files(folder)
-            toml = files["extension.toml"].decode("utf-8")
-            e = manifest.parse(toml, str(folder)).extension
-            rel = extension_releases.Release(e.id, f"pointman-ai/pointman-{e.id}", f"v{e.version}", "0" * 40, e.version,
-                                             toml, {"": extension_releases.pack(files)})
-            with db.transaction(conn):
-                extension_releases.keep(conn, workspace_id, rel, None, "default")
-                conn.execute("INSERT INTO extension_defaults (workspace_id, ext, added_at) VALUES (?, ?, ?) "
-                             "ON CONFLICT DO NOTHING", (workspace_id, e.id, db.now()))
-    finally:
-        conn.close()
+    for folder in sorted(p for p in FIXTURES.iterdir() if (p / "extension.toml").is_file()):
+        ext = put_in_catalogue(db_path, extension_releases.folder_files(folder), workspace_id, via="default")
+        conn = db.connect(db_path)
+        try:
+            conn.execute("INSERT INTO extension_defaults (workspace_id, ext, added_at) VALUES (?, ?, ?) "
+                         "ON CONFLICT DO NOTHING", (workspace_id, ext, db.now()))
+        finally:
+            conn.close()
 
 
 @pytest.fixture(autouse=True)

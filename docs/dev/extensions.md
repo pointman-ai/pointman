@@ -492,7 +492,10 @@ How the node passes the process's life on to core ([`stream.md`](stream.md)):
 
 shipwright's part; what it needs from the manifest:
 
-- **The catalogue:** every signed extension version core knows, from its `extension.toml`.
+- **The catalogue:** each workspace's, every extension version from its own repo (below, "Packaging and trust").
+  Core's own folder (`MB_EXTENSIONS`, the image's `extensions/`) holds only its services, GitHub's manifest: the
+  registry leaves out, with a warning, any manifest there that runs on nodes, so no folder takes an id (thread
+  9921 [12842]).
 - **Per node:** each extension installed, its version, state (`installing`, `running`, `failed`,
   `off`), settings, and its latest events. The node reports these in `hello`, then in `update`
   when one changes; `/api/nodes` shows them.
@@ -501,8 +504,8 @@ shipwright's part; what it needs from the manifest:
 - **Routing:** the stream's `hello` gains `extensions: [{id, version, state}]`, and its `kinds` include
   each running extension's command kinds. Core sends a command only to a node that has it running,
   is on the machine the request names (if it names one), and meets `ready_when`. The stream already
-  takes any kind a node declares; only `POST /api/requests` checks a fixed set (`REQUEST_KINDS` in
-  `app.py`), which should come to include the registered manifests' command kinds.
+  takes any kind a node declares; `POST /api/requests` and `POST …/jobs` take the built-in kinds
+  (`REQUEST_KINDS` in `app.py`) and the command kinds of the workspace's extensions (`ext_commands.kinds`).
 - **Agent tools:** each call becomes a request in core's log like any other: logged, with a person
   behind it. **Today** every agent has two tools for all extensions, so their tool lists don't grow
   with each one: `run_on_machine(command, params, machine, thread_id)`, whose description lists the
@@ -532,16 +535,15 @@ shipwright's part; what it needs from the manifest:
   for the same files (sorted, no times or owners), so its SHA-256 names it.
 - **Core serves every package:** `GET /v1/extensions/{id}/package` gives the package with its hash
   (`X-MB-SHA256`) and version (`X-MB-Version`): the newest release core keeps from the extension's own repo for
-  one of the caller's workspaces (or one core ships in the folder `MB_EXTENSIONS` names: only its services, GitHub,
-  in production). A client's is refused: each node installs it from npm. A [compiled one](#compiled-extensions) has a package per platform, and `?platform=`
+  one of the caller's workspaces. A client's is refused: each node installs it from npm. A [compiled one](#compiled-extensions) has a package per platform, and `?platform=`
   picks the node's. A node checks the hash before unpacking and refuses anything else. The trust root is
   core itself, over TLS with the node's token, as for every command the node takes from it.
 - **Extensions from their own repos (MB-37):** core fetches a release through the workspace's
   GitHub App and nodes never fetch from GitHub: repos may be private, nodes have no GitHub
   credentials, and a tag can be moved. Core checks the release's extension.toml: the id must be
   the repo's (`pointman-<id>`) and the version the tag's, it must have a `[run]` or a `[behavior]` (a
-  service runs in core, so only core's own are services), and it can't take a name core ships.
-  Core then packs it the way it packs its own: sorted, no times or owners, gzip header included,
+  service runs in core, so only core's own are services), and it can't take a service's name.
+  Core then packs it: sorted, no times or owners, gzip header included,
   so the same files give the same hash. The tag, commit and hash are kept with it. A version is
   kept once, so a moved tag can't change what a version is. Each workspace sees only its own:
   `GET /v1/extensions` lists them with their `source` (repo, tag, commit, sha256), and health's

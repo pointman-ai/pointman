@@ -40,8 +40,8 @@ def core_health(request: Request):
 
 
 def catalogue(request: Request, c, workspace_id: int) -> dict[str, str]:
-    """What core says is latest: each extension's version in the workspace's catalogue, core's own and
-    those from their own repos (MB-37)."""
+    """What core says is latest: each extension's version in the workspace's catalogue, from their own repos
+    (MB-37)."""
     reg = getattr(request.app.state.ctx, "registry", None)
     return {i: m.extension.version for i, (m, _) in
             extension_releases.manifests(reg, c, workspace_id=workspace_id).items() if m.extension.version}

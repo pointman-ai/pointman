@@ -1,10 +1,9 @@
-"""Core's registry of extensions (docs/dev/extensions.md, patchbay's manifests in extensions/*/).
+"""Core's services (docs/dev/extensions.md): the extensions that run in core, not on nodes (GitHub), from
+the extension.toml files in its extensions/ folder.
 
-- **The catalogue:** every extension.toml core ships with, checked (extensions.manifest) when core
-  starts. A manifest that doesn't check is left out and logged, never fatal. Core's own folder has only
-  its services now (GitHub): the extensions it used to ship (Blender, Resolve, the clients, the behaviours)
-  are released from their own repos, and every workspace's catalogue has them (extension_releases.fill;
-  thread 9921 [12842]).
+- **Services only:** each manifest is checked (extensions.manifest) when core starts; one that doesn't check is
+  left out and logged, never fatal. So is one that runs on nodes: those come from their own repos, into each
+  workspace's catalogue (extension_releases.py), so a folder that came back takes no id (thread 9921 [12842]).
 - **Request kinds:** core takes the built-in kinds plus every command kind a workspace's extensions have
   (ext_commands.kinds: resolve.render, blender.render…), so an extension's commands need no change to core.
 - **What each node has:** a node on the stream reports its extensions and their state (stream.py);
@@ -33,8 +32,7 @@ def folder() -> Path | None:
 class Registry:
     def __init__(self, path: Path | None = None):
         self.path = path if path is not None else folder()
-        self.manifests: dict[str, manifest.Manifest] = {}
-        # services run in core, not on nodes (GitHub): kept apart, so nothing offers to install or route to them
+        # services run in core, not on nodes (GitHub): nothing offers to install or route to them
         self.services: dict[str, manifest.Manifest] = {}
         if self.path is None:
             return
@@ -44,8 +42,12 @@ class Registry:
             except (manifest.ManifestError, ValueError, OSError) as e:
                 log.warning("extensions: %s left out: %s", f, e)
                 continue
-            (self.services if m.service else self.manifests)[m.extension.id] = m
-        log.info("extensions: %s; services: %s", ", ".join(self.manifests) or "none", ", ".join(self.services) or "none")
+            if not m.service:
+                log.warning("extensions: %s left out: it runs on nodes, so it comes from its own repo "
+                            "(pointman add <owner>/pointman-%s)", f, m.extension.id)
+                continue
+            self.services[m.extension.id] = m
+        log.info("extensions: services: %s", ", ".join(self.services) or "none")
 
     def links(self, service: str, kind: str) -> list[str] | None:
         """What a service's link of this kind shows, in order ([[links]] in its extension.toml)."""

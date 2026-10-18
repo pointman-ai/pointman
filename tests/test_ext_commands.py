@@ -7,7 +7,7 @@ from pathlib import Path
 import pytest
 
 from messageboard.extensions import manifest
-from messageboard.server.registry import Registry
+from tests.conftest import put_in_catalogue
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_charts import loss_spec
 from tests.test_v1 import app_token
@@ -113,13 +113,8 @@ def test_a_command_opens_a_form(tmp_path):
 
 
 @pytest.fixture
-def tally(env, tmp_path):  # noqa: F811
-    folder = tmp_path / "extensions"
-    (folder / "tally").mkdir(parents=True)
-    (folder / "tally" / "extension.toml").write_text(TALLY)
-    registry = Registry(folder)
-    env["app"].state.ctx.registry = registry
-    next(r.app for r in env["app"].routes if getattr(r, "path", "") == "/v1").state.ctx.registry = registry
+def tally(env):  # noqa: F811
+    put_in_catalogue(env["data"] / "board.db", {"extension.toml": TALLY})
     env["iphone"] = app_token(env["data"], "james", "iPhone")
     return env
 
@@ -161,12 +156,10 @@ def test_the_menu_lists_it_where_its_installed(tally):
     assert e["args"][1]["optional"] is False and e["args"][1]["hint"] == "how much"
 
 
-def test_the_menu_says_which_form_a_verb_opens(tally, tmp_path):
-    folder = tmp_path / "extensions"
-    (folder / "tally" / "extension.toml").write_text(TALLY + ACCOUNTS)
-    registry = Registry(folder)
-    tally["app"].state.ctx.registry = registry
-    next(r.app for r in tally["app"].routes if getattr(r, "path", "") == "/v1").state.ctx.registry = registry
+def test_the_menu_says_which_form_a_verb_opens(tally):
+    # its next release has the form
+    put_in_catalogue(tally["data"] / "board.db",
+                     {"extension.toml": (TALLY + ACCOUNTS).replace('version = "0.1.0"', 'version = "0.2.0"', 1)})
     installed(tally)
     e = next(x for x in tally["client"].get("/v1/workspaces/ws_1/commands", headers=tally["iphone"]).json()
              if x["name"] == "tally")
@@ -271,16 +264,11 @@ def test_a_panel_on_the_telemetry_board(tally):
                   headers=tally["mac"]).json() is None
 
 
-def test_run_on_machine_takes_a_catalogue_extensions_commands(tally, monkeypatch):
+def test_run_on_machine_takes_a_catalogue_extensions_commands(tally):
     """Agents' run_on_machine looks the command up in the workspace's extensions when it's called, not
-    only core's own when core started (MB-276: rota's commands were "no command")."""
-    from messageboard.server import ext_commands
+    only those core knew when it started (MB-276: rota's commands were "no command"): tally came after."""
     from tests.test_board import call
 
-    real = ext_commands.manifests
-    registry = tally["app"].state.ctx.registry
-    tally_m = registry.manifests.pop("tally")              # not core's own: only the catalogue has it
-    monkeypatch.setattr(ext_commands, "manifests", lambda reg, conn, ws: {**real(reg, conn, ws), "tally": tally_m})
     text, err = call(tally["client"], tally["scene"], "run_on_machine", command="tally.bump", params={"by": 2})
     assert not err and "tally.bump queued" in text, text
 

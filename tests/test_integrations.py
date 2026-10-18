@@ -1,8 +1,8 @@
 """A workspace's extensions in one list (v1/extensions.py, MB-237), as Settings › Extensions shows them,
 and the old integrations list (v1/integrations.py), which answers as it did until the apps move."""
 
-from messageboard.extensions.manifest import parse
 from messageboard.server import db
+from tests.conftest import put_in_catalogue
 from tests.fake_waker import on_node
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
@@ -28,7 +28,7 @@ url = "https://mcp.example/mcp"
 
 
 def with_sheep(env):  # noqa: F811
-    env["app"].state.ctx.registry.manifests["sheep"] = parse(SHEEP)
+    put_in_catalogue(env["data"] / "board.db", {"extension.toml": SHEEP})
 
 
 def test_the_list(env, monkeypatch):  # noqa: F811
@@ -87,19 +87,12 @@ def test_the_list(env, monkeypatch):  # noqa: F811
     assert gh["detail"]["follows"][0]["repo"] == "jamescalam/message-board"
 
 
-def test_behaviours_run_on_nodes_for_the_agents_they_are_on_for(env, tmp_path):  # noqa: F811
-    from messageboard.server.registry import Registry
-
+def test_behaviours_run_on_nodes_for_the_agents_they_are_on_for(env):  # noqa: F811
     c = env["client"]
     james = app_token(env["data"], "james", "iPhone")
-    folder = tmp_path / "extensions" / "terse"
-    folder.mkdir(parents=True)
-    (folder / "SKILL.md").write_text("Say less.\n")
-    (folder / "extension.toml").write_text('[extension]\nid = "terse"\nname = "Terse"\nversion = "0.1.0"\n'
-                                           'publisher = "aurelio"\nsummary = "Short answers."\n\n[behavior]\n')
-    registry = Registry(tmp_path / "extensions")
-    env["app"].state.ctx.registry = registry
-    next(r.app for r in env["app"].routes if getattr(r, "path", "") == "/v1").state.ctx.registry = registry
+    put_in_catalogue(env["data"] / "board.db", {"SKILL.md": "Say less.\n", "extension.toml": (
+        '[extension]\nid = "terse"\nname = "Terse"\nversion = "0.1.0"\npublisher = "aurelio"\n'
+        'summary = "Short answers."\n\n[behavior]\n')})
 
     def terse() -> dict:
         return next(i for i in c.get("/v1/workspaces/ws_1/extensions", headers=james).json() if i["id"] == "terse")

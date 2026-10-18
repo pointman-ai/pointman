@@ -1,18 +1,17 @@
 """Extensions from their own repos (MB-37; docs/dev/extensions.md, "Packaging and trust"): a release of
 a `pointman-<id>` repo (`mb-<id>` before James's rename, thread 2255 [3392]) the workspace's GitHub App
-covers joins that workspace's catalogue, beside the extensions core ships with.
+covers joins that workspace's catalogue. Every extension that runs on nodes comes so: core ships only its
+services (registry.py), and none since its own extensions/ folder emptied (thread 9921 [12842]).
 
 - **Core fetches, nodes never do:** on GitHub's `release` delivery (`released`: not a draft or a
   prerelease), or when an owner adds one (`pointman add rota`, or its repo), core asks GitHub for the
   tag's commit and its tarball with the installation's token. Its extension.toml must check, have the
   repo's id and the tag's version, and run on a node (a service runs in core, so only core's own are).
-  Core packs it as it packs its own (`pack`): the same bytes for the same files, so the SHA-256 names
-  it. The tag, commit and hash are kept with the package, and a version once kept never changes, even
+  Core packs it (`pack`): the same bytes for the same files, so the SHA-256 names it. The tag, commit and hash are kept with the package, and a version once kept never changes, even
   if its tag is moved.
 - **Served only to that workspace:** `GET /v1/extensions/{id}/package` gives a caller its workspaces'
-  newest version (or the one `?version=` names: every version is kept), after core's own (a repo can't
-  take the name of one core ships). Nodes check the hash as before, and this
-  version is the `latest` node health compares with.
+  newest version (or the one `?version=` names: every version is kept); a repo can't take the name of a
+  service core runs. Nodes check the hash, and this version is the `latest` node health compares with.
 - **Compiled ones** (`[run] runtime = "binary"`, James, thread 2255 [3563]): the release carries one
   asset per platform its manifest lists, `<id>-<version>-<platform>.tar.gz`, with the extension's
   files at its top (extension.toml, the tag's own, and bin/<id>). Core fetches each through the App
@@ -86,7 +85,7 @@ class ReleaseError(Exception):
         self.status, self.code, self.more = status, code, more
 
 
-# ---------------------------------------------------------------- packing (core's own, and releases)
+# ---------------------------------------------------------------- packing
 
 def skipped(parts) -> bool:
     """Caches, environments and dotfiles (.github, .gitignore) aren't packed."""
@@ -94,6 +93,7 @@ def skipped(parts) -> bool:
 
 
 def folder_files(root: Path) -> dict[str, bytes]:
+    """A folder's files as a package holds them (tests' fixtures and a local core's: node/scripts/local_core.py)."""
     out = {}
     for path in sorted(root.rglob("*")):
         rel = path.relative_to(root)
@@ -449,7 +449,7 @@ def _repo_named(conn, workspace_id: int, ext: str, tag: str | None, taken) -> st
     has: the repo the catalogue has it from (a version pinned, `pointman add rota==0.5.0`, of one added
     by its repo), else a public one of an account MB_EXTENSION_OWNERS names that the App isn't on."""
     if ext in taken:
-        raise ReleaseError(f"{ext} is one core ships: it's in the catalogue already", 409)
+        raise ReleaseError(f"{ext} is one core ships: a repo can't take its name", 409)
     if ext in NODE_HALVES:
         return NODE_HALVES[ext]
     installed = [i["account"] for i in github_app.installations(conn, workspace_id) if i["suspended_at"] is None]
@@ -726,9 +726,9 @@ NODE_HALVES = {"github": "pointman-ai/pointman-github"}
 
 
 def taken(registry) -> set[str]:
-    """The names core ships (extensions and services): no repo takes one, but a service's machine half
-    (NODE_HALVES) takes its service's."""
-    return (set(registry.manifests) | set(registry.services)) - set(NODE_HALVES) if registry is not None else set()
+    """The names of the services core runs: no repo takes one, but a service's machine half (NODE_HALVES)
+    takes its service's."""
+    return set(registry.services) - set(NODE_HALVES) if registry is not None else set()
 
 
 def not_its(ext: str, repo: str) -> bool:
@@ -737,13 +737,9 @@ def not_its(ext: str, repo: str) -> bool:
 
 
 def manifests(registry, conn, *, workspace_id: int | None = None,
-              member_id: int | None = None) -> dict[str, tuple[manifest.Manifest, dict | None]]:
-    """Every extension a workspace (or a member's workspaces) can install: core's own, then those from
-    their own repos, each with its source (None for core's own)."""
-    out: dict[str, tuple[manifest.Manifest, dict | None]] = \
-        {i: (m, None) for i, m in (registry.manifests.items() if registry is not None else [])}
+              member_id: int | None = None) -> dict[str, tuple[manifest.Manifest, dict]]:
+    """Every extension a workspace (or a member's workspaces) can install, from its own repo: each one's newest
+    version and its source."""
     names = taken(registry)
-    for i, e in catalogue(conn, workspace_id=workspace_id, member_id=member_id).items():
-        if i not in names:
-            out[i] = (e.manifest, e.source)
-    return out
+    return {i: (e.manifest, e.source) for i, e in catalogue(conn, workspace_id=workspace_id,
+                                                            member_id=member_id).items() if i not in names}

@@ -2132,8 +2132,8 @@ def build(ctx) -> MCPServer:
                 for c in m.commands}
 
     def commands_for(conn, p) -> dict:
-        """The commands of the caller's workspace's extensions: core's own, and those from their own repos (Blender's,
-        rota's: MB-276, which run_on_machine refused as unknown)."""
+        """The commands of the caller's workspace's extensions, from their own repos (Blender's, rota's: MB-276,
+        which run_on_machine refused as unknown)."""
         return workspace_commands(conn, workspace_of(conn, p).id)
 
     def describe_commands(conn) -> None:
