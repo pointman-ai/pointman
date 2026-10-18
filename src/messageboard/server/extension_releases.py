@@ -34,6 +34,10 @@ covers joins that workspace's catalogue, beside the extensions core ships with.
   download links, when the workspace hasn't installed the App on its owner; a private one needs the App.
   GitHub's release deliveries only reach the App's installations, so core polls such repos for later
   releases (`poll`), at the index first: GitHub is only asked when there's a new one.
+- **Every workspace's defaults** (MB_DEFAULT_EXTENSIONS; thread 9921 [12842]): the extensions core shipped in its
+  extensions/ folder until each had its own pointman-ai repo (the clients, the behaviours, Blender, Resolve…).
+  Core puts each one's newest release in every workspace's catalogue once (`fill`), as it starts and with each
+  poll; from then on they're a repo's like any other.
 """
 
 from __future__ import annotations
@@ -568,6 +572,64 @@ def _newest_tag(repo: str, owner: str) -> str | None:
     if r.status_code != 200:
         raise ReleaseError(f"GitHub didn't give {repo}'s newest release ({_status(r)})", 502)
     return r.json().get("tag_name") or None
+
+
+# ---------------------------------------------------------------- every workspace's defaults
+
+DEFAULTS = "blender,claude,codex,dailies,gemini,opendesign,resolve,spacesheep,walkthrough"
+DEFAULTS_OWNER = "pointman-ai"
+
+
+def defaults() -> list[str]:
+    """The ids MB_DEFAULT_EXTENSIONS names (a comma list; empty, none), each released from pointman-ai/pointman-<id>."""
+    return [x.strip() for x in (env("DEFAULT_EXTENSIONS", DEFAULTS) or "").split(",") if NAME.match(x.strip())]
+
+
+def fill(db_path: Path) -> int:
+    """Each default extension's newest release in every workspace's catalogue that hasn't had it from here yet, as an
+    owner's `pointman add <id>` would add it, by nobody. Once each (extension_defaults): one an owner takes out stays
+    out, and a workspace that has it already is only marked. A repo is fetched once for all the workspaces that lack
+    it (GitHub allows 60 calls an hour without the App): through the App's installation on pointman-ai where a
+    workspace of this core has one, else from GitHub's public API. Core runs it as it starts (a hosted workspace's
+    core makes its workspace then) and before each poll, so one GitHub couldn't give comes then. Later releases come
+    as any repo's do (`on_release`, `poll`). Returns how many joined; what goes wrong is logged."""
+    wanted = defaults()
+    if not wanted:
+        return 0
+    conn = db.connect(db_path)
+    joined = 0
+    try:
+        inst = conn.execute("""SELECT id FROM github_installations WHERE LOWER(account) = LOWER(?)
+                               AND suspended_at IS NULL ORDER BY created_at LIMIT 1""", (DEFAULTS_OWNER,)).fetchone()
+        for ext in wanted:
+            with db.transaction(conn):
+                conn.execute("""INSERT INTO extension_defaults (workspace_id, ext, added_at)
+                                SELECT DISTINCT workspace_id, ext, ? FROM extension_releases WHERE ext = ?
+                                ON CONFLICT DO NOTHING""", (db.now(), ext))
+            lacking = [r["id"] for r in conn.execute("""SELECT id FROM workspaces WHERE id NOT IN
+                           (SELECT workspace_id FROM extension_defaults WHERE ext = ?) ORDER BY id""", (ext,))]
+            if not lacking:
+                continue
+            repo = f"{DEFAULTS_OWNER}/pointman-{ext}"
+            try:
+                rel = fetch(inst["id"] if inst is not None else None, repo)
+            except (ReleaseError, github_app.GitHubError) as e:
+                log.warning("extensions: %s isn't in %d workspace(s)' catalogue yet: %s", repo, len(lacking), e)
+                continue
+            for w in lacking:
+                try:
+                    with db.transaction(conn):
+                        if keep(conn, w, rel, None, "default"):
+                            joined += 1
+                            log.info("extensions: %s %s (%s) joined workspace %s's catalogue", rel.ext, rel.version,
+                                     repo, w)
+                        conn.execute("INSERT INTO extension_defaults (workspace_id, ext, added_at) VALUES (?, ?, ?) "
+                                     "ON CONFLICT DO NOTHING", (w, ext, db.now()))
+                except ReleaseError as e:          # one added by hand a moment ago, from other files
+                    log.warning("extensions: %s wasn't added to workspace %s: %s", repo, w, e)
+    finally:
+        conn.close()
+    return joined
 
 
 @dataclass

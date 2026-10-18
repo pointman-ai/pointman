@@ -9,10 +9,12 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from messageboard.server import db, extension_releases, github_app
+from messageboard.server import db, ext_scope, extension_releases, github_app
+from tests.conftest import FIXTURES
+from tests.fake_ext_node import fetch_package
 from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_extension_binary import FakeBuilds, builds, source
-from tests.test_extension_releases import catalogue, rota_files
+from tests.test_extension_releases import catalogue, other_workspace, rota_files
 from tests.test_github_app import CONVERSION, connect
 from tests.test_v1 import app_token
 
@@ -254,6 +256,12 @@ def test_a_public_repo_comes_without_the_app(m):
 
 
 def test_later_releases_of_public_repos_are_polled(m):
+    # the defaults every workspace has from pointman-ai's repos (thread 9921 [12842]) are polled too: the index lists
+    # each at its newest, so GitHub isn't asked
+    defaults = {i: e for i, e in catalogue(m.c, m.james).items() if e["source"]["repo"].startswith("pointman-ai/")}
+    assert set(defaults) == set(extension_releases.DEFAULTS.split(","))
+    for e in defaults.values():
+        m.index.list(e["source"]["repo"], "official", e["version"])
     assert m.add("acme/pointman-tickets").status_code == 201               # listed: the index has its newest
     assert m.add("pointman-ai/pointman-rota").status_code == 201           # not listed, pointman-ai's: GitHub's
     assert m.add("someone/pointman-notes", allow_unverified=True).status_code == 201
@@ -284,3 +292,99 @@ def test_later_releases_of_public_repos_are_polled(m):
     assert not any("pointman-rota" in p or "pointman-notes" in p for p in m.gh.anonymous[asked:])
     got = catalogue(m.c, m.james)
     assert (got["notes"]["version"], got["rota"]["version"]) == ("0.2.0", "0.7.0")
+
+
+def fixture_files(ext: str) -> dict[str, str]:
+    """A default extension's files as its repo's release has them (tests/fixtures/extensions: its folder's copy)."""
+    return {name: data.decode() for name, data in extension_releases.folder_files(FIXTURES / ext).items()}
+
+
+def test_a_workspace_from_the_folders_days_gets_the_repos_releases_once(m, monkeypatch, tmp_path):
+    """Core's switch-over (thread 9921 [12842]): spacesheep and codex came from core's extensions/ folder, installed
+    (`pm add`) and granted from there. Each now comes from its own pointman-ai repo, one patch on: fill puts each
+    repo's newest release in every workspace's catalogue, fetching it once for all of them, and what was installed
+    and granted carries over by its id, so `pointman upgrade` moves a node onto 0.2.1. Once per workspace: one an
+    owner takes out stays out."""
+    data = m.env["data"] / "board.db"
+    conn = db.connect(data)
+    try:
+        # as a workspace was before: none of them in its catalogue, both installed on every node, spacesheep @scene's
+        conn.execute("DELETE FROM extension_releases")
+        conn.execute("DELETE FROM extension_defaults")
+        james_id = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+        for ext in ("spacesheep", "codex"):
+            ext_scope.put(conn, 1, ext, ext_scope.ALL, None, james_id)
+        scene = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+        conn.execute("INSERT INTO agent_settings (member_id, workspace_id, behaviors, source, updated_at) "
+                     "VALUES (?, 1, ?, 'test', 0) ON CONFLICT (member_id) DO UPDATE SET behaviors = excluded.behaviors",
+                     (scene, db.dumps(["spacesheep"])))
+    finally:
+        conn.close()
+    olive = other_workspace(m.env["data"])
+    assert "spacesheep" not in catalogue(m.c, m.james) and "spacesheep" not in catalogue(m.c, olive)
+    m.gh.publish("pointman-ai/pointman-spacesheep", "v0.2.1", fixture_files("spacesheep"))
+    m.gh.publish("pointman-ai/pointman-codex", "v0.1.1", fixture_files("codex"))
+    monkeypatch.setattr(extension_releases, "defaults", lambda: ["codex", "spacesheep"])
+
+    asked = len(m.gh.anonymous)
+    assert extension_releases.fill(data) == 4                       # two repos, two workspaces
+    latest = [p for p in m.gh.anonymous[asked:] if p.endswith("/releases/latest")]
+    assert sorted(latest) == ["/repos/pointman-ai/pointman-codex/releases/latest",
+                              "/repos/pointman-ai/pointman-spacesheep/releases/latest"]   # once each, for both
+    for who in (m.james, olive):
+        got = catalogue(m.c, who)
+        assert got["spacesheep"]["version"] == "0.2.1" and got["codex"]["version"] == "0.1.1"
+        assert got["spacesheep"]["source"]["repo"] == "pointman-ai/pointman-spacesheep"
+
+    # what was installed and granted carries over by its id
+    listed = {e["id"]: e for e in m.c.get("/v1/workspaces/ws_1/extensions", headers=m.james).json()}
+    assert listed["spacesheep"]["kind"] == "behaviour" and listed["spacesheep"]["scope"] == "all"
+    assert listed["spacesheep"]["agents"] == ["scene"] and listed["spacesheep"]["state"] == "ready"
+    assert listed["codex"]["kind"] == "client" and listed["codex"]["scope"] == "all"
+    # and `pointman upgrade` on a node with 0.2.0 moves it to 0.2.1: the newest version, its package and node health
+    assert m.c.get("/v1/extensions/spacesheep/versions", headers=m.mac).json() == {"id": "spacesheep",
+                                                                                  "versions": ["0.2.1"]}
+    got, dest = fetch_package(m.c, m.mac, "spacesheep", tmp_path / "installed")
+    assert dest == tmp_path / "installed" / "spacesheep" / "0.2.1" and got.behavior is not None
+    assert (dest / "SKILL.md").read_text() == (FIXTURES / "spacesheep" / "SKILL.md").read_text()
+    part = {"id": "extension/spacesheep", "kind": "extension", "version": "0.2.0", "state": "ok"}
+    assert m.c.post("/v1/node/health", json={"machine": "studio", "parts": [part]}, headers=m.mac).status_code == 200
+    health = {p["id"]: p for p in m.c.get("/v1/workspaces/ws_1/health", headers=m.james).json()[0]["parts"]}
+    assert health["extension/spacesheep"]["latest"] == "0.2.1" and health["extension/spacesheep"]["needs"] == ["update"]
+    # a client is npm's, on each node: core has no package for it
+    r = m.c.get("/v1/extensions/codex/package", headers=m.mac)
+    assert r.status_code == 400 and "is a client" in error(r)["message"]
+
+    # once: again, GitHub isn't asked; one an owner takes out stays out; a workspace made later gets them
+    asked = len(m.gh.anonymous)
+    assert extension_releases.fill(data) == 0 and m.gh.anonymous[asked:] == []
+    assert m.c.delete("/v1/workspaces/ws_1/extensions/spacesheep", headers=m.james).status_code == 200
+    conn = db.connect(data)
+    conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (3, 'later', 'Later', 0)")
+    conn.close()
+    assert extension_releases.fill(data) == 2
+    assert "spacesheep" not in catalogue(m.c, m.james)
+    conn = db.connect(data)
+    try:
+        assert {r["ext"] for r in conn.execute("SELECT ext FROM extension_releases WHERE workspace_id = 3")} == \
+            {"codex", "spacesheep"}
+    finally:
+        conn.close()
+    assert not m.audit("extension.release")                         # by nobody: core's own doing
+
+
+def test_the_defaults_come_through_the_app_where_there_is_one(m, monkeypatch):
+    """With the App on pointman-ai, fill fetches through its installation (GitHub's hourly limit is the App's), and a
+    release GitHub can't give is tried again on the next pass."""
+    data = m.env["data"] / "board.db"
+    conn = db.connect(data)
+    conn.execute("DELETE FROM extension_releases WHERE ext = 'resolve'")
+    conn.execute("DELETE FROM extension_defaults WHERE ext = 'resolve'")
+    conn.close()
+    monkeypatch.setattr(extension_releases, "defaults", lambda: ["resolve"])
+    m.connect()
+    asked = len(m.gh.anonymous)
+    assert extension_releases.fill(data) == 0                       # no release yet: nothing kept, nothing marked
+    m.gh.add("pointman-ai/pointman-resolve", "v0.2.1", fixture_files("resolve"), {})     # private would do too
+    assert extension_releases.fill(data) == 1 and m.gh.anonymous[asked:] == []
+    assert catalogue(m.c, m.james)["resolve"]["version"] == "0.2.1"

@@ -14,12 +14,12 @@ from tests.test_integrations import SHEEP
 from tests.test_server import make_token
 from tests.test_v1 import app_token
 
-BUILT_IN = Path(__file__).resolve().parents[1] / "extensions"
+BUILT_IN = Path(__file__).resolve().parent / "fixtures" / "extensions"
 
 
 @pytest.fixture
 def catalogue(env, tmp_path):  # noqa: F811
-    """Core's Blender, an MCP server's extension (sheep), and a behaviour, terse."""
+    """Blender, an MCP server's extension (sheep), and a behaviour, terse, as core's own."""
     folder = tmp_path / "extensions"
     shutil.copytree(BUILT_IN / "blender", folder / "blender")
     (folder / "sheep").mkdir(parents=True)
@@ -91,11 +91,12 @@ def test_the_menu(catalogue):
     menu = {x["name"]: x for x in c.get("/v1/workspaces/ws_1/commands", headers=james).json()}
     agent = menu["agent"]
     assert not agent["private"] and "scene" in agent["args"][0]["choices"]
-    assert agent["args"][2]["choices"] == ["terse"]                    # an agent's own only (sheep is its node's)
+    # an agent's own only (sheep is its node's): terse, and the workspace's default behaviours
+    assert agent["args"][2]["choices"] == ["spacesheep", "terse", "walkthrough"]
     c.put("/v1/workspaces/ws_1/extensions/linear", json={"kind": "mcp", "url": "https://mcp.linear.app/mcp"},
           headers=james)
     menu = {x["name"]: x for x in c.get("/v1/workspaces/ws_1/commands", headers=james).json()}
-    assert menu["agent"]["args"][2]["choices"] == ["linear", "terse"]
+    assert menu["agent"]["args"][2]["choices"] == ["linear", "spacesheep", "terse", "walkthrough"]
     assert "agent" not in {x["name"] for x in c.get("/v1/workspaces/ws_1/commands", headers=catalogue["scene"]).json()}
 
 

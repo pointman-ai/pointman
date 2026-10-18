@@ -23,12 +23,14 @@ import sys
 import time
 from pathlib import Path
 
-# nothing a local core does may reach a real service: no push, search, routing or bucket settings
+# nothing a local core does may reach a real service: no push, search, routing or bucket settings, and no default
+# extensions fetched from GitHub (--extensions gives it some of its own)
 for key in list(os.environ):
     if key.startswith(("MB_", "DAILIES_")):
         del os.environ[key]
 os.environ["MB_STORAGE"] = "local"
 os.environ["MB_STREAM"] = "1"
+os.environ["MB_DEFAULT_EXTENSIONS"] = ""
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "src"))
 
@@ -81,7 +83,12 @@ def main() -> None:
                     help="a token to make, e.g. mac:daemon:agent or editor:member:agent (repeatable); "
                          "default: localnode:daemon:agent, scene:member:agent, james:admin:human")
     ap.add_argument("--s3", action="store_true", help="keep files in a fake bucket (moto) instead of the data dir")
+    ap.add_argument("--extensions", metavar="DIR", help="a folder of extensions (<id>/extension.toml) core ships as its "
+                                                         "own, as MB_EXTENSIONS: tests/fixtures/extensions has Blender, "
+                                                         "Resolve and the rest")
     a = ap.parse_args()
+    if a.extensions:
+        os.environ["MB_EXTENSIONS"] = str(Path(a.extensions).resolve())
     data = Path(a.dir).resolve()
     data.mkdir(parents=True, exist_ok=True)
     bucket = fake_bucket() if a.s3 else None

@@ -23,7 +23,7 @@ def od(tmp_path):
     (checkout / "apps" / "daemon" / "dist").mkdir(parents=True)
     (checkout / "apps" / "daemon" / "dist" / "cli.js").write_text("// the stand-in's node ignores this")
     allow = tmp_path / "node-allow.toml"
-    host = ExtensionHost(ROOT / "extensions" / "opendesign", node="studio", machine="studio",
+    host = ExtensionHost(ROOT / "tests" / "fixtures" / "extensions" / "opendesign", node="studio", machine="studio",
                          state_dir=tmp_path / "state",
                          settings={"path": str(checkout), "node": str(FAKE / "node"), "still": False},
                          env={"PATH": f"{FAKE}{os.pathsep}{os.environ['PATH']}", "MB_NODE_ALLOW": str(allow),
@@ -106,7 +106,7 @@ def test_cancelling_stops_the_run(od, tmp_path):
 
 
 def test_not_built_says_where_it_looked(tmp_path):
-    host = ExtensionHost(ROOT / "extensions" / "opendesign", node="studio", machine="studio",
+    host = ExtensionHost(ROOT / "tests" / "fixtures" / "extensions" / "opendesign", node="studio", machine="studio",
                          state_dir=tmp_path / "state", settings={"path": str(tmp_path / "nowhere")})
     host.start()
     try:

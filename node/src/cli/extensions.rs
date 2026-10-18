@@ -1374,6 +1374,11 @@ fn add_client(here: &Here, node: &Node, name: &str, want: Option<&str>, pick: &P
             crate::clients::label(name)
         )));
     }
+    // not in the workspace's catalogue (taken out, or never put in): its pointman-<name> repo's release first, as
+    // `pointman add rota` adds rota's (thread 9921 [12842])
+    if !catalogue(&here.raw()?)?.contains_key(name) {
+        node.add_extension(name, None)?;
+    }
     let search = crate::clients::Search::here(None);
     if here.only_here(pick) {
         println!("{}", crate::clients::install(&search, name, &here.board.name).map_err(said)?);

@@ -14,4 +14,8 @@ name = "Pointman"
 reason = "Pointman's own organisation"
 added_by = "james"
 
+[publishers.jamescalam]
+reason = "James's own extensions, youtube and karpathy, kept under his name (thread 9921 [12835])"
+added_by = "patchbay"
+
 [blocked]

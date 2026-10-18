@@ -1,9 +1,12 @@
 """Core's registry of extensions (docs/dev/extensions.md, patchbay's manifests in extensions/*/).
 
 - **The catalogue:** every extension.toml core ships with, checked (extensions.manifest) when core
-  starts. A manifest that doesn't check is left out and logged, never fatal.
-- **Request kinds:** core takes the built-in kinds plus every command kind in the catalogue
-  (resolve.render, blender.render…), so an extension's commands need no change to core.
+  starts. A manifest that doesn't check is left out and logged, never fatal. Core's own folder has only
+  its services now (GitHub): the extensions it used to ship (Blender, Resolve, the clients, the behaviours)
+  are released from their own repos, and every workspace's catalogue has them (extension_releases.fill;
+  thread 9921 [12842]).
+- **Request kinds:** core takes the built-in kinds plus every command kind a workspace's extensions have
+  (ext_commands.kinds: resolve.render, blender.render…), so an extension's commands need no change to core.
 - **What each node has:** a node on the stream reports its extensions and their state (stream.py);
   the apps show the workspace's list from GET /v1/workspaces/{ws}/extensions.
 """
@@ -49,11 +52,3 @@ class Registry:
         m = self.services.get(service)
         link = next((x for x in (m.links if m else []) if x.kind == kind), None)
         return list(link.show) if link else None
-
-    def command_kinds(self) -> set[str]:
-        return {c.kind for m in self.manifests.values() for c in m.commands}
-
-    def extension_of(self, kind: str) -> str | None:
-        """The extension a command kind belongs to (resolve.render -> resolve), if it's one of theirs."""
-        ext, _, _ = kind.partition(".")
-        return ext if ext in self.manifests and kind in self.command_kinds() else None

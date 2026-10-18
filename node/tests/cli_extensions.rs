@@ -681,6 +681,51 @@ fn add_goes_where_the_extension_runs() {
     assert_eq!(cards[0]["summary"], "Sign GitHub in, for the whole workspace");
 }
 
+/// A client the workspace's catalogue hasn't got (taken out, or never put in): `pointman add codex` brings in its
+/// pointman-codex repo's release first, as `pointman add rota` does rota's, then sends the jobs (thread 9921
+/// [12842]). One the catalogue has goes straight to the jobs.
+#[test]
+fn add_brings_a_client_into_the_catalogue_first() {
+    let core = Core::start();
+    let m = Machine::new("client", &core, false);
+    core.set("GET /v1/extensions", answer(200, json!([{"id": "rota", "name": "Rota", "version": "0.6.0"}])));
+    core.set("GET /v1/me", answer(200, json!({"workspaces": [{"id": "ws_1"}]})));
+    core.set(
+        "GET /v1/workspaces/ws_1/nodes",
+        answer(
+            200,
+            json!([{"name": "studio", "machine": "studio", "online": true},
+                   {"name": "mac", "machine": "mac", "online": true}]),
+        ),
+    );
+    core.set("POST /v1/workspaces/ws_1/extensions", answer(201, json!({"id": "codex", "version": "0.1.1"})));
+    core.set(
+        "POST /v1/workspaces/ws_1/extensions/codex/install",
+        answer(202, json!({"extension": "codex", "jobs": [{"machine": "mac", "job": "job_3"}]})),
+    );
+    core.set("GET /v1/workspaces/ws_1/jobs", answer(200, json!({"items": [], "next": null})));
+    core.set(
+        "GET /v1/workspaces/ws_1/jobs/job_3",
+        answer(200, json!({"status": "done", "message": "Codex CLI 0.150.0 installed on mac"})),
+    );
+    let (code, out, err) = m.pointman(&["add", "codex", "--nodes", "mac"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let added = core.last("POST /v1/workspaces/ws_1/extensions");
+    assert_eq!((added.body, added.auth), (json!({"repo": "codex", "tag": null}), format!("Bearer {TOKEN}")));
+    assert_eq!(core.last("POST /v1/workspaces/ws_1/extensions/codex/install").body, json!({"nodes": ["mac"]}));
+    let calls = core.calls();
+    let at = |c: &str| calls.iter().position(|x| x == c).unwrap_or_else(|| panic!("no {c}: {calls:?}"));
+    assert!(at("POST /v1/workspaces/ws_1/extensions") < at("POST /v1/workspaces/ws_1/extensions/codex/install"));
+
+    // in the catalogue: nothing to bring in
+    core.set("GET /v1/extensions", answer(200, json!([{"id": "codex", "name": "Codex CLI", "version": "0.1.1"}])));
+    let (code, out, err) = m.pointman(&["add", "codex", "--nodes", "mac"]);
+    assert_eq!(code, 0, "{out}{err}");
+    let calls = core.calls();
+    assert!(calls.contains(&"POST /v1/workspaces/ws_1/extensions/codex/install".to_string()), "{calls:?}");
+    assert!(!calls.contains(&"POST /v1/workspaces/ws_1/extensions".to_string()), "{calls:?}");
+}
+
 #[test]
 fn lists_the_workspace_and_other_nodes() {
     let core = Core::start();

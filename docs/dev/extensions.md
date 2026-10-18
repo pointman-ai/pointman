@@ -3,7 +3,7 @@
 **Status:** the node's side agreed with boardsmith (thread 1832 [1833]); core's registry for
 shipwright to agree · **Owner:** patchbay · **PRD:** *Extensions: what a node can add*, step 5 *Integrations and sign-in from the
 apps* · **Model:** [`messageboard/extensions/manifest.py`](../../src/messageboard/extensions/manifest.py),
-examples in [`extensions/`](../../extensions)
+examples in pointman-ai's `pointman-<id>` repos (https://github.com/pointman-ai/pointman-resolve and the rest)
 
 James (thread 868 [1820]): from day one, strong integrations for **Blender, DaVinci Resolve,
 Spacesheep, Claude Design and GitHub**. Claude Design was later dropped for **Open Design** (James,
@@ -27,7 +27,8 @@ puts its text into each run's prompt; James, [3295]), and none of them is `core`
 
 **Clients are extensions** (James, thread 10399 [10869]: "the clients should be treated as extensions, so `pm add
 codex` should be all we need"). Claude Code, Codex CLI and Gemini CLI are catalogue entries of kind `client`
-(`extensions/claude`, `codex`, `gemini`), each only its npm package (`[client] npm`). There's no allow list: a node
+(https://github.com/pointman-ai/pointman-claude, `pointman-codex`, `pointman-gemini`), each only its npm package
+(`[client] npm`). There's no allow list: a node
 runs agents on any client it has installed, and says which in its hello (`clients`, [stream.md](stream.md#hello-and-welcome)),
 so core refuses a spawn or wake for one it hasn't got with `pm add <client> --nodes <machine>`.
 
@@ -65,7 +66,7 @@ the extension, not a pattern.
 
 Every extension ships an `extension.toml` at the root of its package. Core's registry, the node and
 the apps all read the same file: the node to run it, core to route to it, and the apps to draw its
-settings and results. [`extensions/resolve/extension.toml`](../../extensions/resolve/extension.toml)
+settings and results. [pointman-resolve's](https://github.com/pointman-ai/pointman-resolve/blob/main/extension.toml)
 is a full one.
 
 ```toml
@@ -212,7 +213,8 @@ shape agreed with loupe in [3966], [3970]). Core and the apps know nothing about
   buttons in order) runs that command as the person who tapped it, on the post's machine. Its answer
   replaces the post's blocks (`extension.tapped_by`, `tapped`); a failed one keeps what was there.
 - **Commands as jobs:** `POST /v1/workspaces/{ws}/jobs` takes any command of an extension the workspace
-  can have, from core's folder or its own repo (before MB-276, only core's: rota's were "unknown kind").
+  can have, from its own repo (before MB-276, only core's: rota's were "unknown kind"). So do `/api/requests`
+  and `run_on_machine`, whose description lists the commands every workspace of the core has.
 - **Telemetry panels** (server/ext_panels.py): each `[[panels]]` of an extension on a machine is on the
   board's `available` list as `<extension>/<panel>@<machine>` (`rota/accounts@mac-m4`), and people put
   it in the layout with a size. When someone looks at the board, core runs the panel's command on that
@@ -441,7 +443,7 @@ until the Rust node takes extensions over
   and carries on from its checkpoint. The heartbeat carries each extension's state and events.
 - **Installing it:** `pointman add resolve`, core's package ([cli.md](cli.md#pointman-add-upgrade-remove));
   `pointman upgrade resolve` for a newer one. For development, link a checkout in as a
-  development copy, `ln -s ~/src/message-board/extensions/resolve ~/.local/share/message-board/extensions/resolve`
+  development copy, `ln -s ~/src/pointman-resolve ~/.local/share/message-board/extensions/resolve`
   (`extensions_dir` in `agent.toml` moves the folder).
 - **Its log and state:** `~/Library/Application Support/message-board/agent/extensions/resolve/`
   (`extension.log`, checkpoints, work folders).
@@ -529,9 +531,9 @@ shipwright's part; what it needs from the manifest:
 - **A package** is the extension's folder (manifest, code, lockfile) as a `.tar.gz`, the same bytes
   for the same files (sorted, no times or owners), so its SHA-256 names it.
 - **Core serves every package:** `GET /v1/extensions/{id}/package` gives the package with its hash
-  (`X-MB-SHA256`) and version (`X-MB-Version`). It's built from the `extensions/` core ships with,
-  or else it's the newest release core keeps from the extension's own repo for one of the caller's
-  workspaces. A [compiled one](#compiled-extensions) has a package per platform, and `?platform=`
+  (`X-MB-SHA256`) and version (`X-MB-Version`): the newest release core keeps from the extension's own repo for
+  one of the caller's workspaces (or one core ships in the folder `MB_EXTENSIONS` names: only its services, GitHub,
+  in production). A client's is refused: each node installs it from npm. A [compiled one](#compiled-extensions) has a package per platform, and `?platform=`
   picks the node's. A node checks the hash before unpacking and refuses anything else. The trust root is
   core itself, over TLS with the node's token, as for every command the node takes from it.
 - **Extensions from their own repos (MB-37):** core fetches a release through the workspace's
@@ -549,6 +551,15 @@ shipwright's part; what it needs from the manifest:
   its `pointman-<id>` repo on any of the workspace's accounts) and take one out with `DELETE
   …/extensions/{id}`. Every version stays: `GET /v1/extensions/{id}/versions` lists them, newest
   first, and `?version=` on the package gives one, for a node kept to a range (`rota==0.3.0`).
+- **Every workspace's defaults** (thread 9921 [12842]): blender, claude, codex, dailies, gemini, opendesign, resolve,
+  spacesheep and walkthrough were core's own, in its `extensions/` folder, until each had its own public
+  `pointman-ai/pointman-<id>` repo (released one patch above the folder's version, so `pointman upgrade` moves
+  nodes onto it; ids unchanged, so installs, grants and scopes carry over). Core puts each one's newest release in
+  every workspace's catalogue (`extension_releases.fill`, `MB_DEFAULT_EXTENSIONS`): as it starts, where a hosted
+  workspace's core makes its workspace, and before each poll, for one GitHub couldn't give. A repo is fetched once
+  for all the workspaces that lack it, through the App's installation on pointman-ai where there is one, and each
+  workspace gets each once (`extension_defaults`), so one an owner takes out stays out. Later releases come as any
+  repo's do. `pointman add <id>` and `pointman add <client>` bring one back into a catalogue that lacks it.
 - **Signing comes with third-party extensions:** the catalogue entry will carry an Ed25519
   signature over the hash, made by a release key, and the node checks it too. Who holds that key
   is James's call. Until then, core takes only the repos of the GitHub accounts in
@@ -745,11 +756,11 @@ rather than Markdown on GitHub (James, thread 868 [1922]; the apps' side is loup
 
 | Extension | Runs in | Today | First step |
 |---|---|---|---|
-| **DaVinci Resolve** | `node` | **Built** ([`extensions/resolve`](../../extensions/resolve)): the bridge from `agent/resolve.py` as its own process, with renders, stills, markers and a status event. The Python node runs it behind `extensions = ["resolve"]` and also takes the `resolve.render` and `resolve.still` kinds | Turn it on for the Mac with Resolve open and compare it with the built-in bridge; then the built-in bridge goes |
-| **Blender** | `node` | **Built** ([`extensions/blender`](../../extensions/blender)): `blender.render` keeps frames already on disk, claims each frame with Blender's placeholder (so machines can share a range), resumes after a stop, cancels without leaving a claim behind, and reports frames, seconds a frame, ETA and device. One render can be split across every machine running Blender and joined into one video ([above](#one-render-across-machines)). `blender.preview` is today's preview and USDZ. `blender.status` lists GPUs and what else is using them | The phone's queue controls and a contact sheet per job (loupe); run on nixos (OptiX) |
-| **Spacesheep** | `node`, a behaviour | **Built** ([`extensions/spacesheep`](../../extensions/spacesheep)): its CLI, the way in Spacesheep prefers (James, thread 6914 [9834]). 0.2.0 is a `SKILL.md`, James's three rules for pages ([6917]) and the commands (`npx -y spacesheep@latest deploy`, `read`, `list`, `share`, `whoami`), with `rules = ["Bash(spacesheep:*)", "Bash(npx -y spacesheep@latest:*)"]`, so every run on a node it's installed on publishes without asking. Signed in once per machine (`spacesheep login`, or `spacesheep connect <key>` with no browser). Until 0.2.0 it was an MCP server through the node ([above](#mcp-servers-through-the-node)) | Install it on each node, and sign each machine in once |
+| **DaVinci Resolve** | `node` | **Built** ([pointman-resolve](https://github.com/pointman-ai/pointman-resolve)): the bridge from `agent/resolve.py` as its own process, with renders, stills, markers and a status event. The Python node runs it behind `extensions = ["resolve"]` and also takes the `resolve.render` and `resolve.still` kinds | Turn it on for the Mac with Resolve open and compare it with the built-in bridge; then the built-in bridge goes |
+| **Blender** | `node` | **Built** ([pointman-blender](https://github.com/pointman-ai/pointman-blender)): `blender.render` keeps frames already on disk, claims each frame with Blender's placeholder (so machines can share a range), resumes after a stop, cancels without leaving a claim behind, and reports frames, seconds a frame, ETA and device. One render can be split across every machine running Blender and joined into one video ([above](#one-render-across-machines)). `blender.preview` is today's preview and USDZ. `blender.status` lists GPUs and what else is using them | The phone's queue controls and a contact sheet per job (loupe); run on nixos (OptiX) |
+| **Spacesheep** | `node`, a behaviour | **Built** ([pointman-spacesheep](https://github.com/pointman-ai/pointman-spacesheep)): its CLI, the way in Spacesheep prefers (James, thread 6914 [9834]). 0.2.0 is a `SKILL.md`, James's three rules for pages ([6917]) and the commands (`npx -y spacesheep@latest deploy`, `read`, `list`, `share`, `whoami`), with `rules = ["Bash(spacesheep:*)", "Bash(npx -y spacesheep@latest:*)"]`, so every run on a node it's installed on publishes without asking. Signed in once per machine (`spacesheep login`, or `spacesheep connect <key>` with no browser). Until 0.2.0 it was an MCP server through the node ([above](#mcp-servers-through-the-node)) | Install it on each node, and sign each machine in once |
 | **Claude Design** | in the client | **Dropped** (James, 649 [2034]), for Open Design. It's gone from the extensions list and from what agents are told; what stays is `share_file(…, link=)`, a link button on any file card ([below](#claude-design-dropped)) | — |
-| **Open Design** | `node` | **Built** ([`extensions/opendesign`](../../extensions/opendesign), [below](#open-design)): `opendesign.make` turns a brief into a page and a still, posted in the thread; the same project again is a new version of the same card. Its own daemon, the node's permission mode, and no board in its runs | On for the Mac since 4 October (649 [2024]) |
+| **Open Design** | `node` | **Built** ([pointman-opendesign](https://github.com/pointman-ai/pointman-opendesign), [below](#open-design)): `opendesign.make` turns a brief into a page and a still, posted in the thread; the same project again is a new version of the same card. Its own daemon, the node's permission mode, and no board in its runs | On for the Mac since 4 October (649 [2024]) |
 | **GitHub** | `core` | **Built** ([`server/github.py`](../../src/messageboard/server/github.py), [`server/github_app.py`](../../src/messageboard/server/github_app.py), below): a GitHub App, installed in one tap, whose webhooks post a followed repo's PRs, reviews, CI, issues, pushes to the default branch and releases, with a thread per PR and issue; live state for link pills | James makes the App under pointman-ai and installs it; the apps' Connect button and pills (loupe); a thread replying on its PR |
 
 ### What runs where
@@ -891,7 +902,7 @@ interactive session, and a design's comments lived on claude.ai. James chose Ope
 
 [Open Design](https://github.com/nexu-io/open-design) turns a brief into a designed page, with Claude
 Code under its own daemon. James asked for it (649 [1939]); loupe tried it ([1980]-[1983]) and shaped
-it ([1985]). [`extensions/opendesign`](../../extensions/opendesign) runs it as a node extension:
+it ([1985]). [pointman-opendesign](https://github.com/pointman-ai/pointman-opendesign) runs it as a node extension:
 
 - **Asking:** `run_on_machine("opendesign.make", {brief, design_md?, project?}, thread_id=…)`, or the
   `opendesign_make` tool. A run takes about 15 minutes, and its progress shows on the request.

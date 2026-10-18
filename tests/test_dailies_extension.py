@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-EXT = ROOT / "extensions" / "dailies"
+EXT = ROOT / "tests" / "fixtures" / "extensions" / "dailies"
 SDK = ROOT / "src" / "messageboard" / "extensions" / "sdk"
 sys.path.insert(0, str(SDK))
 

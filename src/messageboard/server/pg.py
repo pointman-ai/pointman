@@ -1144,6 +1144,14 @@ CREATE TABLE IF NOT EXISTS extension_releases (
     created_at double precision NOT NULL,
     platform text NOT NULL DEFAULT ''
 );
+-- the default extensions core has put in a workspace's catalogue (extension_releases.fill; thread 9921 [12842]):
+-- each once, so one an owner takes out stays out
+CREATE TABLE IF NOT EXISTS extension_defaults (
+    workspace_id bigint NOT NULL,
+    ext text NOT NULL,
+    added_at double precision NOT NULL,
+    PRIMARY KEY (workspace_id, ext)
+);
 
 -- columns added after a table was first made, for databases made before them (a column goes in its
 -- table above, in SQLite's order, and here)

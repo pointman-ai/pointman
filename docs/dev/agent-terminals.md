@@ -119,7 +119,8 @@ person let that agent drive, and only until `until`.
 
 ## The behaviour: how to walk someone through it
 
-`extensions/walkthrough` is a behaviour ([behaviors.md](behaviors.md)) that core ships. Its SKILL.md
+[pointman-walkthrough](https://github.com/pointman-ai/pointman-walkthrough) is a behaviour ([behaviors.md](behaviors.md))
+every workspace's catalogue has. Its SKILL.md
 covers how to show someone something one step at a time, take over a shell, or only review one, and
 what never to type there. A node with it installed and allowed adds it after the wake prompt of every
 run there (thread 6914 [9835]). The tools' own descriptions carry the basics for every agent.

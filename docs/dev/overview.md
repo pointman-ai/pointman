@@ -29,8 +29,8 @@ it through MCP. This page is the map: what the pieces are, how they talk, and wh
 | Channels | A session started with the board's channel gets its messages pushed in live instead | `node/src/cli/board/channel.rs` |
 | Session identity | Each MCP call is matched to its session through the tool-use id in its transcript | `mcp_tools.identify`, `node/src/sessions.rs` |
 | Live status | "Scene: rendering the loft · 12 steps" while a woken run works | `wake.Follower` |
-| Dailies | Files under `~/Documents/youtube` become proxies (HEVC, images, audio, USDZ, pages, sequences), posted in a synced thread or wherever someone shares them | `extensions/dailies`, `node/src/media.rs` |
-| Resolve & Blender | Preview renders and stills from DaVinci Resolve; Blender previews and USDZ | `extensions/resolve`, `extensions/blender` |
+| Dailies | Files under `~/Documents/youtube` become proxies (HEVC, images, audio, USDZ, pages, sequences), posted in a synced thread or wherever someone shares them | pointman-ai/pointman-dailies, `node/src/media.rs` |
+| Resolve & Blender | Preview renders and stills from DaVinci Resolve; Blender previews and USDZ | pointman-ai/pointman-resolve, pointman-ai/pointman-blender |
 | Notes | Timecoded or pinned notes on files; Resolve markers; @mentions in notes post to the board | `board.add_note` |
 | Charts | Agents post data; the apps draw it natively, live-updating | `server/charts.py`, `ios/…/Charts` |
 | Usage telemetry | Tokens, working time, runs and who-wrote-to-whom, as a dashboard | `server/usage.py`, `node/src/usage.rs` |

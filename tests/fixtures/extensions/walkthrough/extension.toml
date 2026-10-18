@@ -5,7 +5,7 @@
 [extension]
 id = "walkthrough"
 name = "Walkthrough"
-version = "0.1.0"
+version = "0.1.1"
 publisher = "aurelio"
 summary = "Show people how in a shell on their screen, one step at a time, and take over or review theirs."
 

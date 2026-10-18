@@ -716,10 +716,20 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 await asyncio.sleep(3600)
 
         async def public_releases():
-            """Later releases of extensions core fetched without the GitHub App, whose deliveries don't reach it
-            (extension_releases.poll): a minute after it starts, then every 30 minutes."""
+            """Every workspace's default extensions (extension_releases.fill) as core starts, then later releases of
+            extensions core fetched without the GitHub App, whose deliveries don't reach it (extension_releases.poll):
+            a minute after it starts, then every 30 minutes, each pass filling in what GitHub couldn't give before."""
+            async def fill():
+                try:
+                    if n := await asyncio.to_thread(extension_releases.fill, db_path):
+                        log.info("extensions: %d default extension(s) joined workspaces' catalogues", n)
+                        await asyncio.to_thread(ctx.refresh_instructions)      # run_on_machine's commands
+                except Exception:  # noqa: BLE001 - one bad pass mustn't stop it
+                    log.exception("extensions: filling workspaces' default extensions failed")
+            await fill()
             await asyncio.sleep(60)
             while not changes.closing:
+                await fill()
                 try:
                     taken = extension_releases.taken(getattr(app.state.ctx, "registry", None))
                     if n := await asyncio.to_thread(extension_releases.poll, db_path, taken):
@@ -1933,7 +1943,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     @app.post("/api/requests")
     def create_request(body: RequestIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        if body.kind not in REQUEST_KINDS and body.kind not in ctx.registry.command_kinds() \
+        # an extension's command: one of the caller's workspace's extensions (blender.render, from its own repo)
+        if body.kind not in REQUEST_KINDS and body.kind not in ext_commands.kinds(
+                ctx.registry, conn, audit.workspace_of(conn, p.member_id)) \
                 or body.kind.startswith(terminals.CORE_KINDS):     # core's own, owners only (terminals.py)
             raise HTTPException(400, f"unknown request kind {body.kind!r}")
         t = db.now()

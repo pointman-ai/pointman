@@ -120,6 +120,16 @@ DRIVE_GRACE = 5.0         # seconds beyond a drive's own wait for its node to an
 NOT_RUST_REGEX = re.compile(r"\(\?<?[=!]|\\[1-9]")
 DRIVE_KEY = re.compile(r"(?:[CMS]-)*[A-Za-z0-9]{1,12}|F[0-9]{1,2}")   # herdr's key names: Enter, Tab, C-c, Up…
 REFRESH_EVERY = 10.0     # seconds: the MCP instructions' directory is rebuilt at most this often
+# run_on_machine's description, before its commands (describe_commands)
+RUN_ON_MACHINE = (
+    "Ask a machine's extension to do something: render, grab a still, make a 3D preview. It runs in "
+    "the background on a machine that has the extension (Blender on the RTX box, Resolve on the Mac); "
+    "give machine to choose one. Pass thread_id to have the result posted in that thread. Returns a "
+    "request id at once; request_status(id) shows its progress (frames, ETA) and result. split=True "
+    "shares a blender.render's frames between every machine running Blender (give frames, and as file a "
+    "board link to the .blend shared with share_file(as_is=True)): each takes parts as it's free, and "
+    "the parts are joined into one video at the end.\n"
+    "Commands (your workspace's extensions' own; an unknown command lists every one):\n")
 
 
 def seen_channel(conn, channel_id: int, p) -> sqlite3.Row:
@@ -195,13 +205,14 @@ def build(ctx) -> MCPServer:
         """The instructions carry the board's directory (see directory), kept current as members
         and channels change (the change watcher calls this), all within what Claude Code keeps.
         MB_MCP_VARIANT: dyn (default: v3 rules + directory), dyn2 (v2 rules + directory), dyn1 (the
-        first text + directory), static (the first text alone)."""
+        first text + directory), static (the first text alone). run_on_machine's commands with them."""
         variant = env("MCP_VARIANT", "dyn") or "dyn"
-        if variant == "static":
-            mcp._lowlevel_server.instructions = INSTRUCTIONS
-            return
         conn = db.connect(ctx.db_path)
         try:
+            describe_commands(conn)
+            if variant == "static":
+                mcp._lowlevel_server.instructions = INSTRUCTIONS
+                return
             text = {"dyn": INSTRUCTIONS_V3, "dyn2": INSTRUCTIONS_V2}.get(variant, INSTRUCTIONS)
             mcp._lowlevel_server.instructions = text + "\n" + directory(conn, INSTRUCTIONS_LIMIT - len(text) - 1)
         finally:
@@ -2098,9 +2109,6 @@ def build(ctx) -> MCPServer:
 
     # ------------------------------------------------------------ extensions (docs/dev/extensions.md)
 
-    registry = getattr(ctx, "registry", None)
-    commands = {c.kind: (m, c) for m in (registry.manifests.values() if registry else []) for c in m.commands}
-
     def machines_with(conn, ext_id: str) -> list[str]:
         """Machines whose node reported this extension running in the last two minutes."""
         out = []
@@ -2112,19 +2120,30 @@ def build(ctx) -> MCPServer:
                 out.append(info.get("hostname") or "?")
         return out
 
-    def command_lines(found: dict | None = None) -> str:
+    def command_lines(found: dict) -> str:
         lines = []
-        for kind, (m, c) in (commands if found is None else found).items():
+        for kind, (m, c) in found.items():
             params = ", ".join(c.params.get("properties", {}))
             lines.append(f"- {kind}: {c.title} ({m.extension.name}). params: {params or 'none'}")
-        return "\n".join(lines) or "- (none: core has no extensions)"
+        return "\n".join(lines) or "- (none: no extension of the workspace's has commands)"
 
-    def commands_for(conn, p) -> dict:
-        """Core's extensions' commands and those of the caller's workspace's from their own repos (rota's:
-        MB-276, which run_on_machine refused as unknown)."""
-        ws = workspace_of(conn, p).id
+    def workspace_commands(conn, ws: int) -> dict:
         return {c.kind: (m, c) for m in ext_commands.manifests(getattr(ctx, "registry", None), conn, ws).values()
                 for c in m.commands}
+
+    def commands_for(conn, p) -> dict:
+        """The commands of the caller's workspace's extensions: core's own, and those from their own repos (Blender's,
+        rota's: MB-276, which run_on_machine refused as unknown)."""
+        return workspace_commands(conn, workspace_of(conn, p).id)
+
+    def describe_commands(conn) -> None:
+        """run_on_machine's description lists the commands every workspace of this core has (a hosted workspace's
+        core holds one; a description is the same for every caller), kept current as their catalogues change:
+        Blender's and the rest come from their own repos (thread 9921 [12842])."""
+        each = [workspace_commands(conn, r["id"]) for r in conn.execute("SELECT id FROM workspaces ORDER BY id")]
+        shared = {k: v for k, v in sorted(each[0].items()) if all(k in d for d in each[1:])} if each else {}
+        if (tool := mcp._tool_manager.get_tool("run_on_machine")) is not None:
+            tool.description = RUN_ON_MACHINE + command_lines(shared)
 
     async def run_on_machine(command: str, context: Context, params: dict | None = None, machine: str | None = None,
                              thread_id: int | None = None, split: bool = False) -> str:
@@ -2169,16 +2188,7 @@ def build(ctx) -> MCPServer:
             posts = f" Its result will be posted in thread {thread_id}." if thread_id else ""
             return f"Request {rid}: {command} queued, to run {on}.{posts} request_status({rid}) shows its progress."
 
-    run_on_machine.__doc__ = (
-        "Ask a machine's extension to do something: render, grab a still, make a 3D preview. It runs in "
-        "the background on a machine that has the extension (Blender on the RTX box, Resolve on the Mac); "
-        "give machine to choose one. Pass thread_id to have the result posted in that thread. Returns a "
-        "request id at once; request_status(id) shows its progress (frames, ETA) and result. split=True "
-        "shares a blender.render's frames between every machine running Blender (give frames, and as file a "
-        "board link to the .blend shared with share_file(as_is=True)): each takes parts as it's free, and "
-        "the parts are joined into one video at the end.\n"
-        "Commands (and those of your workspace's extensions from their own repos, like rota's; an unknown "
-        "command lists every one):\n" + command_lines())
+    run_on_machine.__doc__ = RUN_ON_MACHINE + command_lines({})      # its commands: describe_commands
     mcp.tool()(run_on_machine)
 
     @mcp.tool()

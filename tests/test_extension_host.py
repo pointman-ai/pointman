@@ -31,7 +31,7 @@ def wait_for(cond, timeout=10.0):
 
 @pytest.fixture
 def resolve(tmp_path):
-    host = ExtensionHost(ROOT / "extensions" / "resolve", node="studio", machine="studio", state_dir=tmp_path,
+    host = ExtensionHost(ROOT / "tests" / "fixtures" / "extensions" / "resolve", node="studio", machine="studio", state_dir=tmp_path,
                          env=fake_env(tmp_path), settings={"auto_render_idle_minutes": 5})
     host.start()
     assert host.wait_ready(), host.error
@@ -77,7 +77,7 @@ def test_params_are_checked(resolve):
 
 
 def test_cancel(tmp_path):
-    host = ExtensionHost(ROOT / "extensions" / "resolve", node="studio", machine="studio", state_dir=tmp_path,
+    host = ExtensionHost(ROOT / "tests" / "fixtures" / "extensions" / "resolve", node="studio", machine="studio", state_dir=tmp_path,
                          env=fake_env(tmp_path, FAKE_RESOLVE_RENDER_POLLS="60"))
     host.start()
     try:
@@ -90,7 +90,7 @@ def test_cancel(tmp_path):
 
 
 def test_resolve_not_installed(tmp_path):
-    host = ExtensionHost(ROOT / "extensions" / "resolve", node="studio", machine="studio", state_dir=tmp_path,
+    host = ExtensionHost(ROOT / "tests" / "fixtures" / "extensions" / "resolve", node="studio", machine="studio", state_dir=tmp_path,
                          env={"RESOLVE_APP": str(tmp_path / "nope")})
     host.start()
     try:
@@ -262,6 +262,6 @@ def test_find(tmp_path):
     for v in ("0.2.0", "0.10.0"):
         (tmp_path / "x" / v / "extension.toml").write_text("")
     assert find(tmp_path, "x").name == "0.10.0"
-    assert find(ROOT / "extensions", "resolve") == ROOT / "extensions" / "resolve"
+    assert find(ROOT / "tests" / "fixtures" / "extensions", "resolve") == ROOT / "tests" / "fixtures" / "extensions" / "resolve"
     with pytest.raises(ExtensionError, match="isn't installed"):
         find(tmp_path, "nope")

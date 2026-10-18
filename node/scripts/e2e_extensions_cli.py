@@ -6,7 +6,8 @@
 - Each command runs on one in Rust and on the other in Python: the exit code and printed lines must match,
   the machines' folders and job ids aside, and in the end their files must match too (what's installed,
   enabled.json, requirements.json, failed.json, node-allow.toml).
-- The catalogue is core's own, from the repo's extensions/ (blender, resolve, …): nothing comes from GitHub.
+- The catalogue is core's own, from tests/fixtures/extensions (copies of blender, resolve, …, whose own repos release
+  them): nothing comes from GitHub.
 
 Never touches the production core, this machine's node, its services or its Keychain: each command runs
 with a scratch home, and fakes of uv, launchctl, systemctl, security and claude first on its PATH.
@@ -33,6 +34,7 @@ sys.path.insert(0, str(HERE))
 from e2e_local_core import NODE_DIR, REPO, Core, free_port  # noqa: E402
 
 FAKES = ("uv", "launchctl", "systemctl", "security", "claude")
+FIXTURES = REPO / "tests" / "fixtures" / "extensions"
 # the Python CLI says this each time it asks for your token; the Rust one asks once
 ADMIN_NOTE = "agent.toml's admin_token can be read by any agent here"
 
@@ -87,7 +89,8 @@ def main() -> None:
     a = ap.parse_args()
     scratch = Path(tempfile.mkdtemp(prefix="mbp1-")).resolve()
     core = Core(scratch / "core", free_port(), scratch / "core.log",
-                tokens=["localnode:daemon:agent", "mac:daemon:agent", "scene:member:agent", "james:admin:human"])
+                tokens=["localnode:daemon:agent", "mac:daemon:agent", "scene:member:agent", "james:admin:human"],
+                extensions=FIXTURES)
     info = core.start()
     failures = []
     try:
@@ -123,7 +126,7 @@ def main() -> None:
         both("add", "blender>=9")
         both("upgrade", "blender>=0.1")
         both("add", "Blender")
-        both("add", str(REPO / "extensions/resolve"))
+        both("add", str(FIXTURES / "resolve"))
         both("list")
         both("upgrade")
         both("upgrade", "nope")

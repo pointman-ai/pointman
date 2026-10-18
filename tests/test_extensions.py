@@ -1,5 +1,6 @@
 """The extension manifest (docs/dev/extensions.md): ours load, and mistakes are caught with a reason."""
 
+import shutil
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from messageboard.extensions.manifest import ManifestError, in_range, json_schema, load, parse
 
 ROOT = Path(__file__).resolve().parents[1]
+FIXTURES = ROOT / "tests" / "fixtures" / "extensions"
 
 MINIMAL = """
 [extension]
@@ -55,7 +57,7 @@ def test_a_service_runs_in_core_and_says_what_its_links_show():
     assert [(x.kind, list(x.show)) for x in m.links] == [
         ("pull", ["state", "number", "checks", "lines"]), ("issue", ["state", "number"]),
         ("commit", ["sha", "checks", "lines"])]
-    assert not load(ROOT / "extensions" / "blender").service
+    assert not load(FIXTURES / "blender").service
     for old, new, reason in (
             ('show = ["state", "number", "checks", "lines"]', 'show = ["state", "sparkles"]', "show"),
             ('show = ["state", "number", "checks", "lines"]', 'show = ["state", "state"]', "appears twice"),
@@ -76,15 +78,19 @@ def test_a_service_runs_in_core_and_says_what_its_links_show():
 def test_the_registry_keeps_services_apart(tmp_path):
     from messageboard.server.registry import Registry
 
+    # core's own folder has only its services now: Blender and the rest come from their own repos (thread 9921 [12842])
     r = Registry(ROOT / "extensions")
-    assert "github" in r.services and "github" not in r.manifests and "blender" in r.manifests
+    assert set(r.services) == {"github"} and r.manifests == {}
     assert r.links("github", "pull") == ["state", "number", "checks", "lines"] and r.links("github", "release") is None
-    assert "github." not in " ".join(r.command_kinds())
+    shutil.copytree(ROOT / "extensions" / "github", tmp_path / "github")
+    shutil.copytree(FIXTURES / "blender", tmp_path / "blender")
+    r = Registry(tmp_path)
+    assert set(r.services) == {"github"} and set(r.manifests) == {"blender"}
 
 
 @pytest.mark.parametrize("ext", ["resolve", "blender"])
 def test_ours_load(ext):
-    m = load(ROOT / "extensions" / ext)
+    m = load(FIXTURES / ext)
     assert m.extension.id == ext
     assert m.works_with("0.1.0") and not m.works_with("1.0.0")
     for spec in m.tool_specs():

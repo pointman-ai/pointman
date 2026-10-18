@@ -78,6 +78,36 @@ def _no_real_services(monkeypatch):
 
     monkeypatch.setattr(extension_releases, "index_http", lambda: httpx.Client(transport=httpx.MockTransport(no_index)))
     monkeypatch.setattr(extension_releases, "_listings", {})
+    # nor GitHub for the default extensions as a core starts (extension_releases.fill): every test board's workspace
+    # has them already, from tests/fixtures/extensions (seed_defaults). A test of fill names its own
+    monkeypatch.setattr(extension_releases, "defaults", lambda: [])
+    monkeypatch.setenv("POINTMAN_DEFAULT_EXTENSIONS", "")      # and a core a test starts as a process of its own
+
+
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "extensions"
+
+
+def seed_defaults(db_path, workspace_id: int = 1) -> None:
+    """The default extensions in a workspace's catalogue, as core's fill puts their repos' releases there
+    (extension_releases.fill; thread 9921 [12842]), from tests/fixtures/extensions/: copies of their folders at the
+    versions first released. The template's workspace has them, so every test board's does."""
+    from messageboard.extensions import manifest
+    from messageboard.server import db, extension_releases
+
+    conn = db.connect(db_path)
+    try:
+        for folder in sorted(p for p in FIXTURES.iterdir() if (p / "extension.toml").is_file()):
+            files = extension_releases.folder_files(folder)
+            toml = files["extension.toml"].decode("utf-8")
+            e = manifest.parse(toml, str(folder)).extension
+            rel = extension_releases.Release(e.id, f"pointman-ai/pointman-{e.id}", f"v{e.version}", "0" * 40, e.version,
+                                             toml, {"": extension_releases.pack(files)})
+            with db.transaction(conn):
+                extension_releases.keep(conn, workspace_id, rel, None, "default")
+                conn.execute("INSERT INTO extension_defaults (workspace_id, ext, added_at) VALUES (?, ?, ?) "
+                             "ON CONFLICT DO NOTHING", (workspace_id, e.id, db.now()))
+    finally:
+        conn.close()
 
 
 @pytest.fixture(autouse=True)
@@ -118,6 +148,7 @@ class _Postgres:
             a.execute("CREATE DATABASE mbt_template TEMPLATE template0 ENCODING 'UTF8' LC_COLLATE 'C'")
         db.postgres_url_for = lambda path: cls._url(cls._template_path)
         db.init(cls._template_path)            # the schema, and what a new board starts with
+        seed_defaults(cls._template_path)      # and its catalogue's default extensions, as core's fill gives them
         from messageboard.server import pg
 
         pg.close_pools()

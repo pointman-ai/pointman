@@ -27,7 +27,7 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --extra s3 --extra postgres --no-install-project
 COPY src ./src
-# the extensions core knows (registry.py): their manifests, from extensions/*/extension.toml
+# core's own services (registry.py: GitHub's extension.toml) and the mirrors' tracker maps, from extensions/
 COPY extensions ./extensions
 # the built-in themes and their schema (themes.py checks a person's own against them)
 COPY themes ./themes

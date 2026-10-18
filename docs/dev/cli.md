@@ -256,7 +256,9 @@ takes to spawn Codex agents. There's no list of allowed clients to edit: a node 
 - **`pointman add codex`** installs npm's newest Codex CLI on every node that hasn't got one, and on a node that
   joins later; `--nodes nixos` only there. It goes in the node's own folder
   (`~/.local/share/message-board/clients/codex`), never npm's global one, so it needs no root and never clashes
-  with a Homebrew install. The machine needs npm (Node.js). It takes no version: always npm's newest.
+  with a Homebrew install. The machine needs npm (Node.js). It takes no version: always npm's newest. A workspace
+  whose catalogue hasn't got it (taken out) gets its pointman-ai/pointman-codex release first, as `pointman add rota`
+  gets rota's.
 - **One you installed yourself** (Homebrew, Claude's own installer, npm, nix) counts as installed. `add` leaves it
   as it is, `upgrade` doesn't touch it, and `remove` never takes it away.
 - **`pointman upgrade`** moves the copies `add` installed to npm's newest, before the other extensions.

@@ -5,7 +5,7 @@
 [extension]
 id = "codex"
 name = "Codex CLI"
-version = "0.1.0"
+version = "0.1.1"
 publisher = "aurelio"
 summary = "OpenAI's coding agent: agents spawned as codex run on it."
 

@@ -5,7 +5,7 @@
 [extension]
 id = "resolve"
 name = "DaVinci Resolve"
-version = "0.2.0"
+version = "0.2.1"
 publisher = "aurelio"
 summary = "Preview renders and stills of your Resolve timelines, and board notes as timeline markers."
 node = ">=0.1,<1"

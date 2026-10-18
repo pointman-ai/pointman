@@ -66,15 +66,16 @@ def rss_kb(pid: int) -> int:
 
 
 class Core:
-    def __init__(self, data: Path, port: int, log: Path, tokens: list[str] = ()):
-        self.data, self.port, self.log, self.tokens = data, port, log, list(tokens)
+    def __init__(self, data: Path, port: int, log: Path, tokens: list[str] = (), extensions: Path | None = None):
+        self.data, self.port, self.log, self.tokens, self.extensions = data, port, log, list(tokens), extensions
         self.proc = None
         self.info = None
 
     def start(self) -> dict:
         env = {k: v for k, v in os.environ.items() if not k.startswith(("MB_", "DAILIES_"))}
         env["PYTHONDONTWRITEBYTECODE"] = "1"
-        extra = [a for t in self.tokens for a in ("--token", t)]
+        extra = [a for t in self.tokens for a in ("--token", t)] + (["--extensions", str(self.extensions)]
+                                                                    if self.extensions else [])
         self.proc = subprocess.Popen([sys.executable, str(HERE / "local_core.py"), "--dir", str(self.data),
                                       "--port", str(self.port), "--log-level", "info", *extra], stdout=subprocess.PIPE,
                                      stderr=open(self.log, "a"), env=env, text=True)

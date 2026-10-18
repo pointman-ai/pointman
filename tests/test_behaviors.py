@@ -53,7 +53,7 @@ def test_spacesheep_is_a_behaviour_with_its_cli():
 
     from messageboard.extensions.manifest import load
 
-    folder = Path(__file__).resolve().parents[1] / "extensions" / "spacesheep"
+    folder = Path(__file__).resolve().parent / "fixtures" / "extensions" / "spacesheep"
     m = load(folder)
     assert m.behavior.skill == "SKILL.md" and m.run is None and m.mcp is None and not m.service
     assert m.permissions.rules == ["Bash(spacesheep:*)", "Bash(npx -y spacesheep@latest:*)"]

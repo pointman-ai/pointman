@@ -14,8 +14,8 @@
 # MB-259), and its allowlist switches on agents' questions. Undo that with `pointman allow --questions off`; run
 # this again without it, and the node takes no terminals.
 # --with-extensions: it also runs this machine's extensions (MB-191): rota (each run's account, /rota,
-# Sign in) and dailies (publishing ~/Documents/youtube, share_file). The dailies come from this checkout
-# (extensions/dailies). Undo: run this again without it.
+# Sign in) and dailies (publishing ~/Documents/youtube, share_file). The dailies come from core, as any extension
+# does (`pointman add dailies`; pointman-ai/pointman-dailies releases it). Undo: run this again without it.
 # kinds default to the jobs it has taken over so far. While it runs, the Python node on this machine
 # isn't given those kinds; stop it and they go back to the Python node at once.
 set -eu
@@ -110,11 +110,7 @@ PY
 fi
 if [ "$EXTENSIONS" = yes ]; then
     EXTRA="$EXTRA<string>--extensions</string>"
-    EXT_DIR="$HOME/.local/share/message-board/extensions"
-    mkdir -p "$EXT_DIR"
-    # the dailies from this checkout, as a development copy (<dir>/dailies/extension.toml wins)
-    rm -rf "$EXT_DIR/dailies.new" && cp -R "$HERE/../extensions/dailies" "$EXT_DIR/dailies.new"
-    rm -rf "$EXT_DIR/dailies" && mv "$EXT_DIR/dailies.new" "$EXT_DIR/dailies"
+    mkdir -p "$HOME/.local/share/message-board/extensions"
 fi
 cat > "$PLIST" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>

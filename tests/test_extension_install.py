@@ -25,9 +25,9 @@ def test_install_and_remove_from_the_apps(env, tmp_path):  # noqa: F811
     c, mac, scene = env["client"], env["mac"], env["scene"]
     james = app_token(env["data"], "james", "iPhone")
 
-    # the package: the extension's folder, named by its hash
+    # the package: its release's files (from its own repo), named by its hash
     r = c.get("/v1/extensions/blender/package", headers=mac)
-    assert r.status_code == 200 and r.headers["x-mb-version"] == "0.1.0"
+    assert r.status_code == 200 and r.headers["x-mb-version"] == "0.1.1"
     assert hashlib.sha256(r.content).hexdigest() == r.headers["x-mb-sha256"]
     names = tarfile.open(fileobj=io.BytesIO(r.content)).getnames()
     assert "extension.toml" in names and "pointman_blender/__main__.py" in names
@@ -57,13 +57,13 @@ def test_install_and_remove_from_the_apps(env, tmp_path):  # noqa: F811
     with stream_node(c, mac, node="studio", machine="studio", kinds=["extension.install", "extension.remove"]) as n:
         cmd = n.command()
         assert (cmd["id"], cmd["kind"]) == (rid, "extension.install")
-        assert cmd["params"] == {"id": "blender", "version": "0.1.0"}
+        assert cmd["params"] == {"id": "blender", "version": "0.1.1"}
         got, dest = fetch_package(c, mac, "blender", tmp_path / "installed")
-        assert dest == tmp_path / "installed" / "blender" / "0.1.0" and got.extension.id == "blender"
+        assert dest == tmp_path / "installed" / "blender" / "0.1.1" and got.extension.id == "blender"
         assert load(dest).command("blender.render")
-        n.report(rid, "done", "Blender 0.1.0 is running on studio")
+        n.report(rid, "done", "Blender 0.1.1 is running on studio")
         job = c.get(f"/v1/workspaces/ws_1/jobs/job_{rid}", headers=james).json()
-        assert job["status"] == "done" and job["message"] == "Blender 0.1.0 is running on studio"
+        assert job["status"] == "done" and job["message"] == "Blender 0.1.1 is running on studio"
 
         # uninstall turns it off there, and it's meant to be nowhere now; the old paths are gone
         for path in ("integrations/blender/install", "integrations/blender/remove"):

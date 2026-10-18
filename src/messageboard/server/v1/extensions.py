@@ -291,9 +291,10 @@ def extension_package(ext: str, request: Request, version: str | None = None,
     the hash."""
     registry = getattr(request.app.state.ctx, "registry", None)
     build = ""
-    if registry is not None and ext in registry.manifests and registry.manifests[ext].client is not None:
-        raise ApiError(400, "invalid_request", f"{ext} is a client: each node installs it from npm (`pm add {ext}`)")
+    client = ApiError(400, "invalid_request", f"{ext} is a client: each node installs it from npm (`pm add {ext}`)")
     if registry is not None and ext in registry.manifests:
+        if registry.manifests[ext].client is not None:
+            raise client
         m, folder = _folder(request, ext)
         if version and version != m.extension.version:
             raise not_found("extension version")        # core ships one version of its own
@@ -304,6 +305,8 @@ def extension_package(ext: str, request: Request, version: str | None = None,
                                            only=(ext, version) if version else None).get(ext)
         if got is None or ext in extension_releases.taken(registry):
             raise not_found("extension")
+        if got.manifest.client is not None:            # codex, from its own repo
+            raise client
         version = got.manifest.extension.version
         if got.manifest.binary:
             builds = got.source.get("builds") or {}         # none: kept as source before builds were

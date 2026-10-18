@@ -34,9 +34,9 @@ def test_nodes_report_and_core_says_what_needs_doing(env):  # noqa: F811
     parts = {p["id"]: p for p in nodes[0]["parts"]}
     # only what needs something (or is failing); core adds blender's latest from its catalogue
     assert set(parts) == {"client/claude", "extension/blender", "mcp/linear", "extension/swap/work"}
-    assert parts["extension/blender"]["latest"] == "0.1.0" and parts["extension/blender"]["needs"] == ["update"]
+    assert parts["extension/blender"]["latest"] == "0.1.1" and parts["extension/blender"]["needs"] == ["update"]
     assert parts["mcp/linear"]["for"] == "scene" and parts["extension/swap/work"]["parent"] == "extension/swap"
-    assert nodes[0]["summary"] == ("studio: outdated: claude 2.1.2 → 2.1.4, extension/blender 0.0.9 → 0.1.0 · "
+    assert nodes[0]["summary"] == ("studio: outdated: claude 2.1.2 → 2.1.4, extension/blender 0.0.9 → 0.1.1 · "
                                    "needs sign-in: linear (@scene), extension/swap/work (@james)")
     everything = c.get("/v1/workspaces/ws_1/health", params={"all": True}, headers=james).json()[0]["parts"]
     assert len(everything) == 6

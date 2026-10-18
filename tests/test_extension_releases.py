@@ -225,8 +225,8 @@ def test_a_release_that_doesnt_check_isnt_kept(gh):
         MANIFEST.format(id="svc", version="1.0.0", run="").splitlines()[:8])}}     # a service: no [run], no commands
     r = add("pointman-ai/mb-svc")
     assert r.status_code == 400 and "nothing for a node to run" in r.json()["error"]["message"]
-    fake.releases["pointman-ai/mb-blender"] = {"v9.0.0": rota_files("9.0.0", "blender")}
-    r = add("pointman-ai/mb-blender")
+    fake.releases["pointman-ai/mb-github"] = {"v9.0.0": rota_files("9.0.0", "github")}    # GitHub's half is one repo's
+    r = add("pointman-ai/mb-github")
     assert r.status_code == 409 and "one core ships" in r.json()["error"]["message"]
     assert add("pointman-ai/rota").status_code == 400                                     # not mb-<id>
     r = add("jamescalam/mb-karpathy")
@@ -321,7 +321,7 @@ def test_pointman_core_ext_lists_and_takes_out(gh):
     admin = RemoteAdmin("", "", http=http)
     rows = core_ext(admin, argparse.Namespace(ext_action="list")).splitlines()
     assert any(r.split()[:3] == ["rota", "0.6.0", "pointman-ai/mb-rota"] for r in rows)
-    assert any(r.split()[0] == "blender" and r.split()[2] == "core" for r in rows)
+    assert any(r.split()[:3] == ["blender", "0.1.1", "pointman-ai/pointman-blender"] for r in rows)   # its own repo's
     out = core_ext(admin, argparse.Namespace(ext_action="remove", id="rota"))
     assert out.startswith("rota is out of the catalogue (1 version(s))")
     with pytest.raises(SystemExit, match="no such extension"):
@@ -330,7 +330,7 @@ def test_pointman_core_ext_lists_and_takes_out(gh):
 
 def test_every_version_is_kept_and_any_one_can_be_had(gh):
     """Versions as uv has them (James, thread 2255 [3342]): core lists every version it keeps, newest
-    first, and gives the package of the one asked for; core's own extensions have one version."""
+    first, and gives the package of the one asked for."""
     c, james, mac = gh["client"], gh["james"], gh["env"]["mac"]
     for tag in ("v0.5.0", "v0.6.0", "v0.7.0"):
         gh["fake"].releases["pointman-ai/mb-rota"][tag] = rota_files(tag[1:])
@@ -343,8 +343,9 @@ def test_every_version_is_kept_and_any_one_can_be_had(gh):
     assert hashlib.sha256(r.content).hexdigest() == r.headers["x-mb-sha256"]
     assert c.get("/v1/extensions/rota/package", headers=mac).headers["x-mb-version"] == "0.7.0"
     assert c.get("/v1/extensions/rota/package?version=0.4.0", headers=mac).status_code == 404
-    assert c.get("/v1/extensions/blender/versions", headers=mac).json() == {"id": "blender", "versions": ["0.1.0"]}
-    assert c.get("/v1/extensions/blender/package?version=0.1.0", headers=mac).status_code == 200
+    # a default one, as every workspace has it from its repo (thread 9921 [12842])
+    assert c.get("/v1/extensions/blender/versions", headers=mac).json() == {"id": "blender", "versions": ["0.1.1"]}
+    assert c.get("/v1/extensions/blender/package?version=0.1.1", headers=mac).status_code == 200
     assert c.get("/v1/extensions/blender/package?version=0.2.0", headers=mac).status_code == 404
     olive = other_workspace(gh["env"]["data"])
     assert c.get("/v1/extensions/rota/versions", headers=olive).status_code == 404
@@ -367,8 +368,15 @@ def test_an_owner_adds_one_by_its_name(gh):
         "pointman-ai/mb-rota has no release v0.5.1: its releases are v0.6.0"
     r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota", "tag": "v0.5.1"}, headers=james)
     assert r.json()["error"]["message"] == "pointman-ai/mb-rota has no release v0.5.1: its releases are v0.6.0"
+    r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "github"}, headers=james)   # GitHub's half: one repo
+    assert r.status_code == 404 and r.json()["error"]["message"] == \
+        "the GitHub App can't see pointman-ai/pointman-github"
+    # one core shipped once, taken out: its own repo brings it back (thread 9921 [12842])
+    assert c.delete("/v1/workspaces/ws_1/extensions/blender", headers=james).json()["removed"] == "blender"
+    gh["fake"].releases["pointman-ai/pointman-blender"] = {"v0.1.2": rota_files("0.1.2", "blender")}
     r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "blender"}, headers=james)
-    assert r.status_code == 409 and "one core ships" in r.json()["error"]["message"]
+    assert r.status_code == 201 and r.json()["source"]["repo"] == "pointman-ai/pointman-blender", r.text
+    assert r.json()["version"] == "0.1.2"
     assert c.post("/v1/workspaces/ws_1/extensions", json={"repo": "rota"}, headers=gh["env"]["scene"]).status_code == 403
 
 

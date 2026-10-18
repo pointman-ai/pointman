@@ -1,6 +1,6 @@
-//! Resolve on the Rust node (MB-354), end to end against the mock core: the real extension
-//! (extensions/resolve) with the SDK, Resolve itself stood in for by tests/fake_resolve (the Python
-//! node's tests' stand-in for its scripting module). The node runs it like any extension, offers its
+//! Resolve on the Rust node (MB-354), end to end against the mock core: the real extension (its copy in
+//! tests/fixtures/extensions/resolve; pointman-ai/pointman-resolve releases it) with the SDK, Resolve itself stood
+//! in for by tests/fake_resolve (the Python node's tests' stand-in for its scripting module). The node runs it like any extension, offers its
 //! kinds and the apps' old ones while Resolve is open, and what it renders is published as the
 //! Python node did. Needs ffmpeg and a Python with tomllib; skipped (with a line saying so) without.
 
@@ -43,7 +43,7 @@ fn tools() -> Option<&'static str> {
 fn setup(dir: &Scratch, polls: u32) {
     let ext = dir.path("ext/resolve");
     std::fs::create_dir_all(dir.path("ext")).unwrap();
-    let copied = std::process::Command::new("cp").arg("-R").arg(repo().join("extensions/resolve")).arg(&ext).status();
+    let copied = std::process::Command::new("cp").arg("-R").arg(repo().join("tests/fixtures/extensions/resolve")).arg(&ext).status();
     assert!(copied.unwrap().success());
     let manifest = std::fs::read_to_string(ext.join("extension.toml")).unwrap();
     let wrapped = manifest.replace(r#"["python", "-m", "pointman_resolve"]"#, r#"["python", "fake_env.py"]"#);

@@ -54,7 +54,7 @@ def fake_blend(folder: Path) -> Path:
 
 
 def host(tmp_path: Path, exe: str):
-    h = ExtensionHost(ROOT / "extensions" / "blender", node="studio", machine="studio",
+    h = ExtensionHost(ROOT / "tests" / "fixtures" / "extensions" / "blender", node="studio", machine="studio",
                       state_dir=tmp_path / "state", settings={"blender_path": exe}, roots=[tmp_path / "work"])
     h.start()
     assert h.wait_ready(), h.error
