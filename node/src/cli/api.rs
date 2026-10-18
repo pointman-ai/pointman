@@ -42,8 +42,10 @@ pub const PATHS: &[(&str, &str)] = &[
     // P2 (MB-331): spawn and despawn as you; an agent's behaviours, for one opened here
     ("POST", "/v1/workspaces/{ws}/commands/run"),
     ("GET", "/v1/workspaces/{ws}/agents/{handle}"),
-    // `pointman spawn` opening an agent here: the workspace's MCP servers for it, as the node gets them (thread 10562)
+    // `pointman spawn` opening an agent here: the workspace's MCP servers for it, as the node gets them (thread 10562),
+    // and the profile it's spawned from (AP1, MB-399; thread 7431 [13122])
     ("GET", "/v1/node/agent/mcp-servers"),
+    ("GET", "/v1/node/agents/{handle}"),
     // P3: board and files (board.rs; files.rs's uploads and publish, over HTTPS from the CLI)
     ("GET", "/v1/node/syncs"),
     ("POST", "/v1/node/syncs"),

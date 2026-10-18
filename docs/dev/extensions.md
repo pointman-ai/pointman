@@ -361,8 +361,9 @@ shows it on its node. What the node does with it is in [`node/src/profiles.rs`](
   then the persona, then the behaviours. The skills folder is added with `--add-dir`, and one line names
   it: "(Your skills are in <folder>: read one when a task needs it.)". The profile's `[permissions]
   rules` go into the run's `--allowedTools`, each checked as a granted rule is. A session opened with
-  `pointman spawn <name>` gets the same, in `--append-system-prompt`, from the `profile` of
-  `GET …/agents/{handle}`.
+  `pointman spawn <name>` gets the same, in `--append-system-prompt`, from the `profile` core names
+  for it on this machine (`GET /v1/node/agents/{handle}?machine=`, with the node's token; a 404, as an
+  older core gives, opens it without one and says so).
 - **Missing:** if the profile isn't installed, is turned off or isn't a profile, the run goes ahead
   without it. Node health lists each installed profile as `extension/<id>`, kind `profile`: ok, stopped
   when it's turned off, or failing when its persona can't be read. A profile a wake asked for that isn't

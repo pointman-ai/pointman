@@ -190,9 +190,9 @@ enum Cmd {
     /// Same as /spawn: a new agent, or a despawned one brought back; one on this node opens here (was node open)
     Spawn {
         name: String,
-        /// A new agent's type (one brought back keeps its own); which node [default: this one]; where it
-        /// works, starting with ~ or / [default: ~/agents/<name>]
-        #[arg(value_name = "[claude|codex|gemini] [node] [~/folder]")]
+        /// A new agent's type (one brought back keeps its own); the agent profile it's from; which node [default:
+        /// this one]; where it works, starting with ~ or / [default: ~/agents/<name>]
+        #[arg(value_name = "[claude|codex|gemini] [profile] [node] [~/folder]")]
         rest: Vec<String>,
         /// Which node, as a flag
         #[arg(long)]
