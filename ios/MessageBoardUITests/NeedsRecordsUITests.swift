@@ -12,6 +12,7 @@ final class NeedsRecordsUITests: XCTestCase {
         guard let server = env["NEEDS_SERVER"], let token = env["NEEDS_TOKEN"] else {
             throw XCTSkip("set TEST_RUNNER_NEEDS_SERVER and TEST_RUNNER_NEEDS_TOKEN")
         }
+        setSidebarItems(testedTabs, server: server, token: token)      // the tab it opens on is one of them
         let app = XCUIApplication()
         app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token, "-DailiesTab", "inbox"]
         app.launch()

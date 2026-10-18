@@ -18,6 +18,7 @@ final class PanesUITests: XCTestCase {
         guard let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] else {
             throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER and TEST_RUNNER_DAILIES_TOKEN")
         }
+        setSidebarItems(testedTabs, server: server, token: token)      // the Board and Inbox tabs these tap
         return (server, token)
     }
 

@@ -15,6 +15,7 @@ final class TourUITests: XCTestCase {
             throw XCTSkip("set TEST_RUNNER_DAILIES_SERVER and TEST_RUNNER_DAILIES_TOKEN")
         }
         let app = XCUIApplication()
+        setSidebarItems(testedTabs, server: server, token: token)
         app.launchArguments = ["-DailiesServer", server, "-DailiesToken", token]
         if let size = env["TOUR_TEXT"] { app.launchArguments += ["-UIPreferredContentSizeCategoryName", size] }
         app.launch()
