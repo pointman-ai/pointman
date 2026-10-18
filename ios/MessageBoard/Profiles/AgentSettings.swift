@@ -2,7 +2,8 @@ import SwiftUI
 
 // How an agent runs, on its profile (core's agent registry on API v1, thread 1809 [1865]): the agent
 // profile it was spawned from (MB-403), the machine whose node runs it, its folder, client and model, its
-// tools, whether it's resident, its limits, and where those came from. Owners and admins edit them here;
+// tools, whether it's resident, its limits, and where those came from; then the workspace's notes for it
+// (MB-404), which its runs get after its persona. Owners and admins edit them here;
 // the agent's machine still checks every wake against its own allowed folders and clients, so an edit
 // can't make a machine run anything it hasn't allowed. Shared with the Mac.
 
@@ -13,57 +14,91 @@ struct AgentSettingsSection: View {
     @State private var canEdit = false
     @State private var failure: String?
     @State private var missing = false
+    /// the notes' editor, open with its draft
+    @State private var notesDraft: NotesDraft?
 
     var body: some View {
         if !missing {
-            Section {
-                if let agent {
-                    if let profile = agent.profile {
-                        AgentProfileRow(id: profile)
-                    }
-                    ForEach(AgentSettings.rows(agent), id: \.0) { label, value in
-                        LabeledContent(label, value: value)
-                    }
-                    if agent.resident == true, let machine = agent.machine, model.canOpenTerminals {
-                        Button {
-                            Task { await model.openTerminal(.session(handle, on: machine)) }
-                        } label: {
-                            TerminalButtonLabel(title: "Open session", symbol: "apple.terminal")
-                        }
-                        .accessibilityIdentifier("profile-open-session")
-                    }
-                    if canEdit {
-                        NavigationLink {
-                            AgentSettingsEditor(agent: agent, machines: model.machines.map(\.machine)) { changes in
-                                try await save(changes)
-                            }
-                        } label: {
-                            #if os(macOS)
-                            // a Mac list draws a link as plain text, like the rows above it: in the tint, with its chevron,
-                            // it reads as something to open
-                            HStack {
-                                Text("Edit how it runs").foregroundStyle(.tint)
-                                Spacer()
-                                Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
-                            }
-                            .contentShape(Rectangle())
-                            #else
-                            Text("Edit how it runs")
-                            #endif
-                        }
-                    }
-                } else if let failure {
-                    Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.needsYou)
-                    Button("Try Again") { Task { await load() } }
-                } else {
-                    MarkLoader()
+            settings
+            if let agent { notes(agent) }
+        }
+    }
+
+    private var settings: some View {
+        Section {
+            if let agent {
+                if let profile = agent.profile {
+                    AgentProfileRow(id: profile)
                 }
-            } header: {
-                Text("How it runs")
-            } footer: {
-                if let agent { Text(AgentSettings.source(agent)) }
+                ForEach(AgentSettings.rows(agent), id: \.0) { label, value in
+                    LabeledContent(label, value: value)
+                }
+                if agent.resident == true, let machine = agent.machine, model.canOpenTerminals {
+                    Button {
+                        Task { await model.openTerminal(.session(handle, on: machine)) }
+                    } label: {
+                        TerminalButtonLabel(title: "Open session", symbol: "apple.terminal")
+                    }
+                    .accessibilityIdentifier("profile-open-session")
+                }
+                if canEdit {
+                    NavigationLink {
+                        AgentSettingsEditor(agent: agent, machines: model.machines.map(\.machine)) { changes in
+                            try await save(changes)
+                        }
+                    } label: {
+                        #if os(macOS)
+                        // a Mac list draws a link as plain text, like the rows above it: in the tint, with its chevron,
+                        // it reads as something to open
+                        HStack {
+                            Text("Edit how it runs").foregroundStyle(.tint)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption.weight(.semibold)).foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                        #else
+                        Text("Edit how it runs")
+                        #endif
+                    }
+                }
+            } else if let failure {
+                Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.needsYou)
+                Button("Try Again") { Task { await load() } }
+            } else {
+                MarkLoader()
             }
-            .task(id: handle) { await load() }
+        } header: {
+            Text("How it runs")
+        } footer: {
+            if let agent { Text(AgentSettings.source(agent)) }
+        }
+        .task(id: handle) { await load() }
+    }
+
+    /// The workspace's notes for it (AP6, MB-404; patchbay, thread 7431 [13456]): its runs get them after its persona,
+    /// under "Notes from your workspace", and an upgrade of its profile leaves them alone. Owners and admins edit them.
+    private func notes(_ agent: BoardV1.Agent) -> some View {
+        Section {
+            if let text = agent.notes, !text.isEmpty {
+                Text(text).textSelection(.enabled).accessibilityIdentifier("agent-notes")
+            } else {
+                Text("None yet.").foregroundStyle(.secondary)
+            }
+            if canEdit {
+                Button(agent.notes?.isEmpty == false ? "Edit notes" : "Add notes") {
+                    notesDraft = NotesDraft(text: agent.notes ?? "")
+                }
+                .accessibilityIdentifier("agent-notes-edit")
+            }
+        } header: {
+            Text("Notes from your workspace")
+        } footer: {
+            Text("What @\(agent.handle) should know here, added to every run after its persona. Upgrades of its profile leave them alone.")
+        }
+        .sheet(item: $notesDraft) { draft in
+            AgentNotesEditor(handle: agent.handle, original: draft.text) { text in
+                try await save(AgentNotes.changes(text))
+            }
         }
     }
 
@@ -87,6 +122,93 @@ struct AgentSettingsSection: View {
         let v1 = BoardV1(api)
         guard let ws = try await model.workspaceID(v1) else { return }
         agent = try await v1.editAgent(handle, in: ws, changes)
+    }
+}
+
+/// The notes' editor, as it opens: what's there now.
+struct NotesDraft: Identifiable {
+    let id = UUID()
+    let text: String
+}
+
+enum AgentNotes {
+    /// core's limit (agent_settings.notes)
+    static let limit = 4000
+
+    /// What Save sends: the notes as typed, trimmed; empty clears them.
+    static func changes(_ text: String) -> BoardV1.AgentChanges {
+        var c = BoardV1.AgentChanges()
+        c.notes = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return c
+    }
+
+    /// "120/4000"; over the limit, Save is off.
+    static func count(_ text: String) -> String { "\(text.count)/\(limit)" }
+    static func fits(_ text: String) -> Bool { text.trimmingCharacters(in: .whitespacesAndNewlines).count <= limit }
+}
+
+/// The notes' editor, in a sheet (as a description's is): Cancel, or Save (⌘↩ on the Mac, where Return types a line),
+/// which sends them and closes. Empty clears them.
+struct AgentNotesEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    let handle: String
+    let original: String
+    let save: (String) async throws -> Void
+    @State private var draft = ""
+    @State private var saving = false
+    @State private var failure: String?
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextEditor(text: $draft)
+                        .frame(minHeight: 180)
+                        .focused($focused)
+                        .accessibilityIdentifier("agent-notes-field")
+                } footer: {
+                    Text("Added to @\(handle)'s runs after its persona, under “Notes from your workspace”. Empty clears them. "
+                         + AgentNotes.count(draft))
+                        .foregroundStyle(AgentNotes.fits(draft) ? AnyShapeStyle(.secondary) : AnyShapeStyle(Tone.needsYou))
+                }
+                if let failure {
+                    Section { Label(failure, systemImage: "exclamationmark.triangle").foregroundStyle(Tone.needsYou) }
+                }
+            }
+            .formStyle(.grouped)
+            .navigationTitle("Notes for @\(handle)")
+            #if os(iOS)
+            .navigationBarTitleDisplayMode(.inline)
+            #endif
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { Task { await commit() } }
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .disabled(saving || !AgentNotes.fits(draft) || draft == original)
+                        .accessibilityIdentifier("agent-notes-save")
+                }
+            }
+        }
+        #if os(macOS)
+        .frame(minWidth: 460, minHeight: 340)
+        #endif
+        .onAppear {
+            draft = original
+            focused = true
+        }
+    }
+
+    private func commit() async {
+        saving = true
+        defer { saving = false }
+        do {
+            try await save(draft)
+            dismiss()
+        } catch {
+            failure = "Not saved: \(LoadFailure(error).message)"
+        }
     }
 }
 

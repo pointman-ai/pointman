@@ -29,6 +29,10 @@ extension Components {
             internal var mcp: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AgentChanges/model`.
             internal var model: Swift.String?
+            /// the workspace's notes for it, added to its runs' prompts after its persona; "" or null for none
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentChanges/notes`.
+            internal var notes: Swift.String?
             /// Claude Code permission rules, the whole list; [] or null for none
             ///
             /// - Remark: Generated from `#/components/schemas/AgentChanges/permissions`.
@@ -48,6 +52,7 @@ extension Components {
             ///   - machine:
             ///   - mcp:
             ///   - model:
+            ///   - notes: the workspace's notes for it, added to its runs' prompts after its persona; "" or null for none
             ///   - permissions: Claude Code permission rules, the whole list; [] or null for none
             ///   - profile: an agent profile in the workspace's catalogue (its id); null for none
             ///   - resident:
@@ -58,6 +63,7 @@ extension Components {
                 machine: Swift.String? = nil,
                 mcp: Swift.String? = nil,
                 model: Swift.String? = nil,
+                notes: Swift.String? = nil,
                 permissions: [Swift.String]? = nil,
                 profile: Swift.String? = nil,
                 resident: Swift.Bool? = nil
@@ -68,6 +74,7 @@ extension Components {
                 self.machine = machine
                 self.mcp = mcp
                 self.model = model
+                self.notes = notes
                 self.permissions = permissions
                 self.profile = profile
                 self.resident = resident
@@ -79,6 +86,7 @@ extension Components {
                 case machine
                 case mcp
                 case model
+                case notes
                 case permissions
                 case profile
                 case resident
@@ -109,6 +117,10 @@ extension Components {
                     Swift.String.self,
                     forKey: .model
                 )
+                self.notes = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .notes
+                )
                 self.permissions = try container.decodeIfPresent(
                     [Swift.String].self,
                     forKey: .permissions
@@ -128,6 +140,7 @@ extension Components {
                     "machine",
                     "mcp",
                     "model",
+                    "notes",
                     "permissions",
                     "profile",
                     "resident"
@@ -207,6 +220,10 @@ extension Components {
             internal var model: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AgentOut/name`.
             internal var name: Swift.String
+            /// the workspace's notes for it (at most 4000 characters): its node adds them after the persona, under "Notes from your workspace"; an upgrade of its profile never touches them
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentOut/notes`.
+            internal var notes: Swift.String?
             /// Claude Code permission rules a person granted it ("Bash(gh pr merge:*)"): its runs may do these without asking
             ///
             /// - Remark: Generated from `#/components/schemas/AgentOut/permissions`.
@@ -248,6 +265,7 @@ extension Components {
             ///   - mcpServers: claude.ai connectors granted to it ("claude.ai Google Drive"), the same way. The workspace's MCP servers list their agents (GET …/extensions)
             ///   - model:
             ///   - name:
+            ///   - notes: the workspace's notes for it (at most 4000 characters): its node adds them after the persona, under "Notes from your workspace"; an upgrade of its profile never touches them
             ///   - permissions: Claude Code permission rules a person granted it ("Bash(gh pr merge:*)"): its runs may do these without asking
             ///   - profile: the agent profile it's from (an extension's id): its node adds the profile's persona to each run
             ///   - resident: lives in an open session (herdr) instead of a run per wake
@@ -268,6 +286,7 @@ extension Components {
                 mcpServers: [Swift.String]? = nil,
                 model: Swift.String? = nil,
                 name: Swift.String,
+                notes: Swift.String? = nil,
                 permissions: [Swift.String]? = nil,
                 profile: Swift.String? = nil,
                 resident: Swift.Bool? = nil,
@@ -288,6 +307,7 @@ extension Components {
                 self.mcpServers = mcpServers
                 self.model = model
                 self.name = name
+                self.notes = notes
                 self.permissions = permissions
                 self.profile = profile
                 self.resident = resident
@@ -309,6 +329,7 @@ extension Components {
                 case mcpServers = "mcp_servers"
                 case model
                 case name
+                case notes
                 case permissions
                 case profile
                 case resident
@@ -739,7 +760,7 @@ extension Components {
             internal var expiresAt: Swift.String
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/id`.
             internal var id: Swift.String
-            /// command: a node's command acting as you; setup: core's card for a spawn from an agent profile whose dependencies aren't in place, whose calls core runs itself once it's approved
+            /// command: a node's command acting as you; setup: core's card for a spawn from an agent profile whose dependencies aren't in place, whose calls core runs itself once it's approved; upgrade: core's card for an agent profile's release that asks for more than the version the workspace approved, run the same way
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/kind`.
             internal var kind: Swift.String?
@@ -771,15 +792,15 @@ extension Components {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
-            /// a setup card's: the calls Approve runs, in order, each {method, path, body?} (no `body` key for one that sends none). Its hash covers it, as served
+            /// a setup or upgrade card's: the calls Approve runs, in order, each {method, path, body?} (no `body` key for one that sends none). Its hash covers it, as served
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/plan`.
             internal typealias PlanPayload = [Components.Schemas.ApprovalOut.PlanPayloadPayload]
-            /// a setup card's: the calls Approve runs, in order, each {method, path, body?} (no `body` key for one that sends none). Its hash covers it, as served
+            /// a setup or upgrade card's: the calls Approve runs, in order, each {method, path, body?} (no `body` key for one that sends none). Its hash covers it, as served
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/plan`.
             internal var plan: Components.Schemas.ApprovalOut.PlanPayload?
-            /// what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup` and `plan`, each as served here
+            /// what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup` and `plan` (an upgrade card's `upgrade` and `plan`), each as served here
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/request_sha256`.
             internal var requestSha256: Swift.String
@@ -815,6 +836,30 @@ extension Components {
             internal var state: Swift.String
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/summary`.
             internal var summary: Swift.String
+            /// an upgrade card's (upgrades.py): {profile, from, to, added: {dependencies, rules, capabilities}, persona_diff?}: the versions, the required dependencies' ids, rules and capabilities the new one adds, and a community publisher's persona and skills changes as a unified diff. Its hash covers it, as served
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/upgrade`.
+            internal struct UpgradePayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `UpgradePayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// an upgrade card's (upgrades.py): {profile, from, to, added: {dependencies, rules, capabilities}, persona_diff?}: the versions, the required dependencies' ids, rules and capabilities the new one adds, and a community publisher's persona and skills changes as a unified diff. Its hash covers it, as served
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/upgrade`.
+            internal var upgrade: Components.Schemas.ApprovalOut.UpgradePayload?
             /// Creates a new `ApprovalOut`.
             ///
             /// - Parameters:
@@ -827,16 +872,17 @@ extension Components {
             ///   - endsAt: approved: its calls run until then (or done)
             ///   - expiresAt: pending until then: decided by then, or expired
             ///   - id:
-            ///   - kind: command: a node's command acting as you; setup: core's card for a spawn from an agent profile whose dependencies aren't in place, whose calls core runs itself once it's approved
+            ///   - kind: command: a node's command acting as you; setup: core's card for a spawn from an agent profile whose dependencies aren't in place, whose calls core runs itself once it's approved; upgrade: core's card for an agent profile's release that asks for more than the version the workspace approved, run the same way
             ///   - limit: how many calls at most
             ///   - machine:
             ///   - person: whose devices decide (a handle)
-            ///   - plan: a setup card's: the calls Approve runs, in order, each {method, path, body?} (no `body` key for one that sends none). Its hash covers it, as served
-            ///   - requestSha256: what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup` and `plan`, each as served here
+            ///   - plan: a setup or upgrade card's: the calls Approve runs, in order, each {method, path, body?} (no `body` key for one that sends none). Its hash covers it, as served
+            ///   - requestSha256: what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup` and `plan` (an upgrade card's `upgrade` and `plan`), each as served here
             ///   - routes:
             ///   - setup: a setup card's: {profile, version, agent, machine, needs, rules, capabilities}, each need {id, kind, required, state, why?, version?, tier?, action?, name?} (dependencies.py). Its hash covers it, as served
             ///   - state: pending | approved | denied | expired | done
             ///   - summary:
+            ///   - upgrade: an upgrade card's (upgrades.py): {profile, from, to, added: {dependencies, rules, capabilities}, persona_diff?}: the versions, the required dependencies' ids, rules and capabilities the new one adds, and a community publisher's persona and skills changes as a unified diff. Its hash covers it, as served
             internal init(
                 approvedAt: Swift.String? = nil,
                 askedBy: Swift.String,
@@ -856,7 +902,8 @@ extension Components {
                 routes: [Components.Schemas.ApprovalRoute],
                 setup: Components.Schemas.ApprovalOut.SetupPayload? = nil,
                 state: Swift.String,
-                summary: Swift.String
+                summary: Swift.String,
+                upgrade: Components.Schemas.ApprovalOut.UpgradePayload? = nil
             ) {
                 self.approvedAt = approvedAt
                 self.askedBy = askedBy
@@ -877,6 +924,7 @@ extension Components {
                 self.setup = setup
                 self.state = state
                 self.summary = summary
+                self.upgrade = upgrade
             }
             internal enum CodingKeys: String, CodingKey {
                 case approvedAt = "approved_at"
@@ -898,6 +946,7 @@ extension Components {
                 case setup
                 case state
                 case summary
+                case upgrade
             }
         }
         /// - Remark: Generated from `#/components/schemas/ApprovalRoute`.
@@ -4337,6 +4386,10 @@ extension Components {
             internal var needs: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/HealthPartOut/parent`.
             internal var parent: Swift.String?
+            /// an agent profile's newer version (within `want`) that waits for an owner's OK (upgrades.py); `latest` is approved
+            ///
+            /// - Remark: Generated from `#/components/schemas/HealthPartOut/pending`.
+            internal var pending: Swift.String?
             /// ok | failing | stopped | unknown
             ///
             /// - Remark: Generated from `#/components/schemas/HealthPartOut/state`.
@@ -4361,6 +4414,7 @@ extension Components {
             ///   - name:
             ///   - needs: any of update, auth, restart
             ///   - parent:
+            ///   - pending: an agent profile's newer version (within `want`) that waits for an owner's OK (upgrades.py); `latest` is approved
             ///   - state: ok | failing | stopped | unknown
             ///   - version:
             ///   - want: an extension: the versions its node keeps it to (`pointman add rota==0.3.0`); `latest` is the newest of those
@@ -4373,6 +4427,7 @@ extension Components {
                 name: Swift.String? = nil,
                 needs: [Swift.String]? = nil,
                 parent: Swift.String? = nil,
+                pending: Swift.String? = nil,
                 state: Swift.String? = nil,
                 version: Swift.String? = nil,
                 want: Swift.String? = nil,
@@ -4385,6 +4440,7 @@ extension Components {
                 self.name = name
                 self.needs = needs
                 self.parent = parent
+                self.pending = pending
                 self.state = state
                 self.version = version
                 self.want = want
@@ -4398,6 +4454,7 @@ extension Components {
                 case name
                 case needs
                 case parent
+                case pending
                 case state
                 case version
                 case want

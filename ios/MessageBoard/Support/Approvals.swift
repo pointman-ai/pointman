@@ -56,8 +56,42 @@ struct Approval: Codable, Hashable, Identifiable {
     var kind = "command"
     /// a setup card's: what it sets up
     var setup: Setup? = nil
-    /// a setup card's: the calls Approve runs, in order (patchbay, thread 7431 [13452]; depcore [13463])
+    /// a setup or upgrade card's: the calls Approve runs, in order (patchbay, thread 7431 [13452]; depcore [13463])
     var plan: [PlanCall]? = nil
+    /// an upgrade card's: the profile's versions and what the new one asks for (AP6, MB-404; patchbay [13456])
+    var upgrade: Upgrade? = nil
+
+    /// An upgrade card's (upgrades.py): a profile's release that asks for more than the version the workspace approved,
+    /// held for an owner's OK. Signed as served.
+    struct Upgrade: Codable, Hashable {
+        struct Added: Codable, Hashable {
+            /// required dependencies' ids
+            let dependencies: [String]
+            /// Claude Code permission rules
+            let rules: [String]
+            let capabilities: [String]
+        }
+
+        let profile: String
+        let from: String
+        let to: String
+        let added: Added
+        /// a community publisher's: its persona's and skills' changes, as a unified diff (at most 8000 characters)
+        var personaDiff: String? = nil
+
+        enum CodingKeys: String, CodingKey { case profile, from, to, added, personaDiff = "persona_diff" }
+
+        /// As core hashes it: no `persona_diff` key when there's none.
+        var card: CanonicalJSON {
+            var fields: [String: CanonicalJSON] = [
+                "profile": .string(profile), "from": .string(from), "to": .string(to),
+                "added": .object(["dependencies": .array(added.dependencies.map(CanonicalJSON.string)),
+                                  "rules": .array(added.rules.map(CanonicalJSON.string)),
+                                  "capabilities": .array(added.capabilities.map(CanonicalJSON.string))])]
+            if let personaDiff { fields["persona_diff"] = .string(personaDiff) }
+            return .object(fields)
+        }
+    }
 
     /// One call of a setup card's plan: its method, route and body (none: the call sends none). Signed as served.
     struct PlanCall: Codable, Hashable {
@@ -126,6 +160,7 @@ struct Approval: Codable, Hashable, Identifiable {
     }
 
     var isSetup: Bool { kind == "setup" }
+    var isUpgrade: Bool { kind == "upgrade" }
 
     var isPending: Bool { state == "pending" }
     var isApproved: Bool { state == "approved" }
@@ -156,13 +191,15 @@ struct Approval: Codable, Hashable, Identifiable {
     }
 
     /// What's signed, through its hash: the command, its routes, the limit, the machine and the expiry, each as
-    /// core serves them; a setup card's `setup` too.
+    /// core serves them; a setup card's `setup` and an upgrade card's `upgrade` too, with their plan (core's
+    /// CORE_KINDS).
     var card: CanonicalJSON {
         var fields: [String: CanonicalJSON] = [
             "command": .string(command),
             "routes": .array(routes.map { .object(["method": .string($0.method), "path": .string($0.path)]) }),
             "limit": .int(limit), "machine": .string(machine), "expires_at": .string(expiresAt)]
         if let setup { fields["setup"] = setup.card }
+        if let upgrade { fields["upgrade"] = upgrade.card }
         if let plan { fields["plan"] = .array(plan.compactMap(\.card)) }
         return .object(fields)
     }
@@ -500,7 +537,7 @@ struct ApprovalCard: View {
         let open = a.isOpen(at: now)
         return VStack(alignment: .leading, spacing: Space.s) {
             header(now: now, open: open)
-            if !a.isSetup {                       // a setup card's headline says it all (loupe, thread 7431 [13429])
+            if !a.isSetup && !a.isUpgrade {       // core's cards' headlines say it all (loupe, thread 7431 [13429])
                 Text(a.summary)
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
@@ -508,6 +545,9 @@ struct ApprovalCard: View {
             command
             if let setup = a.setup {
                 SetupNeeds(setup: setup)
+            }
+            if let upgrade = a.upgrade {
+                UpgradeAdds(upgrade: upgrade, machines: a.machine)
             }
             routes
             if open {
@@ -551,12 +591,16 @@ struct ApprovalCard: View {
                     (Text("Set up ") + Text("@\(setup.agent)").fontWeight(.semibold)
                         + Text(" from \(setup.profile) \(setup.version) on \(setup.machine)"))
                         .font(.headline)
+                } else if let upgrade = a.upgrade {
+                    (Text("Upgrade ") + Text(upgrade.profile).fontWeight(.semibold) + Text(" \(upgrade.from) → \(upgrade.to)"))
+                        .font(.headline)
                 } else {
                     (Text(a.machine).fontWeight(.semibold) + Text(" asks to act as you"))
                         .font(.headline)
                 }
             } icon: {
-                Image(systemName: a.isSetup ? "person.crop.circle.badge.plus" : "person.badge.key.fill").foregroundStyle(Tone.needsYou)
+                Image(systemName: a.isSetup ? "person.crop.circle.badge.plus" : a.isUpgrade ? "arrow.up.circle.fill" : "person.badge.key.fill")
+                    .foregroundStyle(Tone.needsYou)
             }
             Spacer(minLength: Space.s)
             if open {
@@ -703,6 +747,8 @@ struct ApprovalCard: View {
         let done = a.calls.filter { $0.status != nil }.count, running = a.calls.count - done
         let ran = "\(done) call\(done == 1 ? "" : "s") ran" + (running > 0 ? ", \(running) running" : "")
         switch a.state {
+        case "approved" where a.upgrade != nil:
+            return "Approved: \(a.upgrade?.profile ?? "") \(a.upgrade?.to ?? "") · \(ran)"
         case "approved" where a.setup != nil:
             return "Approved: setting up @\(a.setup?.agent ?? "") · \(ran)"
         case "approved":
@@ -755,6 +801,155 @@ struct ApprovalCard: View {
     }
 }
 
+// MARK: - an upgrade card's asks
+
+/// What an upgrade card's version asks for that the approved one didn't (AP6, MB-404): its new required dependencies, its
+/// new permission rules and capabilities, in the same rows as a setup card's, and, from a community publisher, its
+/// persona's and skills' changes as a diff. All of it, never cut short: it's what the device signs.
+struct UpgradeAdds: View {
+    let upgrade: Approval.Upgrade
+    /// the machines that have the profile, as the card names them ("studio, nixos"; none yet: "")
+    let machines: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s) {
+            if !upgrade.added.dependencies.isEmpty {
+                CardPart(title: "What \(upgrade.to) needs that \(upgrade.from) didn't") {
+                    ForEach(upgrade.added.dependencies, id: \.self) { id in
+                        HStack(alignment: .top, spacing: Space.s) {
+                            Image(systemName: "puzzlepiece.extension").foregroundStyle(.secondary).frame(width: 20)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 1) {
+                                HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                                    Text(id).font(.subheadline.weight(.semibold))
+                                    RequiredBadge(required: true)
+                                }
+                                Text(UpgradeWords.dependency(machines: machines)).font(.caption).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("upgrade-dependency-\(id)")
+                    }
+                }
+            }
+            if !upgrade.added.rules.isEmpty {
+                CardPart(title: "New permission rules its runs get") {
+                    ForEach(upgrade.added.rules, id: \.self) { Text($0).font(.caption.monospaced()).textSelection(.enabled) }
+                }
+            }
+            if !upgrade.added.capabilities.isEmpty {
+                CardPart(title: "New capabilities") {
+                    ForEach(upgrade.added.capabilities, id: \.self) { Text($0).font(.caption.monospaced()).textSelection(.enabled) }
+                }
+            }
+            if let diff = upgrade.personaDiff {
+                Label("Its persona or skills changed, from a publisher Pointman hasn't verified. Read what changed before you approve.",
+                      systemImage: "exclamationmark.shield")
+                    .font(.caption).foregroundStyle(Tone.needsYou)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("upgrade-unverified")
+                CardPart(title: "What changed in its persona and skills") {
+                    PersonaDiff(text: diff)
+                }
+            }
+            Text(UpgradeWords.where(machines: machines)).font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("upgrade-adds")
+    }
+}
+
+/// A unified diff, a line each, added lines in the working tone and removed ones in the warning tone, whole and
+/// selectable, scrolling past a few dozen lines.
+struct PersonaDiff: View {
+    let text: String
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Array(text.split(separator: "\n", omittingEmptySubsequences: false).enumerated()), id: \.offset) { _, line in
+                    Text(line.isEmpty ? " " : String(line))
+                        .font(.caption2.monospaced())
+                        .foregroundStyle(PersonaDiff.tone(line))
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .background(PersonaDiff.fill(line))
+                }
+            }
+            .textSelection(.enabled)
+            .padding(Space.s)
+        }
+        .frame(maxHeight: 320)
+        .fixedSize(horizontal: false, vertical: true)
+        .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .accessibilityLabel("The persona's changes: \(text)")
+        .accessibilityIdentifier("upgrade-persona-diff")
+    }
+
+    static func tone(_ line: Substring) -> AnyShapeStyle {
+        if line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("@@") { return AnyShapeStyle(.secondary) }
+        if line.hasPrefix("+") { return AnyShapeStyle(Tone.working) }
+        if line.hasPrefix("-") { return AnyShapeStyle(Tone.needsYou) }
+        return AnyShapeStyle(.primary)
+    }
+
+    static func fill(_ line: Substring) -> Color {
+        if line.hasPrefix("+++") || line.hasPrefix("---") || line.hasPrefix("@@") { return .clear }
+        if line.hasPrefix("+") { return Tone.working.opacity(0.08) }
+        if line.hasPrefix("-") { return Tone.needsYou.opacity(0.08) }
+        return .clear
+    }
+}
+
+/// An upgrade card's words (shared, and tested).
+enum UpgradeWords {
+    /// The machines that have the profile: "studio, nixos" as the card names them.
+    static func machineList(_ machines: String) -> [String] {
+        machines.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+    }
+
+    /// A new required dependency's line: where Approve puts it.
+    static func dependency(machines: String) -> String {
+        let on = machineList(machines)
+        return on.isEmpty ? "A new required dependency: Approve adds it" : "A new required dependency: Approve installs it on " + ExtensionList.list(on)
+    }
+
+    /// Where the new version goes once approved: "Agents on studio and nixos move to it at their next upgrade."
+    static func `where`(machines: String) -> String {
+        let on = machineList(machines)
+        return on.isEmpty ? "No machine has this profile yet: approved, the next to add it gets this version."
+            : "Approved, agents on \(ExtensionList.list(on)) move to it at their next upgrade."
+    }
+}
+
+/// A titled part of one of core's cards: what it needs, the rules it gets, what changed.
+struct CardPart<Rows: View>: View {
+    let title: String
+    @ViewBuilder let rows: () -> Rows
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            rows()
+        }
+    }
+}
+
+/// "Required" or "Optional", as a setup or upgrade card's row says it.
+struct RequiredBadge: View {
+    let required: Bool
+
+    var body: some View {
+        Text(required ? "Required" : "Optional")
+            .font(.caption2.weight(.semibold))
+            .foregroundStyle(required ? AnyShapeStyle(Tone.working) : AnyShapeStyle(.secondary))
+            .padding(.horizontal, Space.xs + 1).padding(.vertical, 1)
+            .background(Capsule().fill(required ? Tone.working.opacity(Fill.chip) : Color.primary.opacity(0.06)))
+            .fixedSize()
+    }
+}
+
 // MARK: - a setup card's needs
 
 /// A setup card's needs (a row each: where it's set up, its state on that machine and what Approve does for it, why the
@@ -766,7 +961,7 @@ struct SetupNeeds: View {
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s) {
             if !setup.needs.isEmpty {
-                part("What it needs") {
+                CardPart(title: "What it needs") {
                     ForEach(setup.needs, id: \.id) { row($0) }
                 }
             }
@@ -778,25 +973,18 @@ struct SetupNeeds: View {
                     .accessibilityIdentifier("setup-unverified")
             }
             if !setup.rules.isEmpty {
-                part("Permission rules its runs get") {
+                CardPart(title: "Permission rules its runs get") {
                     ForEach(setup.rules, id: \.self) { Text($0).font(.caption.monospaced()).textSelection(.enabled) }
                 }
             }
             if !setup.capabilities.isEmpty {
-                part("Capabilities") {
+                CardPart(title: "Capabilities") {
                     ForEach(setup.capabilities, id: \.self) { Text($0).font(.caption.monospaced()).textSelection(.enabled) }
                 }
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("setup-needs")
-    }
-
-    private func part(_ title: String, @ViewBuilder _ rows: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: Space.xs) {
-            Text(title).font(.subheadline).foregroundStyle(.secondary)
-            rows()
-        }
     }
 
     private func row(_ need: Approval.Setup.Need) -> some View {
@@ -810,12 +998,7 @@ struct SetupNeeds: View {
                     if let version = need.version {
                         Text(version).font(.caption.monospaced()).foregroundStyle(.tertiary)
                     }
-                    Text(need.required ? "Required" : "Optional")
-                        .font(.caption2.weight(.semibold))
-                        .foregroundStyle(need.required ? AnyShapeStyle(Tone.working) : AnyShapeStyle(.secondary))
-                        .padding(.horizontal, Space.xs + 1).padding(.vertical, 1)
-                        .background(Capsule().fill(need.required ? Tone.working.opacity(Fill.chip) : Color.primary.opacity(0.06)))
-                        .fixedSize()
+                    RequiredBadge(required: need.required)
                     if SetupWords.unverified(need) {     // the warning below names it: this says why
                         Text("Community")
                             .font(.caption2.weight(.semibold)).foregroundStyle(Tone.needsYou)

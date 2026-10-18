@@ -55,7 +55,15 @@ extension V1Models {
                  requestSHA256: a.requestSha256, state: a.state, createdAt: a.createdAt, expiresAt: a.expiresAt,
                  approvedAt: a.approvedAt, endsAt: a.endsAt, decidedByDevice: a.decidedByDevice,
                  calls: (a.calls ?? []).map { Approval.Call(method: $0.method, path: $0.path, status: $0.status, at: $0.at) },
-                 kind: a.kind ?? "command", setup: a.setup.flatMap(setup), plan: a.plan.map { $0.compactMap(planCall) })
+                 kind: a.kind ?? "command", setup: a.setup.flatMap(setup), plan: a.plan.map { $0.compactMap(planCall) },
+                 upgrade: a.upgrade.flatMap(upgrade))
+    }
+
+    /// An upgrade card's `upgrade` (a free object in the spec: AP6, upgrades.py), read as the app shows and signs it.
+    /// One it can't read is none, so the card's hash doesn't match and it can't be approved here.
+    static func upgrade(_ u: BoardV1.ApprovalOut.UpgradePayload) -> Approval.Upgrade? {
+        guard let data = try? JSONEncoder().encode(u) else { return nil }
+        return try? JSONDecoder().decode(Approval.Upgrade.self, from: data)
     }
 
     /// One call of a setup card's plan (free objects in the spec: depcore, thread 7431 [13463]). One it can't read is
