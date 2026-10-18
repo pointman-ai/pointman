@@ -12,6 +12,8 @@ final class PanesUITests: XCTestCase {
     override func setUp() {
         super.setUp()
         XCUIDevice.shared.orientation = .portrait
+        // each test from an empty layout; the one that wants tiles sets them (setLayout)
+        if let server = env["DAILIES_SERVER"], let token = env["DAILIES_TOKEN"] { resetLayout(server: server, token: token) }
     }
 
     private func board() throws -> (String, String) {
