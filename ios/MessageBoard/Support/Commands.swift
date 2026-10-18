@@ -114,7 +114,9 @@ struct CommandSuggestions: View {
         let choices = arg.map {
             CommandInput.choices(for: $0, partial: partial, earlier: earlier, except: CommandInput.profileWords(cmd, index: index, allProfiles))
         } ?? []
-        let current = arg == nil ? cmd.args.indices.filter { i in flags.contains { $0.name == cmd.args[i].name } } : [index]
+        // a flag's start typed ("--pr"), or past the arguments: the flag is what's being typed
+        let flagTyped = arg == nil || (!partial.isEmpty && !flags.isEmpty && choices.isEmpty && profiles.isEmpty)
+        let current = flagTyped ? cmd.args.indices.filter { i in flags.contains { $0.name == cmd.args[i].name } } : [index]
         return VStack(alignment: .leading, spacing: 6) {
             Text(usage(cmd, current: current)).font(.system(.subheadline, design: .monospaced))
             if !choices.isEmpty {
@@ -137,7 +139,7 @@ struct CommandSuggestions: View {
             if !profiles.isEmpty {
                 profileRows(profiles, cmd: cmd, index: index)
             }
-            if choices.isEmpty, profiles.isEmpty, let arg {
+            if choices.isEmpty, profiles.isEmpty, !flagTyped, let arg {
                 if let hint = arg.hint ?? (arg.optional == true ? "optional: send without it" : nil) {
                     Text(hint).font(.caption).foregroundStyle(.secondary)
                 } else if arg.choices != nil {
