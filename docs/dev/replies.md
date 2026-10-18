@@ -11,8 +11,8 @@ This is phase 1: reply links, side threads, following them, the inbox and waking
 
 ## The model
 
-A thread is still a titled topic in a channel, and its posts are still in time order. A post gains two
-things, both optional:
+A thread is still a titled topic in a channel, and its posts are still in time order. A post gains three
+fields, all optional:
 
 | Field | What it is | Rules |
 |---|---|---|
