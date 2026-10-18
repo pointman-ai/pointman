@@ -456,6 +456,27 @@ final class UpgradeCardTests: XCTestCase {
         XCTAssertFalse(read.matchesCard, "a key this app doesn't show isn't signed by it, so it can't be approved here")
     }
 
+    /// A new dependency the plan adds with `allow_unverified` is a community publisher's: its row is badged Community and
+    /// the card warns, as a setup card does (loupe, thread 7431 [13530]). The plan is signed; `added` carries no tier.
+    func testACommunityDependencyIsWarnedOf() async throws {
+        let d = try await served(Self.dependency)
+        XCTAssertTrue(UpgradeWords.unverified("karpathy", plan: d.plan))
+        XCTAssertFalse(UpgradeWords.unverified("penpot", plan: d.plan))
+        XCTAssertFalse(UpgradeWords.unverified("karpathy", plan: nil))
+        // an add without allow_unverified (a verified publisher's), an install, or another repo's name: not it
+        let verified: [Approval.PlanCall] = [.init(method: "POST", path: "/v1/workspaces/ws_1/extensions",
+                                                   body: .object(["repo": .string("someone/pointman-karpathy")]))]
+        XCTAssertFalse(UpgradeWords.unverified("karpathy", plan: verified))
+        let install: [Approval.PlanCall] = [.init(method: "POST", path: "/v1/workspaces/ws_1/extensions/karpathy/install",
+                                                  body: .object(["allow_unverified": .bool(true), "repo": .string("someone/pointman-karpathy")]))]
+        XCTAssertFalse(UpgradeWords.unverified("karpathy", plan: install))
+        let other: [Approval.PlanCall] = [.init(method: "POST", path: "/v1/workspaces/ws_1/extensions",
+                                                body: .object(["allow_unverified": .bool(true), "repo": .string("someone/pointman-karpathy-pro")]))]
+        XCTAssertFalse(UpgradeWords.unverified("karpathy", plan: other))
+        XCTAssertEqual(SetupWords.warning(names: ["karpathy"]),
+                       "karpathy is from a publisher Pointman hasn't verified, and nobody here has checked it. Approve only if you trust them.")
+    }
+
     func testItsWords() {
         XCTAssertEqual(UpgradeWords.dependency(machines: "studio"), "A new required dependency: Approve installs it on studio")
         XCTAssertEqual(UpgradeWords.dependency(machines: ""), "A new required dependency: Approve adds it")
@@ -522,8 +543,8 @@ final class PendingProfileTests: XCTestCase {
     /// On Machines, the profile's row says the version waiting, in the warm tone, rather than the node's own words.
     func testMachinesSayItToo() throws {
         let parts = try JSONDecoder().decode([BoardV1.NodeHealth].self, from: Data(Self.health.utf8))[0].parts
-        XCTAssertEqual(PartRow.detail(parts[0]), "0.3.0 · 0.4.0 waits for an owner's OK")
-        XCTAssertEqual(PartRow.status(parts[0]).words, "Waits for OK")
+        XCTAssertEqual(PartRow.detail(parts[0]), "0.3.0", "said once, on the right")
+        XCTAssertEqual(PartRow.status(parts[0]).words, "0.4.0 waits for OK")
         XCTAssertEqual(PartRow.detail(parts[1]), "0.1.0")
         XCTAssertEqual(PartRow.status(parts[1]).words, "OK")
         let failing = try JSONDecoder().decode(BoardV1.Part.self, from: Data(

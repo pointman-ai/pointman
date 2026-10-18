@@ -547,7 +547,7 @@ struct ApprovalCard: View {
                 SetupNeeds(setup: setup)
             }
             if let upgrade = a.upgrade {
-                UpgradeAdds(upgrade: upgrade, machines: a.machine)
+                UpgradeAdds(upgrade: upgrade, machines: a.machine, plan: a.plan)
             }
             routes
             if open {
@@ -810,6 +810,11 @@ struct UpgradeAdds: View {
     let upgrade: Approval.Upgrade
     /// the machines that have the profile, as the card names them ("studio, nixos"; none yet: "")
     let machines: String
+    /// the card's plan: its catalogue adds say which dependencies come from an unverified publisher
+    var plan: [Approval.PlanCall]? = nil
+
+    /// the new dependencies the plan adds with `allow_unverified` (loupe, thread 7431 [13530])
+    private var unverified: [String] { upgrade.added.dependencies.filter { UpgradeWords.unverified($0, plan: plan) } }
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.s) {
@@ -823,6 +828,7 @@ struct UpgradeAdds: View {
                                 HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
                                     Text(id).font(.subheadline.weight(.semibold))
                                     RequiredBadge(required: true)
+                                    if unverified.contains(id) { CommunityBadge() }
                                 }
                                 Text(UpgradeWords.dependency(machines: machines)).font(.caption).foregroundStyle(.secondary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -831,6 +837,12 @@ struct UpgradeAdds: View {
                         .accessibilityElement(children: .combine)
                         .accessibilityIdentifier("upgrade-dependency-\(id)")
                     }
+                }
+                if !unverified.isEmpty {
+                    Label(SetupWords.warning(names: unverified), systemImage: "exclamationmark.shield")
+                        .font(.caption).foregroundStyle(Tone.needsYou)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("upgrade-unverified-dependency")
                 }
             }
             if !upgrade.added.rules.isEmpty {
@@ -904,6 +916,18 @@ struct PersonaDiff: View {
 
 /// An upgrade card's words (shared, and tested).
 enum UpgradeWords {
+    /// Whether the plan adds dependency `id` to the catalogue with `allow_unverified`: its repo `<owner>/pointman-<id>`
+    /// (or an old `mb-<id>`). `added` says nothing of a tier, but the plan does, and it's signed.
+    static func unverified(_ id: String, plan: [Approval.PlanCall]?) -> Bool {
+        (plan ?? []).contains { call in
+            guard call.method == "POST", call.path.hasSuffix("/extensions"),
+                  case .object(let body)? = call.body, body["allow_unverified"] == .bool(true),
+                  case .string(let repo)? = body["repo"] else { return false }
+            let name = repo.split(separator: "/").last.map(String.init) ?? repo
+            return name == "pointman-\(id)" || name == "mb-\(id)"
+        }
+    }
+
     /// The machines that have the profile: "studio, nixos" as the card names them.
     static func machineList(_ machines: String) -> [String] {
         machines.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -933,6 +957,18 @@ struct CardPart<Rows: View>: View {
             Text(title).font(.subheadline).foregroundStyle(.secondary)
             rows()
         }
+    }
+}
+
+/// A setup or upgrade card's red "Community": a publisher Pointman hasn't verified, which the card's warning names.
+struct CommunityBadge: View {
+    var body: some View {
+        Text("Community")
+            .font(.caption2.weight(.semibold)).foregroundStyle(Tone.needsYou)
+            .padding(.horizontal, Space.xs + 1).padding(.vertical, 1)
+            .background(Capsule().fill(Tone.needsYou.opacity(Fill.chip)))
+            .fixedSize()
+            .accessibilityLabel("Community: an unverified publisher")
     }
 }
 
@@ -1000,12 +1036,7 @@ struct SetupNeeds: View {
                     }
                     RequiredBadge(required: need.required)
                     if SetupWords.unverified(need) {     // the warning below names it: this says why
-                        Text("Community")
-                            .font(.caption2.weight(.semibold)).foregroundStyle(Tone.needsYou)
-                            .padding(.horizontal, Space.xs + 1).padding(.vertical, 1)
-                            .background(Capsule().fill(Tone.needsYou.opacity(Fill.chip)))
-                            .fixedSize()
-                            .accessibilityLabel("Community: an unverified publisher")
+                        CommunityBadge()
                     } else if let tier = need.tier.flatMap(Marketplace.Tier.init(rawValue:)) {
                         TierBadge(tier: tier)
                     }
@@ -1068,10 +1099,15 @@ enum SetupWords {
 
     /// "opendesign is from an unverified publisher: …"
     static func warning(_ needs: [Approval.Setup.Need]) -> String {
-        let names = ExtensionList.list(needs.map { $0.name ?? $0.id })
-        return needs.count == 1
-            ? "\(names) is from a publisher Pointman hasn't verified, and nobody here has checked it. Approve only if you trust them."
-            : "\(names) are from publishers Pointman hasn't verified, and nobody here has checked them. Approve only if you trust them."
+        warning(names: needs.map { $0.name ?? $0.id })
+    }
+
+    /// The same for any names: a setup card's needs, an upgrade card's dependencies.
+    static func warning(names: [String]) -> String {
+        let list = ExtensionList.list(names)
+        return names.count == 1
+            ? "\(list) is from a publisher Pointman hasn't verified, and nobody here has checked it. Approve only if you trust them."
+            : "\(list) are from publishers Pointman hasn't verified, and nobody here has checked them. Approve only if you trust them."
     }
 }
 

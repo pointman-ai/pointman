@@ -462,13 +462,12 @@ struct PartRow: View {
     private var detail: String? { Self.detail(part) }
     private var status: (words: String, tone: Color) { Self.status(part) }
 
-    /// "0.3.0 · 0.4.0 waits for an owner's OK", else its version and why.
+    /// Its version and why; with a version waiting for an OK, its version alone (the status on the right says the rest:
+    /// loupe, thread 7431 [13530]).
     static func detail(_ part: BoardV1.Part) -> String? {
         var bits: [String] = []
         if let v = part.version { bits.append(v) }
-        if let pending = pending(part) {
-            bits.append("\(pending) waits for an owner's OK")
-        } else if let why = part.why, !why.isEmpty {
+        if pending(part) == nil, let why = part.why, !why.isEmpty {
             bits.append(why)
         }
         return bits.isEmpty ? nil : bits.joined(separator: " · ")
@@ -485,7 +484,7 @@ struct PartRow: View {
         if let first = part.needs?.first {
             return (first == "update" ? "Update" : first == "auth" ? "Sign in" : "Restart", Tone.warm)
         }
-        if pending(part) != nil { return ("Waits for OK", Tone.warm) }
+        if let pending = pending(part) { return ("\(pending) waits for OK", Tone.warm) }
         switch part.state {
         case "stopped": return ("Stopped", .secondary)
         case "unknown": return ("Unknown", .secondary)
