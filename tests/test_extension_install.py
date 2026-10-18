@@ -132,3 +132,25 @@ def test_a_node_on_the_stream_and_its_heartbeat_list_it_once(env):  # noqa: F811
     assert [(n["machine"], n["via"]) for n in blender()["nodes"]] == [("studio", "heartbeat")]
     with stream_node(c, mac, node="studio", machine="studio", kinds=["node_ping"], extensions=running):
         assert [(n["machine"], n["via"]) for n in blender()["nodes"]] == [("studio", "stream")]
+
+
+def test_a_node_says_the_behaviours_it_has(env):  # noqa: F811
+    """A behaviour runs no process, so the Rust node says it has one as `installed`, with its version (patchbay,
+    thread 9921 [12884]): it's listed on that node, and a node that has it isn't sent its install again."""
+    from messageboard.server import db
+
+    c, mac = env["client"], env["mac"]
+    james = app_token(env["data"], "james", "iPhone")
+    conn = db.connect(env["data"] / "board.db")
+    installs = lambda: [r[0] for r in conn.execute(  # noqa: E731
+        "SELECT machine FROM requests WHERE kind = 'extension.install' ORDER BY id")]
+    assert c.post("/v1/workspaces/ws_1/extensions/spacesheep/install", json={}, headers=james).status_code == 202
+    has = [{"id": "spacesheep", "version": "0.2.1", "state": "installed"}]
+    with stream_node(c, mac, node="studio", machine="studio", kinds=["extension.install", "extension.remove"],
+                     extensions=has):
+        spacesheep = next(i for i in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()
+                          if i["id"] == "spacesheep")
+        assert [(n["machine"], n["version"], n["state"]) for n in spacesheep["nodes"]] == [("studio", "0.2.1",
+                                                                                           "installed")]
+    assert installs() == []
+    conn.close()

@@ -216,6 +216,9 @@ pub struct Extensions {
     settings_look: Arc<AtomicBool>,
     /// a move is going (off the runtime), likewise
     moving_settings: AtomicBool,
+    /// the behaviours turned on here, as the offer says them (`installed`, with their version): no host does, since
+    /// a behaviour runs no process ([`Extensions::note_behaviour`])
+    behaviours: Mutex<BTreeMap<String, Extension>>,
 }
 
 /// What an extension's settings were when it was started: its config.toml as it was read (None when there
@@ -439,6 +442,7 @@ impl Extensions {
             agent_tables: Mutex::default(),
             settings_look: Arc::default(),
             moving_settings: AtomicBool::new(false),
+            behaviours: Mutex::default(),
         })
     }
 
@@ -734,6 +738,7 @@ impl Extensions {
     pub async fn follow(self: &Arc<Self>) -> Vec<String> {
         let Ok(_moving) = self.moving.try_lock() else { return vec![] };
         let want = self.wanted();
+        self.behaviours.lock().unwrap().retain(|id, _| want.contains(id));
         let mut done = vec![];
         let current: Vec<(String, Arc<Host>)> =
             self.hosts.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
@@ -748,6 +753,7 @@ impl Extensions {
         }
         for (id, root, manifest) in self.looked_up(&want).await {
             let id = &id;
+            self.note_behaviour(id, &manifest);
             // running from there already (a newer one that didn't start leaves it so), or tried from there
             let running = self.hosts.lock().unwrap().get(id).is_some_and(|h| h.root == root);
             if running || self.tried.lock().unwrap().get(id) == Some(&root) {
@@ -939,7 +945,26 @@ impl Extensions {
     }
 
     fn offered(&self) -> Vec<Extension> {
-        self.hosts.lock().unwrap().values().map(|h| Self::reported(h, h.state())).collect()
+        let mut out: Vec<Extension> =
+            self.hosts.lock().unwrap().values().map(|h| Self::reported(h, h.state())).collect();
+        out.extend(self.behaviours.lock().unwrap().values().cloned());
+        out
+    }
+
+    /// A behaviour among the extensions turned on here, kept for the offer as `installed` with its version, so
+    /// core lists it on this node (and doesn't send its install again) as it does one that runs (patchbay, thread
+    /// 9921 [12884]); its runs get it from their next wake. Anything else isn't one.
+    fn note_behaviour(&self, id: &str, manifest: &anyhow::Result<Manifest>) {
+        let mut behaviours = self.behaviours.lock().unwrap();
+        match manifest {
+            Ok(m) if m.id() == id && m.behavior.is_some() => {
+                let e = Extension { id: id.into(), version: m.version().into(), state: "installed".into(), today: vec![] };
+                behaviours.insert(id.into(), e);
+            }
+            _ => {
+                behaviours.remove(id);
+            }
+        }
     }
 
     /// One extension as hello and `update` carry it: its state, and its sections for Today that check.
@@ -991,7 +1016,8 @@ impl Extensions {
         let states: Vec<(Arc<Host>, String)> =
             self.hosts.lock().unwrap().values().map(|h| (h.clone(), h.state().to_string())).collect();
         let running: Vec<Arc<Host>> = states.iter().filter(|(_, s)| s == "running").map(|(h, _)| h.clone()).collect();
-        let extensions = states.iter().map(|(h, s)| Self::reported(h, s)).collect();
+        let mut extensions: Vec<Extension> = states.iter().map(|(h, s)| Self::reported(h, s)).collect();
+        extensions.extend(self.behaviours.lock().unwrap().values().cloned());
         let mut kinds = self.base_kinds.lock().unwrap().clone();
         let manages = self.manages();
         if manages {

@@ -273,6 +273,41 @@ async fn an_update_keeps_the_extensions_kinds() {
     assert!(!kinds.contains(&"node_ping".to_string()) && !kinds.contains(&"demo.echo".to_string()), "{kinds:?}");
 }
 
+/// A behaviour runs no process, so no host says it's here: the node says so itself, `installed` with its version,
+/// beside what runs, so core lists it on this node (patchbay, thread 9921 [12884]). Turned off, it goes.
+#[tokio::test]
+async fn a_behaviour_is_said_to_be_installed() {
+    let dir = Scratch::new("ext-behaviour");
+    setup(&dir);
+    let root = dir.path("ext/terse/0.1.0");
+    std::fs::create_dir_all(&root).unwrap();
+    std::fs::write(root.join("SKILL.md"), "Say less.\n").unwrap();
+    std::fs::write(
+        root.join("extension.toml"),
+        "[extension]\nid = \"terse\"\nname = \"Terse\"\nversion = \"0.1.0\"\npublisher = \"aurelio\"\n\
+         summary = \"Short answers.\"\n\n[behavior]\n",
+    )
+    .unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start(&dir, &core);
+    core.hello(5.0).await.expect("hello");
+    let both = json!([{"id": "demo", "version": "0.2.0", "state": "running"},
+                      {"id": "terse", "version": "0.1.0", "state": "installed"}]);
+    frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"] == both)
+        .await
+        .unwrap_or_else(|| panic!("no update with demo running and terse installed:\n{}", node.log_text()));
+    assert!(!node.log_text().contains("extension terse can't start"), "{}", node.log_text());
+
+    // turned off, as `pointman remove` does: it's no longer said
+    std::fs::create_dir_all(dir.path("state/extensions")).unwrap();
+    std::fs::write(dir.path("state/extensions/enabled.json"), r#"{"on": [], "off": ["terse"]}"#).unwrap();
+    frame(&mut core, 30.0, |f| {
+        f["t"] == "update" && f["extensions"] == json!([{"id": "demo", "version": "0.2.0", "state": "running"}])
+    })
+    .await
+    .unwrap_or_else(|| panic!("terse was still said after it was turned off:\n{}", node.log_text()));
+}
+
 #[tokio::test]
 async fn a_dying_extension_is_started_again() {
     let dir = Scratch::new("extdie");
