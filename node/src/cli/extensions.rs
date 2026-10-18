@@ -231,6 +231,29 @@ impl<'a> Node<'a> {
         nodes::follow(sent, &mut get, FOLLOW_WAIT, FOLLOW_TICK, &mut std::thread::sleep, &mut out, done)
     }
 
+    /// A fresh report from `machine`'s node: a `health.check` job (`POST …/health/check`), waited for until it's
+    /// done, since a report from before core's last deploy says the node is up to date when it isn't (ttystay,
+    /// thread 9175 [13210]). Why there's none, when there isn't.
+    fn check(&self, machine: &str) -> std::result::Result<(), String> {
+        let asked = json!({"machine": machine});
+        let jobs = self.call("POST", "/v1/workspaces/{ws}/health/check", Some(&asked)).map_err(|e| format!("{e:#}"))?;
+        let job = items(&jobs).iter().find(|j| j["machine"] == machine).map(|j| py(&j["job"]));
+        let path =
+            format!("/v1/workspaces/{{ws}}/jobs/{}", super::health::encode(&job.ok_or("core sent it no check")?));
+        let until = Instant::now() + CHECK_WAIT;
+        loop {
+            let j = self.call("GET", &path, None).map_err(|e| format!("{e:#}"))?;
+            match j["status"].as_str().unwrap_or_default() {
+                "done" => return Ok(()),
+                "failed" | "cancelled" => return Err(format!("its check {}: {}", s(&j["status"]), s(&j["message"]))),
+                _ if Instant::now() >= until => {
+                    return Err(format!("it didn't check again within {} s", CHECK_WAIT.as_secs()))
+                }
+                _ => std::thread::sleep(CHECK_TICK),
+            }
+        }
+    }
+
     /// `POST …/extensions/{ext}/install {nodes, want?}` (thread 10562 [10804]): core's job for each node in
     /// `nodes` (`"all"`, or names), as (node, job).
     fn install(&self, ext: &str, nodes: &Value, want: Option<&str>) -> Result<Vec<(String, String)>> {
@@ -294,6 +317,19 @@ fn unverified_warning(publisher: &str, repo: &str) -> String {
 /// How long jobs are followed, and how often.
 const FOLLOW_WAIT: Duration = Duration::from_secs(60);
 const FOLLOW_TICK: Duration = Duration::from_secs(2);
+/// How long `upgrade --nodes` waits for a node to check its health again, and how often it looks.
+const CHECK_WAIT: Duration = Duration::from_secs(30);
+const CHECK_TICK: Duration = Duration::from_secs(1);
+
+/// When a node reported, as a line says it: `2026-10-18 07:40` from core's ISO time.
+fn reported(at: &Value) -> String {
+    let at = s(at);
+    match at.get(..16) {
+        Some(minute) => minute.replace('T', " "),
+        None if at.is_empty() => "?".into(),
+        None => at.to_string(),
+    }
+}
 
 /// Core's answer to an install or uninstall, `{extension, jobs: [{machine, job}]}`: (node, job) each.
 fn jobs_of(answer: &Value) -> Vec<(String, String)> {
@@ -1709,6 +1745,8 @@ fn upgrade_there(core: &Node, node: &str, asked: &[String]) -> Result<Vec<Sent>>
     if !asked.is_empty() {
         return Ok(sent);
     }
+    // whether its node is behind is the node's own call, so it's asked again now
+    let fresh = core.check(node);
     let path = format!("/v1/workspaces/{{ws}}/health?machine={}", super::health::encode(node));
     let health: Vec<Value> =
         items(&core.call("GET", &path, None)?).iter().filter(|n| n["machine"] == node).cloned().collect();
@@ -1718,7 +1756,13 @@ fn upgrade_there(core: &Node, node: &str, asked: &[String]) -> Result<Vec<Sent>>
         return Ok(sent);
     }
     let Some(part) = part.filter(|p| items(&p["needs"]).iter().any(|n| n == "update")) else {
-        println!("{node}: its node is up to date, as it last reported");
+        match fresh {
+            Ok(()) => println!("{node}: its node is up to date (it checked just now)"),
+            Err(why) => println!(
+                "{node}: its node was up to date when it reported, at {} UTC, but {why}: pointman upgrade on it to be sure",
+                reported(&health[0]["reported_at"])
+            ),
+        }
         return Ok(sent);
     };
     let fix = json!({"items": [{"machine": node, "part": "node", "action": "update", "force": false}]});

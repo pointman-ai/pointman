@@ -15,7 +15,6 @@ from ...env import env
 from .. import audit, extension_releases, github_evidence, idle, node_binding, node_health, otel, sessions
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, iso, workspace
-from .conversations import actor
 from .models import HealthCheck, HealthFix, HealthJobOut, NodeHealthOut, NodeHealthReport
 
 router = APIRouter()
@@ -187,9 +186,11 @@ def health_fix(body: HealthFix, request: Request, w: Workspace = Depends(workspa
 
 @router.post("/workspaces/{ws}/health/check", response_model=list[HealthJobOut], status_code=201,
              tags=["machines"])
-def health_check(body: HealthCheck, w: Workspace = Depends(workspace), p=Depends(actor),
+def health_check(body: HealthCheck, w: Workspace = Depends(workspace), p=Depends(caller),
                  c: sqlite3.Connection = Depends(conn)):
-    """Check now: each node (or the one named) checks its parts again and reports."""
+    """Check now: each node (or the one named) checks its parts again and reports. The workspace's nodes ask too:
+    `pm upgrade --nodes x` asks for a fresh report before it reads x's, since one from before core's last deploy
+    says its node is up to date when it isn't (ttystay, thread 9175 [13210])."""
     if w.role == "guest":
         raise ApiError(403, "forbidden", "guests read node health")
     machines = [body.machine] if body.machine else [r[0] for r in c.execute(
