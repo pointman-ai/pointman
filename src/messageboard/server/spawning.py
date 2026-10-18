@@ -27,7 +27,8 @@ and `/spawn loupe` alone does too, unless there's a despawned @loupe to bring ba
 its client, model, folder, description and face, and the registry row records it. Only a machine whose
 node lists PROFILE_KIND runs one.
 
-A profile's required dependencies (dependencies.py; AP4, MB-402, thread 7431 [13370]) must be in place first. With
+A profile (installed on the machine, as its node needs) and its required dependencies (dependencies.py; AP4, MB-402,
+thread 7431 [13370], [13432]) must be in place first. With
 no machine named, the spawn goes where they are, else to the machine last seen; one a required dependency can't run
 on is refused, naming those that can. If anything needs setting up, the spawn waits in state `setup` behind one
 setup card (approvals.py) for the spawner if they're an owner or admin, else for each of the workspace's owners.
@@ -327,16 +328,18 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
     elif existing is not None and existing["spawned_machine"] in known:
         machine = existing["spawned_machine"]       # brought back: where its files are (editor, 1018 [2452])
     ws = workspace_of(conn, spawner_id, thread_id, channel_id)
-    checker = dependencies.Checker(conn, ws) if made is not None and made.dependencies else None
+    # from a profile: the profile itself installed on the machine, then its dependencies (dependencies.for_spawn)
+    checker = dependencies.Checker(conn, ws) if made is not None else None
     if checker is not None and not machine:
-        # none named: where its required dependencies are in place, else where they can run, else the last seen
-        on = {m: checker.check(made, m, handle) for m in known}
+        # none named: where they're in place, else where they can run, else the last seen
+        on = {m: dependencies.for_spawn(checker, made, m, handle) for m in known}
         machine = next((m for m in known if not dependencies.blocking(on[m])),
                        next((m for m in known if not dependencies.unsupported(on[m])), known[0]))
     machine = machine or known[0]
-    needs = checker.check(made, machine, handle) if checker is not None else []
+    needs = dependencies.for_spawn(checker, made, machine, handle) if checker is not None else []
     if cant := dependencies.unsupported(needs):
-        can = [m for m in known if m != machine and not dependencies.unsupported(checker.check(made, m, handle))]
+        can = [m for m in known if m != machine
+               and not dependencies.unsupported(dependencies.for_spawn(checker, made, m, handle))]
         runs = "; ".join(f"{n['id']} runs on {', '.join(checker.catalogue[n['id']].manifest.extension.platforms)}"
                          for n in cant)
         raise SpawnError(f"{machine} can't run what the {profile} profile needs ({runs}): "
@@ -543,8 +546,8 @@ def release(conn, workspace_id: int, machine: str) -> list[int]:
         if entry is None:
             _end_spawn(conn, r, f"the {p['profile']} profile ({p['profile_version']}) left the catalogue")
             continue
-        if dependencies.blocking(dependencies.check(conn, workspace_id, entry.manifest, machine, p["handle"],
-                                                    index=False)):
+        if dependencies.blocking(dependencies.for_spawn(dependencies.Checker(conn, workspace_id, index=False),
+                                                        entry.manifest, machine, p["handle"])):
             continue
         conn.execute("UPDATE requests SET status = 'queued', updated_at = ? WHERE id = ?", (db.now(), r["id"]))
         _set_up(conn, p.get("card_id"))
@@ -575,11 +578,11 @@ def install_failed(conn, job, message: str | None) -> None:
 
 
 def _needed(conn, req) -> set[str]:
-    """The ids a waiting spawn's required node dependencies are, from its profile's version."""
+    """What a waiting spawn needs installed: its profile, and its required dependencies, from its profile's version."""
     p = db.loads(req["params"], {}) or {}
     entry = extension_releases.catalogue(conn, workspace_id=req["workspace_id"],
                                          only=(p.get("profile"), p.get("profile_version"))).get(p.get("profile"))
-    return {i for i, d in entry.manifest.dependencies.items() if not d.optional} if entry else set()
+    return {p["profile"], *(i for i, d in entry.manifest.dependencies.items() if not d.optional)} if entry else set()
 
 
 def spawn_request(conn, rid: int):

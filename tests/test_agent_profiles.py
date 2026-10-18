@@ -165,7 +165,7 @@ def world(tmp_path, monkeypatch):
         tid = c.post(f"/api/channels/{general}/threads", json={"title": "Agents", "body": "More hands"},
                      headers=james).json()["id"]
         to_catalogue(data, profile_files())
-        # the profile's required dependency (Open Design, AP4) is on studio already, so its spawns go at once
+        # the profile and its required dependency (Open Design, AP4) are on studio already, so its spawns go at once
         installed(c, mac, "studio")
         with FakeNode(c, mac, data, kinds=[*KINDS, spawning.PROFILE_KIND]) as node, \
                 FakeNode(c, old, data, machine="oldbox") as oldnode:
@@ -173,8 +173,9 @@ def world(tmp_path, monkeypatch):
 
 
 def installed(c, headers, machine, *parts):
-    """A node's health report: Open Design installed there (and any other parts)."""
+    """A node's health report: the loupe profile and Open Design installed there (and any other parts)."""
     r = c.post("/v1/node/health", headers=headers, json={"machine": machine, "parts": [
+        {"id": "extension/loupe", "kind": "profile", "version": "0.3.0", "state": "ok"},
         {"id": "extension/opendesign", "kind": "extension", "version": "0.1.1", "state": "ok"}, *parts]})
     assert r.status_code == 200, r.text
 

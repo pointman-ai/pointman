@@ -109,11 +109,13 @@ runtime = "python3.12"
 {more}""", "main.py": "print('hi')\n"}
 
 
-def health(c, headers, machine: str, *parts: dict, platform: str | None = "macos-arm64"):
-    """A node's report: its own part (with the machine's platform), then each part given."""
+def health(c, headers, machine: str, *parts: dict, platform: str | None = "macos-arm64", profile: str | None = "loupe"):
+    """A node's report: its own part (with the machine's platform), the loupe profile installed unless `profile` is
+    None, then each part given."""
     node = {"id": "node", "kind": "node", "version": "0.1.0", "state": "ok",
             **({"platform": platform} if platform else {})}
-    r = c.post("/v1/node/health", headers=headers, json={"machine": machine, "parts": [node, *parts]})
+    mine = [ext_part(profile, "0.3.0", kind="profile")] if profile else []
+    r = c.post("/v1/node/health", headers=headers, json={"machine": machine, "parts": [node, *mine, *parts]})
     assert r.status_code == 200, r.text
 
 
@@ -379,7 +381,9 @@ def test_a_missing_required_dependency_gives_a_setup_card_and_allow_installs_it(
     assert a["routes"] == [{"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign/install"}]
     assert a["setup"] == {
         "profile": "loupe", "version": "0.3.0", "agent": "ux2", "machine": "studio",
-        "needs": [{"id": "opendesign", "kind": "node", "required": True, "why": "Makes the designs.",
+        "needs": [{"id": "loupe", "kind": "node", "required": True, "why": "the profile @ux2 is made from",
+                   "state": "ok", "name": "Loupe"},
+                  {"id": "opendesign", "kind": "node", "required": True, "why": "Makes the designs.",
                    "version": ">=0.1,<1", "state": "missing", "action": "install", "name": "Open Design"},
                   {"id": "karpathy", "kind": "node", "required": False, "version": ">=0.3",
                    "state": "not_in_catalogue", "action": "add"}],
@@ -409,6 +413,38 @@ def test_a_missing_required_dependency_gives_a_setup_card_and_allow_installs_it(
     card = spawn_card(w, post["id"])
     assert card["meta"]["spawn"]["status"] == "ready" and card["body"].startswith("✅ **ux2** is ready")
     assert "Review the settings screen." in woke(w.node)["prompt"]
+
+
+def test_a_machine_without_the_profile_installs_it_first(world):
+    """depnode's end to end (thread 7431 [13432]): the profile's own package is the card's first install, and the
+    spawn waits for it in health as for its dependencies; with no machine named, one that has it is preferred."""
+    w = world
+    health(w.c, w.mac, "studio", profile=None)
+    post = say(w.c, w.james, w.tid, "/spawn ux4 loupe studio").json()
+    assert post["meta"]["spawn"]["note"] == "Waiting for @james to approve its setup: install loupe, install opendesign"
+    [a] = cards(w)
+    assert a["routes"] == [{"method": "POST", "path": "/v1/workspaces/ws_1/extensions/loupe/install"},
+                           {"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign/install"}]
+    assert a["setup"]["needs"][0] == {"id": "loupe", "kind": "node", "required": True, "state": "missing",
+                                      "action": "install", "why": "the profile @ux4 is made from", "name": "Loupe"}
+    got = allow(w, a).json()
+    assert [(x["path"].rsplit("/", 2)[-2], x["status"]) for x in got["calls"]] == [("loupe", 202), ("opendesign", 202)]
+    # loupe's install sends its dependency first, and the card's own install of Open Design finds that job
+    assert [json.loads(r["params"])["id"] for r in _rows(
+        w.data, "SELECT params FROM requests WHERE kind = 'extension.install' ORDER BY id")] == ["opendesign", "loupe"]
+    # Open Design alone isn't enough: the spawn waits for the profile too
+    health(w.c, w.mac, "studio", ext_part("opendesign"), profile=None)
+    w.node.quiet(0.5)
+    health(w.c, w.mac, "studio", ext_part("opendesign"))
+    assert w.node.take("spawn")["params"]["handle"] == "ux4"
+    assert spawn_card(w, post["id"])["meta"]["spawn"]["status"] == "ready"
+    # the profile alone missing is a card too: installing it is a call
+    health(w.c, w.mac, "studio", ext_part("opendesign"), profile=None)
+    assert say(w.c, w.james, w.tid, "/spawn ux5 loupe studio").json()["meta"]["spawn"]["note"] == (
+        "Waiting for @james to approve its setup: install loupe")
+    # with no machine named, where it is: linbox has the profile and Open Design, studio has Open Design only
+    health(w.c, w.lin, "linbox", ext_part("opendesign"), platform="linux-x86_64")
+    assert say(w.c, w.james, w.tid, "/spawn ux6 loupe").json()["meta"]["spawn"]["machine"] == "linbox"
 
 
 def test_with_everything_in_place_it_spawns_at_once(world):

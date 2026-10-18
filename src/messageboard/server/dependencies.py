@@ -13,8 +13,9 @@ graph"): what an extension's `[dependencies]` need on a machine, and what would 
   `platforms` leave that machine out; `unconnected`, for a core service that isn't connected.
 - **Its action:** `add` (to the catalogue), `install` or `upgrade` (on that machine), `grant` (one of the
   workspace's MCP servers, to the agent), `connect` (a person's: a service's sign-in), or none.
-- **Who uses it:** a spawn from a profile (spawning.py: one setup card, approvals.py, then the spawn waits in
-  `setup` until the required node needs are `ok` in that machine's health), `agent.wake`'s `missing` (an agent's
+- **Who uses it:** a spawn from a profile (spawning.py: the profile itself is its first need, then its
+  dependencies; one setup card, approvals.py, then the spawn waits in `setup` until the required node needs are
+  `ok` in that machine's health), `agent.wake`'s `missing` (an agent's
   optional ones still not in place), and `pointman add`'s install, which adds and installs the required ones.
 
 A dependency is one level: its own dependencies are its own `pointman add`'s.
@@ -201,6 +202,15 @@ def _fits(version: str, spec: str) -> bool:
         return in_range(version, spec)
     except (ManifestError, ValueError):
         return False
+
+
+def for_spawn(checker: Checker, profile, machine: str | None, agent: str) -> list[dict]:
+    """A spawn's needs on a machine: the profile itself first, installed there as any node extension is (its node
+    refuses a spawn from a profile it hasn't got: depnode, thread 7431 [13432]), then its dependencies."""
+    from ..extensions.manifest import Dependency
+
+    me = checker.need(profile.extension.id, Dependency(why=f"the profile @{agent} is made from"), machine, agent)
+    return [me, *checker.check(profile, machine, agent)]
 
 
 def check(conn, workspace_id: int, manifest, machine: str | None, agent: str | None = None, *,

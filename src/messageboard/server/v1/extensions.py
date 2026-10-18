@@ -366,9 +366,24 @@ def _packaged(request: Request, c: sqlite3.Connection, w: Workspace, p, ext: str
 
 
 def _jobs(c: sqlite3.Connection, w: Workspace, p, ext: str, kind: str, machines, want=None, version=None):
-    return [ExtensionJobOut(machine=m, job=encode("job", ext_scope.queue(c, w.id, m, ext, kind, want, version,
-                                                                         by=(p.handle, p.member_id))))
+    return [ExtensionJobOut(machine=m, job=encode("job", _waiting(c, w, m, ext, kind, want, version)
+                                                  or ext_scope.queue(c, w.id, m, ext, kind, want, version,
+                                                                     by=(p.handle, p.member_id))))
             for m in sorted(machines)]
+
+
+def _waiting(c: sqlite3.Connection, w: Workspace, machine: str, ext: str, kind: str, want, version) -> int | None:
+    """The same install already on its way to that machine (queued or running), so it isn't sent twice: a setup
+    card's install of a dependency its profile's install has just sent (thread 7431 [13432])."""
+    if kind != "extension.install":
+        return None
+    for r in c.execute(f"""SELECT id, params FROM requests WHERE kind = ? AND machine = ? AND workspace_id = ?
+                           AND status IN ('queued', 'running') AND {core_db.json_text('params', 'id')} = ?
+                           ORDER BY id DESC""", (kind, machine, w.id, ext)).fetchall():
+        got = core_db.loads(r["params"], {}) or {}
+        if got.get("version") == version and got.get("want") == want:
+            return r["id"]
+    return None
 
 
 @router.post("/workspaces/{ws}/extensions/{ext}/install", response_model=ExtensionJobsOut, status_code=202,

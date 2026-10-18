@@ -319,6 +319,8 @@ marketplace:
   the `repo` the add uses, its `tier` and `kind`. The index down, the tier is unknown and the add goes by the id,
   as `pointman add <id>` does. A wake never asks it.
 - **Spawning from a profile** (spawning.py):
+  - Its needs are the profile itself first (its `extension/<id>` part on that machine: the node refuses a spawn from a
+    profile it hasn't got; depnode, thread 7431 [13432]), then its dependencies.
   - Nothing to set up: the spawn goes as before.
   - With no machine named, core picks the first machine (last seen first) where every required node need is
     `ok`, else one where none is `unsupported`, else the last seen. A required `unsupported` one refuses: "linbox
@@ -347,7 +349,8 @@ marketplace:
 - **`pointman add <ext>`:** `POST …/extensions/{ext}/install` answers with `needs`, once per (id, state): each with
   `machines` (where that state holds), `added` (to the catalogue by this call), `jobs` (the installs it sent for
   it) and `error` (why an add didn't happen). The required ones are added and installed with it, before it, where
-  it goes (every node: their scope is every node too). A community publisher's is added only with
+  it goes (every node: their scope is every node too). An install already queued or running on a machine, at the
+  same version, is that machine's job rather than a second one. A community publisher's is added only with
   `allow_unverified` from an owner or admin, never a node's token. The optional ones are listed.
 
 ## Running an extension: the node and the process
