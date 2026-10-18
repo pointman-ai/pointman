@@ -83,7 +83,7 @@ def main() -> None:
         node = subprocess.Popen(
             [str(a.bin), "run", "--server", server, "--token-file", info["tokens"]["localnode"], "--name",
              f"{MACHINE}-rs", "--machine", MACHINE, "--kinds", "node_ping", "--socket",
-             str(home / ".local/state/message-board/node.sock"), "--herdr-session", "pointman-node-e2e-off"],
+             str(home / ".local/state/message-board/node.sock")],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(scratch / "node.log", "w"), env=env)
         read = lambda name: (folder / name).read_text() if (folder / name).exists() else ""  # noqa: E731
 

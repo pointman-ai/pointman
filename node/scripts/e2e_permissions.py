@@ -101,7 +101,7 @@ def main() -> None:
         node = subprocess.Popen(
             [str(a.bin), "run", "--server", server, "--token-file", info["tokens"]["localnode"], "--name",
              f"{MACHINE}-rs", "--machine", MACHINE, "--kinds", "permission.add,permission.list", "--socket",
-             str(scratch / "node.sock"), "--allow-file", str(allow), "--herdr-session", "pointman-node-e2e-off"],
+             str(scratch / "node.sock"), "--allow-file", str(allow)],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(scratch / "node.log", "w"), env=env)
 
         c = httpx.Client(base_url=server, timeout=20)

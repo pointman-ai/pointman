@@ -5,22 +5,23 @@
 
 # Read by the code, but not settings: what each is.
 [unlisted]
-PATH = "the system's: where `claude`, herdr, uv and the rest are found; runs and extensions get it too"
+PATH = "the system's: where `claude`, uv and the rest are found; runs and extensions get it too"
 HOME = "the system's: `~` in every path here"
 USER = "the system's: who a permission was removed by, and what `init` suggests"
-LOGNAME = "the system's: passed on to the herdr server"
+LOGNAME = "set for terminals and resident sessions: who they run as"
 SHELL = "the system's: a terminal's shell when the account names none"
-LANG = "the system's: passed on to terminals (`en_US.UTF-8` when unset), extensions and the herdr server"
-LC_ALL = "the system's: passed on to extensions and the herdr server"
-TMPDIR = "the system's: passed on to terminals, extensions and the herdr server"
+LANG = "the system's: passed on to terminals and resident sessions (`en_US.UTF-8` when unset) and extensions"
+LC_ALL = "the system's: passed on to extensions"
+TMPDIR = "the system's: passed on to terminals, resident sessions and extensions"
 TZ = "the system's: the zone a client's usage-limit reset time is in (limits.rs), else /etc/localtime's"
 PYTHONUTF8 = "passed on to Python extensions"
 INVOCATION_ID = "set by systemd: the node runs as a service"
 XPC_SERVICE_NAME = "set by launchd: the node runs as a service"
-HERDR_SOCKET_PATH = "herdr's own; the herdr crate reads it, but the node always names its session; a Claude Code session's `pointman hook` passes it on, saying which herdr it runs in"
-HERDR_SESSION = "herdr's own; the herdr crate reads it, but the node always names its session. `agents move` reads it for the pane it runs in"
+HERDR_SOCKET_PATH = "herdr's own, in a person's herdr panes: a Claude Code session's `pointman hook` passes it on, saying which herdr it runs in"
+HERDR_SESSION = "herdr's own, in a person's herdr panes: `agents move` reads it for the pane it runs in"
 HERDR_PANE_ID = "herdr's own, in each of its panes: `agents move` run in a session's pane moves that one, and `pointman hook` says which pane a session runs in"
 HERDR_ENV = "herdr's own, in its panes: `pointman hook` passes on the pane only when it's 1"
+POINTMAN_PANE = "set by the node in each resident session it runs: its keeper, which `pointman hook` passes on so the node knows which session its hooks are from"
 CLAUDE_CONFIG_DIR = "Claude Code's own folder when it isn't ~/.claude: where a moved session's conversation is found"
 POINTMAN_HOOK_DEBUG = "debugging: `pointman hook` says on stderr why the node didn't hear it (it never does otherwise)"
 MB_SESSION = "set by the node in a woken run's MCP config: the session `pointman mcp` calls for"
@@ -441,13 +442,6 @@ doc = "How much the node and the CLI log."
 source = "node/src/main.rs"
 
 [[group.setting]]
-key = "MB_HERDR_BIN"
-type = "path"
-default_doc = "`~/.local/bin/herdr` when it's there, else `herdr`"
-doc = "The herdr agents' sessions live in (`pointman run --herdr-bin` replaces it)."
-source = "node/src/sessions.rs"
-
-[[group.setting]]
 key = "MB_CACHE"
 type = "path"
 default = "~/.cache/message-board"
@@ -579,27 +573,6 @@ key = "--key-file"
 type = "path"
 default_doc = "`secret.key` in POINTMAN_AGENT_STATE's folder"
 doc = "This machine's key for secrets."
-source = "node/src/main.rs"
-
-[[group.setting]]
-key = "--herdr-session"
-type = "string"
-default = "board"
-doc = "The herdr session agents live in (never herdr's default one)."
-source = "node/src/main.rs"
-
-[[group.setting]]
-key = "--herdr-bin"
-type = "path"
-default_doc = "`$MB_HERDR_BIN`, else `~/.local/bin/herdr`, else `herdr`"
-doc = "The herdr binary."
-source = "node/src/main.rs"
-
-[[group.setting]]
-key = "--herdr-config"
-type = "path"
-default_doc = "herdr's own"
-doc = "A herdr config for the session's server, when the node starts it."
 source = "node/src/main.rs"
 
 [[group.setting]]

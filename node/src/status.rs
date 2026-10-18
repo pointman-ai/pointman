@@ -1008,16 +1008,16 @@ mod tests {
     fn an_agents_session_says_what_it_does() {
         let mut t = T::new(None);
         t.status.expect("s1", "loupe", true);
-        assert_eq!(t.status.state_of_pane("w1:p1"), None, "not reported yet: herdr's is all there is");
+        assert_eq!(t.status.state_of_pane("w1:p1"), None, "not reported yet");
         t.agent("s1", "SessionStart", json!({"source": "startup"}));
         assert_eq!(t.status.state_of_pane("w1:p1"), Some((State::Idle, "s1".into())));
         t.agent("s1", "UserPromptSubmit", json!({}));
         assert_eq!(t.status.state_of_pane("w1:p1").unwrap().0, State::Working);
-        assert_eq!(t.herdr.take(), vec!["w1:p1 idle", "w1:p1 working"]);
+        assert!(t.herdr.take().is_empty(), "nothing about the node's own panes goes to herdr");
         // asked: blocked at once, with its record
         t.agent("s1", "PermissionRequest", json!({"tool": "Bash"}));
         assert_eq!(t.status.state_of_pane("w1:p1").unwrap().0, State::Blocked);
-        assert_eq!(t.herdr.take(), vec!["w1:p1 blocked: Claude wants to use Bash"]);
+        assert!(t.herdr.take().is_empty(), "nothing about the node's own panes goes to herdr");
         assert_eq!(t.needs.keys(), vec!["sessions/loupe/permission"]);
         let held = t.needs.held.lock().unwrap()["sessions/loupe/permission"].clone();
         assert_eq!(
@@ -1031,17 +1031,17 @@ mod tests {
             "Notification",
             json!({"notification": "permission_prompt", "message": "Claude needs your permission to use Bash"}),
         );
-        assert_eq!(t.herdr.take(), vec!["w1:p1 blocked: Claude needs your permission to use Bash"]);
+        assert!(t.herdr.take().is_empty(), "nothing about the node's own panes goes to herdr");
         // answered at the machine: the tool ran
         t.agent("s1", "PostToolUse", json!({"tool": "Bash"}));
         assert_eq!(t.status.state_of_pane("w1:p1").unwrap().0, State::Working);
         assert!(t.needs.keys().is_empty(), "nothing lingers after it's answered");
         t.agent("s1", "Stop", json!({}));
         assert_eq!(t.status.state_of_pane("w1:p1").unwrap().0, State::Idle);
-        assert_eq!(t.herdr.take(), vec!["w1:p1 working", "w1:p1 idle"]);
+        assert!(t.herdr.take().is_empty(), "nothing about the node's own panes goes to herdr");
         // the end: released, and nothing left
         t.agent("s1", "SessionEnd", json!({"reason": "prompt_input_exit"}));
-        assert_eq!(t.herdr.take(), vec!["w1:p1 released"]);
+        assert!(t.herdr.take().is_empty(), "nothing about the node's own panes goes to herdr");
         assert_eq!(t.status.state_of_pane("w1:p1"), None);
     }
 

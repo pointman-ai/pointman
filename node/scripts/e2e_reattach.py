@@ -100,7 +100,7 @@ async def run(binary: Path, away: float) -> None:
             [str(binary), "run", "--server", url, "--token-file", info["tokens"]["mac"], "--name", "e2e-node",
              "--machine", MACHINE, "--kinds", "terminal.open", "--socket", str(scratch / "node.sock"),
              "--key-file", str(key_file), "--allow-file", str(allow), "--shell", "/bin/sh",
-             "--herdr-session", "pointman-node-e2e-off", "--iroh", "off"],
+             "--iroh", "off"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(scratch / "node.log", "w"), env=env)
         wait_until(lambda: "connected to core" in (scratch / "node.log").read_text(), 20, "the node on the stream")
 

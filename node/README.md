@@ -4,8 +4,8 @@ The first version of the Rust **node**: the program on a machine that runs agent
 WebSocket to **core** open (the stream, protocol 1, [`docs/dev/stream.md`](../docs/dev/stream.md)),
 does the jobs core sends it (`node_ping`, and the vault's: sharing, saving and resealing secrets),
 carries the MCP calls of the Claude Code sessions on its machine up that stream through a local
-socket. It keeps **resident sessions**: agents living in interactive Claude Code sessions inside a
-herdr session of its own ([`docs/dev/sessions.md`](../docs/dev/sessions.md)). Core wakes them
+socket. It keeps **resident sessions**: agents living in interactive Claude Code sessions, each in a
+terminal of its own ([`docs/dev/sessions.md`](../docs/dev/sessions.md)). Core wakes them
 through it (`agent.wake`, `agent.prompt`, `agent.stop`), within an allowlist only the node's own
 config sets. It runs beside today's Python node and takes only the job kinds it says it takes
 (default: `node_ping`); core then gives those kinds to it alone, so the two never race for a job.
@@ -24,7 +24,7 @@ session's first call about 4.5 ms (median) after it's launched (numbers below).
 Rust stable (1.89), edition 2021. Dependencies: tokio, tokio-tungstenite (rustls with ring, the
 system's root certificates), futures-util, serde/serde_json, toml, anyhow, tracing,
 tracing-subscriber, clap and libc, plus two crates next door: the vault (`../crates/pointman-vault`, with
-age) and herdr's client (`../crates/pointman-herdr`).
+age) and herdr's client (`../crates/pointman-herdr`), used only to move a session out of a person's own herdr.
 No OpenSSL: the release binary links only system frameworks. Release builds unwind on panic (not
 abort), so a job that panics fails on its own instead of taking the node down. With abort, core would
 resend that still-running job after the reconnect and the node would crash in a loop. Unwinding costs
@@ -107,9 +107,6 @@ pointman-node run --server http://127.0.0.1:8765 --token-file /tmp/node.token --
 | `--machine NAME` | the config's `name`, else this computer's name (see "Decisions" below) |
 | `--kinds a,b` | `node_ping`; `all` is every kind this build takes, which the service runs with, so a new kind reaches the node with its build |
 | `--socket PATH` | `~/.local/state/message-board/node.sock` |
-| `--herdr-session NAME` | `board`: the herdr session resident agents live in. Never herdr's default session; `default` is refused |
-| `--herdr-bin PATH` | `$MB_HERDR_BIN`, else `~/.local/bin/herdr`, else `herdr` |
-| `--herdr-config PATH` | herdr's own config; given, it's the config of the session's server when the node starts it |
 | `--allow-file PATH` | `~/.config/pointman/node-allow.toml`: agents' permission mode and tools, questions, trusted devices (below) |
 | `--claude-bin PATH` | `claude` on PATH, else `/opt/homebrew/bin/claude`, `~/.local/bin/claude`, `/usr/local/bin/claude`, `~/.claude/local/claude` |
 | `--claude-json PATH`, `--agents-dir PATH` (hidden; for tests) | `~/.claude.json`, `~/.config/pointman/agents`: where agents' board tokens are looked up |
@@ -202,68 +199,58 @@ or `{"id", "error": "..."}`, which never holds a token or a prompt's text.
 | `session.list` | | `{ok, sessions: [{handle, thread, pane, state, since}]}` |
 | `session.report` | `report` | `{ok, applied}`: a Claude Code hook's report (`pointman hook`, below) |
 
-- **Where.** A herdr session of the node's own (`--herdr-session`, `board`). It's started headless
-  (`herdr --session board server`, with a clean environment, in its own process group so it outlives
-  the node) when the first session starts, and never just to answer a question. One workspace per
-  agent, labelled `@handle`, and one tab per thread, labelled `@handle · #thread`. The pane carries
-  the `label` you give, and herdr's agent is named `handle-thread`. Handles must fit herdr's agent
-  names, `[a-z][a-z0-9_-]{0,31}`.
-- **Finding them again.** The tab labels are the map: a node that starts while its herdr session is
-  running reads `session.snapshot` and finds every `@handle · #thread` tab. Every op rereads the
-  snapshot (about 0.2–1.5 ms), so handoffs (new terminal ids, same panes) and people moving things
-  around in herdr don't confuse it. `since` is when this node started the session, or, for one it
-  found, when the session's process started (`ps`).
-- **Starting.** The node writes `{argv, env, folder}` to an owner-only launch file
-  (`<socket dir>/launch/`) and types ` pointman-node session-exec <file>` into the tab's shell. That reads
-  and deletes the file, then becomes `argv` (exec) in `folder` with `env` added. So the prompt and
-  any token never appear on a command line, in shell history or in a log. The pane's process is
-  `claude` itself (herdr recognises it), and James's `claude` shell function never runs. A launch
-  file nobody reads is deleted after 60 s.
-- **Questions at start are never answered.**
+- **Where** (MB-461: no herdr). Each agent's one session runs in a terminal of its own, which a keeper holds
+  (`termkeep.rs`: `pointman term-keep --shell <login shell> --command LINE`, kind `agent`, its socket in
+  `<socket dir>/sessions/`, owner-only, talking only to this node's program). The keeper outlives the node; with no
+  node it keeps the session 24 h. The `pane` is the keeper's id, `<handle>-<start in ms, base 36>`. Handles are
+  `[a-z][a-z0-9_-]{0,31}`.
+- **Finding them again.** A node that starts takes up the keepers it finds (`Sessions::adopt`): each says its handle
+  (`HELD`), and a resize there and back has its program draw the whole screen again. One it can't talk to (a Mac
+  node signed ad hoc, after an update) is ended by its program's pid (from its hooks, checked against Claude Code's
+  registry). Then the waker resumes, from `wakes.json`, each session that was running and isn't
+  (`Waker::resume_at_start`; docs/dev/sessions.md, "Own terminals").
+- **Starting.** The node writes `{argv, env, folder}` to an owner-only launch file (`<socket dir>/launch/`), adds
+  `POINTMAN_PANE` to `env`, and the keeper runs `-zsh -i -c 'exec pointman-node session-exec <file>'` in its PTY
+  (your login shell, interactive: your environment). `session-exec` reads and deletes the file, then becomes
+  `argv` (exec) in `folder` with `env` added. So the prompt and any token never appear on a command line, in shell
+  history or in a log, and the keeper's program is `claude` itself. A launch file nobody reads is deleted after
+  60 s.
+- **The screen** is the node's own: a vt100 model of the session's output (120×40, 2,000 lines of scrollback).
+- **Questions at start.**
   - The node watches the screen while the agent starts. Claude Code's trust dialog is recognised
     word for word: its title "Accessing workspace:", its question "Quick safety check: Is this a
     project you created or one you trust?", and its options "Yes, I trust this folder" / "No, exit".
     The wording is from the 2.1.284 binary. That session is answered `blocked` with
-    `"question": "trust this folder"`, and nothing is pressed.
-  - The dialog focuses "No, exit" first, and can say the folder pre-approves tools, so an automatic
-    yes would be wrong twice. Any other question blocked for 2 s is answered `blocked` too.
-  - It stops watching once the session's hooks report (below), else (a session without them) once herdr
-    says working, idle or done, after herdr has shown the agent for 2 s with no question (a first turn
-    under way), or after 15 s. A session whose hooks say it's blocked then is asking something in its
-    first turn, not at start: it isn't put away.
-- **State.** `exited` when the pane's shell is back in the foreground (`pane.process_info`). herdr's
-  agent status alone isn't enough: after Claude Code exited it still said `idle`. Otherwise what the
-  session's Claude Code hooks said last (`status.rs`): working, idle, blocked. A session that has never
-  reported (started before hooks) takes herdr's status: working, idle (idle or done), blocked; while
-  herdr hasn't classified a running agent it's `working` (Claude Code's first turn finished before herdr
-  gave any status but `unknown`). `missing` when there's no tab for that handle and thread.
+    `"question": "trust this folder"`, and nothing is pressed. The dialog focuses "No, exit" first, and can
+    say the folder pre-approves tools, so an automatic yes would be wrong twice.
+  - The board's channel question ("WARNING: Loading development channels"), which the node asked for, it
+    answers itself.
+  - It stops watching once the session's hooks report (below), or after 15 s. A session whose hooks say it's
+    blocked then is asking something in its first turn, not at start: it isn't put away.
+- **State.** `exited` once the keeper says its program ended (`the shell exited (0)` is `/exit`), `missing` once
+  the keeper's gone. Otherwise what the session's Claude Code hooks said last (`status.rs`): working, idle,
+  blocked; `working` before they've said anything (starting up).
 - **Claude Code's hooks** (`hooks.rs`, `status.rs`; docs/dev/sessions.md has the events). Every Claude
   session the node starts gets them in its `--settings`: `'<this binary>' hook [--socket S] <Event> ||
   true` for SessionStart, UserPromptSubmit, PermissionRequest, PostToolUse and PostToolUseFailure (async),
   Notification, Stop, StopFailure and SessionEnd (`--socket` only when the node's isn't the default). The
-  hook sends `session.report` and exits 0 within a second, printing nothing. The node keeps each session's
-  state by its id (`<socket dir>/status.json`), tells herdr (`pane.report_agent`, source `pointman`, agent
-  `claude`; `pane.release_agent` at SessionEnd), and raises agents' records (`sessions/<handle>/…`) through
-  `needlink.rs`. `pointman hook install|remove|status` puts them in (or takes them out of)
-  `~/.claude/settings.json` for a person's own sessions, merged with the hooks already there.
-- **Prompting.** Only through herdr's `agent.prompt`, which works for a `claude` herdr recognised:
-  one submission, a bracketed paste so several lines go in as one message, and Claude Code queues it
-  while it works.
-  - Nothing is typed into a pane herdr won't prompt: the prompt fails.
+  hook sends `session.report` (with `node_pane`, from `POINTMAN_PANE`) and exits 0 within a second, printing
+  nothing. The node keeps each session's state by its id (`<socket dir>/status.json`), and raises agents'
+  records (`sessions/<handle>/…`) through `needlink.rs`. A session in a person's own herdr pane is told to that
+  herdr too (`pane.report_agent`, source `pointman`). `pointman hook install|remove|status` puts them in (or
+  takes them out of) `~/.claude/settings.json` for a person's own sessions, merged with the hooks already there.
+- **Prompting.** A bracketed paste, a moment for Claude Code to take it, then Enter: one submission, several lines
+  as one message, queued by Claude Code while it works. Named keys go one at a time.
   - Refused before anything is sent: text whose first non-space character is `!`, `/` or `#` (a
-    shell command, a slash command, a memory in Claude Code); text in a session that's `blocked`,
-    `exited` or `missing`.
+    shell command, a slash command, a memory in Claude Code); text in a session that's `blocked`
+    (unless it's the start-up question the node answers), `exited` or `missing`.
   - Control characters are taken out, newlines and tabs apart.
-  - It holds the handle's lock, the same one start and stop hold, and just before sending it checks
-    that the pane's foreground is still the agent, not its shell.
+  - It holds the handle's lock, the same one start and stop hold.
   - The answer's state is read after the prompt (working once it's taken).
 - **Stopping.** Ctrl-C up to three times (Claude Code: the first ends a turn, then "Press Ctrl-C again
-  to exit") until the shell is back, then the tab is closed. The conversation was saved as it went,
-  so `claude --resume <id>` picks it up; the waker passes that in `argv` next time. The last tab
-  closing closes the agent's workspace.
-- **Logs** give the handle, thread, pane, state, how a prompt went in, and its length; never argv,
-  env or the text. herdr's error messages are left out of answers (only the method and code), in
-  case one echoes what was sent.
+  to exit") until the program's ended, then the keeper hangs up its session. The conversation was saved as it
+  went, so `claude --resume <id>` picks it up; the waker passes that in `argv` next time.
+- **Logs** give the handle, pane, state, and a prompt's length; never argv, env or the text.
 
 ### Core wakes resident agents: `agent.wake`, `agent.prompt`, `agent.stop`
 
@@ -556,8 +543,8 @@ from launch to its answer to `initialize`.
       node restart, and **from the cache** (no node; node up but core away);
     - a clean stop, and no token in the log.
   - Terminals and questions (`tests/terminals.rs`): the real binary, a mock core, and for sessions a
-    stand-in herdr on a socket of its own (`XDG_CONFIG_HOME` in a scratch folder, so never a herdr
-    anyone uses). Shells are `/bin/sh` (`--shell`) in a scratch folder.
+    resident session in a keeper of the node's own whose screen the test draws (the stand-in's `--pane`).
+    Shells are `/bin/sh` (`--shell`) in a scratch folder.
     - A shell: keys in and output back, its folder and its clean environment, a frame again, one
       under another key and one from a stale seq all dropped, a resize the shell sees, a close from
       the app, the shell's own exit (its code in the reason), and nothing typed or shown in the log.
@@ -566,8 +553,8 @@ from launch to its answer to `initialize`.
     - Closed when idle (`--terminal-idle-secs`), when the job's cancelled, and when the stream drops.
     - A question read off a blocked pane and sent once, answers that aren't options or for another
       question refused, a tap typed as arrows and Enter, no answer twice, no `gone` for an answered
-      one, and `gone` for one answered in herdr instead.
-    - A session watched: the pane's size, the whole screen then only a changed row, keys dropped
+      one, and `gone` for one answered at the machine instead.
+    - A session watched: its size, the whole screen then only a changed row, keys dropped
       until `keys on`, then typed as they came, and closed when the session ends.
     - Signed (MB-269): unsigned, an unpinned device, another key's signature, a stale time, another
       machine, kind, sealed key or open id, and a replayed nonce all refused; a signed shell taking
@@ -623,53 +610,45 @@ from launch to its answer to `initialize`.
   presigned URLs. Each time files.rs's ignored test publishes a 50 MB file and a small one as one
   asset over a real stream, then uploads the big one again. The script reads the asset back as a
   person, downloads both files and checks their bytes, and checks the second upload sent nothing.
-- `tests/sessions_live.rs`, against a **live herdr**, only ever in the node's own test session
-  `pointman-node-test`. Each test stops that session's server first, so the node starts it, and stops it
-  at the end, also when a test fails. Panes run `/bin/sh` with a config of the test's own.
-  - **With a stand-in for claude** (`tests/fixtures/standin_claude.rs`, compiled by the test into a
-    file named `claude`, since herdr prompts only a process it recognises). It turns bracketed paste
-    on, can show Claude Code's trust dialog word for word (`--ask`, or a `.standin-ask` file), reports
-    its state to herdr as an integration would, and says only how long each prompt was.
-    - Asking doesn't start herdr.
-    - The trust dialog leaves `session.start` `blocked` with the question named, and nothing is
-      pressed.
-    - `session.start` starts herdr headless and passes the folder and env; workspace, tab and pane
-      are labelled.
-    - Starting again answers `existing`. A second thread gets a tab in the same workspace, a second
-      agent its own workspace.
-    - A two-line `session.prompt` goes in as one message, through herdr's `agent.prompt`.
-    - Refused, with nothing typed: `/exit`, `!rm -rf ~` and `#remember`, and a prompt to a pane
-      herdr doesn't take for an agent (`/bin/sleep`).
-    - A restarted node finds all three sessions in their panes, with `since`.
-    - `session.stop` closes one, and the others stay. A program that ended is `exited`, refuses
-      prompts, and starts again in its own pane.
-    - Stopping the last tabs removes the workspaces. No argv, env or prompt text is in the node's
-      log, and no launch file is left.
-  - **Core waking agents** (`core_wakes_resident_agents_through_the_node`): commands from the mock
-    core, the stand-in as `--claude-bin`, the board tokens and allowlist in the test's own files.
-    - With no allowlist, a wake is refused and its run failed with the reason. `pointman allow` then
-      adds the root.
-    - Refused, each with its reason and its run failed: a folder outside the root, a link out of
-      it, a client outside the allowlist, `bypassPermissions`, `Bash(rm -rf /)`, a session id that isn't a UUID, a
-      model `--dangerously-skip-permissions`, and a command for another machine. Nothing starts.
-    - An allowed wake: argv exactly as built, with the prompt first, the run id and PATH in the
-      env, and the owner-only MCP config. That config holds the board through the relay with the
-      token file's token (over the project's), plus `.mcp.json`'s and the project's servers.
-    - The request is done, then the run done when the session is idle after working. The session's
-      state and id go to core (404 there: said once in the log).
-    - `agent.prompt` is typed into the open session and its run is done. A wake for the open
-      session is refused, and so is a prompt for one that isn't there; both runs fail.
-    - `agent.stop`, and core hears it's gone. A resume wake carries `--resume` with the same id.
-    - A session that closes before it works fails its run.
-    - No prompt, token or argv in the node's log.
+- `tests/sessions.rs`: resident sessions in their own keepers, with no herdr, run by default.
+  - **A stand-in for claude** (`tests/fixtures/standin_claude.rs`, compiled by the test into a file named
+    `claude`). It runs Claude Code's hooks from the `--settings` the node gives it, turns bracketed paste on, can
+    show Claude Code's trust dialog word for word (`--ask`, or a `.standin-ask` file) and the channel question,
+    redraws on SIGWINCH, says only how long each prompt was, and writes what it says to `.standin-said`.
+    - The trust dialog leaves `session.start` `blocked` with the question named, and nothing is pressed; the
+      channel question is answered.
+    - `session.start` passes the folder and env (`POINTMAN_PANE` too), in a keeper of its own; starting again
+      answers `existing`.
+    - A two-line `session.prompt` goes in as one message. Refused, with nothing typed: `/exit`, `!rm -rf ~` and
+      `#remember`, and anything while its hooks say it's blocked.
+    - A restarted node carries on with both sessions in their keepers, and they still take prompts.
+    - `session.stop` closes one and its keeper. A program that ended is `exited`, refuses prompts, and starts
+      again in a new keeper. A despawn closes the agent's. No argv, env or prompt text is in the node's log,
+      and no launch file is left.
+  - **Core waking agents** (`core_wakes_resident_agents_through_the_node`): commands from the mock core, the
+    stand-in as `--claude-bin`, the board tokens in the test's own files.
+    - Refused, each with its reason and its run failed: a relative folder, `bypassPermissions`,
+      `Bash(rm -rf /)`, a session id that isn't a UUID, a model `--dangerously-skip-permissions`, and a command
+      for another machine. Nothing starts.
+    - A wake: argv exactly as built, the run id and PATH in the env, the owner-only MCP config, the run done
+      when the session is idle after working; its state and id go to core.
+    - `agent.prompt` goes in and its run is done; a wake for the open session and a prompt for one that isn't
+      there are refused.
+    - The node restarts: the session carried on, nothing started again. A reboot (node and keepers gone): the
+      node resumes it at start from `wakes.json` (`--resume`, no first prompt), with no wake. `/exit`: not
+      resumed at the next start.
+    - A resume wake carries `--resume`; one Claude Code never saved starts afresh under the same id; a trust
+      question fails the wake; a session that closes before it works fails its run.
+  - **Idle restarts** (`sessions_restart_when_each_is_next_idle`): an idle session restarts with this build's
+    settings and the same conversation, a busy one waits, one the node didn't start is put away.
   - **One real `claude`, supervised** (needs `MB_NODE_REAL_CLAUDE=1`): a fresh temporary folder,
     `--strict-mcp-config` with a config that has no servers (no board, no token), first prompt
     "reply with the word ok", then `session.prompt` "now reply with the word two", then
     `session.stop`.
 
 ```sh
-cargo test --test sessions_live -- --ignored --nocapture --test-threads 1                 # the stand-in
-MB_NODE_REAL_CLAUDE=1 cargo test --test sessions_live real_claude -- --ignored --nocapture   # one real claude
+cargo test --test sessions                                                             # the stand-in
+MB_NODE_REAL_CLAUDE=1 cargo test --test sessions real_claude -- --ignored --nocapture   # one real claude
 ```
 - `uv run python crates/pointman-vault/scripts/compat.py` (from the repo root): Rust and Python open each
   other's seals in both formats, from the same key file, with the same fingerprint.
