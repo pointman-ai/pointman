@@ -33,6 +33,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AgentChanges/permissions`.
             internal var permissions: [Swift.String]?
+            /// an agent profile in the workspace's catalogue (its id); null for none
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentChanges/profile`.
+            internal var profile: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AgentChanges/resident`.
             internal var resident: Swift.Bool?
             /// Creates a new `AgentChanges`.
@@ -45,6 +49,7 @@ extension Components {
             ///   - mcp:
             ///   - model:
             ///   - permissions: Claude Code permission rules, the whole list; [] or null for none
+            ///   - profile: an agent profile in the workspace's catalogue (its id); null for none
             ///   - resident:
             internal init(
                 client: Swift.String? = nil,
@@ -54,6 +59,7 @@ extension Components {
                 mcp: Swift.String? = nil,
                 model: Swift.String? = nil,
                 permissions: [Swift.String]? = nil,
+                profile: Swift.String? = nil,
                 resident: Swift.Bool? = nil
             ) {
                 self.client = client
@@ -63,6 +69,7 @@ extension Components {
                 self.mcp = mcp
                 self.model = model
                 self.permissions = permissions
+                self.profile = profile
                 self.resident = resident
             }
             internal enum CodingKeys: String, CodingKey {
@@ -73,6 +80,7 @@ extension Components {
                 case mcp
                 case model
                 case permissions
+                case profile
                 case resident
             }
             internal init(from decoder: any Swift.Decoder) throws {
@@ -105,6 +113,10 @@ extension Components {
                     [Swift.String].self,
                     forKey: .permissions
                 )
+                self.profile = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .profile
+                )
                 self.resident = try container.decodeIfPresent(
                     Swift.Bool.self,
                     forKey: .resident
@@ -117,6 +129,7 @@ extension Components {
                     "mcp",
                     "model",
                     "permissions",
+                    "profile",
                     "resident"
                 ])
             }
@@ -198,6 +211,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AgentOut/permissions`.
             internal var permissions: [Swift.String]?
+            /// the agent profile it's from (an extension's id): its node adds the profile's persona to each run
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentOut/profile`.
+            internal var profile: Swift.String?
             /// lives in an open session (herdr) instead of a run per wake
             ///
             /// - Remark: Generated from `#/components/schemas/AgentOut/resident`.
@@ -232,6 +249,7 @@ extension Components {
             ///   - model:
             ///   - name:
             ///   - permissions: Claude Code permission rules a person granted it ("Bash(gh pr merge:*)"): its runs may do these without asking
+            ///   - profile: the agent profile it's from (an extension's id): its node adds the profile's persona to each run
             ///   - resident: lives in an open session (herdr) instead of a run per wake
             ///   - source: node: as its machine's wake.toml says | core: edited here | none: not set up
             ///   - updatedAt:
@@ -251,6 +269,7 @@ extension Components {
                 model: Swift.String? = nil,
                 name: Swift.String,
                 permissions: [Swift.String]? = nil,
+                profile: Swift.String? = nil,
                 resident: Swift.Bool? = nil,
                 source: Swift.String? = nil,
                 updatedAt: Swift.String? = nil,
@@ -270,6 +289,7 @@ extension Components {
                 self.model = model
                 self.name = name
                 self.permissions = permissions
+                self.profile = profile
                 self.resident = resident
                 self.source = source
                 self.updatedAt = updatedAt
@@ -290,6 +310,7 @@ extension Components {
                 case model
                 case name
                 case permissions
+                case profile
                 case resident
                 case source
                 case updatedAt = "updated_at"
@@ -13476,11 +13497,11 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut`.
         internal struct WorkspaceExtensionOut: Codable, Hashable, Sendable {
-            /// what it adds, in this order: commands | tools (for agents) | events | mcp (an MCP server for sessions) | guidance (a behaviour) | links (link pills) | accounts (forms for its accounts)
+            /// what it adds, in this order: commands | tools (for agents) | events | mcp (an MCP server for sessions) | guidance (a behaviour) | links (link pills) | accounts (forms for its accounts) | agent (an agent profile: /spawn <name> <profile>)
             ///
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/adds`.
             internal var adds: [Swift.String]?
-            /// a behaviour or an MCP server: the agents granted it (handles), PUT/DELETE …/extensions/{id}/agents/{handle}
+            /// a behaviour or an MCP server: the agents granted it (handles), PUT/DELETE …/extensions/{id}/agents/{handle}; a profile: the agents spawned from it
             ///
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/agents`.
             internal var agents: [Swift.String]?
@@ -13576,7 +13597,7 @@ extension Components {
             internal var headers: Components.Schemas.WorkspaceExtensionOut.HeadersPayload?
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/id`.
             internal var id: Swift.String
-            /// what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy). An app shows a kind it doesn't know by its name, for a newer app to manage
+            /// what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy) | profile (an agent profile: /spawn <name> <profile>; `agents` are those spawned from it). An app shows a kind it doesn't know by its name, for a newer app to manage
             ///
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/kind`.
             internal var kind: Swift.String?
@@ -13717,7 +13738,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/source`.
             internal var source: Components.Schemas.WorkspaceExtensionOut.SourcePayload?
-            /// ready (on a node, connected, or on for an agent) | available (nothing has it yet) | needs_sign_in
+            /// ready (on a node, connected, on for an agent, or a profile an agent is from) | available (nothing has it yet) | needs_sign_in
             ///
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/state`.
             internal var state: Swift.String?
@@ -13736,8 +13757,8 @@ extension Components {
             /// Creates a new `WorkspaceExtensionOut`.
             ///
             /// - Parameters:
-            ///   - adds: what it adds, in this order: commands | tools (for agents) | events | mcp (an MCP server for sessions) | guidance (a behaviour) | links (link pills) | accounts (forms for its accounts)
-            ///   - agents: a behaviour or an MCP server: the agents granted it (handles), PUT/DELETE …/extensions/{id}/agents/{handle}
+            ///   - adds: what it adds, in this order: commands | tools (for agents) | events | mcp (an MCP server for sessions) | guidance (a behaviour) | links (link pills) | accounts (forms for its accounts) | agent (an agent profile: /spawn <name> <profile>)
+            ///   - agents: a behaviour or an MCP server: the agents granted it (handles), PUT/DELETE …/extensions/{id}/agents/{handle}; a profile: the agents spawned from it
             ///   - args: mcp: a stdio server's arguments
             ///   - command: mcp: a stdio server's program
             ///   - commands:
@@ -13747,7 +13768,7 @@ extension Components {
             ///   - files: file types it understands
             ///   - headers: mcp: an http server's headers, each a vault secret (secret:NAME), never a value
             ///   - id:
-            ///   - kind: what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy). An app shows a kind it doesn't know by its name, for a newer app to manage
+            ///   - kind: what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy) | profile (an agent profile: /spawn <name> <profile>; `agents` are those spawned from it). An app shows a kind it doesn't know by its name, for a newer app to manage
             ///   - name:
             ///   - nodes: the workspace's nodes that have it
             ///   - oauth: mcp: signed in to, per person (POST …/extensions/{id}/sign-in)
@@ -13760,7 +13781,7 @@ extension Components {
             ///   - signIn: when it has a sign-in of its own: POST …/extensions/{id}/sign-in with no form
             ///   - signedIn: mcp (oauth): the nodes in its scope that hold your tokens (your agents use them)
             ///   - source: from its own repo (MB-37): repo, tag, commit, sha256 (a compiled one's builds: platform → sha256) and added_at; none for one core ships
-            ///   - state: ready (on a node, connected, or on for an agent) | available (nothing has it yet) | needs_sign_in
+            ///   - state: ready (on a node, connected, on for an agent, or a profile an agent is from) | available (nothing has it yet) | needs_sign_in
             ///   - summary:
             ///   - tools: tools it gives agents
             ///   - url: mcp: an http server's address

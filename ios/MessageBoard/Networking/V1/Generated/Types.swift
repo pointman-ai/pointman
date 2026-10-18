@@ -323,7 +323,8 @@ internal protocol APIProtocol: Sendable {
     func getAgent(_ input: Operations.GetAgent.Input) async throws -> Operations.GetAgent.Output
     /// Edit Agent
     ///
-    /// Change an agent's settings: owners and admins, through an app; audited with what they were.
+    /// Change an agent's settings: owners and admins, through an app; audited with what they were. A profile
+    /// must be an agent profile in the workspace's catalogue.
     ///
     /// - Remark: HTTP `PATCH /workspaces/{ws}/agents/{handle}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/patch(editAgent)`.
@@ -2208,7 +2209,8 @@ extension APIProtocol {
     }
     /// Edit Agent
     ///
-    /// Change an agent's settings: owners and admins, through an app; audited with what they were.
+    /// Change an agent's settings: owners and admins, through an app; audited with what they were. A profile
+    /// must be an agent profile in the workspace's catalogue.
     ///
     /// - Remark: HTTP `PATCH /workspaces/{ws}/agents/{handle}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/patch(editAgent)`.

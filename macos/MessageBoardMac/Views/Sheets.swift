@@ -40,6 +40,13 @@ struct NewThreadSheet: View {
                     .mentionKeys(picker, text: $text) {
                         picker.suggestions(for: text, members: model.members, me: model.me?.id)
                     }
+                    .onKeyPress(.tab) {         // a / command's first suggestion (CommandSuggestions), else a tab
+                        guard let taken = CommandInput.takingFirst(text, commands: model.commandMenu ?? [],
+                                                                   profiles: ExtensionList.profiles(model.extensions))
+                        else { return .ignored }
+                        text = taken
+                        return .handled
+                    }
                     .font(.body)
                     .frame(minHeight: 140)
                     .scrollContentBackground(.hidden)

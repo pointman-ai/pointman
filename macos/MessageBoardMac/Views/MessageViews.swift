@@ -764,6 +764,12 @@ struct Composer: View {
                         return .handled
                     }
                     .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")], phases: .down) { press in   // ⇧Tab: to the posts
+                        // Tab: a / command's first suggestion for the word being typed (CommandSuggestions)
+                        if press.key == .tab, press.modifiers.isEmpty, let taken = CommandInput.takingFirst(
+                            text, commands: model.commandMenu ?? [], profiles: ExtensionList.profiles(model.extensions)) {
+                            text = taken
+                            return .handled
+                        }
                         guard press.key == KeyEquivalent("\u{19}") || press.modifiers.contains(.shift), let nav
                         else { return .ignored }
                         nav.postsFocus = true
