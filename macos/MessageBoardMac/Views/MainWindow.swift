@@ -230,13 +230,12 @@ struct BoardSplitView: View {
                 if !nav.search.trimmingCharacters(in: .whitespaces).isEmpty {
                     SearchResultsView(query: nav.search)
                 } else {
+                    // Today or a channel's threads: Inbox, Needs you, Machines and Telemetry open as panels (James, thread
+                    // 5179 [12954]), and a project has its own layout (projectSplit)
                     switch nav.sidebar {
-                    case .today: TodayView(open: { nav.open($0) }, go: { nav.sidebar = $0 == .needsYou ? .needsYou : .machines })
                     case .channel(let id): ThreadListView(channelId: id).id(id)
-                    case .usage: TelemetryView()
-                    case .needsYou: NeedsYouListView()
-                    case .machines: MachinesListView()
-                    case .project, .roadmap, .inbox, nil: InboxListView()   // a project has its own layout (projectSplit)
+                    case .today, .project, .roadmap, nil:
+                        TodayView(open: { nav.open($0) }, go: { nav.openList($0 == .needsYou ? .needsYou : .machines) })
                     }
                 }
             }
@@ -282,13 +281,11 @@ struct BoardSplitView: View {
     /// whether the sidebar shows: a project's board has two columns, the rest three
     private var sidebarShown: Bool { onBoard ? columns != .detailOnly : columns == .all }
 
-    /// the middle column is a list of threads (a channel's, the inbox, Needs you), which can take the keys
+    /// the middle column is a channel's list of threads, which can take the keys
     private var middleList: Bool {
         guard !onBoard, nav.search.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
-        switch nav.sidebar {
-        case .channel?, .inbox?, .needsYou?, nil: return true
-        default: return false
-        }
+        if case .channel? = nav.sidebar { return true }
+        return false
     }
 
     /// The keys for the window's parts (MacActions posts them, keys.toml's): the sidebar shown or hidden,
@@ -627,6 +624,8 @@ struct Sidebar: View {
     var showsNew = true
     /// the heading the keys are on, when they're on one (SidebarArrange): what's open stays open
     @State var heading: SidebarHeading?
+    /// the panel's row the keys are on (Needs you, Extensions…): J and K move onto it, L, Return or a click opens it
+    @State var pointed: SidebarPanel?
     /// a group's or a channel's name being typed in place
     @State var renaming: SidebarRename?
     /// the channel Delete asks about
@@ -642,55 +641,7 @@ struct Sidebar: View {
 
     var body: some View {
         List(selection: selection) {
-            Label("Today", systemImage: "sun.horizon")
-                .themedRow(SidebarRow.item(.today), selection: cursor)
-            HStack {                              // red: it's waiting on you
-                Label("Needs you", systemImage: "hand.point.up.left")
-                Spacer(minLength: 4)
-                if model.needsYou > 0 { CountBadge(text: "\(model.needsYou)", tone: Tone.needsYou, label: "\(model.needsYou) waiting on you") }
-            }
-            .themedRow(SidebarRow.item(.needsYou), selection: cursor)
-            HStack {
-                Label("Inbox", systemImage: "tray")
-                Spacer(minLength: 4)
-                if model.inboxUnread > 0 { CountBadge(text: "\(model.inboxUnread)") }
-            }
-            .themedRow(SidebarRow.item(.inbox), selection: cursor)
-            Label("Telemetry", systemImage: "chart.bar.xaxis")
-                .themedRow(SidebarRow.item(.usage), selection: cursor)
-            HStack {                              // red while something's wrong with a machine
-                Label("Machines", systemImage: "desktopcomputer")
-                Spacer(minLength: 4)
-                if model.machinesBadge > 0 {
-                    CountBadge(text: "\(model.machinesBadge)", tone: Tone.needsYou,
-                               label: "\(model.machinesBadge) problem\(model.machinesBadge == 1 ? "" : "s")")
-                }
-            }
-            .themedRow(SidebarRow.item(.machines), selection: cursor)
-            if !model.projects.projects.isEmpty {
-                headingRow(.projects, "Projects")
-                if showsRoadmap {
-                    Label("Roadmap", systemImage: "chart.bar.doc.horizontal")     // every project's plan (MB-81)
-                        .themedRow(SidebarRow.item(.roadmap), selection: cursor)
-                }
-                ForEach(shownProjects, id: \.id) { p in
-                    Label { Text(p.title) } icon: { ProjectKey(key: p.ref ?? "?", size: 18) }
-                        .themedRow(SidebarRow.item(.project(p.ref ?? p.id)), selection: cursor)
-                }
-            }
-            headingRow(.channels, "Channels")
-            if channels.isEmpty, let error = model.boardError {     // a row here: over the list, it hid Inbox and the rest
-                LoadFailedRow(failure: error) { await model.refreshBoard() }
-            }
-            ForEach(channelBlocks) { block in
-                if let g = block.group { headingRow(.group(g.name), g.name, channels: block.all) }
-                ForEach(block.shown) { c in channelRow(c, inGroup: block.group != nil) }
-            }
-            Section("Direct messages") {
-                ForEach(dms) { c in
-                    SidebarChannelRow(channel: c).themedRow(SidebarRow.item(.channel(c.id)), selection: cursor)
-                }
-            }
+            ForEach(layout.shown, id: \.self) { part($0) }      // app.sidebar.items, in your order
         }
         .listStyle(.sidebar)
         .animation(.snappy(duration: 0.2), value: model.sidebarLayout)    // a fold, a group, a move
@@ -707,9 +658,10 @@ struct Sidebar: View {
         .onChange(of: nav.sidebar) { _, _ in
             nav.search = ""
             heading = nil
+            pointed = nil
         }
         .onChange(of: channels.map(\.id)) { was, now in             // the one open deleted (here, or by someone else)
-            if case .channel(let id)? = nav.sidebar, was.contains(id), !now.contains(id) { nav.sidebar = .inbox }
+            if case .channel(let id)? = nav.sidebar, was.contains(id), !now.contains(id) { nav.sidebar = .today }
         }
         .task {
             guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
@@ -747,8 +699,76 @@ struct Sidebar: View {
         }
     }
 
+    /// One of the sidebar's items (app.sidebar.items; James, thread 9921 [12920]): a row, or Projects and Board, a
+    /// heading with what's under it. `rows` lists the same, for the keys.
+    @ViewBuilder private func part(_ item: SidebarLayout.Item) -> some View {
+        switch item {
+        case .today:
+            Label("Today", systemImage: "sun.horizon")
+                .themedRow(SidebarRow.item(.today), selection: cursor)
+        case .needsYou:
+            HStack {                              // red: it's waiting on you
+                Label(PanelList.needsYou.title, systemImage: PanelList.needsYou.symbol)
+                Spacer(minLength: 4)
+                if model.needsYou > 0 { CountBadge(text: "\(model.needsYou)", tone: Tone.needsYou, label: "\(model.needsYou) waiting on you") }
+            }
+            .themedRow(SidebarRow.panel(.list(.needsYou)), selection: cursor)
+        case .inbox:
+            HStack {
+                Label(PanelList.inbox.title, systemImage: PanelList.inbox.symbol)
+                Spacer(minLength: 4)
+                if model.inboxUnread > 0 { CountBadge(text: "\(model.inboxUnread)") }
+            }
+            .themedRow(SidebarRow.panel(.list(.inbox)), selection: cursor)
+        case .extensions:
+            Label(PanelKind.extensions.title, systemImage: PanelKind.extensions.symbol)
+                .themedRow(SidebarRow.panel(.extensions), selection: cursor)
+        case .usage:
+            Label(PanelList.usage.title, systemImage: PanelList.usage.symbol)
+                .themedRow(SidebarRow.panel(.list(.usage)), selection: cursor)
+        case .machines:
+            HStack {                              // red while something's wrong with a machine
+                Label(PanelList.machines.title, systemImage: PanelList.machines.symbol)
+                Spacer(minLength: 4)
+                if model.machinesBadge > 0 {
+                    CountBadge(text: "\(model.machinesBadge)", tone: Tone.needsYou,
+                               label: "\(model.machinesBadge) problem\(model.machinesBadge == 1 ? "" : "s")")
+                }
+            }
+            .themedRow(SidebarRow.panel(.list(.machines)), selection: cursor)
+        case .projects:
+            if !model.projects.projects.isEmpty {
+                headingRow(.projects, "Projects")
+                if showsRoadmap {
+                    Label("Roadmap", systemImage: "chart.bar.doc.horizontal")     // every project's plan (MB-81)
+                        .themedRow(SidebarRow.item(.roadmap), selection: cursor)
+                }
+                ForEach(shownProjects, id: \.id) { p in
+                    Label { Text(p.title) } icon: { ProjectKey(key: p.ref ?? "?", size: 18) }
+                        .themedRow(SidebarRow.item(.project(p.ref ?? p.id)), selection: cursor)
+                }
+            }
+        case .board:
+            // what was Channels: your groups, the channels, then direct messages, all folding with it
+            headingRow(.board, "Board")
+            if channels.isEmpty, let error = model.boardError {     // a row here: over the list, it hid Inbox and the rest
+                LoadFailedRow(failure: error) { await model.refreshBoard() }
+            }
+            ForEach(channelBlocks) { block in
+                if let g = block.group { headingRow(.group(g.name), g.name, channels: block.all) }
+                ForEach(block.shown) { c in channelRow(c, inGroup: block.group != nil) }
+            }
+            if !shownDMs.isEmpty {
+                if !layout.isFolded(.board) { SidebarSubheading(title: "Direct messages") }
+                ForEach(shownDMs) { c in
+                    SidebarChannelRow(channel: c).themedRow(SidebarRow.item(.channel(c.id)), selection: cursor)
+                }
+            }
+        }
+    }
+
     /// A section's or group's heading: a row the keys select, F or a click folds it, and a channel dropped on a group's
-    /// goes into it (on Channels', out of every group).
+    /// goes into it (on Board's, out of every group).
     @ViewBuilder private func headingRow(_ h: SidebarHeading, _ title: String, channels: [Channel] = []) -> some View {
         let row = SidebarRow.heading(h)
         Group {
@@ -777,7 +797,7 @@ struct Sidebar: View {
             Divider()
             Button("Delete Group") { deleteGroup(name) }
         }
-        if h == .channels || h.section == nil {
+        if h == .board || h.section == nil {
             Divider()
             Button("New Group") { newGroup() }
         }
@@ -846,7 +866,7 @@ extension Sidebar {
         let outcome = Keys.shared.pressed(in: "sidebar")
         guard case .act(let id) = outcome else {
             guard case .pass = outcome, press.key == .return, press.phase == .down else { return outcome.unacted }
-            if let heading { toggle(heading) } else { open() }
+            if let heading { toggle(heading) } else if let pointed { openPanel(pointed) } else { open() }
             return .handled
         }
         let held = ["sidebar.next", "sidebar.previous", "sidebar.move_up", "sidebar.move_down"]
@@ -859,7 +879,7 @@ extension Sidebar {
         case "sidebar.first": pick(.first, from: here, in: rows)
         case "sidebar.last": pick(.last, from: here, in: rows)
         case "sidebar.open":
-            if let heading { if isFolded(heading) { toggle(heading) } } else { open() }
+            if let heading { if isFolded(heading) { toggle(heading) } } else if let pointed { openPanel(pointed) } else { open() }
         case "sidebar.search": NotificationCenter.default.post(name: .focusSearch, object: nil)
         case "sidebar.fold": foldKey()
         case "sidebar.new_group": newGroup(with: selectedChannel?.id)
@@ -874,9 +894,16 @@ extension Sidebar {
         return .handled
     }
 
+    /// J, K, gg, G: onto a row. One that opens in the middle column opens; a panel's (Needs you, Extensions) only takes
+    /// the keys, so moving past it opens nothing, and L or Return opens it.
     private func pick(_ m: ListKeys.Move, from here: Int?, in rows: [SidebarRow]) {
         guard let i = m.index(from: here, count: rows.count) else { return }
-        selection.wrappedValue = rows[i]
+        if case .panel(let p) = rows[i] {
+            heading = nil
+            pointed = p
+        } else {
+            selection.wrappedValue = rows[i]
+        }
     }
 
     private func open() { NotificationCenter.default.post(name: .keyAction, object: "focus.threads") }

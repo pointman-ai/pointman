@@ -17,6 +17,8 @@ struct ExtensionsManager: View {
     var start: String? = nil
     /// it takes the keys when this turns true (its panel got the focus), and when it shows with it true
     var focusWhen = true
+    /// set true to put the keys in its search, Browse showing (the Mac's ⇧⌘X): it sets it back to false
+    var askSearch: Binding<Bool>? = nil
     /// Esc with nothing left to clear or close (a sheet's Done)
     var back: (() -> Void)? = nil
     /// a stand-in index's store (tests and renders)
@@ -98,6 +100,12 @@ struct ExtensionsManager: View {
         .onAppear { if focusWhen { focus = open == nil ? .field : .page } }
         .onChange(of: focusWhen) { _, now in if now { focus = open == nil ? .field : .page } }
         #endif
+        .onChange(of: askSearch?.wrappedValue == true, initial: true) { _, now in
+            guard now else { return }
+            askSearch?.wrappedValue = false
+            open = nil                                      // wide, the highlighted row's page still shows beside
+            focus = .field
+        }
         .alert(removing.map { "Remove \($0.name) from every machine?" } ?? "", isPresented: Binding(
             get: { removing != nil }, set: { if !$0 { removing = nil } }), presenting: removing) { card in
             Button("Remove", role: .destructive) { Task { await shop.remove(card, model: model, machines: machines) } }

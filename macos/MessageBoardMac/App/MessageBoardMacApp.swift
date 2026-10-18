@@ -94,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             else if let thread {
                 model?.engagements.note(.thread(thread), .push)
                 nav?.open(.thread(thread, focus: message))
-            } else { nav?.sidebar = .inbox }
+            } else { nav?.openList(.inbox) }                // its panel (James, thread 5179 [12954])
         }
     }
 }
@@ -143,7 +143,8 @@ struct BoardCommands: Commands {
             item("Jump To…", "go.jump", act)
             Divider()
             item("Inbox", "go.inbox", act)
-            let channels = model.channels.filter { !$0.isDM }
+            item("Extensions", "go.extensions", act)
+            let channels = model.sidebarChannels                      // ⌘1–9's: the sidebar's order, your groups first
             ForEach(Array(channels.prefix(9).enumerated()), id: \.element.id) { i, c in
                 item(c.title, "go.channel_\(i + 1)", act)
             }

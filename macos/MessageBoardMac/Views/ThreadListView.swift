@@ -326,8 +326,8 @@ struct InboxListView: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
     @Environment(\.controlActiveState) private var active
-    /// the middle column's, not a panel's: the window's next and previous thread move through it
-    var inColumn = true
+    /// a panel now (James, thread 5179 [12954]): set true to give it the keys (the focused panel's, as you move into it)
+    var asked: Binding<Bool>? = nil
     @State private var items: [InboxItem] = []
     @State private var selection: Int?
     @State private var failure: LoadFailure?
@@ -353,14 +353,10 @@ struct InboxListView: View {
         .focused($listFocused)
         .environment(\.listHasKeys, listFocused)
         .onKeyPress(phases: [.down, .repeat]) { ListKeys.press($0, nav, picked: selection != nil, move: move) }
-        .onChange(of: nav.listFocus, initial: true) { _, back in
-            guard back else { return }
-            nav.listFocus = false
+        .onChange(of: asked?.wrappedValue == true, initial: true) { _, now in
+            guard now else { return }
+            asked?.wrappedValue = false
             listFocused = true
-        }
-        .onChange(of: listFocused) { _, now in if inColumn { nav.keys(in: .list, now) } }
-        .onReceive(NotificationCenter.default.publisher(for: .keyAction)) { note in
-            if inColumn, let m = ListKeys.move(note) { move(m) }
         }
         .windowTitle("Inbox", subtitle: model.inboxUnread > 0 ? "\(model.inboxUnread) new" : "")   // not from a panel
         .onChange(of: selection) { _, id in
@@ -481,7 +477,7 @@ struct MachinesListView: View {
                 StaleBanner(failure: error) { await model.refreshStatus() }
             }
         }
-        .navigationTitle("Machines")
+        .windowTitle("Machines")                     // a panel now (5179 [12954]): not from one among others
         .onAppear { model.sawMachines() }
         .onDisappear { model.sawMachines() }
         .task {
@@ -506,6 +502,8 @@ struct NeedsYouListView: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
     @Environment(\.openURL) private var openURL
+    /// a panel now (James, thread 5179 [12954]): set true to give it the keys (the focused panel's, as you move into it)
+    var asked: Binding<Bool>? = nil
     @State private var items: [NeedsYouItem] = []
     /// a row's NeedsEntry id: `post_12`, `record:mac-m4/…`, or an approval's: `approval:apr_12`
     @State private var selection: String?
@@ -565,8 +563,7 @@ struct NeedsYouListView: View {
         .listStyle(.inset)
         .focused($listFocused)
         .environment(\.listHasKeys, listFocused)
-        .navigationTitle("Needs you")
-        .navigationSubtitle(waiting == 0 ? "" : "\(waiting) waiting")
+        .windowTitle("Needs you", subtitle: waiting == 0 ? "" : "\(waiting) waiting")   // not from a panel among others
         .onChange(of: selection) { _, id in
             guard let item = entries.first(where: { $0.id == id })?.post else { return }   // a record has no thread
             model.engagements.note(.thread(item.thread.id), .mention)
@@ -584,14 +581,10 @@ struct NeedsYouListView: View {
             let act = picked?.record.map { record -> () -> Void in { if let b = record.button { openURL(b.url) } } }
             return ListKeys.press(press, nav, picked: picked != nil, move: move, done: picked.flatMap(doneAction), act: act)
         }
-        .onChange(of: nav.listFocus, initial: true) { _, back in
-            guard back else { return }
-            nav.listFocus = false
+        .onChange(of: asked?.wrappedValue == true, initial: true) { _, now in
+            guard now else { return }
+            asked?.wrappedValue = false
             listFocused = true
-        }
-        .onChange(of: listFocused) { _, now in nav.keys(in: .list, now) }
-        .onReceive(NotificationCenter.default.publisher(for: .keyAction)) { note in
-            if let m = ListKeys.move(note) { move(m) }
         }
         .overlay {
             if loaded && ids.isEmpty {

@@ -423,6 +423,13 @@ private struct PanelBody: View {
     let panel: Panel
     let focused: Bool
 
+    /// The navigator's ask that the focused panel take the keys (`panelListFocus`, `extensionsSearch`): the focused
+    /// panel's alone, so one in another panel doesn't take them too.
+    private func asked(_ flag: ReferenceWritableKeyPath<Navigator, Bool>) -> Binding<Bool>? {
+        guard focused else { return nil }
+        return Binding(get: { [nav] in nav[keyPath: flag] }, set: { [nav] in nav[keyPath: flag] = $0 })
+    }
+
     var body: some View {
         switch panel.content?.kind {
         case nil:
@@ -445,10 +452,16 @@ private struct PanelBody: View {
                                        description: Text("A thread picked in the list opens here."))
             }
         case .inbox?:
-            InboxListView(inColumn: false).paneBackdrop(.sky)
+            // the inbox, or what the sidebar opened in it (James, thread 5179 [12954]): Needs you, Machines, Telemetry
+            switch panel.content?.shownList ?? .inbox {
+            case .inbox: InboxListView(asked: asked(\.panelListFocus)).paneBackdrop(.sky)
+            case .needsYou: NeedsYouListView(asked: asked(\.panelListFocus)).paneBackdrop(.sky)
+            case .machines: MachinesListView().paneBackdrop(.sky)
+            case .usage: TelemetryView().paneBackdrop(.sky)
+            }
         case .extensions?:
-            // the extensions manager (James, thread 9921 [12540]), on its page for a link's `listing`
-            ExtensionsManager(start: panel.content?.listing, focusWhen: focused,
+            // the extensions manager (James, thread 9921 [12540]), on its page for a link's `listing`; ⇧⌘X types in its search
+            ExtensionsManager(start: panel.content?.listing, focusWhen: focused, askSearch: asked(\.extensionsSearch),
                               opened: { [panels = nav.panels, id = panel.id] page in
                                   panels.set(id, content: PanelContent(kind: .extensions, listing: page))
                               })

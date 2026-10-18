@@ -116,4 +116,4 @@ doc = "The sidebar's sections you've folded, showing only their heading: `projec
 key = "app.sidebar.groups"
 type = "channel_groups"
 default = []
-doc = "Your groups of channels in the sidebar, in order: each a `[[sidebar.groups]]` table with its `name`, its `channels` (their ids, in order) and whether it's `folded`. Channels in no group are listed under Channels after the groups. The Mac's sidebar sets it as you arrange it."
+doc = "Your groups of channels in the sidebar, in order: each a `[[sidebar.groups]]` table with its `name`, its `channels` (their ids, in order) and whether it's `folded`. Channels in no group are listed under Board after the groups. The Mac's sidebar sets it as you arrange it."

@@ -55,6 +55,38 @@ enum PanelKind: String, Codable, CaseIterable, Identifiable {
     }
 }
 
+/// What an Inbox panel lists (James, thread 5179 [12954]): the inbox, Needs you, the machines or Telemetry, the four
+/// in the one panel kind there was, its layout entry's `list` (none: the inbox). One that isn't one of them reads as
+/// the inbox.
+enum PanelList: String, Codable, CaseIterable {
+    case inbox
+    case needsYou = "needs_you"
+    case machines
+    case usage
+
+    init(from decoder: Decoder) throws {
+        self = PanelList(rawValue: try decoder.singleValueContainer().decode(String.self)) ?? .inbox
+    }
+
+    var title: String {
+        switch self {
+        case .inbox: "Inbox"
+        case .needsYou: "Needs you"
+        case .machines: "Machines"
+        case .usage: "Telemetry"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .inbox: "tray"
+        case .needsYou: "hand.point.up.left"
+        case .machines: "desktopcomputer"
+        case .usage: "chart.bar.xaxis"
+        }
+    }
+}
+
 /// A panel's content: its kind and what of that kind.
 struct PanelContent: Codable, Hashable {
     var kind: PanelKind
@@ -77,8 +109,20 @@ struct PanelContent: Codable, Hashable {
     var project: String? = nil
     /// an Extensions panel's page, `publisher/id` (pointman://extensions/…); nil: Browse
     var listing: String? = nil
+    /// an Inbox panel's list: Needs you, Machines or Telemetry; nil, the inbox (never `.inbox`: `list(_:)` makes them)
+    var list: PanelList? = nil
 
     static func thread(_ id: Int) -> PanelContent { .init(kind: .thread, thread: id) }
+
+    /// An Inbox panel showing `list`.
+    static func list(_ list: PanelList) -> PanelContent { .init(kind: .inbox, list: list == .inbox ? nil : list) }
+
+    /// The list an Inbox panel shows; nil for any other kind.
+    var shownList: PanelList? { kind == .inbox ? list ?? .inbox : nil }
+
+    /// What it's called and its icon before what's in it: an Inbox panel's list's (Needs you, Machines), else its kind's.
+    var label: String { shownList?.title ?? kind.title }
+    var symbol: String { shownList?.symbol ?? kind.symbol }
 }
 
 struct Panel: Codable, Hashable, Identifiable {
