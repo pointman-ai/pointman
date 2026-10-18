@@ -5,8 +5,10 @@
 //! - **A shell's keeper holds the shell:** it opens the PTY and starts the person's login shell in it (as
 //!   terminals.rs did itself before: `-zsh`, its own session with the PTY as its terminal, the folder, a
 //!   small environment of its own), and is the shell's parent.
-//! - **A session's keeper** (no `--shell`) holds no PTY: an agent's session lives in herdr or tmux. It only
-//!   holds what [`Held`] says.
+//! - **An agent's keeper** (`--command`) holds an agent's resident session (sessions.rs): the shell runs one line
+//!   and becomes the agent's program, which it holds as a shell's.
+//! - **A session terminal's keeper** (no `--shell`) holds no PTY: an app watching an agent's session, which has a
+//!   keeper of its own. It only holds what [`Held`] says.
 //! - **It's the one place the terminal's key and epoch live** while the node is gone, in its memory only. A
 //!   node sets it up once (`SETUP`); every node after gets them back first (`HELD`), and asks it for the
 //!   next epoch (`NEXT_EPOCH`), which it counts up and keeps before it answers (`EPOCH`), so no two nodes
