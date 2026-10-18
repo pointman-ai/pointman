@@ -1,3 +1,4 @@
+import CryptoKit
 import SwiftUI
 import XCTest
 @testable import MessageBoard
@@ -161,7 +162,7 @@ final class AgentProfilesTests: XCTestCase {
         window.makeKeyAndVisible()
         defer { window.isHidden = true }
         let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
-        let upgradePersona = try UpgradeCardTests.current(UpgradeCardTests.persona, expires: ApprovalsTests.expiry(23 * 3600))
+        let upgradePersona = try UpgradeCardTests.current(UpgradeCardTests.persona, expires: ApprovalsTests.expiry(23 * 3600), id: "apr_2")
         let upgradeDeps = try UpgradeCardTests.current(UpgradeCardTests.dependency, expires: ApprovalsTests.expiry(23 * 3600))
         let screens: [(String, AnyView, CGFloat)] = [
             ("extensions", AnyView(NavigationStack { List { ExtensionsSection() }.navigationTitle("Extensions") }), 1500),
@@ -442,10 +443,17 @@ final class UpgradeCardTests: XCTestCase {
         var to = p
         to.upgrade = Approval.Upgrade(profile: "lens", from: "0.3.0", to: "0.3.2", added: p.upgrade!.added, personaDiff: p.upgrade?.personaDiff)
         XCTAssertFalse(to.matchesCard)
+        // core hashing a key this app doesn't know: the app's card can't be the one core asks it to sign
+        guard case .object(var fields) = p.card, case .object(var shown)? = fields["upgrade"] else { return XCTFail("a card") }
+        shown["why"] = .string("x")
+        fields["upgrade"] = .object(shown)
+        let coresHash = SHA256.hash(data: Data(CanonicalJSON.object(fields).text.utf8)).map { String(format: "%02x", $0) }.joined()
         let unknown = Self.persona.replacingOccurrences(of: #""to": "0.3.1""#, with: #""to": "0.3.1", "why": "x""#)
+            .replacingOccurrences(of: p.requestSHA256, with: coresHash)
         XCTAssertNotEqual(unknown, Self.persona)
         let read = try await served(unknown)
-        XCTAssertFalse(read.matchesCard, "its extra key isn't signed by this app, so it can't be approved here")
+        XCTAssertEqual(read.requestSHA256, coresHash)
+        XCTAssertFalse(read.matchesCard, "a key this app doesn't show isn't signed by it, so it can't be approved here")
     }
 
     func testItsWords() {
@@ -456,9 +464,10 @@ final class UpgradeCardTests: XCTestCase {
     }
 
     /// A card for now, its hash its own (renders: Approve on).
-    nonisolated static func current(_ json: String, expires: String) throws -> Approval {
+    nonisolated static func current(_ json: String, expires: String, id: String? = nil) throws -> Approval {
         var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any])
         fields["expires_at"] = expires
+        if let id { fields["id"] = id }                       // both samples are apr_1: a card shown is the model's by id
         let data = try JSONSerialization.data(withJSONObject: fields)
         let out = try JSONDecoder().decode(BoardV1.ApprovalOut.self, from: data)
         let a = V1Models.approval(out)
