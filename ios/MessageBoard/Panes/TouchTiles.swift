@@ -409,7 +409,7 @@ extension TouchTiles {
             if self.stackShown {
                 viewing = self.focusedPanel?.content?.kind == .thread ? self.focusedPanel?.content?.thread : nil
             } else {
-                viewing = model.paths[model.tab]?.last?.threadID
+                viewing = model.paths[model.listSheet ?? model.tab]?.last?.threadID      // a list's sheet is in front
             }
             return Self.inAgentsThread(agent, beside: beside, viewing: viewing, present: viewing.flatMap { model.threadPresent[$0] } ?? [])
         }

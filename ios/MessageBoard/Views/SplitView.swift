@@ -81,7 +81,9 @@ struct SplitView: View {
     @ViewBuilder private var middle: some View {
         switch model.sidebarPick {
         case .today: TodayView(open: { model.show($0) }, go: { model.go(to: $0) })
+        case .needsYou: NeedsYouView()
         case .inbox: InboxView()
+        case .extensions: ExtensionsList()
         case .projects: ProjectsView()
         case .machines: MachinesView()
         case .channel(let id): CategoryView(channelId: id).id(id)
@@ -90,7 +92,8 @@ struct SplitView: View {
     }
 }
 
-/// The iPad's sidebar: Today, Inbox and Machines, then the channels and DMs, with their counts.
+/// The iPad's sidebar: your items in your order (app.sidebar.items; James, thread 9921 [12920], [12929]), by default
+/// Today, Needs you, Extensions and the Board (the channels, then the DMs), with their counts.
 struct BoardSidebar: View {
     @Environment(AppModel.self) private var model
     @State private var newChannel = false
@@ -99,39 +102,17 @@ struct BoardSidebar: View {
 
     private var channels: [Channel] { model.channels.filter { !$0.isDM } }
     private var dms: [Channel] { model.channels.filter(\.isDM) }
+    private var items: [SidebarLayout.Item] { model.sidebarLayout.touchItems }
 
     var body: some View {
         @Bindable var model = model
         List(selection: $model.sidebarPick) {
-            Label("Today", systemImage: "sun.horizon.fill")
-                .tag(SidebarPick.today)
-                .accessibilityIdentifier("sidebar-today")
-            Label("Inbox", systemImage: "tray.fill")
-                .badge(model.inboxUnread)
-                .tag(SidebarPick.inbox)
-                .accessibilityIdentifier("sidebar-inbox")
-            Label("Projects", systemImage: "rectangle.split.3x1.fill")
-                .tag(SidebarPick.projects)
-                .accessibilityIdentifier("sidebar-projects")
-            Label("Machines", systemImage: "desktopcomputer")
-                .badge(model.machinesBadge)
-                .tag(SidebarPick.machines)
-                .accessibilityIdentifier("sidebar-machines")
-            Section("Channels") {
-                if channels.isEmpty, let error = model.boardError {     // a row here: over the list, it hid Today and Inbox
-                    LoadFailedRow(failure: error) { await model.refreshBoard() }
-                } else if channels.isEmpty && model.me == nil {
-                    LoadingRow()
+            ForEach(Array(Self.runs(items).enumerated()), id: \.offset) { _, run in
+                if run == [.board] {
+                    board
+                } else {
+                    Section { ForEach(run, id: \.self) { row($0) } }
                 }
-                ForEach(channels) { c in
-                    ChannelRow(channel: c).tag(SidebarPick.channel(c.id))
-                }
-            }
-            Section("Direct messages") {
-                ForEach(dms) { c in
-                    ChannelRow(channel: c).tag(SidebarPick.channel(c.id))
-                }
-                Button { newDM = true } label: { Label("Message someone", systemImage: "square.and.pencil") }
             }
         }
         .listStyle(.sidebar)
@@ -158,6 +139,69 @@ struct BoardSidebar: View {
             else { NewThreadSheet(channelId: channels.first?.id) }
         }
         .task { _ = await model.launchAnswer() }        // the board as the launch brought it; events keep it current
+        // a row taken out while it's picked: the first one instead (a list opened by its ring or a link keeps its pick)
+        .onChange(of: items) { _, now in
+            guard let pick = model.sidebarPick, !now.contains(Self.item(for: pick)), let first = now.first else { return }
+            model.sidebarPick = Self.pick(for: first) ?? (model.lastChannel ?? channels.first?.id).map { .channel($0) }
+        }
+    }
+
+    /// An item's row: the Board is its sections (board), and Telemetry isn't on the iPad.
+    @ViewBuilder private func row(_ item: SidebarLayout.Item) -> some View {
+        if let tab = Tab(item), let pick = SidebarPick(tab) {
+            Label(tab.name, systemImage: tab.symbol)
+                .badge(model.badge(tab))
+                .tag(pick)
+                .accessibilityIdentifier("sidebar-" + item.rawValue.replacingOccurrences(of: "_", with: "-"))
+        }
+    }
+
+    /// The Board (what was Channels): your channels, then your direct messages.
+    @ViewBuilder private var board: some View {
+        Section("Board") {
+            if channels.isEmpty, let error = model.boardError {     // a row here: over the list, it hid Today and Inbox
+                LoadFailedRow(failure: error) { await model.refreshBoard() }
+            } else if channels.isEmpty && model.me == nil {
+                LoadingRow()
+            }
+            ForEach(channels) { c in
+                ChannelRow(channel: c).tag(SidebarPick.channel(c.id))
+            }
+        }
+        Section("Direct messages") {
+            ForEach(dms) { c in
+                ChannelRow(channel: c).tag(SidebarPick.channel(c.id))
+            }
+            Button { newDM = true } label: { Label("Message someone", systemImage: "square.and.pencil") }
+        }
+    }
+
+    /// The items as the sidebar lays them out: the Board's sections on their own, the rows between them together, in
+    /// a section with no heading.
+    static func runs(_ items: [SidebarLayout.Item]) -> [[SidebarLayout.Item]] {
+        var runs: [[SidebarLayout.Item]] = []
+        for item in items {
+            if item == .board || runs.last == [.board] || runs.isEmpty { runs.append([item]) } else { runs[runs.count - 1].append(item) }
+        }
+        return runs
+    }
+
+    /// the item a pick is in: a channel's is the Board
+    static func item(for pick: SidebarPick) -> SidebarLayout.Item {
+        switch pick {
+        case .today: .today
+        case .needsYou: .needsYou
+        case .inbox: .inbox
+        case .extensions: .extensions
+        case .projects: .projects
+        case .machines: .machines
+        case .channel: .board
+        }
+    }
+
+    /// what picking an item picks: the Board's is nil (its channels are its rows)
+    static func pick(for item: SidebarLayout.Item) -> SidebarPick? {
+        Tab(item).flatMap(SidebarPick.init)
     }
 }
 
@@ -197,7 +241,8 @@ struct RouteLink<Label: View>: View {
     }
 }
 
-/// ⌘1–3 (in the iPad's menu bar, and on a keyboard with the iPhone): Inbox, the channels, Machines.
+/// ⌘1–3 (in the iPad's menu bar, and on a keyboard with the iPhone): Inbox, the channels, Machines, whether or not
+/// they're in your sidebar.
 struct GoCommands: Commands {
     let model: AppModel
 
@@ -218,7 +263,19 @@ extension AppModel {
             if case .channel? = sidebarPick { return }
             if let id = lastChannel ?? channels.first(where: { !$0.isDM })?.id { sidebarPick = .channel(id) }
         } else {
-            tab = pick == .today ? .today : pick == .inbox ? .inbox : pick == .machines ? .mac : .board
+            showList(pick?.tab ?? .board)
+        }
+    }
+
+    /// A list on the iPhone: its tab, or when it isn't one of yours, its sheet over the tabs (loupe, thread 9921
+    /// [12943]: a ring or a link that did nothing would read as broken).
+    func showList(_ list: Tab) {
+        if tabs.contains(list) {
+            listSheet = nil
+            tab = list
+        } else if listSheet != list {
+            paths[list] = []
+            listSheet = list
         }
     }
 }

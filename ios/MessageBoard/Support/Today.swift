@@ -645,13 +645,12 @@ struct WorkingNowSheet: View {
 
 #if os(iOS)
 extension AppModel {
-    /// A ring's list: the Inbox or Machines tab, or that sidebar row on the iPad.
+    /// A ring's list: Needs you (the Inbox, with Needs you on its top, when only that's in your sidebar) or Machines; its
+    /// tab, or its sheet when it isn't one of yours, or that sidebar row on the iPad.
     func go(to place: TodayPlace) {
-        if columns {
-            sidebarPick = place == .needsYou ? .inbox : .machines
-        } else {
-            tab = place == .needsYou ? .inbox : .mac
-        }
+        let layout = sidebarLayout
+        let list: Tab = place == .machines ? .mac : !layout.shows(.needsYou) && layout.shows(.inbox) ? .inbox : .needsYou
+        if columns { sidebarPick = SidebarPick(list) } else { showList(list) }
     }
 }
 #endif

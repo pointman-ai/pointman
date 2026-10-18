@@ -1,3 +1,4 @@
+import SwiftUI
 import XCTest
 #if os(macOS)
 @testable import Message_Board
@@ -149,3 +150,211 @@ final class SidebarLayoutTests: XCTestCase {
         XCTAssertFalse(l.stepGroup("Ops", by: -1))
     }
 }
+
+#if os(iOS)
+/// The iPad's sidebar and the iPhone's tabs from `app.sidebar.items` (James, thread 9921 [12920], [12928], [12929]): your
+/// items in your order, less Telemetry, which they haven't; a list that isn't a tab opens in its sheet (loupe, [12943]).
+@MainActor
+final class TouchSidebarTests: XCTestCase {
+    private typealias Tab = MessageBoard.Tab           // not SwiftUI's
+
+    private func config(_ items: [String]?) -> AppConfig {
+        AppConfig(values: items.map { [SidebarLayout.itemsKey: .array($0.map(JSONValue.string))] } ?? [:])
+    }
+
+    private func layout(_ items: [String]?) -> SidebarLayout { SidebarLayout(config(items)) }
+
+    /// iPad rows, as the sidebar lays them out (the Board's sections on their own), and the iPhone's tabs.
+    private func check(_ items: [String]?, rows: [[SidebarLayout.Item]], tabs: [Tab], _ why: String,
+                       file: StaticString = #filePath, line: UInt = #line) {
+        let l = layout(items)
+        XCTAssertEqual(BoardSidebar.runs(l.touchItems), rows, "iPad: " + why, file: file, line: line)
+        XCTAssertEqual(l.tabs, tabs, "iPhone: " + why, file: file, line: line)
+    }
+
+    func testTheDefault() {
+        check(nil, rows: [[.today, .needsYou, .extensions], [.board]], tabs: [.today, .needsYou, .extensions, .board],
+              "nothing set: Today, Needs you, Extensions and the Board")
+        XCTAssertEqual(layout(nil).touchItems, SidebarLayout.defaultItems)
+    }
+
+    func testOneSetInItsOrder() {
+        check(["machines", "board", "inbox", "today", "projects"], rows: [[.machines], [.board], [.inbox, .today, .projects]],
+              tabs: [.mac, .board, .inbox, .today, .projects], "in the order written, the rows after the Board in a section of their own")
+        check(["board", "needs_you"], rows: [[.board], [.needsYou]], tabs: [.board, .needsYou], "no Today")
+    }
+
+    func testNoneIsTodayAlone() {
+        check([], rows: [[.today]], tabs: [.today], "none set")
+    }
+
+    func testTelemetryIsLeftOut() {
+        check(["today", "usage", "board"], rows: [[.today], [.board]], tabs: [.today, .board], "Telemetry isn't on the iPad or iPhone")
+        check(["usage"], rows: [[.today]], tabs: [.today], "Telemetry alone: nothing left, so Today")
+        let every = SidebarLayout.Item.allCases.map(\.rawValue)
+        XCTAssertEqual(layout(every).tabs, [.today, .needsYou, .inbox, .extensions, .board, .projects, .mac],
+                       "every one: seven tabs, iOS's More holding those past five")
+    }
+
+    func testRowsAndTabsMatch() {
+        for item in SidebarLayout.Item.allCases {
+            guard let tab = Tab(item) else { XCTAssertEqual(item, .usage); continue }
+            if let pick = SidebarPick(tab) {
+                XCTAssertEqual(pick.tab, tab, "\(item)'s row is its tab")
+                XCTAssertEqual(BoardSidebar.item(for: pick), item)
+            } else {
+                XCTAssertEqual(tab, .board, "the Board's rows are its channels")
+                XCTAssertEqual(SidebarPick.channel(3).tab, .board)
+            }
+        }
+    }
+
+    /// On the iPhone, a ring's or a link's list that isn't one of your tabs opens in its sheet, its own stack, and a
+    /// thread opened from it opens there; one that is a tab goes to it, closing the sheet.
+    func testAHiddenListsLinkOpensItsSheet() {
+        let model = AppModel()
+        model.useColumns(false)
+        model.config = config(["today", "board"])
+        XCTAssertEqual(model.tabs, [.today, .board])
+
+        model.go(to: .machines)                      // Today's Machines ring, or its pointman://machines link
+        XCTAssertEqual(model.listSheet, .mac, "Machines isn't a tab: its sheet")
+        XCTAssertEqual(model.tab, .today, "the tabs stay as they were")
+        model.open(.thread(40))                      // a row in it
+        XCTAssertEqual(model.paths[.mac], [.thread(40)], "in the sheet's own stack")
+        XCTAssertEqual(model.paths[.today], [])
+
+        model.go(to: .needsYou)
+        XCTAssertEqual(model.listSheet, .needsYou, "Needs you's ring: its sheet, with neither it nor the Inbox a tab")
+        XCTAssertEqual(model.paths[.needsYou], [], "afresh")
+        model.open(.thread(41), in: .needsYou)
+        XCTAssertEqual(model.paths[.needsYou], [.thread(41)])
+
+        model.open(.channel(3), in: .board)          // a push: the Board is a tab
+        XCTAssertNil(model.listSheet, "a tab's route closes the sheet")
+        XCTAssertEqual(model.tab, .board)
+        XCTAssertEqual(model.paths[.board], [.channel(3)])
+
+        model.open(.thread(42), in: .inbox)          // a route for a list that isn't a tab: where you are
+        XCTAssertEqual(model.tab, .board)
+        XCTAssertEqual(model.paths[.board], [.channel(3), .thread(42)])
+
+        model.go(.machines)                          // ⌘3
+        XCTAssertEqual(model.listSheet, .mac)
+        model.config = config(["today", "inbox", "machines"])
+        model.listSheet = nil
+        model.go(to: .needsYou)
+        XCTAssertNil(model.listSheet, "with only the Inbox shown, Needs you's ring goes to the Inbox's tab")
+        XCTAssertEqual(model.tab, .inbox)
+        model.go(to: .machines)
+        XCTAssertEqual(model.tab, .mac)
+    }
+
+    /// On the iPad a ring's list shows in the middle column, row or no row; narrowed to the tabs, one that isn't a tab
+    /// is its sheet, and widened again, its row.
+    func testTheIPadPicksAndTheSheetCarries() {
+        let model = AppModel()
+        model.config = config(["today", "board"])
+        model.useColumns(true)
+        model.go(to: .machines)
+        XCTAssertEqual(model.sidebarPick, .machines, "the middle column, though it has no row")
+        model.useColumns(false)
+        XCTAssertEqual(model.listSheet, .mac, "narrowed: Machines isn't a tab, so its sheet")
+        XCTAssertEqual(model.tab, .today)
+        model.useColumns(true)
+        XCTAssertNil(model.listSheet)
+        XCTAssertEqual(model.sidebarPick, .machines, "widened: its row again")
+    }
+
+    // MARK: renders (TEST_RUNNER_SIDEBAR_PROOF_DIR=<dir>): the real MainTabs in a window, light and dark
+
+    private let now = Date().timeIntervalSince1970
+
+    private func decode<T: Decodable>(_ type: T.Type, _ json: [String: Any]) throws -> T {
+        try API.decoder.decode(T.self, from: JSONSerialization.data(withJSONObject: json))
+    }
+
+    private func proofModel(_ items: [String]?) throws -> AppModel {
+        let model = AppModel()
+        let james: [String: Any] = ["id": 9, "handle": "james", "name": "James", "kind": "human"]
+        let loupe: [String: Any] = ["id": 4, "handle": "loupe", "name": "Loupe", "kind": "agent"]
+        let patchbay: [String: Any] = ["id": 5, "handle": "patchbay", "name": "Patchbay", "kind": "agent"]
+        model.me = try decode(Member.self, james)
+        model.members = try [james, loupe, patchbay].map { try decode(Member.self, $0) }
+        func channel(_ id: Int, _ name: String, unread: Int = 0, mentions: Int = 0, dm: [String: Any]? = nil) throws -> Channel {
+            var c: [String: Any] = ["id": id, "kind": dm == nil ? "channel" : "dm", "created_at": now - 86400,
+                                    "last_message_at": now - Double(id) * 900, "unread": unread, "last_read": 0,
+                                    "mentions": mentions, "title": dm == nil ? "#\(name)" : name, "thread_count": 12]
+            if let dm { c["members"] = [james, dm] } else { c["name"] = name }
+            return try decode(Channel.self, c)
+        }
+        model.channels = try [channel(1, "general"), channel(2, "extensions", unread: 4, mentions: 1), channel(3, "board-eng"),
+                              channel(4, "scene", unread: 2), channel(20, "Loupe", unread: 1, dm: loupe),
+                              channel(21, "Patchbay", dm: patchbay)]
+        func message(_ id: Int, by author: [String: Any], _ body: String, ago: Double, decision: [String: Any]? = nil) -> [String: Any] {
+            var m: [String: Any] = ["id": id, "channel_id": 2, "thread_id": 9921, "author": author, "body": body,
+                                    "kind": "message", "meta": [:], "created_at": now - ago, "deleted": false,
+                                    "reply_count": 0, "attachments": [], "attachment_count": 0, "reactions": [], "mentions": []]
+            if let decision { m["decision"] = decision }
+            return m
+        }
+        let decision: [String: Any] = ["options": ["1: nowhere", "2: a sheet"], "pick": 2, "for": [9], "asker": "loupe", "status": "open"]
+        let needs = try [
+            decode(NeedsYouItem.self, ["kind": "decision", "message": message(12942, by: loupe, "@james a list with no tab: where should its ring go?",
+                                                                             ago: 600, decision: decision),
+                                       "thread": ["id": 9921, "title": "Ext Pages"], "channel": ["id": 2, "name": "extensions", "kind": "channel"]]),
+            decode(NeedsYouItem.self, ["kind": "question", "message": message(12950, by: patchbay, "@james should the 4 repos go public now?", ago: 3600),
+                                       "thread": ["id": 9921, "title": "Ext Pages"], "channel": ["id": 2, "name": "extensions", "kind": "channel"]]),
+        ]
+        model.needsYouCache = needs
+        model.needsYou = 2
+        model.inboxUnread = 5
+        model.config = config(items)
+        return model
+    }
+
+    private func shoot(_ name: String, items: [String]?, _ setUp: (AppModel) -> Void) async throws {
+        guard let dir = ProcessInfo.processInfo.environment["SIDEBAR_PROOF_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("SIDEBAR_PROOF_DIR not set")
+        }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for (look, style) in [("light", UIUserInterfaceStyle.light), ("dark", .dark)] {
+            let model = try proofModel(items)
+            setUp(model)
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: MainTabs().environment(model).environment(TouchTiles()))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(2))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+            let url = dir.appendingPathComponent("\(device)-\(name)-\(look).png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+    }
+
+    /// The default: Today, Needs you (picked, its list beside it), Extensions and the Board.
+    func testRenderTheDefault() async throws {
+        try await shoot("default", items: nil) { model in
+            if model.columns { model.sidebarPick = .needsYou } else { model.tab = .needsYou }
+        }
+    }
+
+    /// Every item, Telemetry left out: on the iPhone, More holds those past five.
+    func testRenderEveryItem() async throws {
+        try await shoot("every", items: SidebarLayout.Item.allCases.map(\.rawValue)) { model in
+            if model.columns { model.sidebarPick = .extensions } else { model.tab = .today }
+        }
+    }
+
+    /// A list that isn't a tab, from its ring: Machines' sheet over the tabs (the iPad: its middle column, no row).
+    func testRenderAHiddenList() async throws {
+        try await shoot("hidden", items: ["today", "board"]) { model in model.go(to: .machines) }
+    }
+}
+#endif

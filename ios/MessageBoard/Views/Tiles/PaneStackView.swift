@@ -362,8 +362,8 @@ struct PaneStrip: View {
     private func pill(_ card: CardDeck.Card, number: Int) -> some View {
         let on = card == nearest
         let panel: Panel? = if case .pane(let id) = card { tiles.tree.panel(id) } else { nil }
-        let title = panel.map { TileTitles.title($0.content, model: model) } ?? Self.tabName(model.tab)
-        let symbol = panel.map { $0.content?.kind.symbol ?? "plus.square.dashed" } ?? Self.tabSymbol(model.tab)
+        let title = panel.map { TileTitles.title($0.content, model: model) } ?? model.tab.name   // the Board's pill: its tab, as the tab bar says
+        let symbol = panel.map { $0.content?.kind.symbol ?? "plus.square.dashed" } ?? model.tab.symbol
         let waiting = panel.flatMap { tiles.waiting[$0.id] }
         return Button {
             motion.show(card, tiles: tiles)
@@ -397,27 +397,6 @@ struct PaneStrip: View {
             }
         }
         .accessibilityIdentifier("pane-chip-\(number)")
-    }
-
-    /// The Board's pill says which tab it's on, as the tab bar does.
-    static func tabName(_ tab: Tab) -> String {
-        switch tab {
-        case .today: "Today"
-        case .board: "Board"
-        case .inbox: "Inbox"
-        case .projects: "Projects"
-        case .mac: "Machines"
-        }
-    }
-
-    static func tabSymbol(_ tab: Tab) -> String {
-        switch tab {
-        case .today: "sun.horizon.fill"
-        case .board: "bubble.left.and.bubble.right.fill"
-        case .inbox: "tray.fill"
-        case .projects: "rectangle.split.3x1.fill"
-        case .mac: "desktopcomputer"
-        }
     }
 }
 

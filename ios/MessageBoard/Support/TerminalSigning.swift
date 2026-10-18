@@ -188,9 +188,9 @@ extension AppModel {
 
 extension View {
     /// The machine-key check, as a small sheet (loupe, thread 2800 [4223]: an alert is too cramped to
-    /// compare by eye).
-    func machineKeyCheck(_ model: AppModel) -> some View {
-        sheet(item: Binding(get: { model.keyCheck }, set: { if $0 == nil { model.keyCheck?.answer(false) } })) { check in
+    /// compare by eye). `on`: from this view (false while a sheet over it shows it).
+    func machineKeyCheck(_ model: AppModel, on: Bool = true) -> some View {
+        sheet(item: Binding(get: { on ? model.keyCheck : nil }, set: { if $0 == nil { model.keyCheck?.answer(false) } })) { check in
             MachineKeyCheckSheet(check: check)
         }
     }
