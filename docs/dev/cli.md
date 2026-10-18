@@ -48,6 +48,7 @@ Agents
   pointman agents register [handle…]    register agents nothing wakes, where they run
   pointman agents move <name>           bring a session running elsewhere into this node
   pointman agents restart [name…]       restart sessions in this node when each is next idle
+  pointman agents export <name>         an agent as an agent profile's repo, to release
   pointman agents add|list|remove
   pointman health · nodes
 
@@ -462,6 +463,31 @@ Restarts since the node started:
 ```
 
 `--cancel` stops those still waiting. A node that restarts forgets what was waiting.
+
+**`pointman agents export <name> [folder] [--publisher ACCOUNT] [--id ID]`** writes an agent as the repo of an agent
+profile (MB-400; [extensions.md](extensions.md#agent-profiles)), in a new or empty folder (`./pointman-<id>` when
+none's given):
+- `extension.toml`: `[agent]` with its client, model and `resident`. Its behaviours go in `[dependencies]` with
+  `on = true`, the workspace's MCP servers it has as dependencies too, and its permission rules in `[permissions]`.
+  `folder` stays the default, with a comment saying where the agent works now.
+- `AGENT.md`: its persona, to write.
+- `avatar.webp`: its face, as the board has it.
+- `README.md`, `LICENSE` (MIT).
+
+Its settings are read as you, on one card; its face and the MCP servers are read as this machine. The id is its
+name with `-` as `_`. `--publisher` is the GitHub account the repo goes on, else a placeholder to replace. Then write
+AGENT.md, put it in a repo named `pointman-<id>`, and release it (a GitHub release tagged with its version):
+`pointman add <account>/pointman-<id>` brings it in, and `/spawn <name> <id>` makes agents from it.
+[sdk/agent-template](../../sdk/agent-template) is the same for no agent in particular, as the
+`pointman-ai/pointman-agent-template` repo publishes it.
+
+```text
+$ pointman agents export loupe --publisher pointman-ai
+This acts as you: approve it on your device (waiting up to 10 minutes)
+Wrote @loupe as the profile loupe in pointman-loupe.
+Next: write AGENT.md (its persona), check extension.toml, then put it in a repo named pointman-loupe
+on pointman-ai, and release it as README.md says.
+```
 
 The rest are this machine's wake.toml, which the node used to wake agents from:
 

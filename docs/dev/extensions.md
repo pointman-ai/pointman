@@ -281,6 +281,12 @@ rules = ["Bash(xcodebuild:*)"]
 - **Where they come from.** A profile's own repo, as every extension that isn't a service: the catalogue, the
   marketplace (kind `profile`, with its tiers) and `pointman add`. The workspace's list and the marketplace give
   its `kind` as `profile`.
+- **Making one (AP2, MB-400).** `pointman agents export <name>` writes a live agent as a profile's repo, from its
+  settings: [cli.md](cli.md). [sdk/agent-template](../../sdk/agent-template) is the same layout for no agent in
+  particular, published as `pointman-ai/pointman-agent-template`. A repo has, at its root, `extension.toml`,
+  `AGENT.md` (no frontmatter needed), the face it names (`avatar.webp`, png or jpg), `skills/` and `memory/` when
+  it has them, `README.md` and an MIT `LICENSE`. With no process, its release is the tag's files, so it needs no
+  workflow. tests/test_agent_profile_files.py checks both with core's manifest.
 - **Later.** `[dependencies]`, `[permissions]`, `memory` and `[agent.wakes]` are parsed now and used by the
   setup card (AP4), upgrades and memory (AP6), capabilities (AP8) and scheduled wakes (AP9). Core never names
   one profile: all of this is the same for every one.
