@@ -168,6 +168,10 @@ final class AgentProfilesTests: XCTestCase {
             }), 1100),
             ("spawn", AnyView(Self.composer("/spawn ux2 ")), 520),
             ("spawn-lo", AnyView(Self.composer("/spawn ux2 lo")), 360),
+            ("setup-card", AnyView(ScrollView {
+                ApprovalCard(approval: SetupCardTests.setup(expires: ApprovalsTests.expiry(23 * 3600), matching: true), showsRoutes: true)
+                    .padding()
+            }.background(Color(uiColor: .systemGroupedBackground))), 1150),
         ]
         let screen = window.bounds
         for style in [UIUserInterfaceStyle.light, .dark] {
@@ -225,3 +229,78 @@ final class AgentProfilesTests: XCTestCase {
     }
 }
 
+/// The setup card (AP4's shape: patchbay, thread 7431 [13370]; depcore [13387]): a /spawn from a profile that needs
+/// something first. Its `setup` is signed with the rest, written as core writes it (a need's keys with no value left
+/// out, `required` a JSON boolean), and its needs are said in words: where each stands on the machine and what Approve
+/// does about it.
+@MainActor
+final class SetupCardTests: XCTestCase {
+    /// core's canonical JSON for this card (Python's json.dumps, sort_keys, separators, ensure_ascii off) and its hash
+    static let canonical = #"{"command":"/spawn ux2 loupe studio","expires_at":"2026-10-19T12:30:00Z","limit":3,"machine":"studio","routes":[{"method":"POST","path":"/v1/workspaces/ws_1/extensions"},{"method":"POST","path":"/v1/workspaces/ws_1/extensions/opendesign/install"},{"method":"PUT","path":"/v1/workspaces/ws_1/extensions/spacesheep/agents/ux2"}],"setup":{"agent":"ux2","capabilities":[],"machine":"studio","needs":[{"action":"add","id":"opendesign","kind":"node","name":"Open Design","required":true,"state":"not_in_catalogue","tier":"community","version":">=0.1,<1","why":"Makes the designs."},{"action":"grant","id":"spacesheep","kind":"mcp","required":false,"state":"missing","tier":"official","why":"Publishes pages."},{"id":"karpathy","kind":"node","required":false,"state":"ok"}],"profile":"loupe","rules":["Bash(xcodebuild:*)","Bash(xcrun simctl:*)"],"version":"0.3.0"}}"#
+    static let sha = "cbd5299aed2d68a8449d4f015f9416b7e3fae93ff5d57a9ddb416a874dd97759"
+
+    nonisolated static func setup(expires: String = "2026-10-19T12:30:00Z", matching: Bool = false) -> Approval {
+        var a = Approval(id: "apr_40", person: "james", machine: "studio", askedBy: "james", command: "/spawn ux2 loupe studio",
+                         summary: "Set up @ux2 from loupe 0.3.0 on studio: add opendesign, install opendesign",
+                         routes: [.init(method: "POST", path: "/v1/workspaces/ws_1/extensions"),
+                                  .init(method: "POST", path: "/v1/workspaces/ws_1/extensions/opendesign/install"),
+                                  .init(method: "PUT", path: "/v1/workspaces/ws_1/extensions/spacesheep/agents/ux2")],
+                         limit: 3, requestSHA256: sha, state: "pending", createdAt: "2026-10-18T12:30:00Z", expiresAt: expires)
+        a.kind = "setup"
+        a.setup = .init(profile: "loupe", version: "0.3.0", agent: "ux2", machine: "studio",
+                        needs: [.init(id: "opendesign", kind: "node", required: true, state: "not_in_catalogue", why: "Makes the designs.",
+                                      version: ">=0.1,<1", tier: "community", action: "add", name: "Open Design"),
+                                .init(id: "spacesheep", kind: "mcp", required: false, state: "missing", why: "Publishes pages.",
+                                      tier: "official", action: "grant"),
+                                .init(id: "karpathy", kind: "node", required: false, state: "ok")],
+                        rules: ["Bash(xcodebuild:*)", "Bash(xcrun simctl:*)"], capabilities: [])
+        if matching {                                                   // a card for now, its hash its own
+            let card = a
+            a = Approval(id: card.id, person: card.person, machine: card.machine, askedBy: card.askedBy, command: card.command,
+                         summary: card.summary, routes: card.routes, limit: card.limit, requestSHA256: card.cardSHA256,
+                         state: card.state, createdAt: card.createdAt, expiresAt: card.expiresAt, kind: card.kind, setup: card.setup)
+        }
+        return a
+    }
+
+    func testTheSetupIsSignedAsCoreWritesIt() {
+        let a = Self.setup()
+        XCTAssertTrue(a.isSetup)
+        XCTAssertEqual(a.card.text, Self.canonical)
+        XCTAssertEqual(a.cardSHA256, Self.sha)
+        XCTAssertTrue(a.matchesCard)
+        // a need changed after core hashed it is a card that can't be approved
+        var changed = a
+        changed.setup = Approval.Setup(profile: "loupe", version: "0.3.0", agent: "ux2", machine: "studio",
+                                       needs: Array(a.setup!.needs.dropLast()), rules: a.setup!.rules, capabilities: [])
+        XCTAssertFalse(changed.matchesCard)
+        // a command's card keeps its five keys
+        XCTAssertFalse(ApprovalsTests.approval().card.text.contains("setup"))
+        XCTAssertFalse(ApprovalsTests.approval().isSetup)
+    }
+
+    func testEachNeedIsSaidInWords() throws {
+        let setup = try XCTUnwrap(Self.setup().setup)
+        XCTAssertEqual(setup.needs.map { SetupWords.state($0, in: setup) },
+                       ["Not in the workspace's extensions · Approve adds it", "Not given to @ux2 yet · Approve gives it to @ux2",
+                        "Ready on studio"])
+        func need(_ state: String, _ action: String?, required: Bool = true, kind: String = "node") -> String {
+            SetupWords.state(.init(id: "x", kind: kind, required: required, state: state, version: ">=0.2", action: action), in: setup)
+        }
+        XCTAssertEqual(need("missing", "install"), "Not on studio · Approve installs it on studio")
+        XCTAssertEqual(need("outdated", "upgrade"), "Older than >=0.2 on studio · Approve upgrades it on studio")
+        XCTAssertEqual(need("unsupported", nil), "Doesn't run on studio")
+        XCTAssertEqual(need("unconnected", "connect", kind: "core"), "Not connected · Connect it in Settings › Extensions")
+        XCTAssertEqual(need("missing", nil, required: false), "Not on studio · Skipped: @ux2 is told how to ask for it")
+        XCTAssertEqual(SetupWords.symbol("mcp"), "server.rack")
+        XCTAssertEqual(setup.needs.filter(SetupWords.unverified).map(\.id), ["opendesign"], "community: unverified")
+        XCTAssertEqual(SetupWords.warning([setup.needs[0]]),
+                       "Open Design is from a publisher Pointman hasn't verified, and nobody here has checked it. Approve only if you trust them.")
+    }
+
+    /// A day to decide, said in hours.
+    func testADaysClock() {
+        XCTAssertEqual(ApprovalCard.clock(86_399), "23:59:59")
+        XCTAssertEqual(ApprovalCard.clock(599), "9:59")
+    }
+}
