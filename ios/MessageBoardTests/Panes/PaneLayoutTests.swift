@@ -33,6 +33,33 @@ final class PaneLayoutTests: XCTestCase {
         XCTAssertEqual(again.windows[1].tabs[0].root.panes[0].raw["future"], .bool(true))
     }
 
+    /// Inbox, Needs you, Machines and Telemetry are the one Inbox panel, its `list` in the layout (James, thread 5179
+    /// [12954]), both ways; a list this app doesn't know reads as the inbox and goes back to core as it came.
+    func testAnInboxPanelSaysTheListItShows() throws {
+        for list in PanelList.allCases {
+            let c = PanelContent.list(list)
+            let spec = PanelLayoutBridge.spec(c)
+            XCTAssertEqual(spec.raw, list == .inbox ? ["kind": .string("inbox")] : ["kind": .string("inbox"), "list": .string(list.rawValue)])
+            XCTAssertEqual(PanelLayoutBridge.content(spec), c, list.rawValue)
+            XCTAssertEqual(c.shownList, list)
+            XCTAssertEqual(c.label, list.title)
+            XCTAssertEqual(c.symbol, list.symbol)
+        }
+        XCTAssertEqual(PanelContent(kind: .inbox), .list(.inbox))
+        XCTAssertEqual(PanelContent.list(.usage).label, "Telemetry")
+        XCTAssertEqual(PanelContent(kind: .extensions).label, "Extensions")
+        XCTAssertNil(PanelContent(kind: .thread).shownList)
+        let later = PaneLayout.Spec(["kind": .string("inbox"), "list": .string("calendar")])
+        let read = try XCTUnwrap(PanelLayoutBridge.content(later))
+        XCTAssertEqual(read.shownList, .inbox)
+        XCTAssertEqual(PanelLayoutBridge.spec(read).raw, later.raw)
+        // as the device keeps its panels (Panels.key), and a list from a later app as the inbox
+        let saved = try JSONEncoder().encode(PanelContent.list(.machines))
+        XCTAssertEqual(try JSONDecoder().decode(PanelContent.self, from: saved), .list(.machines))
+        let laterSaved = Data(#"{"kind": "inbox", "list": "calendar"}"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode(PanelContent.self, from: laterSaved).shownList, .inbox)
+    }
+
     /// The device whose panes these are (James, thread 7235 [7331]): read, never sent back, as core works
     /// it out from the token.
     func testCarriesItsDeviceButNeverSendsIt() throws {
