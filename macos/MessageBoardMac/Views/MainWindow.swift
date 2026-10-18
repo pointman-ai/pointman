@@ -700,6 +700,17 @@ struct Sidebar: View {
         }
     }
 
+    /// A panel's row (Needs you, Extensions…): a click on it opens its panel. The list's selection opened it only when it
+    /// changed during the click's mouse-down, and SwiftUI can change it after, so a click only pointed at it (James,
+    /// 649 [13580]); the keys still only point at it (`selection`, `pick`).
+    private func panelRow(_ p: SidebarPanel, @ViewBuilder _ label: () -> some View) -> some View {
+        HStack { label() }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .simultaneousGesture(TapGesture().onEnded { openPanel(p) })
+            .themedRow(SidebarRow.panel(p), selection: cursor)
+    }
+
     /// One of the sidebar's items (app.sidebar.items; James, thread 9921 [12920]): a row, or Projects and Board, a
     /// heading with what's under it. `rows` lists the same, for the keys.
     @ViewBuilder private func part(_ item: SidebarLayout.Item) -> some View {
@@ -708,27 +719,23 @@ struct Sidebar: View {
             Label("Today", systemImage: "sun.horizon")
                 .themedRow(SidebarRow.item(.today), selection: cursor)
         case .needsYou:
-            HStack {                              // red: it's waiting on you
+            panelRow(.list(.needsYou)) {          // red: it's waiting on you
                 Label(PanelList.needsYou.title, systemImage: PanelList.needsYou.symbol)
                 Spacer(minLength: 4)
                 if model.needsYou > 0 { CountBadge(text: "\(model.needsYou)", tone: Tone.needsYou, label: "\(model.needsYou) waiting on you") }
             }
-            .themedRow(SidebarRow.panel(.list(.needsYou)), selection: cursor)
         case .inbox:
-            HStack {
+            panelRow(.list(.inbox)) {
                 Label(PanelList.inbox.title, systemImage: PanelList.inbox.symbol)
                 Spacer(minLength: 4)
                 if model.inboxUnread > 0 { CountBadge(text: "\(model.inboxUnread)") }
             }
-            .themedRow(SidebarRow.panel(.list(.inbox)), selection: cursor)
         case .extensions:
-            Label(PanelKind.extensions.title, systemImage: PanelKind.extensions.symbol)
-                .themedRow(SidebarRow.panel(.extensions), selection: cursor)
+            panelRow(.extensions) { Label(PanelKind.extensions.title, systemImage: PanelKind.extensions.symbol) }
         case .usage:
-            Label(PanelList.usage.title, systemImage: PanelList.usage.symbol)
-                .themedRow(SidebarRow.panel(.list(.usage)), selection: cursor)
+            panelRow(.list(.usage)) { Label(PanelList.usage.title, systemImage: PanelList.usage.symbol) }
         case .machines:
-            HStack {                              // red while something's wrong with a machine
+            panelRow(.list(.machines)) {          // red while something's wrong with a machine
                 Label(PanelList.machines.title, systemImage: PanelList.machines.symbol)
                 Spacer(minLength: 4)
                 if model.machinesBadge > 0 {
@@ -736,7 +743,6 @@ struct Sidebar: View {
                                label: "\(model.machinesBadge) problem\(model.machinesBadge == 1 ? "" : "s")")
                 }
             }
-            .themedRow(SidebarRow.panel(.list(.machines)), selection: cursor)
         case .projects:
             if !model.projects.projects.isEmpty {
                 headingRow(.projects, "Projects")

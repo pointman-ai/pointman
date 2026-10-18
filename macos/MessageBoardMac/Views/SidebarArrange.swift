@@ -275,11 +275,9 @@ extension Sidebar {
             case .heading(let h)?:
                 heading = h
                 pointed = nil
-            case .panel(let p)?:                       // ↑↓ (the list's own) point at it as J and K do; a click opens it
+            case .panel(let p)?:                       // ↑↓ (the list's own) point at it as J and K do
                 heading = nil
-                // by the keys, not by a click: SwiftUI can set the selection after the click's mouse-down, so a test for
-                // the click left Needs you and Extensions only pointed at, and a click on them did nothing (James, 649 [13580])
-                if NSApp.currentEvent?.type == .keyDown { pointed = p } else { openPanel(p) }
+                if NSApp.currentEvent?.type == .leftMouseDown { openPanel(p) } else { pointed = p }
             case .item(let item)?:
                 heading = nil
                 pointed = nil
