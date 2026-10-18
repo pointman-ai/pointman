@@ -397,6 +397,8 @@ def test_a_layout_is_one_per_person_with_a_version_and_an_event_for_their_apps(c
                                               {"pane": {"kind": "asset", "asset": "asset_1392", "version": 2}},
                                               {"pane": {"kind": "page", "url": "https://spacesheep.dev/@james/x"}},
                                               {"pane": {"kind": "extensions"}},
+                                              {"pane": {"kind": "inbox", "list": "machines"}},
+                                              {"pane": {"kind": "inbox", "list": "needs_you"}},
                                               {"pane": {"kind": "extensions", "listing": "pointman-ai/cam"}}]})
     assert c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 2, "windows": mac}).status_code == 200
     page = windows({"pane": {"kind": "page", "url": "javascript:alert(1)"}})
@@ -405,6 +407,8 @@ def test_a_layout_is_one_per_person_with_a_version_and_an_event_for_their_apps(c
                 {"pane": {"kind": "browser"}},
                 {"pane": {"kind": "extensions", "listing": "../etc/passwd"}},             # a marketplace page, or none
                 {"pane": {"kind": "extensions", "listing": 7}},
+                {"pane": {"kind": "inbox", "list": "settings"}},                            # one of its lists, or none
+                {"pane": {"kind": "inbox", "list": ["machines"]}},
                 {"split": "x", "children": [{"pane": {"kind": "thread"}}]},
                 {"split": "h", "ratio": 2, "children": [{"pane": {"kind": "thread"}}]},
                 {"split": "h", "children": [{"pane": {"kind": "project", "project": "MB"}}] * 9},

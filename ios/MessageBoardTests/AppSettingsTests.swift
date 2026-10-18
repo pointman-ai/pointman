@@ -123,9 +123,11 @@ final class AppSettingsTests: XCTestCase {
                                .array([.string("todos"), .string("ext:github/reviews"), .string("rings")]), s.key)
                 XCTAssertEqual(try read(s.key, .array([])), .array([]), "\(s.key): none shown is a choice")
             case "enums":
-                // each once, in the file's order, and one that isn't of its values left out
+                // each once, and one that isn't of its values left out: in the order written where the order is the
+                // point (the sidebar's items, thread 9921 [12920]), else in the file's (folded sections, a set)
                 let all = s.values.map(JSONValue.string)
-                XCTAssertEqual(try read(s.key, .array(all.reversed() + [.string("someday")] + all)), .array(all), s.key)
+                let ordered = s.key == SidebarLayout.itemsKey ? Array(all.reversed()) : all
+                XCTAssertEqual(try read(s.key, .array(all.reversed() + [.string("someday")] + all)), .array(ordered), s.key)
                 XCTAssertEqual(try read(s.key, .array([])), .array([]), s.key)
             case "channel_groups":
                 // as written; a group left without `folded` is unfolded, and one with no name isn't a group

@@ -21,7 +21,7 @@ enum SidebarHeading: Hashable {
     var section: SidebarLayout.Section? {
         switch self {
         case .projects: .projects
-        case .channels: .channels
+        case .channels: .board
         case .group: nil
         }
     }

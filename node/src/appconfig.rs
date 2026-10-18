@@ -1672,7 +1672,7 @@ pub mod tests {
         assert!(key("app.keys.panels.new").doc.starts_with("New Panel: "));
         assert_eq!(key("app.keys.panels.split_right").default, json!(["ctrl+w>v"]));
         let folded = key("app.sidebar.folded");
-        assert_eq!((folded.kind.as_str(), &folded.values[..], &folded.default), ("enums", &["projects".to_string(), "channels".to_string()][..], &json!([])));
+        assert_eq!((folded.kind.as_str(), &folded.values[..], &folded.default), ("enums", &["projects".to_string(), "board".to_string()][..], &json!([])));
         assert_eq!((key("app.sidebar.groups").kind.as_str(), &key("app.sidebar.groups").default), ("channel_groups", &json!([])));
         // keys.toml's own keys don't clash
         assert_eq!(clash(&BTreeMap::new()), None);
@@ -1778,13 +1778,20 @@ pub mod tests {
     #[test]
     fn the_sidebar_s_folds_and_groups_are_checked() {
         let folded = key("app.sidebar.folded");
-        assert_eq!(coerce(folded, "channels, projects,channels").unwrap(), json!(["channels", "projects"]), "in order, once each");
+        assert_eq!(coerce(folded, "board, projects,board").unwrap(), json!(["board", "projects"]), "in order, once each");
         assert_eq!(coerce(folded, r#"["projects"]"#).unwrap(), json!(["projects"]));
         assert_eq!(coerce(folded, "none").unwrap(), json!([]));
         assert_eq!(coerce(folded, "").unwrap(), json!([]));
-        assert_eq!(coerce(folded, "agents").unwrap_err(), "app.sidebar.folded: \"agents\" isn't one of projects, channels");
-        assert!(coerce(folded, "[1]").unwrap_err().contains("any of projects, channels, like projects,channels"));
-        assert!(check(folded, &json!("projects")).unwrap_err().contains("a list of any of projects, channels"));
+        assert_eq!(coerce(folded, "agents").unwrap_err(), "app.sidebar.folded: \"agents\" isn't one of projects, board");
+        assert!(coerce(folded, "[1]").unwrap_err().contains("any of projects, board, like projects,board"));
+        assert!(check(folded, &json!("projects")).unwrap_err().contains("a list of any of projects, board"));
+
+        // the sidebar's items keep the order written: it's the order they're shown in (James, thread 9921 [12920])
+        let items = key("app.sidebar.items");
+        assert_eq!(items.default, json!(["today", "needs_you", "extensions", "board"]));
+        assert_eq!(coerce(items, "board, today,board").unwrap(), json!(["board", "today"]));
+        assert_eq!(coerce(items, "channels").unwrap_err(),
+                   "app.sidebar.items: \"channels\" isn't one of today, needs_you, inbox, extensions, board, projects, usage, machines");
 
         let groups = key("app.sidebar.groups");
         let typed = r#"[{"name": " Work ", "folded": true, "channels": [3, 5]}, {"name": "Later", "channels": []}]"#;
@@ -1856,11 +1863,11 @@ pub mod tests {
     #[test]
     fn the_sidebar_s_groups_go_through_app_toml_and_back() {
         let groups = json!([{"name": "Work \"now\"", "channels": [3, 5], "folded": true}, {"name": "Later", "channels": []}]);
-        let config = json!({"version": 4, "values": {"app.sidebar.groups": groups, "app.sidebar.folded": ["channels"]},
+        let config = json!({"version": 4, "values": {"app.sidebar.groups": groups, "app.sidebar.folded": ["board"]},
                             "set": ["app.sidebar.folded", "app.sidebar.groups"]});
         let text = render(all(), &config);
         assert!(text.contains("\n[sidebar]\n"), "{text}");
-        assert!(text.contains("# (any of projects | channels, in order; [] for none · default [])\nfolded = [\"channels\"]\n"), "{text}");
+        assert!(text.contains("# (any of projects | board, in order; [] for none · default [])\nfolded = [\"board\"]\n"), "{text}");
         assert!(
             text.contains(
                 "# (groups in order, each { name, channels = [their ids], folded } · default [])\n\

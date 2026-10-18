@@ -539,7 +539,7 @@ mod tests {
         assert!(every.contains("# close | retry\napp.panes.terminal.on_exit = \"close\"\n"), "{every}");
         assert!(every.contains("# a bool\napp.panes.agents = true\n"), "{every}");
         assert!(every.contains("\napp.keys.new.thread = [\"cmd+n\"]\n"), "{every}");
-        assert!(every.contains("# any of projects | channels, in order, like projects,channels; [] for none\napp.sidebar.folded = []\n"), "{every}");
+        assert!(every.contains("# any of projects | board, in order, like projects,board; [] for none\napp.sidebar.folded = []\n"), "{every}");
         assert!(every.contains("; JSON on the command line\napp.sidebar.groups = []\n"), "{every}");
         assert_eq!(plain(&json!("close")), "close");
         assert_eq!(plain(&json!(false)), "false");
