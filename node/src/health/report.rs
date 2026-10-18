@@ -3,7 +3,7 @@
 //! hourly, on a `health.check` job, after a fix, and when an extension or its credentials change; and
 //! the fixes asked from the apps (`health.fix`, {part, action}).
 //!
-//! - **Parts:** `node` (this pointman-node: core's build for its platform, or another), herdr, the
+//! - **Parts:** `node` (this pointman-node: core's build for its platform, or another), its resident sessions, the
 //!   coding clients (clients.rs), the extensions and what each reports under itself
 //!   (extensions/mod.rs), the behaviours, and the MCP servers and connectors (mcp.rs).
 //! - **Fixes** never run a command from core: the node knows how. Updating and restarting are core's to ask for
@@ -24,7 +24,7 @@ use tokio::sync::Notify;
 use tracing::{info, warn};
 
 use super::common::{self, short, Env, Fixed, Part, ACTIONS};
-use super::{accounts, clients, mcp, HERDR_PART, NODE_PART};
+use super::{accounts, clients, mcp, NODE_PART, SESSIONS_PART};
 use crate::extensions::Extensions;
 use crate::jobs::Outcome;
 use crate::proto::Command;
@@ -255,7 +255,7 @@ impl Health {
         let _one = self.checking.lock().await;
         let mut out = vec![self.node_part().value()];
         let own = super::parts(&self.o.sessions).await;
-        out.extend(own["parts"].as_array().into_iter().flatten().filter(|p| p["id"] == HERDR_PART).cloned());
+        out.extend(own["parts"].as_array().into_iter().flatten().filter(|p| p["id"] == SESSIONS_PART).cloned());
         out.extend(self.o.fseventsd.as_ref().and_then(|w| w.part()).map(|p| p.value()));
         // every file read off the runtime's threads (a stalled read, as in sandboxd's hang on 8 Oct, then
         // holds up only this check)
@@ -442,7 +442,7 @@ impl Health {
         if pid == "node" {
             return self.fix_node(action, force, job).await;
         }
-        if pid == NODE_PART || pid == HERDR_PART {
+        if pid == NODE_PART || pid == SESSIONS_PART {
             return super::fix(&json!({"part": pid, "action": action}).to_string(), m)
                 .map(|v| (short(&v["message"], 300).unwrap_or_else(|| format!("{action} done for {pid}")), None));
         }
@@ -470,7 +470,7 @@ impl Health {
     }
 
     /// What a restart would interrupt, said simply ("2 agent runs, 1 extension job"), or "". Resident
-    /// sessions live in herdr and `claude -p` runs in their keepers, so neither stops with the node; a
+    /// sessions and `claude -p` runs live in their keepers, so neither stops with the node; a
     /// run counts all the same, as the Python node's did, so updates wait for a quiet moment.
     fn busy(&self) -> String {
         let n = |count: usize, what: &str| {
@@ -754,14 +754,13 @@ mod tests {
     fn health_with(d: &Path, fseventsd: Option<Arc<super::super::fseventsd::Watch>>) -> Arc<Health> {
         let stream = Stream::with_wait(Duration::from_millis(20), crate::proto::Offer::default());
         let sessions = crate::sessions::Sessions::new(crate::sessions::Options {
-            session: "pointman-node-unit-never-started".into(),
-            herdr_bin: "/nonexistent/herdr".into(),
-            herdr_config: None,
             state_dir: d.to_path_buf(),
             exe: "pointman-node".into(),
+            node_exe: "pointman-node".into(),
+            shell: "/bin/sh".into(),
             settle: Duration::from_secs(1),
-        })
-        .unwrap();
+            alone: Duration::from_secs(5),
+        });
         let exe = d.join("pointman-node");
         std::fs::write(&exe, b"this build").unwrap();
         let tools = d.join("tools");
@@ -844,8 +843,9 @@ mod tests {
         assert!(h.fix("printer/x", "restart", false, None, None).await.unwrap_err().contains("studio has no part"));
         let e = h.fix("extension/rota", "restart", false, None, None).await.unwrap_err();
         assert!(e.contains("doesn't run extensions"), "{e}");
-        let e = h.fix("herdr", "restart", false, None, None).await.unwrap_err();
-        assert!(e.contains("herdr keeps the resident sessions on studio"), "{e}");
+        let e = h.fix("node/sessions", "restart", false, None, None).await.unwrap_err();
+        assert!(e.contains("nothing to restart for node/sessions"), "{e}");
+        assert!(h.fix("herdr", "restart", false, None, None).await.unwrap_err().contains("studio has no part"));
     }
 
     #[tokio::test]
@@ -890,7 +890,7 @@ mod tests {
         .unwrap();
         let parts = h.check().await;
         let ids: Vec<&str> = parts.iter().map(|p| p["id"].as_str().unwrap()).collect();
-        assert_eq!(ids, ["node", "herdr", "extension/karpathy"]);
+        assert_eq!(ids, ["node", "node/sessions", "extension/karpathy"]);
     }
 
     #[tokio::test]
@@ -905,10 +905,10 @@ mod tests {
         let w = Watch::new("studio".into(), Arc::new(Nowhere));
         let h = health_with(&d, Some(w.clone()));
         let ids = |parts: &[Value]| parts.iter().map(|p| p["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
-        assert_eq!(ids(&h.check().await), ["node", "herdr"]);
+        assert_eq!(ids(&h.check().await), ["node", "node/sessions"]);
         w.take(Ok(Reading { pid: 41831, kb: 13_841_152, cpu: 140.0 }));
         let parts = h.check().await;
-        assert_eq!(ids(&parts), ["node", "herdr", "fseventsd"]);
+        assert_eq!(ids(&parts), ["node", "node/sessions", "fseventsd"]);
         assert_eq!((parts[2]["kind"].as_str(), parts[2]["state"].as_str()), (Some("service"), Some("failing")));
         assert!(parts[2]["why"].as_str().unwrap().starts_with("13.2 GB, 140% CPU"), "{}", parts[2]);
     }

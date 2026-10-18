@@ -367,7 +367,7 @@ knows no conversation of it. Once its node has checked it could start there and 
 agent, as its old session is still open), it registers the agent as you with `PUT
 /v1/workspaces/{ws}/agents/{handle}/registration` (`{machine, folder, client: "claude", resident: true,
 session_id}`); then the node waits until the session is idle, ends it there with `/exit`, resumes the
-same Claude session in its own herdr session (`board`) with the agent's token (else the user-scope `pointman`
+same Claude session in a terminal of its own with the agent's token (else the user-scope `pointman`
 token), `MB_SESSION` and the board's channel, and reports it as resident under the handle. It has no run, so core
 knows it's the agent's from that report (`sessions.resident_member`, in `identify`, `member_for`, `attach`
 and `detach`): its calls and its channel are the agent's whether the switch is on or off, never a member of
@@ -408,7 +408,7 @@ admin who asked, in the folder it found (its allowlist checks it). The CLI follo
    (job 1's), `folder` (job 1's `to_folder`), `from`, `from_folder`, `from_home` and `conversation: {sha256,
    size, iroh, relay, addrs}` (job 1's offer). Its node fetches it from the source's over iroh (one line,
    `{"sha256": …}`; the bytes come back only if that's on offer), checks its size and sha256, opens it into its
-   Claude folder, resumes the conversation in its herdr and registers the agent with job 2. A dry run chains too, with
+   Claude folder, resumes the conversation in a terminal of its own and registers the agent with job 2. A dry run chains too, with
    `conversation: null`: the destination's node says what it would do.
 
 Job 1 failed, or done without a sealed conversation it offers (core fails it then, saying why), makes no job 2:

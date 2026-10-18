@@ -7,15 +7,16 @@
 //! - **Whose session:** an agent's when the node started it (the waker says which session id it gave which agent,
 //!   [`Status::expect`]); a `/clear` or `/resume` in its pane carries it on to the new session id. Any other
 //!   session is a person's (theirs report only once they've run `pointman hook install`).
-//! - **Out, to herdr:** a session in a herdr pane (`HERDR_PANE_ID`) has its state reported there
+//! - **Where:** a session in one of the node's own panes (`POINTMAN_PANE`, its keeper: sessions.rs) is in
+//!   [`NODE_PANES`]; one in a person's herdr pane (`HERDR_PANE_ID`) is in that herdr's socket. Only the session
+//!   that holds a pane speaks for it: the first there, until it ends or its process is gone, and an agent's session
+//!   always (so a `claude` an agent runs inside its own pane never speaks for it).
+//! - **Out, to herdr** (a person's own, when it's there): a session in a herdr pane has its state reported there
 //!   (`pane.report_agent`, source `pointman`, agent `claude`, with a message saying why it's blocked or what
 //!   stopped it), so herdr shows what the session said instead of what its screen looks like; SessionEnd
-//!   releases the pane. Only the session that holds the pane reports for it: the first there, until it ends or
-//!   its process is gone, and an agent's session always (so a `claude` an agent runs inside its own pane never
-//!   speaks for it).
-//! - **Out, to the node:** sessions.rs takes a node pane's state from here once its session has reported
-//!   ([`Status::state_of_pane`]), and herdr's (its screen detection) only for a session that never has: one
-//!   started before hooks, or a person's without them. The node's own sessions always have them (wakes.rs).
+//!   releases the pane. Nothing about the node's own panes goes to herdr.
+//! - **Out, to the node:** sessions.rs takes a node pane's state from here ([`Status::state_of_pane`]). The node's
+//!   own sessions always have their hooks (wakes.rs); one that hasn't reported yet is starting.
 //! - **Out, as records** (needlink.rs) for agents only: `sessions/<handle>/permission|question|auth` (blocked)
 //!   while it waits, `sessions/<handle>/limit` (error) after a usage limit stopped it, with Claude Code's own
 //!   words (the reset time when it says one), and `sessions/<handle>/error` after a sign-in, billing, account
@@ -35,6 +36,9 @@ use crate::hooks::Report;
 use crate::needlink::{clean, NeedRecord, NeedSet, NeedSink};
 use crate::sessions::State;
 
+/// Where the node's own sessions' panes are, in place of a herdr socket: their keepers (sessions.rs). Nothing
+/// is told to herdr about them.
+pub const NODE_PANES: &str = "node";
 /// The source herdr hears reports from.
 pub const SOURCE: &str = "pointman";
 /// The agent herdr hears about.
@@ -222,6 +226,14 @@ pub enum HerdrCall {
     Release { socket: String, pane: String, seq: u64 },
 }
 
+impl HerdrCall {
+    fn socket(&self) -> &str {
+        match self {
+            HerdrCall::Report { socket, .. } | HerdrCall::Release { socket, .. } => socket,
+        }
+    }
+}
+
 /// herdr, as this module tells it things.
 pub trait Herdr: Send + Sync {
     fn send(&self, call: HerdrCall);
@@ -342,8 +354,6 @@ fn alive(pid: Option<u32>) -> bool {
 
 pub struct Options {
     pub herdr: Arc<dyn Herdr>,
-    /// The node's own herdr session's socket (its panes are agents').
-    pub board_socket: Option<String>,
     /// Where it's kept (None: nowhere, in tests).
     pub file: Option<PathBuf>,
 }
@@ -352,7 +362,6 @@ pub struct Status {
     inner: Mutex<Inner>,
     sink: OnceLock<Arc<dyn NeedSink>>,
     herdr: Arc<dyn Herdr>,
-    board_socket: Option<String>,
     file: Option<PathBuf>,
 }
 
@@ -379,13 +388,7 @@ impl Status {
                 info!("status: {} session(s) as their hooks last said", inner.sessions.len());
             }
         }
-        Arc::new(Status {
-            inner: Mutex::new(inner),
-            sink: OnceLock::new(),
-            herdr: opts.herdr,
-            board_socket: opts.board_socket,
-            file: opts.file,
-        })
+        Arc::new(Status { inner: Mutex::new(inner), sink: OnceLock::new(), herdr: opts.herdr, file: opts.file })
     }
 
     /// The record registry: from now on agents' records go there (all of them now, at once).
@@ -484,9 +487,9 @@ impl Status {
         if r.subagent.is_some() {
             entry.subagent_at = entry.at;
         }
-        if r.pane.is_some() && r.herdr_socket.is_some() {
-            entry.pane = r.pane.clone();
-            entry.socket = r.herdr_socket.clone();
+        if let Some((socket, pane)) = r.socket_pane() {
+            entry.pane = Some(pane);
+            entry.socket = Some(socket);
         }
         if r.pid.is_some() {
             entry.pid = r.pid;
@@ -656,8 +659,7 @@ impl Status {
         }
     }
 
-    /// The node's pane's state, from its session's hooks (None: it hasn't reported, so herdr's is all there
-    /// is), and that session's id.
+    /// The node's pane's state, from its session's hooks (None: it hasn't reported yet), and that session's id.
     pub fn state_of_pane(&self, pane: &str) -> Option<(State, String)> {
         let g = self.inner.lock().unwrap();
         let id = self.session_in(&g, pane)?;
@@ -678,10 +680,17 @@ impl Status {
         g.sessions.get(&id).map(|e| e.subagent_at).filter(|at| *at > 0.0)
     }
 
+    /// Claude Code's process in the node's pane and its session id, as its hooks last said.
+    pub fn process_in_pane(&self, pane: &str) -> Option<(u32, String)> {
+        let g = self.inner.lock().unwrap();
+        let id = self.session_in(&g, pane)?;
+        Some((g.sessions.get(&id)?.pid?, id))
+    }
+
     /// The session in the node's pane, by its hooks.
     fn session_in(&self, g: &Inner, pane: &str) -> Option<String> {
-        let held = self.board_socket.as_ref().and_then(|b| g.owners.get(&(b.clone(), pane.to_string()))).cloned();
-        // an agent's session in that pane, if herdr's socket is named differently from the node's idea of it
+        let held = g.owners.get(&(NODE_PANES.to_string(), pane.to_string())).cloned();
+        // else an agent's session that last said it was in that pane
         held.filter(|h| g.sessions.contains_key(h)).or_else(|| {
             g.sessions
                 .iter()
@@ -700,8 +709,7 @@ impl Status {
                 .iter()
                 .filter(|(id, e)| {
                     e.pane.as_deref() == Some(pane)
-                        && (e.socket.is_some() && e.socket == self.board_socket
-                            || g.agents.get(*id).is_some_and(|a| a.resident))
+                        && (e.socket.as_deref() == Some(NODE_PANES) || g.agents.get(*id).is_some_and(|a| a.resident))
                 })
                 .map(|(id, _)| id.clone())
                 .collect();
@@ -852,7 +860,8 @@ impl Status {
     }
 
     fn effects(&self, fx: Effects) {
-        for call in fx.herdr {
+        // herdr hears of sessions in its own panes only, never of the node's
+        for call in fx.herdr.into_iter().filter(|c| c.socket() != NODE_PANES) {
             self.herdr.send(call);
         }
         let mut handles = fx.handles;
@@ -914,8 +923,11 @@ fn herdr_view(e: &Entry, problems: &Problems) -> (&'static str, Option<String>) 
 }
 
 impl Report {
-    /// The herdr socket and pane it runs in, when it says both.
+    /// Where it runs: the node's own pane ([`NODE_PANES`]), else a herdr socket and pane, when it says both.
     fn socket_pane(&self) -> Option<(String, String)> {
+        if let Some(p) = &self.node_pane {
+            return Some((NODE_PANES.to_string(), p.clone()));
+        }
         Some((self.herdr_socket.clone()?, self.pane.clone()?))
     }
 }
@@ -963,7 +975,7 @@ mod tests {
     impl T {
         fn new(file: Option<PathBuf>) -> T {
             let herdr = Arc::new(FakeHerdr::default());
-            let status = Status::new(Options { herdr: herdr.clone(), board_socket: Some(BOARD.into()), file });
+            let status = Status::new(Options { herdr: herdr.clone(), file });
             let needs = Arc::new(Recorder::default());
             status.set_needs(needs.clone());
             T { status, herdr, needs, seq: now_nanos() }
@@ -973,7 +985,11 @@ mod tests {
         fn hook(&mut self, session: &str, socket: &str, pane: &str, event: &str, more: Value) -> Value {
             self.seq = (self.seq + 1).max(now_nanos()); // as a hook's: when it started
             let mut v = json!({"event": event, "session_id": session, "seq": self.seq});
-            if !pane.is_empty() {
+            if pane.is_empty() {
+            } else if socket == BOARD {
+                // one of the node's own panes (its keeper: sessions.rs)
+                v["node_pane"] = json!(pane);
+            } else {
                 v["pane"] = json!(pane);
                 v["herdr_socket"] = json!(socket);
             }
@@ -1046,14 +1062,14 @@ mod tests {
         t.herdr.take();
         let late = |seq: u64| -> Report {
             serde_json::from_value(json!({"event": "PermissionRequest", "session_id": "s1", "seq": seq,
-                                         "pane": "w1:p1", "herdr_socket": BOARD, "tool": "Bash"}))
+                                         "node_pane": "w1:p1", "tool": "Bash"}))
             .unwrap()
         };
         t.status.report(late(asked)).unwrap();
         assert_eq!(t.status.state_of_pane("w1:p1"), None);
         assert!(t.needs.keys().is_empty() && t.herdr.take().is_empty());
         // nor after a restart: the end is kept with the rest
-        let again = Status::new(Options { herdr: t.herdr.clone(), board_socket: Some(BOARD.into()), file: Some(file) });
+        let again = Status::new(Options { herdr: t.herdr.clone(), file: Some(file) });
         again.set_needs(t.needs.clone());
         again.report(late(asked)).unwrap();
         assert_eq!(again.state_of_pane("w1:p1"), None);
@@ -1084,7 +1100,7 @@ mod tests {
                 _ => t.status.seen(&[("loupe".to_string(), State::Exited)]),
             }
             let late: Report = serde_json::from_value(json!({"event": "PermissionRequest", "session_id": "s1",
-                "seq": asked, "pane": "w1:p1", "herdr_socket": BOARD, "tool": "Bash"}))
+                "seq": asked, "node_pane": "w1:p1", "tool": "Bash"}))
             .unwrap();
             t.status.report(late).unwrap();
             assert!(t.needs.keys().is_empty(), "{how}: {:?}", t.needs.keys());
@@ -1136,7 +1152,7 @@ mod tests {
         assert_eq!(t.status.state_of_pane("w1:p1").unwrap().0, State::Idle);
         // a late notification from before the answer doesn't bring it back
         let late = serde_json::from_value(json!({"event": "Notification", "session_id": "s1", "seq": 5,
-            "notification": "permission_prompt", "pane": "w1:p1", "herdr_socket": BOARD}))
+            "notification": "permission_prompt", "node_pane": "w1:p1"}))
         .unwrap();
         assert_eq!(t.status.report(late).unwrap()["applied"], false);
         assert!(t.needs.keys().is_empty());
@@ -1279,11 +1295,10 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let file = dir.join("status.json");
         let herdr = Arc::new(FakeHerdr::default());
-        let status =
-            Status::new(Options { herdr: herdr.clone(), board_socket: Some(BOARD.into()), file: Some(file.clone()) });
+        let status = Status::new(Options { herdr: herdr.clone(), file: Some(file.clone()) });
         status.expect("s1", "loupe", true);
         let report = |event: &str, seq: u64, more: Value| {
-            let mut v = json!({"event": event, "session_id": "s1", "seq": seq, "pane": "w1:p1", "herdr_socket": BOARD});
+            let mut v = json!({"event": event, "session_id": "s1", "seq": seq, "node_pane": "w1:p1"});
             for (k, x) in more.as_object().unwrap() {
                 v[k] = x.clone();
             }
@@ -1298,7 +1313,7 @@ mod tests {
         assert_eq!(status.raised("loupe"), vec!["sessions/loupe/permission"]);
         // a restarted node knows what its sessions last said
         drop(status);
-        let again = Status::new(Options { herdr, board_socket: Some(BOARD.into()), file: Some(file.clone()) });
+        let again = Status::new(Options { herdr, file: Some(file.clone()) });
         assert_eq!(again.state_of_pane("w1:p1"), Some((State::Blocked, "s1".into())));
         let needs = Arc::new(Recorder::default());
         again.set_needs(needs.clone());

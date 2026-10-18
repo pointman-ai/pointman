@@ -5,8 +5,8 @@
 //! (`PUT …/agents/{handle}/registration`). Its folder is any absolute one, as a wake's is.
 //!
 //! `pointman agents move <name>` (MB-418; loupe, thread 8162): a Claude Code session running anywhere else on this
-//! machine (James's own herdr session) brought into the node, which detects only the sessions it runs in its
-//! own herdr session. Run in the session's pane, or given `--pane` and `--herdr-session`. The node checks it
+//! machine (James's own herdr session) brought into the node, which detects only the sessions it runs itself, each
+//! in a terminal of its own. Run in the session's herdr pane, or given `--pane` and `--herdr-session`. The node checks it
 //! could start there (`agent.move.check` on its socket); then it's registered with core as you, with its
 //! conversation's id, and the node moves it (`agent.move`): once it's idle, `/exit` there and `claude --resume`
 //! in the node (moves.rs). From outside the session the command follows each step to the end; inside it, it

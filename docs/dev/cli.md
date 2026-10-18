@@ -400,7 +400,7 @@ pointman agents register nightly --machine mac-m4 --folder ~/Documents/nightly
 ```
 
 **`pointman agents move <name> [--dry-run]`** brings an agent into this node, which detects, wakes and opens only
-the sessions it runs in its own herdr session (MB-418, docs/dev/sessions.md, "Moving a session in"). It says only
+the sessions it runs itself, each in a terminal of its own (MB-418, docs/dev/sessions.md, "Moving a session in"). It says only
 whether the agent lives in the node already and, if not, where it is now; then `Dry run: nothing changed`, or,
 once it's moved, `@agent lives in the node now` (James, thread 8162 [8279]):
 
@@ -417,7 +417,7 @@ $ pointman agents move shipwright
 
 What happens in between: it asks core which conversation the agent is, as you (an owner or admin; macOS asks
 to let `security` read your token). The node finds it in any herdr session on this machine, waits until it's
-idle (never mid-turn, nobody typing in it), ends it there with `/exit` and resumes it in its own herdr session,
+idle (never mid-turn, nobody typing in it), ends it there with `/exit` and resumes it in a terminal of its own,
 its name and conversation kept. One that isn't running is resumed at once (`isn't running`); an agent with no
 conversation starts afresh in its registered folder (`has never run`). It's registered with core where it now
 runs; meanwhile the node holds core's wakes for it, so its conversation never runs twice. "Already lives in the node" means its session is open in the node, or it's

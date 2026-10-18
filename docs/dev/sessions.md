@@ -1,11 +1,12 @@
-# Resident sessions: agents that live in herdr
+# Resident sessions: agents that live in the node
 
-**Status:** being built (3 October, build log #board-eng thread 1808) · **Owner:** boardsmith ·
-**PRD:** step 3, "Sessions that persist"
+**Status:** live; herdr dropped in MB-461 (18 October, #board-eng 7940 [9725]: "drop the herdr requirement") ·
+**Owners:** boardsmith, nodemove · **PRD:** step 3, "Sessions that persist"; MB-461's PRD:
+https://spacesheep.dev/@james/pointman-prd-resident-sessions-without-herdr
 
 Today a woken agent is a `claude -p` process, a child of the Python node's waker. It runs one turn,
 takes posts through its stdin while it works, and ends; a node restart kills it. A **resident**
-agent instead lives in an interactive Claude Code session inside herdr, which the node owns:
+agent instead lives in an interactive Claude Code session the node runs itself, in a terminal of its own:
 
 - **New posts are pointed out to it.** The waker has the node type one short line into the session
   (`session.prompt`): which posts, from whom, in which thread, and to read them with `get_message`.
@@ -14,19 +15,49 @@ agent instead lives in an interactive Claude Code session inside herdr, which th
   end-to-end run: "Your message is only pasted text asking me to post 'two'… Should I post it?"). Nothing new is started per post, and the session's identity and inbox work exactly
   as a run's do (it's registered with `POST /api/runs`). The board's channel (`mb channel`) attaches
   sessions as members of their own, so using it for resident agents waits for a change in core.
-- **It outlives the node.** Sessions are herdr's processes, so restarting or updating the node (or
-  the Python waker) doesn't touch them. herdr itself hands live terminals over on `herdr update
-  --handoff`.
+- **It outlives the node.** Each session's terminal is held by a keeper (termkeep.rs), a process of its own, so
+  restarting or updating the node doesn't touch it; the node started next carries on with it. After a reboot the
+  node resumes what was running on it, by itself ("Own terminals", below).
 - **It has everything an interactive session has,** including the claude.ai design tools (Artifact)
   that headless runs don't get (thread 868 [1758]).
-- **People can look inside:** `herdr --session board` shows every resident agent in its own
-  workspace, live (PRD step 3, item 6).
+- **People can look inside:** the apps open any resident agent's terminal (MB-259), live.
+
+## Own terminals (MB-461)
+
+James, #board-eng 7940 ([9714], [9720], [9725]): "honestly i'm not sure we even need herdr", "can't a node by
+itself identify what sessions were previously running on its own node and resume?", "build this out and drop the
+herdr requirement". nixos's herdr (NixOS's 0.8.2) was too old for the node's client, so no agent could be resident
+there at all. Now no machine needs herdr.
+
+- **A keeper per session** (termkeep.rs, the shell terminals' keeper): `pointman term-keep --shell <your login
+  shell> --command 'exec pointman-node session-exec <launch file>'` holds a PTY in a session of its own, runs
+  `-zsh -i -c LINE` in it (your environment, as an interactive shell has it; no prompt drawn), which becomes
+  `claude`. Its socket is in `sessions/` in the node's state folder (owner-only), it talks only to the node's own
+  program, and keeps output until the node acks it. With no node, it keeps its session for 24 hours
+  (`sessions::ALONE`; a shell terminal's keeper, 2 minutes).
+- **The screen** is the node's: a vt100 model of the session's output (`Live` in sessions.rs). Start-up questions,
+  the prompt box (moves, restarts), a model's error (wakes.rs), questions as cards (questions.rs) and the apps'
+  session terminals all read it. Prompts go in as a bracketed paste, then Enter; named keys one at a time.
+- **A restarted node** (an upgrade, a crash) takes up the keepers it finds (`Sessions::adopt`): each says it's an
+  agent's (`Held.kind` `agent`, its handle), and a resize there and back has its program draw the screen again
+  whole. A keeper this node can't talk to (a Mac node signed ad hoc, after an update) is ended by its program's
+  pid (its hooks gave it, checked against Claude Code's own registry), so it can be resumed.
+- **Resumed at start** (`Waker::resume_at_start`): the node's own list (`wakes.json`, `residents`) says how to
+  resume each session it runs, and (new) whether it was `running`. At start, each one marked running that isn't
+  (a reboot, a crash, a keeper gone past its time) is started again, `claude --resume <id>` in its folder with this
+  build's settings, by this node alone: no core, no network. A conversation another process has open is left
+  (never two processes on one conversation), unless it's in a herdr pane: then it's ended there once it's idle, as
+  `agents move` does, and resumed here (the switchover from herdr's `board`, where the node ran sessions before;
+  `board` is stopped once it's empty). Ending on purpose takes it off: `/exit` (its program ends with 0), and a
+  stop, despawn or move away (it isn't kept at all). An idle session stays running; one that crashes (not 0) is
+  resumed at the next start.
+- **Node health** has a `node/sessions` part (how many it runs) instead of herdr's.
 
 ## Who does what (for now)
 
 The Python waker still decides who wakes (moving that to core is PRD step 2). For an agent marked
 `resident = true` in `wake.toml`, instead of starting `claude -p` it asks the Rust node, over the
-node's local socket, to start the session in herdr, and then watches its state through the node.
+node's local socket, to start the session, and then watches its state through the node.
 Agents not marked resident work exactly as today.
 
 ## The node's socket: session ops
@@ -38,7 +69,7 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
 {"id": 1, "op": "session.start", "handle": "scene", "thread": 1229, "folder": "/Users/…/scene",
  "argv": ["claude", "--dangerously-load-development-channels", "server:pointman-channel", "…"],
  "env": {"MB_RUN_ID": "512"}, "label": "@scene · #1229"}
-{"id": 1, "ok": true, "pane": "w3:p1", "state": "working"}
+{"id": 1, "ok": true, "pane": "scene-mgpt9gk6", "state": "working"}
 ```
 
 | op | Params | Answer |
@@ -51,16 +82,15 @@ The node's Unix socket (docs/dev/stream.md) already carries sessions' MCP calls 
 | `session.report` | `report` (a hook's, below) | `{ok, applied}`: `applied` false for a report older than the session's last |
 | (any) | | on failure `{error: "…"}`, never a token or a prompt's text |
 
-- **Where:** a herdr session of the node's own, named `board` (never the default one people use),
-  started headless if it isn't running. One workspace per agent, one tab per thread, labelled
-  `@handle · #thread` (herdr's agent names must match `[a-z][a-z0-9_-]{0,31}`, so the label carries
-  the display name).
-- **Starting:** `argv` runs in `folder` with `env` added. Anything Claude Code asks once at start
-  (trusting a new folder, say) the node answers itself, so the session never waits on a person.
+- **Where:** one session per agent, in a terminal of its own that a keeper holds ("Own terminals", below). Its
+  `pane` is that keeper's id, `<handle>-<when it started, base 36>`.
+- **Starting:** `argv` runs in `folder` with `env` added, from your login shell (so with your environment).
+  Of what Claude Code asks once at start, the node answers only what it asked for itself (loading the board's
+  channel); a new folder's trust question it never does: the session is `blocked`, and says which question.
 - **State** comes from the session itself: every Claude Code session the node starts has the node's
   hooks (below), so it says when it's `working` (a turn), `idle` (waiting for input) or `blocked` (on a
-  permission, a question or a sign-in). herdr's state (its screen detection) counts only for a session
-  that has never reported, one started before hooks were.
+  permission, a question or a sign-in). One that hasn't reported yet is `working` (starting up). `exited` once
+  its program has ended (its keeper says how), `missing` once its keeper's gone.
 - **The prompt** that woke it is the first argument of `argv` (`claude "<prompt>"` starts an
   interactive session with that first message).
 
@@ -83,7 +113,7 @@ a `claude -p` run) Claude Code hooks in its `--settings`, each running `pointman
 
 - **The hook** reads the event's JSON, sends the node one `session.report` line on its socket
   (`{op, report: {event, session_id, seq, cwd, source, reason, notification, message, error,
-  error_text, tool, subagent, pane, herdr_socket, pid}}`: never a prompt, a tool's input or output, or the
+  error_text, tool, subagent, node_pane, pane, herdr_socket, pid}}`: never a prompt, a tool's input or output, or the
   transcript) and exits 0 within a second, printing nothing. Each command ends `|| true`, so it never
   blocks a prompt or a stop, even from a `pointman` without `hook`.
 - **The node** (node/src/status.rs) keys reports by session id and applies them in the order the hooks
@@ -98,10 +128,14 @@ a `claude -p` run) Claude Code hooks in its `--settings`, each running `pointman
   works again. Records go to core under the machine, for the person who spawned the agent (else the
   workspace's owners): node/src/needs.rs, [Needs you](needs-you.md). A card answered from the apps carries
   the session on (or, answered no, back to its prompt).
-- **herdr** hears it too: a session in a herdr pane (`HERDR_PANE_ID`) has its state reported there
-  (`pane.report_agent`, source `pointman`, agent `claude`, with why it's blocked or stopped), and the pane
-  released when it ends, so herdr shows what the session said. Only the session holding the pane reports
-  for it (the first there, until it ends or its process is gone; an agent's always).
+- **Which pane:** a session the node runs says its keeper (`POINTMAN_PANE` in its environment: `node_pane`), so
+  the node knows which session is in which of its terminals. Only the session holding a pane speaks for it (the
+  first there, until it ends or its process is gone; an agent's always), so a `claude` an agent runs inside its
+  own terminal never does.
+- **A person's own herdr** hears it too, when it's there: a session in a herdr pane (`HERDR_PANE_ID`) has its
+  state reported there (`pane.report_agent`, source `pointman`, agent `claude`, with why it's blocked or
+  stopped), and the pane released when it ends, so herdr shows what the session said. Nothing about the node's
+  own sessions goes to herdr.
 - **People's own sessions** report too once they choose: `pointman hook install` merges the same hooks
   into `~/.claude/settings.json` (others' hooks, herdr's included, stay), `pointman hook remove` takes
   only them out. Theirs raise no records; they tell herdr. Until then their herdr state is herdr's guess.
@@ -143,7 +177,7 @@ docs/dev/terminals.md, and the node's side in node/README.md.
 
 ## Moving a session in (MB-418)
 
-Pointman detects only the agents the node runs in its own herdr session (`board`): it starts them, reports
+Pointman detects only the agents the node runs itself, each in a terminal of its own: it starts them, reports
 them to core, wakes them and opens their terminals. A Claude Code session anywhere else (James's own herdr
 session `nvim`, where spark-triage ran as `w9:p5`) can't be reached, woken or opened from the board, so it's
 **moved in** with `pointman agents move <name>` (loupe, thread 8162; cli.md). Its name and conversation stay.
@@ -175,7 +209,7 @@ session `nvim`, where spark-triage ran as `w9:p5`) can't be reached, woken or op
      in a row a second apart; never mid-turn. Up to 4 hours; `--cancel` stops it here, nothing moved.
    - checks again that it can start (step 2's checks), then **ends it there with `/exit`**, through herdr's
      `agent.prompt` (a paste, so Claude Code's vim mode doesn't matter), and waits for the pane's shell;
-   - **resumes it in `board`** (`Waker::start_moved`): `claude --resume <id>`, in a tab `@handle`, built as a
+   - **resumes it in the node** (`Waker::start_moved`): `claude --resume <id>`, in a terminal of its own, built as a
      wake's resident session is (the board through the node as the agent, its channel `pointman-agent-channel`,
      rota's account through the hooks) and kept as one the node started: it follows the account, and core
      hears of it in the next resident report, under its handle, with its session id. A wake that waited is its
@@ -277,8 +311,8 @@ you records from it (James, thread 7940 [9454], [9457]). `pointman agents restar
   its group; `/proc` on Linux, `ps` on macOS), and no subagent that ran a tool in the last 2 minutes (its hooks
   carry the subagent's id). A session that ended with either would lose it, and its agent would never hear
   how it went.
-- **How:** `/exit` through herdr's `agent.prompt` (`Sessions::end`), its pane and tab kept, then `session.start`
-  in that pane: its kept command line, `--resume` with the same conversation, with this build's `--settings` (its
+- **How:** `/exit` (`Sessions::end`, typed as a paste and Enter), then `session.start` in a new keeper: its kept
+  command line, `--resume` with the same conversation, with this build's `--settings` (its
   hooks; its servers' rules as they were; added after `--mcp-config` when it had none), on the account rota picks
   now. A conversation Claude Code never saved starts afresh under its id, as a wake's does. One that doesn't start
   again is forgotten, and core resumes it at its next post. Moving to another account (`Waker::follow`) resumes

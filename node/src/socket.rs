@@ -292,19 +292,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pointman-node-sock-v-{}", std::process::id()));
         let vault = Vault::new(dir.join("k"), "studio".into(), dir.clone());
         let sessions = Sessions::new(sessions::Options {
-            session: "pointman-node-unit-never-started".into(),
-            herdr_bin: "/nonexistent/herdr".into(),
-            herdr_config: None,
             state_dir: dir.clone(),
             exe: "pointman-node".into(),
+            node_exe: "pointman-node".into(),
+            shell: "/bin/sh".into(),
             settle: Duration::from_secs(1),
-        })
-        .unwrap();
-        let status = crate::status::Status::new(crate::status::Options {
-            herdr: std::sync::Arc::new(NoHerdr),
-            board_socket: None,
-            file: None,
+            alone: Duration::from_secs(5),
         });
+        let status =
+            crate::status::Status::new(crate::status::Options { herdr: std::sync::Arc::new(NoHerdr), file: None });
         let ctx = Ctx {
             stream: s.clone(),
             vault,
@@ -343,7 +339,7 @@ mod tests {
         let note = r#"{"id": 12, "body": {"jsonrpc": "2.0", "method": "notifications/initialized"}}"#;
         let v: Value = serde_json::from_str(&answer(note, &ctx).await).unwrap();
         assert_eq!((v["status"].clone(), v["body"].clone()), (serde_json::json!(401), Value::Null));
-        // ops: herdr's session isn't running, so nothing is there (and nothing is started)
+        // ops: no session yet, so nothing is there (and nothing is started)
         let v: Value = serde_json::from_str(&answer(r#"{"id": 7, "op": "session.list"}"#, &ctx).await).unwrap();
         assert_eq!(v, serde_json::json!({"id": 7, "ok": true, "sessions": []}));
         let v: Value = serde_json::from_str(
@@ -358,17 +354,17 @@ mod tests {
         assert!(v["error"].as_str().unwrap().starts_with("handle"));
         let v: Value = serde_json::from_str(&answer(r#"{"id": 10, "op": "session.nope"}"#, &ctx).await).unwrap();
         assert_eq!(v["error"], "no op \"session.nope\"");
-        // node health (MB-50): this node's parts, for the Python node's report; herdr isn't there
+        // node health (MB-50): this node's parts, for the Python node's report; no sessions yet
         let v: Value = serde_json::from_str(&answer(r#"{"id": 13, "op": "node.health"}"#, &ctx).await).unwrap();
         let parts = v["parts"].as_array().unwrap();
         assert_eq!((v["id"].clone(), parts.len()), (serde_json::json!(13), 2));
         assert_eq!((parts[0]["id"].as_str(), parts[0]["parent"].as_str()), (Some("node/pointman-node"), Some("node")));
         assert_eq!(parts[0]["version"], env!("CARGO_PKG_VERSION"));
-        assert_eq!((parts[1]["id"].as_str(), parts[1]["state"].as_str()), (Some("herdr"), Some("failing")));
-        assert!(parts[1]["why"].as_str().unwrap().contains("resident agents can't start"));
-        let fix = r#"{"id": 14, "op": "node.fix", "part": "herdr", "action": "restart"}"#;
+        assert_eq!((parts[1]["id"].as_str(), parts[1]["state"].as_str()), (Some("node/sessions"), Some("ok")));
+        assert!(parts[1]["why"].as_str().unwrap().starts_with("none yet"));
+        let fix = r#"{"id": 14, "op": "node.fix", "part": "node/sessions", "action": "restart"}"#;
         let v: Value = serde_json::from_str(&answer(fix, &ctx).await).unwrap();
-        assert!(v["error"].as_str().unwrap().contains("herdr keeps the resident sessions on studio"));
+        assert!(v["error"].as_str().unwrap().contains("nothing to restart for node/sessions"));
         // a hook's report (status.rs takes it), and one that isn't
         let report = r#"{"id": 15, "op": "session.report", "report": {"event": "Stop", "session_id": "s1", "seq": 5}}"#;
         let v: Value = serde_json::from_str(&answer(report, &ctx).await).unwrap();

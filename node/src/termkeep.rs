@@ -115,15 +115,18 @@ const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// Connections refused that are logged, at most (then one line that more were).
 const REFUSALS_LOGGED: u32 = 50;
 
-/// What a keeper is started with: `pointman term-keep --dir D --id term_7 [--shell S] --folder F --cols C
-/// --rows R` (and `--alone-secs`, hidden, for tests).
+/// What a keeper is started with: `pointman term-keep --dir D --id term_7 [--shell S [--command LINE]] --folder F
+/// --cols C --rows R` (and `--alone-secs`, hidden, for tests).
 #[derive(Debug, Clone)]
 pub struct Spec {
     /// Where its socket goes (the node's terminals folder).
     pub dir: PathBuf,
     pub id: String,
-    /// None: an agent's session's keeper, with no PTY, which only holds.
+    /// None: an app's session terminal's keeper, with no PTY, which only holds.
     pub shell: Option<PathBuf>,
+    /// A line the shell runs and becomes, as `-zsh -i -c LINE` (an agent's resident session, sessions.rs): your
+    /// environment as an interactive login shell has it, and no prompt drawn or marked. None: the shell itself.
+    pub command: Option<String>,
     pub folder: PathBuf,
     pub cols: u16,
     pub rows: u16,
@@ -165,7 +168,8 @@ pub fn outlives_updates() -> bool {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Held {
     pub id: String,
-    /// "shell" or "session".
+    /// "shell", "agent" (an agent's resident session, which runs a command: sessions.rs) or "session" (an app's
+    /// session terminal, which holds no PTY).
     pub kind: String,
     pub handle: Option<String>,
     pub target: String,
@@ -634,7 +638,7 @@ async fn keeper(spec: &Spec, any_peer: bool) -> Result<(), String> {
         Some(shell) => {
             let (master, slave) =
                 open_pty(spec.cols, spec.rows).map_err(|e| undo(format!("making a terminal: {e}")))?;
-            let child = spawn_shell(shell, &spec.folder, slave, &spec.dir)
+            let child = spawn_shell(shell, spec.command.as_deref(), &spec.folder, slave, &spec.dir)
                 .map_err(|e| undo(format!("starting {}: {e}", shell.display())))?;
             let master = AsyncFd::new(master).map_err(|e| undo(format!("making a terminal: {e}")))?;
             Some((child, master))
@@ -717,6 +721,8 @@ struct Keeper {
     keys: VecDeque<u8>,
     /// Why the shell ended, once it has: told to a node after all of the output.
     exited: Option<String>,
+    /// Its program is a command the shell runs (`--command`): an agent's resident session.
+    agent: bool,
     /// Once a node has set it up.
     held: Option<Held>,
     refused: u32,
@@ -738,16 +744,17 @@ impl Keeper {
             acked: 0,
             keys: VecDeque::new(),
             exited: None,
+            agent: spec.command.is_some(),
             held: None,
             refused: 0,
         }
     }
 
     fn kind(&self) -> &'static str {
-        if self.child.is_some() {
-            "shell"
-        } else {
-            "session"
+        match (self.child.is_some(), self.agent) {
+            (true, true) => "agent",
+            (true, false) => "shell",
+            (false, _) => "session",
         }
     }
 
@@ -1139,6 +1146,9 @@ pub async fn start(exe: &Path, spec: &Spec) -> Result<(), String> {
     if let Some(shell) = &spec.shell {
         cmd.arg("--shell").arg(shell);
     }
+    if let Some(line) = &spec.command {
+        cmd.arg("--command").arg(line);
+    }
     cmd.arg("--folder")
         .arg(&spec.folder)
         .arg("--cols")
@@ -1502,6 +1512,7 @@ mod tests {
             dir: arg("--dir").unwrap().into(),
             id: arg("--id").unwrap(),
             shell: arg("--shell").map(PathBuf::from),
+            command: arg("--command"),
             folder: arg("--folder").unwrap().into(),
             cols: arg("--cols").unwrap().parse().unwrap(),
             rows: arg("--rows").unwrap().parse().unwrap(),
@@ -1515,6 +1526,7 @@ mod tests {
             dir: dir.join("t"),
             id: id.into(),
             shell: shell.map(PathBuf::from),
+            command: None,
             folder: dir.to_path_buf(),
             cols: 80,
             rows: 24,

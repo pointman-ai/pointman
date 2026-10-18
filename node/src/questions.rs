@@ -1,5 +1,5 @@
 //! Agents' questions as cards (MB-259): when a resident session is `blocked` (its Claude Code hooks say so,
-//! status.rs; herdr only for a session that has never reported), the node reads the question on its screen
+//! status.rs), the node reads the question on its screen
 //! (for the card's options: what it asks and its answers) and sends it to core (`POST /v1/node/questions`, naming the
 //! agent: it has one session), which posts it in the thread the agent is at work in, with a button
 //! per option. A tap comes back as `session.answer`, and

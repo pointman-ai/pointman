@@ -144,9 +144,12 @@ enum Cmd {
         dir: PathBuf,
         #[arg(long)]
         id: String,
-        /// None: an agent's session's keeper, which only holds
+        /// None: an app's session terminal's keeper, which only holds
         #[arg(long)]
         shell: Option<PathBuf>,
+        /// A line the shell runs and becomes (an agent's resident session)
+        #[arg(long, requires = "shell")]
+        command: Option<String>,
         #[arg(long)]
         folder: PathBuf,
         #[arg(long)]
@@ -575,15 +578,6 @@ struct RunArgs {
     /// else ~/Library/Application Support/message-board/agent/secret.key on a Mac]
     #[arg(long)]
     key_file: Option<PathBuf>,
-    /// The herdr session resident agents live in (never herdr's default one)
-    #[arg(long, default_value = sessions::DEFAULT_SESSION)]
-    herdr_session: String,
-    /// The herdr binary [default: $MB_HERDR_BIN, else ~/.local/bin/herdr, else herdr]
-    #[arg(long)]
-    herdr_bin: Option<PathBuf>,
-    /// A herdr config for that session's server, when the node starts it [default: herdr's own]
-    #[arg(long)]
-    herdr_config: Option<PathBuf>,
     /// What core may run here: folders, terminals and more [default: ~/.config/pointman/node-allow.toml]
     #[arg(long)]
     allow_file: Option<PathBuf>,
@@ -599,7 +593,7 @@ struct RunArgs {
     /// How often resident sessions are looked at, in milliseconds
     #[arg(long, default_value_t = 500, hide = true)]
     wake_poll_ms: u64,
-    /// The shell terminals open [default: the person's login shell]
+    /// The shell terminals open, and resident sessions start in [default: the person's login shell]
     #[arg(long, hide = true)]
     shell: Option<PathBuf>,
     /// Seconds without a frame before a terminal is closed
@@ -895,6 +889,7 @@ fn main() -> Result<()> {
             dir,
             id,
             shell,
+            command,
             folder,
             cols,
             rows,
@@ -905,7 +900,7 @@ fn main() -> Result<()> {
         } => {
             let alone = Duration::from_secs(alone_secs);
             let node_exe = node_exe.or_else(|| std::env::current_exe().ok()).unwrap_or_default();
-            let spec = termkeep::Spec { dir, id, shell, folder, cols, rows, alone, node_exe };
+            let spec = termkeep::Spec { dir, id, shell, command, folder, cols, rows, alone, node_exe };
             #[cfg(debug_assertions)]
             if any_peer {
                 std::process::exit(termkeep::keep_for_any_peer(spec))
@@ -1003,23 +998,22 @@ async fn run(a: RunArgs) -> Result<()> {
 
     let state_dir = socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home);
     let status_file = state_dir.join("status.json");
+    // resident sessions, each in a terminal of its own (sessions.rs, MB-461)
     let sessions = sessions::Sessions::new(sessions::Options {
-        session: a.herdr_session,
-        herdr_bin: a.herdr_bin.map(|p| config::expand(&p)).unwrap_or_else(sessions::default_herdr_bin),
-        herdr_config: a.herdr_config.map(|p| config::expand(&p)),
         state_dir,
         exe: std::env::current_exe()?,
+        node_exe: termkeep::node_exe(),
+        shell: a.shell.clone().map(|p| config::expand(&p)).unwrap_or_else(terminals::login_shell),
         settle: Duration::from_secs(15),
-    })
-    .map_err(anyhow::Error::msg)?;
-    // what sessions' Claude Code hooks say they're doing (hooks.rs): the word on their state, told to herdr, and
-    // agents' records ("Needs you") from it
-    let status = status::Status::new(status::Options {
-        herdr: status::HerdrSocket::start(),
-        board_socket: sessions.herdr_socket().map(|p| p.to_string_lossy().into_owned()),
-        file: Some(status_file),
+        alone: sessions::ALONE,
     });
+    // what sessions' Claude Code hooks say they're doing (hooks.rs): the word on their state (told to a person's own
+    // herdr for sessions in its panes), and agents' records ("Needs you") from it
+    let status = status::Status::new(status::Options { herdr: status::HerdrSocket::start(), file: Some(status_file) });
     sessions.set_status(status.clone());
+    // the sessions a node before this one left running, from their keepers: before anything asks for them (the
+    // apps' session terminals carried on, the waker)
+    sessions.adopt().await;
 
     let stream = stream::Stream::new(offer);
     // Needs you records, from its agents' sessions (status.rs) and its shells' OSC 7501 (terminals.rs), to core
@@ -1317,12 +1311,13 @@ async fn run(a: RunArgs) -> Result<()> {
         vault.announce(stream.clone());
     }
     {
-        // a restarted node finds the sessions it left running; then the workspace's MCP servers, so those of them
-        // whose servers changed while it was down are found to restart
-        let sessions = sessions.clone();
+        // what ran here before and isn't running now (a reboot, a crash) is resumed, by this node alone (MB-461);
+        // then the workspace's MCP servers, so those of them whose servers changed while it was down are found
+        // to restart
+        let (waker, moves) = (waker.clone(), moves.clone());
         let mcp = base_kinds.iter().any(|k| k == "agent.wake").then_some(mcp_servers);
         tokio::spawn(async move {
-            sessions.rebuild().await;
+            waker.resume_at_start(&moves).await;
             if let Some(m) = mcp {
                 m.start();
             }

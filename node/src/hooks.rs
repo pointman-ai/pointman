@@ -88,11 +88,15 @@ pub struct Report {
     /// A subagent's `agent_id`, when the event is from one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent: Option<String>,
-    /// The herdr pane the session runs in, and that herdr's socket.
+    /// The herdr pane the session runs in, and that herdr's socket (a person's own herdr).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pane: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub herdr_socket: Option<String>,
+    /// The node's own pane the session runs in, its keeper (`POINTMAN_PANE`, sessions.rs): one of the node's
+    /// resident sessions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_pane: Option<String>,
     /// Claude Code's process.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
@@ -136,6 +140,7 @@ pub fn report_of(event: &str, input: &Value, var: &dyn Fn(&str) -> Option<String
         subagent: text_field(input, "agent_id", 128),
         pane: var("HERDR_PANE_ID").filter(|p| in_herdr && !p.is_empty()).map(|p| one_line(&p, 64)),
         herdr_socket: var("HERDR_SOCKET_PATH").filter(|p| in_herdr && !p.is_empty()),
+        node_pane: var("POINTMAN_PANE").filter(|p| !p.is_empty()).map(|p| one_line(&p, 64)),
         pid: None,
     })
 }

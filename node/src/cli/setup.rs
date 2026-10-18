@@ -656,7 +656,7 @@ fn plist_xml(top: Plist) -> String {
 fn node_plist(p: &Places, name: &str) -> String {
     let s = |v: String| Plist::Str(v);
     let program = std::iter::once(node_bin(p).to_string_lossy().into_owned()).chain(node_args(name));
-    // a herdr server the node starts hands this PATH to its panes: claude, pointman and pointman-node must be on it
+    // the node's own PATH, which its agents' sessions start from: claude, pointman and pointman-node must be on it
     let path =
         format!("{}/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin", p.home.display());
     let log = node_log(p).to_string_lossy().into_owned();
@@ -683,7 +683,7 @@ fn systemd_unit(name: &str) -> String {
          sessions\nAfter=network-online.target\n\n[Service]\nExecStart=%h/.local/bin/pointman-node {}\n\
          Environment=MB_NODE_LOG=info\nEnvironment=PATH=%h/.local/bin:/etc/profiles/per-user/%u/bin:\
          /run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin\nRestart=always\nRestartSec=5\n# only the \
-         node: a herdr it started (resident sessions) outlives a restart, as it does on a Mac\n\
+         node: its sessions' keepers (resident sessions, terminals) outlive a restart, as they do on a Mac\n\
          KillMode=process\n\n[Install]\nWantedBy=default.target\n",
         node_args(name).join(" ")
     )
@@ -903,8 +903,8 @@ pub fn service(action: &str, p: &Places, m: &mut dyn Machine, out: &mut dyn Writ
 
 /// `run --from-app` (the app's job, macos/Node/ai.aurelio.pointman.node.plist), before the node starts. A job
 /// the app ships can't name a home folder, so the node does what install-macos.sh's plist did with one: its log
-/// is ~/Library/Logs/message-board-node.log, and ~/.local/bin leads its PATH (a herdr it starts hands that to
-/// its panes). Then it takes over from a node `pointman init` set up here ([`take_over`]) and, with no
+/// is ~/Library/Logs/message-board-node.log, and ~/.local/bin leads its PATH (its agents' sessions start from
+/// it). Then it takes over from a node `pointman init` set up here ([`take_over`]) and, with no
 /// `pointman` in ~/.local/bin, links one to this build for agents and for you. Neither stops the node.
 pub fn from_app_here() -> Result<()> {
     use std::os::fd::AsRawFd;
@@ -1995,7 +1995,7 @@ mod tests {
 
     // install-macos.sh --alone's job as plistlib writes it, and install-linux.sh --alone's unit
     const NODE_PLIST: &str = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<dict>\n\t<key>EnvironmentVariables</key>\n\t<dict>\n\t\t<key>MB_NODE_LOG</key>\n\t\t<string>info</string>\n\t\t<key>PATH</key>\n\t\t<string>/h/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>\n\t</dict>\n\t<key>KeepAlive</key>\n\t<true/>\n\t<key>Label</key>\n\t<string>ai.aurelio.messageboard.node</string>\n\t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>/h/.local/bin/pointman-node</string>\n\t\t<string>run</string>\n\t\t<string>--name</string>\n\t\t<string>studio-rust</string>\n\t\t<string>--kinds</string>\n\t\t<string>all</string>\n\t\t<string>--reports</string>\n\t\t<string>--extensions</string>\n\t</array>\n\t<key>RunAtLoad</key>\n\t<true/>\n\t<key>StandardErrorPath</key>\n\t<string>/h/Library/Logs/message-board-node.log</string>\n\t<key>StandardOutPath</key>\n\t<string>/h/Library/Logs/message-board-node.log</string>\n\t<key>ThrottleInterval</key>\n\t<integer>5</integer>\n</dict>\n</plist>\n";
-    const NODE_UNIT: &str = "[Unit]\nDescription=Pointman node (Rust): one stream to core, terminals from the apps, resident sessions\nAfter=network-online.target\n\n[Service]\nExecStart=%h/.local/bin/pointman-node run --name nixos-rust --kinds all --reports --extensions\nEnvironment=MB_NODE_LOG=info\nEnvironment=PATH=%h/.local/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin\nRestart=always\nRestartSec=5\n# only the node: a herdr it started (resident sessions) outlives a restart, as it does on a Mac\nKillMode=process\n\n[Install]\nWantedBy=default.target\n";
+    const NODE_UNIT: &str = "[Unit]\nDescription=Pointman node (Rust): one stream to core, terminals from the apps, resident sessions\nAfter=network-online.target\n\n[Service]\nExecStart=%h/.local/bin/pointman-node run --name nixos-rust --kinds all --reports --extensions\nEnvironment=MB_NODE_LOG=info\nEnvironment=PATH=%h/.local/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin\nRestart=always\nRestartSec=5\n# only the node: its sessions' keepers (resident sessions, terminals) outlive a restart, as they do on a Mac\nKillMode=process\n\n[Install]\nWantedBy=default.target\n";
     // config.py's write_template
     const AGENT_TOML_HEAD: &str = "# This machine's node: core's address, its token, and the folder `pointman push` publishes from.\nserver = \"https://core.example\"\ntoken = \"mbn_t\"\nroot = \"/h/work\"\n\n# Folder or file names to skip anywhere in the tree (shell-style patterns).\nextra_ignore = []\n";
     const AGENT_TOML_TAIL: &str = "# Raw camera footage is long and heavy: smaller proxies.\n[[rules]]\nmatch = \"*/raw/*\"\nvideo = { height = 720, bitrate = \"2500k\" }\n";
