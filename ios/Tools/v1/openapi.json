@@ -1099,6 +1099,11 @@
       "title": "Choices By",
       "type": "object"
      },
+     "flag": {
+      "description": "an option written `<flag> <value>`, after any of the arguments before it",
+      "title": "Flag",
+      "type": "string"
+     },
      "hint": {
       "title": "Hint",
       "type": "string"
@@ -9970,7 +9975,7 @@
     "properties": {
      "adds": {
       "default": [],
-      "description": "what it adds, in this order: commands | tools (for agents) | events | mcp (an MCP server for sessions) | guidance (a behaviour) | links (link pills) | accounts (forms for its accounts) | agent (an agent profile: /spawn <name> <profile>)",
+      "description": "what it adds, in this order: commands | tools (for agents) | events | mcp (an MCP server for sessions) | guidance (a behaviour) | links (link pills) | accounts (forms for its accounts) | agent (an agent profile: /spawn <name> --profile <profile>)",
       "items": {
        "type": "string"
       },
@@ -10060,7 +10065,7 @@
      },
      "kind": {
       "default": "extension",
-      "description": "what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT \u2026/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy) | profile (an agent profile: /spawn <name> <profile>; `agents` are those spawned from it). An app shows a kind it doesn't know by its name, for a newer app to manage",
+      "description": "what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT \u2026/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy) | profile (an agent profile: /spawn <name> --profile <profile>; `agents` are those spawned from it). An app shows a kind it doesn't know by its name, for a newer app to manage",
       "examples": [
        "client"
       ],

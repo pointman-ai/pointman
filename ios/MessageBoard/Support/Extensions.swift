@@ -111,7 +111,7 @@ struct ExtensionsSection: View {
             } header: {
                 Text("Agent profiles")
             } footer: {
-                Text("Agents packaged to share, from the marketplace or a repo. /spawn <name> <profile> makes an agent from one on a machine it's added to.")
+                Text("Agents packaged to share, from the marketplace or a repo. /spawn <name> --profile <profile> makes an agent from one on a machine it's added to.")
             }
         }
     }
@@ -255,7 +255,7 @@ enum ExtensionList {
     /// A coding client agents run on (Claude Code, Codex CLI, Gemini CLI: James, thread 10399 [10869]).
     static func isClient(_ e: BoardV1.Extension) -> Bool { e.kind == "client" }
 
-    /// An agent profile (MB-396): `/spawn <name> <profile>` makes an agent from it; `agents` are those it made.
+    /// An agent profile (MB-396): `/spawn <name> --profile <id>` makes an agent from it; `agents` are those it made.
     static func isProfile(_ e: BoardV1.Extension) -> Bool { e.kind == "profile" }
 
     /// A profile's `[agent]` table, as the list gives it in `detail.agent` (patchbay, thread 7431 [13379]); a core
@@ -468,9 +468,6 @@ struct AgentProfile: Equatable, Hashable {
     let model: String?
 
     var defaultClient: String? { client ?? clients.first }
-
-    /// /spawn's words for its other clients: `loupe:codex`
-    var otherTypes: [String] { clients.filter { $0 != defaultClient }.map { "\(id):\($0)" } }
 }
 
 /// Under a design's card, and on its page: "Open in Claude" (or Figma), where the design itself
@@ -537,7 +534,7 @@ struct ExtensionRow: View {
                     if let runs = ExtensionList.runsIn(profile) {
                         Text(runs).font(.caption).foregroundStyle(.secondary)
                     }
-                    Text("/spawn <name> \(profile.id)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                    Text("/spawn <name> --profile \(profile.id)").font(.caption.monospaced()).foregroundStyle(.secondary)
                         .textSelection(.enabled)
                 }
                 if let trouble = ExtensionList.problem(ext) {

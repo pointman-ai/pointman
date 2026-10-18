@@ -443,7 +443,7 @@ enum V1Models {
             // {arg, values}: its values' keys are machines' names, so no key conversion
             let by = a.choicesBy.flatMap { decoded($0, as: BoardCommand.ChoicesBy.self) }
             return BoardCommand.Arg(name: a.name, hint: a.hint, choices: a.choices, optional: a.optional, rest: a.rest,
-                                    prefixes: a.prefixes, choicesBy: by, verbs: a.verbs)
+                                    prefixes: a.prefixes, choicesBy: by, verbs: a.verbs, flag: a.flag)
         }, isPrivate: c._private, extensionID: c._extension,
            verbs: c.verbs?.compactMap { decoded($0, as: BoardCommand.Verb.self) })
     }

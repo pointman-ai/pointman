@@ -1600,6 +1600,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/CommandArgOut/choices_by`.
             internal var choicesBy: Components.Schemas.CommandArgOut.ChoicesByPayload?
+            /// an option written `<flag> <value>`, after any of the arguments before it
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandArgOut/flag`.
+            internal var flag: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CommandArgOut/hint`.
             internal var hint: Swift.String?
             /// - Remark: Generated from `#/components/schemas/CommandArgOut/name`.
@@ -1621,6 +1625,7 @@ extension Components {
             /// - Parameters:
             ///   - choices:
             ///   - choicesBy: choices that depend on an earlier argument: {arg, values}
+            ///   - flag: an option written `<flag> <value>`, after any of the arguments before it
             ///   - hint:
             ///   - name:
             ///   - optional:
@@ -1630,6 +1635,7 @@ extension Components {
             internal init(
                 choices: [Swift.String]? = nil,
                 choicesBy: Components.Schemas.CommandArgOut.ChoicesByPayload? = nil,
+                flag: Swift.String? = nil,
                 hint: Swift.String? = nil,
                 name: Swift.String,
                 optional: Swift.Bool? = nil,
@@ -1639,6 +1645,7 @@ extension Components {
             ) {
                 self.choices = choices
                 self.choicesBy = choicesBy
+                self.flag = flag
                 self.hint = hint
                 self.name = name
                 self.optional = optional
@@ -1649,6 +1656,7 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case choices
                 case choicesBy = "choices_by"
+                case flag
                 case hint
                 case name
                 case optional
@@ -13688,7 +13696,7 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut`.
         internal struct WorkspaceExtensionOut: Codable, Hashable, Sendable {
-            /// what it adds, in this order: commands | tools (for agents) | events | mcp (an MCP server for sessions) | guidance (a behaviour) | links (link pills) | accounts (forms for its accounts) | agent (an agent profile: /spawn <name> <profile>)
+            /// what it adds, in this order: commands | tools (for agents) | events | mcp (an MCP server for sessions) | guidance (a behaviour) | links (link pills) | accounts (forms for its accounts) | agent (an agent profile: /spawn <name> --profile <profile>)
             ///
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/adds`.
             internal var adds: [Swift.String]?
@@ -13788,7 +13796,7 @@ extension Components {
             internal var headers: Components.Schemas.WorkspaceExtensionOut.HeadersPayload?
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/id`.
             internal var id: Swift.String
-            /// what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy) | profile (an agent profile: /spawn <name> <profile>; `agents` are those spawned from it). An app shows a kind it doesn't know by its name, for a newer app to manage
+            /// what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy) | profile (an agent profile: /spawn <name> --profile <profile>; `agents` are those spawned from it). An app shows a kind it doesn't know by its name, for a newer app to manage
             ///
             /// - Remark: Generated from `#/components/schemas/WorkspaceExtensionOut/kind`.
             internal var kind: Swift.String?
@@ -13948,7 +13956,7 @@ extension Components {
             /// Creates a new `WorkspaceExtensionOut`.
             ///
             /// - Parameters:
-            ///   - adds: what it adds, in this order: commands | tools (for agents) | events | mcp (an MCP server for sessions) | guidance (a behaviour) | links (link pills) | accounts (forms for its accounts) | agent (an agent profile: /spawn <name> <profile>)
+            ///   - adds: what it adds, in this order: commands | tools (for agents) | events | mcp (an MCP server for sessions) | guidance (a behaviour) | links (link pills) | accounts (forms for its accounts) | agent (an agent profile: /spawn <name> --profile <profile>)
             ///   - agents: a behaviour or an MCP server: the agents granted it (handles), PUT/DELETE …/extensions/{id}/agents/{handle}; a profile: the agents spawned from it
             ///   - args: mcp: a stdio server's arguments
             ///   - command: mcp: a stdio server's program
@@ -13959,7 +13967,7 @@ extension Components {
             ///   - files: file types it understands
             ///   - headers: mcp: an http server's headers, each a vault secret (secret:NAME), never a value
             ///   - id:
-            ///   - kind: what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy) | profile (an agent profile: /spawn <name> <profile>; `agents` are those spawned from it). An app shows a kind it doesn't know by its name, for a newer app to manage
+            ///   - kind: what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy) | profile (an agent profile: /spawn <name> --profile <profile>; `agents` are those spawned from it). An app shows a kind it doesn't know by its name, for a newer app to manage
             ///   - name:
             ///   - nodes: the workspace's nodes that have it
             ///   - oauth: mcp: signed in to, per person (POST …/extensions/{id}/sign-in)

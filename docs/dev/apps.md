@@ -456,7 +456,8 @@ On the Mac this lives in `MentionPicker`, so the keys can drive it (`testMention
 1. It loads `GET /api/commands` when it appears, and again on `/` if that's over 30 s old.
 2. While a post's first word starts with `/`, it lists the matching commands: their usage line and summary. Tapping one fills in `/name `.
 3. After the command, it shows the usage with the argument being typed in bold, and chips for that argument's `choices` (agent types, machines, agents you may despawn), filtered by what's typed. A `rest` argument (a machine name, with spaces) runs until a word starts with a later argument's `prefixes` (a `~/folder`).
-4. A new command is one entry in `server/commands.py`: no app update needed.
+4. A `flag` argument (/spawn's `--profile`) is written `<flag> <value>` anywhere after the first argument. It's taken out of the words before the rest are read. Until it's given, it's offered as a chip with its hint beside the argument being typed, or alone once they're all given. After it come its `choices`: /spawn's agent profiles are rows with their clients and descriptions. Once it names a profile the app knows, the type's chips are only that profile's clients and their models, since core refuses another. On the Mac, Tab takes the first chip, else the first profile, else the flag.
+5. A new command is one entry in `server/commands.py`: no app update needed.
 
 ### How text is drawn
 

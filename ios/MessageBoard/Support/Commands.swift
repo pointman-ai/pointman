@@ -3,7 +3,8 @@ import SwiftUI
 /// While a post starts with "/": the commands it can be (from the board, so a new one needs no app
 /// update), then, once one is picked, its usage with the argument being typed picked out and what
 /// that argument can be right now: agent types, machines, that machine's folders, agents to
-/// despawn. /spawn's agent profiles are rows with their descriptions (MB-403). On the Mac, Tab takes
+/// despawn. A flag not given yet (/spawn's `--profile`) is offered after the first argument, and
+/// /spawn's agent profiles after it are rows with their descriptions (MB-403). On the Mac, Tab takes
 /// the first. Shared by both apps.
 struct CommandSuggestions: View {
     @Environment(AppModel.self) private var model
@@ -46,8 +47,15 @@ struct CommandSuggestions: View {
                 }
             case .arg(let cmd, let index, let partial, let earlier):
                 argHelp(cmd, index: index, partial: partial, earlier: earlier,
-                        profiles: CommandInput.profiles(cmd, index: index, partial: partial, in: allProfiles))
+                        profiles: CommandInput.profiles(cmd, index: index, partial: partial, in: allProfiles),
+                        flags: CommandInput.flags(cmd, index: index, partial: partial, earlier: earlier))
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+            case .flag(let cmd, let partial, let earlier):
+                let flags = CommandInput.flags(cmd, index: cmd.args.count, partial: partial, earlier: earlier)
+                if !flags.isEmpty {
+                    argHelp(cmd, index: cmd.args.count, partial: partial, earlier: earlier, profiles: [], flags: flags)
+                        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
             case nil:
                 EmptyView()
             }
@@ -99,13 +107,19 @@ struct CommandSuggestions: View {
         .accessibilityIdentifier("command-\(cmd.name)")
     }
 
+    /// `index` past the arguments: only `flags` are left.
     private func argHelp(_ cmd: BoardCommand, index: Int, partial: String, earlier: [String: String],
-                         profiles: [AgentProfile]) -> some View {
-        let arg = cmd.args[index]
-        let choices = CommandInput.choices(for: arg, partial: partial, earlier: earlier,
-                                           except: CommandInput.profileWords(cmd, index: index, allProfiles))
+                         profiles: [AgentProfile], flags: [BoardCommand.Arg]) -> some View {
+        let arg = cmd.args.indices.contains(index) ? cmd.args[index] : nil
+        let choices = arg.map {
+            CommandInput.choices(for: $0, partial: partial, earlier: earlier, except: CommandInput.profileWords(cmd, index: index, allProfiles),
+                                 within: CommandInput.profileClients(cmd, index: index, earlier: earlier, allProfiles))
+        } ?? []
+        // a flag's start typed ("--pr"), or past the arguments: the flag is what's being typed
+        let flagTyped = arg == nil || (!partial.isEmpty && !flags.isEmpty && choices.isEmpty && profiles.isEmpty)
+        let current = flagTyped ? cmd.args.indices.filter { i in flags.contains { $0.name == cmd.args[i].name } } : [index]
         return VStack(alignment: .leading, spacing: 6) {
-            Text(usage(cmd, current: index)).font(.system(.subheadline, design: .monospaced))
+            Text(usage(cmd, current: current)).font(.system(.subheadline, design: .monospaced))
             if !choices.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 6) {
@@ -124,72 +138,91 @@ struct CommandSuggestions: View {
                 }
             }
             if !profiles.isEmpty {
-                profileRows(profiles, cmd: cmd, index: index, partial: partial)
+                profileRows(profiles, cmd: cmd, index: index)
             }
-            if !choices.isEmpty || !profiles.isEmpty {
-                #if os(macOS)
+            if choices.isEmpty, profiles.isEmpty, !flagTyped, let arg {
+                if let hint = arg.hint ?? (arg.optional == true ? "optional: send without it" : nil) {
+                    Text(hint).font(.caption).foregroundStyle(.secondary)
+                } else if arg.choices != nil {
+                    Text(partial.isEmpty ? "none right now" : "no \(arg.name) matches “\(partial)”")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if !flags.isEmpty {
+                flagRows(flags)
+            }
+            #if os(macOS)
+            if !choices.isEmpty || !profiles.isEmpty || !flags.isEmpty {
                 Text("Tab takes the first").font(.caption2).foregroundStyle(.tertiary)
-                #endif
-            } else if let hint = arg.hint ?? (arg.optional == true ? "optional: send without it" : nil) {
-                Text(hint).font(.caption).foregroundStyle(.secondary)
-            } else if arg.choices != nil {
-                Text(partial.isEmpty ? "none right now" : "no \(arg.name) matches “\(partial)”")
-                    .font(.caption).foregroundStyle(.secondary)
             }
+            #endif
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10).padding(.vertical, 8)
     }
 
-    /// /spawn's agent profiles: each its id, what it runs in and its description; a tap puts its id in, and its other
-    /// clients' words (`loupe:codex`) are chips of their own.
-    private func profileRows(_ profiles: [AgentProfile], cmd: BoardCommand, index: Int, partial: String) -> some View {
+    /// After /spawn's `--profile`: the agent profiles, each its id, what it runs in and its description; a tap puts its id in.
+    private func profileRows(_ profiles: [AgentProfile], cmd: BoardCommand, index: Int) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             Text("Agent profiles").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
                 .padding(.bottom, 2)
             ForEach(profiles, id: \.id) { p in
-                HStack(alignment: .top, spacing: Space.s) {
-                    Button { pick(p.id, cmd: cmd, index: index) } label: {
-                        VStack(alignment: .leading, spacing: 1) {
-                            HStack(alignment: .firstTextBaseline, spacing: 6) {
-                                Text(p.id).font(.system(.subheadline, design: .monospaced).weight(.semibold))
-                                if let runs = ExtensionList.runsIn(p) {
-                                    Text(runs).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                }
-                            }
-                            if let about = p.description {
-                                Text(about).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Button { pick(p.id, cmd: cmd, index: index) } label: {
+                    VStack(alignment: .leading, spacing: 1) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) {
+                            Text(p.id).font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                            if let runs = ExtensionList.runsIn(p) {
+                                Text(runs).font(.caption).foregroundStyle(.secondary).lineLimit(1)
                             }
                         }
-                        .padding(.vertical, 5)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain).clickable()
-                    .accessibilityLabel([p.id, p.description].compactMap { $0 }.joined(separator: ": "))
-                    .accessibilityIdentifier("command-profile-\(p.id)")
-                    ForEach(p.otherTypes.filter { CommandInput.matches($0, partial) }, id: \.self) { word in
-                        Button { pick(word, cmd: cmd, index: index) } label: {
-                            Text(word).font(.caption)
-                                .padding(.horizontal, 8).padding(.vertical, 4)
-                                .background(Color.accentColor.opacity(Fill.chip), in: Capsule())
+                        if let about = p.description {
+                            Text(about).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
-                        .buttonStyle(.plain).clickable()
-                        .padding(.top, 4)
-                        .accessibilityLabel("\(p.id) on \(AgentSettings.client(String(word.split(separator: ":").last ?? "")))")
-                        .accessibilityIdentifier("command-choice-\(word)")
                     }
-                    Spacer(minLength: 0)                // its chips beside it, however wide the box
+                    .padding(.vertical, 5)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain).clickable()
+                .accessibilityLabel([p.id, p.description].compactMap { $0 }.joined(separator: ": "))
+                .accessibilityIdentifier("command-profile-\(p.id)")
             }
         }
     }
 
-    /// The usage line with the argument being typed in the accent colour and bold.
-    private func usage(_ cmd: BoardCommand, current: Int) -> AttributedString {
+    /// Flags that can come next: each its word as a chip (`--profile`) and what it's for; a tap puts it in.
+    private func flagRows(_ flags: [BoardCommand.Arg]) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(flags, id: \.name) { f in
+                Button { text = CommandInput.naming(f, in: text) } label: {
+                    HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+                        Text(f.flag ?? "").font(.system(.subheadline, design: .monospaced))
+                            .padding(.horizontal, 10).padding(.vertical, 5)
+                            .background(Color.accentColor.opacity(Fill.chip), in: Capsule())
+                        if let hint = f.hint {
+                            Text(hint).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain).clickable()
+                .accessibilityLabel([f.flag, f.hint].compactMap { $0 }.joined(separator: ": "))
+                .accessibilityIdentifier("command-flag-\(f.name)")
+            }
+        }
+    }
+
+    /// The usage line with the arguments being typed in the accent colour and bold: a flag's two words
+    /// (`[--profile <profile>]`) as one.
+    private func usage(_ cmd: BoardCommand, current: [Int]) -> AttributedString {
+        var first: [Int] = [], word = 1                  // each argument's first word in it
+        for a in cmd.args { first.append(word); word += a.flag == nil ? 1 : 2 }
+        let lit = Set(current.flatMap { i in first[i]..<first[i] + (cmd.args[i].flag == nil ? 1 : 2) })
         var out = AttributedString()
         for (i, word) in cmd.usage.split(separator: " ").enumerated() {
             var part = AttributedString((i == 0 ? "" : " ") + word)
-            if i == current + 1 {
+            if lit.contains(i) {
                 part.foregroundColor = .accentColor
                 part.font = .system(.subheadline, design: .monospaced).weight(.bold)
             } else if i > 0 {
@@ -326,6 +359,8 @@ enum CommandInput {
     enum Typing: Equatable {
         case name(String)
         case arg(BoardCommand, index: Int, partial: String, earlier: [String: String])
+        /// past its arguments: only a flag not given yet (`--profile`) can come
+        case flag(BoardCommand, partial: String, earlier: [String: String])
     }
 
     static let shown = 5
@@ -335,27 +370,50 @@ enum CommandInput {
         let words = text.dropFirst().split(separator: " ", omittingEmptySubsequences: false).map(String.init)
         guard words.count > 1 else { return .name(words.first?.lowercased() ?? "") }
         guard var cmd = commands.first(where: { $0.name == words[0].lowercased() }) else { return nil }
-        let typed = Array(words.dropFirst())                // the arguments so far; the last is being typed
+        var typed = Array(words.dropFirst())                // the arguments so far; the last is being typed
         if cmd.verbs != nil, typed.count > 1 { cmd = forVerb(cmd, verb: typed[0]) }   // /rota usage: that verb's own
+        // a flag and its value (`--profile loupe`) can come after any argument: taken out first, the rest read as before
+        var flagged: [String: String] = [:], value: (index: Int, partial: String)? = nil
+        var k = 1
+        while k < typed.count - 1 {
+            guard let f = cmd.args.firstIndex(where: { $0.flag != nil && $0.flag?.lowercased() == typed[k].lowercased() })
+            else { k += 1; continue }
+            if k + 1 == typed.count - 1 { value = (f, typed[k + 1]) } else { flagged[cmd.args[f].name] = typed[k + 1] }
+            typed.removeSubrange(k...k + 1)
+        }
+        if value != nil { typed.append("") }               // the words before it, read as if a space followed them
+        let at = cmd.args.indices.filter { cmd.args[$0].flag == nil }
+        let flagsLeft = cmd.args.contains { $0.flag != nil && flagged[$0.name] == nil }
+        var (index, partial, earlier) = reading(typed, at.map { cmd.args[$0] }, more: flagsLeft)
+        earlier.merge(flagged) { mine, _ in mine }
+        if let value { return .arg(cmd, index: value.index, partial: value.partial, earlier: earlier) }
+        if index < at.count { return .arg(cmd, index: at[index], partial: partial, earlier: earlier) }
+        return index == at.count && flagsLeft ? .flag(cmd, partial: partial, earlier: earlier) : nil
+    }
+
+    /// Which of `args` (none a flag) the last word typed is, what's typed of it, and the values before it by name;
+    /// `more`: a flag can still come after them.
+    private static func reading(_ typed: [String], _ args: [BoardCommand.Arg],
+                                more: Bool) -> (index: Int, partial: String, earlier: [String: String]) {
         var index = typed.count - 1, partial = typed.last ?? ""
         var earlier: [String: String] = [:]
-        if let r = cmd.args.firstIndex(where: { $0.rest == true }), index >= r {
+        if let r = args.firstIndex(where: { $0.rest == true }), index >= r {
             // a machine name has spaces: it runs until a word a later argument starts with (a ~/folder),
             // or, once its words make up a whole machine and a space follows, the next argument starts
             // (unless they're still the start of a longer machine's name)
             func later(_ word: String) -> Int? {
-                cmd.args.indices.dropFirst(r + 1).first { (cmd.args[$0].prefixes ?? []).contains { word.hasPrefix($0) } }
+                args.indices.dropFirst(r + 1).first { (args[$0].prefixes ?? []).contains { word.hasPrefix($0) } }
             }
-            let machines = (cmd.args[r].choices ?? []).map { $0.lowercased() }
+            let machines = (args[r].choices ?? []).map { $0.lowercased() }
             let rest = typed[r...].joined(separator: " ").lowercased()
             let stillTyping = machines.contains { $0.hasPrefix(rest) }
             if let k = typed.indices.dropFirst(r).first(where: { later(typed[$0]) != nil }) {
                 index = later(typed[k])! + (typed.count - 1 - k)
                 partial = typed.last ?? ""
-                if k > r { earlier[cmd.args[r].name] = typed[r..<k].joined(separator: " ") }
-            } else if !stillTyping, r + 1 < cmd.args.count,
+                if k > r { earlier[args[r].name] = typed[r..<k].joined(separator: " ") }
+            } else if !stillTyping, r + 1 < args.count || more,
                       let k = (r..<typed.count - 1).last(where: { machines.contains(typed[r...$0].joined(separator: " ").lowercased()) }) {
-                earlier[cmd.args[r].name] = typed[r...k].joined(separator: " ")
+                earlier[args[r].name] = typed[r...k].joined(separator: " ")
                 index = r + 1 + (typed.count - 2 - k)
                 partial = typed.last ?? ""
             } else {
@@ -363,10 +421,17 @@ enum CommandInput {
                 partial = typed[r...].joined(separator: " ")
             }
         }
-        let before = min(index, cmd.args.firstIndex { $0.rest == true } ?? index, typed.count, cmd.args.count)
-        for i in 0..<before { earlier[cmd.args[i].name] = typed[i] }
-        guard index < cmd.args.count else { return nil }
-        return .arg(cmd, index: index, partial: partial, earlier: earlier)
+        let before = min(index, args.firstIndex { $0.rest == true } ?? index, typed.count, args.count)
+        for i in 0..<before { earlier[args[i].name] = typed[i] }
+        return (index, partial, earlier)
+    }
+
+    /// The flags that can come next (`--profile`): after the first argument, in place of one or past them all, those
+    /// not given yet whose flag starts with what's typed.
+    static func flags(_ cmd: BoardCommand, index: Int, partial: String, earlier: [String: String]) -> [BoardCommand.Arg] {
+        guard index > 0, !cmd.args.indices.contains(index) || cmd.args[index].flag == nil else { return [] }
+        let p = partial.lowercased()
+        return cmd.args.filter { a in a.flag.map { $0.hasPrefix(p) } == true && earlier[a.name] == nil }
     }
 
     /// An extension's entry once its verb is typed (MB-276): the verb, then only that verb's
@@ -375,7 +440,7 @@ enum CommandInput {
         guard let first = cmd.args.first else { return cmd }
         let v = verb.lowercased()
         let own = cmd.args.dropFirst().filter { $0.verbs == nil || $0.verbs!.contains { $0.lowercased() == v } }
-        let words = own.map { $0.optional == true ? "[\($0.name)]" : "<\($0.name)>" }
+        let words = own.map { a in a.flag.map { "[\($0) <\(a.name)>]" } ?? (a.optional == true ? "[\(a.name)]" : "<\(a.name)>") }
         return BoardCommand(name: cmd.name, usage: (["/\(cmd.name)", v] + words).joined(separator: " "),
                             summary: cmd.verbs?.first { $0.name.lowercased() == v }?.summary ?? cmd.summary,
                             args: [first] + own, isPrivate: cmd.isPrivate, extensionID: cmd.extensionID, verbs: cmd.verbs)
@@ -393,10 +458,11 @@ enum CommandInput {
             let entry = out[i]
             let added = (verbArg.choices ?? (entry.verbs ?? []).map(\.name)) + [addArg.name]
             let verb = BoardCommand.Arg(name: verbArg.name, hint: verbArg.hint, choices: added, optional: verbArg.optional,
-                                        rest: verbArg.rest, prefixes: verbArg.prefixes, choicesBy: verbArg.choicesBy, verbs: verbArg.verbs)
+                                        rest: verbArg.rest, prefixes: verbArg.prefixes, choicesBy: verbArg.choicesBy, verbs: verbArg.verbs,
+                                        flag: verbArg.flag)
             let rest = app.args.dropFirst().map {
                 BoardCommand.Arg(name: $0.name, hint: $0.hint, choices: $0.choices, optional: $0.optional, rest: $0.rest,
-                                 prefixes: $0.prefixes, choicesBy: $0.choicesBy, verbs: [addArg.name])
+                                 prefixes: $0.prefixes, choicesBy: $0.choicesBy, verbs: [addArg.name], flag: $0.flag)
             }
             out[i] = BoardCommand(name: entry.name, usage: entry.usage, summary: entry.summary,
                                   args: [verb] + entry.args.dropFirst() + rest, isPrivate: entry.isPrivate,
@@ -408,8 +474,9 @@ enum CommandInput {
 
     /// What to offer for an argument: its choices (for the machine picked, when they depend on
     /// it), matched by the start of the whole value or of any part of it, the first five.
+    /// `within`: only these clients and their models (`claude`, `claude:opus`).
     static func choices(for arg: BoardCommand.Arg, partial: String, earlier: [String: String] = [:],
-                        except: Set<String> = []) -> [String] {
+                        except: Set<String> = [], within: Set<String>? = nil) -> [String] {
         var all = arg.choices ?? []
         if let by = arg.choicesBy {
             // one earlier argument, or several whose values together are the key ("allow DEER_API_KEY")
@@ -420,34 +487,49 @@ enum CommandInput {
                 all = own
             }
         }
+        if let within { all = all.filter { within.contains(String($0.split(separator: ":").first ?? "")) } }
         var seen = Set<String>()
         return Array(all.filter { !except.contains($0) && matches($0, partial) && seen.insert($0).inserted }.prefix(shown))
     }
 
-    /// While /spawn's type is typed: the workspace's agent profiles core offers there (MB-403), those whose id, or one of
-    /// its other clients' words (`loupe:codex`), matches what's typed; four at most.
+    /// /spawn's type once `--profile` names a profile this app knows: only its clients (core refuses another), so its
+    /// type chips are those and their models. Nil otherwise (an id it doesn't know, or no clients listed): all of them.
+    static func profileClients(_ cmd: BoardCommand, index: Int, earlier: [String: String], _ all: [AgentProfile]) -> Set<String>? {
+        guard cmd.name == "spawn", cmd.args.indices.contains(index), cmd.args[index].name == "type",
+              let id = earlier["profile"]?.lowercased(), let p = all.first(where: { $0.id.lowercased() == id }), !p.clients.isEmpty
+        else { return nil }
+        return Set(p.clients)
+    }
+
+    /// After /spawn's `--profile`: the workspace's agent profiles core offers there (MB-403), those whose id matches what's
+    /// typed; four at most.
     static func profiles(_ cmd: BoardCommand, index: Int, partial: String, in all: [AgentProfile]) -> [AgentProfile] {
-        guard cmd.name == "spawn", cmd.args.indices.contains(index), cmd.args[index].name == "type" else { return [] }
+        guard cmd.name == "spawn", cmd.args.indices.contains(index), cmd.args[index].name == "profile" else { return [] }
         let offered = Set(cmd.args[index].choices ?? [])
-        return Array(all.filter { p in offered.contains(p.id) && ([p.id] + p.otherTypes).contains { matches($0, partial) } }
-            .prefix(4))
+        return Array(all.filter { offered.contains($0.id) && matches($0.id, partial) }.prefix(4))
     }
 
-    /// The type choices drawn as profile rows, so not as chips too.
+    /// The profile choices drawn as rows, so not as chips too.
     static func profileWords(_ cmd: BoardCommand, index: Int, _ all: [AgentProfile]) -> Set<String> {
-        guard cmd.name == "spawn", cmd.args.indices.contains(index), cmd.args[index].name == "type" else { return [] }
-        return Set(all.flatMap { [$0.id] + $0.otherTypes })
+        guard cmd.name == "spawn", cmd.args.indices.contains(index), cmd.args[index].name == "profile" else { return [] }
+        return Set(all.map(\.id))
     }
 
-    /// Tab (the Mac): the text with the first thing offered for the argument being typed put in, as a click on it
-    /// would: the first chip, else the first profile. Nil when nothing's offered.
+    /// Tab (the Mac): the text with the first thing offered for the word being typed put in, as a click on it would:
+    /// the first chip, else the first profile, else the first flag. Nil when nothing's offered.
     static func takingFirst(_ text: String, commands: [BoardCommand], profiles all: [AgentProfile]) -> String? {
-        guard case .arg(let cmd, let index, let partial, let earlier) = typing(text, commands: commands) else { return nil }
-        let first = choices(for: cmd.args[index], partial: partial, earlier: earlier, except: profileWords(cmd, index: index, all)).first
-            ?? profiles(cmd, index: index, partial: partial, in: all).first.map { p in
-                matches(p.id, partial) ? p.id : p.otherTypes.first { matches($0, partial) } ?? p.id
-            }
-        return first.map { picking($0, in: text, cmd: cmd, index: index) }
+        switch typing(text, commands: commands) {
+        case .arg(let cmd, let index, let partial, let earlier):
+            let first = choices(for: cmd.args[index], partial: partial, earlier: earlier, except: profileWords(cmd, index: index, all),
+                                within: profileClients(cmd, index: index, earlier: earlier, all)).first
+                ?? profiles(cmd, index: index, partial: partial, in: all).first?.id
+            if let first { return picking(first, in: text, cmd: cmd, index: index) }
+            return flags(cmd, index: index, partial: partial, earlier: earlier).first.map { naming($0, in: text) }
+        case .flag(let cmd, let partial, let earlier):
+            return flags(cmd, index: cmd.args.count, partial: partial, earlier: earlier).first.map { naming($0, in: text) }
+        case .name, nil:
+            return nil
+        }
     }
 
     /// "spark" finds ~/Documents/aurelio/alai/spark/main, "macbook" an "M4 Max MacBook Pro"; a
@@ -470,10 +552,11 @@ enum CommandInput {
         return parts.suffix(2).joined(separator: "/")
     }
 
-    /// The text with a choice put in for the argument being typed, then a space for the next one.
+    /// The text with a choice put in for the argument being typed, then a space for the next one (after a flag's value
+    /// too: the arguments it came before can follow).
     static func picking(_ choice: String, in text: String, cmd: BoardCommand, index: Int) -> String {
         let words = text.dropFirst().split(separator: " ", omittingEmptySubsequences: false).map(String.init)
-        let last = index == cmd.args.count - 1
+        let last = index == cmd.args.count - 1 && cmd.args[index].flag == nil
         guard case .arg(_, _, let partial, _) = typing(text, commands: [cmd]) else {
             return "/" + (words.prefix(index + 1) + [choice]).joined(separator: " ") + (last ? "" : " ")
         }
@@ -481,6 +564,13 @@ enum CommandInput {
         let partialWords = max(1, partial.split(separator: " ", omittingEmptySubsequences: false).count)
         let kept = words.dropLast(partialWords)
         return "/" + (kept + [choice]).joined(separator: " ") + (last ? "" : " ")
+    }
+
+    /// The text with a flag (`--profile`) put in for the word being typed, then a space for its value.
+    static func naming(_ flag: BoardCommand.Arg, in text: String) -> String {
+        var words = text.split(separator: " ", omittingEmptySubsequences: false).map(String.init)
+        words[words.count - 1] = flag.flag ?? ""
+        return words.joined(separator: " ") + " "
     }
 }
 
