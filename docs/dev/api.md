@@ -346,6 +346,10 @@ An agent spawned from a profile is the workspace's to tune without forking the p
   admins), or `PATCH /v1/workspaces/{ws}/agents/{handle} {"notes": "…"}`, sets the workspace's notes for it, at most
   4000 characters, lines and all; with no text it clears them. `agent.wake` and `GET /v1/node/agents/{handle}`
   carry `notes` (`null` for none), and its node adds them after the persona.
+- **Profile:** `/agent <name> profile <id>` in a thread (owners and admins), or `PATCH …/agents/{handle}
+  {"profile": "loupe"}`, sets the agent profile it's from, one in the workspace's catalogue (else the error names
+  those there); `/agent <name> profile none` clears it. Its next wake carries it, and its node adds that profile's
+  persona, skills and rules. `/agent <name>` alone says it, with its behaviours and MCP servers.
 - **Memory:** its first spawn from a profile copies the profile's `[agent] memory` folder into its own memories (one
   per `.md` file, at most 50 of 8 KB each), once: `agent_settings.memory_seed` says from which version.
 - **Upgrades:** a profile's release that adds required dependencies, rules or capabilities (or, a community

@@ -280,8 +280,9 @@ rules = ["Bash(xcodebuild:*)"]
   behaviours, adds `skills/` with `--add-dir`, and reports a health part if the package is missing, as for a
   behaviour.
 - **The registry.** `agent_settings.profile` is in `AgentOut`; owners and admins set it with
-  `PATCH …/agents/{handle} {"profile": "loupe"}` (a profile in the workspace's catalogue) or clear it
-  with `null`. Settings › Extensions lists, for each profile, the agents spawned from it (`agents`).
+  `PATCH …/agents/{handle} {"profile": "loupe"}` or `/agent <handle> profile loupe` in a thread (a profile in the
+  workspace's catalogue; the command's error names those there), and clear it with `null` or
+  `/agent <handle> profile none`, for an agent spawned before its profile was there too (thread 7431 [13647]). Settings › Extensions lists, for each profile, the agents spawned from it (`agents`).
 - **Where they come from.** A profile's own repo, as every extension that isn't a service: the catalogue, the
   marketplace (kind `profile`, with its tiers) and `pointman add`. The workspace's list and the marketplace give
   its `kind` as `profile`.

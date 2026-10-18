@@ -310,6 +310,51 @@ def test_notes_reach_the_wake_and_the_node_route(world):
     assert w.c.get(url, headers=w.james).json()["notes"] == "x" * 4000
 
 
+def test_agent_profile_sets_and_clears_an_agents_profile(world):
+    """`/agent <name> profile <id>` (loupe, thread 7431 [13647]) does what PATCH {"profile"} does, for an agent that
+    wasn't spawned from one: a profile in the workspace's catalogue, else one naming those there; `none` clears it.
+    Owners and admins only, as for notes."""
+    w = world
+    say(w.c, w.james, w.tid, "/spawn plain claude")
+    w.node.take("spawn")
+    woke(w.node)
+    url = "/v1/workspaces/ws_1/agents/plain"
+    assert w.c.get(url, headers=w.james).json()["profile"] is None
+    r = agent_command(w, w.james, "/agent plain profile Loupe")
+    assert r.status_code == 201 and r.json()["text"] == (
+        "🧩 **plain** is from the loupe profile now: its next runs get its persona, skills and rules."), r.text
+    assert w.c.get(url, headers=w.james).json()["profile"] == "loupe"
+    audit = json.loads(kept(w.data, "SELECT detail FROM audit WHERE action = 'agent.settings' ORDER BY id DESC LIMIT 1"))
+    assert (audit["handle"], audit["before"]["profile"], audit["after"]["profile"]) == ("plain", None, "loupe")
+    say(w.c, w.james, w.tid, "@plain have a look")
+    assert woke(w.node)["profile"] == "loupe"
+    # /agent <name> alone says it
+    assert agent_command(w, w.james, "/agent plain").json()["text"].startswith("🧩 **plain** has profile: loupe; ")
+    # one that isn't in the catalogue names those that are, and changes nothing
+    r = agent_command(w, w.james, "/agent plain profile nope")
+    assert r.status_code == 400 and r.json()["error"]["message"] == (
+        "nope isn't an agent profile in the workspace's catalogue (its profiles: loupe): `pointman add <id>` adds "
+        "one"), r.text
+    assert agent_command(w, w.james, "/agent plain profile").status_code == 400          # usage
+    assert w.c.get(url, headers=w.james).json()["profile"] == "loupe"
+    # owners and admins only: not a member, nor an agent
+    for who in (w.sam, w.scene):
+        r = agent_command(w, who, "/agent plain profile none")
+        assert r.status_code in (400, 403) and "owners and admins" in r.json()["error"]["message"], r.text
+    assert w.c.get(url, headers=w.james).json()["profile"] == "loupe"
+    # none clears it
+    r = agent_command(w, w.james, "/agent plain profile none")
+    assert r.status_code == 201 and "**plain** isn't from a profile now" in r.json()["text"], r.text
+    assert w.c.get(url, headers=w.james).json()["profile"] is None
+    assert "has profile: none; " in agent_command(w, w.james, "/agent plain").json()["text"]
+    say(w.c, w.james, w.tid, "@plain again")
+    assert woke(w.node)["profile"] is None
+    # "/" offers it, and after `profile`, the workspace's profiles
+    agent = {c["name"]: c for c in w.c.get("/v1/workspaces/ws_1/commands", headers=w.james).json()}["agent"]
+    assert "/agent <name> profile <id|none>" in agent["usage"] and "profile" in agent["args"][1]["choices"]
+    assert agent["args"][2]["choices_by"] == {"arg": "action", "values": {"profile": ["loupe", "none"]}}
+
+
 # ---------------------------------------------------------------- memory seeded once
 
 
