@@ -20,7 +20,7 @@ resident = true
 # folder = "~/agents/{name}"
 
 [dependencies]
-karpathy = { on = true, why = "A behaviour @loupe has" }
+karpathy = { why = "A behaviour @loupe has" }
 linear = { why = "An MCP server @loupe has" }
 # MCP servers @loupe has whose names aren't extension ids, so they can't be listed: google-workspace
 # claude.ai connectors @loupe has, granted to each agent in the apps: claude.ai Gmail

@@ -32,7 +32,7 @@ def test_the_export_carries_its_agents_settings():
     m = manifest.load(EXPORT)
     assert (m.extension.id, m.extension.publisher, m.agent.model, m.agent.resident) == ("loupe", "pointman-ai", "opus",
                                                                                         True)
-    assert m.dependencies["karpathy"].on and not m.dependencies["linear"].on
+    assert set(m.dependencies) == {"karpathy", "linear"} and not any(d.optional for d in m.dependencies.values())
     assert m.permissions.rules == ["Bash(xcodebuild:*)", "Bash(spacesheep:*)"]
 
 

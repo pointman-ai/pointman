@@ -141,7 +141,7 @@ fn an_agent_becomes_a_profile_repo() {
         "model = \"opus\"",
         "resident = true",
         "avatar = \"avatar.webp\"",
-        "karpathy = { on = true",
+        "karpathy = { why",
         "linear = { why",
         "\"Bash(xcodebuild:*)\",",
     ] {

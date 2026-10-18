@@ -467,8 +467,9 @@ Restarts since the node started:
 **`pointman agents export <name> [folder] [--publisher ACCOUNT] [--id ID]`** writes an agent as the repo of an agent
 profile (MB-400; [extensions.md](extensions.md#agent-profiles)), in a new or empty folder (`./pointman-<id>` when
 none's given):
-- `extension.toml`: `[agent]` with its client, model and `resident`. Its behaviours go in `[dependencies]` with
-  `on = true`, the workspace's MCP servers it has as dependencies too, and its permission rules in `[permissions]`.
+- `extension.toml`: `[agent]` with its client, model and `resident`. Its behaviours and the workspace's MCP servers it has go in
+  `[dependencies]` (a behaviour is node-wide, so it only needs installing there), and its permission rules in
+  `[permissions]`.
   `folder` stays the default, with a comment saying where the agent works now.
 - `AGENT.md`: its persona, to write.
 - `avatar.webp`: its face, as the board has it.

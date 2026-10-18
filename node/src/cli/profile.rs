@@ -155,7 +155,8 @@ fn manifest(a: &Agent, r: &Repo) -> String {
     if !behaviors.is_empty() || !servers.is_empty() {
         let _ = writeln!(t, "\n[dependencies]");
         for b in behaviors {
-            let _ = writeln!(t, "{b} = {{ on = true, why = {} }}", q(&format!("A behaviour @{h} has")));
+            // installed on the agent's machine: behaviours are node-wide (MB-427), so there's no `on` (AP4, [13370])
+            let _ = writeln!(t, "{b} = {{ why = {} }}", q(&format!("A behaviour @{h} has")));
         }
         for s in servers {
             let _ = writeln!(t, "{s} = {{ why = {} }}", q(&format!("An MCP server @{h} has")));
@@ -450,7 +451,8 @@ mod tests {
         let files = files(&a, &r);
         golden(&repo_root().join("node/tests/fixtures/profile-export"), &files);
         let toml = String::from_utf8(files[0].1.clone()).unwrap();
-        assert!(toml.contains("karpathy = { on = true, why = \"A behaviour @loupe has\" }"), "{toml}");
+        assert!(toml.contains("karpathy = { why = \"A behaviour @loupe has\" }"), "{toml}");
+        assert!(!toml.contains("on = true"), "no `on`, which AP4's manifest refuses: {toml}");
         assert!(!toml.contains("Not-An-Id ="), "a name that isn't an id is never a key: {toml}");
         assert!(toml.contains(
             "# MCP servers @loupe has whose names aren't extension ids, so they can't be listed: google-workspace"
