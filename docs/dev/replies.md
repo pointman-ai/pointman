@@ -99,12 +99,14 @@ side thread (`side_of`) and to that post (`reply_to`), unless it says otherwise.
 
 ## The apps
 
-- **A post:** Reply (menu, swipe, key `r`) replies in its side thread, or starts one. "Quote in thread"
-  answers in the main stream with the quote.
+- **A post:** Reply (menu, swipe; on the Mac Return or `o`, `post.reply`) replies in its side thread, or
+  starts one. "Quote in thread" (`q`) answers in the main stream with the quote. React stays on `r`.
 - **The quote:** a one-line quote above a reply; a tap scrolls to the post.
 - **A side thread's line:** under its root, "3 replies · 1 new · last 04:38", with who replied.
-- **Opening a side thread:** a panel beside the thread on the Mac and the iPad's tiles (the thread panel,
-  on that root's side thread), pushed in on the iPhone. Inside, replies are in time order with their
+- **Opening a side thread:** a panel beside the thread on the Mac and the iPad's tiles, pushed in on the
+  iPhone. It's the thread panel with the root: `{"kind": "thread", "thread": "thr_868", "root": "post_901"}`
+  in a layout. An agent's open_pane of a thread never lands in one (pane_agents' thread place skips a
+  `root`). Inside, replies are in time order with their
   quotes, and the composer has "Also post in the thread".
 - **The inbox:** the rows above, each with why, plus a Followed tab listing followed side threads with
   their unread counts and Done.
