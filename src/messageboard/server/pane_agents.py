@@ -368,7 +368,8 @@ def _thread_place(layout: dict, thread: str | None) -> tuple[int, int, str] | No
     for wi, win in enumerate(layout["windows"]):
         for ti, tab in enumerate(win["tabs"]):
             for path, pane in tree_panes(tab.get("root")):
-                if pane.get("kind") == "thread" and pane.get("thread") == thread:
+                # (a thread panel on a side thread has its `root`: the thread itself is the one without)
+                if pane.get("kind") == "thread" and pane.get("thread") == thread and "root" not in pane:
                     return wi, ti, path
     return None
 

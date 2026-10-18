@@ -89,7 +89,8 @@ side thread (`side_of`) and to that post (`reply_to`), unless it says otherwise.
 
 ## The MCP tools (agents)
 
-- `post_message(…, reply_to=<post id>, side=true|false, also_in_thread=false)`. A reply's default comes
+- `post_message(…, reply_to_post=<post id>, side=true|false, also_in_thread=false)`: `reply_to_post`, not `reply_to`,
+  which was `thread_id`'s old name, so a session started before this fails rather than posting elsewhere (loupe, [13249]). A reply's default comes
   from the post that woke the agent, as above.
 - `read_thread(thread_id)` returns the main stream. Each post is marked with its reply quote and, for a
   root, "N replies in its side thread" with the root's id. `read_thread(thread_id, side_of=<post>)`

@@ -654,6 +654,16 @@ fn add_goes_where_the_extension_runs() {
         "GET /v1/workspaces/ws_1/jobs/job_10",
         answer(200, json!({"status": "done", "message": "node bbbbbbb installed"})),
     );
+    // its node checks again first: a report from before core's last deploy says it's up to date when it isn't
+    // (ttystay, thread 9175 [13210])
+    core.set(
+        "POST /v1/workspaces/ws_1/health/check",
+        answer(201, json!([{"job": "job_11", "machine": "mac", "action": "check"}])),
+    );
+    core.set(
+        "GET /v1/workspaces/ws_1/jobs/job_11",
+        answer(200, json!({"status": "done", "message": "1 of 4 parts on mac need something"})),
+    );
     assert_eq!(
         m.ok(&["upgrade", "--nodes", "mac"]),
         "mac: Rota 0.7.0 is running on mac\nmac: node bbbbbbb installed\n"
@@ -662,7 +672,35 @@ fn add_goes_where_the_extension_runs() {
     let fix = core.last("POST /v1/workspaces/ws_1/health/fix");
     assert_eq!(fix.body, json!({"items": [{"machine": "mac", "part": "node", "action": "update", "force": false}]}));
     assert_eq!(fix.auth, format!("Bearer {TOKEN}"), "the node's own token: no card for it");
-    assert!(core.calls().iter().any(|c| c == "GET /v1/workspaces/ws_1/health?machine=mac"));
+    let check = core.last("POST /v1/workspaces/ws_1/health/check");
+    assert_eq!((check.body, check.auth), (json!({"machine": "mac"}), format!("Bearer {TOKEN}")));
+    let calls = core.calls();
+    let at = |c: &str| calls.iter().position(|x| x == c).unwrap_or_else(|| panic!("{c} in {calls:?}"));
+    assert!(at("GET /v1/workspaces/ws_1/jobs/job_11") < at("GET /v1/workspaces/ws_1/health?machine=mac"), "{calls:?}");
+
+    // up to date, as it said just now; or as it said before, when it couldn't check again, with when that was
+    core.set(
+        "GET /v1/workspaces/ws_1/health",
+        answer(
+            200,
+            json!([{"machine": "mac", "reported_at": "2026-10-18T07:40:12Z",
+                             "parts": [{"id": "node", "needs": [], "version": "bbbbbbbbb"}]}]),
+        ),
+    );
+    assert_eq!(
+        m.ok(&["upgrade", "--nodes", "mac"]),
+        "mac: its node is up to date (it checked just now)\nmac: Rota 0.7.0 is running on mac\n"
+    );
+    core.set(
+        "GET /v1/workspaces/ws_1/jobs/job_11",
+        answer(200, json!({"status": "failed", "message": "no health checks here"})),
+    );
+    assert_eq!(
+        m.ok(&["upgrade", "--nodes", "mac"]),
+        "mac: its node was up to date when it reported, at 2026-10-18 07:40 UTC, but its check failed: no health checks \
+         here: pointman upgrade on it to be sure\nmac: Rota 0.7.0 is running on mac\n"
+    );
+    assert!(!core.calls().iter().any(|c| c.ends_with("/health/fix")), "nothing to fix as far as core knows");
 
     // a job still open is followed by the round's one look at the open jobs, never asked after by itself
     core.set(

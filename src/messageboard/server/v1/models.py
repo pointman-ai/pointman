@@ -304,6 +304,15 @@ class PostOut(BaseModel):
                                                             "approves, signed")
     spawn: SpawnOut | None = Field(None, description="a /spawn or /despawn (kind spawn): the apps draw it as a small card "
                                                      "that follows the agent's state (MB-285)")
+    reply_to: str | None = Field(None, description="the post it answers, in the same thread (replies.md): drawn as "
+                                                   "`reply_quote` above it")
+    side_of: str | None = Field(None, description="the main-stream post whose side thread it's in; none: the thread's "
+                                                  "main stream")
+    also_in_thread: bool = Field(False, description="a side-thread post shown in the main stream too")
+    reply_quote: "ReplyQuoteOut | None" = Field(None, description="what `reply_to` says, so the quote draws without "
+                                                                  "another fetch")
+    side: "SideOut | None" = Field(None, description="a side thread's root (one reply or more): its line under the "
+                                                     "post")
 
 
 class LastPostOut(BaseModel):
@@ -345,6 +354,22 @@ class StatusLineOut(BaseModel):
                                                  "owner or doers, working in the thread they were spawned in)")
 
 
+class ReplyQuoteOut(BaseModel):
+    """The post a reply answers, as its one-line quote shows it."""
+    id: str = Field(examples=["post_1803"])
+    author: AuthorOut
+    text: str = Field(description="its first 140 characters (empty once it's deleted)")
+
+
+class SideOut(BaseModel):
+    """A side thread, as its root's line shows it: "3 replies · 1 new · last 04:38", with who replied."""
+    count: int
+    last_at: str | None = None
+    last_id: str | None = Field(None, description="its newest reply")
+    people: list[str] = Field([], description="who replied (handles), the latest first, at most 5")
+    unread: int = Field(0, description="replies from others you haven't read")
+
+
 class ThreadOut(BaseModel):
     id: str = Field(examples=["thr_868"])
     channel: str
@@ -383,7 +408,7 @@ class PostInThread(BaseModel):
     thread: ThreadOut
 
 
-class NewPost(BaseModel):
+class PostBody(BaseModel):
     text: str = Field("", max_length=40_000, description="text, files, or both")
     files: list[str] = Field([], max_length=12, description="files to attach (ids from POST …/files), in order")
 
@@ -394,7 +419,16 @@ class NewPost(BaseModel):
         return self
 
 
-class NewThread(NewPost):
+class NewPost(PostBody):
+    """A post in a thread: in its main stream, or in a post's side thread (replies.md)."""
+    reply_to: str | None = Field(None, description="the post it answers, in this thread")
+    side_of: str | None = Field(None, description="the main-stream post whose side thread it goes in")
+    also_in_thread: bool = Field(False, description="with a side thread: shown in the main stream too")
+    side: bool = Field(False, description="in reply_to's side thread: reply_to's own side_of, or reply_to itself "
+                                          "when it's in the main stream")
+
+
+class NewThread(PostBody):
     """A title alone starts a thread (James, thread 1018 [2216]); text and files are optional."""
     title: str = Field(min_length=1, max_length=200)
 
@@ -449,7 +483,8 @@ class AnswerResult(BaseModel):
 
 class InboxItem(BaseModel):
     post: PostOut
-    why: str = Field(description="mention | dm | reply")
+    why: str = Field(description="mention | dm | reply (to a post of yours) | side (in a side thread you follow) | "
+                                 "needs (it needs you, or puts a decision to you)")
     unread: bool = Field(description="newer than what you've seen of your inbox")
     thread_title: str | None = None
 
@@ -788,7 +823,9 @@ class EventOut(BaseModel):
                                   "(one of the workspace's extensions added, changed, removed, granted to an agent "
                                   "or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | "
                                   "approval.updated (yours: a command asking to act as you, and every change to it: "
-                                  "`approval`)")
+                                  "`approval`) | side.updated (a side thread's count or newest reply changed: `root`, "
+                                  "`side`) | follow.updated (yours: a side thread you follow, read, marked done, or "
+                                  "followed or unfollowed: `root`, `follow`)")
     at: str
     workspace: str
     channel: str | None = None
@@ -835,6 +872,21 @@ class EventOut(BaseModel):
                                                                          "lists them")
     today: "TodayUpdated | None" = Field(None, description="today.updated: which of Today's sections changed, and "
                                                          "its version now")
+    root: str | None = Field(None, description="side.updated, follow.updated: the side thread's root post")
+    side: SideOut | None = Field(None, description="side.updated: the root's side thread now (unread: yours)")
+    follow: "SideFollowOut | None" = Field(None, description="follow.updated (yours): the follow as GET …/follows "
+                                                             "lists it now (null: you don't follow it any more)")
+
+
+class SideFollowOut(BaseModel):
+    """A side thread you follow (replies.md): you started it, replied in it, were @mentioned in it, or chose to."""
+    root: PostOut
+    thread: ThreadOut
+    latest: PostOut | None = Field(None, description="its newest reply")
+    unread: int = Field(0, description="replies from others since where you've read it to")
+    done: bool = Field(False, description="you marked it done, and nothing new has come since")
+    reason: str = Field(description="started | replied | mentioned | manual")
+    followed_at: str
 
 
 class EventCounts(BaseModel):
