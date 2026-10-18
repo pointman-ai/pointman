@@ -301,7 +301,8 @@ impl Health {
     /// `node`: this pointman-node, and whether it's the build core has for this platform.
     fn node_part(&self) -> Part {
         let pkg = env!("CARGO_PKG_VERSION");
-        let p = Part::new("node", "node").name("pointman-node");
+        let mut p = Part::new("node", "node").name("pointman-node");
+        p.platform = Some(crate::cli::extensions::build());
         let core = self.core.lock().unwrap().binary.clone();
         let mine = self.own_sha.get().cloned().flatten();
         match (core, mine) {
@@ -884,6 +885,10 @@ mod tests {
         core_says(&h, &mine);
         let p = h.node_part();
         assert_eq!((p.version, p.needs.len()), (Some("b".repeat(40)), 0));
+        // and this machine, as a manifest's platforms name it (AP4, MB-402): core checks dependencies' against it
+        let here = if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" };
+        let platform = format!("{}-{here}", if cfg!(target_os = "macos") { "macos" } else { "linux" });
+        assert_eq!(h.node_part().value()["platform"], json!(platform));
         assert_eq!(h.core_builds(), [mine], "remembered: core gave this build");
         h.heard(&json!({"ok": true, "keep_up_to_date": false}));
         assert!(!h.core.lock().unwrap().keep_up_to_date && h.core.lock().unwrap().binary.is_none());

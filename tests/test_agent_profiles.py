@@ -38,7 +38,7 @@ channels = ["#design"]
 
 [dependencies]
 opendesign = {{ version = ">=0.1,<1", why = "Makes the designs." }}
-karpathy = {{ version = ">=0.3", optional = true, on = true }}
+karpathy = {{ version = ">=0.3", optional = true }}
 
 [permissions]
 rules = ["Bash(xcodebuild:*)"]
@@ -77,7 +77,7 @@ def test_a_profile_is_an_extension_with_an_agent_table():
     assert (a.folder_for("ux2"), a.resident, a.skills, a.memory) == ("~/agents/ux2", False, "skills", None)
     assert a.wakes.channels == ["#design"] and a.wakes.schedule == []
     assert m.dependencies["opendesign"].version == ">=0.1,<1" and not m.dependencies["opendesign"].optional
-    assert m.dependencies["karpathy"].optional and m.dependencies["karpathy"].on
+    assert m.dependencies["karpathy"].optional and m.dependencies["karpathy"].why is None
     assert m.permissions.rules == ["Bash(xcodebuild:*)"] and m.permissions.capabilities == []
     assert not m.service                  # installed on nodes, as a behaviour is
     more = ('client = "codex"\nfolder = "~/design/{name}"\nresident = true\nmemory = "memory/"\n'
@@ -110,6 +110,8 @@ def test_a_profile_is_an_extension_with_an_agent_table():
     (('opendesign = {', 'loupe = {'), "another extension's id"),
     (('version = ">=0.1,<1"', 'version = "latest"'), "bad version range"),
     (('version = ">=0.1,<1", why', 'versions = ">=0.1", why'), "versions"),
+    # behaviours are node-wide (MB-427): a dependency on one is only that it's installed (AP4)
+    (('optional = true }', 'optional = true, on = true }'), "dependencies.karpathy.on"),
     (('rules = ["Bash(xcodebuild:*)"]', 'capabilities = ["root"]'), "capabilities"),
     (('rules = ["Bash(xcodebuild:*)"]', 'rules = ["Bash"]'), "every command"),
     (('[agent.wakes]', '[run]\ncommand = ["python3", "x.py"]\nruntime = "python3.12"\n[agent.wakes]'),
@@ -163,9 +165,19 @@ def world(tmp_path, monkeypatch):
         tid = c.post(f"/api/channels/{general}/threads", json={"title": "Agents", "body": "More hands"},
                      headers=james).json()["id"]
         to_catalogue(data, profile_files())
+        # the profile and its required dependency (Open Design, AP4) are on studio already, so its spawns go at once
+        installed(c, mac, "studio")
         with FakeNode(c, mac, data, kinds=[*KINDS, spawning.PROFILE_KIND]) as node, \
                 FakeNode(c, old, data, machine="oldbox") as oldnode:
             yield {"c": c, "mac": mac, "james": james, "tid": tid, "node": node, "oldnode": oldnode, "data": data}
+
+
+def installed(c, headers, machine, *parts):
+    """A node's health report: the loupe profile and Open Design installed there (and any other parts)."""
+    r = c.post("/v1/node/health", headers=headers, json={"machine": machine, "parts": [
+        {"id": "extension/loupe", "kind": "profile", "version": "0.3.0", "state": "ok"},
+        {"id": "extension/opendesign", "kind": "extension", "version": "0.1.1", "state": "ok"}, *parts]})
+    assert r.status_code == 200, r.text
 
 
 def say(c, headers, tid, body):
@@ -303,6 +315,7 @@ def test_a_profile_spawn_needs_a_node_that_runs_profiles(world):
     off = make_token(data, "offmac", "agent")
     c.post("/api/agent/sessions", headers=off, json={"machine": "offbox", "sessions": [
         {"session_id": "S-off", "name": "x", "cwd": "/tmp", "status": "idle", "pid": 1}]})
+    installed(c, off, "offbox")
     post = say(c, james, tid, "/spawn ux3 loupe offbox").json()
     assert post["meta"]["spawn"]["status"] == "spawning" and post["meta"]["spawn"]["machine"] == "offbox"
     job = kept(data, "SELECT params FROM requests WHERE kind = 'spawn' AND machine = 'offbox' AND status = 'queued'")

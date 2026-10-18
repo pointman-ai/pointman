@@ -125,6 +125,11 @@ class Streams:
         said = [n.clients for n in list(self.nodes.values()) if machine and n.machine == machine and n.clients is not None]
         return {c["id"] for cs in said for c in cs} if said else None
 
+    def clients_of(self, machine: str | None) -> list[dict] | None:
+        """clients_on, each as its node says it ({id, version, how}): None when none of them says."""
+        said = [n.clients for n in list(self.nodes.values()) if machine and n.machine == machine and n.clients is not None]
+        return [c for cs in said for c in cs] if said else None
+
     def kinds_on(self, machine: str | None) -> set[str]:
         """The request kinds a stream node on this machine has taken over: core gives those to it alone,
         so the Python node there stops claiming them (one job at a time, PRD step 4)."""

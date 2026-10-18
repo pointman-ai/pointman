@@ -257,12 +257,17 @@ impl<'a> Node<'a> {
     /// `POST …/extensions/{ext}/install {nodes, want?}` (thread 10562 [10804]): core's job for each node in
     /// `nodes` (`"all"`, or names), as (node, job).
     fn install(&self, ext: &str, nodes: &Value, want: Option<&str>) -> Result<Vec<(String, String)>> {
+        Ok(jobs_of(&self.install_answer(ext, nodes, want)?))
+    }
+
+    /// [`Node::install`], core's answer whole: its `needs` too (AP4, MB-402), what the extension depends on.
+    fn install_answer(&self, ext: &str, nodes: &Value, want: Option<&str>) -> Result<Value> {
         let mut body = json!({"nodes": nodes});
         if let Some(w) = want {
             body["want"] = json!(w);
         }
         let path = format!("/v1/workspaces/{{ws}}/extensions/{}/install", super::health::encode(ext));
-        Ok(jobs_of(&self.call("POST", &path, Some(&body))?))
+        self.call("POST", &path, Some(&body))
     }
 
     /// `POST …/extensions/{ext}/uninstall {nodes}`: as [`Node::install`].
@@ -847,9 +852,9 @@ fn run(argv: &[String], cwd: Option<&Path>, timeout: Duration) -> Result<Output>
 
 // ------------------------------------------------------------------------------- core's packages
 
-/// Which build of a compiled extension runs here, as core names them: macos-arm64, linux-x86_64, …
-/// (extensions.py's BUILD).
-fn build() -> String {
+/// Which build of a compiled extension runs here, as core names them: macos-arm64, linux-x86_64, … (extensions.py's
+/// BUILD). A manifest's `platforms` names machines the same way, so it's node health's `platform` too (AP4, MB-402).
+pub(crate) fn build() -> String {
     let os = std::env::consts::OS;
     let arch = match std::env::consts::ARCH {
         "aarch64" => "arm64",
@@ -1131,11 +1136,7 @@ fn copy_tree(from: &Path, to: &Path) -> Result<()> {
 
 /// `pointman add`'s line once it's done (James, thread 649 [12177]): the nodes that took it, people-first.
 fn added_line(name: &str, version: &str, nodes: &[String]) -> String {
-    let on = match nodes {
-        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => nodes.join(""),
-    };
-    format!("{name} {version} added on {on}")
+    format!("{name} {version} added on {}", and(nodes))
 }
 
 /// What this machine says of the copy just added here, after that line: a development copy that's used instead,
@@ -1316,7 +1317,7 @@ fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
     // this one here, the others by core's jobs, each followed to how it went (James, thread 6914 [9855]; thread
     // 10562 [10804])
     let r = if here.only_here(pick) { Reach { here: true, send: None, bad: 0 } } else { reach(here, pick)? };
-    let (mut bad, mut took, mut local) = (r.bad, vec![], None);
+    let (mut bad, mut took, mut local, mut needs) = (r.bad, vec![], None, vec![]);
     if r.here {
         match add_on_this_node(here, &raw, &node, &name, want.clone(), exact.as_deref()) {
             Ok(got) => {
@@ -1332,10 +1333,22 @@ fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
     }
     if let Some(nodes) = &r.send {
         let w = want.as_deref().filter(|w| !w.is_empty()).map(|w| format!(" {w}")).unwrap_or_default();
-        match node.install(&name, nodes, want.as_deref()) {
-            Ok(jobs) => {
-                bad += node.follow(node.sent(jobs, &here.board.name, &format!("adding {name}{w}")), Some(&mut took))?
+        match node.install_answer(&name, nodes, want.as_deref()) {
+            Ok(answer) => {
+                let sent = node.sent(jobs_of(&answer), &here.board.name, &format!("adding {name}{w}"));
+                bad += node.follow(sent, Some(&mut took))?;
+                needs = items(&answer["needs"]).to_vec();
             }
+            Err(e) => {
+                println!("{e}");
+                bad += 1;
+            }
+        }
+    } else if let Some((got, _)) = local.as_ref().filter(|(got, _)| !got.dependencies.is_empty()) {
+        // on this node alone, and it's here now: core says what its dependencies need here, and sees to the required
+        // ones (AP4, MB-402). Its needs are its dependencies', so one with none isn't asked about.
+        match node.install_answer(got.id(), &json!([here.board.name]), want.as_deref()) {
+            Ok(answer) => needs = items(&answer["needs"]).to_vec(),
             Err(e) => {
                 println!("{e}");
                 bad += 1;
@@ -1364,7 +1377,85 @@ fn add_here(here: &Here, spec: &str, pick: &Pick) -> Result<bool> {
         }
         needs_you(got);
     }
+    if !needs.is_empty() {
+        let title = local.as_ref().map(|(got, _)| got.extension.name.clone()).filter(|t| !t.is_empty());
+        let title = title.or_else(|| listed.get(&name).map(|(t, _)| t.clone())).unwrap_or_else(|| name.clone());
+        bad += dependencies(&node, &title, &needs)?;
+    }
     Ok(bad > 0)
+}
+
+/// What `title` depends on, as core's answer to its install says (AP4, MB-402; thread 7431 [13370], [13381]): each
+/// need is one dependency in one state, on the `machines` it's in that state on. Lines for what that call added and
+/// installed too (its `jobs` followed to the nodes that took it), what's optional and not installed, and what needs
+/// a person: a community publisher's (only a person's card adds one), or a service that isn't signed in. How many
+/// of its jobs didn't go well.
+fn dependencies(node: &Node, title: &str, needs: &[Value]) -> Result<usize> {
+    let mut bad = 0;
+    let (mut also, mut optional, mut you) = (vec![], vec![], vec![]);
+    for n in needs {
+        let (id, state) = (s(&n["id"]), s(&n["state"]));
+        let name = n["name"].as_str().filter(|x| !x.is_empty()).unwrap_or(id);
+        let why = n["why"].as_str().filter(|x| !x.is_empty()).map(|w| format!(" ({w})")).unwrap_or_default();
+        let machines: Vec<String> = items(&n["machines"]).iter().map(|m| s(m).to_string()).collect();
+        // what `pointman add` takes for it: the marketplace's repo when core found one there, as its install line has
+        let add = n["repo"].as_str().filter(|r| !r.is_empty()).unwrap_or(id);
+        let jobs = jobs_of(n);
+        if !jobs.is_empty() {
+            // sent with the extension's: every node's to follow, this one's too, since it wasn't done here
+            let sent = jobs.into_iter().map(|(node, job)| Sent { node, doing: format!("adding {id}"), job }).collect();
+            let mut took = vec![];
+            bad += node.follow(sent, Some(&mut took))?;
+            if !took.is_empty() {
+                also.push(format!("Also added on {}: {name}, which {title} needs{why}", and(&took)));
+            }
+            continue;
+        }
+        if n["added"] == true {
+            also.push(format!("Also added to the workspace: {name}, which {title} needs{why}"));
+        }
+        let on = if machines.is_empty() { String::new() } else { format!(" on {}", and(&machines)) };
+        match state {
+            "ok" | "" => {}
+            "unsupported" if n["required"] != true => optional.push(format!("Optional: {name}{why} doesn't run{on}")),
+            _ if n["required"] != true => {
+                optional.push(format!("Optional, not installed{on}: {name}{why}: pointman add {add}"))
+            }
+            "not_in_catalogue" if n["tier"] == "community" => you.push(format!(
+                "Needs you: {name}, which {title} needs{why}, is from a community publisher. Pointman hasn't checked who \
+                 they are or reviewed their extensions: add it only if you trust them (pointman add {add} asks you on \
+                 your device)"
+            )),
+            "unconnected" => you.push(format!(
+                "Needs you: {name}, which {title} needs{why}, isn't signed in for the workspace: pointman sign-in {id}"
+            )),
+            "unsupported" => you.push(format!("{name}, which {title} needs{why}, doesn't run{on}")),
+            // core tried to add it and couldn't: why, as it says
+            "not_in_catalogue" if n["error"].as_str().is_some_and(|e| !e.is_empty()) => {
+                you.push(format!("{name}, which {title} needs{why}, couldn't be added: {}", s(&n["error"])))
+            }
+            "not_in_catalogue" => you.push(format!(
+                "{name}, which {title} needs{why}, isn't in the workspace's catalogue: pointman add {add}"
+            )),
+            other => you.push(format!(
+                "{name}, which {title} needs{why}, is {}{on}: pointman add {id}{}",
+                other.replace('_', " "),
+                if machines.is_empty() { String::new() } else { format!(" --nodes {}", machines.join(",")) }
+            )),
+        }
+    }
+    for line in also.iter().chain(&optional).chain(&you) {
+        println!("{line}");
+    }
+    Ok(bad)
+}
+
+/// Names as a line says them: `a`, `a and b`, `a, b and c`.
+fn and(names: &[String]) -> String {
+    match names {
+        [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => names.join(""),
+    }
 }
 
 /// `pointman add <name>` on this machine's node: core's package, the newest within `want`, checked and

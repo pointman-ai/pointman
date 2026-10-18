@@ -21,7 +21,7 @@ import logging
 import time
 import uuid
 
-from . import agent_moves, audit, board, db, mcp_servers, otel, replies, settings, spawning
+from . import agent_moves, audit, board, db, dependencies, mcp_servers, otel, replies, settings, spawning
 from .sessions import end_leases
 
 log = logging.getLogger("messageboard.waking")
@@ -407,6 +407,10 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                     # the agent profile it's from: the node adds its persona after this prompt, before the
                     # behaviours (docs/dev/extensions.md, "Agent profiles")
                     "profile": a.get("profile"),
+                    # its profile's optional dependencies not in place on its machine, {id, why, how}: the node
+                    # adds a line saying how to ask for them (dependencies.py)
+                    "missing": dependencies.missing(conn, audit.workspace_of(conn, m["id"]), a.get("profile"),
+                                                    a.get("machine"), handle),
                     # not resident: the node runs it as `claude -p`, which ends with its turn (RUNS), resuming
                     # the same session
                     "resident": a.get("resident", True)}

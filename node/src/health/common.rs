@@ -20,7 +20,7 @@ pub const ACTIONS: [&str; 3] = ["update", "auth", "restart"];
 pub const LATEST_KEPT: Duration = Duration::from_secs(6 * 3600);
 
 /// One part as core keeps it (node_health.py's FIELDS): `{id, kind, parent, name, version, latest,
-/// state, needs, why, for}`, and `want` when an extension is kept to a range.
+/// state, needs, why, for}`, `want` when an extension is kept to a range, and the `node` part's `platform`.
 #[derive(Serialize, Clone, Debug, PartialEq)]
 pub struct Part {
     pub id: String,
@@ -36,6 +36,10 @@ pub struct Part {
     pub person: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub want: Option<String>,
+    /// The `node` part's: this machine as a manifest's `platforms` names it (`macos-arm64`), what core checks a
+    /// dependency's platforms against (AP4, MB-402).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
 }
 
 impl Part {
@@ -53,6 +57,7 @@ impl Part {
             why: None,
             person: None,
             want: None,
+            platform: None,
         }
     }
 

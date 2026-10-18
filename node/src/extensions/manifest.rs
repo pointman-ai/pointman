@@ -2,6 +2,7 @@
 //! catalogue checks every manifest strictly (manifest.py) before a node ever sees it, so here
 //! unknown fields are let through: a newer manifest still runs on an older node.
 
+use std::collections::BTreeMap;
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
@@ -40,6 +41,10 @@ pub struct Manifest {
     /// (settings.rs, MB-383)
     #[serde(default)]
     pub settings: Option<toml::Value>,
+    /// Other extensions it needs, by id (AP4, MB-402): core checks them at spawn and at `pointman add`
+    /// (dependencies.py); the node only reads them. One it can't read is left out, as an unknown field is.
+    #[serde(default, deserialize_with = "dependencies")]
+    pub dependencies: BTreeMap<String, Dependency>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -48,6 +53,19 @@ pub struct Ext {
     #[serde(default)]
     pub name: String,
     pub version: String,
+}
+
+/// One of its `[dependencies]`, as manifest.py's Dependency: a uv-style `version` range, `optional` (else a
+/// spawn waits until it's in place) and `why` (on the setup card). A behaviour is node-wide (MB-427), so
+/// there's no `on`.
+#[derive(Deserialize, Debug, Clone, Default, PartialEq)]
+pub struct Dependency {
+    #[serde(default)]
+    pub version: Option<String>,
+    #[serde(default)]
+    pub optional: bool,
+    #[serde(default)]
+    pub why: Option<String>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -99,6 +117,13 @@ pub struct PaneDecl {
 pub const MAX_TODAY: usize = 8;
 /// A section's `target` as JSON, at most: what core's `POST …/panes` takes.
 const MAX_TARGET: usize = 4096;
+
+/// `[dependencies]`, each one that reads as a [`Dependency`]: a newer manifest's other shapes don't keep it from
+/// loading here.
+fn dependencies<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<String, Dependency>, D::Error> {
+    let raw = BTreeMap::<String, toml::Value>::deserialize(d)?;
+    Ok(raw.into_iter().filter_map(|(id, v)| Some((id, v.try_into().ok()?))).collect())
+}
 
 fn claude_only() -> Vec<String> {
     vec!["claude".into()]
@@ -362,6 +387,31 @@ mod tests {
         let m = manifest("[permissions]\nsecrets = [\"rota.*\", \"other_token\"]\n");
         assert!(m.allows_secret("rota.work") && m.allows_secret("other_token"));
         assert!(!m.allows_secret("rota.") && !m.allows_secret("rotation.x") && !m.allows_secret("github_token"));
+    }
+
+    #[test]
+    fn dependencies_are_read_without_on() {
+        let m = manifest(
+            "[dependencies]\nopendesign = { version = \">=0.1,<1\", why = \"makes the designs\" }\n\
+             figma = { optional = true, why = \"reads your files\", on = true }\n\
+             github = {}\nshorthand = \">=1\"\n",
+        );
+        let got: Vec<(&str, &Dependency)> = m.dependencies.iter().map(|(id, d)| (id.as_str(), d)).collect();
+        let dep = |version: Option<&str>, optional, why: Option<&str>| Dependency {
+            version: version.map(str::to_string),
+            optional,
+            why: why.map(str::to_string),
+        };
+        assert_eq!(
+            got,
+            [
+                ("figma", &dep(None, true, Some("reads your files"))),
+                ("github", &dep(None, false, None)),
+                ("opendesign", &dep(Some(">=0.1,<1"), false, Some("makes the designs"))),
+            ],
+            "`on` is let through, and one it can't read left out"
+        );
+        assert!(manifest("").dependencies.is_empty());
     }
 
     #[test]

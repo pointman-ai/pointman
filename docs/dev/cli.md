@@ -48,6 +48,7 @@ Agents
   pointman agents register [handle…]    register agents nothing wakes, where they run
   pointman agents move <name>           bring a session running elsewhere into this node
   pointman agents restart [name…]       restart sessions in this node when each is next idle
+  pointman agents export <name>         an agent as an agent profile's repo, to release
   pointman agents add|list|remove
   pointman health · nodes
 
@@ -245,6 +246,17 @@ pointman remove codex                # the copy `add` installed; one you install
   which. `--keep-sessions` leaves them as they are.
 - **`pointman remove`** stops the extension and takes it off the nodes. Its files stay, so adding it back
   is quick, and the workspace's catalogue keeps it.
+- **What it depends on** (AP4, MB-402): core's answer to the install lists the extension's `[dependencies]`
+  (docs/dev/extensions.md), a need each. The required ones are added and installed in the same call. `add`
+  follows their jobs, as it does the extension's own, then says it in plain lines:
+  - `Also added on mac-m4 and nixos: Open Design, which Loupe needs (makes the designs)`.
+  - `Optional, not installed on mac-m4: Figma (reads your files): pointman add figma`.
+  - `Needs you: …` when only a person can do it: a community publisher's (the marketplace's warning, and
+    `pointman add <owner>/<repo>` asks you on your device) or a service that isn't signed in (`pointman sign-in <id>`).
+  - One core couldn't add to the catalogue, with core's reason (`error`).
+
+  A dependency that didn't go in says so on its node's line, and the command exits 1. When `--nodes` names
+  only this machine, core is asked about this node too, but only when the package has dependencies.
 - **For development,** `pointman add ~/src/pointman-rota` installs a folder you have (a clone) on this
   machine. Run it again after an edit.
 
@@ -385,6 +397,11 @@ that agent in your terminal, with the MCP servers its runs get here: the workspa
 (`pointman list`), never your own Claude Code config's. One spawned from a profile also gets its persona,
 skills and rules, from the profile core names (`GET /v1/node/agents/{handle}`). `--no-open` only spawns it.
 
+A profile whose dependencies need setting up first waits on its setup card (AP4, MB-402), an approval for the
+workspace's owners. `spawn` prints core's reply, which says who has the card ("First, its setup waits for @james
+to approve it: …"). Then it exits 0, with nothing to wait for or open here. Optional
+dependencies still missing go in the agent's prompt as one line saying how to ask for them.
+
 ### `pointman agents`
 
 **`pointman agents register [handle…] [--machine M --folder F] [--yes]`** registers agents that post under a
@@ -462,6 +479,32 @@ Restarts since the node started:
 ```
 
 `--cancel` stops those still waiting. A node that restarts forgets what was waiting.
+
+**`pointman agents export <name> [folder] [--publisher ACCOUNT] [--id ID]`** writes an agent as the repo of an agent
+profile (MB-400; [extensions.md](extensions.md#agent-profiles)), in a new or empty folder (`./pointman-<id>` when
+none's given):
+- `extension.toml`: `[agent]` with its client, model and `resident`. Its behaviours and the workspace's MCP servers it has go in
+  `[dependencies]` (a behaviour is node-wide, so it only needs installing there), and its permission rules in
+  `[permissions]`.
+  `folder` stays the default, with a comment saying where the agent works now.
+- `AGENT.md`: its persona, to write.
+- `avatar.webp`: its face, as the board has it.
+- `README.md`, `LICENSE` (MIT).
+
+Its settings are read as you, on one card; its face and the MCP servers are read as this machine. The id is its
+name with `-` as `_`. `--publisher` is the GitHub account the repo goes on, else a placeholder to replace. Then write
+AGENT.md, put it in a repo named `pointman-<id>`, and release it (a GitHub release tagged with its version):
+`pointman add <account>/pointman-<id>` brings it in, and `/spawn <name> <id>` makes agents from it.
+[sdk/agent-template](../../sdk/agent-template) is the same for no agent in particular, as the
+`pointman-ai/pointman-agent-template` repo publishes it.
+
+```text
+$ pointman agents export loupe --publisher pointman-ai
+This acts as you: approve it on your device (waiting up to 10 minutes)
+Wrote @loupe as the profile loupe in pointman-loupe.
+Next: write AGENT.md (its persona), check extension.toml, then put it in a repo named pointman-loupe
+on pointman-ai, and release it as README.md says.
+```
 
 The rest are this machine's wake.toml, which the node used to wake agents from:
 

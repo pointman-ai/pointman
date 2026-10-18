@@ -689,6 +689,9 @@ class ExtensionInstallIn(ExtensionNodesIn):
     want: str | None = Field(None, max_length=64, examples=[">=0.4,<1"],
                              description="the versions those nodes keep to (`pm add rota==0.3.0`), as uv's; empty: "
                                          "any, the newest. Left out: what each kept to before")
+    allow_unverified: bool = Field(False, description="an owner or admin confirmed the marketplace's warning for a "
+                                                      "required dependency from a community publisher, so it's added "
+                                                      "too; a node's token can't")
 
 
 class ExtensionJobOut(BaseModel):
@@ -701,6 +704,12 @@ class ExtensionJobsOut(BaseModel):
     scope: Scope = Field(description="where it's meant to be now")
     jobs: list[ExtensionJobOut] = Field(description="one per node asked now; a node that's off, or joins later, is "
                                                     "asked when it connects")
+    needs: list[dict] = Field([], description="its dependencies (dependencies.py), once per state: {id, kind, "
+                                              "required, why, version, state, tier, action, name, machines (where "
+                                              "that state holds), added (to the catalogue by this call), jobs (the "
+                                              "installs this call sent for it), error? (why it wasn't added)}. The "
+                                              "required ones are added and installed with it, a community "
+                                              "publisher's only with allow_unverified; the optional ones are listed")
 
 class RenditionOut(BaseModel):
     """One of a version's files: the original, or what goes with it (a poster, a page's files)."""
@@ -1065,7 +1074,7 @@ class ApprovalOut(BaseModel):
     limit: int = Field(description="how many calls at most")
     request_sha256: str = Field(description="what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted "
                                             "keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, "
-                                            "expires_at}, each as served here")
+                                            "expires_at}, and a setup card's `setup`, each as served here")
     state: str = Field(description="pending | approved | denied | expired | done")
     created_at: str
     expires_at: str = Field(description="pending until then: decided by then, or expired")
@@ -1073,6 +1082,13 @@ class ApprovalOut(BaseModel):
     ends_at: str | None = Field(None, description="approved: its calls run until then (or done)")
     decided_by_device: str | None = Field(None, description="the fingerprint of the device that approved or denied it")
     calls: list[ApprovalCall] = []
+    kind: str = Field("command", description="command: a node's command acting as you; setup: core's card for a "
+                                             "spawn from an agent profile whose dependencies aren't in place, whose "
+                                             "calls core runs itself once it's approved")
+    setup: dict | None = Field(None, description="a setup card's: {profile, version, agent, machine, needs, rules, "
+                                                 "capabilities}, each need {id, kind, required, state, why?, "
+                                                 "version?, tier?, action?, name?} (dependencies.py). Its hash covers "
+                                                 "it, as served")
 
 
 class ApprovalsPage(BaseModel):
@@ -1482,6 +1498,9 @@ class CommandRun(BaseModel):
 
 class CommandResult(BaseModel):
     reply: str = Field(description="markdown, for the person who ran it only (it can hold a new token)")
+    setup: dict | None = Field(None, description="`pointman spawn` from a profile whose dependencies need setting up: "
+                                                 "{approval: \"apr_12\", for: [\"@james\"]}, the setup card it waits "
+                                                 "on and whose it is (approvals.py)")
 
 
 class SyncItemOut(BaseModel):

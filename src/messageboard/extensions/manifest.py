@@ -362,11 +362,12 @@ class Agent(_Strict):
 
 
 class Dependency(_Strict):
-    """Another extension a profile (or any extension) needs: required ones hold a spawn until they're in
-    place, optional ones are offered. Parsed now, checked at spawn later (AP2)."""
+    """Another extension a profile (or any extension) needs (server/dependencies.py, AP4): a required one
+    holds a spawn until it's in place, and `pointman add` adds and installs it too; an optional one is
+    offered, and its agents are told how to ask for it. A behaviour is node-wide (MB-427), so depending
+    on one means it's installed on the agent's machine."""
     version: str | None = Field(default=None, description='a range, as uv has them: ">=0.1,<1"')
     optional: bool = False
-    on: bool = Field(default=False, description="a behaviour: switched on for the agent at spawn")
     why: str | None = Field(default=None, max_length=200, description="shown on the setup card")
 
     @field_validator("version")

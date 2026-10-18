@@ -1332,13 +1332,13 @@ pub struct Spawn<'a> {
 }
 
 /// What `spawn` needs besides the machine: whether the agent is in this node's wake.toml, whether a word is an
-/// agent profile installed here, the command as you through core (`/spawn …`, its reply or core's error), and
-/// opening it here.
+/// agent profile installed here, the command as you through core (`/spawn …`, core's answer, [`command`], or its
+/// error), and opening it here.
 pub struct SpawnWith<'a> {
     pub here: &'a str,
     pub on_this_node: &'a dyn Fn() -> bool,
     pub is_profile: &'a dyn Fn(&str) -> bool,
-    pub run_command: &'a mut dyn FnMut(&str) -> Result<String>,
+    pub run_command: &'a mut dyn FnMut(&str) -> Result<Value>,
     pub open: &'a mut dyn FnMut(&str) -> Result<()>,
 }
 
@@ -1346,7 +1346,9 @@ pub struct SpawnWith<'a> {
 /// [3327]): the same as /spawn, as you. An agent that already runs on this node opens here, in its folder,
 /// as it on the board, with its behaviours (what `node open` did); a new one, or one brought back, opens
 /// here once this node has set it up. `--no-open` only spawns it. A profile (AP1, MB-399) is the first of two
-/// words, or one installed here: it goes where /spawn reads it, after the name, with the client as `:client`.
+/// words, or one installed here: it goes where /spawn reads it, after the name, with the client as `:client`. One
+/// whose profile needs setting up first waits on its setup card (AP4, MB-402): that's said, with who has the card,
+/// and nothing waits here.
 pub fn spawn(a: &Spawn, w: SpawnWith, m: &mut dyn Machine, out: &mut dyn Write) -> Result<()> {
     let handle = a.name.trim_start_matches('@').to_lowercase();
     // the words after the name, by what they look like, as /spawn reads them
@@ -1389,7 +1391,22 @@ pub fn spawn(a: &Spawn, w: SpawnWith, m: &mut dyn Machine, out: &mut dyn Write) 
         }
         Err(e) => return Err(e),
     };
+    let (said, setup) = (said["reply"].as_str().unwrap_or_default(), &said["setup"]);
     writeln!(out, "{}", said.replace("**", ""))?;
+    if setup.is_object() {
+        // core holds it until an owner allows what its profile needs (thread 7431 [13370], [13381]); its reply says
+        // whose card it is ("First, its setup waits for @james to approve it: …"), else this line does
+        let who: Vec<&str> = setup["for"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+        if who.is_empty() || !who.iter().all(|w| said.contains(w)) {
+            let with = match who.as_slice() {
+                [] => "the workspace's owners".to_string(),
+                [rest @ .., last] if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+                _ => who.join(""),
+            };
+            writeln!(out, "@{handle} waits on its setup card, with {with}: it's spawned once they allow it.")?;
+        }
+        return Ok(());
+    }
     if !said.contains(&format!(" on {},", w.here)) || a.no_open || !m.tty() {
         return Ok(());
     }
@@ -1408,17 +1425,22 @@ pub fn spawn(a: &Spawn, w: SpawnWith, m: &mut dyn Machine, out: &mut dyn Write) 
 /// A command as the apps' composer runs it, unposted (/spawn, /despawn…), as you: its reply. What core
 /// turns down reads as the Python command said it: `server: <why>`.
 pub fn run_command(core: &Core, text: &str) -> Result<String> {
+    Ok(command(core, text)?["reply"].as_str().unwrap_or_default().to_string())
+}
+
+/// [`run_command`], core's answer whole (CommandResult): its `reply`, and a spawn's `setup` {approval, for} when it
+/// waits on its setup card (AP4, MB-402).
+pub fn command(core: &Core, text: &str) -> Result<Value> {
     let ws = api::workspace(core)?;
     let path = format!("/v1/workspaces/{ws}/commands/run");
-    let got = core.post(&path, &json!({"text": text})).map_err(|e| {
+    core.post(&path, &json!({"text": text})).map_err(|e| {
         // api::Core's "POST <path>: <status> <why>"
         let said = e.to_string();
         match said.strip_prefix(&format!("POST {path}: ")).and_then(|r| r.split_once(' ')) {
             Some((status, why)) if status.len() == 3 && status.starts_with('4') => anyhow!("server: {why}"),
             _ => e,
         }
-    })?;
-    Ok(got["reply"].as_str().unwrap_or_default().to_string())
+    })
 }
 
 /// `pointman despawn <name>` (cmd_despawn): the same as /despawn, as you. Its posts stay.
@@ -1770,14 +1792,14 @@ pub fn spawn_here(a: &Spawn) -> Result<()> {
     };
     // you, approved on your device, only when core is asked: an agent that's here just opens
     let mut person: Option<Core> = None;
-    let mut run = |text: &str| -> Result<String> {
+    let mut run = |text: &str| -> Result<Value> {
         if person.is_none() {
             // twice at most: once more without this machine's name, if core knows it by another
             let card =
                 api::Card::new(format!("Run {}", text.trim()), 2).route("POST", "/v1/workspaces/{ws}/commands/run");
             person = Some(board.as_person(card)?);
         }
-        run_command(person.as_ref().expect("set above"), text)
+        command(person.as_ref().expect("set above"), text)
     };
     let extensions_dir = config::extensions_dir(None);
     let state = crate::extensions::default_state_dir().join("extensions");
@@ -2812,7 +2834,7 @@ mod tests {
             let on = || here_now.get();
             let mut run = |t: &str| {
                 commands.borrow_mut().push(t.to_string());
-                reply(t)
+                reply(t).map(|r| json!({"reply": r, "setup": null}))
             };
             let mut open = |h: &str| {
                 opened.borrow_mut().push(h.to_string());
@@ -2905,6 +2927,50 @@ mod tests {
             .unwrap()
             .ends_with("This node hasn't set @slow up yet: `pointman spawn slow` opens it once it has.\n"));
         assert_eq!(m.slept, Duration::from_secs(90));
+    }
+
+    /// A spawn from a profile that needs setting up first (AP4, MB-402): core holds it on its setup card, so the
+    /// command says who has the card and ends, with nothing to wait for or open here.
+    #[test]
+    fn a_spawn_waiting_on_its_setup_card_says_who_has_it() {
+        let opened = std::cell::Cell::new(false);
+        let go = |answer: Value| {
+            let (on, is_profile) = (|| false, |id: &str| id == "loupe");
+            let mut run = |_: &str| Ok(answer.clone());
+            let mut open = |_: &str| {
+                opened.set(true);
+                Ok(())
+            };
+            let with = SpawnWith {
+                here: "studio",
+                on_this_node: &on,
+                is_profile: &is_profile,
+                run_command: &mut run,
+                open: &mut open,
+            };
+            let (mut m, mut out) = (Fake { tty: true, ..Default::default() }, Vec::new());
+            let rest = ["loupe".to_string()];
+            spawn(&Spawn { name: "ux2", rest: &rest, node: None, no_open: false }, with, &mut m, &mut out).unwrap();
+            (text(out), m.slept)
+        };
+        let reply = "Spawning **ux2** from Loupe on studio, once its setup card is allowed";
+        let (said, slept) = go(json!({"reply": reply, "setup": {"approval": "apr_3", "for": ["@james"]}}));
+        assert_eq!(
+            said,
+            "Spawning ux2 from Loupe on studio, once its setup card is allowed\n\
+             @ux2 waits on its setup card, with @james: it's spawned once they allow it.\n"
+        );
+        assert_eq!((slept, opened.get()), (Duration::ZERO, false));
+        let (said, _) = go(json!({"reply": reply, "setup": {"approval": "apr_3", "for": ["@james", "@ana", "@bo"]}}));
+        assert!(said.ends_with("with @james, @ana and @bo: it's spawned once they allow it.\n"), "{said}");
+        let (said, _) = go(json!({"reply": reply, "setup": {"approval": "apr_3"}}));
+        assert!(said.ends_with("with the workspace's owners: it's spawned once they allow it.\n"), "{said}");
+        // core's reply says whose card it is (spawning.from_terminal): said once, not again
+        let reply = "Spawning **ux2** from the loupe profile: Claude Code on studio, working in `~/agents/ux2`.\n\n\
+                     First, its setup waits for @james and @ana to approve it: install opendesign on studio.";
+        let (said, slept) = go(json!({"reply": reply, "setup": {"approval": "apr_3", "for": ["@james", "@ana"]}}));
+        assert_eq!(said, format!("{}\n", reply.replace("**", "")));
+        assert_eq!((slept, opened.get()), (Duration::ZERO, false));
     }
 
     #[test]

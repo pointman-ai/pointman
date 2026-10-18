@@ -738,8 +738,13 @@ impl Extensions {
     pub async fn follow(self: &Arc<Self>) -> Vec<String> {
         let Ok(_moving) = self.moving.try_lock() else { return vec![] };
         let want = self.wanted();
-        self.behaviours.lock().unwrap().retain(|id, _| want.contains(id));
-        let mut done = vec![];
+        let mut done: Vec<String> = {
+            // a behaviour or profile turned off here is said, as one that's installed is (note_behaviour)
+            let mut behaviours = self.behaviours.lock().unwrap();
+            let off: Vec<String> = behaviours.keys().filter(|id| !want.contains(id)).cloned().collect();
+            behaviours.retain(|id, _| want.contains(id));
+            off.into_iter().map(|id| format!("{id} turned off")).collect()
+        };
         let current: Vec<(String, Arc<Host>)> =
             self.hosts.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         for (id, host) in &current {
@@ -753,7 +758,7 @@ impl Extensions {
         }
         for (id, root, manifest) in self.looked_up(&want).await {
             let id = &id;
-            self.note_behaviour(id, &manifest);
+            done.extend(self.note_behaviour(id, &manifest));
             // running from there already (a newer one that didn't start leaves it so), or tried from there
             let running = self.hosts.lock().unwrap().get(id).is_some_and(|h| h.root == root);
             if running || self.tried.lock().unwrap().get(id) == Some(&root) {
@@ -954,17 +959,21 @@ impl Extensions {
     /// A behaviour or an agent profile (AP1, MB-399) among the extensions turned on here, kept for the offer as
     /// `installed` with its version, so core lists it on this node (and doesn't send its install again) as it does
     /// one that runs (patchbay, thread 9921 [12884]); runs get a behaviour, and a profile's agents its persona, from
-    /// their next wake. Anything else isn't one.
-    fn note_behaviour(&self, id: &str, manifest: &anyhow::Result<Manifest>) {
+    /// their next wake. Anything else isn't one. What changed, if anything: a new one or another version is said as a
+    /// process starting is, so the offer and node health follow at once (AP4, MB-402: a spawn whose profile needs it
+    /// waits until node health has it).
+    fn note_behaviour(&self, id: &str, manifest: &anyhow::Result<Manifest>) -> Option<String> {
         let mut behaviours = self.behaviours.lock().unwrap();
         match manifest {
             Ok(m) if m.id() == id && (m.behavior.is_some() || m.agent.is_some()) => {
-                let e = Extension { id: id.into(), version: m.version().into(), state: "installed".into(), today: vec![] };
+                let e =
+                    Extension { id: id.into(), version: m.version().into(), state: "installed".into(), today: vec![] };
+                let new = behaviours.get(id).is_none_or(|was| was.version != e.version);
                 behaviours.insert(id.into(), e);
+                let what = if m.agent.is_some() { "an agent profile" } else { "a behaviour" };
+                new.then(|| format!("{id} {} installed ({what})", m.version()))
             }
-            _ => {
-                behaviours.remove(id);
-            }
+            _ => behaviours.remove(id).map(|_| format!("{id} isn't a behaviour or an agent profile any more")),
         }
     }
 
@@ -1137,17 +1146,21 @@ impl Extensions {
         for id in ids {
             let pid = format!("extension/{id}");
             let Some(host) = hosts.get(&id) else {
+                // installed and not running: its version still, which core checks dependencies by (AP4, MB-402)
+                let have = looked.iter().find(|(i, _, _)| *i == id).and_then(|(_, _, m)| m.as_ref().ok());
+                let name = have.map(|m| m.extension.name.clone()).filter(|n| !n.is_empty()).unwrap_or(id.clone());
+                let why = match have {
+                    Some(_) => format!("installed on {}, but not running yet, or it can't start", self.opts.machine),
+                    None => format!("not installed on {}, or it can't start", self.opts.machine),
+                };
                 out.push(part(
                     &pid,
                     "extension",
-                    &id,
-                    None,
+                    &name,
+                    have.map(Manifest::version),
                     "failing",
                     &["update"],
-                    Some(format!(
-                        "not installed on {}, or it can't start (the node's log says why)",
-                        self.opts.machine
-                    )),
+                    Some(format!("{why} (the node's log says why)")),
                 ));
                 continue;
             };
@@ -2098,6 +2111,66 @@ for line in sys.stdin:
 
     fn python3() -> Option<&'static str> {
         ["/usr/bin/python3", "/opt/homebrew/bin/python3"].into_iter().find(|p| Path::new(p).exists())
+    }
+
+    /// A behaviour or a profile installed here (as an install job leaves it) is said by the next look, as a process that
+    /// starts is: core's offer and node health hear of it at once, so a spawn waiting for it goes (AP4, MB-402). So is
+    /// another version, and one turned off; one that's the same says nothing.
+    #[tokio::test]
+    async fn a_behaviour_installed_or_turned_off_is_said() {
+        let dir = std::env::temp_dir().join(format!("mbn-said-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let x = demo_node(&dir, "/nowhere/python3"); // demo isn't installed: nothing of it
+        let package = |version: &str| {
+            let root = dir.join("ext/karpathy").join(version);
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(
+                root.join("extension.toml"),
+                format!(
+                    "[extension]\nid = \"karpathy\"\nversion = \"{version}\"\n\n[behavior]\nskill = \"SKILL.md\"\n"
+                ),
+            )
+            .unwrap();
+            std::fs::write(root.join("SKILL.md"), "Think first.").unwrap();
+        };
+        package("0.1.0");
+        // said, as start()'s loop says what follow() did: then node health reports again (changed)
+        assert_eq!(x.follow().await, ["karpathy 0.1.0 installed (a behaviour)"]);
+        assert!(x.follow().await.is_empty(), "the same: nothing");
+        package("0.2.0");
+        assert_eq!(x.follow().await, ["karpathy 0.2.0 installed (a behaviour)"]);
+        std::fs::create_dir_all(dir.join("state/extensions")).unwrap();
+        std::fs::write(dir.join("state/extensions/enabled.json"), r#"{"off": ["karpathy"]}"#).unwrap();
+        assert_eq!(x.follow().await, ["karpathy turned off"]);
+        assert!(x.follow().await.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An extension installed here that isn't running (not started yet, or it can't start) still has its version in
+    /// node health, as core checks a dependency by it (AP4, MB-402); one that isn't installed has none.
+    #[tokio::test]
+    async fn health_says_the_version_of_one_installed_but_not_running() {
+        let dir = std::env::temp_dir().join(format!("mbn-nohost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        install_demo(&dir, "0.1.0", 10);
+        let x = demo_node(&dir, "/nowhere/python3");
+        std::fs::write(dir.join("agent.toml"), "extensions = [\"demo\", \"gone\"]\n").unwrap();
+        let parts = x.health_parts().await; // before it's started: no process for it
+        let part = |id: &str| parts.iter().find(|p| p["id"] == id).cloned().unwrap_or_else(|| panic!("{parts:?}"));
+        let demo = part("extension/demo");
+        assert_eq!(
+            (&demo["name"], &demo["version"], &demo["state"]),
+            (&json!("Demo"), &json!("0.1.0"), &json!("failing"))
+        );
+        assert_eq!(
+            demo["why"],
+            "installed on studio, but not running yet, or it can't start (the node's log says why)"
+        );
+        let gone = part("extension/gone");
+        assert_eq!((&gone["version"], &gone["state"]), (&Value::Null, &json!("failing")));
+        assert_eq!(gone["why"], "not installed on studio, or it can't start (the node's log says why)");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// MB-383: a newest version whose schema refuses the settings leaves the older one running (health

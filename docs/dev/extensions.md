@@ -164,7 +164,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | `panes[]` | `id`, `title`, `format` | no | A pane it fills: `blocks`, `board` or `page`, and `opens` (what can open it). See [panes.md](panes.md#on-the-node-the-extensions-side) |
 | `today[]` | `id`, `title`, `pane` | no | A section it adds to Today (James, thread 7945; [today.md](today.md#extensions-sections)): one of its own `blocks` `[[panes]]`, opened on `target` (a table, `{}` when left out). `id` as a pane's, once each, and the section is `ext:<extension id>/<id>`; `title` 1–60 characters; at most 8. The node reports them in `hello` and `update` (below); one that doesn't check is left out there, in the node's log with why, and never keeps the extension from running. People add the section in Edit Today |
 | `agent` | `persona`, `clients`, `description` | for a profile | An [agent profile](#agent-profiles): the persona's file in the package (Markdown, frontmatter optional), the clients it's written for (any of `claude`, `codex`, `gemini`), and the agent's description on the board (600 characters at most). Optional: `client` (the first of `clients` if not), `model`, `avatar` (an image in the package), `skills` and `memory` (folders in the package), `folder` (`~/agents/{name}`, `{name}` the handle), `resident`, and `[agent.wakes]`: `channels` (`#design`) and `schedule` (`[{at = "07:00", days = "mon-fri", prompt}]`). A profile has no `[run]`, `[behavior]`, links or files |
-| `dependencies` | `<id> = {version?, optional?, on?, why?}` | no | Other extensions it needs: a uv-style `version` range, `optional` (else a spawn waits for it), `on` (a behaviour switched on at spawn), and `why` (shown on the setup card). Any extension may have them; parsed now, checked at spawn later (AP2) |
+| `dependencies` | `<id> = {version?, optional?, why?}` | no | Other extensions it needs, by id: a uv-style `version` range, `optional` (else a spawn from it waits for it, and `pointman add` adds and installs it too), and `why` (at most 200, shown on the setup card). Any extension may have them. A behaviour is node-wide (MB-427), so depending on one means it's installed on the machine: there's no `on`. [Dependencies](#dependencies) |
 | `links[]` | `kind`, `match`, `show` | yes | How a link to the service shows in a post: a pill with the parts in `show`, in that order (James, thread 868 [1948]). `kind` is the service's name for it (`pull`), `match` what such a link looks like (`https://github.com/{owner}/{repo}/pull/{number}`). Parts: `state` (an icon, as the service draws it), `number`, `sha`, `title`, `checks` (CI: passing, failing, in progress), `lines` (+added −removed), `repo`. As with outputs, a new part is a change to the apps; an app skips a part it doesn't know |
 
 ### Outputs: the viewing half is data
@@ -281,9 +281,77 @@ rules = ["Bash(xcodebuild:*)"]
 - **Where they come from.** A profile's own repo, as every extension that isn't a service: the catalogue, the
   marketplace (kind `profile`, with its tiers) and `pointman add`. The workspace's list and the marketplace give
   its `kind` as `profile`.
-- **Later.** `[dependencies]`, `[permissions]`, `memory` and `[agent.wakes]` are parsed now and used by the
-  setup card (AP4), upgrades and memory (AP6), capabilities (AP8) and scheduled wakes (AP9). Core never names
-  one profile: all of this is the same for every one.
+- **Making one (AP2, MB-400).** `pointman agents export <name>` writes a live agent as a profile's repo, from its
+  settings: [cli.md](cli.md). [sdk/agent-template](../../sdk/agent-template) is the same layout for no agent in
+  particular, published as `pointman-ai/pointman-agent-template`. A repo has, at its root, `extension.toml`,
+  `AGENT.md` (no frontmatter needed), the face it names (`avatar.webp`, png or jpg), `skills/` and `memory/` when
+  it has them, `README.md` and an MIT `LICENSE`. With no process, its release is the tag's files, so it needs no
+  workflow. tests/test_agent_profile_files.py checks both with core's manifest.
+- **Its dependencies** hold a spawn behind a setup card until they're in place: [Dependencies](#dependencies) (AP4).
+- **Later.** `[permissions]` capabilities, `memory` and `[agent.wakes]` are parsed now and used by upgrades and
+  memory (AP6), capabilities (AP8) and scheduled wakes (AP9). Core never names one profile: all of this is the
+  same for every one.
+
+## Dependencies
+
+What an extension's `[dependencies]` need on a machine (AP4, MB-402; patchbay's interface, thread 7431 [13370]),
+in [`server/dependencies.py`](../../src/messageboard/server/dependencies.py). One level: a dependency's own are
+its own `pointman add`'s.
+
+```toml
+[dependencies]
+opendesign = { version = ">=0.1,<1", why = "Makes the designs." }    # required
+karpathy = { version = ">=0.3", optional = true }
+```
+
+**A need** is `{id, kind, required, why, version, state, tier, action, name}`, and `repo` for one found in the
+marketplace:
+
+| | |
+|---|---|
+| `kind` | from the dependency's own manifest in the workspace's catalogue: `mcp` (an `[mcp]` one), `client`, `core` (a service, GitHub), else `node` (a process, a behaviour). One of the workspace's MCP servers of that name is `mcp` too |
+| `state` | `ok`; `missing` or `outdated`, from that machine's node health: its `extension/<id>` part's `version` against the range, whatever the part's kind (one `stopped` there, turned off by `pointman remove`, is missing; a client's version is its stream node's `clients[]`, else its `client/<id>` part); `not_in_catalogue`, with the marketplace's `tier`, or when no version in the catalogue fits the range; `unsupported`, when its `platforms` leave out the machine's (the `node` health part's `platform`, as `macos-arm64`, else the OS its heartbeat says); `unconnected`, for a core service that isn't connected |
+| `action` | `add` (to the catalogue), `install` or `upgrade` (on that machine), `grant` (one of the workspace's MCP servers, to the agent), `connect` (a person's: a service's sign-in), or none |
+
+- **Not in the catalogue:** a dependency names only an id, and the marketplace keeps ids unique (patchbay,
+  [13399]), so core asks its index for that id (`extension_releases.find`: `GET /v1/marketplace/extensions?q=<id>`,
+  the card whose `id` is it, official before verified before community; two of one tier, none). The card gives
+  the `repo` the add uses, its `tier` and `kind`. The index down, the tier is unknown and the add goes by the id,
+  as `pointman add <id>` does. A wake never asks it.
+- **Spawning from a profile** (spawning.py):
+  - Its needs are the profile itself first (its `extension/<id>` part on that machine: the node refuses a spawn from a
+    profile it hasn't got; depnode, thread 7431 [13432]), then its dependencies.
+  - Nothing to set up: the spawn goes as before.
+  - With no machine named, core picks the first machine (last seen first) where every required node need is
+    `ok`, else one where none is `unsupported`, else the last seen. A required `unsupported` one refuses: "linbox
+    can't run what the loupe profile needs (resolve runs on macos-arm64, macos-x86_64): spawn it on studio".
+  - Otherwise the spawn waits in state `setup` (the job's status and the card's, whose `note` says for whom,
+    and `setup: {approvals, for}`) behind a setup card: the spawner's if they're an owner or admin (a person),
+    else one for each of the workspace's owners. The first decided closes the others.
+  - **The card** is an approval (approvals.py) of kind `setup`, asked for by core, for a day. `setup` is
+    `{profile, version, agent, machine, needs, rules, capabilities}`, each need without the keys it has no value
+    for, and its hash covers it with the card's other five keys. Its routes are exactly the calls Allow runs, in
+    order, and its limit is how many: the catalogue adds (`POST …/extensions {repo, allow_unverified}` for a
+    community publisher's), the installs on that machine (`POST …/extensions/{id}/install {nodes: [machine]}`;
+    an upgrade is one), then MCP grants (`PUT …/extensions/{id}/agents/{handle}`). A service's sign-in is the
+    person's, so it has no call. The profile's `[permissions] rules` are on the card for the person to see; the
+    node takes them from the package, as AP1 has it.
+  - **Allow**, signed on the device: core runs the calls at once, as the person, each counted on the card as a
+    node's are. The first refused ends the spawn ("its setup failed: POST … answered 404: …"). Then the spawn
+    goes once the machine's health (each report, `POST /v1/node/health`) shows every required node need `ok`;
+    an install job its node fails ends it. **Deny**, or nobody deciding in a day, ends it too, and the card says
+    why. An ended spawn's agent is off the lists, so the same `/spawn` brings it back.
+  - `pointman spawn`'s answer has `setup: {approval, for}` when it waits on a card.
+- **Optional ones still missing:** `agent.wake` carries `missing: [{id, why, how}]` for the agent's profile's
+  optional dependencies not in place on its machine (`how`: "ask an owner to run `pointman add karpathy --nodes
+  studio`", or `request_access(server="linear")` for an MCP server to grant), and the node adds a line saying how
+  to ask.
+- **`pointman add <ext>`:** `POST …/extensions/{ext}/install` answers with `needs`, once per (id, state): each with
+  `machines` (where that state holds), `added` (to the catalogue by this call), `jobs` (the installs it sent for
+  it) and `error` (why an add didn't happen). The required ones are added and installed with it, before it, where
+  it goes (every node: their scope is every node too). An install already queued or running on a machine, at the
+  same version, is that machine's job rather than a second one. A community publisher's is added only with
+  `allow_unverified` from an owner or admin, never a node's token. The optional ones are listed.
 
 ## Running an extension: the node and the process
 
@@ -364,6 +432,13 @@ shows it on its node. What the node does with it is in [`node/src/profiles.rs`](
   `pointman spawn <name>` gets the same, in `--append-system-prompt`, from the `profile` core names
   for it on this machine (`GET /v1/node/agents/{handle}?machine=`, with the node's token; a 404, as an
   older core gives, opens it without one and says so).
+- **Optional dependencies it lacks** (AP4, MB-402; thread 7431 [13370]): `agent.wake` may carry `missing`,
+  `[{id, why, how}]` (`how` in core's words). The node adds one line after the persona and before the
+  behaviours: "(Optional extensions your profile has that aren't set up for you: opendesign (makes the
+  designs): ask an owner to run `pointman add opendesign`.)". With none, nothing is added. The node reads a
+  manifest's `[dependencies]` (`version`, `optional`, `why`; [`manifest.rs`](../../node/src/extensions/manifest.rs))
+  and leaves out one it can't read, as it does an unknown field. Core checks them, at spawn and on
+  `pointman add` (cli.md).
 - **Missing:** if the profile isn't installed, is turned off or isn't a profile, the run goes ahead
   without it. Node health lists each installed profile as `extension/<id>`, kind `profile`: ok, stopped
   when it's turned off, or failing when its persona can't be read. A profile a wake asked for that isn't
@@ -883,11 +958,17 @@ node's side is [`node/src/health`](../../node/src/health).
 
 - **What it reports,** hourly, after each fix and on a `health.check` job (`POST /v1/node/health`):
   - `node`: its commit, the one core's package carries (`pointman upgrade`, MB-107), or else the HEAD
-    of the checkout it was installed from. Behind when core runs a commit it doesn't have (MB-98).
+    of the checkout it was installed from. Behind when core runs a commit it doesn't have (MB-98). Its
+    `platform` is the machine as a manifest's `platforms` names it (`macos-arm64`, `linux-x86_64`): core checks
+    a dependency's platforms against it (AP4, MB-402).
   - `client/claude`, `client/codex`, `client/gemini`: the version (an npm package's from its
     package.json), the newest from wherever it was installed from (Homebrew, npm), and whether it's
     signed in (`claude auth status`, `codex login status`; Gemini can't say).
-  - `extension/<id>`: running, failing or stopped, and one that's turned on but missing. One kept stopped
+  - `extension/<id>`: running, failing or stopped, and one that's turned on but missing. Each one installed
+    here has its `version`, whatever its kind (`extension`, `behavior`, `profile`), and so does one that isn't
+    running yet or can't start: core checks dependencies by it (AP4, MB-402). A behaviour or profile installed,
+    moved to another version or turned off is reported within seconds, as a process starting is, since a spawn
+    waits for it. One kept stopped
     by its settings (MB-383) is failing, with nothing to fix from the apps, and its `why` names the file,
     each key and what's wrong (`~/.config/pointman/extensions/dailies/config.toml: stable_seconds must be
     at least 0 (it's -1)`), or the table in agent.toml. A table there that couldn't move to its file

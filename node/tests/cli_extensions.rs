@@ -719,6 +719,122 @@ fn add_goes_where_the_extension_runs() {
     assert_eq!(cards[0]["summary"], "Sign GitHub in, for the whole workspace");
 }
 
+/// What an extension depends on (AP4, MB-402; thread 7431 [13370], [13381]): core's answer to its install says, a need
+/// per dependency and state. `pointman add` follows the jobs core sent for the required ones (this node's too: they
+/// weren't done here) and says where each went, then what's optional and not installed, and what needs a person.
+/// On this node alone, core is asked only when the package has dependencies.
+#[test]
+fn add_says_what_its_dependencies_need() {
+    let core = Core::start();
+    let m = Machine::new("deps", &core, false);
+    core.set("GET /v1/extensions", answer(200, json!([{"id": "rota", "name": "Rota", "version": "0.6.0"}])));
+    core.set("GET /v1/me", answer(200, json!({"workspaces": [{"id": "ws_1"}]})));
+    core.set("GET /v1/workspaces/ws_1/extensions", answer(200, json!([])));
+    core.set(
+        "GET /v1/workspaces/ws_1/nodes",
+        answer(
+            200,
+            json!([{"name": "studio", "machine": "studio", "online": true},
+                   {"name": "mac", "machine": "mac", "online": true}]),
+        ),
+    );
+    core.set("GET /v1/workspaces/ws_1/jobs", answer(200, json!({"items": [], "next": null})));
+    let deps = "[dependencies]\nopendesign = { version = \">=0.1,<1\", why = \"makes the designs\" }\n";
+    serve_package(&core, "rota", "Rota", "0.6.0", deps);
+    let both = json!(["studio", "mac"]);
+    let needs = json!([
+        {"id": "opendesign", "name": "Open Design", "kind": "node", "required": true, "why": "makes the designs",
+         "version": ">=0.1,<1", "state": "missing", "tier": "verified", "action": "install", "machines": both,
+         "added": true, "jobs": [{"machine": "studio", "job": "job_20"}, {"machine": "mac", "job": "job_21"}]},
+        {"id": "karpathy", "name": "Karpathy", "kind": "node", "required": true, "state": "ok", "machines": both,
+         "added": false, "jobs": []},
+        {"id": "figma", "name": "Figma", "kind": "mcp", "required": false, "why": "reads your files",
+         "state": "missing", "action": "grant", "machines": both, "added": false, "jobs": []},
+        {"id": "notes", "kind": "node", "required": true, "why": "keeps notes", "state": "not_in_catalogue",
+         "tier": "community", "action": "add", "machines": both, "added": false, "jobs": [],
+         "repo": "someone/pointman-notes",
+         "error": "an unverified publisher's: an owner adds it, confirming that (allow_unverified)"},
+        {"id": "lint", "kind": "node", "required": true, "why": null, "state": "not_in_catalogue", "tier": "verified",
+         "action": "add", "machines": both, "added": false, "jobs": [],
+         "error": "GitHub: no release in pointman-ai/pointman-lint"},
+        {"id": "github", "name": "GitHub", "kind": "core", "required": true, "state": "unconnected",
+         "action": "connect", "machines": [], "added": false, "jobs": []},
+    ]);
+    let install = |jobs: Value, needs: &Value| answer(202, json!({"extension": "rota", "jobs": jobs, "needs": needs}));
+    core.set(
+        "POST /v1/workspaces/ws_1/extensions/rota/install",
+        install(json!([{"machine": "studio", "job": "job_6"}, {"machine": "mac", "job": "job_7"}]), &needs),
+    );
+    let done = |what: &str| answer(200, json!({"status": "done", "message": what}));
+    core.set("GET /v1/workspaces/ws_1/jobs/job_7", done("Rota 0.6.0 is running on mac"));
+    core.set("GET /v1/workspaces/ws_1/jobs/job_20", done("Open Design 0.2.0 is running on studio"));
+    core.set("GET /v1/workspaces/ws_1/jobs/job_21", done("Open Design 0.2.0 is running on mac"));
+
+    let (code, out, err) = m.pointman(&["add", "rota"]);
+    assert_eq!(code, 0, "{out}{err}");
+    assert_eq!(
+        out,
+        "Rota 0.6.0 added on studio and mac\n\
+         Also added on studio and mac: Open Design, which Rota needs (makes the designs)\n\
+         Optional, not installed on studio and mac: Figma (reads your files): pointman add figma\n\
+         Needs you: notes, which Rota needs (keeps notes), is from a community publisher. Pointman hasn't checked who \
+         they are or reviewed their extensions: add it only if you trust them (pointman add someone/pointman-notes \
+         asks you on your device)\n\
+         lint, which Rota needs, couldn't be added: GitHub: no release in pointman-ai/pointman-lint\n\
+         Needs you: GitHub, which Rota needs, isn't signed in for the workspace: pointman sign-in github\n"
+    );
+    let calls = core.calls();
+    // the dependency's job for this node is followed too: it wasn't done here; the extension's own was
+    for (job, followed) in [("job_6", false), ("job_7", true), ("job_20", true), ("job_21", true)] {
+        let asked = calls.iter().any(|c| c == &format!("GET /v1/workspaces/ws_1/jobs/{job}"));
+        assert_eq!(asked, followed, "{job}: {calls:?}");
+    }
+
+    // a dependency that didn't go in: said on its node's line, and the command exits 1
+    core.set(
+        "GET /v1/workspaces/ws_1/jobs/job_21",
+        answer(200, json!({"status": "failed", "message": "core has no build of opendesign for linux-arm64"})),
+    );
+    let (code, out, _) = m.pointman(&["add", "rota"]);
+    assert_eq!(code, 1);
+    assert!(
+        out.contains(
+            "mac: adding opendesign failed: core has no build of opendesign for linux-arm64\n\
+             Also added on studio: Open Design, which Rota needs (makes the designs)\n"
+        ),
+        "{out}"
+    );
+
+    // on this node alone: core's install is asked for this node, for the needs, and its own job left (done here)
+    let here = json!([{"id": "opendesign", "name": "Open Design", "required": true, "why": "makes the designs",
+                       "state": "missing", "machines": ["studio"], "added": false,
+                       "jobs": [{"machine": "studio", "job": "job_20"}]}]);
+    core.set(
+        "POST /v1/workspaces/ws_1/extensions/rota/install",
+        install(json!([{"machine": "studio", "job": "job_8"}]), &here),
+    );
+    core.calls();
+    let out = m.ok(&["add", "rota", "--nodes", "studio"]);
+    assert_eq!(
+        out,
+        "Rota 0.6.0 added on studio\nAlso added on studio: Open Design, which Rota needs (makes the designs)\n"
+    );
+    assert_eq!(core.last("POST /v1/workspaces/ws_1/extensions/rota/install").body, json!({"nodes": ["studio"]}));
+    let calls = core.calls();
+    assert!(!calls.iter().any(|c| c.ends_with("/jobs/job_8")), "{calls:?}");
+    // with no dependencies there's nothing to ask: no install call
+    serve_package(&core, "rota", "Rota", "0.6.0", "");
+    assert_eq!(m.ok(&["add", "rota", "--nodes", "studio"]), "Rota 0.6.0 added on studio\n");
+    assert!(!core.calls().iter().any(|c| c.ends_with("/install")));
+
+    // a core from before AP4 says no needs: nothing more is said
+    core.set(
+        "POST /v1/workspaces/ws_1/extensions/rota/install",
+        answer(202, json!({"extension": "rota", "jobs": [{"machine": "mac", "job": "job_7"}]})),
+    );
+    assert_eq!(m.ok(&["add", "rota"]), "Rota 0.6.0 added on studio and mac\n");
+}
+
 /// A client the workspace's catalogue hasn't got (taken out, or never put in): `pointman add codex` brings in its
 /// pointman-codex repo's release first, as `pointman add rota` does rota's, then sends the jobs (thread 9921
 /// [12842]). One the catalogue has goes straight to the jobs.

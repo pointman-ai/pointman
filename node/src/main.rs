@@ -391,6 +391,20 @@ enum AgentsCmd {
     },
     /// Out of this node's wake.toml
     Remove { handle: Option<String> },
+    /// An agent as an agent profile's repo, to write its persona and release (MB-400): extension.toml from its
+    /// settings (read as you), its face, AGENT.md, README and licence
+    Export {
+        /// Its name on the board
+        name: String,
+        /// A new or empty folder [default: ./pointman-<id>]
+        folder: Option<PathBuf>,
+        /// The GitHub account that publishes it [default: one to fill in]
+        #[arg(long)]
+        publisher: Option<String>,
+        /// The profile's id [default: its name, a `-` as `_`]
+        #[arg(long)]
+        id: Option<String>,
+    },
 }
 // (end of P2)
 
@@ -808,6 +822,9 @@ fn main() -> Result<()> {
             },
             socket.as_deref(),
         ),
+        Cmd::Agents(AgentsArgs { cmd: AgentsCmd::Export { name, folder, publisher, id } }) => {
+            cli::profile::export(&name, folder.as_deref(), publisher.as_deref(), id.as_deref())
+        }
         Cmd::Agents(AgentsArgs { cmd: AgentsCmd::Restart { names, outdated, dry_run, status, cancel, socket } }) => {
             cli::agents::restart_here(
                 &cli::agents::Restart { names: &names, dry_run, status, cancel, outdated },
@@ -819,7 +836,10 @@ fn main() -> Result<()> {
                 AgentsCmd::List => ("list", None, None, None),
                 AgentsCmd::Add { handle, dir, model } => ("add", handle.as_deref(), dir.as_deref(), model.as_deref()),
                 AgentsCmd::Remove { handle } => ("remove", handle.as_deref(), None, None),
-                AgentsCmd::Register { .. } | AgentsCmd::Move { .. } | AgentsCmd::Restart { .. } => {
+                AgentsCmd::Register { .. }
+                | AgentsCmd::Move { .. }
+                | AgentsCmd::Restart { .. }
+                | AgentsCmd::Export { .. } => {
                     unreachable!("matched above")
                 }
             };

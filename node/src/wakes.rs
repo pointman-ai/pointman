@@ -375,6 +375,9 @@ pub struct Wake {
     /// The profile it was spawned from (AP1, MB-399): its persona goes ahead of the behaviours, and its rules
     /// into its runs' tools (profiles.rs).
     pub profile: Option<String>,
+    /// Its profile's optional dependencies that aren't set up for it (AP4, MB-402): one line in the prompt says how
+    /// to ask for each (profiles.rs).
+    pub missing: Vec<crate::profiles::Missing>,
     /// Folders the session may read: its profile's skills, behaviours' files (`--add-dir`).
     pub add_dirs: Vec<PathBuf>,
     /// MCP servers granted to the agent (mcp_access.py): the claude.ai connectors it may load.
@@ -464,6 +467,10 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         Some(Value::String(id)) => Some(id.clone()).filter(|id| !id.is_empty()),
         Some(_) => return Err("profile: an extension id, or null".into()),
     };
+    let (missing, left_out) = crate::profiles::parse_missing(p.get("missing"))?;
+    for why in left_out {
+        warn!("agent.wake: @{handle}'s {why}: left out");
+    }
     let mcp_servers: Vec<String> = match p.get("mcp_servers") {
         None | Some(Value::Null) => Vec::new(),
         Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).map(str::to_string).collect(),
@@ -493,6 +500,7 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
         resume,
         prompt,
         profile,
+        missing,
         add_dirs: Vec::new(),
         mcp_servers,
         mcp_records,
@@ -951,6 +959,7 @@ impl Launched {
             resume: true,
             prompt: "(restarted)".into(),
             profile: self.profile.clone(),
+            missing: Vec::new(),
             add_dirs: Vec::new(),
             mcp_servers: self.connectors.clone(),
             mcp_records: self.records.clone(),
@@ -1028,6 +1037,7 @@ impl MoveSpec {
             // argv's first argument, which resume_argv drops: a moved session starts with no prompt
             prompt: "(moved)".into(),
             profile: None,
+            missing: Vec::new(),
             add_dirs: Vec::new(),
             mcp_servers: self.mcp_servers.clone(),
             mcp_records: self.mcp_records.clone(),
@@ -1658,12 +1668,16 @@ impl Waker {
         allow.apply_to(&mut wake)?;
         // its profile's persona first (AP1, MB-399): the agent's own, so only its runs get it, and its rules; the run
         // goes ahead without one this node lacks
-        let persona = crate::profiles::add(
+        let mut persona = crate::profiles::add(
             &wake.prompt,
             wake.profile.as_deref(),
             &self.opts.extensions_dir,
             &self.opts.extension_state,
         );
+        // then its optional dependencies that aren't set up for it, and how to ask (AP4, MB-402)
+        if let Some(line) = crate::profiles::missing_line(&wake.missing) {
+            persona.prompt.push_str(&format!("\n\n{line}\n"));
+        }
         {
             let mut missing = self.missing_profiles.lock().unwrap();
             match &persona.missing {
@@ -3196,6 +3210,23 @@ mod tests {
     fn the_nodes_extensions_not_the_agents_behaviours() {
         // core's list of an agent's behaviours goes unread: the node's own are every run's (thread 6914 [9835])
         assert!(parse_wake(&with("behaviors", json!(["karpathy", 3]))).is_ok());
+    }
+
+    #[test]
+    fn a_wake_carries_what_its_profile_is_missing() {
+        assert_eq!(parse_wake(&wake_params()).unwrap().missing, []);
+        let w = parse_wake(&with(
+            "missing",
+            json!([{"id": "opendesign", "why": "makes the designs", "how": "ask an owner"}, {"id": "../x"}]),
+        ))
+        .unwrap();
+        let want = crate::profiles::Missing {
+            id: "opendesign".into(),
+            why: "makes the designs".into(),
+            how: "ask an owner".into(),
+        };
+        assert_eq!(w.missing, [want], "one that isn't an extension is left out, and the wake goes ahead");
+        assert!(parse_wake(&with("missing", json!({"id": "x"}))).unwrap_err().contains("missing"));
     }
 
     #[test]

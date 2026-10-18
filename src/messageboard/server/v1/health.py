@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, Response
 
 from ...env import env
-from .. import audit, extension_releases, github_evidence, idle, node_binding, node_health, otel, sessions
+from .. import audit, extension_releases, github_evidence, idle, node_binding, node_health, otel, sessions, spawning
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, iso, workspace
 from .models import HealthCheck, HealthFix, HealthJobOut, NodeHealthOut, NodeHealthReport
@@ -72,7 +72,9 @@ def node_report(body: NodeHealthReport, p=Depends(node), c: sqlite3.Connection =
     except node_binding.Mismatch as e:
         raise ApiError(403, "forbidden", str(e)) from None
     with core_db.transaction(c):
-        errors(lambda: node_health.report(c, audit.workspace_of(c, p.member_id), machine, body.parts))
+        ws = audit.workspace_of(c, p.member_id)
+        errors(lambda: node_health.report(c, ws, machine, body.parts))
+        spawning.release(c, ws, machine)     # a spawn waiting on its setup goes once what it needs is here
     # the commit core runs (None from a checkout): the node checks it against its own history, and says
     # itself whether it's behind (thread 2484 [2657]); and the Rust `pointman` builds core has, by platform,
     # so a Rust node can tell whether it runs core's without fetching it (MB-350)

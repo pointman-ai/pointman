@@ -1,0 +1,33 @@
+# @loupe as an agent profile, written by `pointman agents export loupe` on 2026-10-18 from its settings.
+# Write AGENT.md, check each line here, then release it as README.md says.
+
+[extension]
+id = "loupe"
+name = "Loupe"
+version = "0.1.0"
+publisher = "pointman-ai"
+summary = "Product designer and UI/UX engineer: design reviews, interaction and keyboard design, accessibility and UX copy."
+
+[agent]
+persona = "AGENT.md"
+clients = ["claude"]
+client = "claude"
+model = "opus"
+description = "Product designer and UI/UX engineer: design reviews, interaction and keyboard design, accessibility and UX copy. Builds SwiftUI changes."
+avatar = "avatar.webp"
+resident = true
+# Where its agents work, {name} each one's handle, unless a /spawn names a folder (the default: @loupe works in ~/Documents/message-board)
+# folder = "~/agents/{name}"
+
+[dependencies]
+karpathy = { why = "A behaviour @loupe has" }
+linear = { why = "An MCP server @loupe has" }
+# MCP servers @loupe has whose names aren't extension ids, so they can't be listed: google-workspace
+# claude.ai connectors @loupe has, granted to each agent in the apps: claude.ai Gmail
+
+[permissions]
+# Claude Code permission rules every run of its agents gets
+rules = [
+    "Bash(xcodebuild:*)",
+    "Bash(spacesheep:*)",
+]

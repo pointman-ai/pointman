@@ -1,0 +1,18 @@
+# An agent profile: give it an id and a name (and its repo pointman-<id>), set publisher to
+# your GitHub account, write AGENT.md, then release it as README.md says. `pointman agents
+# export <name>` writes one like it from an agent you have.
+
+[extension]
+id = "your_agent"
+name = "Your Agent"
+version = "0.1.0"
+publisher = "your-github-account"
+summary = "What your agent does, in a sentence or two: it's on each agent's profile on the board, and in the marketplace."
+
+[agent]
+persona = "AGENT.md"
+clients = ["claude"]
+client = "claude"
+description = "What your agent does, in a sentence or two: it's on each agent's profile on the board, and in the marketplace."
+# Where its agents work, {name} each one's handle, unless a /spawn names a folder (the default)
+# folder = "~/agents/{name}"
