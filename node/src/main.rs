@@ -190,10 +190,13 @@ enum Cmd {
     /// Same as /spawn: a new agent, or a despawned one brought back; one on this node opens here (was node open)
     Spawn {
         name: String,
-        /// A new agent's type (one brought back keeps its own); the agent profile it's from; which node [default:
-        /// this one]; where it works, starting with ~ or / [default: ~/agents/<name>]
-        #[arg(value_name = "[claude|codex|gemini] [profile] [node] [~/folder]")]
+        /// A new agent's type (one brought back keeps its own); which node [default: this one]; where it works,
+        /// starting with ~ or / [default: ~/agents/<name>]
+        #[arg(value_name = "[claude|codex|gemini] [node] [~/folder]")]
         rest: Vec<String>,
+        /// The agent profile it's made from: its client and model, unless the type names others
+        #[arg(long, value_name = "PROFILE")]
+        profile: Option<String>,
         /// Which node, as a flag
         #[arg(long)]
         node: Option<String>,
@@ -845,9 +848,13 @@ fn main() -> Result<()> {
             };
             cli::setup::agents_here(&cli::setup::Agents { action, handle, dir, model })
         }
-        Cmd::Spawn { name, rest, node, no_open } => {
-            cli::setup::spawn_here(&cli::setup::Spawn { name: &name, rest: &rest, node: node.as_deref(), no_open })
-        }
+        Cmd::Spawn { name, rest, profile, node, no_open } => cli::setup::spawn_here(&cli::setup::Spawn {
+            name: &name,
+            rest: &rest,
+            profile: profile.as_deref(),
+            node: node.as_deref(),
+            no_open,
+        }),
         Cmd::Despawn { name } => cli::setup::despawn_here(&name),
         // (end of P2)
         // P3 (MB-332)

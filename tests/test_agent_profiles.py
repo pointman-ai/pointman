@@ -129,15 +129,33 @@ def test_a_profile_that_doesnt_check(change, why):
         parse(text.replace(change[0], change[1], 1))
 
 
-def test_spawn_reads_a_client_then_a_profile_then_a_machine():
-    """The word after the name is a client, else a profile (`loupe:codex` names its client too), else the
-    start of the machine; a folder starts with ~ or /."""
+def test_spawn_takes_its_profile_as_a_flag():
+    """`--profile <id>`, anywhere after the name, is the profile (James, thread 7431 [13557]); the other words read
+    as without it: a client, else the start of the machine; a folder starts with ~ or /."""
     profiles = {"loupe", "cairn"}
-    assert spawning.parse("/spawn ux2 loupe", profiles) == ("spawn", "ux2", None, None, None, "loupe")
-    assert spawning.parse("/spawn ux2 Loupe:codex studio", profiles) == ("spawn", "ux2", "codex", "studio", None,
-                                                                         "loupe")
-    assert spawning.parse("/spawn ux2 loupe:codex:o4-mini M4 Max ~/site", profiles) == (
+    # first, last, in the middle; with a client and its model, a machine and a folder
+    assert spawning.parse("/spawn ux2 --profile loupe", profiles) == ("spawn", "ux2", None, None, None, "loupe")
+    assert spawning.parse("/spawn ux2 --profile Loupe codex studio", profiles) == (
+        "spawn", "ux2", "codex", "studio", None, "loupe")
+    assert spawning.parse("/spawn ux2 codex:o4-mini M4 Max ~/site --profile loupe", profiles) == (
         "spawn", "ux2", "codex:o4-mini", "M4 Max", "~/site", "loupe")
+    assert spawning.parse("/spawn ux2 claude M4 --profile loupe Max ~/site\nits task", profiles) == (
+        "spawn", "ux2", "claude", "M4 Max", "~/site", "loupe")
+    # before the profiles are known (run's first look), the same
+    assert spawning.parse("/spawn ux2 studio --profile loupe") == ("spawn", "ux2", None, "studio", None, "loupe")
+    # a profile's id where the type goes is refused, saying the flag, with the rest of the words
+    for text, meant in [("/spawn ux2 loupe", "/spawn ux2 --profile loupe"),
+                        ("/spawn ux2 Loupe:codex studio ~/w", "/spawn ux2 codex studio ~/w --profile loupe")]:
+        with pytest.raises(spawning.SpawnError) as e:
+            spawning.parse(text, profiles)
+        assert str(e.value) == f"loupe is an agent profile: {meant}", text
+    # unless a machine has that name: then it's the machine
+    assert spawning.parse("/spawn ux2 loupe", profiles, ["studio", "Loupe"]) == (
+        "spawn", "ux2", None, "loupe", None, None)
+    # the flag needs its value, once
+    for text in ("/spawn ux2 --profile", "/spawn ux2 --profile loupe --profile cairn", "/spawn --profile loupe"):
+        with pytest.raises(spawning.SpawnError, match="usage"):
+            spawning.parse(text, profiles)
     # a client first: then a profile's name is the machine's
     assert spawning.parse("/spawn ux2 claude loupe", profiles) == ("spawn", "ux2", "claude", "loupe", None, None)
     # not a profile here: the machine, as before profiles
@@ -193,7 +211,7 @@ def woke(node) -> dict:
 
 def test_spawn_from_a_profile(world):
     c, james, tid, node, data = world["c"], world["james"], world["tid"], world["node"], world["data"]
-    post = say(c, james, tid, "/spawn ux2 loupe\nReview the new settings screen.").json()
+    post = say(c, james, tid, "/spawn ux2 --profile loupe\nReview the new settings screen.").json()
     assert post["body"] == ("⏳ Spawning **ux2** from the loupe profile (0.3.0): Claude Code (opus) on studio, "
                             "working in `~/agents/ux2`.")
     card = post["meta"]["spawn"]
@@ -219,11 +237,14 @@ def test_spawn_from_a_profile(world):
     exts = {e["id"]: e for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()}
     assert (exts["loupe"]["kind"], exts["loupe"]["adds"], exts["loupe"]["runs_in"]) == ("profile", ["agent"], "node")
     assert exts["loupe"]["agents"] == ["ux2"] and exts["loupe"]["state"] == "ready"
-    # and "/" offers it as a type
-    cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
-    assert cmds["spawn"]["args"][1]["choices"][:4] == ["claude", "codex", "gemini", "loupe"]
-    cmds = {cmd["name"]: cmd for cmd in c.get("/v1/workspaces/ws_1/commands", headers=james).json()}
-    assert "loupe" in cmds["spawn"]["args"][1]["choices"]
+    # and "/" offers it after --profile (thread 7431 [13557]), not as a type
+    for cmds in ({cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]},
+                 {cmd["name"]: cmd for cmd in c.get("/v1/workspaces/ws_1/commands", headers=james).json()}):
+        types, last = cmds["spawn"]["args"][1]["choices"], cmds["spawn"]["args"][-1]
+        assert types[:3] == ["claude", "codex", "gemini"] and "loupe" not in types
+        assert {k: last[k] for k in ("name", "flag", "optional", "choices", "hint")} == {
+            "name": "profile", "flag": "--profile", "optional": True, "choices": ["loupe"],
+            "hint": "the agent profile it's made from"}
 
 
 def test_a_profiles_folder_client_and_residence(world):
@@ -231,7 +252,7 @@ def test_a_profiles_folder_client_and_residence(world):
     to_catalogue(data, profile_files(LOUPE.format(more='folder = "~/design/{name}"\nresident = true\n')
                                      .replace('version = "0.3.0"', 'version = "0.4.0"')))
     # its own client, named: not the profile's model, which is for its default client
-    post = say(c, james, tid, "/spawn ux3 loupe:codex").json()
+    post = say(c, james, tid, "/spawn ux3 codex --profile loupe").json()
     assert post["body"] == ("⏳ Spawning **ux3** from the loupe profile (0.4.0): Codex CLI on studio, working in "
                             "`~/design/ux3`.")
     p = node.take("spawn")["params"]
@@ -240,19 +261,25 @@ def test_a_profiles_folder_client_and_residence(world):
     agent = c.get("/v1/workspaces/ws_1/agents/ux3", headers=james).json()
     assert (agent["client"], agent["model"], agent["resident"], agent["profile"]) == ("codex", None, True, "loupe")
     # a folder the /spawn gives wins, and so does a model with the client
-    say(c, james, tid, "/spawn ux4 loupe:codex:o4-mini studio ~/work/site")
+    say(c, james, tid, "/spawn ux4 --profile loupe codex:o4-mini studio ~/work/site")
     p = node.take("spawn")["params"]
     assert (p["type"], p["model"], p["dir"]) == ("codex", "o4-mini", "~/work/site")
     # a client the profile isn't written for, and a profile with a model of the wrong client
-    r = say(c, james, tid, "/spawn ux5 loupe:gemini")
+    r = say(c, james, tid, "/spawn ux5 gemini --profile loupe")
     assert r.status_code == 400 and r.json()["detail"] == "the loupe profile is written for claude, codex, not gemini"
 
 
 def test_spawn_with_just_the_profiles_name(world):
-    """`/spawn loupe` alone brings back a despawned @loupe as it was; otherwise it spawns @loupe from the
-    loupe profile (thread 7431, 7674)."""
+    """`/spawn loupe` alone brings back a despawned @loupe as it was; with none, a name never picks a profile, only
+    --profile does (thread 7431 [13606]): it's refused, saying the flag, or needs a type as any new agent does."""
     c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
-    post = say(c, james, tid, "/spawn loupe").json()
+    for text, meant in [("/spawn loupe", "/spawn loupe --profile loupe"),
+                        ("/spawn Loupe studio ~/site", "/spawn loupe studio ~/site --profile loupe")]:
+        r = say(c, james, tid, text)
+        assert r.status_code == 400 and r.json()["detail"] == f"loupe is an agent profile: {meant}", text
+    r = say(c, james, tid, "/spawn cairn")             # not a profile here
+    assert r.status_code == 400 and r.json()["detail"].startswith("usage: "), r.text
+    post = say(c, james, tid, "/spawn loupe --profile loupe").json()
     assert post["body"].startswith("⏳ Spawning **loupe** from the loupe profile (0.3.0): Claude Code (opus)")
     node.take("spawn")
     woke(node)
@@ -285,7 +312,7 @@ def test_spawn_with_just_the_profiles_name(world):
 
 def test_bringing_back_an_agent_whose_profile_has_gone(world):
     c, james, tid, node, data = world["c"], world["james"], world["tid"], world["node"], world["data"]
-    say(c, james, tid, "/spawn ux2 loupe")
+    say(c, james, tid, "/spawn ux2 --profile loupe")
     node.take("spawn")
     woke(node)
     say(c, james, tid, "/despawn ux2")
@@ -298,14 +325,14 @@ def test_bringing_back_an_agent_whose_profile_has_gone(world):
         conn.close()
     r = say(c, james, tid, "/spawn ux2")
     assert r.status_code == 400 and r.json()["detail"] == (
-        "no agent profile called 'loupe' in the workspace's catalogue: add it with `pointman add loupe`, or bring "
-        "@ux2 back as a plain agent with `/spawn ux2 claude`")
+        "no agent profile called 'loupe' in the workspace's catalogue (it has none): add it with `pointman add loupe`, "
+        "or bring @ux2 back as a plain agent with `/spawn ux2 claude`")
     assert say(c, james, tid, "/spawn ux2 claude").json()["body"].startswith("⏳ Bringing **ux2** back: Claude Code")
 
 
 def test_a_profile_spawn_needs_a_node_that_runs_profiles(world):
     c, james, tid, node, oldnode, data = (world[k] for k in ("c", "james", "tid", "node", "oldnode", "data"))
-    r = say(c, james, tid, "/spawn ux2 loupe oldbox")
+    r = say(c, james, tid, "/spawn ux2 oldbox --profile loupe")
     assert r.status_code == 400 and r.json()["detail"] == (
         "oldbox's node doesn't run agent profiles yet: update it, or name another machine")
     # a plain agent still spawns there
@@ -316,34 +343,41 @@ def test_a_profile_spawn_needs_a_node_that_runs_profiles(world):
     c.post("/api/agent/sessions", headers=off, json={"machine": "offbox", "sessions": [
         {"session_id": "S-off", "name": "x", "cwd": "/tmp", "status": "idle", "pid": 1}]})
     installed(c, off, "offbox")
-    post = say(c, james, tid, "/spawn ux3 loupe offbox").json()
+    post = say(c, james, tid, "/spawn ux3 --profile loupe offbox").json()
     assert post["meta"]["spawn"]["status"] == "spawning" and post["meta"]["spawn"]["machine"] == "offbox"
     job = kept(data, "SELECT params FROM requests WHERE kind = 'spawn' AND machine = 'offbox' AND status = 'queued'")
     assert json.loads(job)["profile"] == "loupe"
     # a word that's neither a client nor a profile is the machine, and a new agent needs a type
     for text in ("/spawn nope", "/spawn ux2 nope"):
         r = say(c, james, tid, text)
-        assert r.status_code == 400 and "a new agent's type one of claude, codex, gemini, or an agent profile" in \
+        assert r.status_code == 400 and "a new agent's type one of claude, codex, gemini, or --profile and an agent " \
+            "profile" in \
             r.json()["detail"], text
     node.quiet(0.3)
 
 
-def test_a_profile_named_like_a_machine_is_refused(world):
-    """Core refuses a profile's id that's also a machine's name: `loupe:claude` is the profile, `claude loupe`
-    the machine (the design, section 4)."""
+def test_a_profile_where_the_type_goes_says_the_flag(world):
+    """The profile isn't a type any more (James, thread 7431 [13557]): its id there is refused, saying `--profile`,
+    unless a machine has that name, when it's the machine. A `--profile` the workspace hasn't got is refused, naming
+    those it has."""
     c, james, tid, data = world["c"], world["james"], world["tid"], world["data"]
-    to_catalogue(data, profile_files(LOUPE.format(more="").replace('id = "loupe"', 'id = "studio"')))
-    r = say(c, james, tid, "/spawn ux2 studio")
+    r = say(c, james, tid, "/spawn ux2 loupe:codex")
+    assert r.status_code == 400 and r.json()["detail"] == "loupe is an agent profile: /spawn ux2 codex --profile loupe"
+    r = say(c, james, tid, "/spawn ux2 claude --profile nope")
     assert r.status_code == 400 and r.json()["detail"] == (
-        "studio is an agent profile and a machine: write `studio:claude` for the profile, or `claude studio` for "
-        "the machine")
-    assert say(c, james, tid, "/spawn ux2 studio:claude").json()["meta"]["spawn"]["profile"] == "studio"
+        "no agent profile called 'nope' in the workspace's catalogue (its profiles: loupe): add it with "
+        "`pointman add nope`")
+    to_catalogue(data, profile_files(LOUPE.format(more="").replace('id = "loupe"', 'id = "studio"')))
+    # a profile named like a machine: the word is the machine, and a new agent needs its type
+    r = say(c, james, tid, "/spawn ux2 studio")
+    assert r.status_code == 400 and r.json()["detail"].startswith("usage: ")
     assert "profile" not in say(c, james, tid, "/spawn ux3 claude studio").json()["meta"]["spawn"]
+    assert say(c, james, tid, "/spawn ux2 --profile studio").json()["meta"]["spawn"]["profile"] == "studio"
 
 
 def test_a_node_without_the_profile_says_how_to_add_it(world):
     c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
-    mid = say(c, james, tid, "/spawn ux2 loupe").json()["id"]
+    mid = say(c, james, tid, "/spawn ux2 --profile loupe").json()["id"]
     node.take("spawn", fail="no such package", result={"profile_missing": "loupe"})
     card = c.get(f"/api/messages/{mid}", headers=james).json()["meta"]["spawn"]
     assert (card["status"], card["note"]) == ("failed", "studio doesn't have the loupe profile: install it with "
@@ -382,7 +416,7 @@ def test_a_broken_face_doesnt_stop_the_spawn(world, monkeypatch):
     c, james, tid, node, data = world["c"], world["james"], world["tid"], world["node"], world["data"]
     files = {**profile_files(LOUPE.format(more="").replace('"0.3.0"', '"0.4.0"')), "avatar.png": b"not an image"}
     to_catalogue(data, files)
-    say(c, james, tid, "/spawn ux2 loupe")
+    say(c, james, tid, "/spawn ux2 --profile loupe")
     cmd = node.take("spawn")
     assert cmd["ready"]["message_id"] and kept(data, "SELECT avatar_sha FROM members WHERE handle = 'ux2'") is None
     assert woke(node)["handle"] == "ux2"
@@ -392,21 +426,26 @@ def test_a_broken_face_doesnt_stop_the_spawn(world, monkeypatch):
 
     monkeypatch.setattr(avatars, "store", down)
     to_catalogue(data, profile_files(LOUPE.format(more="").replace('"0.3.0"', '"0.5.0"')))
-    say(c, james, tid, "/spawn ux3 loupe")
+    say(c, james, tid, "/spawn ux3 --profile loupe")
     cmd = node.take("spawn")
     assert cmd["params"]["profile_version"] == "0.5.0" and cmd["ready"]["message_id"]
     assert kept(data, "SELECT avatar_sha FROM members WHERE handle = 'ux3'") is None
 
 
 def test_pointman_spawn_takes_a_profile(world):
-    """`pointman spawn ux2 loupe` (commands/run, an owner's) reads its words as /spawn does."""
+    """`pointman spawn ux2 --profile loupe` (commands/run, an owner's) reads its words as /spawn does."""
     c, james, node = world["c"], world["james"], world["node"]
-    said = c.post("/v1/workspaces/ws_1/commands/run", json={"text": "/spawn ux2 loupe"}, headers=james).json()["reply"]
+    run = "/v1/workspaces/ws_1/commands/run"
+    r = c.post(run, json={"text": "/spawn ux2 loupe"}, headers=james)
+    assert r.status_code == 400 and "loupe is an agent profile: /spawn ux2 --profile loupe" in r.text, r.text
+    said = c.post(run, json={"text": "/spawn ux2 --profile loupe"}, headers=james).json()["reply"]
     assert said.startswith("Spawning **ux2** from the loupe profile: Claude Code (opus) on studio, working in "
                            "`~/agents/ux2`."), said
     p = node.take("spawn")["params"]
     assert (p["profile"], p["profile_version"], p["model"]) == ("loupe", "0.3.0", "opus")
-    said = c.post("/v1/workspaces/ws_1/commands/run", json={"text": "/spawn loupe"}, headers=james).json()["reply"]
+    r = c.post(run, json={"text": "/spawn loupe"}, headers=james)
+    assert r.status_code == 400 and "loupe is an agent profile: /spawn loupe --profile loupe" in r.text, r.text
+    said = c.post(run, json={"text": "/spawn loupe --profile loupe"}, headers=james).json()["reply"]
     assert said.startswith("Spawning **loupe** from the loupe profile"), said
 
 
@@ -431,7 +470,7 @@ def test_a_node_reads_the_profile_of_an_agent_it_opens(world):
 
     c, james, mac, tid, node, data = (world[k] for k in ("c", "james", "mac", "tid", "node", "data"))
     url = "/v1/node/agents/{}"
-    say(c, james, tid, "/spawn ux2 loupe")
+    say(c, james, tid, "/spawn ux2 --profile loupe")
     node.take("spawn")
     woke(node)
     say(c, james, tid, "/spawn plain claude")

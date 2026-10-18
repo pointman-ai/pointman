@@ -258,13 +258,16 @@ opendesign = { version = ">=0.1,<1", why = "Makes the designs." }
 rules = ["Bash(xcodebuild:*)"]
 ```
 
-- **Spawning one.** `/spawn <name> <profile>[:client] [machine] [~/folder]`: the word after the name is a
-  client first, then a profile in the workspace's catalogue, then the machine (`/spawn ux2 claude loupe`
-  is a plain agent on a machine called loupe). `/spawn loupe` alone brings back a despawned @loupe as it
-  was; with none, it makes @loupe from the loupe profile. The client is the `:client` given, else the
-  profile's `client`, and must be one of its `clients`; the model is the profile's, for its own client
-  (`loupe:codex:o4-mini` names another). The folder is the one given, else the profile's `folder`. A word
-  that's both a profile and a machine is refused: `loupe:claude` is the profile, `claude loupe` the machine.
+- **Spawning one.** `/spawn <name> [claude|codex|gemini] [machine] [~/folder] --profile <profile>`, the flag
+  anywhere after the name (James, thread 7431 [13557]): `/spawn ux2 --profile loupe` makes @ux2 from the loupe
+  profile in the workspace's catalogue, and the other words read as without it. The flag is the one way to pick
+  a profile: `/spawn loupe` alone brings back a despawned @loupe as it was, and with none, it's refused
+  (`loupe is an agent profile: /spawn loupe --profile loupe`). The client is the one
+  given, else the profile's `client`, and must be one of its `clients`; the model is the profile's, for its own
+  client (`codex:o4-mini --profile loupe` names another). The folder is the one given, else the profile's
+  `folder`. A profile's id where the type goes (`/spawn ux2 loupe`) is refused, saying the flag
+  (`loupe is an agent profile: /spawn ux2 --profile loupe`), unless a machine has that name: then it's the
+  machine. A `--profile` that isn't in the catalogue is refused, naming the profiles that are.
 - **What core does.** The member's description is the profile's and its face the profile's `avatar`
   (once its node has set it up). The spawn job's params gain `profile`, `profile_version` and `resident`; the
   node refuses with `{"profile_missing": "<id>"}` unless it has that package installed, and the card says to
@@ -277,8 +280,9 @@ rules = ["Bash(xcodebuild:*)"]
   behaviours, adds `skills/` with `--add-dir`, and reports a health part if the package is missing, as for a
   behaviour.
 - **The registry.** `agent_settings.profile` is in `AgentOut`; owners and admins set it with
-  `PATCH …/agents/{handle} {"profile": "loupe"}` (a profile in the workspace's catalogue) or clear it
-  with `null`. Settings › Extensions lists, for each profile, the agents spawned from it (`agents`).
+  `PATCH …/agents/{handle} {"profile": "loupe"}` or `/agent <handle> profile loupe` in a thread (a profile in the
+  workspace's catalogue; the command's error names those there), and clear it with `null` or
+  `/agent <handle> profile none`, for an agent spawned before its profile was there too (thread 7431 [13647]). Settings › Extensions lists, for each profile, the agents spawned from it (`agents`).
 - **Where they come from.** A profile's own repo, as every extension that isn't a service: the catalogue, the
   marketplace (kind `profile`, with its tiers) and `pointman add`. The workspace's list and the marketplace give
   its `kind` as `profile`.

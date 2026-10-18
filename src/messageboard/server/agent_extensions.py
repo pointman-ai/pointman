@@ -2,7 +2,9 @@
 PUT /v1/workspaces/{ws}/extensions/{name}/agents/{handle} (`pm grant`), taken away with its DELETE (`pm revoke`), or
 `/agent <name> add|remove <extension>` in a thread. `/agent <name>` alone says what it has. `/agent <name> notes <text>`
 sets the workspace's notes for it (agent_registry.py; AP6, MB-404), which its node adds after its persona; with no text
-it clears them.
+it clears them. `/agent <name> profile <id>` sets the agent profile it's from (one in the workspace's catalogue), as
+PATCH …/agents/{handle} {"profile": …} does, and `none` clears it (loupe, thread 7431 [13647]): an agent that wasn't
+spawned from one gets its persona from its next run.
 
 An agent's own are its behaviours (guidance its node adds to that agent's runs: the registry's `behaviors`), the
 workspace's MCP servers (mcp_servers.py: a grant puts it on that server's `agents`, as Allow does) and claude.ai
@@ -16,7 +18,7 @@ from __future__ import annotations
 
 from . import agent_registry, audit, board, ext_scope, extension_releases, mcp_servers
 
-USAGE = "/agent <name> [add|remove <extension> | notes <text>]"
+USAGE = "/agent <name> [add|remove <extension> | notes <text> | profile <id|none>]"
 
 
 class Missing(LookupError):
@@ -26,7 +28,8 @@ class Missing(LookupError):
 def parse(text: str) -> tuple[str, str, str | None] | None:
     """'/agent cairn add karpathy' -> ('cairn', 'add', 'karpathy'); '/agent cairn' -> ('cairn', 'list',
     None); '/agent cairn notes Ship on Fridays.' -> ('cairn', 'notes', 'Ship on Fridays.'), the text as written,
-    lines and all ('' clears them); None if the post isn't /agent."""
+    lines and all ('' clears them); '/agent cairn profile cairn' -> ('cairn', 'profile', 'cairn') ('none' clears
+    it); None if the post isn't /agent."""
     parts = (text or "").strip().split()
     if not parts or parts[0].lower() != "/agent":
         return None
@@ -35,7 +38,7 @@ def parse(text: str) -> tuple[str, str, str | None] | None:
     if len(parts) >= 3 and parts[2].lower() == "notes":
         rest = (text or "").strip()[len(parts[0]):].lstrip()[len(parts[1]):].lstrip()[len(parts[2]):]
         return parts[1].lstrip("@").lower(), "notes", rest.strip()
-    if len(parts) != 4 or parts[2].lower() not in ("add", "remove"):
+    if len(parts) != 4 or parts[2].lower() not in ("add", "remove", "profile"):
         raise board.BoardError(f"usage: {USAGE}")
     return parts[1].lstrip("@").lower(), parts[2].lower(), parts[3].lower()
 
@@ -44,6 +47,12 @@ def behaviours(registry, conn, workspace_id: int) -> list[str]:
     """The workspace's behaviours, by id: the packaged extensions an agent is granted."""
     return sorted(i for i, (m, _source) in extension_releases.manifests(registry, conn, workspace_id=workspace_id).items()
                   if m.behavior is not None)
+
+
+def profiles(registry, conn, workspace_id: int) -> list[str]:
+    """The workspace's agent profiles, by id: what an agent can be from."""
+    return sorted(i for i, (m, _source) in extension_releases.manifests(registry, conn, workspace_id=workspace_id).items()
+                  if m.agent is not None)
 
 
 def agents(conn, workspace_id: int) -> list[str]:
@@ -125,19 +134,47 @@ def notes(conn, p, workspace_id: int, handle: str, text: str) -> str:
         f"**{handle}** has no notes from the workspace now."
 
 
+def profile(conn, registry, p, workspace_id: int, handle: str, name: str) -> str:
+    """`/agent <name> profile <id>`, as person `p` (inside the caller's transaction): the agent profile it's from
+    set, as PATCH …/agents/{handle} sets it (one in the workspace's catalogue), or cleared with `none`, audited as a
+    PATCH is. What to tell them."""
+    may(conn, p, workspace_id)
+    if handle not in agents(conn, workspace_id):
+        raise Missing(f"there's no agent @{handle} here")
+    name = None if name == "none" else name
+    there = profiles(registry, conn, workspace_id)
+    if name is not None and name not in there:
+        raise board.BoardError(f"{name} isn't an agent profile in the workspace's catalogue ("
+                               + (f"its profiles: {', '.join(there)}" if there else "it has none")
+                               + "): `pointman add <id>` adds one")
+    agent_id = board.member_by_handle(conn, handle)["id"]
+    try:
+        before, after = agent_registry.edit(conn, agent_id, workspace_id, p.member_id, {"profile": name})
+    except agent_registry.Invalid as e:
+        raise board.BoardError(str(e)) from None
+    audit.by(conn, p, "agent.settings", f"mem_{agent_id}", {"handle": handle, "before": before, "after": after},
+             workspace_id)
+    return (f"**{handle}** is from the {name} profile now: its next runs get its persona, skills and rules.") if name \
+        else f"**{handle}** isn't from a profile now: its next runs go without one's persona."
+
+
 def change(conn, registry, p, workspace_id: int, handle: str, action: str, ext: str | None) -> str:
     """/agent, as person `p` (inside the caller's transaction): what to tell them, in markdown."""
     try:
         if action == "notes":
             return notes(conn, p, workspace_id, handle, ext or "")
+        if action == "profile":
+            return profile(conn, registry, p, workspace_id, handle, ext or "")
         if action == "list":
             may(conn, p, workspace_id)
             if handle not in agents(conn, workspace_id):
                 raise Missing(f"there's no agent @{handle} here")
             agent_id = board.member_by_handle(conn, handle)["id"]
             servers = [s["name"] for s in mcp_servers.listing(conn, workspace_id) if handle in s["agents"]]
-            return (f"**{handle}** has behaviours: {', '.join(agent_registry.behaviors_of(conn, agent_id)) or 'none'}; "
-                    f"MCP servers: {', '.join([*servers, *agent_registry.mcp_servers_of(conn, agent_id)]) or 'none'}")
+            row = conn.execute("SELECT profile FROM agent_settings WHERE member_id = ?", (agent_id,)).fetchone()
+            return (f"**{handle}** has profile: {(row and row['profile']) or 'none'}; behaviours: "
+                    f"{', '.join(agent_registry.behaviors_of(conn, agent_id)) or 'none'}; MCP servers: "
+                    f"{', '.join([*servers, *agent_registry.mcp_servers_of(conn, agent_id)]) or 'none'}")
         on = action == "add"
         kind = kind_of(registry, conn, workspace_id, ext)
         if not grant(conn, registry, p, workspace_id, ext, handle, on):
@@ -162,20 +199,25 @@ def run(conn, registry, p, text: str, *, thread_id: int | None, workspace_id: in
     said = change(conn, registry, p, workspace_id, *parsed)
     root = board.message(conn, thread_id)
     meta = {"agent_notes": {"agent": parsed[0]}} if parsed[1] == "notes" else \
-        {"agent_extension": dict(zip(("agent", "action", "extension"), parsed))}
+        {"agent_profile": {"agent": parsed[0], "profile": None if parsed[2] == "none" else parsed[2]}} \
+        if parsed[1] == "profile" else {"agent_extension": dict(zip(("agent", "action", "extension"), parsed))}
     return board.post(conn, root["channel_id"], p.member_id, f"🧩 {said}", thread_id=root["thread_id"] or root["id"],
                       meta=meta)
 
 
 def listing(conn, registry, workspace_id: int) -> dict:
-    """/agent in the "/" menu, for owners and admins: its agents, then what each can add or remove."""
+    """/agent in the "/" menu, for owners and admins: its agents, then what each can add or remove, or the profiles
+    it can be from."""
     names = agents(conn, workspace_id)
     exts = sorted(behaviours(registry, conn, workspace_id) + [s["name"] for s in mcp_servers.listing(conn, workspace_id)])
     return {"name": "agent",
-            "usage": "/agent <name> add|remove <extension> · /agent <name> notes <text> · /agent <name>",
+            "usage": "/agent <name> add|remove <extension> · /agent <name> notes <text> · /agent <name> profile "
+                     "<id|none> · /agent <name>",
             "summary": "An agent's own extensions (a behaviour's guidance in its runs, or an MCP server for them), "
-                       "and the workspace's notes for it",
+                       "the workspace's notes for it, and the agent profile it's from",
             "args": [{"name": "name", "choices": names},
-                     {"name": "action", "optional": True, "choices": ["add", "remove", "notes"]},
+                     {"name": "action", "optional": True, "choices": ["add", "remove", "notes", "profile"]},
                      {"name": "extension", "optional": True, "choices": exts,
-                      "hint": "a behaviour (like karpathy) or an MCP server (like linear)"}]}
+                      "choices_by": {"arg": "action",
+                                     "values": {"profile": [*profiles(registry, conn, workspace_id), "none"]}},
+                      "hint": "a behaviour (like karpathy) or an MCP server (like linear); after profile, a profile"}]}

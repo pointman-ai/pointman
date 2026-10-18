@@ -309,7 +309,7 @@ class Wakes(_Strict):
 
 class Agent(_Strict):
     """An agent profile (the `agent` kind; docs/dev/extensions.md, "Agent profiles"): who an agent is and
-    what it runs on, so `/spawn loupe` makes one. Core seeds the agent's registry row and profile from it;
+    what it runs on, so `/spawn ux2 --profile loupe` makes one. Core seeds the agent's registry row and profile from it;
     the node adds the persona to each of its runs, as it adds a behaviour."""
     persona: str = Field(pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]*\.md$",
                          description="the file in the package with the persona: job, voice, rules (frontmatter "
