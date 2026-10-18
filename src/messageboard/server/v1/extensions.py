@@ -1,7 +1,7 @@
 """Extensions: anything added to Pointman (MB-237; James, thread 2650 [3287], shape in [3292]). Each runs
 in core (GitHub, whose webhooks arrive with every machine off) or on nodes (Resolve, Blender, Rota,
-Spacesheep, and behaviours, whose text a node adds to its runs' prompts; James, [3295]), and some
-have a sign-in of their own. Here:
+Spacesheep, and behaviours, whose text a node adds to its runs' prompts; James, [3295]; and agent
+profiles, which /spawn makes agents from), and some have a sign-in of their own. Here:
 
 - **The workspace's list,** what Settings › Extensions shows: its catalogue (extensions from their own repos,
   extension_releases.py), core's GitHub (registry.py), the workspace's MCP servers (kind `mcp`,
@@ -69,13 +69,13 @@ def runs_in(m) -> str:
     return "core" if m.service else "node"
 
 
-ADDS_ORDER = ["commands", "tools", "events", "mcp", "guidance", "links", "accounts"]
+ADDS_ORDER = ["commands", "tools", "events", "mcp", "guidance", "links", "accounts", "agent"]
 
 
 def adds(m) -> list[str]:
     """What an extension adds, from its manifest (in WorkspaceExtensionOut.adds' order)."""
     has = {"commands": m.commands, "tools": m.tools, "events": m.events, "mcp": m.mcp, "guidance": m.behavior,
-           "links": m.links, "accounts": m.credentials}
+           "links": m.links, "accounts": m.credentials, "agent": m.agent}
     return [k for k in ADDS_ORDER if has[k]]
 
 
@@ -131,12 +131,14 @@ def nodes_running(request: Request, c: sqlite3.Connection, w: Workspace) -> dict
 
 
 def _agents_with(c: sqlite3.Connection, w: Workspace) -> dict[str, list[str]]:
-    """Each behaviour, and the workspace's agents it's on for."""
+    """Each behaviour, and the workspace's agents it's on for; each profile, and the agents spawned
+    from it (agent_settings.profile)."""
     out: dict[str, list[str]] = {}
-    for r in c.execute("""SELECT m.handle, s.behaviors FROM agent_settings s JOIN members m ON m.id = s.member_id
-                          WHERE s.workspace_id = ? AND s.behaviors IS NOT NULL AND m.despawned_at IS NULL
-                          ORDER BY m.handle""", (w.id,)):
-        for b in core_db.loads(r["behaviors"], []) or []:
+    for r in c.execute("""SELECT m.handle, s.behaviors, s.profile FROM agent_settings s
+                          JOIN members m ON m.id = s.member_id
+                          WHERE s.workspace_id = ? AND (s.behaviors IS NOT NULL OR s.profile IS NOT NULL)
+                          AND m.despawned_at IS NULL ORDER BY m.handle""", (w.id,)):
+        for b in [*(core_db.loads(r["behaviors"], []) or []), *([r["profile"]] if r["profile"] else [])]:
             out.setdefault(b, []).append(r["handle"])
     return out
 
@@ -191,7 +193,8 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
         if m.mcp:                           # yours, on each machine that signed in
             on_machines = oauth.signed_in_on(c, i, you)
             sign_in = ExtensionSignInStateOut(per="person", signed_in=bool(on_machines), machines=on_machines)
-        if m.behavior is not None:          # on once it's on for an agent; its node adds it to their runs
+        if m.behavior is not None or m.agent is not None:
+            # on once it's on for an agent (a profile: an agent's from it); its node adds it to their runs
             state = "ready" if agents.get(i) else "available"
         elif m.client is not None:          # agents run on it on each node that has it
             state = "ready" if nodes else "available"
@@ -205,11 +208,12 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
         if m.client is not None:
             base["version"] = ""            # npm's, on each node (`nodes`): the entry's own isn't one anybody runs
         out.append(WorkspaceExtensionOut(
-            **base, kind="behaviour" if m.behavior is not None else "client" if m.client is not None else "extension",
+            **base, kind="behaviour" if m.behavior is not None else "client" if m.client is not None
+            else "profile" if m.agent is not None else "extension",
             scope=ext_scope.scope(c, w.id, i), runs_in=runs_in(m), adds=adds(m), state=state, sign_in=sign_in,
             nodes=nodes,
             could_add=sorted({h for h, ids in detected.items() if i in ids} - running - {None}),
-            agents=agents.get(i, []) if m.behavior is not None else [],
+            agents=agents.get(i, []) if m.behavior is not None or m.agent is not None else [],
             outputs=sorted({str(o) for cmd in m.commands for o in cmd.outputs}),
             files=[ExtensionFilesOut(**f.model_dump()) for f in m.files], detail=detail))
     services = registry.services if registry is not None else {}

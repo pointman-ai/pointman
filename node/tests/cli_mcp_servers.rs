@@ -593,15 +593,18 @@ fn spawn_here_opens_with_cores_servers_alone() {
     let key = pointman_vault::MachineKey::load(&state.join("secret.key")).unwrap();
     let payload = json!({"kind": "env", "vars": {"LINEAR_KEY": format!("Bearer {VALUE}")}}).to_string();
     let sealed = pointman_vault::seal(payload.as_bytes(), &key.public_key(), 41, false).unwrap();
-    let core = Core::start(vec![(
-        200,
-        json!({"servers": [
-            {"name": "linear", "transport": "http", "url": "https://mcp.linear.app/mcp", "auth": "header",
-             "headers": {"Authorization": "secret:LINEAR_KEY"},
-             "secrets": {"LINEAR_KEY": {"secret_id": 41, "sealed": sealed}}, "agents": ["scene"]},
-            {"name": "docs", "transport": "http", "url": "https://docs.example/mcp", "auth": "none", "agents": ["cairn"]},
-        ]}),
-    )]);
+    let core = Core::start(vec![
+        (
+            200,
+            json!({"servers": [
+                {"name": "linear", "transport": "http", "url": "https://mcp.linear.app/mcp", "auth": "header",
+                 "headers": {"Authorization": "secret:LINEAR_KEY"},
+                 "secrets": {"LINEAR_KEY": {"secret_id": 41, "sealed": sealed}}, "agents": ["scene"]},
+                {"name": "docs", "transport": "http", "url": "https://docs.example/mcp", "auth": "none", "agents": ["cairn"]},
+            ]}),
+        ),
+        (200, json!({"handle": "scene", "profile": null})),
+    ]);
     let home = scratch("spawn", &core);
     let folder = home.join("scene");
     std::fs::create_dir_all(&folder).unwrap();
@@ -654,8 +657,13 @@ fn spawn_here_opens_with_cores_servers_alone() {
         .unwrap();
     assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
     let got = core.got();
-    assert_eq!(core.calls(), ["GET /v1/node/agent/mcp-servers?machine=studio"]);
+    // and the profile it's spawned from (AP1, MB-399): none
+    assert_eq!(
+        core.calls(),
+        ["GET /v1/node/agent/mcp-servers?machine=studio", "GET /v1/node/agents/scene?machine=studio"]
+    );
     assert_eq!(got[0].auth, "Bearer machine-token", "as the node asks, with its token");
+    assert_eq!(got[1].auth, "Bearer machine-token");
     let config: Value = serde_json::from_str(&std::fs::read_to_string(kept.with_extension("json")).unwrap()).unwrap();
     let names: Vec<&String> = config["mcpServers"].as_object().unwrap().keys().collect();
     assert_eq!(names, ["linear", "pointman"], "core's for @scene, not cairn's docs or the machine's spacesheep");
@@ -668,4 +676,76 @@ fn spawn_here_opens_with_cores_servers_alone() {
     assert!(!text(&out.stdout).contains(VALUE) && !text(&out.stderr).contains(VALUE));
     std::fs::remove_dir_all(home).unwrap();
     std::fs::remove_dir_all(state).unwrap();
+}
+
+/// `pointman spawn` of an agent here spawned from a profile (AP1, MB-399; thread 7431 [13122]): core says which, asked
+/// as the node, and the session has its persona ahead of the behaviours, its skills folder and its rules. A core with
+/// no profile for it (a 404, as a core from before the route says) opens it without one, and says so.
+#[test]
+fn spawn_here_opens_with_its_profile() {
+    for (answer, persona) in [((200, json!({"handle": "scene", "profile": "loupe"})), true), ((404, json!({})), false)]
+    {
+        let state = std::env::temp_dir().join(format!("pointman-mcpcli-profile-state-{}", std::process::id()));
+        std::fs::create_dir_all(&state).unwrap();
+        let core = Core::start(vec![(200, json!({"servers": []})), answer]);
+        let home = scratch("profile", &core);
+        let folder = home.join("scene");
+        std::fs::create_dir_all(&folder).unwrap();
+        let pkg = home.join(".local/share/message-board/extensions/loupe/0.3.0");
+        std::fs::create_dir_all(pkg.join("skills")).unwrap();
+        std::fs::write(
+            pkg.join("extension.toml"),
+            "[extension]\nid = \"loupe\"\nname = \"Loupe\"\nversion = \"0.3.0\"\n\n[agent]\npersona = \"AGENT.md\"\n\
+             clients = [\"claude\"]\ndescription = \"Designs.\"\n\n[permissions]\nrules = [\"Bash(xcodebuild:*)\"]\n",
+        )
+        .unwrap();
+        std::fs::write(pkg.join("AGENT.md"), "---\nname: loupe\n---\n# Loupe\n\nYou design.\n").unwrap();
+        let kept = home.join("kept");
+        let claude = home.join("claude");
+        std::fs::write(&claude, format!("#!/bin/sh\nprintf '%s\\n' \"$@\" > {}.argv\n", kept.display())).unwrap();
+        std::fs::set_permissions(&claude, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::write(
+            home.join("wake.toml"),
+            format!(
+                "claude = \"{}\"\n[[agents]]\nhandle = \"scene\"\ndir = \"{}\"\n",
+                claude.display(),
+                folder.display()
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            home.join(".claude.json"),
+            json!({"mcpServers": {"message-board": {"type": "http", "url": format!("{}/mcp", core.url),
+                                                    "headers": {"Authorization": "Bearer scene-token"}}}})
+            .to_string(),
+        )
+        .unwrap();
+        let out = Command::new(env!("CARGO_BIN_EXE_pointman"))
+            .args(["spawn", "scene"])
+            .env("HOME", &home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("POINTMAN_AGENT_CONFIG", home.join("agent.toml"))
+            .env("POINTMAN_WAKE_CONFIG", home.join("wake.toml"))
+            .env("POINTMAN_AGENT_STATE", &state)
+            .env("POINTMAN_NODE_SOCKET", home.join("mcp.sock"))
+            .env_remove("MB_AGENT_CONFIG")
+            .env_remove("MB_WAKE_CONFIG")
+            .env_remove("MB_AGENT_STATE")
+            .env_remove("MB_NODE_SOCKET")
+            .env_remove("XDG_CONFIG_HOME")
+            .stdin(Stdio::null())
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}{}", text(&out.stdout), text(&out.stderr));
+        assert_eq!(core.calls()[1], "GET /v1/node/agents/scene?machine=studio");
+        let argv = std::fs::read_to_string(kept.with_extension("argv")).unwrap();
+        let skills = format!("--add-dir={}", pkg.join("skills").display());
+        assert_eq!(argv.contains("# Loupe\n\nYou design."), persona, "{argv}");
+        assert_eq!(argv.lines().any(|l| l == skills), persona, "{argv}");
+        assert_eq!(argv.lines().any(|l| l == "Bash(xcodebuild:*)"), persona, "{argv}");
+        let said = text(&out.stderr).contains("(core has no profile for @scene on studio, so it opens without one)");
+        assert_eq!(said, !persona, "{}", text(&out.stderr));
+        std::fs::remove_dir_all(home).unwrap();
+        std::fs::remove_dir_all(state).unwrap();
+    }
 }

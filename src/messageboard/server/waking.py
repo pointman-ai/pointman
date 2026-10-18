@@ -43,12 +43,12 @@ CHANNEL_GRACE = 10
 
 def resident_agents(conn, every: bool = False) -> list[dict]:
     """The registry's resident agents (agent_registry.py): {handle, machine, folder, client, model, mcp,
-    idle_minutes, max_runs_per_hour, behaviors, resident}; with `every`, the others too (for a node taking
+    idle_minutes, max_runs_per_hour, behaviors, profile, resident}; with `every`, the others too (for a node taking
     RUNS). How long an idle session stays is the registry's limit, else 30 minutes. The permission mode
     and the tools allowed without asking aren't core's at all: the node sets them."""
     try:
         rows = conn.execute(f"""SELECT m.handle, s.machine, s.folder, s.client, s.model, s.mcp, s.limits, s.behaviors,
-                                       s.mcp_servers, s.permissions, s.resident
+                                       s.mcp_servers, s.permissions, s.profile, s.resident
                                 FROM agent_settings s JOIN members m ON m.id = s.member_id
                                 WHERE {'s.folder IS NOT NULL' if every else 's.resident = 1'}
                                   AND m.despawned_at IS NULL""").fetchall()
@@ -64,7 +64,7 @@ def resident_agents(conn, every: bool = False) -> list[dict]:
                     "max_runs_per_hour": limits.get("max_runs_per_hour") or RUNS_PER_HOUR,
                     "behaviors": db.loads(r["behaviors"], []) or [],
                     "mcp_servers": db.loads(r["mcp_servers"], []) or [],
-                    "permissions": db.loads(r["permissions"], []) or []})
+                    "permissions": db.loads(r["permissions"], []) or [], "profile": r["profile"]})
     return out
 
 
@@ -404,6 +404,9 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                     "mcp_records": mcp_servers.for_agent(conn, audit.workspace_of(conn, m["id"]), handle,
                                                          a.get("machine")),
                     "permissions": a.get("permissions") or [],
+                    # the agent profile it's from: the node adds its persona after this prompt, before the
+                    # behaviours (docs/dev/extensions.md, "Agent profiles")
+                    "profile": a.get("profile"),
                     # not resident: the node runs it as `claude -p`, which ends with its turn (RUNS), resuming
                     # the same session
                     "resident": a.get("resident", True)}

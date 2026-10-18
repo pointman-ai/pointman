@@ -37,6 +37,7 @@ mod needlink;
 mod needs;
 mod osc7501;
 mod permissions;
+mod profiles;
 mod proto;
 mod questions;
 mod register;
@@ -189,9 +190,9 @@ enum Cmd {
     /// Same as /spawn: a new agent, or a despawned one brought back; one on this node opens here (was node open)
     Spawn {
         name: String,
-        /// A new agent's type (one brought back keeps its own); which node [default: this one]; where it
-        /// works, starting with ~ or / [default: ~/agents/<name>]
-        #[arg(value_name = "[claude|codex|gemini] [node] [~/folder]")]
+        /// A new agent's type (one brought back keeps its own); the agent profile it's from; which node [default:
+        /// this one]; where it works, starting with ~ or / [default: ~/agents/<name>]
+        #[arg(value_name = "[claude|codex|gemini] [profile] [node] [~/folder]")]
         rest: Vec<String>,
         /// Which node, as a flag
         #[arg(long)]
@@ -966,7 +967,12 @@ async fn run(a: RunArgs) -> Result<()> {
     })?;
     // the machine's node health is this node's to report, so its checks and fixes are too (MB-350)
     let added_kinds: Vec<String> = if a.reports { health::report::KINDS.map(String::from).to_vec() } else { vec![] };
-    let base_kinds = stream::clean_kinds(cli::setup::expand_kinds(a.kinds).into_iter().chain(added_kinds.clone()));
+    let mut kinds = cli::setup::expand_kinds(a.kinds);
+    if kinds.iter().any(|k| k.trim() == "spawn") {
+        // it runs agent profiles (AP1, MB-399), and says so: core spawns from one only on a node that does
+        kinds.push(profiles::KIND.into());
+    }
+    let base_kinds = stream::clean_kinds(kinds.into_iter().chain(added_kinds.clone()));
     // the coding clients installed here, in the hello: core refuses a spawn or wake for one that isn't (clients.rs);
     // wakes and spawns find them the same way
     let given_claude = a.claude_bin.as_ref().map(|p| config::expand(p));
@@ -1079,6 +1085,8 @@ async fn run(a: RunArgs) -> Result<()> {
             machine: machine_name.clone(),
             agents_dir,
             mcp_dir: wakes::mcp_dir(&socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home)),
+            extensions_dir: extensions_dir.clone(),
+            extension_state: extensions::default_state_dir().join("extensions"),
         },
         stream.clone(),
         Some(waker.clone()),
@@ -1184,6 +1192,7 @@ async fn run(a: RunArgs) -> Result<()> {
             sessions: sessions.clone(),
             extensions: extensions.clone(),
             runs: waker.runs.clone(),
+            missing_profiles: waker.missing_profiles.clone(),
             extensions_dir: extensions_dir.clone(),
             extension_state: extensions::default_state_dir().join("extensions"),
             state_dir: socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),

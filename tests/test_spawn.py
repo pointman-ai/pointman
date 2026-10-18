@@ -16,22 +16,24 @@ from tests.test_server import make_token
 
 
 def test_parse():
-    assert spawning.parse("/spawn thumbs codex studio") == ("spawn", "thumbs", "codex", "studio", None)
-    assert spawning.parse("/spawn thumbs gemini M4 Max MacBook") == ("spawn", "thumbs", "gemini", "M4 Max MacBook", None)
-    assert spawning.parse("/spawn thumbs claude") == ("spawn", "thumbs", "claude", None, None)
+    assert spawning.parse("/spawn thumbs codex studio") == ("spawn", "thumbs", "codex", "studio", None, None)
+    assert spawning.parse("/spawn thumbs gemini M4 Max MacBook") == (
+        "spawn", "thumbs", "gemini", "M4 Max MacBook", None, None)
+    assert spawning.parse("/spawn thumbs claude") == ("spawn", "thumbs", "claude", None, None, None)
     # a last part starting with ~ or / is its folder (machine names never do)
     assert spawning.parse("/spawn docs claude M4 Max ~/Documents/message-board") == (
-        "spawn", "docs", "claude", "M4 Max", "~/Documents/message-board")
-    assert spawning.parse("/spawn docs claude /Users/j/work") == ("spawn", "docs", "claude", None, "/Users/j/work")
+        "spawn", "docs", "claude", "M4 Max", "~/Documents/message-board", None)
+    assert spawning.parse("/spawn docs claude /Users/j/work") == (
+        "spawn", "docs", "claude", None, "/Users/j/work", None)
     assert spawning.parse("/despawn @thumbs") == ("despawn", "@thumbs")
     # only the first line is the command: a /spawn's other lines are the new agent's task
     task = "/spawn docs claude M4 Max ~/work\nWrite docs/dev/server.md.\nReply with the commit."
-    assert spawning.parse(task) == ("spawn", "docs", "claude", "M4 Max", "~/work")
+    assert spawning.parse(task) == ("spawn", "docs", "claude", "M4 Max", "~/work", None)
     assert spawning.brief(task) == "Write docs/dev/server.md.\nReply with the commit."
     assert spawning.brief("/spawn docs claude") is None and spawning.brief("/spawn docs claude\n  \n") is None
     assert spawning.parse("hello /spawn x y") is None and spawning.parse("/spawner x y") is None
     # just a name: bringing an agent back as it was (its type checked when it's spawned)
-    assert spawning.parse("/spawn thumbs") == ("spawn", "thumbs", None, None, None)
+    assert spawning.parse("/spawn thumbs") == ("spawn", "thumbs", None, None, None, None)
     with pytest.raises(spawning.SpawnError, match="usage"):
         spawning.parse("/spawn")
     with pytest.raises(spawning.SpawnError, match="usage"):
@@ -90,7 +92,8 @@ def test_a_spawn_names_its_model(world):
     """James, thread 2484 [4732]: small models for small work, so /spawn takes one: `claude:haiku`. It's
     on the card and in core's registry, which its wakes get it from."""
     c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
-    assert spawning.parse("/spawn scout claude:haiku studio") == ("spawn", "scout", "claude:haiku", "studio", None)
+    assert spawning.parse("/spawn scout claude:haiku studio") == ("spawn", "scout", "claude:haiku", "studio", None,
+                                                                        None)
     post = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn scout codex:o4-mini studio"}, headers=james)
     assert post.json()["body"] == "⏳ Spawning **scout**: Codex CLI (o4-mini) on studio, working in `~/agents/scout`."
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn other codex:bad!model studio"}, headers=james)
@@ -204,7 +207,7 @@ def test_typing_slash_lists_the_commands_with_their_choices_now(world):
     c, james, tid = world["c"], world["james"], world["tid"]
     c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james)
     cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
-    assert cmds["spawn"]["usage"] == "/spawn <name> <claude|codex|gemini> [machine] [~/folder]"
+    assert cmds["spawn"]["usage"] == "/spawn <name> <claude|codex|gemini|profile> [machine] [~/folder]"
     args = {a["name"]: a for a in cmds["spawn"]["args"]}
     # each type, then Claude Code's names for its latest models (full names join once a machine runs them)
     assert args["type"]["choices"] == ["claude", "codex", "gemini", "claude:fable", "claude:opus", "claude:sonnet",
@@ -345,9 +348,9 @@ def test_spawn_with_just_a_name_brings_an_agent_back_as_it_was(world):
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn newbie"}, headers=james)
     assert r.status_code == 400 and "usage" in r.json()["detail"]
     from messageboard.server.spawning import parse
-    assert parse("/spawn thumbs") == ("spawn", "thumbs", None, None, None)
-    assert parse("/spawn thumbs ~/x") == ("spawn", "thumbs", None, None, "~/x")
-    assert parse("/spawn thumbs claude studio ~/x") == ("spawn", "thumbs", "claude", "studio", "~/x")
+    assert parse("/spawn thumbs") == ("spawn", "thumbs", None, None, None, None)
+    assert parse("/spawn thumbs ~/x") == ("spawn", "thumbs", None, None, "~/x", None)
+    assert parse("/spawn thumbs claude studio ~/x") == ("spawn", "thumbs", "claude", "studio", "~/x", None)
 
 
 def test_spawn_and_despawn_as_the_terminal_does(world):

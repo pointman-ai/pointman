@@ -621,7 +621,8 @@ class WorkspaceExtensionOut(ExtensionOut):
         description="what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour "
                     "(guidance an agent is granted) | mcp (an MCP server made with PUT …/extensions/{id}, changed and "
                     "removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in "
-                    "`nodes` has it, `status.how` says how: pointman for `pm add`'s copy). An app shows a kind it "
+                    "`nodes` has it, `status.how` says how: pointman for `pm add`'s copy) | profile (an agent profile: "
+                    "/spawn <name> <profile>; `agents` are those spawned from it). An app shows a kind it "
                     "doesn't know by its name, for a newer app to manage")
     scope: Scope = Field("all", examples=["all", ["mac-m4"]],
                          description="where it's meant to be: \"all\" (every node, ones that join later too) or "
@@ -629,16 +630,18 @@ class WorkspaceExtensionOut(ExtensionOut):
     runs_in: str = Field("node", description="core | node")
     adds: list[str] = Field([], description="what it adds, in this order: commands | tools (for agents) | events | "
                                             "mcp (an MCP server for sessions) | guidance (a behaviour) | links "
-                                            "(link pills) | accounts (forms for its accounts)")
-    state: str = Field("available", description="ready (on a node, connected, or on for an agent) | available "
-                                                "(nothing has it yet) | needs_sign_in")
+                                            "(link pills) | accounts (forms for its accounts) | agent (an agent "
+                                            "profile: /spawn <name> <profile>)")
+    state: str = Field("available", description="ready (on a node, connected, on for an agent, or a profile an "
+                                                "agent is from) | available (nothing has it yet) | needs_sign_in")
     sign_in: ExtensionSignInStateOut | None = Field(
         None, description="when it has a sign-in of its own: POST …/extensions/{id}/sign-in with no form")
     nodes: list[ExtensionOnNodeOut] = Field([], description="the workspace's nodes that have it")
     could_add: list[str] = Field([], description="machines that have the app it drives (from its manifest's "
                                                   "detect) but don't run it: \"Blender is installed here: add it?\"")
     agents: list[str] = Field([], description="a behaviour or an MCP server: the agents granted it (handles), "
-                                              "PUT/DELETE …/extensions/{id}/agents/{handle}")
+                                              "PUT/DELETE …/extensions/{id}/agents/{handle}; a profile: the agents "
+                                              "spawned from it")
     outputs: list[str] = Field([], description="the kinds of output it makes, which every app already draws")
     files: list[ExtensionFilesOut] = Field([], description="file types it understands")
     detail: dict = Field({}, description="its own: GitHub's follows, installations, app, links and hook_url; "
@@ -1028,6 +1031,8 @@ class AgentOut(BaseModel):
                                                    "…/extensions)")
     permissions: list[str] = Field([], description="Claude Code permission rules a person granted it "
                                                    "(\"Bash(gh pr merge:*)\"): its runs may do these without asking")
+    profile: str | None = Field(None, description="the agent profile it's from (an extension's id): its node adds "
+                                                  "the profile's persona to each run")
     source: str | None = Field(None, description="node: as its machine's wake.toml says | core: edited here | "
                                                  "none: not set up")
     wakes: bool = Field(False, description="a node wakes it when it's mentioned")
@@ -1110,6 +1115,8 @@ class AgentChanges(BaseModel):
     limits: AgentLimits | None = None
     permissions: list[str] | None = Field(None, description="Claude Code permission rules, the whole list; [] or null "
                                                             "for none")
+    profile: str | None = Field(None, description="an agent profile in the workspace's catalogue (its id); null for "
+                                                  "none")
 
 
 class AgentRegistration(BaseModel):

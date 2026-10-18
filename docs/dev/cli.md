@@ -372,15 +372,18 @@ The same as `/spawn` and `/despawn` in a thread, as you.
 
 ```bash
 pointman spawn thumbs claude studio ~/Documents/youtube/thumbs   # a new agent, on studio
+pointman spawn ux2 loupe                                         # a new agent from the loupe profile, here
 pointman spawn thumbs                                            # a despawned one, back as it was
 pointman despawn thumbs                                          # no more sessions; its posts stay
 ```
 
-A new agent says what it runs (`claude`, `codex` or `gemini`), which node (this one by default) and its
-folder (default `~/agents/<name>`). One brought back keeps its own type, machine and folder unless you
-name others. When the agent runs on this machine, `spawn` then opens Claude Code as that agent in your
-terminal, with the MCP servers its runs get here: the workspace's granted it, from core (`pointman list`), never
-your own Claude Code config's. `--no-open` only spawns it.
+A new agent says what it runs (`claude`, `codex` or `gemini`) or the agent profile it's from (AP1: the
+first of two words, or one installed here; with a client too it goes as `loupe:codex`), which node (this
+one by default) and its folder (default `~/agents/<name>`). One brought back keeps its own type, machine
+and folder unless you name others. When the agent runs on this machine, `spawn` then opens Claude Code as
+that agent in your terminal, with the MCP servers its runs get here: the workspace's granted it, from core
+(`pointman list`), never your own Claude Code config's. One spawned from a profile also gets its persona,
+skills and rules, from the profile core names (`GET /v1/node/agents/{handle}`). `--no-open` only spawns it.
 
 ### `pointman agents`
 

@@ -591,6 +591,17 @@ A failure (CLI missing, a path that climbs out) sets the card to `failed` with t
 **Any folder:** a node spawns an agent in any absolute folder, and makes it if it isn't there (James, thread 649
 [12181]); with none named, in `~/agents/<name>`.
 
+**From an agent profile** ([extensions.md](extensions.md#agent-profiles), MB-399): the word after the name is
+read as a client, then as a profile in the workspace's catalogue (`loupe`, or `loupe:codex` naming its client),
+then as the machine. `/spawn ux2 loupe` makes @ux2 from the loupe profile, and `/spawn loupe` alone does too,
+unless there's a despawned @loupe, which comes back as it was (its profile too). The profile gives the client,
+model, folder (`~/agents/{name}` unless it says another), description and face, and the request's params gain
+`profile`, `profile_version` and `resident`. A machine whose node is on the stream must list the kind
+`agent.profile` (one from before profiles can't read `[agent]`); with no node on, the spawn waits for one, as any
+does. A node without the package fails the spawn with `result: {profile_missing: <id>}`, and the card says to
+`pointman add <id>` on that machine. `ready()` seeds the registry's `profile` (and the profile's `resident`),
+and each `agent.wake` carries `profile`, whose persona the node adds to the prompt.
+
 **Parallel work** is what spawning is for, and the agents are told so in four places: the MCP
 instructions (`INSTRUCTIONS_V3`), the wake prompt (`prompt_v4`), the skill ("Work in parallel") and
 `post_message`'s description. The rule: two or more independent parts that would each take 10+

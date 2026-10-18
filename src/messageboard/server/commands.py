@@ -11,7 +11,8 @@ github_watch.py for /github).
 from . import board, spawning
 
 
-def listing(conn, member_id: int) -> list[dict]:
+def listing(conn, member_id: int, ctx=None, workspace_id: int | None = None) -> list[dict]:
+    """`ctx` (core's registry) and the workspace: its agent profiles are /spawn's types too."""
     me = board.member(conn, member_id)
     # who this member may despawn: a person, any spawned agent; an agent, the ones it spawned
     rows = conn.execute("SELECT handle FROM members WHERE spawned_by IS NOT NULL AND despawned_at IS NULL"
@@ -19,13 +20,15 @@ def listing(conn, member_id: int) -> list[dict]:
                         () if me["kind"] == "human" else (member_id,)).fetchall()
     folders, by_machine = spawning.folders(conn)
     return [
-        {"name": "spawn", "usage": "/spawn <name> <claude|codex|gemini> [machine] [~/folder]",
+        {"name": "spawn", "usage": "/spawn <name> <claude|codex|gemini|profile> [machine] [~/folder]",
          "summary": "Start a new agent in this thread, or bring back a despawned one; lines below the command are "
                     "its task, which it starts on at once",
          "args": [{"name": "name", "hint": "a new handle: lowercase letters, digits, - and _"},
-                  # each type, then each with a model its client knows (`claude:opus`), so a model is
-                  # picked rather than guessed (James, thread 1018 [5839])
-                  {"name": "type", "choices": spawning.type_choices(conn)},
+                  # each type, then the agent profiles, then each type with a model its client knows
+                  # (`claude:opus`), so a model is picked rather than guessed (James, thread 1018 [5839])
+                  {"name": "type", "choices": spawning.type_choices(conn, spawning.profiles(
+                      conn, ctx, workspace_id if workspace_id is not None else
+                      spawning.workspace_of(conn, member_id, None, None)))},
                   {"name": "machine", "optional": True, "rest": True, "choices": spawning.machines(conn)},
                   {"name": "folder", "optional": True, "prefixes": ["~", "/"],
                    "hint": "where it works, starting with ~ or / (default ~/agents/<name>)",

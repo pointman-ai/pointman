@@ -20,7 +20,7 @@ use serde_json::{json, Map, Value};
 
 use super::api::{self, Core};
 use super::nodes::Pick;
-use crate::{behaviors, config, connectors, wakes};
+use crate::{behaviors, config, connectors, profiles, wakes};
 
 // ------------------------------------------------------------------------------- the machine
 
@@ -538,7 +538,7 @@ pub(crate) const APP_LABEL: &str = "ai.aurelio.pointman.node";
 /// the vault's, wakes, terminals and agents' questions, devices and permissions, then spawning agents,
 /// health checks and extension installs from the apps. `--kinds all` is these, so a build with a new kind
 /// takes it once it runs, with no service file to change (thread 6653 [7761]).
-pub(crate) const NODE_KINDS: [&str; 23] = [
+pub(crate) const NODE_KINDS: [&str; 24] = [
     "node_ping",
     "secret_read",
     "secret_save",
@@ -555,6 +555,8 @@ pub(crate) const NODE_KINDS: [&str; 23] = [
     "spawn",
     "despawn",
     "rename_agent",
+    // no job: it tells core this node runs agent profiles (AP1, MB-399)
+    "agent.profile",
     "health.check",
     "health.fix",
     "extension.install",
@@ -1329,19 +1331,22 @@ pub struct Spawn<'a> {
     pub no_open: bool,
 }
 
-/// What `spawn` needs besides the machine: whether the agent is in this node's wake.toml, the command
-/// as you through core (`/spawn …`, its reply or core's error), and opening it here.
+/// What `spawn` needs besides the machine: whether the agent is in this node's wake.toml, whether a word is an
+/// agent profile installed here, the command as you through core (`/spawn …`, its reply or core's error), and
+/// opening it here.
 pub struct SpawnWith<'a> {
     pub here: &'a str,
     pub on_this_node: &'a dyn Fn() -> bool,
+    pub is_profile: &'a dyn Fn(&str) -> bool,
     pub run_command: &'a mut dyn FnMut(&str) -> Result<String>,
     pub open: &'a mut dyn FnMut(&str) -> Result<()>,
 }
 
-/// `pointman spawn <name> [claude|codex|gemini] [node] [~/folder]` (cmd_spawn; James, thread 2255
+/// `pointman spawn <name> [claude|codex|gemini] [profile] [node] [~/folder]` (cmd_spawn; James, thread 2255
 /// [3327]): the same as /spawn, as you. An agent that already runs on this node opens here, in its folder,
 /// as it on the board, with its behaviours (what `node open` did); a new one, or one brought back, opens
-/// here once this node has set it up. `--no-open` only spawns it.
+/// here once this node has set it up. `--no-open` only spawns it. A profile (AP1, MB-399) is the first of two
+/// words, or one installed here: it goes where /spawn reads it, after the name, with the client as `:client`.
 pub fn spawn(a: &Spawn, w: SpawnWith, m: &mut dyn Machine, out: &mut dyn Write) -> Result<()> {
     let handle = a.name.trim_start_matches('@').to_lowercase();
     // the words after the name, by what they look like, as /spawn reads them
@@ -1351,8 +1356,14 @@ pub fn spawn(a: &Spawn, w: SpawnWith, m: &mut dyn Machine, out: &mut dyn Write) 
         matches!(w.split(':').next().unwrap_or_default().to_lowercase().as_str(), "claude" | "codex" | "gemini")
     });
     let others: Vec<&String> = a.rest.iter().filter(|w| Some(*w) != folder && Some(*w) != kind).collect();
+    let profile = match others.as_slice() {
+        [first, _] => Some(*first),
+        [one] if (w.is_profile)(one.split(':').next().unwrap_or_default()) => Some(*one),
+        _ => None,
+    };
+    let others: Vec<&String> = others.into_iter().filter(|o| Some(*o) != profile).collect();
     if others.len() > 1 {
-        bail!("pointman spawn <name> [claude|codex|gemini] [node] [~/folder]");
+        bail!("pointman spawn <name> [claude|codex|gemini] [profile] [node] [~/folder]");
     }
     let node = a.node.filter(|n| !n.is_empty()).or(others.first().map(|s| s.as_str()));
     let here = node.is_none_or(|n| n == w.here);
@@ -1362,15 +1373,18 @@ pub fn spawn(a: &Spawn, w: SpawnWith, m: &mut dyn Machine, out: &mut dyn Write) 
         }
         return (w.open)(&handle);
     }
-    let mut words: Vec<&str> = vec!["/spawn", &handle];
-    words.extend(kind.map(String::as_str));
-    words.push(node.unwrap_or(w.here));
-    words.extend(folder.map(String::as_str));
+    let mut words: Vec<String> = vec!["/spawn".into(), handle.clone()];
+    words.extend(match (profile, kind) {
+        (Some(p), Some(k)) => Some(format!("{p}:{k}")),
+        (p, k) => p.or(k).cloned(),
+    });
+    words.push(node.unwrap_or(w.here).to_string());
+    words.extend(folder.cloned());
     let said = match (w.run_command)(&words.join(" ")) {
         Ok(said) => said,
         // core knows this machine by another name: it picks, as /spawn does
         Err(e) if node.is_none() && e.to_string().contains("no machine called") => {
-            let words: Vec<&str> = words.iter().copied().filter(|x| *x != w.here).collect();
+            let words: Vec<&str> = words.iter().map(String::as_str).filter(|x| *x != w.here).collect();
             (w.run_command)(&words.join(" "))?
         }
         Err(e) => return Err(e),
@@ -1604,10 +1618,14 @@ fn write_private(path: &Path, text: &str) -> Result<()> {
 /// [2903]): a session opened by hand, but through the node. Claude Code in the agent's folder, as the
 /// agent on the board (its own board connection, bound to a new session id, as a woken run's), with the
 /// MCP servers its runs get, and as every run here: the behaviours installed here in the system prompt, where
-/// they stay through compaction, and their extensions' permission rules (James, thread 6914 [9835]).
+/// they stay through compaction, and their extensions' permission rules (James, thread 6914 [9835]). `profile`:
+/// the one core has it spawned from (AP1, MB-399), whose persona goes ahead of the behaviours, its skills folder
+/// and rules with them.
+#[allow(clippy::too_many_arguments)]
 pub fn open_command(
     handle: &str,
     machine: &str,
+    profile: Option<&str>,
     cfg: &WakeConfig,
     wake_path: &Path,
     files: &OpenFiles,
@@ -1620,15 +1638,19 @@ pub fn open_command(
     if agent.kind != "claude" {
         bail!("@{handle} runs {}: only Claude Code agents open through the node so far", agent.kind);
     }
+    let persona = profiles::add("", profile, files.extensions_dir, files.extension_state);
+    if let Some((id, why)) = &persona.missing {
+        eprintln!("@{handle}'s profile {id} is left out: {why}");
+    }
     let exts = behaviors::installed(files.extensions_dir, files.extension_state);
-    let added = behaviors::add("", "claude", &exts);
+    let added = behaviors::add(&persona.prompt, "claude", &exts);
     let session = uuid4();
     let mut argv: Vec<String> =
         vec![cfg.claude.clone(), "--name".into(), format!("@{handle}"), "--session-id".into(), session.clone()];
     argv.push("--allowedTools".into());
     let mut tools: Vec<String> = Vec::new();
     let tools_here = cfg.allowed_tools.iter().cloned().chain(wakes::board_tools()).chain(wakes::cli_tools());
-    for t in tools_here.chain(behaviors::rules(&exts)) {
+    for t in tools_here.chain(persona.rules.iter().cloned()).chain(behaviors::rules(&exts)) {
         if !tools.contains(&t) {
             tools.push(t);
         }
@@ -1684,7 +1706,7 @@ pub fn open_command(
         argv.push("--append-system-prompt".into());
         argv.push(guidance.to_string());
     }
-    for d in &added.folders {
+    for d in persona.folders.iter().chain(&added.folders) {
         argv.push(format!("--add-dir={}", d.display()));
     }
     if let Some(m) = agent.model.as_deref().filter(|m| !m.is_empty()) {
@@ -1757,8 +1779,17 @@ pub fn spawn_here(a: &Spawn) -> Result<()> {
         }
         run_command(person.as_ref().expect("set above"), text)
     };
+    let extensions_dir = config::extensions_dir(None);
+    let state = crate::extensions::default_state_dir().join("extensions");
+    let is_profile = |id: &str| profiles::load(&extensions_dir, &state, id).is_ok();
     let mut open = |handle: &str| open_here(handle, &p, &here);
-    let with = SpawnWith { here: &here, on_this_node: &on_this_node, run_command: &mut run, open: &mut open };
+    let with = SpawnWith {
+        here: &here,
+        on_this_node: &on_this_node,
+        is_profile: &is_profile,
+        run_command: &mut run,
+        open: &mut open,
+    };
     spawn(a, with, &mut Real, &mut std::io::stdout())
 }
 
@@ -1781,6 +1812,22 @@ fn records_for(core: &Core, machine: &str, handle: &str) -> Result<Vec<crate::mc
     Ok(listed.into_iter().filter(|l| l.agents.iter().any(|a| a == handle)).map(|l| l.record).collect())
 }
 
+/// The profile core has the agent spawned from (AP1, MB-399), asked as the node with its token, for this machine (thread
+/// 7431 [13122]). A 404 (not this machine's agent, or a core from before the route) is no profile, said on stderr.
+fn profile_for(core: &Core, machine: &str, handle: &str) -> Result<Option<String>> {
+    let path = format!("/v1/node/agents/{handle}{}", api::query(&[("machine", machine)]));
+    match core.request("GET", &path, None, &[])? {
+        (200..=299, got) => Ok(got["profile"].as_str().filter(|p| !p.is_empty()).map(str::to_string)),
+        (404, _) => {
+            eprintln!("(core has no profile for @{handle} on {machine}, so it opens without one)");
+            Ok(None)
+        }
+        (status, err) => {
+            bail!("@{handle}'s profile, from core: {status} {}", err["message"].as_str().unwrap_or_default())
+        }
+    }
+}
+
 /// Opens Claude Code as one of this machine's agents: this process becomes it, in the agent's folder.
 fn open_here(handle: &str, p: &Places, machine: &str) -> Result<()> {
     use std::os::unix::process::CommandExt;
@@ -1797,14 +1844,16 @@ fn open_here(handle: &str, p: &Places, machine: &str) -> Result<()> {
         extension_state: &crate::extensions::default_state_dir().join("extensions"),
     };
     let relays = Relays::here();
-    // the workspace's servers for it here, as this node's woken runs get them: from core alone
-    let records = records_for(&super::board()?.core(None)?, machine, handle)?;
+    // the workspace's servers for it here, as this node's woken runs get them, and its profile: from core alone
+    let core = super::board()?.core(None)?;
+    let records = records_for(&core, machine, handle)?;
+    let profile = profile_for(&core, machine, handle)?;
     let key_file = crate::secrets::default_key_file();
     let vault = key_file.exists().then(|| crate::secrets::Vault::new(key_file, machine.to_string(), p.home.clone()));
     let exe = relays.node.clone().or_else(|| std::env::current_exe().ok()).unwrap_or_else(|| "pointman".into());
     let socket = Some(crate::mcp_bridge::default_socket()).filter(|s| s.exists());
     let workspace = Servers { records: &records, vault: vault.as_deref(), exe: &exe, socket: socket.as_deref() };
-    let opened = open_command(handle, machine, &cfg, &p.wake_toml, &files, &relays, &workspace)
+    let opened = open_command(handle, machine, profile.as_deref(), &cfg, &p.wake_toml, &files, &relays, &workspace)
         .map_err(|e| anyhow!("pointman spawn: {e}"))?;
     let err = std::process::Command::new(&opened.argv[0]).args(&opened.argv[1..]).current_dir(&opened.folder).exec();
     bail!("running {}: {err}", opened.argv[0])
@@ -2770,12 +2819,15 @@ mod tests {
                 Ok(())
             };
             let mut out = Vec::new();
-            let r = spawn(
-                &a,
-                SpawnWith { here: "studio", on_this_node: &on, run_command: &mut run, open: &mut open },
-                m,
-                &mut out,
-            );
+            let is_profile = |id: &str| id == "loupe";
+            let with = SpawnWith {
+                here: "studio",
+                on_this_node: &on,
+                is_profile: &is_profile,
+                run_command: &mut run,
+                open: &mut open,
+            };
+            let r = spawn(&a, with, m, &mut out);
             r.map(|_| text(out)).map_err(|e| e.to_string())
         };
         let words = |v: &[&str]| v.iter().map(|w| w.to_string()).collect::<Vec<_>>();
@@ -2829,8 +2881,21 @@ mod tests {
             Err(anyhow!("no machine called 'nixos'"))
         });
         assert_eq!(r.unwrap_err(), "no machine called 'nixos'");
-        let r = go(Spawn { name: "x", rest: &a(&["a", "b"]), node: None, no_open: false }, &mut m, &spawning);
-        assert_eq!(r.unwrap_err(), "pointman spawn <name> [claude|codex|gemini] [node] [~/folder]");
+        let r = go(Spawn { name: "x", rest: &a(&["a", "b", "c"]), node: None, no_open: false }, &mut m, &spawning);
+        assert_eq!(r.unwrap_err(), "pointman spawn <name> [claude|codex|gemini] [profile] [node] [~/folder]");
+        // from a profile (AP1, MB-399), where /spawn reads it: after the name, its client as `:client`; one installed
+        // here is a profile, not a node, so it's spawned here; the first of two words is one wherever it is
+        let mut m = Fake::default();
+        for (rest, said) in [
+            (&["loupe"][..], "/spawn ux2 loupe studio"),
+            (&["codex", "loupe", "~/w"], "/spawn ux2 loupe:codex studio ~/w"),
+            (&["cairn", "nixos"], "/spawn ux2 cairn nixos"),
+            (&["cairn"], "/spawn ux2 cairn"),
+        ] {
+            let r = go(Spawn { name: "ux2", rest: &words(rest), node: None, no_open: true }, &mut m, &spawning);
+            assert!(r.is_ok(), "{rest:?}");
+            assert_eq!(commands.borrow().last().unwrap(), said);
+        }
         // set up too slowly: it says how to open it later
         let mut m = Fake { tty: true, ..Default::default() };
         let r = go(Spawn { name: "slow", rest: &[], node: None, no_open: false }, &mut m, &|_| {
@@ -2913,7 +2978,8 @@ mod tests {
         ];
         let exe = PathBuf::from("/bin/pointman-node");
         let workspace = Servers { records: &records, vault: Some(&vault), exe: &exe, socket: None };
-        let o = open_command("scene", "studio", &cfg, Path::new("/w/wake.toml"), &files, &relays, &workspace).unwrap();
+        let o = open_command("scene", "studio", None, &cfg, Path::new("/w/wake.toml"), &files, &relays, &workspace)
+            .unwrap();
         assert_eq!(o.folder, folder);
         let argv = &o.argv;
         assert_eq!(argv[..3], ["/opt/homebrew/bin/claude", "--name", "@scene"]);
@@ -2958,7 +3024,7 @@ mod tests {
         // opened
         let sock = home.join("mcp.sock");
         let on = Servers { socket: Some(&sock), ..workspace };
-        let o = open_command("scene", "studio", &cfg, Path::new("/w/wake.toml"), &files, &relays, &on).unwrap();
+        let o = open_command("scene", "studio", None, &cfg, Path::new("/w/wake.toml"), &files, &relays, &on).unwrap();
         let mcp = &o.argv[o.argv.iter().position(|a| a == "--mcp-config").unwrap() + 1];
         let config: Value = serde_json::from_str(&std::fs::read_to_string(mcp).unwrap()).unwrap();
         assert_eq!(
@@ -2973,7 +3039,7 @@ mod tests {
         // an agent with every server Claude Code has (mcp = "all") gets the workspace's for it too
         let mut every = cfg.clone();
         every.agents[0].mcp = "all".into();
-        let o = open_command("scene", "studio", &every, Path::new("/w/wake.toml"), &files, &relays, &on).unwrap();
+        let o = open_command("scene", "studio", None, &every, Path::new("/w/wake.toml"), &files, &relays, &on).unwrap();
         let mcp = &o.argv[o.argv.iter().position(|a| a == "--mcp-config").unwrap() + 1];
         let config: Value = serde_json::from_str(&std::fs::read_to_string(mcp).unwrap()).unwrap();
         let names: Vec<&String> = config["mcpServers"].as_object().unwrap().keys().collect();
@@ -2987,7 +3053,8 @@ mod tests {
         let relays = Relays { node: Some("/bin/pointman-node".into()), socket_up: true, ..relays };
         for via in ["local", "node"] {
             cfg.board_mcp = via.into();
-            let o = open_command("scene", "studio", &cfg, Path::new("/w/wake.toml"), &files, &relays, &none).unwrap();
+            let o =
+                open_command("scene", "studio", None, &cfg, Path::new("/w/wake.toml"), &files, &relays, &none).unwrap();
             assert!(o.argv.contains(&"--append-system-prompt".to_string()));
             let mcp = &o.argv[o.argv.iter().position(|a| a == "--mcp-config").unwrap() + 1];
             let config: Value = serde_json::from_str(&std::fs::read_to_string(mcp).unwrap()).unwrap();
@@ -2995,8 +3062,8 @@ mod tests {
             assert_eq!(config["mcpServers"]["pointman"]["env"]["MB_TOKEN"], "scene-token");
         }
 
-        let err =
-            open_command("nobody", "studio", &cfg, Path::new("/w/wake.toml"), &files, &relays, &none).unwrap_err();
+        let err = open_command("nobody", "studio", None, &cfg, Path::new("/w/wake.toml"), &files, &relays, &none)
+            .unwrap_err();
         assert_eq!(err.to_string(), "no agent @nobody on this machine (its wake.toml: /w/wake.toml)");
 
         // the board entry as the Mac has it since MB-379: `pointman mcp` with the agent's MB_TOKEN, for this
@@ -3005,7 +3072,7 @@ mod tests {
             json!({"type": "stdio", "command": "/bin/pointman", "args": ["mcp"], "env": {"MB_TOKEN": "scene-token"}});
         std::fs::write(&claude_json, json!({"mcpServers": {"pointman": node_entry}}).to_string()).unwrap();
         let away = Relays { node: None, socket_up: false, server: Some("https://b/".into()), ..relays };
-        let o = open_command("scene", "studio", &cfg, Path::new("/w/wake.toml"), &files, &away, &none).unwrap();
+        let o = open_command("scene", "studio", None, &cfg, Path::new("/w/wake.toml"), &files, &away, &none).unwrap();
         let session = &o.argv[o.argv.iter().position(|a| a == "--session-id").unwrap() + 1];
         let mcp = &o.argv[o.argv.iter().position(|a| a == "--mcp-config").unwrap() + 1];
         let config: Value = serde_json::from_str(&std::fs::read_to_string(mcp).unwrap()).unwrap();
@@ -3014,6 +3081,26 @@ mod tests {
             json!({"type": "http", "url": "https://b/mcp",
                    "headers": {"Authorization": "Bearer scene-token", "X-MB-Session": session, "X-MB-Machine": "studio"}})
         );
+        let without = &o.argv;
+
+        // spawned from a profile (AP1, MB-399): its persona ahead of the behaviours, its skills readable, its rules
+        // in its tools; another agent's session has none of it
+        profiles::fixture(&ext.join("loupe/0.3.0"), "loupe", "", true);
+        let wake = Path::new("/w/wake.toml");
+        let o = open_command("scene", "studio", Some("loupe"), &cfg, wake, &files, &away, &none).unwrap();
+        let guidance = &o.argv[o.argv.iter().position(|a| a == "--append-system-prompt").unwrap() + 1];
+        let skills = ext.join("loupe/0.3.0/skills");
+        let line = format!("(Your skills are in {}: read one when a task needs it.)", skills.display());
+        assert!(guidance.starts_with(&format!("# Loupe\n\nYou design.\n\n{line}\n\n\n# How to work")), "{guidance}");
+        assert!(o.argv.contains(&format!("--add-dir={}", skills.display())), "{:?}", o.argv);
+        assert!(o.argv.contains(&"Bash(npm run build:*)".to_string()) && !o.argv.contains(&"Bash(*)".to_string()));
+        assert!(
+            !without.contains(&"Bash(npm run build:*)".to_string()) && !without.iter().any(|a| a.contains("Loupe"))
+        );
+        // one this node lacks: left out, the behaviours as ever
+        let o = open_command("scene", "studio", Some("gone"), &cfg, wake, &files, &away, &none).unwrap();
+        let guidance = &o.argv[o.argv.iter().position(|a| a == "--append-system-prompt").unwrap() + 1];
+        assert!(guidance.starts_with("# How to work"), "{guidance}");
     }
 
     #[test]

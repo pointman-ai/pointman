@@ -216,8 +216,8 @@ pub struct Extensions {
     settings_look: Arc<AtomicBool>,
     /// a move is going (off the runtime), likewise
     moving_settings: AtomicBool,
-    /// the behaviours turned on here, as the offer says them (`installed`, with their version): no host does, since
-    /// a behaviour runs no process ([`Extensions::note_behaviour`])
+    /// the behaviours and agent profiles turned on here, as the offer says them (`installed`, with their version): no
+    /// host does, since neither runs a process ([`Extensions::note_behaviour`])
     behaviours: Mutex<BTreeMap<String, Extension>>,
 }
 
@@ -951,13 +951,14 @@ impl Extensions {
         out
     }
 
-    /// A behaviour among the extensions turned on here, kept for the offer as `installed` with its version, so
-    /// core lists it on this node (and doesn't send its install again) as it does one that runs (patchbay, thread
-    /// 9921 [12884]); its runs get it from their next wake. Anything else isn't one.
+    /// A behaviour or an agent profile (AP1, MB-399) among the extensions turned on here, kept for the offer as
+    /// `installed` with its version, so core lists it on this node (and doesn't send its install again) as it does
+    /// one that runs (patchbay, thread 9921 [12884]); runs get a behaviour, and a profile's agents its persona, from
+    /// their next wake. Anything else isn't one.
     fn note_behaviour(&self, id: &str, manifest: &anyhow::Result<Manifest>) {
         let mut behaviours = self.behaviours.lock().unwrap();
         match manifest {
-            Ok(m) if m.id() == id && m.behavior.is_some() => {
+            Ok(m) if m.id() == id && (m.behavior.is_some() || m.agent.is_some()) => {
                 let e = Extension { id: id.into(), version: m.version().into(), state: "installed".into(), today: vec![] };
                 behaviours.insert(id.into(), e);
             }

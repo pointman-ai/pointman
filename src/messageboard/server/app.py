@@ -2050,7 +2050,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         elif r["created_by"] == "telemetry" and body.status in ("done", "failed", "cancelled"):
             ext_panels.on_done(conn, row, body.status, body.result)       # an extension's telemetry panel
         if r["kind"] == "spawn" and body.status == "failed" and r["status"] != "failed":
-            spawning.failed(conn, row, body.message)
+            spawning.failed(conn, row, body.message, body.result)
         if r["kind"] == terminals.DRIVE_KIND and body.status in ("done", "failed", "cancelled"):
             terminals.drive_waits.answered(rid)       # the agent's tool, waiting on it now
         if r["kind"] == terminals.ANSWER_KIND and body.status == "failed" and r["status"] != "failed":
@@ -2796,7 +2796,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     def list_commands(p: Principal = Depends(viewer), conn=Depends(get_db)):
         """What typing "/" in a composer offers: each command's usage and its arguments, with the
         choices it has right now (commands.listing)."""
-        return {"commands": commands.listing(conn, p.member_id)}
+        return {"commands": commands.listing(conn, p.member_id, ctx)}
 
     @app.get("/api/mention-candidates")
     def mention_candidates(thread_id: int | None = None, channel_id: int | None = None,
@@ -2879,7 +2879,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
             raise HTTPException(403, "a machine can't spawn agents: a person or an agent posts /spawn")
         try:
             with db.transaction(conn):
-                return spawning.run(conn, p.member_id, text, thread_id=thread_id, channel_id=channel_id)
+                return spawning.run(conn, p.member_id, text, thread_id=thread_id, channel_id=channel_id, ctx=ctx)
         except board.BoardError as e:
             raise HTTPException(400, str(e)) from e
 
@@ -2920,6 +2920,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.post("/api/agent/spawns/{rid}/ready")
     def spawn_ready(rid: int, p: Principal = Depends(agent), conn=Depends(get_db)):
+        spawning.profile_avatar(conn, ctx, rid)       # its profile's face, before the transaction (storage)
         try:
             with db.transaction(conn):
                 return {"message_id": spawning.ready(conn, rid)}
@@ -3538,6 +3539,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     needs.streaming = lambda: {n.machine for n in streams.nodes.values() if n.bound and n.machine}
     waking.stream_kinds = streams.kinds_on  # and who a mention wakes (who_is_available)
     spawning.stream_clients = streams.clients_on  # and the clients each machine's node has (spawns and wakes need theirs)
+    spawning.stream_kinds = lambda machine: streams.kinds_on(machine) or None   # and what they take (profiles)
     # and the machines running each extension now, for one installed before it had a scope (ext_scope.py)
     ext_scope.running_on = lambda ws, ext: {n.machine for n in streams.nodes.values() if n.workspace_id == ws
                                             and n.machine and any(e.get("id") == ext

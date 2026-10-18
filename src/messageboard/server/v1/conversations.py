@@ -269,13 +269,13 @@ def attachable(c: sqlite3.Connection, request: Request, w: Workspace, p, files: 
 
 
 def command(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_id: int,
-            asked: dict | None = None, *, registry=None, workspace_id: int | None = None) -> int | None:
+            asked: dict | None = None, *, registry=None, workspace_id: int | None = None, ctx=None) -> int | None:
     """A post that's a command does that instead, as on every surface: `/spawn` and `/despawn`
     (spawning.py), `/pin` and `/unpin` (pins.py), `/github watch` (github_watch.py), `/secrets allow|disallow`
     (secret_access.py), `/agent` (agent_extensions.py). Returns the post it makes, or None for an ordinary
     post. Inside the caller's transaction."""
     if spawning.parse_quietly(text) is not None:
-        return spawning.run(c, p.member_id, text, thread_id=thread_id, channel_id=channel_id)
+        return spawning.run(c, p.member_id, text, thread_id=thread_id, channel_id=channel_id, ctx=ctx)
     if pins.parse(text) is not None:
         if thread_id is None:
             raise ApiError(400, "invalid_request", "/pin and /unpin go in a thread: reply with them")
@@ -479,7 +479,8 @@ def new_thread(ch: str, body: NewThread, request: Request, idempotency_key: str 
     attachments = attachable(c, request, w, p, body.files)
 
     def make():
-        mid = command(c, p, body.text, None, channel["id"], registry=_registry(request), workspace_id=w.id) or board.post(
+        mid = command(c, p, body.text, None, channel["id"], registry=_registry(request), workspace_id=w.id,
+                      ctx=request.app.state.ctx) or board.post(
             c, channel["id"], p.member_id, body.text, title=body.title, attachments=attachments)
         root = board.message(c, mid)
         return thread_out(c, x, p.member_id, board.message(c, root["thread_id"] or root["id"])).model_dump()
@@ -649,7 +650,7 @@ def reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None
 
     def make():
         mid = command(c, p, body.text, root["id"], root["channel_id"], asked, registry=_registry(request),
-                      workspace_id=w.id) or board.post(
+                      workspace_id=w.id, ctx=request.app.state.ctx) or board.post(
             c, root["channel_id"], p.member_id, body.text, thread_id=root["id"], attachments=attachments,
             reply_to=reply_to, side_of=side_of, side=body.side, also_in_thread=body.also_in_thread)
         return posts_out(c, x, p.member_id, [board.message(c, mid)])[0].model_dump()
@@ -1015,7 +1016,7 @@ def list_commands(request: Request, w: Workspace = Depends(workspace), p=Depends
 
     from .. import admin_commands
 
-    listed = commands.listing(c, p.member_id)
+    listed = commands.listing(c, p.member_id, request.app.state.ctx, w.id)
     if admin_commands.may(w.role, p.kind):          # a workspace's owners and admins: the admin commands too
         listed += [agent_extensions.listing(c, _registry(request), w.id), *admin_commands.listing(c)]
     if w.role != "guest":                           # each extension's own (/rota usage), where it's installed
@@ -1046,7 +1047,7 @@ def run_command(body: CommandRun, request: Request, w: Workspace = Depends(works
                                                                    *agent_extensions.parse(body.text)))
         if spawning.parse_quietly(body.text) is not None:          # `pointman spawn|despawn`
             with core_db.transaction(c):
-                return CommandResult(reply=spawning.from_terminal(c, p.member_id, body.text))
+                return CommandResult(reply=spawning.from_terminal(c, p.member_id, body.text, request.app.state.ctx))
     except board.BoardError as e:
         raise ApiError(400, "invalid_request", str(e)) from None
     try:

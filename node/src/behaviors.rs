@@ -43,6 +43,9 @@ struct Manifest {
     behavior: Option<Behavior>,
     #[serde(default)]
     permissions: Permissions,
+    /// An agent profile (profiles.rs): one agent's, never the node's
+    #[serde(default)]
+    agent: Option<toml::Value>,
 }
 
 #[derive(Deserialize)]
@@ -120,7 +123,8 @@ pub struct Installed {
 
 /// The extensions installed in `dir` and not turned off in `state` (the extensions' state folder:
 /// [`crate::extensions::turned_on`]), by id: what every run on this node gets (James, thread 6914 [9835]; thread
-/// 649 [12181]: no allowlist). One whose folder holds another id is left out.
+/// 649 [12181]: no allowlist). One whose folder holds another id is left out, and so is an agent profile: its
+/// persona and rules are only its own agents' (patchbay, thread 7431 [13068]).
 pub fn installed(dir: &Path, state: &Path) -> Vec<Installed> {
     crate::extensions::turned_on(dir, state, &[])
         .into_iter()
@@ -130,7 +134,7 @@ pub fn installed(dir: &Path, state: &Path) -> Vec<Installed> {
             let m: Manifest = toml::from_str(&text)
                 .map_err(|e| tracing::warn!("extension {id}: {} isn't a manifest: {e}", root.display()))
                 .ok()?;
-            (m.extension.id == id).then_some(())?;
+            (m.extension.id == id && m.agent.is_none()).then_some(())?;
             Some(Installed { id, root, behavior: m.behavior, rules: m.permissions.rules })
         })
         .collect()
@@ -266,10 +270,14 @@ mod tests {
         package(&dir.join("karpathy"), "karpathy", skill_rules, SKILL);
         package(&dir.join("removed"), "removed", "[permissions]\nrules = [\"Bash(rg:*)\"]\n", "");
         package(&dir.join("plain"), "plain", "[behavior]\n", SKILL);
+        let profile = "[agent]\npersona = \"SKILL.md\"\n\n[permissions]\nrules = [\"Bash(xcodebuild:*)\"]\n";
+        package(&dir.join("loupe"), "loupe", profile, "You design.");
         std::fs::write(state.join("enabled.json"), r#"{"off": ["removed"]}"#).unwrap();
         let exts = installed(&dir, &state);
-        // by id: karpathy's first; Pointman's own and every command refused; nothing twice; none turned off
+        // by id: karpathy's first; Pointman's own and every command refused; nothing twice; none turned off; a
+        // profile's rules and persona are only its own agents'
         assert_eq!(rules(&exts), ["Bash(spacesheep:*)", "mcp__spacesheep__read_doc"]);
+        assert!(!exts.iter().any(|e| e.id == "loupe") && !add("", "claude", &exts).prompt.contains("You design."));
         assert!(add("", "claude", &exts).prompt.contains("Think first."), "a behaviour with rules is a behaviour");
         std::fs::write(state.join("enabled.json"), r#"{"off": ["spacesheep", "karpathy", "removed"]}"#).unwrap();
         assert!(rules(&installed(&dir, &state)).is_empty());

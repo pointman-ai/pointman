@@ -70,7 +70,7 @@ version and for us.
 - **`q`:** words in the name, id, summary, keywords and publisher, best match first.
 - **`tier`:** `official`, `verified` or `community`, or several joined by commas.
 - **`kind`:** what the extension is, from its manifest: `process`, `behavior`, `mcp`, `client`, `core`
-  (it runs in core, like GitHub) or `profile`. `kinds` adds what it offers, for filters and chips:
+  (it runs in core, like GitHub) or `profile` (an `[agent]` table: [extensions.md](extensions.md#agent-profiles)). `kinds` adds what it offers, for filters and chips:
   `pane`, `video`, `board`, `commands`, `today`, `links`. The `kind` filter matches either.
 - **`sort`:** `relevance` (the default with `q`), `popular` (stars), `updated` (the default without `q`)
   or `name`.
