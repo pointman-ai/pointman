@@ -330,11 +330,12 @@ marketplace:
     else one for each of the workspace's owners. The first decided closes the others.
   - **The card** is an approval (approvals.py) of kind `setup`, asked for by core, for a day. `setup` is
     `{profile, version, agent, machine, needs, rules, capabilities}`, each need without the keys it has no value
-    for, and its hash covers it with the card's other five keys. Its routes are exactly the calls Allow runs, in
-    order, and its limit is how many: the catalogue adds (`POST …/extensions {repo, allow_unverified}` for a
-    community publisher's), the installs on that machine (`POST …/extensions/{id}/install {nodes: [machine]}`;
-    an upgrade is one), then MCP grants (`PUT …/extensions/{id}/agents/{handle}`). A service's sign-in is the
-    person's, so it has no call. The profile's `[permissions] rules` are on the card for the person to see; the
+    for. `plan` is the calls Allow runs, in order, each `{method, path, body}` (no `body` key for one that sends
+    none): the catalogue adds (`POST …/extensions {repo, allow_unverified}` for a community publisher's), the
+    installs on that machine (`POST …/extensions/{id}/install {nodes: [machine]}`; an upgrade is one), then MCP
+    grants (`PUT …/extensions/{id}/agents/{handle}`). Its hash covers both, as served, with the card's other five
+    keys, so what's signed is exactly what core runs (patchbay, [13452]). Its routes are exactly the plan's, and
+    its limit is how many. A service's sign-in is the person's, so it has no call. The profile's `[permissions] rules` are on the card for the person to see; the
     node takes them from the package, as AP1 has it.
   - **Allow**, signed on the device: core runs the calls at once, as the person, each counted on the card as a
     node's are. The first refused ends the spawn ("its setup failed: POST … answered 404: …"). Then the spawn

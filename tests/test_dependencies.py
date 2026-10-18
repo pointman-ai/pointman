@@ -275,7 +275,8 @@ def test_a_setup_card_core_asks_for(core):
     """approvals.ask_setup: a card for a person with the same hash as any (and `setup` in it), exact routes and
     one call each; nodes never see it."""
     plan = [{"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign/install",
-             "body": {"nodes": ["studio"]}}]
+             "body": {"nodes": ["studio"]}},
+            {"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/ux2", "body": None}]
     setup = {"profile": "loupe", "version": "0.3.0", "agent": "ux2", "machine": "studio", "rules": [],
              "capabilities": [], "needs": [{"id": "opendesign", "kind": "node", "required": True, "state": "missing",
                                             "action": "install"}]}
@@ -292,17 +293,20 @@ def test_a_setup_card_core_asks_for(core):
         conn.close()
     got = core.c.get(f"/v1/workspaces/ws_1/approvals/apr_{a['id']}", headers=core.james).json()
     assert (got["kind"], got["setup"], got["routes"], got["limit"]) == (
-        "setup", setup, [{"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign/install"}], 1)
+        "setup", setup, [{"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign/install"},
+                         {"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/ux2"}], 2)
+    # the plan as served: each call with its body, and none for one that sends none (never null)
+    assert got["plan"] == [plan[0], {"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/ux2"}]
     assert got["request_sha256"] == approvals.canonical_sha256(
-        {"command": got["command"], "routes": got["routes"], "limit": 1, "machine": "studio",
-         "expires_at": got["expires_at"], "setup": setup})
+        {"command": got["command"], "routes": got["routes"], "limit": 2, "machine": "studio",
+         "expires_at": got["expires_at"], "setup": setup, "plan": got["plan"]})
     assert a["expires_at"] - a["created_at"] == approvals.SETUP_SECONDS
     assert core.c.get(f"/v1/node/approvals/apr_{a['id']}?machine=studio", headers=core.mac).status_code == 404
     # a node's card is kind command, as before, its hash without `setup`
     r = core.c.post("/v1/node/approvals", headers=core.mac, json={
         "machine": "studio", "command": "pm grant", "summary": "Grant", "limit": 1, "person": "james",
         "routes": [{"method": "PUT", "path": "/v1/workspaces/ws_1/extensions/linear/agents/{handle}"}]})
-    assert r.status_code == 201 and (r.json()["kind"], r.json()["setup"]) == ("command", None)
+    assert r.status_code == 201 and (r.json()["kind"], r.json()["setup"], r.json()["plan"]) == ("command", None, None)
 
 
 # ---------------------------------------------------------------- spawning from a profile
@@ -388,8 +392,11 @@ def test_a_missing_required_dependency_gives_a_setup_card_and_allow_installs_it(
                   {"id": "karpathy", "kind": "node", "required": False, "version": ">=0.3",
                    "state": "not_in_catalogue", "action": "add"}],
         "rules": ["Bash(xcodebuild:*)"], "capabilities": []}
+    assert a["plan"] == [{"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign/install",
+                          "body": {"nodes": ["studio"]}}]
     assert a["request_sha256"] == approvals.canonical_sha256({k: a[k] for k in ("command", "routes", "limit",
-                                                                                "machine", "expires_at", "setup")})
+                                                                                "machine", "expires_at", "setup",
+                                                                                "plan")})
     # nobody else's: kim isn't asked when the spawner is an owner
     assert cards(w, w.kim) == []
     # Allow, signed: core installs Open Design on studio as James, and the spawn waits for studio to have it
@@ -445,6 +452,27 @@ def test_a_machine_without_the_profile_installs_it_first(world):
     # with no machine named, where it is: linbox has the profile and Open Design, studio has Open Design only
     health(w.c, w.lin, "linbox", ext_part("opendesign"), platform="linux-x86_64")
     assert say(w.c, w.james, w.tid, "/spawn ux6 loupe").json()["meta"]["spawn"]["machine"] == "linbox"
+
+
+def test_a_changed_body_fails_the_signature(world):
+    """The hash covers each planned call's body (shipwright's review, patchbay [13452]): a card whose plan changes
+    after the device signed it (an install sent to another machine) isn't approved, and nothing runs."""
+    w = world
+    say(w.c, w.james, w.tid, "/spawn ux2 loupe")
+    [a] = cards(w)
+    conn = db.connect(w.data / "board.db")
+    try:
+        conn.execute("UPDATE approvals SET plan = ? WHERE id = ?", (json.dumps([
+            {"method": "POST", "path": "/v1/workspaces/ws_1/extensions/opendesign/install",
+             "body": {"nodes": ["linbox"]}}]), int(a["id"][4:])))
+    finally:
+        conn.close()
+    r = allow(w, a)                                    # signed over the card as it was
+    assert r.status_code == 400, r.text
+    assert kept(w.data, "SELECT COUNT(*) FROM requests WHERE kind = 'extension.install'") == 0
+    [now] = cards(w)
+    assert now["plan"][0]["body"] == {"nodes": ["linbox"]} and now["request_sha256"] != a["request_sha256"]
+    assert now["routes"] == a["routes"]                # the routes alone didn't change: the body did
 
 
 def test_with_everything_in_place_it_spawns_at_once(world):

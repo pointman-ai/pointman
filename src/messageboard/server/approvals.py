@@ -16,8 +16,8 @@ may only ask, and call inside an approval it asked for.
   holds reads as done here (`current`), so a call is refused rather than run as anyone else.
 - **Setup cards** (kind `setup`; AP4, MB-402, thread 7431 [13370]): core asks, for a spawn from an agent profile
   whose dependencies aren't in place (spawning.py). The card carries `setup` (the profile, the agent, the machine,
-  each need, the profile's rules and capabilities), which its hash covers too, and its planned calls (`plan`: the
-  catalogue adds, installs and grants), whose exact routes are the card's. Approved, core runs them itself, as the
+  each need, the profile's rules and capabilities) and its planned calls (`plan`: the catalogue adds, installs and
+  grants, each with its body), which its hash covers too; their exact routes are the card's. Approved, core runs them itself, as the
   person, through the same counted calls (v1/approvals.py); denied or expired, the spawn ends. A card waits a
   day for an owner, not 10 minutes: nothing on a machine is waiting on it.
 """
@@ -119,14 +119,24 @@ def on_card(routes: list[dict], method: str, path: str) -> bool:
 def card_sha256(row: dict) -> str:
     """The card's hash, which the device signs: canonical JSON (sorted keys, `,` and `:`, UTF-8 as it is, never
     `\\u` escapes, as Swift writes it: approveapps, [11232]) of its command, routes, limit, machine and expiry, each
-    as ApprovalOut serves it; a setup card's `setup` too (apapps, thread 7431 [13387])."""
+    as ApprovalOut serves it; a setup card's `setup` too (apapps, thread 7431 [13387]), and its `plan`, each call
+    Allow runs with its body, in order, so what's signed is exactly what core runs (shipwright's review, patchbay
+    [13452])."""
     from .v1.common import iso
 
     card = {"command": row["command"], "routes": row["routes"], "limit": row["lim"], "machine": row["machine"],
             "expires_at": iso(row["expires_at"])}
     if row.get("kind") == "setup":
         card["setup"] = row["setup"]            # what the card shows: its needs, rules and capabilities
+        card["plan"] = plan_out(row["plan"])    # and what Allow runs
     return canonical_sha256(card)
+
+
+def plan_out(plan: list[dict]) -> list[dict]:
+    """A setup card's calls as ApprovalOut serves them and its hash covers them: `{method, path, body}`, with no
+    `body` key for a call that sends none (never null)."""
+    return [{"method": c["method"], "path": c["path"], **({"body": c["body"]} if c.get("body") is not None else {})}
+            for c in plan]
 
 
 def canonical_sha256(card: dict) -> str:

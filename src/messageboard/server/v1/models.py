@@ -1074,7 +1074,7 @@ class ApprovalOut(BaseModel):
     limit: int = Field(description="how many calls at most")
     request_sha256: str = Field(description="what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted "
                                             "keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, "
-                                            "expires_at}, and a setup card's `setup`, each as served here")
+                                            "expires_at}, and a setup card's `setup` and `plan`, each as served here")
     state: str = Field(description="pending | approved | denied | expired | done")
     created_at: str
     expires_at: str = Field(description="pending until then: decided by then, or expired")
@@ -1089,6 +1089,9 @@ class ApprovalOut(BaseModel):
                                                  "capabilities}, each need {id, kind, required, state, why?, "
                                                  "version?, tier?, action?, name?} (dependencies.py). Its hash covers "
                                                  "it, as served")
+    plan: list[dict] | None = Field(None, description="a setup card's: the calls Approve runs, in order, each {method, "
+                                                      "path, body?} (no `body` key for one that sends none). Its hash "
+                                                      "covers it, as served")
 
 
 class ApprovalsPage(BaseModel):

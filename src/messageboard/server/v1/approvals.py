@@ -29,7 +29,8 @@ def out(c: sqlite3.Connection, a: dict) -> ApprovalOut:
         request_sha256=approvals.card_sha256(a), state=a["state"], created_at=iso(a["created_at"]),
         expires_at=iso(a["expires_at"]), approved_at=iso(a["approved_at"]), ends_at=iso(a["ends_at"]),
         decided_by_device=a["decided_by_device"],
-        calls=[{**x, "at": iso(x["at"])} for x in a["calls"]], kind=a.get("kind") or "command", setup=a.get("setup"))
+        calls=[{**x, "at": iso(x["at"])} for x in a["calls"]], kind=a.get("kind") or "command", setup=a.get("setup"),
+        plan=approvals.plan_out(a["plan"]) if a.get("kind") == "setup" else None)
 
 
 def refused(e: approvals.Refused) -> ApiError:
