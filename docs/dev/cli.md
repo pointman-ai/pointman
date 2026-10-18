@@ -252,7 +252,8 @@ pointman remove codex                # the copy `add` installed; one you install
   - `Also added on mac-m4 and nixos: Open Design, which Loupe needs (makes the designs)`.
   - `Optional, not installed on mac-m4: Figma (reads your files): pointman add figma`.
   - `Needs you: …` when only a person can do it: a community publisher's (the marketplace's warning, and
-    `pointman add <id>` asks you on your device) or a service that isn't signed in (`pointman sign-in <id>`).
+    `pointman add <owner>/<repo>` asks you on your device) or a service that isn't signed in (`pointman sign-in <id>`).
+  - One core couldn't add to the catalogue, with core's reason (`error`).
 
   A dependency that didn't go in says so on its node's line, and the command exits 1. When `--nodes` names
   only this machine, core is asked about this node too, but only when the package has dependencies.
@@ -397,8 +398,8 @@ that agent in your terminal, with the MCP servers its runs get here: the workspa
 skills and rules, from the profile core names (`GET /v1/node/agents/{handle}`). `--no-open` only spawns it.
 
 A profile whose dependencies need setting up first waits on its setup card (AP4, MB-402), an approval for the
-workspace's owners. `spawn` prints core's reply and who has the card: `@ux2 waits on its setup card, with
-@james: it's spawned once they allow it.` Then it exits 0, with nothing to wait for or open here. Optional
+workspace's owners. `spawn` prints core's reply, which says who has the card ("First, its setup waits for @james
+to approve it: …"). Then it exits 0, with nothing to wait for or open here. Optional
 dependencies still missing go in the agent's prompt as one line saying how to ask for them.
 
 ### `pointman agents`

@@ -963,7 +963,9 @@ node's side is [`node/src/health`](../../node/src/health).
     signed in (`claude auth status`, `codex login status`; Gemini can't say).
   - `extension/<id>`: running, failing or stopped, and one that's turned on but missing. Each one installed
     here has its `version`, whatever its kind (`extension`, `behavior`, `profile`), and so does one that isn't
-    running yet or can't start: core checks dependencies by it (AP4, MB-402). One kept stopped
+    running yet or can't start: core checks dependencies by it (AP4, MB-402). A behaviour or profile installed,
+    moved to another version or turned off is reported within seconds, as a process starting is, since a spawn
+    waits for it. One kept stopped
     by its settings (MB-383) is failing, with nothing to fix from the apps, and its `why` names the file,
     each key and what's wrong (`~/.config/pointman/extensions/dailies/config.toml: stable_seconds must be
     at least 0 (it's -1)`), or the table in agent.toml. A table there that couldn't move to its file

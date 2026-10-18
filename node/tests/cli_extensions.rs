@@ -751,7 +751,12 @@ fn add_says_what_its_dependencies_need() {
         {"id": "figma", "name": "Figma", "kind": "mcp", "required": false, "why": "reads your files",
          "state": "missing", "action": "grant", "machines": both, "added": false, "jobs": []},
         {"id": "notes", "kind": "node", "required": true, "why": "keeps notes", "state": "not_in_catalogue",
-         "tier": "community", "action": "add", "machines": both, "added": false, "jobs": []},
+         "tier": "community", "action": "add", "machines": both, "added": false, "jobs": [],
+         "repo": "someone/pointman-notes",
+         "error": "an unverified publisher's: an owner adds it, confirming that (allow_unverified)"},
+        {"id": "lint", "kind": "node", "required": true, "why": null, "state": "not_in_catalogue", "tier": "verified",
+         "action": "add", "machines": both, "added": false, "jobs": [],
+         "error": "GitHub: no release in pointman-ai/pointman-lint"},
         {"id": "github", "name": "GitHub", "kind": "core", "required": true, "state": "unconnected",
          "action": "connect", "machines": [], "added": false, "jobs": []},
     ]);
@@ -773,8 +778,9 @@ fn add_says_what_its_dependencies_need() {
          Also added on studio and mac: Open Design, which Rota needs (makes the designs)\n\
          Optional, not installed on studio and mac: Figma (reads your files): pointman add figma\n\
          Needs you: notes, which Rota needs (keeps notes), is from a community publisher. Pointman hasn't checked who \
-         they are or reviewed their extensions: add it only if you trust them (pointman add notes asks you on your \
-         device)\n\
+         they are or reviewed their extensions: add it only if you trust them (pointman add someone/pointman-notes \
+         asks you on your device)\n\
+         lint, which Rota needs, couldn't be added: GitHub: no release in pointman-ai/pointman-lint\n\
          Needs you: GitHub, which Rota needs, isn't signed in for the workspace: pointman sign-in github\n"
     );
     let calls = core.calls();

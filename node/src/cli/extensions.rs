@@ -1398,6 +1398,8 @@ fn dependencies(node: &Node, title: &str, needs: &[Value]) -> Result<usize> {
         let name = n["name"].as_str().filter(|x| !x.is_empty()).unwrap_or(id);
         let why = n["why"].as_str().filter(|x| !x.is_empty()).map(|w| format!(" ({w})")).unwrap_or_default();
         let machines: Vec<String> = items(&n["machines"]).iter().map(|m| s(m).to_string()).collect();
+        // what `pointman add` takes for it: the marketplace's repo when core found one there, as its install line has
+        let add = n["repo"].as_str().filter(|r| !r.is_empty()).unwrap_or(id);
         let jobs = jobs_of(n);
         if !jobs.is_empty() {
             // sent with the extension's: every node's to follow, this one's too, since it wasn't done here
@@ -1417,19 +1419,23 @@ fn dependencies(node: &Node, title: &str, needs: &[Value]) -> Result<usize> {
             "ok" | "" => {}
             "unsupported" if n["required"] != true => optional.push(format!("Optional: {name}{why} doesn't run{on}")),
             _ if n["required"] != true => {
-                optional.push(format!("Optional, not installed{on}: {name}{why}: pointman add {id}"))
+                optional.push(format!("Optional, not installed{on}: {name}{why}: pointman add {add}"))
             }
             "not_in_catalogue" if n["tier"] == "community" => you.push(format!(
                 "Needs you: {name}, which {title} needs{why}, is from a community publisher. Pointman hasn't checked who \
-                 they are or reviewed their extensions: add it only if you trust them (pointman add {id} asks you on your \
-                 device)"
+                 they are or reviewed their extensions: add it only if you trust them (pointman add {add} asks you on \
+                 your device)"
             )),
             "unconnected" => you.push(format!(
                 "Needs you: {name}, which {title} needs{why}, isn't signed in for the workspace: pointman sign-in {id}"
             )),
             "unsupported" => you.push(format!("{name}, which {title} needs{why}, doesn't run{on}")),
+            // core tried to add it and couldn't: why, as it says
+            "not_in_catalogue" if n["error"].as_str().is_some_and(|e| !e.is_empty()) => {
+                you.push(format!("{name}, which {title} needs{why}, couldn't be added: {}", s(&n["error"])))
+            }
             "not_in_catalogue" => you.push(format!(
-                "{name}, which {title} needs{why}, isn't in the workspace's catalogue: pointman add {id}"
+                "{name}, which {title} needs{why}, isn't in the workspace's catalogue: pointman add {add}"
             )),
             other => you.push(format!(
                 "{name}, which {title} needs{why}, is {}{on}: pointman add {id}{}",

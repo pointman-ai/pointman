@@ -158,11 +158,17 @@ pub fn add(prompt: &str, id: Option<&str>, dir: &Path, state: &Path) -> Added {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct Missing {
     pub id: String,
-    #[serde(default)]
+    /// Its `why`, or "" when it has none (core sends null then: a dependency's `why` is optional).
+    #[serde(default, deserialize_with = "text")]
     pub why: String,
     /// How to ask for it, in core's words.
-    #[serde(default)]
+    #[serde(default, deserialize_with = "text")]
     pub how: String,
+}
+
+/// A string, null as "".
+fn text<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(Option::<String>::deserialize(d)?.unwrap_or_default())
 }
 
 /// `missing` as a wake has it: each one that reads (an extension's id), and why each other one was left out.
@@ -313,7 +319,7 @@ mod tests {
     fn a_line_names_each_missing_dependency_and_how_to_ask() {
         let wake = serde_json::json!([
             {"id": "opendesign", "why": "makes the designs", "how": "ask an owner to run `pointman add opendesign`."},
-            {"id": "figma", "how": "ask in your thread"},
+            {"id": "figma", "why": null, "how": "ask in your thread"},
             {"id": "figma", "why": "again"},
             {"id": "plain"},
             {"id": "../x", "why": "x"},
