@@ -34,8 +34,10 @@ enum PanelLayoutBridge {
             return c.pane ?? PaneLayout.Spec(["kind": .string("terminal"), "terminal": .object([:])])
         case .accounts:
             return .ext("rota", open: "accounts", target: .object(c.source.map { ["source": .string($0)] } ?? [:]))
-        case .inbox:
-            return PaneLayout.Spec(["kind": .string("inbox")])
+        case .inbox:                                // the inbox, or the list it shows instead (5179 [12954])
+            var r: [String: JSONValue] = ["kind": .string("inbox")]
+            if let l = c.list, l != .inbox { r["list"] = .string(l.rawValue) }
+            return PaneLayout.Spec(r)
         case .extensions:
             var r: [String: JSONValue] = ["kind": .string("extensions")]
             if let l = c.listing { r["listing"] = .string(l) }
@@ -104,8 +106,8 @@ enum PanelLayoutBridge {
             return number("root", "post_").map { .side(thread, root: $0) } ?? .thread(thread)
         case "terminal":
             return PanelContent(kind: .terminal, pane: s)
-        case "inbox":
-            return PanelContent(kind: .inbox)
+        case "inbox":                               // a list that isn't one reads as the inbox (and is kept, as `pane`)
+            return .list(raw["list"]?.string.flatMap(PanelList.init(rawValue:)) ?? .inbox)
         case "extensions":
             return PanelContent(kind: .extensions, listing: raw["listing"]?.string.flatMap { Marketplace.validPath($0) ? $0 : nil })
         case "project":

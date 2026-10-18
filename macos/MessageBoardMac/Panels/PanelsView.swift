@@ -429,6 +429,13 @@ private struct PanelBody: View {
     let panel: Panel
     let focused: Bool
 
+    /// The navigator's ask that the focused panel take the keys (`panelListFocus`, `extensionsSearch`): the focused
+    /// panel's alone, so one in another panel doesn't take them too.
+    private func asked(_ flag: ReferenceWritableKeyPath<Navigator, Bool>) -> Binding<Bool>? {
+        guard focused else { return nil }
+        return Binding(get: { [nav] in nav[keyPath: flag] }, set: { [nav] in nav[keyPath: flag] = $0 })
+    }
+
     var body: some View {
         switch panel.content?.kind {
         case nil:
@@ -453,10 +460,16 @@ private struct PanelBody: View {
                                        description: Text("A thread picked in the list opens here."))
             }
         case .inbox?:
-            InboxListView(inColumn: false).paneBackdrop(.sky)
+            // the inbox, or what the sidebar opened in it (James, thread 5179 [12954]): Needs you, Machines, Telemetry
+            switch panel.content?.shownList ?? .inbox {
+            case .inbox: InboxListView(asked: asked(\.panelListFocus)).paneBackdrop(.sky)
+            case .needsYou: NeedsYouListView(asked: asked(\.panelListFocus)).paneBackdrop(.sky)
+            case .machines: MachinesListView().paneBackdrop(.sky)
+            case .usage: TelemetryView().paneBackdrop(.sky)
+            }
         case .extensions?:
-            // the extensions manager (James, thread 9921 [12540]), on its page for a link's `listing`
-            ExtensionsManager(start: panel.content?.listing, focusWhen: focused,
+            // the extensions manager (James, thread 9921 [12540]), on its page for a link's `listing`; ⇧⌘X types in its search
+            ExtensionsManager(start: panel.content?.listing, focusWhen: focused, askSearch: asked(\.extensionsSearch),
                               opened: { [panels = nav.panels, id = panel.id] page in
                                   panels.set(id, content: PanelContent(kind: .extensions, listing: page))
                               })
@@ -518,9 +531,13 @@ private struct PanelChooser: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    /// the app's own kinds, then extensions' panes that open by hand (opens "menu") where a node runs them
+    /// the app's own kinds, Inbox's lists beside it (Needs you, Machines, Telemetry: James, thread 5179 [12954]), then
+    /// extensions' panes that open by hand (opens "menu") where a node runs them
     private var rows: [KeyPick] {
-        Self.kinds.map { KeyPick(id: "kind:\($0.rawValue)", title: $0.title, mark: .symbol($0.symbol), unavailable: unavailable($0)) }
+        Self.kinds.flatMap { kind -> [KeyPick] in
+            guard kind == .inbox else { return [KeyPick(id: "kind:\(kind.rawValue)", title: kind.title, mark: .symbol(kind.symbol), unavailable: unavailable(kind))] }
+            return PanelList.allCases.map { KeyPick(id: "list:\($0.rawValue)", title: $0.title, mark: .symbol($0.symbol)) }
+        }
             + ExtensionPanes.menu.map { KeyPick(id: "menu:\($0.id)", title: $0.title, detail: $0.ext, mark: .symbol(PanelKind.pane.symbol)) }
     }
 
@@ -534,7 +551,9 @@ private struct PanelChooser: View {
     }
 
     private func choose(_ r: KeyPick) {
-        if let kind = Self.kinds.first(where: { "kind:\($0.rawValue)" == r.id }) {
+        if let list = PanelList.allCases.first(where: { "list:\($0.rawValue)" == r.id }) {
+            nav.panels.set(panel.id, content: .list(list))
+        } else if let kind = Self.kinds.first(where: { "kind:\($0.rawValue)" == r.id }) {
             nav.panels.set(panel.id, content: Self.content(kind, nav: nav))
         } else if let pick = ExtensionPanes.menu.first(where: { "menu:\($0.id)" == r.id }) {
             nav.panels.set(panel.id, content: PanelContent(kind: .pane, pane: pick.spec))

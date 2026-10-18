@@ -234,7 +234,14 @@ on = ["mac"]
 id = "go.inbox"
 name = "Inbox"
 keys = ["shift+cmd+i"]
-doc = "Go to your inbox"
+doc = "Open your inbox in a panel, or go to the one open"
+on = ["mac"]
+
+[[action]]
+id = "go.extensions"
+name = "Go to Extensions"
+keys = ["shift+cmd+x"]
+doc = "Open the extensions manager in a panel, or go to the one open, typing into its search, whether or not the sidebar shows Extensions"
 on = ["mac"]
 
 [[action]]

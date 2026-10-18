@@ -73,8 +73,8 @@ def test_the_rules_decide_who_wakes(env):
         return {h for h, items in board.pending_wakes(env["conn"]).items() if any(i["id"] == asked and not i.get("skip") for i in items)}
 
     assert woken() == {"editor"}                         # not scene, who also posted here
-    assert any(row["id"] == asked for row, _ in board.inbox(env["conn"], env["conn"].execute(
-        "SELECT id FROM members WHERE handle = 'scene'").fetchone()[0], limit=50))      # still in scene's inbox
+    assert any(row["id"] == asked for row, _ in board.inbox(env["conn"], env["conn"].execute(      # still in scene's
+        "SELECT id FROM members WHERE handle = 'scene'").fetchone()[0], limit=50, wakes=True))     # check_inbox
     # continuing a post that named an agent: that agent
     reply(env, tid, "@scene brighter please")
     more = reply(env, tid, "and warmer")

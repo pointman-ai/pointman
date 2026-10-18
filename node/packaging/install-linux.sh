@@ -86,7 +86,7 @@ Environment=MB_NODE_LOG=info
 Environment=PATH=%h/.local/bin:/etc/profiles/per-user/%u/bin:/run/current-system/sw/bin:/usr/local/bin:/usr/bin:/bin
 Restart=always
 RestartSec=5
-# only the node: a herdr it started (resident sessions) outlives a restart, as it does on a Mac
+# only the node: its sessions' keepers (resident sessions, terminals) outlive a restart, as they do on a Mac
 KillMode=process
 
 [Install]

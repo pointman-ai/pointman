@@ -1,6 +1,7 @@
 //! Moving a Claude Code session into the node (MB-418; loupe, thread 8162): the node's half of `pointman
-//! agents move <name>`. Pointman detects only the agents the node runs in its own herdr session (`board`); a
-//! session anywhere else (James's own herdr session, `nvim`) comes in this way, its name and conversation kept.
+//! agents move <name>`. Pointman detects only the agents the node runs itself, each in a terminal of its own
+//! (sessions.rs); a session anywhere else (James's own herdr session, `nvim`) comes in this way, its name and
+//! conversation kept. herdr is needed only for a session that's in a herdr pane.
 //!
 //! The CLI (cli/agents.rs) registers the agent with core first, as the person, and hands the node the
 //! registry's settings for it on the socket (`agent.move`), so it starts as core's later wakes start it. Then
@@ -15,8 +16,8 @@
 //!    (nobody's typing in it), twice in a row a second apart. The checks of 2 run again just before 4.
 //! 4. **Ends it there:** `/exit` through herdr's `agent.prompt` (a paste, so Claude Code's vim mode doesn't
 //!    matter), then waits for the pane's shell to be back.
-//! 5. **Resumes it in the node** ([`Waker::start_moved`]): `claude --resume <id>` in its own tab of `board`,
-//!    as resident sessions start, so core reaches it, wakes it and opens its terminal. If that doesn't take,
+//! 5. **Resumes it in the node** ([`Waker::start_moved`]): `claude --resume <id>` in a terminal of its own, as
+//!    resident sessions start, so core reaches it, wakes it and opens its terminal. If that doesn't take,
 //!    `claude --resume <id>` is typed back into its old pane, where its shell is, so nobody's cut off.
 //!
 //! The CLI asks core which conversation the agent is (James and loupe, thread 8162 [8210], [8211]), and the node
@@ -372,6 +373,34 @@ struct Found {
     suspended: Option<i64>,
 }
 
+/// herdr's `board` session, where the node ran its agents' sessions before it ran them itself (MB-461): stopped
+/// once no agent's left in it, after the node's first start has moved them in ([`Waker::resume_at_start`]). A
+/// person's own herdr sessions are never touched, and one that isn't running is left as it is.
+pub async fn stop_old_board() {
+    let Ok(target) = SocketTarget::session("board") else { return };
+    let Ok(herdr) = Client::connect(target).await else { return };
+    let Ok(snap) = herdr.session_snapshot().await else { return };
+    let left = snap.panes.iter().filter(|p| p.agent.is_some()).count();
+    if left > 0 {
+        info!("herdr's board still has {left} agent(s) in it: left running");
+        return;
+    }
+    match herdr.call("server.stop", json!({})).await {
+        Ok(_) => info!("herdr's board stopped: the node runs its agents' sessions itself now"),
+        Err(e) => warn!("herdr's board wasn't stopped: {}", herr(&e)),
+    }
+}
+
+/// herdr's agent status, as a state: `idle` and `done` are both waiting for input; `unknown` is a running program
+/// herdr hasn't classified yet (a first turn can end before it does).
+fn map_status(status: AgentStatus) -> sessions::State {
+    match status {
+        AgentStatus::Working | AgentStatus::Unknown | AgentStatus::Unrecognized => sessions::State::Working,
+        AgentStatus::Idle | AgentStatus::Done => sessions::State::Idle,
+        AgentStatus::Blocked => sessions::State::Blocked,
+    }
+}
+
 /// This machine's herdr sessions that are running: (name, socket), the default one too.
 fn herdr_sessions() -> Vec<(String, PathBuf)> {
     let Ok(dir) = pointman_herdr::socket::config_dir() else { return Vec::new() };
@@ -521,11 +550,7 @@ impl Moves {
         let open = crate::runs::off_runtime(|| running(&dir, &id));
         let mut outside = None;
         if let Some(pid) = open {
-            let own = self.sessions.herdr_session().to_string();
             match self.locate(&id).await {
-                Some((s, _)) if s == own => {
-                    return Err(format!("its conversation runs in the node's own herdr session ({own})"))
-                }
                 Some((s, p)) => return self.find_in_pane(ask, &s, &p).await,
                 // suspended (^Z): not mid-turn, its conversation saved, so the node may end it
                 None if crate::runs::off_runtime(|| suspended(pid)) => outside = Some(pid),
@@ -565,14 +590,10 @@ impl Moves {
         None
     }
 
-    /// The session in a pane: Claude Code, its conversation saved, in a herdr session other than the node's.
+    /// The session in a herdr pane: Claude Code, its conversation saved.
     async fn find_in_pane(&self, ask: &Ask, herdr_session: &str, pane: &str) -> Result<Found, String> {
-        let own = self.sessions.herdr_session();
         if herdr_session.is_empty() || pane.is_empty() {
             return Err("herdr_session and pane: where the session runs now".into());
-        }
-        if herdr_session == own {
-            return Err(format!("pane {pane} is in the node's own herdr session ({own}) already"));
         }
         let target = SocketTarget::session(herdr_session).map_err(|e| e.to_string())?;
         let herdr = Client::connect(target)
@@ -627,7 +648,7 @@ impl Moves {
         }
     }
 
-    /// The pane of the agent's session in the node's own herdr session, if it has one open there.
+    /// The pane of the agent's session in the node, if it has one open there.
     async fn in_node(&self, handle: &str) -> Option<String> {
         let req = sessions::Request { op: "session.status".into(), handle: Some(handle.into()), ..Default::default() };
         let status = self.sessions.handle(req).await.ok()?;
@@ -635,25 +656,76 @@ impl Moves {
         Some(status["pane"].as_str().unwrap_or_default().to_string())
     }
 
+    /// A conversation the node keeps (wakes.rs's own list) that's open in a herdr pane, as every resident session
+    /// was before the node ran them itself (herdr's `board`, MB-461): ended there once it's idle with nothing in
+    /// its prompt box, as a move ends it, for the waker to resume in a terminal of the node's own. The waker holds
+    /// the agent's wakes meanwhile. Err when it isn't in a herdr pane, or didn't end.
+    pub async fn end_in_herdr(self: &Arc<Self>, handle: &str, session_id: &str) -> Result<(), String> {
+        let ask = Ask { handle: handle.into(), session_id: Some(session_id.into()), ..Default::default() };
+        let found = self.find(&ask).await?;
+        if found.herdr.is_none() {
+            return Err("it isn't in a herdr pane".into());
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.moves.lock().unwrap().insert(
+            handle.to_string(),
+            Move {
+                state: "waiting",
+                steps: Vec::new(),
+                cancel: cancel.clone(),
+                herdr_session: found.herdr_session.clone(),
+                pane: found.pane.clone(),
+                error: None,
+                new_pane: None,
+            },
+        );
+        self.step(handle, format!("ending it in pane {} of herdr session {}", found.pane, found.herdr_session));
+        // not while it runs a command in the background, which ending it would end without its agent hearing how it
+        // went (as a restart waits: shipwright's deploy, thread 7940, 14 Oct)
+        let until = Instant::now() + IDLE_WAIT;
+        loop {
+            let (dir, id) = (self.claude_dir.clone(), session_id.to_string());
+            let pid = crate::runs::off_runtime(move || running(&dir, &id));
+            let busy = pid
+                .and_then(|p| u32::try_from(p).ok())
+                .map(|p| crate::runs::off_runtime(move || sessions::background_commands(p)).unwrap_or(0));
+            if busy.unwrap_or(0) == 0 {
+                break;
+            }
+            if Instant::now() >= until {
+                self.end(handle, "failed", Some("it ran commands in the background for 4 hours".into()));
+                return Err("it ran commands in the background for 4 hours: nothing was moved".into());
+            }
+            tokio::time::sleep(POLL).await;
+        }
+        let spec = Self::spec(&ask, &found);
+        let out = self.clone().run(&ask, found, spec, cancel, IDLE_WAIT, false).await;
+        match &out {
+            Ok(()) => self.end(handle, "done", None),
+            Err((state, why)) => self.end(handle, state, Some(why.clone())),
+        }
+        out.map_err(|(_, why)| why)
+    }
+
     /// Whether it would move, changing nothing: what's there, and that it can start here. `state` is `in_node`
     /// when the agent's session is open in the node already: nothing to move.
     async fn check(&self, ask: &Ask) -> Answer {
         if let Some(pane) = self.in_node(&ask.handle).await {
-            return Ok(json!({"ok": true, "machine": self.machine, "herdr_session": self.sessions.herdr_session(),
-                             "state": "in_node", "pane": pane}));
+            return Ok(json!({"ok": true, "machine": self.machine, "state": "in_node", "pane": pane}));
         }
         let found = self.find(ask).await?;
         let plan = self.waker.plan_move(&Self::spec(ask, &found)).await?;
         let state = match found.status {
-            Some(s) => sessions::map_status(s).as_str(),
+            Some(s) => map_status(s).as_str(),
             None if found.fresh => "new",
             None if found.suspended.is_some() => "suspended",
             None => "closed",
         };
-        Ok(json!({"ok": true, "machine": self.machine, "herdr_session": self.sessions.herdr_session(),
-                  "session_id": found.session_id, "folder": plan.folder, "state": state,
+        Ok(
+            json!({"ok": true, "machine": self.machine, "session_id": found.session_id, "folder": plan.folder, "state": state,
                   "from_herdr_session": found.herdr_session, "from_pane": found.pane, "pid": found.suspended,
-                  "servers": plan.servers, "left_out": plan.left_out}))
+                  "servers": plan.servers, "left_out": plan.left_out}),
+        )
     }
 
     /// Checks, then moves it in the background: the answer is its first steps.
@@ -707,14 +779,7 @@ impl Moves {
         } else {
             format!(" (not {}: core hasn't granted it those)", plan.left_out.join(", "))
         };
-        self.step(
-            &handle,
-            format!(
-                "it can start in the node's herdr session {} with {}{without}",
-                self.sessions.herdr_session(),
-                plan.servers.join(", ")
-            ),
-        );
+        self.step(&handle, format!("it can start in the node with {}{without}", plan.servers.join(", ")));
         let me = self.clone();
         // core's wakes and prompts for it wait until it's moved (its session elsewhere is open until then)
         self.waker.hold(&handle);
@@ -778,7 +843,7 @@ impl Moves {
         if let Some(m) = self.moves.lock().unwrap().get_mut(handle) {
             m.state = "moving";
         }
-        self.step(handle, format!("starting it in the node's herdr session {}", self.sessions.herdr_session()));
+        self.step(handle, "starting it in the node".into());
         if spec.fresh {
             info!("move @{handle}: starting afresh, as core knows no conversation of it");
         }
@@ -787,13 +852,7 @@ impl Moves {
         if let Some(m) = self.moves.lock().unwrap().get_mut(handle) {
             m.new_pane = Some(new_pane.clone());
         }
-        self.step(
-            handle,
-            format!(
-                "@{handle} lives in the node now: pane {new_pane} of herdr session {} ({state}), where core wakes it",
-                self.sessions.herdr_session()
-            ),
-        );
+        self.step(handle, format!("@{handle} lives in the node now: in {new_pane} ({state}), where core wakes it"));
         Ok(())
     }
 
@@ -906,7 +965,7 @@ impl Moves {
         if !resume_here {
             return Ok(()); // it goes on on another machine's node
         }
-        self.step(handle, format!("resuming it in the node's herdr session {}", self.sessions.herdr_session()));
+        self.step(handle, "resuming it in the node".into());
         match self.waker.start_moved(&spec).await {
             Ok((new_pane, state)) => {
                 if let Some(m) = self.moves.lock().unwrap().get_mut(handle) {
@@ -914,10 +973,7 @@ impl Moves {
                 }
                 self.step(
                     handle,
-                    format!(
-                        "@{handle} lives in the node now: pane {new_pane} of herdr session {} ({state}), where core wakes it",
-                        self.sessions.herdr_session()
-                    ),
+                    format!("@{handle} lives in the node now: in {new_pane} ({state}), where core wakes it"),
                 );
                 Ok(())
             }

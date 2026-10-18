@@ -25,10 +25,9 @@ PORT=$(python3 -c "import socket;s=socket.socket();s.bind(('127.0.0.1',0));print
 PY=$HOME/Documents/message-board/.venv/bin/python        # the main checkout's: worktrees have none
 (cd $REPO && PYTHONDONTWRITEBYTECODE=1 $PY node/scripts/local_core.py --dir $S/core --port $PORT > $S/core.out 2> $S/core.log &)
 for i in {1..60}; do grep -q server $S/core.out 2>/dev/null && break; sleep 1; done
-HOME=$S/home POINTMAN_AGENT_STATE=$S/state MB_AGENT_STATE=$S/state MB_HERDR_BIN=/usr/bin/false nohup $BIN run \
+HOME=$S/home POINTMAN_AGENT_STATE=$S/state MB_AGENT_STATE=$S/state nohup $BIN run \
   --server http://127.0.0.1:$PORT --token-file $S/core/localnode.token --name localnode --machine localnode --extensions \
-  --config $S/agent.toml --allow-file $S/allow.toml --socket $S/node.sock --key-file $S/state/secret.key \
-  --herdr-session panes-e2e-off --herdr-bin /usr/bin/false > $S/node.out 2> $S/node.log &
+  --config $S/agent.toml --allow-file $S/allow.toml --socket $S/node.sock --key-file $S/state/secret.key > $S/node.out 2> $S/node.log &
 for i in {1..30}; do grep -q '"pane.open"' $S/node.log 2>/dev/null && break; sleep 1; done
 grep -q '"pane.open"' $S/node.log || { echo "the node didn't take pane.open:"; tail $S/node.log; exit 1; }
 cd ${0:A:h:h}

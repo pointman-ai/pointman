@@ -1532,6 +1532,121 @@ struct InboxView: View {
     }
 }
 
+/// Needs you on its own (James, thread 9921 [12928]): a device waiting to be let in and the approvals asking to act as
+/// you, then decisions for you, agents' questions you haven't answered and the records (a program blocked in one of
+/// your shells, a session waiting for permission, a failed or done build), newest first, until you answer or mark them
+/// Done. The Inbox's top, as a list of its own: the iPhone's tab, the iPad's middle column.
+struct NeedsYouView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+    @State private var needs: [NeedsYouItem] = []
+    @State private var failure: LoadFailure?
+    @State private var loaded = false
+    @State private var onScreen = false
+
+    private var empty: Bool {
+        needs.isEmpty && model.needsRecords.isEmpty && model.shownApprovals().isEmpty && model.waitingDevices.isEmpty
+    }
+
+    var body: some View {
+        List {
+            if !model.waitingDevices.isEmpty {        // one of your devices waiting to be let in (N3)
+                Section { DeviceWaitingCards().listRowBackground(Color.clear) }
+            }
+            if !model.shownApprovals().isEmpty {      // a command on one of your machines asking to act as you
+                Section { ApprovalCards().listRowBackground(Color.clear) }
+            }
+            ForEach(NeedsEntry.merge(posts: needs, records: model.needsRecords)) { entry in
+                switch entry {
+                case .post(let item):
+                    Button { open(item) } label: { NeedsYouRow(item: item) }
+                        .buttonStyle(.plain)
+                        .listRowBackground(model.isOpen(.thread(item.thread.id)) ? Tone.highlight.opacity(Fill.chip) : Color.clear)
+                        .swipeActions(edge: .trailing) {
+                            Button { Task { await done(item) } } label: { Label("Done", systemImage: "checkmark") }
+                                .tint(.green)
+                        }
+                case .record(let record):
+                    NeedsRecordRow(record: record) { openURL($0) }
+                        .listRowBackground(Color.clear)
+                        .swipeActions(edge: .trailing) {
+                            if record.isDone {           // blocked and failed ones go when their program says so
+                                Button { Task { await model.markSeen(record) } } label: { Label("Dismiss", systemImage: "checkmark") }
+                                    .tint(.green)
+                            }
+                        }
+                }
+            }
+        }
+        .listStyle(.plain)
+        .lookSky()
+        .overlay {
+            if loaded && empty {
+                ContentUnavailableView("Nothing needs you", systemImage: "checkmark.circle",
+                                       description: Text("Decisions for you, agents' questions you haven't answered, and what's blocked or failed on your machines show up here."))
+            } else if empty {
+                if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
+            }
+        }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            if loaded, let failure { StaleBanner(failure: failure) { await load() } }
+        }
+        .navigationTitle("Needs you")
+        .toolbar {                                  // the iPad's sidebar has it already
+            if !model.columns { ToolbarItem(placement: .topBarTrailing) { SettingsButton() } }
+        }
+        .refreshable {
+            async let records: Void = model.loadNeedsRecords()      // asked for only here and in the Inbox: the events bring them
+            async let approvals: Void = model.loadApprovals()       // and these
+            await load()
+            await records
+            await approvals
+        }
+        // while on screen, on the events that can change it (a decision or question answered, a post gone); a gap in
+        // the events says when to load it whole. Needs you as core sent it elsewhere (the launch, Today) shows at once
+        .reload(on: model.inboxRev) { if onScreen { await load() } }
+        .onChange(of: model.needsYouRev) { _, _ in if let kept = model.needsYouCache, kept != needs { needs = kept } }
+        .onChange(of: model.gaps) { _, _ in if onScreen { Task { await load() } } }
+        .onAppear {
+            onScreen = true
+            if needs.isEmpty, let cached = model.needsYouCache { needs = cached }   // at once
+        }
+        .onDisappear { onScreen = false }
+        .task { await load() }
+    }
+
+    private func load() async {
+        guard let api = model.api else { return }
+        do {
+            let fresh = try await api.needsYou()
+            if fresh != needs { needs = fresh }
+            model.keepNeedsYou(fresh)
+            model.prefetch(threads: fresh.map { ($0.thread.id, nil) })
+            failure = nil
+            loaded = true
+        } catch { failure = LoadFailure(error) }
+    }
+
+    private func open(_ item: NeedsYouItem) {
+        let route = Route.thread(item.thread.id, focus: item.message.id)
+        model.engagements.note(route, .mention)
+        model.open(route, in: .needsYou)
+    }
+
+    /// Off the list (dealt with somewhere else); back on it if the board didn't take it.
+    private func done(_ item: NeedsYouItem) async {
+        withAnimation { needs.removeAll { $0.id == item.id } }
+        model.needsYouCache?.removeAll { $0.id == item.id }
+        model.needsYou = max(0, model.needsYou - 1)
+        do {
+            try await model.api?.needsYouDone(item.id)
+        } catch {
+            model.notice = "Couldn't mark it done: \(error.localizedDescription)"
+            await load()
+        }
+    }
+}
+
 struct InboxRow: View {
     @Environment(\.dynamicTypeSize) private var typeSize
     let item: InboxItem

@@ -166,7 +166,7 @@ final class ThisMacNode {
             if let server = setUpFor, !Self.same(server, api.baseURL) {
                 throw Problem("This Mac's node is set up for \(URL(string: server)?.host() ?? server), not this board.")
             }
-            try register()
+            try await register()
             guard setUpFor == nil else { return }
             guard service.status == .enabled else {
                 waiting = (api, name, pin.fingerprint)
@@ -206,23 +206,39 @@ final class ThisMacNode {
     /// This Mac's node token while init hasn't taken it, with its name: only in memory, while the app's open.
     @ObservationIgnored private var made: (name: String, server: URL, token: String)?
 
-    /// A setup that didn't finish takes its job out again, so the switch is off and turning it on tries again.
+    /// A setup that didn't finish takes its running job out again, so the switch is off and turning it on tries
+    /// again. One waiting for your OK under Login Items stays: taking it out undid the OK before you could give it.
     private func failed(_ error: Error) async {
         problem = LoadFailure(error).message
         problemIsLoginItems = (error as? Problem)?.code == "login_items"
         Self.log.error("NODE didn't turn on: \(LoadFailure(error).message, privacy: .public)")
-        if setUpFor == nil, service.status != .notRegistered {
+        if setUpFor == nil, Self.takesOutAfterFailing(service.status) {
             try? await service.unregister()
         }
     }
 
+    /// Whether a setup that failed takes its job out: only one launchd runs. One waiting for approval stays, and
+    /// one that isn't there has nothing to take out (asking answers "Operation not permitted" too).
+    nonisolated static func takesOutAfterFailing(_ status: SMAppService.Status) -> Bool { status == .enabled }
+
+    /// Whether register()'s error, with the status it leaves, is really a no. The first time on a Mac, macOS
+    /// answers "Operation not permitted" in the same instant it makes the item and waits for your OK under Login
+    /// Items (James's MacBook Air, thread 9793 [13240]): that's requiresApproval, the switch's own state, not a no.
+    nonisolated static func registerRefused(_ status: SMAppService.Status) -> Bool {
+        status != .requiresApproval && status != .enabled
+    }
+
     /// The job, with launchd. Waiting for its switch under Login Items isn't a problem: refresh() shows it.
-    private func register() throws {
+    private func register() async throws {
         do {
             try service.register()
         } catch {
-            // waiting for its switch, or registered already (a setup the app quit during): not a problem
-            guard service.status == .requiresApproval || service.status == .enabled else {
+            // waiting for its switch, or registered already (a setup the app quit during): not a problem. The status
+            // can take a moment to say it's waiting, so it's read again for up to 3 s before the error counts
+            for _ in 0..<12 where Self.registerRefused(service.status) {
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+            guard !Self.registerRefused(service.status) else {
                 Self.log.error("NODE register failed: \(String(describing: error), privacy: .public)")
                 throw Problem("macOS didn't let Pointman add this Mac's node under Login Items (\(LoadFailure(error).message)). "
                               + "Check that Pointman is allowed in System Settings › General › Login Items & Extensions, then turn this on again.",

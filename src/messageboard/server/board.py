@@ -8,7 +8,7 @@ import re
 import sqlite3
 import time
 
-from . import agentrank, charts, db, otel, sessions
+from . import agentrank, charts, db, otel, replies, sessions
 
 # a handle right after ":" is a search filter written out (from:@scene), not a mention
 MENTION = re.compile(r"(?<![\w@/.:])@([a-z0-9][a-z0-9_-]{0,31})", re.IGNORECASE)
@@ -400,9 +400,10 @@ def dm_members(conn, channel_id: int) -> list[sqlite3.Row]:
 UNREAD_THREAD = """
     t.last_post_id > COALESCE((SELECT last_read FROM thread_reads WHERE thread_id = t.id AND member_id = :me), 0)
     AND EXISTS (SELECT 1 FROM messages r WHERE (r.id = t.id OR r.thread_id = t.id) AND r.deleted = 0
-                AND r.author_id != :me
+                AND r.author_id != :me AND (r.side_of IS NULL OR r.also_in_thread)
                 AND r.id > COALESCE((SELECT last_read FROM thread_reads WHERE thread_id = t.id AND member_id = :me), 0))
 """
+# (a thread's unread is its main stream's: a side thread's are on its root, replies.sides)
 
 
 # a channel's (c) badges for a member (:me): threads with new posts from someone else, and unread posts
@@ -455,7 +456,8 @@ def threads(conn, channel_id: int, member_id: int, *, before: int | None = None,
     rows = conn.execute(f"""
         SELECT t.*, COALESCE(tr.last_read, 0) AS read_upto,
             (SELECT COUNT(*) FROM messages r WHERE (r.id = t.id OR r.thread_id = t.id) AND r.deleted = 0
-                AND r.author_id != :me AND r.id > COALESCE(tr.last_read, 0)) AS unread,
+                AND r.author_id != :me AND (r.side_of IS NULL OR r.also_in_thread)
+                AND r.id > COALESCE(tr.last_read, 0)) AS unread,
             (SELECT COUNT(*) FROM mentions x JOIN messages r ON r.id = x.message_id
                 WHERE x.member_id = :me AND (r.id = t.id OR r.thread_id = t.id) AND r.deleted = 0
                 AND r.id > COALESCE(tr.last_read, 0)) AS mentioned
@@ -468,9 +470,19 @@ def threads(conn, channel_id: int, member_id: int, *, before: int | None = None,
 
 
 def mark_thread_read(conn, thread_id: int, member_id: int, message_id: int | None = None) -> None:
-    """Read up to message_id (default: the whole thread)."""
+    """Read up to message_id (default: the whole thread, and each side thread in it they follow). A post in a
+    side thread reads that side thread up to it, when they follow it, else the thread (replies.md)."""
     root = message(conn, thread_id)
     root_id = root["thread_id"] or root["id"]
+    if message_id is None:
+        replies.read_thread(conn, member_id, root_id)
+    else:
+        side = conn.execute("SELECT side_of, also_in_thread FROM messages WHERE id = ?", (message_id,)).fetchone()
+        if side and side["side_of"] is not None and conn.execute(
+                "SELECT 1 FROM side_follows WHERE member_id = ? AND root_id = ?", (member_id, side["side_of"])).fetchone():
+            replies.read(conn, member_id, side["side_of"], message_id)
+            if not side["also_in_thread"]:
+                return
     upto = message_id or conn.execute("SELECT last_post_id FROM messages WHERE id = ?", (root_id,)).fetchone()[0]
     conn.execute(f"""INSERT INTO thread_reads (member_id, thread_id, last_read) VALUES (?, ?, ?)
                     ON CONFLICT(member_id, thread_id) DO UPDATE
@@ -535,10 +547,14 @@ def mark_read(conn, channel_id: int, member_id: int, message_id: int) -> None:
 
 def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | None = None,
          attachments: list[tuple[int, int | None]] | None = None, kind: str = "message",
-         meta: dict | None = None, title: str | None = None, machine: str | None = None) -> int:
+         meta: dict | None = None, title: str | None = None, machine: str | None = None,
+         reply_to: int | None = None, side_of: int | None = None, side: bool | None = None,
+         also_in_thread: bool = False) -> int:
     """A post: a reply in thread_id, or (without one) the first post of a new thread,
     titled `title` (or from its first line). machine: the computer it came from (default: the
-    author's, if it's an agent session on one)."""
+    author's, if it's an agent session on one). In a thread it can answer a post there (reply_to) and go in a
+    main-stream post's side thread (side_of, or `side`: reply_to's), shown in the thread too with also_in_thread
+    (replies.place says where, or raises replies.Misplaced)."""
     body = (body or "").strip()
     attachments = attachments or []
     if not body and not attachments and not (thread_id is None and (title or "").strip()):
@@ -553,6 +569,9 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
         if root is None or root["channel_id"] != channel_id:
             raise BoardError(f"message {thread_id} isn't in this channel")
         thread_id = root["thread_id"] or root["id"]   # replying to a reply joins the same thread
+        reply_to, side_of, also_in_thread = replies.place(conn, thread_id, reply_to, side_of, side, also_in_thread)
+    elif reply_to is not None or side_of is not None or side or also_in_thread:
+        raise replies.Misplaced("a new thread's first post answers nothing: reply_to and side_of are for a post in one")
     # a file attaches only in its own workspace: neither an id nor a link carries one across the wall
     def here(asset_id: int) -> bool:
         return conn.execute("SELECT 1 FROM assets a JOIN projects p ON p.id = a.project_id "
@@ -581,18 +600,22 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
         machine = conn.execute("SELECT machine FROM members WHERE id = ?", (author_id,)).fetchone()["machine"]
     # the trace it's posted in, so the run it wakes joins it (otel.py, MB-71): None with OTel off
     mid = conn.execute("""INSERT INTO messages (channel_id, author_id, thread_id, body, kind, meta, created_at, title,
-                                                machine, traceparent)
-                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+                                                machine, traceparent, reply_to, side_of, also_in_thread)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS BIGINT) <> 0) RETURNING id""",
                        (channel_id, author_id, thread_id, body, kind, db.dumps(meta), t, title, machine,
-                        otel.traceparent())).fetchone()[0]
+                        otel.traceparent(), reply_to, side_of, also_in_thread)).fetchone()[0]
     for i, (asset_id, version_id) in enumerate(attachments):
         conn.execute("INSERT INTO message_attachments (message_id, position, asset_id, version_id) VALUES (?, ?, ?, ?)",
                      (mid, i, asset_id, version_id))
+    mentioned = set()
     for handle in mentioned_handles(body):
         m = member_by_handle(conn, handle)
         if m and m["id"] != author_id:
             conn.execute("INSERT INTO mentions (message_id, member_id) VALUES (?, ?) ON CONFLICT DO NOTHING",
                          (mid, m["id"]))
+            mentioned.add(m["id"])
+    if side_of is not None:
+        replies.on_side_post(conn, mid, side_of, author_id, t, mentioned)
     if thread_id is not None:
         conn.execute("UPDATE messages SET reply_count = reply_count + 1, last_reply_at = ?, last_post_id = ? "
                      "WHERE id = ?", (t, mid, thread_id))
@@ -600,7 +623,8 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
         conn.execute("UPDATE messages SET last_post_id = ? WHERE id = ?", (mid, mid))
     conn.execute("UPDATE channels SET last_message_at = ? WHERE id = ?", (t, channel_id))
     mark_read(conn, channel_id, author_id, mid)
-    mark_thread_read(conn, thread_id or mid, author_id, mid)
+    if side_of is None or also_in_thread:       # (a side post is read in its side thread: on_side_post)
+        mark_thread_read(conn, thread_id or mid, author_id, mid)
     touch(conn, author_id)
     agentrank.on_post(conn, mid)              # who mentions and answers whom, for @ suggestions
     if thread_id is not None and kind == "message":
@@ -819,6 +843,8 @@ def delete(conn, message_id: int, member_id: int, *, admin: bool = False) -> Non
     conn.execute("UPDATE messages SET deleted = 1, body = '', edited_at = ? WHERE id = ?", (db.now(), message_id))
     conn.execute("DELETE FROM message_attachments WHERE message_id = ?", (message_id,))
     conn.execute("DELETE FROM mentions WHERE message_id = ?", (message_id,))
+    if m["side_of"] is not None:
+        replies.recount(conn, m["side_of"])
 
 
 def _audit(conn, member_id: int, action: str, m: sqlite3.Row, detail: dict) -> None:
@@ -862,45 +888,74 @@ def thread(conn, message_id: int) -> tuple[sqlite3.Row, list[sqlite3.Row]]:
     return root, replies
 
 
+# what's for a member (:me) in their inbox (docs/dev/replies.md, "Following and the inbox"; James, thread 649
+# [13026]): not every post in every thread they've posted in any more. Each rule finds its posts past :cursor by an
+# index of its own (an OR of the rules over every post, newest first, would read the whole table now that few posts
+# are any one member's), and a post is there for the first rule that has it: `why`, in this order.
+# needs: a post that names them in `needs`, or a decision put to them (each by its partial index)
+INBOX_RULES = {
+    "needs": """SELECT n.id FROM messages n WHERE n.id > :cursor AND (n.meta::jsonb #>> '{needs}') IS NOT NULL
+                    AND (n.meta::jsonb -> 'needs') @> jsonb_build_array(CAST(:me AS BIGINT))
+                UNION SELECT n.id FROM messages n WHERE n.id > :cursor AND (n.meta::jsonb #> '{decision,for}') IS NOT NULL
+                    AND (n.meta::jsonb #> '{decision,for}') @> jsonb_build_array(CAST(:me AS BIGINT))""",
+    "mention": "SELECT x.message_id AS id FROM mentions x WHERE x.member_id = :me AND x.message_id > :cursor",
+    "dm": """SELECT d.id FROM channel_members cm JOIN channels dc ON dc.id = cm.channel_id AND dc.kind = 'dm'
+             JOIN messages d ON d.channel_id = dc.id AND d.id > :cursor WHERE cm.member_id = :me""",
+    "reply": """SELECT r.id FROM messages mine JOIN messages r ON r.reply_to = mine.id AND r.id > :cursor
+                WHERE mine.author_id = :me""",
+    "side": """SELECT s.id FROM side_follows f JOIN messages s ON s.side_of = f.root_id AND s.id > :cursor
+               AND s.created_at >= f.followed_at WHERE f.member_id = :me""",
+}
+# and what wakes an agent besides (docs/dev/replies.md, "Waking agents"): a person's main-stream post, with no reply
+# link and no mention, in a thread it has posted in, from when it joined (the joined CTE)
+WAKE_RULES = {**INBOX_RULES, "thread": """
+    SELECT r.id FROM joined j JOIN messages r ON r.thread_id = j.thread AND r.id > j.since AND r.id > :cursor
+    WHERE r.side_of IS NULL AND r.reply_to IS NULL AND r.author_id IN (SELECT id FROM members WHERE kind = 'human')
+      AND NOT EXISTS (SELECT 1 FROM mentions x WHERE x.message_id = r.id)"""}
+JOINED = """joined AS (SELECT COALESCE(thread_id, id) AS thread, MIN(id) AS since FROM messages
+                       WHERE author_id = :me GROUP BY COALESCE(thread_id, id)),"""
+
 _INBOX = """
-    WITH joined AS (SELECT COALESCE(thread_id, id) AS thread, MIN(id) AS since FROM messages
-                    WHERE author_id = :me GROUP BY COALESCE(thread_id, id))
+    WITH {joined} hits AS ({hits}),
+         found AS (SELECT id, MIN(rank) AS rank FROM hits GROUP BY id)
     SELECT {what}
-    FROM messages m JOIN channels c ON c.id = m.channel_id
-    LEFT JOIN joined j ON j.thread = m.thread_id
-    WHERE m.id > :cursor AND m.author_id != :me AND m.deleted = 0 AND c.deleted_at IS NULL{more} AND (
-        m.id IN (SELECT message_id FROM mentions WHERE member_id = :me)
-        OR (c.kind = 'dm' AND c.id IN (SELECT channel_id FROM channel_members WHERE member_id = :me))
-        OR (m.thread_id IS NOT NULL AND m.id > j.since))"""
+    FROM found f JOIN messages m ON m.id = f.id JOIN channels c ON c.id = m.channel_id
+    WHERE m.id > :cursor AND m.author_id != :me AND m.deleted = 0 AND c.deleted_at IS NULL{more}"""
+
+
+def _inbox_sql(what: str, more: str, wakes: bool) -> str:
+    rules = WAKE_RULES if wakes else INBOX_RULES
+    hits = "\n        UNION ALL ".join(f"SELECT id, {rank} AS rank FROM ({sql}) AS r{rank}"
+                                     for rank, sql in enumerate(rules.values()))
+    why = "CASE f.rank " + " ".join(f"WHEN {rank} THEN '{name}'" for rank, name in enumerate(rules)) + " END"
+    return _INBOX.format(joined=JOINED if wakes else "", hits=hits, what=what.format(why=why), more=more)
 
 
 def inbox(conn, member_id: int, *, since: int | None = None, limit: int = 50, newest_first: bool = False,
           before: int | None = None, workspace_id: int | None = None,
-          posted_since: float | None = None) -> list[tuple[sqlite3.Row, str]]:
-    """What needs this member's attention: mentions, DMs, and replies in threads
-    they started or joined, from when they joined (a thread's earlier posts weren't
-    replies to them). Each row comes with why it's here. before: only older than that
-    post (a page back); workspace_id: only that workspace's; posted_since: only those
-    posted since then (seconds)."""
+          posted_since: float | None = None, wakes: bool = False) -> list[tuple[sqlite3.Row, str]]:
+    """What's for this member (INBOX_RULES): posts that need them or put a decision to them, @mentions, DMs, replies
+    to their posts, and posts in side threads they follow. Each row comes with why it's here (`needs`, `mention`,
+    `dm`, `reply` or `side`, the first that holds). wakes: what wakes an agent, which is those and a person's
+    main-stream post in a thread it's in (`thread`). before: only older than that post (a page back);
+    workspace_id: only that workspace's; posted_since: only those posted since then (seconds)."""
     cursor = since if since is not None else member(conn, member_id)["inbox_cursor"]
     order = "DESC" if newest_first else "ASC"
     more = (" AND m.id < :before" if before is not None else "") + \
            (" AND c.workspace_id = :ws" if workspace_id is not None else "") + \
            (" AND m.created_at >= :posted" if posted_since is not None else "")
-    what = """m.*, CASE WHEN m.id IN (SELECT message_id FROM mentions WHERE member_id = :me) THEN 'mention'
-                        WHEN c.kind = 'dm' THEN 'dm' ELSE 'reply' END AS why"""
-    rows = conn.execute(_INBOX.format(what=what, more=more) + f" ORDER BY m.id {order} LIMIT :limit",
+    rows = conn.execute(_inbox_sql("m.*, {why} AS why", more, wakes) + f" ORDER BY m.id {order} LIMIT :limit",
                         {"me": member_id, "cursor": cursor, "limit": limit, "before": before, "ws": workspace_id,
                          "posted": posted_since}
                         ).fetchall()
     return [(r, r["why"]) for r in rows]
 
 
-def inbox_count(conn, member_id: int, *, since: int | None = None) -> int:
+def inbox_count(conn, member_id: int, *, since: int | None = None, wakes: bool = False) -> int:
     """How many posts inbox() has after `since` (default: what the member has seen), counted
     in the database rather than read (MB-253)."""
     cursor = since if since is not None else member(conn, member_id)["inbox_cursor"]
-    return conn.execute(_INBOX.format(what="COUNT(*)", more=""), {"me": member_id, "cursor": cursor}).fetchone()[0]
+    return conn.execute(_inbox_sql("COUNT(*)", "", wakes), {"me": member_id, "cursor": cursor}).fetchone()[0]
 
 
 def advance_inbox(conn, member_id: int, message_id: int) -> None:
@@ -908,8 +963,8 @@ def advance_inbox(conn, member_id: int, message_id: int) -> None:
                  (message_id, member_id))
 
 
-def unread_inbox(conn, member_id: int) -> int:
-    return inbox_count(conn, member_id)
+def unread_inbox(conn, member_id: int, wakes: bool = False) -> int:
+    return inbox_count(conn, member_id, wakes=wakes)
 
 
 SEARCH_FILTER = re.compile(r'(?<!\S)(from|in|has|is|before|after):("[^"]*"|\S+)', re.IGNORECASE)
@@ -1123,29 +1178,36 @@ def is_thanks(body: str) -> bool:
     return bool(words) and any(w in _THANKS for w in words) and all(w in _THANKS | _FILLER for w in words)
 
 
-def thread_context(conn, root_id: int, before_id: int, limit: int = 6) -> list[dict]:
-    """The thread up to a message: its root and the last few replies, as {id, author, body}."""
+def thread_context(conn, root_id: int, before_id: int, limit: int = 6, side_of: int | None = None) -> list[dict]:
+    """The thread up to a message: its root and the last few replies, as {id, author, body}; for a message in a side
+    thread (side_of), that side thread's root and the replies in it before."""
+    if side_of is not None:
+        rows = conn.execute("""SELECT m.id, a.handle AS author, m.body FROM messages m JOIN members a ON a.id = m.author_id
+                               WHERE (m.id = :root OR m.side_of = :root) AND m.id < :before AND m.deleted = 0
+                               ORDER BY m.id DESC LIMIT :n""", {"root": side_of, "before": before_id, "n": limit}).fetchall()
+        return [dict(r) for r in reversed(rows)]
     rows = conn.execute("""SELECT m.id, a.handle AS author, m.body FROM messages m JOIN members a ON a.id = m.author_id
                            WHERE (m.id = :root OR m.thread_id = :root) AND m.id < :before AND m.deleted = 0
+                             AND (m.side_of IS NULL OR m.also_in_thread)
                            ORDER BY m.id DESC LIMIT :n""", {"root": root_id, "before": before_id, "n": limit}).fetchall()
     return [dict(r) for r in reversed(rows)]
 
 
 def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
-    """An inbox message as something that wakes agent `handle` (or reaches its session live), with
-    its thread so far; None if it shouldn't. A person answering in an agent's thread wakes the agent
-    routing picks (MB-189; James, thread 868 [3843]: the rules, or every agent there when they find no
-    one), unless it @mentions someone, when it wakes only those it names (thread 1018 [2908]); another
-    agent's post there doesn't (to ask an agent something, @mention it). It's still in the inbox for
-    check_inbox."""
+    """A post as something that wakes agent `handle` (or reaches its session live), with its thread (or side
+    thread) so far; None if it shouldn't. A mention, a DM, a reply to its post and a post in a side thread it
+    follows wake it (docs/dev/replies.md). So does a person's post in the main stream of its thread (`thread`), as
+    before: it wakes the agent routing picks (MB-189; James, thread 868 [3843]: the rules, or every agent there
+    when they find no one), unless it @mentions someone, when it wakes only those it names (thread 1018 [2908]);
+    another agent's post there doesn't (to ask an agent something, @mention it)."""
     author = conn.execute("SELECT handle, kind FROM members WHERE id = ?", (row["author_id"],)).fetchone()
-    if why == "reply" and author["kind"] != "human":
+    if why == "thread" and author["kind"] != "human":
         return None
-    if why == "reply" and conn.execute("SELECT 1 FROM mentions WHERE message_id = ? LIMIT 1", (row["id"],)).fetchone():
+    if why == "thread" and conn.execute("SELECT 1 FROM mentions WHERE message_id = ? LIMIT 1", (row["id"],)).fetchone():
         return None         # it names someone else: it's for them (one naming this agent is a "mention")
-    if why == "reply" and "answer" in (db.loads(row["meta"], {}) or {}):
+    if why == "thread" and "answer" in (db.loads(row["meta"], {}) or {}):
         return None         # an answer to a decision wakes the agent that asked (its @mention), no one else
-    if why == "reply" and handle:
+    if why == "thread" and handle:
         from . import routing
 
         picked = routing.wakes(conn, row["id"])
@@ -1160,8 +1222,9 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
             "root": root, "thanks": is_thanks(row["body"]),
             "title": (row["title"] if not row["thread_id"] else
                       conn.execute("SELECT title FROM messages WHERE id = ?", (root,)).fetchone()[0]),
-            "context": thread_context(conn, root, row["id"]) if row["thread_id"] else [],
-            "traceparent": row["traceparent"]}
+            "context": thread_context(conn, root, row["id"], side_of=row["side_of"]) if row["thread_id"] else [],
+            "side_of": row["side_of"], "reply_to": row["reply_to"],
+            "traceparent": row["traceparent"], "posted": row["created_at"]}
 
 
 def pending_wakes(conn, only: set[str] | None = None,
@@ -1182,13 +1245,15 @@ def pending_wakes(conn, only: set[str] | None = None,
         # a post that doesn't wake it (another agent's reply in its thread, one for someone else) comes as
         # {id, skip}: its waker moves past it, else a window of 50 of them held back every post after (loupe)
         out[m["handle"]] = ([wake_item(conn, row, why, m["handle"]) or {"id": row["id"], "author": None, "skip": True}
-                             for row, why in inbox(conn, m["id"], since=since, limit=50)] if m["id"] in maybe else [])
+                             for row, why in inbox(conn, m["id"], since=since, limit=50, wakes=True)]
+                            if m["id"] in maybe else [])
     return out
 
 
 def _maybe_inbox(conn, only: set[str] | None = None, after: dict[str, int] | None = None) -> set[int]:
-    """Agents on a wake list with anything in their inbox: inbox()'s three reasons (a mention, a DM,
-    a reply in a thread they've posted in) for all of them at once. Each counts from where it has got to:
+    """Agents on a wake list with anything that would wake them: inbox(wakes=True)'s reasons (a mention, a DM, a
+    reply to their post, a post in a side thread they follow, a person's main-stream post in a thread they've posted
+    in; never `needs`, which names people) for all of them at once. Each counts from where it has got to:
     what it has read, or where core's waking has got to for it (`after`), whichever is later; and only
     posts past the earliest of those are looked at. It was every thread each agent ever posted in: 100 ms
     a look, and a look follows every commit (optimisation sprint, thread 6216). `only`: just these."""
@@ -1200,7 +1265,8 @@ def _maybe_inbox(conn, only: set[str] | None = None, after: dict[str, int] | Non
                    FROM members m LEFT JOIN a ON a.handle = m.handle
                    WHERE m.wake = 1 AND m.kind = 'agent'
                      AND (CAST(? AS text[]) IS NULL OR m.handle = ANY(CAST(? AS text[])))),
-             new AS (SELECT r.id, r.author_id, r.channel_id, r.thread_id FROM messages r
+             new AS (SELECT r.id, r.author_id, r.channel_id, r.thread_id, r.reply_to, r.side_of, r.created_at
+                     FROM messages r
                      WHERE r.id > (SELECT COALESCE(MIN(cur), 0) FROM w) AND r.deleted = 0)
         SELECT w.id FROM w JOIN mentions mn ON mn.member_id = w.id JOIN new r ON r.id = mn.message_id
         WHERE r.id > w.cur AND r.author_id != w.id
@@ -1209,29 +1275,132 @@ def _maybe_inbox(conn, only: set[str] | None = None, after: dict[str, int] | Non
             JOIN channels c ON c.id = cm.channel_id AND c.kind = 'dm' JOIN new r ON r.channel_id = c.id
         WHERE r.id > w.cur AND r.author_id != w.id
         UNION
-        SELECT w.id FROM w JOIN new r ON r.thread_id IS NOT NULL AND r.id > w.cur AND r.author_id != w.id
-        WHERE EXISTS (SELECT 1 FROM messages mine WHERE mine.author_id = w.id AND mine.id < r.id AND mine.deleted = 0
+        SELECT w.id FROM w JOIN new r ON r.reply_to IS NOT NULL AND r.id > w.cur AND r.author_id != w.id
+            JOIN messages q ON q.id = r.reply_to AND q.author_id = w.id
+        UNION
+        SELECT w.id FROM w JOIN new r ON r.side_of IS NOT NULL AND r.id > w.cur AND r.author_id != w.id
+            JOIN side_follows f ON f.member_id = w.id AND f.root_id = r.side_of AND f.followed_at <= r.created_at
+        UNION
+        SELECT w.id FROM w JOIN new r ON r.thread_id IS NOT NULL AND r.side_of IS NULL AND r.reply_to IS NULL
+            AND r.id > w.cur AND r.author_id != w.id
+        WHERE r.author_id IN (SELECT id FROM members WHERE kind = 'human')
+          AND NOT EXISTS (SELECT 1 FROM mentions x WHERE x.message_id = r.id)
+          AND EXISTS (SELECT 1 FROM messages mine WHERE mine.author_id = w.id AND mine.id < r.id AND mine.deleted = 0
                       AND (mine.id = r.thread_id OR mine.thread_id = r.thread_id))""",
         (list(a), [int(v or 0) for v in a.values()], handles, handles))}
 
 
-def channel_take(conn, member_id: int, after: int) -> tuple[int, list[dict]]:
-    """For a session's channel: what's reached its inbox after message `after` that would wake
-    it (not thanks, nor the Mac's posts), taken from the inbox (👀 on each, as a woken run does),
-    and how far it has looked. Chosen by `after`, not the inbox cursor, so a poll that's retried
-    gets the same messages again."""
-    rows = inbox(conn, member_id, since=after, limit=50)
+# a post handed to a session's channel that Claude Code hasn't queued in this long goes back: core's waker
+# delivers it (the channel says `back` sooner, once it's sure)
+OFFER_SECONDS = 90
+# confirmed offers are kept this long, for the channel watchdog (waking.py)
+OFFERS_KEPT = 86400
+
+
+def channel_offered(conn, member_id: int) -> dict[int, tuple[float, float | None, float | None]]:
+    """The member's posts its channel has had: {post id: (when it was offered, when Claude Code queued it, when it
+    read it)}, None for what hasn't happened. One neither queued nor read within OFFER_SECONDS isn't among them
+    (it's gone back)."""
+    return {r[0]: (r[1], r[2], r[3]) for r in conn.execute(
+        """SELECT message_id, offered_at, enqueued_at, confirmed_at FROM channel_offers WHERE member_id = ?
+           AND (confirmed_at IS NOT NULL OR back_at IS NULL AND (enqueued_at IS NOT NULL OR offered_at > ?))""",
+        (member_id, db.now() - OFFER_SECONDS))}
+
+
+
+# an offer still in hand: not read, not gone back, and queued or recent (the second ? is now - OFFER_SECONDS)
+_IN_HAND = ("member_id = ? AND confirmed_at IS NULL AND back_at IS NULL "
+            "AND (enqueued_at IS NOT NULL OR offered_at > ?)")
+
+
+def channel_note(conn, member_id: int, got: list[int], read: list[int], back: list[int]) -> list[int]:
+    """What a session's channel says Claude Code did with what it was handed, as Claude Code's own transcript
+    shows it (`pointman channel`): `got`, queued (in hand: it doesn't go back after OFFER_SECONDS); `read`, put into
+    the conversation (taken from the inbox now, with 👀, as a woken run does); `back`, never taken or let go
+    (in hand no more: core's waker delivers it). The inbox moves only past posts read, never past an unread one
+    (in hand, gone back or past its time: the waker moves it as it delivers those). Under the member's row lock,
+    as the waker takes posts, so a post never goes both ways. Returns those read now. Writing a post into the session isn't delivering it: Claude Code drops every one when its
+    org has channels off (#board-eng [7940])."""
+    if not (got or read or back):
+        return []           # (no write: every statement wakes core's long polls)
+    t = db.now()
+    with db.transaction(conn):
+        conn.execute("SELECT 1 FROM members WHERE id = ? FOR UPDATE", (member_id,))
+        cursor = conn.execute("SELECT inbox_cursor FROM members WHERE id = ?", (member_id,)).fetchone()[0] or 0
+        # unread, and the inbox has moved past it (the waker delivered it): nothing more to say about it
+        conn.execute("DELETE FROM channel_offers WHERE member_id = ? AND confirmed_at IS NULL AND message_id <= ?",
+                     (member_id, cursor))
+        if back:
+            conn.execute(f"UPDATE channel_offers SET back_at = ? WHERE {_IN_HAND} AND message_id = ANY(?)",
+                         (t, member_id, t - OFFER_SECONDS, back))
+        if got or read:
+            conn.execute(f"UPDATE channel_offers SET enqueued_at = ? WHERE {_IN_HAND} AND enqueued_at IS NULL "
+                         "AND message_id = ANY(?)", (t, member_id, t - OFFER_SECONDS, list({*got, *read})))
+        now_read = [r[0] for r in conn.execute(
+            f"UPDATE channel_offers SET confirmed_at = ? WHERE {_IN_HAND} AND message_id = ANY(?) RETURNING message_id",
+            (t, member_id, t - OFFER_SECONDS, read))] if read else []
+        for mid in now_read:
+            conn.execute("INSERT INTO reactions (message_id, member_id, emoji, created_at) "
+                         "VALUES (?, ?, '👀', ?) ON CONFLICT DO NOTHING", (mid, member_id, t))
+        replies.handed(conn, member_id, now_read)          # where its answers go (replies.md)
+        # the first post above the inbox that wasn't read, whatever became of it: the inbox stops before it
+        first_open = conn.execute("SELECT MIN(message_id) FROM channel_offers WHERE member_id = ? "
+                                  "AND confirmed_at IS NULL AND message_id > ?", (member_id, cursor)).fetchone()[0]
+        upto = conn.execute("""SELECT MAX(message_id) FROM channel_offers WHERE member_id = ? AND confirmed_at IS NOT NULL
+                               AND (CAST(? AS BIGINT) IS NULL OR message_id < CAST(? AS BIGINT))""",
+                            (member_id, first_open, first_open)).fetchone()[0]
+        if upto:
+            advance_inbox(conn, member_id, upto)
+    return now_read
+
+
+def channel_in_hand(conn, member_id: int, ids: list[int]) -> bool:
+    """Whether any of these posts is in its channel's hand (offered, and queued or recent, not read): the waker
+    leaves those to it. Call it inside the waker's transaction, after locking the member's row."""
+    return bool(ids) and conn.execute(f"SELECT 1 FROM channel_offers WHERE {_IN_HAND} AND message_id = ANY(?) LIMIT 1",
+                                      (member_id, db.now() - OFFER_SECONDS, ids)).fetchone() is not None
+
+
+def channel_take(conn, member_id: int, after: int, session_id: str) -> tuple[int, list[dict]]:
+    """For a session's channel: what's reached its inbox after message `after` that would wake it (not
+    thanks, nor the Mac's posts), and how far it has looked. Chosen by `after`, so a poll that's retried
+    gets the same messages again; a post taken from its inbox some other way meanwhile (core's waker,
+    check_inbox) isn't handed over again. Each is only offered: it stays in the inbox until the channel says
+    Claude Code read it (channel_note), and one it didn't queue goes back after OFFER_SECONDS. Taking them
+    here, before the channel had written a line, lost posts whenever Claude Code dropped them (#board-eng
+    [7940])."""
+    rows = inbox(conn, member_id, since=after, limit=50, wakes=True)
+    if not rows:
+        return after, []
     daemons = {r[0] for r in conn.execute("SELECT member_id FROM tokens WHERE role = 'daemon'")}
     handle = member(conn, member_id)["handle"]
-    items = [i for row, why in rows
-             if row["author_id"] not in daemons and (i := wake_item(conn, row, why, handle)) and not i["thanks"]]
-    if items:
+    candidates = [i for row, why in rows
+                  if row["author_id"] not in daemons and (i := wake_item(conn, row, why, handle)) and not i["thanks"]]
+    items: list[dict] = []
+    if candidates:
+        t = db.now()
         with db.transaction(conn):
-            advance_inbox(conn, member_id, max(i["id"] for i in items))
+            # the member's row lock, as the waker takes posts: one it delivered meanwhile (its cursor moved past
+            # it) isn't offered too, so a post never goes both ways
+            cursor = conn.execute("SELECT inbox_cursor FROM members WHERE id = ? FOR UPDATE", (member_id,)).fetchone()[0]
+            offered = channel_offered(conn, member_id)
+
+            gone = {r[0] for r in conn.execute("SELECT message_id FROM channel_offers WHERE member_id = ? "
+                                               "AND back_at IS NOT NULL", (member_id,))}
+
+            def still_its(mid: int) -> bool:    # in its inbox and not gone back, or offered and unread (retried)
+                return offered[mid][2] is None if mid in offered else mid > (cursor or 0) and mid not in gone
+
+            items = [i for i in candidates if still_its(i["id"])]
+            conn.execute("""DELETE FROM channel_offers WHERE member_id = ? AND (confirmed_at IS NULL AND message_id <= ?
+                            OR confirmed_at < ?)""", (member_id, cursor or 0, t - OFFERS_KEPT))
             for i in items:
-                conn.execute("INSERT INTO reactions (message_id, member_id, emoji, created_at) "
-                             "VALUES (?, ?, '👀', ?) ON CONFLICT DO NOTHING", (i["id"], member_id, db.now()))
-    return (rows[-1][0]["id"] if rows else after), items
+                conn.execute("""INSERT INTO channel_offers (member_id, message_id, session_id, offered_at)
+                                VALUES (?, ?, ?, ?) ON CONFLICT (member_id, message_id) DO UPDATE
+                                SET session_id = excluded.session_id, offered_at = excluded.offered_at
+                                WHERE channel_offers.confirmed_at IS NULL AND channel_offers.back_at IS NULL""",
+                             (member_id, i["id"], session_id, t))
+    return rows[-1][0]["id"], items
 
 
 def active_runs(conn, *, channel_id: int | None = None) -> list[sqlite3.Row]:

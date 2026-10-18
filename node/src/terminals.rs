@@ -1,5 +1,5 @@
-//! Terminals from the apps (MB-259): `terminal.open` for an agent's resident session (its herdr
-//! pane) or a shell (a PTY with the person's login shell), and the sealed frames both ways.
+//! Terminals from the apps (MB-259): `terminal.open` for an agent's resident session (its terminal, which the
+//! node runs: sessions.rs) or a shell (a PTY with the person's login shell), and the sealed frames both ways.
 //!
 //! - **Opening:** both kinds, on every node (James, thread 649 [12181]); what needs a device's signature is
 //!   node-allow.toml's `require_signed`. `sealed_key` is a fresh 32-byte key sealed to this machine's
@@ -27,9 +27,8 @@
 //!   attaches and when the last one goes, and `closed` carries the bytes that went direct.
 //! - **Control:** `term_ctl` ops `resize {cols, rows}`, `keys {on}` and `close {reason}` come in;
 //!   `opened {cols, rows}` and `closed {reason}` go out.
-//! - **A session** opens read-only: the node sends the pane's screen (herdr has no raw output, so
-//!   it's repainted: the whole screen first, then the rows that changed), and types what comes in
-//!   only after `keys on`. **A shell** takes keys from the start (`keys` true) and resizes.
+//! - **A session** opens read-only: the node sends its screen as the node keeps it (repainted: the whole screen
+//!   first, then the rows that changed), and types what comes in only after `keys on`. **A shell** takes keys from the start (`keys` true) and resizes.
 //! - **Closing:** a session after 15 minutes without a frame from the app that opens (output and anything
 //!   unsealed don't count) or after 8 hours whatever happens; either, when the app or core closes it, or when
 //!   the shell or session ends. A shell's whole session is hung up, every job it started included. Logs say
@@ -461,7 +460,7 @@ pub fn driver_until(asked: Option<u64>, now: u64) -> u64 {
     asked.unwrap_or(now + DRIVE_FOR.as_secs()).min(most)
 }
 
-/// What a key's name types, by herdr's names (`Enter`, `C-c`, `M-x`, `Up`, `F5`, `BSpace`…); one character
+/// What a key's name types, by tmux's and herdr's names (`Enter`, `C-c`, `M-x`, `Up`, `F5`, `BSpace`…); one character
 /// types itself.
 pub fn key_bytes(name: &str) -> Result<Vec<u8>, String> {
     let fixed: &[u8] = match name {
@@ -624,7 +623,7 @@ pub fn shell_folder(folder: Option<&str>) -> Result<PathBuf, String> {
 
 // ------------------------------------------------------------------------------- a session's screen
 
-/// A pane's screen as rows (herdr's visible read, with its colours).
+/// A session's screen as rows (sessions.rs's, with its colours).
 pub fn rows_of(screen: &str) -> Vec<String> {
     screen.split('\n').map(|l| l.strip_suffix('\r').unwrap_or(l).to_string()).collect()
 }
@@ -817,9 +816,11 @@ fn mark_prompts(cmd: &mut tokio::process::Command, name: &str, dir: &Path) {
 
 /// The shell, as a login shell (`-zsh`), in its own session with the PTY as its terminal, in
 /// `folder`, with a small environment of its own (never the node's), its prompts marked (`dir` holds what
-/// that takes).
+/// that takes). With `command`, it runs that line as an interactive shell would (`-zsh -i -c LINE`) and
+/// becomes it, so a program started that way has your environment and no prompt is drawn.
 pub(crate) fn spawn_shell(
     shell: &Path,
+    command: Option<&str>,
     folder: &Path,
     slave: OwnedFd,
     dir: &Path,
@@ -849,7 +850,12 @@ pub(crate) fn spawn_shell(
     if let Ok(tmp) = std::env::var("TMPDIR") {
         cmd.env("TMPDIR", tmp);
     }
-    mark_prompts(&mut cmd, &name, dir);
+    match command {
+        Some(line) => {
+            cmd.arg("-i").arg("-c").arg(line);
+        }
+        None => mark_prompts(&mut cmd, &name, dir),
+    }
     // SAFETY: only async-signal-safe calls between fork and exec
     unsafe {
         cmd.pre_exec(|| {
@@ -2675,6 +2681,7 @@ impl Terminals {
             dir: self.terms_dir(),
             id: open.terminal.clone(),
             shell: Some(shell.clone()),
+            command: None,
             folder: folder.clone(),
             cols: open.cols,
             rows: open.rows,
@@ -2851,12 +2858,14 @@ impl Terminals {
         }
         let (cols, rows) = self.sessions.pane_size(&pane).await.unwrap_or((open.cols, open.rows));
         let target = format!("@{handle}");
-        // the session lives in herdr; its keeper only holds the key and epoch, so it outlives the node too
+        // the session has a keeper of its own (sessions.rs); this terminal's only holds the key and epoch, so it
+        // outlives the node too
         let held = Self::first_held(&open, target.clone(), false, key);
         let spec = termkeep::Spec {
             dir: self.terms_dir(),
             id: open.terminal.clone(),
             shell: None,
+            command: None,
             folder: config::home(),
             cols,
             rows,
@@ -2922,7 +2931,7 @@ impl Terminals {
                             warn!("terminal {}: typing into pane {pane}: {e}", term.id);
                         }
                     }
-                    // the pane's size is herdr's; the app's terminal is drawn again whole
+                    // the session's size is its own; the app's terminal is drawn again whole
                     Some(Input::Resize(..) | Input::Redraw) => shown = None,
                     Some(other) => {
                         if !Self::ask(&mut to, other, &mut epochs).await {

@@ -130,6 +130,25 @@ def test_a_node_updates_another_but_never_signs_in_for_a_person(gh):  # noqa: F8
     assert r.status_code == 403 and "@james's to do" in r.json()["error"]["message"]
 
 
+def test_a_node_asks_another_for_a_fresh_report(gh):  # noqa: F811
+    """`pm upgrade --nodes studio` from loft asks studio to check again first (ttystay, thread 9175 [13210]): a
+    report from before core's last deploy says studio's node is up to date when it isn't."""
+    c, data = gh["client"], gh["env"]["data"]
+    studio, loft = node_token(data, "studio"), node_token(data, "loft")
+    assert c.post("/v1/node/health", json={"machine": "studio", "parts": PARTS}, headers=studio).status_code == 200
+    r = c.post("/v1/workspaces/ws_1/health/check", json={"machine": "studio"}, headers=loft)
+    assert r.status_code == 201, r.text
+    [job] = r.json()
+    assert (job["machine"], job["action"]) == ("studio", "check")
+    got = c.get(f"/v1/workspaces/ws_1/jobs/{job['job']}", headers=loft).json()
+    assert (got["kind"], got["machine"]) == ("health.check", "studio")
+    assert audited(data, "health.check") == []      # a check changes nothing, so nothing to audit
+    # another workspace's node asks nothing here
+    other_workspace(data)
+    acme = node_token(data, "acme-mac", workspace_id=2, person="olive")
+    assert c.post("/v1/workspaces/ws_1/health/check", json={"machine": "studio"}, headers=acme).status_code == 404
+
+
 def test_guests_agents_and_other_workspaces_nodes_cant(gh):  # noqa: F811
     c, board, data, james = gh["client"], gh["env"], gh["env"]["data"], gh["james"]
     ws = "/v1/workspaces/ws_1/extensions"

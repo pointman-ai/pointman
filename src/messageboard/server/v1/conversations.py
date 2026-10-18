@@ -13,14 +13,15 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import agent_extensions, audit, board, db as core_db, decisions, ext_commands, github_watch, pins, search as core_search, secret_access, secret_requests, spawning, thread_status
+from .. import agent_extensions, audit, board, db as core_db, decisions, ext_commands, github_watch, pins, replies, search as core_search, secret_access, secret_requests, spawning, thread_status
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .models import (Answer, AnswerOut, CommandResult, CommandRun, AnswerResult, AttachedFileOut, AuthorOut, ChannelChanges, ChannelOut, ChannelRead,
                      CommandArgOut, CommandOut, DecisionOut, EditPost, InboxCount, InboxItem, InboxPage, InboxSeen,
                      LastPostOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut, PostInThread,
                      PostOut, PresentOut, StatusLineOut, ProfileOut, ProfilePostOut, ProfileStatsOut, RankedHit, RankedOut,
-                     ReactionOut, ReadThrough, RenditionOut, SearchOut, Settle, SyncOut, ThreadChanges, ThreadFileOut, ThreadOut, ThreadRef)
+                     ReactionOut, ReadThrough, RenditionOut, ReplyQuoteOut, SearchOut, Settle, SideFollowOut, SideOut,
+                     SpawnOut, SyncOut, ThreadChanges, ThreadFileOut, ThreadOut, ThreadRef)
 
 router = APIRouter()
 IDEMPOTENT_SECONDS = 86400
@@ -136,9 +137,10 @@ def threads_out(c: sqlite3.Connection, ctx, me: int, roots: list[sqlite3.Row]) -
     newer = f"""LEFT JOIN thread_reads tr ON tr.member_id = ? AND tr.thread_id = COALESCE(m.thread_id, m.id)
                 WHERE m.deleted = 0 AND (m.id IN ({marks(ids)}) OR m.thread_id IN ({marks(ids)}))
                 AND m.id > COALESCE(tr.last_read, 0)"""
+    # (the main stream's: a side thread's unread is on its root's `side`)
     unread = {r[0]: r[1] for r in c.execute(
         f"""SELECT COALESCE(m.thread_id, m.id), COUNT(*) FROM messages m {newer} AND m.author_id != ?
-            GROUP BY COALESCE(m.thread_id, m.id)""", (me, *ids, *ids, me))}
+            AND (m.side_of IS NULL OR m.also_in_thread) GROUP BY COALESCE(m.thread_id, m.id)""", (me, *ids, *ids, me))}
     mentioned = {r[0]: r[1] for r in c.execute(
         f"""SELECT COALESCE(m.thread_id, m.id), COUNT(*) FROM messages m
             JOIN mentions x ON x.message_id = m.id AND x.member_id = ? {newer}
@@ -179,7 +181,9 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
     if not rows:
         return []
     ids = [r["id"] for r in rows]
-    authors = authors_of(c, [r["author_id"] for r in rows])
+    quoted = replies.quotes(c, rows)
+    sides = replies.sides(c, me, rows)
+    authors = authors_of(c, [r["author_id"] for r in rows] + [q["author_id"] for q in quoted.values()])
     files = attached(c, ctx, ids)
     reactions: dict[int, list[ReactionOut]] = {}
     for r in c.execute(f"""SELECT r.message_id, r.emoji, COUNT(*) n, {core_db.group_concat('m.handle')} handles,
@@ -212,8 +216,28 @@ def posts_out(c: sqlite3.Connection, ctx, me: int, rows: list[sqlite3.Row]) -> l
                            machine=r["machine"] or (a["machine"] if a["session_id"] else None),
                            extension=meta.get("extension"), blocks=meta.get("blocks"),
                            blocks_version=meta.get("blocks_version"),
-                           question=questions.get(r["id"]), permission=asked.get(r["id"])))
+                           question=questions.get(r["id"]), permission=asked.get(r["id"]),
+                           spawn=spawn_out(meta) if r["kind"] == "spawn" else None,
+                           reply_to=encode("post", r["reply_to"]), side_of=encode("post", r["side_of"]),
+                           also_in_thread=bool(r["also_in_thread"]),
+                           reply_quote=ReplyQuoteOut(id=encode("post", q["id"]), author=author_out(authors[q["author_id"]], ctx),
+                                                     text=q["text"])
+                           if (q := quoted.get(r["id"])) and q["author_id"] in authors else None,
+                           side=side_out(sides[r["id"]]) if r["id"] in sides else None))
     return out
+
+
+def spawn_out(meta: dict) -> SpawnOut | None:
+    """A spawn post's card (MB-285; James, thread 649 [4406]): without it the apps drew the post's text."""
+    card = meta.get("spawn")
+    if not isinstance(card, dict) or not card.get("handle") or not card.get("status"):
+        return None
+    return SpawnOut(**{k: card.get(k) for k in SpawnOut.model_fields})
+
+
+def side_out(s: dict) -> SideOut:
+    return SideOut(count=s["count"], last_at=iso(s["last_at"]), last_id=encode("post", s["last_id"]),
+                   people=s["people"], unread=s["unread"])
 
 
 def decision_out(r: sqlite3.Row) -> DecisionOut | None:
@@ -571,23 +595,38 @@ def list_thread_files(thr: str, w: Workspace = Depends(workspace), p=Depends(act
 def list_posts(thr: str, after: str | None = None, limit: int = Query(50, ge=1, le=200),
                order: Literal["oldest", "newest"] = Query("oldest", description="newest: the latest first, so a long "
                                                           "thread opens on its newest posts; `next` pages back"),
+               side_of: str | None = Query(None, description="a main-stream post: its side thread (the post first, "
+                                                             "then the replies in it) instead of the main stream"),
                w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
                x=Depends(core)):
-    """A thread's posts, oldest first after `after`; or (order=newest) newest first, before `after`."""
-    return posts_page(c, x, p, thread_row(c, w, p, thr), after=after, limit=limit, order=order)
+    """A thread's main stream (its posts that aren't in a side thread, and side-thread posts also in the thread),
+    oldest first after `after`; or (order=newest) newest first, before `after`. With side_of, that side thread."""
+    root = thread_row(c, w, p, thr)
+    side = None
+    if side_of is not None:
+        side = replies.side_root(c, root["id"], decode("post", side_of))
+        if side is None:
+            raise ApiError(422, "invalid_request", "side_of: a post in this thread's main stream (side threads are one "
+                                                   "level deep)")
+    return posts_page(c, x, p, root, after=after, limit=limit, order=order, side=side)
 
 
-def posts_page(c: sqlite3.Connection, x, p, root, *, after: str | None, limit: int, order: str) -> Page[PostOut]:
-    """list_posts for a thread already found and checked (thread_row)."""
+def posts_page(c: sqlite3.Connection, x, p, root, *, after: str | None, limit: int, order: str,
+               side=None) -> Page[PostOut]:
+    """list_posts for a thread already found and checked (thread_row): its main stream, or `side`'s side thread."""
+    if side is not None:
+        where, args = "(id = ? OR side_of = ?)", (side["id"], side["id"])
+    else:
+        where, args = "(id = ? OR thread_id = ?) AND (side_of IS NULL OR also_in_thread)", (root["id"], root["id"])
     if order == "newest":
         before = decode("post", after) if after else None
-        rows = c.execute(f"""SELECT * FROM messages WHERE (id = ? OR thread_id = ?) AND deleted = 0
+        rows = c.execute(f"""SELECT * FROM messages WHERE {where} AND deleted = 0
                              {"AND id < ?" if before else ""} ORDER BY id DESC LIMIT ?""",
-                         (root["id"], root["id"], *([before] if before else []), limit + 1)).fetchall()
+                         (*args, *([before] if before else []), limit + 1)).fetchall()
     else:
         since = decode("post", after) if after else 0
-        rows = c.execute("""SELECT * FROM messages WHERE (id = ? OR thread_id = ?) AND deleted = 0 AND id > ?
-                            ORDER BY id LIMIT ?""", (root["id"], root["id"], since, limit + 1)).fetchall()
+        rows = c.execute(f"""SELECT * FROM messages WHERE {where} AND deleted = 0 AND id > ?
+                             ORDER BY id LIMIT ?""", (*args, since, limit + 1)).fetchall()
     more = len(rows) > limit
     rows = rows[:limit]
     return Page[PostOut](items=posts_out(c, x, p.member_id, rows),
@@ -598,17 +637,26 @@ def posts_page(c: sqlite3.Connection, x, p, root, *, after: str | None, limit: i
 def reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None = Header(None),
           w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
           x=Depends(core)):
-    """Reply in a thread. @mentions in the text reach who they name."""
+    """Reply in a thread: in its main stream, or in a post's side thread (side_of, or `side`: reply_to's), answering
+    a post there (reply_to), shown in the main stream too with also_in_thread (replies.md). 422: a reply_to or
+    side_of not in this thread, a side_of that's in a side thread itself, also_in_thread with no side thread, side
+    with no reply_to. @mentions in the text reach who they name."""
     root = thread_row(c, w, p, thr)
     attachments = attachable(c, request, w, p, body.files)
     asked = github_watch.ask(c, body.text, thread_id=root["id"])    # GitHub, before the transaction
+    reply_to = decode("post", body.reply_to) if body.reply_to else None
+    side_of = decode("post", body.side_of) if body.side_of else None
 
     def make():
         mid = command(c, p, body.text, root["id"], root["channel_id"], asked, registry=_registry(request),
                       workspace_id=w.id) or board.post(
-            c, root["channel_id"], p.member_id, body.text, thread_id=root["id"], attachments=attachments)
+            c, root["channel_id"], p.member_id, body.text, thread_id=root["id"], attachments=attachments,
+            reply_to=reply_to, side_of=side_of, side=body.side, also_in_thread=body.also_in_thread)
         return posts_out(c, x, p.member_id, [board.message(c, mid)])[0].model_dump()
-    return once(c, p, idempotency_key, make)
+    try:
+        return once(c, p, idempotency_key, make)
+    except replies.Misplaced as e:
+        raise ApiError(422, "invalid_request", str(e)) from None
 
 
 @router.get("/workspaces/{ws}/search", response_model=SearchOut, tags=["conversations"])
@@ -762,8 +810,9 @@ def list_inbox(after: str | None = None, limit: int = Query(50, ge=1, le=200),
                                          "results since midnight)"),
                w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
                x=Depends(core)):
-    """What's for you, newest first: mentions, DMs, and replies in threads you're in, each saying
-    whether it's newer than what you've seen, with its thread's title; and how many are unread."""
+    """What's for you, newest first (replies.md): @mentions, DMs, replies to your posts, posts in side threads you
+    follow, and posts that need you or put a decision to you, each saying why, whether it's newer than what you've
+    seen, and its thread's title; and how many are unread. Not every post in threads you're in."""
     before = decode("post", after) if after else None
     # only the page, read in the workspace: reading every inbox post to keep 50 cost ~0.5 s (MB-253)
     items = board.inbox(c, p.member_id, since=0, limit=limit + 1, newest_first=True, before=before,
@@ -846,6 +895,85 @@ def inbox_seen(body: InboxSeen, w: Workspace = Depends(workspace), p=Depends(act
     """You've seen your inbox up to this post: what's older isn't unread any more."""
     board.advance_inbox(c, p.member_id, decode("post", body.through))
     return InboxCount(unread=board.unread_inbox(c, p.member_id))
+
+
+def side_root_row(c: sqlite3.Connection, w: Workspace, p, post: str) -> sqlite3.Row:
+    """A post you can see that can have a side thread: one in its thread's main stream (422 for one in a side
+    thread: follow its root)."""
+    row = post_row(c, w, p, post)
+    if row["side_of"] is not None:
+        raise ApiError(422, "invalid_request", f"that post is in {encode('post', row['side_of'])}'s side thread: side "
+                                               "threads are one level deep, so follow that")
+    return row
+
+
+def follows_out(c: sqlite3.Connection, x, me: int, found: list[dict]) -> list[SideFollowOut]:
+    """Follows (replies.follows) as GET …/follows lists them: a fixed number of queries, however many."""
+    if not found:
+        return []
+    ids = [f["root_id"] for f in found]
+    roots = {r["id"]: r for r in c.execute(f"SELECT * FROM messages WHERE id IN ({marks(ids)})", ids)}
+    last_ids = [roots[i]["side_last_id"] for i in ids if roots[i]["side_last_id"]]
+    lasts = {r["id"]: r for r in c.execute(f"SELECT * FROM messages WHERE id IN ({marks(last_ids)})",
+                                           last_ids)} if last_ids else {}
+    tids = list({r["thread_id"] or r["id"] for r in roots.values()})
+    threads = {decode("thread", t.id): t for t in threads_out(c, x, me, c.execute(
+        f"SELECT * FROM messages WHERE id IN ({marks(tids)})", tids).fetchall())}
+    posts = {decode("post", o.id): o for o in posts_out(c, x, me, [*roots.values(), *lasts.values()])}
+    return [SideFollowOut(root=posts[f["root_id"]], thread=threads[roots[f["root_id"]]["thread_id"] or f["root_id"]],
+                          latest=posts.get(roots[f["root_id"]]["side_last_id"]), unread=f["unread"],
+                          done=f["done_at"] is not None, reason=f["reason"], followed_at=iso(f["followed_at"]))
+            for f in found]
+
+
+def follow_out(c: sqlite3.Connection, x, w: Workspace, me: int, root_id: int) -> SideFollowOut | None:
+    found = replies.follows(c, me, w.id, root_id=root_id)
+    return follows_out(c, x, me, found)[0] if found else None
+
+
+@router.get("/workspaces/{ws}/follows", response_model=list[SideFollowOut], tags=["attention"],
+            operation_id="listSideFollows")
+def list_side_follows(unread: bool = Query(False, description="only those with replies you haven't read"),
+                      w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
+                      x=Depends(core)):
+    """The side threads you follow (you started one, replied in it, were @mentioned in it, or chose to): those with
+    unread replies first, then the rest, the latest reply first; each with its root, its newest reply, what's unread
+    and whether it's done."""
+    return follows_out(c, x, p.member_id, replies.follows(c, p.member_id, w.id, unread_only=unread))
+
+
+@router.put("/workspaces/{ws}/posts/{post}/follow", response_model=SideFollowOut, tags=["attention"],
+            operation_id="followPost")
+def follow_post(post: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
+                x=Depends(core)):
+    """Follow a post's side thread (it needn't have one yet): its replies come to your inbox (`side`). Following it
+    already is the same as once."""
+    row = side_root_row(c, w, p, post)
+    with core_db.transaction(c):
+        replies.follow(c, p.member_id, row["id"], "manual", core_db.now(), replies.side_last(c, row["id"]))
+    return follow_out(c, x, w, p.member_id, row["id"])
+
+
+@router.delete("/workspaces/{ws}/posts/{post}/follow", status_code=204, tags=["attention"],
+               operation_id="unfollowPost")
+def unfollow_post(post: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """Stop following a post's side thread. Replying in it again, or an @mention there, follows it again."""
+    row = side_root_row(c, w, p, post)
+    with core_db.transaction(c):
+        replies.unfollow(c, p.member_id, row["id"])
+    return Response(status_code=204)
+
+
+@router.post("/workspaces/{ws}/posts/{post}/follow/done", status_code=204, tags=["attention"],
+             operation_id="followDone")
+def follow_done(post: str, w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """A side thread you follow is done (and read): it's off your unread follows until something new comes. 404 if
+    you don't follow it."""
+    row = side_root_row(c, w, p, post)
+    with core_db.transaction(c):
+        if not replies.done(c, p.member_id, row["id"]):
+            raise not_found("follow")
+    return Response(status_code=204)
 
 
 @router.get("/workspaces/{ws}/members/{handle}", response_model=ProfileOut, tags=["workspaces"])

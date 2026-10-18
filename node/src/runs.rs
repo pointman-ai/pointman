@@ -359,6 +359,7 @@ struct Launch {
 /// `run-<id>.json` and its errors to `run-<id>.log`, and writes its exit code to `run-<id>.exit`.
 pub fn keep(logs: &Path, run_id: i64, argv: &[String]) -> i32 {
     use std::io::{BufRead, Write};
+    crate::termkeep::own_session();
     if std::env::var_os("POINTMAN_CODEX_SESSION").is_some() {
         return crate::codex::keep(logs, run_id, argv);
     }
@@ -483,13 +484,19 @@ struct Live {
     input: Input,
 }
 
-/// Ends a run's process group: the keeper, the session and what it started.
+/// Ends a run's process group: the keeper, the session and what it started. A keeper that hasn't made its
+/// session yet (it does first thing) has started nothing: the keeper alone.
 fn end_group(pid: u32) {
     let pid = pid as i32;
-    unsafe { libc::killpg(pid, libc::SIGTERM) };
+    let end = move |sig: libc::c_int| unsafe {
+        if libc::killpg(pid, sig) == -1 {
+            libc::kill(pid, sig);
+        }
+    };
+    end(libc::SIGTERM);
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
-        unsafe { libc::killpg(pid, libc::SIGKILL) };
+        end(libc::SIGKILL);
     });
 }
 
@@ -760,15 +767,8 @@ impl Runs {
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
-        // a session of its own: the run doesn't end with the node (launchd and a terminal stop the node's group)
-        unsafe {
-            cmd.pre_exec(|| {
-                if libc::setsid() == -1 {
-                    return Err(std::io::Error::last_os_error());
-                }
-                Ok(())
-            });
-        }
+        // in a session of its own, which it makes itself ([`keep`]): no pre_exec, so this is a posix_spawn,
+        // never a fork() of the node's threads (termkeep::start)
         for k in API_KEY_VARS {
             cmd.env_remove(k);
         }

@@ -170,8 +170,7 @@ async def run(binary: Path, keep: bool) -> None:
         node = subprocess.Popen(
             [str(binary), "run", "--server", url, "--token-file", info["tokens"]["mac"], "--name", "e2e-node",
              "--machine", MACHINE, "--kinds", "terminal.open,terminal.drive", "--socket", str(scratch / "node.sock"),
-             "--key-file", str(scratch / "state" / "secret.key"), "--allow-file", str(allow), "--shell", "/bin/sh",
-             "--herdr-session", "pointman-node-e2e-off"],
+             "--key-file", str(scratch / "state" / "secret.key"), "--allow-file", str(allow), "--shell", "/bin/sh"],
             stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=open(scratch / "node.log", "w"), env=env)
         wait_until(lambda: "connected to core" in (scratch / "node.log").read_text(), 20, "the node on the stream")
 

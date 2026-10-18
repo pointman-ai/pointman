@@ -454,10 +454,14 @@ fn answer(
         let devices = vault.lock().unwrap().devices.clone();
         return Some((Duration::ZERO, 200, json!({"ws": "ws_1", "devices": devices})));
     }
-    if let Some(fp) = path.strip_prefix("/api/devices/").and_then(|r| r.strip_suffix("/chain")).filter(|_| method == "GET") {
+    if let Some(fp) =
+        path.strip_prefix("/api/devices/").and_then(|r| r.strip_suffix("/chain")).filter(|_| method == "GET")
+    {
         return Some(match vault.lock().unwrap().chains.get(fp) {
             Some(chain) => (Duration::ZERO, 200, chain.clone()),
-            None => (Duration::ZERO, 404, json!({"error": {"code": "not_found", "message": "that device hasn't joined"}})),
+            None => {
+                (Duration::ZERO, 404, json!({"error": {"code": "not_found", "message": "that device hasn't joined"}}))
+            }
         });
     }
     // a spawn's token and its ready (spawning.py). Request ids from 900 stand for one cancelled while the
@@ -733,16 +737,25 @@ fn config_view(c: &Value, on: Option<&str>, layers: bool) -> Value {
     if let Some(on) = on {
         if let Some(d) = devices.iter().find(|d| d["name"] == on) {
             chain.push(d["kind"].as_str().map(String::from));
-            chain.extend(groups.iter().filter(|g| g["devices"].as_array().is_some_and(|ds| ds.iter().any(|x| x == on)))
-                .map(|g| g["name"].as_str().map(String::from)));
+            chain.extend(
+                groups
+                    .iter()
+                    .filter(|g| g["devices"].as_array().is_some_and(|ds| ds.iter().any(|x| x == on)))
+                    .map(|g| g["name"].as_str().map(String::from)),
+            );
         }
         chain.push(Some(on.to_string()));
     }
     let own = |layer: &Option<String>| -> Value {
         match layer {
             None => c["values"].clone(),
-            Some(on) => c["layers"].as_array().into_iter().flatten().find(|l| l["on"] == on.as_str())
-                .map(|l| l["values"].clone()).unwrap_or(json!({})),
+            Some(on) => c["layers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .find(|l| l["on"] == on.as_str())
+                .map(|l| l["values"].clone())
+                .unwrap_or(json!({})),
         }
     };
     let (mut values, mut from) = (serde_json::Map::new(), serde_json::Map::new());
@@ -993,12 +1006,6 @@ impl Node {
         let child = Command::new(exe)
             .args(["run", "--server", server, "--name", "testnode", "--socket"])
             .arg(&socket)
-            // never a herdr session anyone uses: one that doesn't run, unless the test names its own
-            .args(if extra.contains(&"--herdr-session") {
-                &[][..]
-            } else {
-                &["--herdr-session", "pointman-node-test-off"][..]
-            })
             // terminals' direct listener on loopback, on a port of its own: never 7744 on every interface
             .args(if extra.contains(&"--direct-listen") { &[][..] } else { &["--direct-listen", "127.0.0.1:0"][..] })
             // no iroh unless a test asks: never n0's relays from a test

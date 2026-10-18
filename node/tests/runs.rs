@@ -361,7 +361,7 @@ async fn with_reports_the_node_reports_its_health_and_takes_its_jobs() {
     let node = parts.iter().find(|p| p["id"] == "node").expect("the node part");
     assert_eq!((node["kind"].clone(), node["needs"].clone()), (json!("node"), json!(["update"])), "{node}");
     assert_eq!(node["latest"], "b".repeat(40), "core's build for this platform, which isn't this one");
-    assert!(parts.iter().any(|p| p["id"] == "herdr"));
+    assert!(parts.iter().any(|p| p["id"] == "node/sessions"));
     assert!(!parts.iter().any(|p| p["id"].as_str().unwrap().starts_with("client/")), "no client in --health-tools");
     let sent = core.seen(0, 10.0, |f| f["path"] == "/v1/node/health").await.expect("the report to core");
     assert_eq!(sent["body"]["machine"], "studio");

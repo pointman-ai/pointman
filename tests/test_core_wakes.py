@@ -593,7 +593,7 @@ def test_the_agents_own_session_takes_its_posts_through_its_channel(core):
         sid = wake["params"]["session"]["id"]
         c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac, json={"status": "done"})
         start = c.get("/api/channel/next", headers=scene,
-                      params={"session_id": sid, "name": "board @scene", "wait": 0}).json()
+                      params={"session_id": sid, "name": "board @scene", "wait": 0, "proto": 2}).json()
         assert start["handle"] == "scene" and start["items"] == []
         assert conn.execute("SELECT COUNT(*) FROM members WHERE session_id = ?", (sid,)).fetchone()[0] == 0
         assert conn.execute("SELECT channel_until FROM members WHERE handle = 'scene'").fetchone()[0] > time.time()
@@ -603,7 +603,7 @@ def test_the_agents_own_session_takes_its_posts_through_its_channel(core):
         assert [i["id"] for i in board.pending_wakes(conn, only={"scene"})["scene"]] == [barn["id"]]
         assert waking.tick(conn, agents, board.pending_wakes(conn, only={"scene"}), set()) == []   # skipped
         got = c.get("/api/channel/next", headers=scene,
-                    params={"session_id": sid, "after": start["cursor"], "wait": 0}).json()
+                    params={"session_id": sid, "after": start["cursor"], "wait": 0, "proto": 2}).json()
         assert [(i["id"], i["channel"], i["title"]) for i in got["items"]] == [(barn["id"], "#general", "Barn")]
         assert [r[0] for r in conn.execute("SELECT kind FROM requests ORDER BY id")] == ["agent.wake"], queue(core, None)
 
@@ -616,8 +616,171 @@ def test_the_agents_own_session_takes_its_posts_through_its_channel(core):
         assert cmd["kind"] == "agent.wake" and cmd["params"]["session"] == {"id": sid, "how": "resume"}, \
             queue(core, cmd)
     # another session on the agent's token (not its own) is still a member of its own
-    other = c.get("/api/channel/next", headers=scene, params={"session_id": "S-other", "name": "scratch", "wait": 0})
+    other = c.get("/api/channel/next", headers=scene,
+                  params={"session_id": "S-other", "name": "scratch", "wait": 0, "proto": 2})
     assert other.json()["handle"] == "scratch"
+    conn.close()
+
+
+def jobs(core) -> list[str]:
+    from messageboard.server import db
+
+    conn = db.connect(core["data"] / "board.db")
+    try:
+        return [r[0] for r in conn.execute("SELECT kind FROM requests ORDER BY id")]
+    finally:
+        conn.close()
+
+
+def quiet(core, n: int, wait: float = 1.0) -> None:
+    """Core's waker queues nothing past the first `n` jobs within `wait` (it looks on every change)."""
+    time.sleep(wait)
+    assert len(jobs(core)) == n, queue(core, None)
+
+
+def test_posts_the_channel_doesnt_take_still_reach_the_agent(core):
+    """A live channel lease no longer stops core's waker (#board-eng [7940]: Claude Code dropped a Team
+    plan session's channel events while the channel took them, 👀 and all, and the waker skipped the
+    agent). The waker holds only what the channel has in hand, or a post too new for it to have offered;
+    anything else goes the usual way. What the channel says Claude Code read is done; what it says Claude
+    Code queued stays in hand until it's read or the session ends."""
+    from messageboard.server import board, db
+
+    c, mac, james, scene = core["c"], core["mac"], core["james"], core["scene"]
+    ch = general(c, james)
+    conn = db.connect(core["data"] / "board.db")
+    mid = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+
+    def older(post, by):
+        conn.execute("UPDATE messages SET created_at = created_at - ? WHERE id = ?", (by, post["id"]))
+
+    def channel(after=None, **said):
+        return c.get("/api/channel/next", headers=scene, params={
+            "session_id": sid, "wait": 0, "proto": 2, **({"after": after} if after is not None else {}), **said}).json()
+
+    with node(c, mac) as ws:
+        thread(c, james, ch, "Loft", "@scene relight the loft")
+        wake = command(ws)
+        sid = wake["params"]["session"]["id"]
+        c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac, json={"status": "done"})
+        c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
+            {"handle": "scene", "state": "idle", "session_id": sid}]})
+        start = channel()
+        assert (conn.execute("SELECT channel_until FROM members WHERE id = ?", (mid,)).fetchone()[0] or 0) > time.time()
+
+        # a post the channel never takes (it's stuck): held for CHANNEL_GRACE, then into the open session
+        barn = thread(c, james, ch, "Barn", "@scene and the barn")
+        quiet(core, 1)
+        older(barn, waking.CHANNEL_GRACE + 1)
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.prompt" and f"[{barn['id']}]" in cmd["params"]["text"], queue(core, cmd)
+        c.patch(f"/api/requests/{cmd['id']}", headers=mac, json={"status": "done"})
+
+        # one it takes and Claude Code never queues (channels off, or the channel died): held while it's in
+        # hand, then delivered
+        hay = thread(c, james, ch, "Hay", "@scene and the hay")
+        got = channel(start["cursor"])
+        assert [i["id"] for i in got["items"]] == [hay["id"]]      # not the barn: the waker gave it already
+        older(hay, waking.CHANNEL_GRACE + 1)
+        quiet(core, 2)
+        conn.execute("UPDATE channel_offers SET offered_at = offered_at - ? WHERE member_id = ?",
+                     (board.OFFER_SECONDS + 1, mid))
+        cmd = command(ws)
+        assert cmd["kind"] == "agent.prompt" and f"[{hay['id']}]" in cmd["params"]["text"], queue(core, cmd)
+        c.patch(f"/api/requests/{cmd['id']}", headers=mac, json={"status": "done"})
+
+        # one Claude Code reads (the channel saw it in the transcript): the channel delivered it; the waker doesn't
+        straw = thread(c, james, ch, "Straw", "@scene and the straw")
+        got = channel(got["cursor"])
+        assert [i["id"] for i in got["items"]] == [straw["id"]]
+        channel(got["cursor"], got=str(straw["id"]))         # queued: still in its inbox
+        assert conn.execute("SELECT inbox_cursor FROM members WHERE id = ?", (mid,)).fetchone()[0] < straw["id"]
+        channel(got["cursor"], read=str(straw["id"]))
+        assert conn.execute("SELECT inbox_cursor FROM members WHERE id = ?", (mid,)).fetchone()[0] == straw["id"]
+        assert conn.execute("SELECT 1 FROM reactions WHERE message_id = ? AND member_id = ? AND emoji = '👀'",
+                            (straw["id"], mid)).fetchone()
+        older(straw, waking.CHANNEL_GRACE + 1)
+        quiet(core, 3)
+
+        # one Claude Code queues and the session dies before reading: in hand past OFFER_SECONDS (a long turn),
+        # then given back with the lease when the session goes, and delivered the usual way
+        rye = thread(c, james, ch, "Rye", "@scene and the rye")
+        got = channel(got["cursor"])
+        assert [i["id"] for i in got["items"]] == [rye["id"]]
+        channel(got["cursor"], got=str(rye["id"]))
+        older(rye, waking.CHANNEL_GRACE + 1)
+        conn.execute("UPDATE channel_offers SET offered_at = offered_at - ? WHERE member_id = ? AND message_id = ?",
+                     (board.OFFER_SECONDS + 1, mid, rye["id"]))
+        quiet(core, 3)
+        c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": [
+            {"handle": "scene", "state": "exited", "session_id": sid}]})
+        assert conn.execute("SELECT channel_until FROM members WHERE id = ?", (mid,)).fetchone()[0] is None
+        c.post("/api/agent/resident", headers=mac, json={"machine": "studio", "sessions": []})
+        cmd = command(ws)
+        assert cmd["kind"] in ("agent.wake", "agent.prompt"), queue(core, cmd)
+        said = cmd["params"].get("text") or cmd["params"].get("prompt") or ""
+        assert f"[{rye['id']}]" in said, queue(core, cmd)
+    conn.close()
+
+
+def test_a_post_never_goes_both_ways(core, monkeypatch):
+    """The waker and the channel each decide from what they read before their transaction, so each takes the
+    member's row lock and checks again inside it: a post the channel took meanwhile isn't delivered by the
+    waker too, and one the waker delivered isn't offered to the channel (shipwright, #board-eng [7940])."""
+    from messageboard.server import board, db
+
+    c, mac, james, scene = core["c"], core["mac"], core["james"], core["scene"]
+    ch = general(c, james)
+    conn = db.connect(core["data"] / "board.db")
+    mid = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+    with node(c, mac) as ws:
+        thread(c, james, ch, "Loft", "@scene relight the loft")
+        wake = command(ws)
+        sid = wake["params"]["session"]["id"]
+        c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac, json={"status": "done"})
+        start = c.get("/api/channel/next", headers=scene, params={"session_id": sid, "wait": 0, "proto": 2}).json()
+        barn = thread(c, james, ch, "Barn", "@scene and the barn")
+        got = c.get("/api/channel/next", headers=scene,
+                    params={"session_id": sid, "after": start["cursor"], "wait": 0, "proto": 2}).json()
+        assert [i["id"] for i in got["items"]] == [barn["id"]]
+        conn.execute("UPDATE messages SET created_at = created_at - ? WHERE id = ?",
+                     (waking.CHANNEL_GRACE + 1, barn["id"]))
+        # a waker that read the agent's posts and offers before the channel took it: its view is stale
+        pending = board.pending_wakes(conn, only={"scene"})
+        monkeypatch.setattr(board, "channel_offered", lambda conn, member_id: {})
+        n = len(jobs(core))
+        assert waking.tick(conn, {"scene": dict(AGENT)}, pending, set()) == []
+        assert len(jobs(core)) == n
+        monkeypatch.undo()
+        # the other way: the waker delivered it, so a channel poll from before doesn't offer it
+        board.channel_note(conn, mid, [], [], [barn["id"]])       # back: the channel let it go
+        board.advance_inbox(conn, mid, barn["id"])                 # and the waker took it
+        again = c.get("/api/channel/next", headers=scene,
+                      params={"session_id": sid, "after": start["cursor"], "wait": 0, "proto": 2}).json()
+        assert again["items"] == []
+    conn.close()
+
+
+def test_a_session_gone_from_its_machine_ends_its_channel(core):
+    """The machine's session list (sessions.report) ends a lease too: a session's own member's, and the
+    agent's whose one session it was."""
+    from messageboard.server import db
+
+    c, mac, scene = core["c"], core["mac"], core["scene"]
+    conn = db.connect(core["data"] / "board.db")
+    waking.keep_session(conn, "scene", "S-scene")
+    entry = {"session_id": "S-scene", "name": "board @scene", "cwd": "/p/scene", "pid": 4242, "status": "idle"}
+    other = {"session_id": "S-mine", "name": "scratch", "cwd": "/p", "pid": 4343, "status": "idle"}
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [entry, other]})
+    for s in ("S-scene", "S-mine"):
+        assert c.get("/api/channel/next", headers=scene, params={"session_id": s, "wait": 0, "proto": 2}).status_code == 200
+    agent = "SELECT channel_until FROM members WHERE handle = 'scene'"
+    mine = "SELECT channel_until FROM members WHERE session_id = 'S-mine'"
+    assert conn.execute(agent).fetchone()[0] and conn.execute(mine).fetchone()[0]
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": [entry]})
+    assert conn.execute(mine).fetchone()[0] is None and conn.execute(agent).fetchone()[0]
+    c.post("/api/agent/sessions", headers=mac, json={"machine": "studio", "sessions": []})
+    assert conn.execute(agent).fetchone()[0] is None
     conn.close()
 
 
@@ -674,9 +837,9 @@ def test_an_agent_away_with_a_long_inbox_still_wakes_for_a_new_post(core):
 
 def test_posts_that_dont_wake_an_agent_never_hold_back_one_that_does(core, tmp_path):
     """loupe, 10 Oct: its inbox was mostly other agents' replies in its threads, which don't wake it, and
-    with 50 of those in view core never got past them to a mention."""
+    with 50 of those in view core never got past them to a mention. (Since replies.md those aren't for it at all;
+    a person's posts in its thread that don't wake it are what it looks past now.)"""
     c, mac, james = core["c"], core["mac"], core["james"]
-    other = make_token(core["data"], "helper", "member", "agent")
     ch = general(c, james)
     with node(c, mac) as ws:
         root = c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "warming up"}).json()
@@ -687,12 +850,12 @@ def test_posts_that_dont_wake_an_agent_never_hold_back_one_that_does(core, tmp_p
         from messageboard.server import board, db
 
         conn = db.connect(core["data"] / "board.db")
-        ids = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("scene", "helper")}
+        ids = {h: conn.execute("SELECT id FROM members WHERE handle = ?", (h,)).fetchone()[0] for h in ("scene", "james")}
         board.post(conn, ch, ids["scene"], "on it", thread_id=root["id"])       # it's in the thread now
         c.patch(f"/api/runs/{cmd['params']['run_id']}", headers=mac, json={"status": "done"})
-        for n in range(60):                                  # another agent's replies: none of them wakes it
-            board.post(conn, ch, ids["helper"], f"note {n}", thread_id=root["id"])
-        assert board.inbox_count(conn, ids["scene"]) == 60
+        for n in range(60):            # a person's answers to a decision there (they wake who asked): none wakes scene
+            board.post(conn, ch, ids["james"], f"note {n}", thread_id=root["id"], meta={"answer": {"text": f"{n}"}})
+        assert board.inbox_count(conn, ids["scene"], wakes=True) == 60
         task = c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@scene the next task"}).json()
         cmd = command(ws, timeout=15)
         assert cmd["params"]["thread"] == task["id"], queue(core, cmd)

@@ -304,7 +304,7 @@ Core wakes agents itself (`waking.py`): it opens each run and sends the node on 
 
 | Method | Path | Role | Params / body | Returns |
 |---|---|---|---|---|
-| GET | `/api/channel/next` | token | `session_id`, `after?`, `name?`, `cwd?`, `wait` ≤55 (50) | `{handle, items: [WakeItem], cursor}`. The first call (no `after`) returns only the starting `cursor`. `403` for another token's session. |
+| GET | `/api/channel/next` | token | `session_id`, `proto=2`, `after?`, `got?`, `read?`, `back?` (post ids, commas), `name?`, `cwd?`, `wait` ≤55 (50) | `{handle, items: [WakeItem], cursor}`: items are offered, and taken from the inbox once `read` ([agents-mcp.md](agents-mcp.md#the-boards-channel)). The first call (no `after`) returns only the starting `cursor`, the inbox's. `409` without `proto=2`, `403` for another token's session. |
 | DELETE | `/api/channel/{session_id}` | token | | `{ok}`. The Mac wakes the session for mentions again. |
 
 ## 13. Spawning agents

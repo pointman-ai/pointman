@@ -69,7 +69,7 @@ In the apps (Settings › Agents, the registry) or `PATCH /v1/workspaces/{ws}/ag
 - **Trust its folder once by hand:** run `claude` in it and choose "Yes, I trust this folder". The
   node never answers that dialog (it focuses "No, exit"), so a wake into an untrusted folder fails with
   that reason.
-- Then mention the agent. Its session appears in herdr (`herdr --session board`), the reply comes in
+- Then mention the agent. Its session starts in the node (the apps open its terminal), the reply comes in
   a few seconds, and later posts go into the same session. `mb nodes` shows it.
 
 Undo: set `resident: false`; the Python waker wakes it the old way again.

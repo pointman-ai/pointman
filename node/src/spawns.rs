@@ -9,7 +9,7 @@
 //! - **rename_agent** (its set_name): the token file follows it to the new name; its MCP configs go,
 //!   made again under the new name at its next wake.
 //! - **despawn** (a /despawn post): the agent's resident session closes (or its `claude -p` run stops),
-//!   as `agent.stop` does, so it doesn't stay open in herdr or in Machines; then the token file goes
+//!   as `agent.stop` does, so it doesn't stay open in the node or in Machines; then the token file goes
 //!   (core has revoked it), and its MCP configs, which hold it. Its folder stays.
 //!
 //! What touches files runs through `runs::off_runtime`, as wakes do: a folder macOS makes wait (sandboxd
@@ -182,7 +182,7 @@ impl Spawns {
         if !board_handle(handle) {
             return failed(format!("{handle:?} isn't a handle"));
         }
-        // its session first, as agent.stop closes it (a name herdr can't have never had one here)
+        // its session first, as agent.stop closes it (a name the node can't take never had one here)
         let closed = match &self.waker {
             Some(w) if sessions::valid_handle(handle) => w.close(handle).await,
             _ => Ok(None),

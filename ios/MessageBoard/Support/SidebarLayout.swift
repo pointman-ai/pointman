@@ -1,12 +1,14 @@
 import Foundation
 
-// Your sidebar as you arrange it (James, thread 649 [11146]; docs/dev/config.md): Projects and Channels fold,
-// and channels go in groups of your own, each folding too. It's yours alone and the same on every device of
-// yours: two settings, `app.sidebar.folded` and `app.sidebar.groups` (app.toml's `[sidebar]` and
-// `[[sidebar.groups]]`). Channels in no group stay in the plain list under Channels, in the board's order.
-// Shared with the Mac, whose sidebar arranges it.
+// Your sidebar as you arrange it (James, thread 649 [11146]; docs/dev/config.md): its items, in your order (James,
+// thread 9921 [12920], [12928]: Today, Needs you, Extensions and Board by default), Projects and Board folding, and channels in groups
+// of your own, each folding too. It's yours alone and the same on every device of yours: three settings,
+// `app.sidebar.items`, `app.sidebar.folded` and `app.sidebar.groups` (app.toml's `[sidebar]` and
+// `[[sidebar.groups]]`). Channels in no group stay in the plain list under Board, in the board's order.
+// Shared with the Mac, whose sidebar arranges it; the iPhone's tabs are the items too.
 
 struct SidebarLayout: Equatable {
+    static let itemsKey = "app.sidebar.items"
     static let foldedKey = "app.sidebar.folded"
     static let groupsKey = "app.sidebar.groups"
     /// what core and the node keep of a group (settings/app.toml's `channel_groups`)
@@ -14,9 +16,19 @@ struct SidebarLayout: Equatable {
     static let mostChannels = 64
     static let longestName = 64
 
+    /// What the sidebar can show, in settings/app.toml's order: `board` is your channels, their groups and your
+    /// direct messages (what was Channels); `usage` is Telemetry. An app without one leaves it out.
+    enum Item: String, CaseIterable {
+        case today
+        case needsYou = "needs_you"
+        case inbox, extensions, board, projects, usage, machines
+    }
+
+    static let defaultItems: [Item] = [.today, .needsYou, .extensions, .board]
+
     /// The sections that fold.
     enum Section: String, CaseIterable {
-        case projects, channels
+        case projects, board
     }
 
     struct Group: Equatable {
@@ -27,10 +39,13 @@ struct SidebarLayout: Equatable {
         var folded = false
     }
 
+    /// the sidebar's items, in your order, as set (`shown` is what the sidebar draws)
+    var items: [Item] = SidebarLayout.defaultItems
     var folded: Set<Section> = []
     var groups: [Group] = []
 
-    init(folded: Set<Section> = [], groups: [Group] = []) {
+    init(items: [Item] = SidebarLayout.defaultItems, folded: Set<Section> = [], groups: [Group] = []) {
+        self.items = items
         self.folded = folded
         self.groups = groups
     }
@@ -39,6 +54,11 @@ struct SidebarLayout: Equatable {
     /// a group with no name or one already used, a channel already in a group above.
     init(_ config: AppConfig?) {
         let values = config?.values ?? [:]
+        if case .array(let list)? = values[Self.itemsKey] {
+            var seen = Set<Item>()
+            let listed = list.compactMap { $0.string.flatMap(Item.init(rawValue:)) }.filter { seen.insert($0).inserted }
+            items = listed
+        }
         if case .array(let list)? = values[Self.foldedKey] {
             folded = Set(list.compactMap { $0.string.flatMap(Section.init(rawValue:)) })
         }
@@ -55,6 +75,15 @@ struct SidebarLayout: Equatable {
             groups.append(Group(name: name, channels: ids, folded: g["folded"]?.bool ?? false))
         }
     }
+
+    /// `app.sidebar.items` as it reads: the items in your order
+    var itemsList: [JSONValue] { items.map { .string($0.rawValue) } }
+
+    /// What the sidebar draws, and the iPhone's tabs: the items, or with none set, Today alone, so there's somewhere to be.
+    var shown: [Item] { items.isEmpty ? [.today] : items }
+
+    /// Whether the sidebar shows `item`.
+    func shows(_ item: Item) -> Bool { shown.contains(item) }
 
     /// `app.sidebar.folded` as it reads: the sections folded, in settings/app.toml's order
     var foldedList: [JSONValue] { Section.allCases.filter(folded.contains).map { .string($0.rawValue) } }

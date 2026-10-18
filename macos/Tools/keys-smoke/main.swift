@@ -6,6 +6,7 @@ import HTTPTypes
 import Network
 import OpenAPIRuntime
 import PDFKit
+import ServiceManagement
 import SwiftUI
 
 // A real-key smoke test of your keys on the Mac (configurate, thread 5827 [6887]; run.sh builds and runs it): the main window off screen
@@ -447,13 +448,15 @@ final class SidebarCore: @unchecked Sendable {
     var settings: [String: Any] { lock.withLock { values } }
     func hits(_ prefix: String) -> Int { requests.filter { $0.hasPrefix(prefix) }.count }
 
-    private init(names: [Int: String]) throws {
+    private init(names: [Int: String], values: [String: Any]) throws {
         listener = try NWListener(using: .tcp, on: .any)
         self.names = names
+        self.values = values
     }
 
-    static func start(names: [Int: String]) async -> SidebarCore? {
-        guard let core = try? SidebarCore(names: names) else { return nil }
+    /// `values`: your settings as it starts
+    static func start(names: [Int: String], values: [String: Any] = [:]) async -> SidebarCore? {
+        guard let core = try? SidebarCore(names: names, values: values) else { return nil }
         core.listener.newConnectionHandler = { [core] c in
             c.start(queue: .global())
             core.read(c, Data())
@@ -546,12 +549,19 @@ final class SidebarCore: @unchecked Sendable {
 /// A window of its own: the sidebar, its own model and navigator. Its own function, out of the run's one big
 /// closure, whose every await the compiler copies it for (keys-smoke's compile memory, 1018 [11376]).
 @MainActor func sidebarChecks(_ model: AppModel) async {
-    guard let sideCore = await SidebarCore.start(names: [3: "c3", 4: "c4", 5: "c5"]) else { stop("the sidebar's stand-in core didn't start") }
+    // every item, in the order the sidebar had before its items were a setting (9921 [12920]), for the arranging below;
+    // the default and an order of your own are sidebarItemsChecks'
+    let everyItem = ["today", "needs_you", "inbox", "usage", "machines", "projects", "board"]
+    guard let sideCore = await SidebarCore.start(names: [3: "c3", 4: "c4", 5: "c5"], values: [SidebarLayout.itemsKey: everyItem]) else {
+        stop("the sidebar's stand-in core didn't start")
+    }
     let sideModel = AppModel(api: API(baseURL: URL(string: "http://127.0.0.1:\(sideCore.port)")!, token: "keys-smoke-sidebar"))
     sideModel.me = model.me
     sideModel.members = model.members
     sideModel.channels = model.channels.filter { [3, 4, 5].contains($0.id) }
-    sideModel.config = AppConfig(version: 1)
+    var sideConfig = AppConfig(version: 1)
+    sideConfig.values[SidebarLayout.itemsKey] = .array(everyItem.map(JSONValue.string))
+    sideModel.config = sideConfig
     let sideNav = Navigator()
     sideNav.sidebar = .channel(3)
     let sideWindow = SmokeWindow(contentRect: NSRect(x: -9000, y: 300, width: 900, height: 760),
@@ -569,8 +579,8 @@ final class SidebarCore: @unchecked Sendable {
     var side: SidebarLayout { sideModel.sidebarLayout }
     let projectShown = sideModel.projects.projects.map { $0.ref ?? "" }
 
-    // Today, then down past Needs you, Inbox, Telemetry and Machines to Projects' heading; F folds it, and J goes on to
-    // Channels' heading and the first channel, nothing of Projects between
+    // Today, then down past Needs you, Inbox, Telemetry and Machines (panels' rows: they open nothing, Today stays) to
+    // Projects' heading; F folds it, and J goes on to Board's heading and the first channel, nothing of Projects between
     await press("g", "g", window: sideWindow, gap: 0.2)
     let sideTop = sideNav.sidebar
     await press("j", "j", "j", "j", "j", window: sideWindow, gap: 0.2)
@@ -578,20 +588,20 @@ final class SidebarCore: @unchecked Sendable {
     await press("f", window: sideWindow, gap: 0.6)
     let projectsFolded = side.isFolded(.projects)
     await press("j", "j", window: sideWindow, gap: 0.3)
-    check("F on Projects' heading folds it; J then goes to Channels' heading and the first channel",
-          projectShown == ["MB"] && sideTop == .today && sideOnHeading == .machines && projectsFolded && sideNav.sidebar == .channel(3)
+    check("F on Projects' heading folds it; J then goes to Board's heading and the first channel",
+          projectShown == ["MB"] && sideTop == .today && sideOnHeading == .today && projectsFolded && sideNav.sidebar == .channel(3)
           && (sideCore.settings[SidebarLayout.foldedKey] as? [String]) == ["projects"],
           "projects \(projectShown), gg → \(String(describing: sideTop)), the heading (still \(String(describing: sideOnHeading)) open), folded \(projectsFolded), J J → \(String(describing: sideNav.sidebar)), core has \(String(describing: sideCore.settings[SidebarLayout.foldedKey]))")
 
     // F on a channel folds the section it's in, which still shows it (it's open); F again unfolds it
     await press("f", window: sideWindow, gap: 0.6)
-    let channelsFolded = side.isFolded(.channels)
+    let channelsFolded = side.isFolded(.board)
     await press("f", window: sideWindow, gap: 0.6)
-    check("F on a channel folds Channels, F again unfolds it, the channel staying open", channelsFolded && !side.isFolded(.channels)
-          && sideNav.sidebar == .channel(3), "folded \(channelsFolded), then \(side.isFolded(.channels)), open \(String(describing: sideNav.sidebar))")
+    check("F on a channel folds Board, F again unfolds it, the channel staying open", channelsFolded && !side.isFolded(.board)
+          && sideNav.sidebar == .channel(3), "folded \(channelsFolded), then \(side.isFolded(.board)), open \(String(describing: sideNav.sidebar))")
 
     // N on c3: a group with c3 in it, its name in a field with the keys; "spark" and Return name it
-    await press("j", window: sideWindow, gap: 0.3)                  // c3 again, from Channels' heading
+    await press("j", window: sideWindow, gap: 0.3)                  // c3 again, from Board's heading
     await press("n", window: sideWindow, gap: 0.8)
     let sideMade = side.groups
     let sideNaming = textView(sideWindow) != nil
@@ -673,9 +683,87 @@ final class SidebarCore: @unchecked Sendable {
     check("DD on a group's heading takes the group away at once, its channels back in the list; U puts it back",
           groupsGone && side.groups == [SidebarLayout.Group(name: "spark", channels: [3, 4])],
           "gone \(groupsGone), then \(side.groups)")
+    await sidebarItemsChecks(sideModel, sideNav, sideWindow, sideCore)
     sideWindow.orderOut(nil)
     sideCore.stop()
 
+}
+
+/// 13b. the sidebar's items (app.sidebar.items; James, thread 9921 [12920], [12928]), in sidebarChecks' window with its
+/// group spark (c3, c4) and Projects folded: by default Today, Needs you, Extensions and Board, nothing else; Board folds
+/// with its groups, channels and direct messages; an order of your own reorders and leaves the rest out. J walks the
+/// rows as drawn (a heading takes the keys and leaves what's open), and the sidebar's table has as many rows.
+@MainActor func sidebarItemsChecks(_ model: AppModel, _ nav: Navigator, _ window: NSWindow, _ core: SidebarCore) async {
+    model.channels.append(decode(Channel.self, ["id": 6, "kind": "dm", "title": "Configurate", "created_at": 0, "unread": 0,
+                                                "last_read": 0, "mentions": 0, "members": [member(5, "configurate", "Configurate")]]))
+    func name(_ item: SidebarItem?) -> String {
+        switch item {
+        case .channel(let id)?: "c\(id)"
+        case let item?: "\(item)"
+        case nil: "nil"
+        }
+    }
+    /// the sidebar's rows as its table has them (the subheading too)
+    func tableRows() -> Int {
+        func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+        return all(window.contentView!).compactMap { $0 as? NSTableView }.first.map(\.numberOfRows) ?? -1
+    }
+    /// the row the sidebar's table shows picked
+    func picked() -> Int {
+        func all(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(all) }
+        return all(window.contentView!).compactMap { $0 as? NSTableView }.first.map(\.selectedRow) ?? -2
+    }
+    /// gg, then J `steps` times: what's open after each and the row picked (a heading and a panel's row, Needs you or
+    /// Extensions, leave what's open as it was)
+    func walk(_ steps: Int) async -> [String] {
+        nav.sidebarFocus = true
+        await settle(0.3)
+        await press("g", "g", window: window, gap: 0.2)
+        var out = ["\(name(nav.sidebar))@\(picked())"]
+        for _ in 0..<steps {
+            await press("j", window: window, gap: 0.25)
+            out.append("\(name(nav.sidebar))@\(picked())")
+        }
+        return out
+    }
+    func items(_ list: [String]?) async {
+        _ = await model.setConfig { _ in [SidebarLayout.itemsKey: list.map { .array($0.map(JSONValue.string)) } ?? .null] }
+        await settle(0.8)
+    }
+
+    // none set: Today, Needs you, Extensions, then Board's heading, spark's, its c3 c4, c5, the subheading (no stop) and the
+    // DM; J on Needs you and Extensions opens no panel
+    await items(nil)
+    let panelsBefore = nav.panels.count
+    let byDefault = await walk(9)
+    let defaultRows = tableRows()
+    check("by default the sidebar shows Today, Needs you, Extensions and Board, without Inbox, Telemetry, Machines or Projects; J opens no panel",
+          byDefault == ["today@0", "today@1", "today@2", "today@3", "today@4", "c3@5", "c4@6", "c5@7", "c6@9", "c6@9"]
+          && defaultRows == 10 && SidebarLayout(model.config).shown == SidebarLayout.defaultItems && nav.panels.count == panelsBefore,
+          "gg then J: \(byDefault), \(defaultRows) rows, shown \(SidebarLayout(model.config).shown), panels \(panelsBefore) → \(nav.panels.count)")
+
+    // Board's heading (gg, then J J J): F folds it, groups, channels and DMs and all, and F unfolds it
+    _ = await walk(3)
+    await press("f", window: window, gap: 0.8)
+    let boardFolded = model.sidebarLayout.isFolded(.board), foldedRows = tableRows()
+    await press("shift+g", window: window, gap: 0.3)
+    let lastFolded = name(nav.sidebar)
+    await press("f", window: window, gap: 0.8)
+    let unfoldedRows = tableRows()
+    check("Board folds to its heading alone (its groups, channels and direct messages under it), and unfolds",
+          boardFolded && foldedRows == 4 && lastFolded == "today" && !model.sidebarLayout.isFolded(.board) && unfoldedRows == 10
+          && (core.settings[SidebarLayout.foldedKey] as? [String]).map { !$0.contains("board") } == true,
+          "folded \(boardFolded), \(foldedRows) rows, G → \(lastFolded), then \(unfoldedRows) rows, core has \(String(describing: core.settings[SidebarLayout.foldedKey]))")
+
+    // your own order: Machines, Board, Today, Projects (folded), and nothing else (Today open from the fold's walk)
+    await items(["machines", "board", "today", "projects"])
+    let ownOrder = await walk(9)
+    let ownRows = tableRows()
+    check("app.sidebar.items reorders the sidebar and leaves out what it doesn't list",
+          ownOrder == ["today@0", "today@1", "today@2", "c3@3", "c4@4", "c5@5", "c6@7", "today@8", "today@9", "today@9"] && ownRows == 10
+          && (core.settings[SidebarLayout.itemsKey] as? [String]) == ["machines", "board", "today", "projects"],
+          "gg then J: \(ownOrder), \(ownRows) rows, core has \(String(describing: core.settings[SidebarLayout.itemsKey]))")
+    await items(nil)
 }
 
 Keychain.inMemory()                        // never the login Keychain: macOS asks James for each item a new build reads
@@ -1833,6 +1921,127 @@ final class MarketSmoke: URLProtocol {
           "asked \(removeAsked != nil), posts \(posts()), sheet left \(window.attachedSheet != nil)")
 }
 
+/// The sidebar's panels (James, thread 5179 [12954]), in the main window: ⇧⌘X opens Extensions in a panel typing into its
+/// search, from in it puts the keys back there, and brings it forward with Extensions left out of the sidebar; in the
+/// sidebar J and K go onto Needs you and Extensions opening nothing, and Return opens Needs you's panel (its list with
+/// the keys, the middle column as it was) and brings it forward rather than opening another; Machines and Telemetry open
+/// theirs too. Each a panel the window has, the Inbox panel's list or the Extensions panel.
+@MainActor func sidebarPanelChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
+    MarketSmoke.fill()
+    URLProtocol.registerClass(MarketSmoke.self)
+    UserDefaults.standard.set("http://market.smoke", forKey: "MarketplaceURL")
+    let configBefore = model.config
+    /// back to one thread panel, channel 3 open
+    func onePanel() async {
+        while nav.panels.count > 1, let other = nav.panels.tree.leaves.first(where: { $0.content?.kind != .thread }) ?? nav.panels.tree.leaves.last {
+            nav.panels.close(other.id)
+        }
+        nav.sidebar = .channel(3)
+        nav.show(thread: 100)
+        await settle(0.8)
+    }
+    defer {
+        URLProtocol.unregisterClass(MarketSmoke.self)
+        UserDefaults.standard.removeObject(forKey: "MarketplaceURL")
+        model.config = configBefore
+    }
+    /// the extensions manager's search has the keys (not the board's search, nor the sidebar)
+    func inSearch() -> Bool {
+        ((window.firstResponder as? NSTextView)?.delegate as? NSTextField)?.placeholderString == "Search extensions"
+    }
+    func said() -> String {
+        let r = window.firstResponder
+        let field = ((r as? NSTextView)?.delegate as? NSTextField)?.placeholderString
+        return "sidebar \(String(describing: nav.sidebar)), focused panel \(nav.panels.focusedPanel?.content?.label ?? "-") of \(nav.panels.count), first responder \(r.map { "\(type(of: $0))" } ?? "nil")\(field.map { " (\($0))" } ?? ""), keys in \(String(describing: nav.keysIn))"
+    }
+    func showing(_ kind: PanelKind, _ list: PanelList? = nil) -> Int {
+        nav.panels.tree.leaves.filter { $0.content?.kind == kind && (list == nil || $0.content?.shownList == list) }.count
+    }
+    func focusedShows(_ kind: PanelKind, _ list: PanelList? = nil) -> Bool {
+        nav.panels.focusedPanel?.content?.kind == kind && (list == nil || nav.panels.focusedPanel?.content?.shownList == list)
+    }
+
+    await onePanel()
+    window.makeFirstResponder(nil)
+    await press("shift+cmd+x", window: window)
+    for _ in 0..<12 where !inSearch() { await settle(0.25) }
+    let opened = focusedShows(.extensions) && showing(.extensions) == 1 && nav.sidebar == .channel(3) && inSearch(), openedSaid = said()
+    await press("c", "a", "m", window: window)
+    for _ in 0..<20 where !MarketSmoke.saw("q=cam") { await settle(0.25) }
+    check("⇧⌘X opens Extensions in a panel, typing into its search, the middle column as it was", opened && MarketSmoke.saw("q=cam"),
+          "\(openedSaid), searched \(MarketSmoke.saw("q=cam"))")
+
+    await press("escape", window: window, gap: 0.4)                        // the field's words cleared, then Tab to the list
+    await press("tab", window: window, gap: 0.4)
+    let leftField = !inSearch()
+    await press("shift+cmd+x", window: window)
+    for _ in 0..<12 where !inSearch() { await settle(0.25) }
+    check("⇧⌘X in the Extensions panel puts the keys back in its search, and opens no other", leftField && inSearch() && showing(.extensions) == 1,
+          "left the field \(leftField), then \(said())")
+
+    // left out of the sidebar: ⇧⌘X from the thread panel brings the one there is forward
+    var hidden = configBefore ?? AppConfig()
+    hidden.values[SidebarLayout.itemsKey] = .array([.string("today"), .string("board")])
+    model.config = hidden
+    if let thread = nav.panels.tree.leaves.first(where: { $0.content?.kind == .thread }) { nav.panels.focus(thread.id) }
+    await settle(0.6)
+    window.makeFirstResponder(nil)
+    await press("shift+cmd+x", window: window)
+    for _ in 0..<12 where !inSearch() { await settle(0.25) }
+    check("⇧⌘X brings the Extensions panel forward when the sidebar doesn't show Extensions", !SidebarLayout(model.config).shows(.extensions)
+          && focusedShows(.extensions) && showing(.extensions) == 1 && inSearch(), said())
+    model.config = configBefore
+
+    // the sidebar: gg (Today), J onto Needs you and Extensions opens nothing; K back and Return opens Needs you's panel
+    await onePanel()
+    await press("opt+cmd+1", window: window, gap: 0.6)
+    await press("g", "g", window: window, gap: 0.2)
+    await press("j", "j", "k", window: window, gap: 0.4)
+    let walkedPast = nav.panels.count == 1 && nav.sidebar == .today
+    await press("enter", window: window, gap: 1.2)
+    let needsOpened = focusedShows(.inbox, .needsYou) && nav.panels.count == 2 && nav.sidebar == .today
+    let needsKeys = nav.keysIn == nil && window.firstResponder is NSTableView, needsSaid = said()
+    await press("opt+cmd+1", window: window, gap: 0.6)
+    await press("g", "g", "j", window: window, gap: 0.3)
+    await press("enter", window: window, gap: 1.2)
+    check("J and K go onto Needs you and Extensions opening nothing; Return opens Needs you's panel, its list with the keys, and brings it forward again",
+          walkedPast && needsOpened && needsKeys && focusedShows(.inbox, .needsYou) && showing(.inbox, .needsYou) == 1 && nav.panels.count == 2,
+          "past them \(walkedPast); opened \(needsOpened), keys \(needsKeys) (\(needsSaid)); again \(said())")
+
+    // your own order with Machines and Telemetry: Return on each opens its panel, the Inbox panel's list
+    var own = configBefore ?? AppConfig()
+    own.values[SidebarLayout.itemsKey] = .array([.string("machines"), .string("usage"), .string("board")])
+    model.config = own
+    await onePanel()
+    await press("opt+cmd+1", window: window, gap: 0.6)
+    await press("g", "g", window: window, gap: 0.3)
+    await press("enter", window: window, gap: 1.2)
+    let machines = focusedShows(.inbox, .machines)
+    await press("opt+cmd+1", window: window, gap: 0.6)
+    await press("g", "g", "j", window: window, gap: 0.3)
+    await press("enter", window: window, gap: 1.2)
+    let title = window.title
+    check("Machines and Telemetry open as Inbox panels showing them, Telemetry's title its panel's, not the window's",
+          machines && focusedShows(.inbox, .usage) && showing(.inbox, .machines) == 1 && showing(.inbox, .usage) == 1
+          && nav.sidebar == .channel(3) && !title.contains("Telemetry"),
+          "machines \(machines), then \(said()), window title \(title.debugDescription)")
+    model.config = configBefore
+
+    // What goes here? offers the four lists, Inbox's beside it: 8 is Needs you, 9 Machines, and "tele" Return Telemetry
+    await onePanel()
+    var chosen: [String] = []
+    for keys in [["8"], ["9"], ["t", "e", "l", "e", "enter"]] {
+        nav.panels.open(nil)
+        await settle(0.8)
+        let asking = nav.panels.focused
+        for k in keys { await press(k, window: window, gap: 0.2) }
+        await settle(0.6)
+        chosen.append(nav.panels.tree.leaves.first { $0.id == asking }?.content?.label ?? "nothing")
+    }
+    check("What goes here? offers Needs you, Machines and Telemetry beside Inbox", chosen == ["Needs you", "Machines", "Telemetry"], "\(chosen)")
+    await onePanel()
+}
+
 /// Core for the marketplace checks: StubTransport's answers, and each catalogue add's body kept (its JSON, keys sorted).
 struct SmokeBodyStub: ClientTransport {
     let bodies: Locked<[String]>
@@ -1873,6 +2082,14 @@ struct SmokeBodyStub: ClientTransport {
     guard let api = model.api else { check("This Mac from the download says to move Pointman first", false, "no API"); return }
     let node = ThisMacNode(bundle: translocated)
     await node.turnOn(api: api, name: "smoke", pin: .this("ab"))
+    // the first time on a Mac, register() says "Operation not permitted" as it makes the item and waits for your OK
+    // (thread 9793 [13240]): that's waiting, not a no, and a setup that fails leaves a waiting item in place
+    let waitingIsNotANo = !ThisMacNode.registerRefused(.requiresApproval) && !ThisMacNode.registerRefused(.enabled)
+        && ThisMacNode.registerRefused(.notFound) && ThisMacNode.registerRefused(.notRegistered)
+    let onlyARunningJobGoes = ThisMacNode.takesOutAfterFailing(.enabled) && !ThisMacNode.takesOutAfterFailing(.requiresApproval)
+        && !ThisMacNode.takesOutAfterFailing(.notFound) && !ThisMacNode.takesOutAfterFailing(.notRegistered)
+    check("register's \"Operation not permitted\" with its item waiting for your OK isn't a no, and a failed setup takes out only a running job",
+          waitingIsNotANo && onlyARunningJobGoes, "waiting isn't a no \(waitingIsNotANo), only a running job goes \(onlyARunningJobGoes)")
     check("turned on from its download, This Mac says to put Pointman in Applications first",
           node.problem == ThisMacNode.moveFirst && !node.problemIsLoginItems, "problem \(node.problem ?? "none")")
 }
@@ -2091,12 +2308,18 @@ Task { @MainActor in
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "market" {        // just these: KEYS_SMOKE_ONLY=market
         await marketplaceChecks(model: model, nav: nav, window: window)
+        await sidebarPanelChecks(model: model, nav: nav, window: window)
         consoleLinkCheck(nav: nav)
         await thisMacDownloadChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "replies" {       // just these: KEYS_SMOKE_ONLY=replies
         await replyChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "sidebar" {       // just these: KEYS_SMOKE_ONLY=sidebar
+        await sidebarChecks(model)
+        await sidebarPanelChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "video" {         // just these: KEYS_SMOKE_ONLY=video
@@ -3194,9 +3417,15 @@ Task { @MainActor in
               "first responder \(String(describing: window.firstResponder.map { type(of: $0) })), panels \(nav.panels.tree.shape), the focused \(nav.panels.focusedPanel?.content?.kind.rawValue ?? "-") at \(PanelKeys.frames[nav.panels.focused].map { "\(Int($0.width))×\(Int($0.height))" } ?? "-"), reply asked \(askedBefore) → \(nav.replyFocus), window \(Int(window.frame.width))×\(Int(window.frame.height)), zoom \(UserDefaults.standard.object(forKey: AppZoom.key) ?? "none")")
         window.makeFirstResponder(nil)
         await settle(0.2)
+        let inboxSidebar = nav.sidebar, inboxPanels = nav.panels.count
         await press("shift+cmd+i", window: window)
-        await settle(0.3)
-        check("⇧⌘I opens the inbox", nav.sidebar == .inbox, "\(String(describing: nav.sidebar))")
+        await settle(0.6)
+        let inboxPanel = nav.panels.focusedPanel
+        check("⇧⌘I opens the inbox in a panel, the middle column as it was", inboxPanel?.content?.shownList == .inbox
+              && nav.sidebar == inboxSidebar && nav.panels.count == inboxPanels + 1,
+              "focused \(inboxPanel?.content.map { $0.label } ?? "-"), sidebar \(String(describing: nav.sidebar)), panels \(inboxPanels) → \(nav.panels.count)")
+        if let inboxPanel, inboxPanel.content?.shownList == .inbox { nav.panels.close(inboxPanel.id) }
+        await settle(0.4)
         UserDefaults.standard.removeObject(forKey: AppZoom.key)
 
         // a link to a post ("[8894]") opens the thread it's in, at it; one core can't find opens nothing, never a
@@ -3627,10 +3856,8 @@ Task { @MainActor in
             NeedRecord(id: "mac-m4/health/build", state: "done", app: "cargo", title: "cargo build --release",
                        msg: "built in 3 min", version: 4, updatedAt: now - 120)])
         nav.show(thread: 100)
-        nav.sidebar = .needsYou
-        await settle(1.0)
-        nav.listFocus = true
-        await settle(0.6)
+        nav.openList(.needsYou)                                             // its panel, its list with the keys (5179 [12954])
+        await settle(1.4)
         model.notice = nil
         await press("j", window: window)                                    // the terminal's record, newest
         await settle(0.3)
@@ -3659,6 +3886,8 @@ Task { @MainActor in
               model.notice?.hasPrefix("Couldn't dismiss it") == true && model.needsRecords.map(\.id).contains("mac-m4/health/build")
               && model.needsYou == 3, "notice \(model.notice ?? "-"), records \(model.needsRecords.map(\.id)), badge \(model.needsYou)")
         model.notice = nil
+        for p in nav.panels.tree.leaves where p.content?.shownList == .needsYou { nav.panels.close(p.id) }
+        await settle(0.4)
     }
     await selectionChecks()
 
@@ -3841,10 +4070,8 @@ Task { @MainActor in
         })
         _ = try? await model.workspaceID(BoardV1(smokeAPI))                 // an owner's: approvals are theirs
         model.keepApprovals([grant, revoke])
-        nav.sidebar = .needsYou
-        await settle(1.0)
-        nav.listFocus = true
-        await settle(0.6)
+        nav.openList(.needsYou)                                             // its panel, its list with the keys (5179 [12954])
+        await settle(1.6)
         await press("j", window: window)                                    // the newest approval, first in the list
         await settle(0.3)
         await press("enter", window: window)
@@ -3865,8 +4092,11 @@ Task { @MainActor in
         await settle(0.5)
         check("e on a decided approval dismisses it", !model.shownApprovals().contains { $0.id == "apr_2" } && model.approvalsWaiting == 0,
               "shown \(model.shownApprovals().map(\.id)), waiting \(model.approvalsWaiting)")
+        for p in nav.panels.tree.leaves where p.content?.shownList == .needsYou { nav.panels.close(p.id) }
+        await settle(0.4)
 
         await marketplaceChecks(model: model, nav: nav, window: window)
+        await sidebarPanelChecks(model: model, nav: nav, window: window)
         consoleLinkCheck(nav: nav)
         await thisMacDownloadChecks(model: model)
         await replyChecks(model: model, nav: nav, window: window)

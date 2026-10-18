@@ -6849,6 +6849,10 @@
       "title": "Side Of",
       "type": "string"
      },
+     "spawn": {
+      "$ref": "#/components/schemas/SpawnOut",
+      "description": "a /spawn or /despawn (kind spawn): the apps draw it as a small card that follows the agent's state (MB-285)"
+     },
      "text": {
       "title": "Text",
       "type": "string"
@@ -8365,6 +8369,61 @@
      "signature"
     ],
     "title": "Signed",
+    "type": "object"
+   },
+   "SpawnOut": {
+    "description": "A /spawn or /despawn in a thread, drawn as a card (spawning.py keeps it on the post).",
+    "properties": {
+     "by": {
+      "description": "who spawned or despawned it (handle)",
+      "title": "By",
+      "type": "string"
+     },
+     "dir": {
+      "description": "the folder it works in",
+      "title": "Dir",
+      "type": "string"
+     },
+     "handle": {
+      "description": "the agent",
+      "title": "Handle",
+      "type": "string"
+     },
+     "label": {
+      "description": "what the type reads as (Claude Code)",
+      "title": "Label",
+      "type": "string"
+     },
+     "machine": {
+      "title": "Machine",
+      "type": "string"
+     },
+     "note": {
+      "description": "why it couldn't start",
+      "title": "Note",
+      "type": "string"
+     },
+     "status": {
+      "description": "spawning | ready | failed | despawned",
+      "title": "Status",
+      "type": "string"
+     },
+     "task": {
+      "description": "what it was spawned to do, if anything",
+      "title": "Task",
+      "type": "string"
+     },
+     "type": {
+      "description": "claude | codex | gemini",
+      "title": "Type",
+      "type": "string"
+     }
+    },
+    "required": [
+     "handle",
+     "status"
+    ],
+    "title": "SpawnOut",
     "type": "object"
    },
    "SprintOut": {

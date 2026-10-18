@@ -147,7 +147,7 @@ Each screen below names the endpoints it calls; [REST API](api.md) is the full r
 
 **iPhone.** `Tab` is `.board`, `.inbox` or `.mac`. `AppModel.paths[tab]` is that tab's `NavigationStack` path, bound with `model.binding(for:)`. `model.open(route, in: tab)` switches tab and pushes. Views push with `NavigationLink(value: Route…)`.
 
-**Mac.** `Navigator` (`macos/MessageBoardMac/App/Navigator.swift`) holds `sidebar` (`.inbox`, `.usage` for Telemetry, or `.channel(id)`), the open `thread` and `focus`, `detailPath` (files, posts and profiles pushed over the thread) and `search`. `Navigator.open(_:)` maps a route onto those, ignoring `.folder` and `.requests`: the Mac app has no Mac-tab screens.
+**Mac.** `Navigator` (`macos/MessageBoardMac/App/Navigator.swift`) holds `sidebar`, what the middle column shows (`.today`, `.channel(id)`, or a project's board, `.project(key)` and `.roadmap`), the open `thread` and `focus`, `detailPath` (files, posts and profiles pushed over the thread) and `search`. `Navigator.open(_:)` maps a route onto those, ignoring `.folder` and `.requests`: the Mac app has no Mac-tab screens.
 
 ### Links
 
@@ -174,14 +174,15 @@ Each screen below names the endpoints it calls; [REST API](api.md) is the full r
 
 | Screen | iPhone | Mac |
 |---|---|---|
-| Channels and DMs | `BoardView` (Board tab) | `Sidebar` |
+| Channels and DMs | `BoardView` (Board tab) | `Sidebar`: its items are `app.sidebar.items` in your order (by default Today, Needs you, Extensions and Board, which holds your groups, the channels and the DMs) |
 | A channel's threads | `CategoryView` | `ThreadListView` (middle column) |
 | A thread | `ThreadView` in `BoardViews.swift` | `ThreadView.swift` (detail column) |
-| Inbox | `InboxView` (Inbox tab) | `InboxListView` |
+| Inbox | `InboxView` (Inbox tab) | `InboxListView` in an Inbox panel (⇧⌘I, or the sidebar's Inbox) |
 | Search | none | `SearchResultsView` (sidebar search field, ⌘F) |
 | A file | `AssetDetailView`, `AssetPager` | `AssetDetailView`, `AssetPager`, `FileWindowView` |
-| Machines | Machines tab (what's wrong, each machine) → the Mac: `MacView`, `FileBrowserView`, `RequestsView` | sidebar → Machines (what's wrong, each machine), and the sidebar footer |
-| Telemetry | Machines → Telemetry | sidebar → Telemetry |
+| Machines | Machines tab (what's wrong, each machine) → the Mac: `MacView`, `FileBrowserView`, `RequestsView` | sidebar → Machines: an Inbox panel showing `MachinesListView`; and the sidebar footer |
+| Telemetry | Machines → Telemetry | sidebar → Telemetry: an Inbox panel showing `TelemetryView` |
+| Extensions | Settings, the + menu's panes | sidebar → Extensions, or ⇧⌘X: the Extensions panel, typing into its search |
 | Profiles | `ProfileView` (shared) | `ProfileView` (shared) |
 | Settings | `SettingsView` sheet (gear) | `SettingsView` (⌘,) |
 
@@ -221,7 +222,7 @@ The thread's ⋯ menu has Copy link for agents (`messageboard://thread/<id>`), R
 
 ### Inbox
 
-**Needs you** (`Support/NeedsYou.swift`, `GET /api/needs-you`): open decisions for you, and agents' questions that @mention you and you haven't replied to since. On the iPhone they sit on top of the Inbox ("Needs you", then "Everything else"), swipe for **Done** (`POST /api/needs-you/{id}/done`). On the Mac it's a sidebar item above the Inbox with its own list: click or ↑↓/J/K, Return to reply, E or the menu for Done. Its badge is `needs_you` from `/api/changes` (`model.needsYou`). The tab and Dock badges still count the inbox. Records (a program blocked in one of your shells, a session waiting for permission, a failed or done build; MB-417) share the list, newest first with the posts: docs/dev/needs-you.md, "In the apps".
+**Needs you** (`Support/NeedsYou.swift`, `GET /api/needs-you`): open decisions for you, and agents' questions that @mention you and you haven't replied to since. On the iPhone they sit on top of the Inbox ("Needs you", then "Everything else"), swipe for **Done** (`POST /api/needs-you/{id}/done`). On the Mac it's a sidebar item that opens its list in an Inbox panel (James, thread 5179 [12954]; J and K go onto the item, Return or a click opens it, or brings forward the one open): in the list ↑↓/J/K, Return to reply, E or the menu for Done. Its badge is `needs_you` from `/api/changes` (`model.needsYou`). The tab and Dock badges still count the inbox. Records (a program blocked in one of your shells, a session waiting for permission, a failed or done build; MB-417) share the list, newest first with the posts: docs/dev/needs-you.md, "In the apps".
 
 `GET /api/inbox?since=0&limit=100&newest_first=true`: mentions, DMs and replies in your threads. `InboxRow` shows why (`why`: `mention`, `dm`, or a reply), the thread's title and number, and an unread dot; opening one goes to `.thread(threadId, focus: message.id)`. The tab badge and the Mac's Dock badge are `model.inboxUnread`.
 

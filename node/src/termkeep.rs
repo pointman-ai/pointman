@@ -5,8 +5,10 @@
 //! - **A shell's keeper holds the shell:** it opens the PTY and starts the person's login shell in it (as
 //!   terminals.rs did itself before: `-zsh`, its own session with the PTY as its terminal, the folder, a
 //!   small environment of its own), and is the shell's parent.
-//! - **A session's keeper** (no `--shell`) holds no PTY: an agent's session lives in herdr or tmux. It only
-//!   holds what [`Held`] says.
+//! - **An agent's keeper** (`--command`) holds an agent's resident session (sessions.rs): the shell runs one line
+//!   and becomes the agent's program, which it holds as a shell's.
+//! - **A session terminal's keeper** (no `--shell`) holds no PTY: an app watching an agent's session, which has a
+//!   keeper of its own. It only holds what [`Held`] says.
 //! - **It's the one place the terminal's key and epoch live** while the node is gone, in its memory only. A
 //!   node sets it up once (`SETUP`); every node after gets them back first (`HELD`), and asks it for the
 //!   next epoch (`NEXT_EPOCH`), which it counts up and keeps before it answers (`EPOCH`), so no two nodes
@@ -115,15 +117,18 @@ const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// Connections refused that are logged, at most (then one line that more were).
 const REFUSALS_LOGGED: u32 = 50;
 
-/// What a keeper is started with: `pointman term-keep --dir D --id term_7 [--shell S] --folder F --cols C
-/// --rows R` (and `--alone-secs`, hidden, for tests).
+/// What a keeper is started with: `pointman term-keep --dir D --id term_7 [--shell S [--command LINE]] --folder F
+/// --cols C --rows R` (and `--alone-secs`, hidden, for tests).
 #[derive(Debug, Clone)]
 pub struct Spec {
     /// Where its socket goes (the node's terminals folder).
     pub dir: PathBuf,
     pub id: String,
-    /// None: an agent's session's keeper, with no PTY, which only holds.
+    /// None: an app's session terminal's keeper, with no PTY, which only holds.
     pub shell: Option<PathBuf>,
+    /// A line the shell runs and becomes, as `-zsh -i -c LINE` (an agent's resident session, sessions.rs): your
+    /// environment as an interactive login shell has it, and no prompt drawn or marked. None: the shell itself.
+    pub command: Option<String>,
     pub folder: PathBuf,
     pub cols: u16,
     pub rows: u16,
@@ -165,7 +170,8 @@ pub fn outlives_updates() -> bool {
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Held {
     pub id: String,
-    /// "shell" or "session".
+    /// "shell", "agent" (an agent's resident session, which runs a command: sessions.rs) or "session" (an app's
+    /// session terminal, which holds no PTY).
     pub kind: String,
     pub handle: Option<String>,
     pub target: String,
@@ -561,6 +567,7 @@ pub fn keep_for_any_peer(spec: Spec) -> i32 {
 }
 
 fn keep_with(spec: Spec, any_peer: bool) -> i32 {
+    own_session();
     let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
         Ok(r) => r,
         Err(e) => {
@@ -575,6 +582,15 @@ fn keep_with(spec: Spec, any_peer: bool) -> i32 {
             1
         }
     }
+}
+
+/// A keeper's first step: a session of its own, so what it holds doesn't end with the node (launchd and a
+/// terminal stop the node's group). Made here rather than between fork and exec, so the node can start it
+/// with posix_spawn ([`start`]). It fails only for a group's leader: one an older node started in a session
+/// of its own already.
+pub fn own_session() {
+    // SAFETY: setsid takes nothing and changes only this process
+    unsafe { libc::setsid() };
 }
 
 /// Who it answers, its lock, socket and shell, then [`Keeper::run`] until it ends.
@@ -624,7 +640,7 @@ async fn keeper(spec: &Spec, any_peer: bool) -> Result<(), String> {
         Some(shell) => {
             let (master, slave) =
                 open_pty(spec.cols, spec.rows).map_err(|e| undo(format!("making a terminal: {e}")))?;
-            let child = spawn_shell(shell, &spec.folder, slave, &spec.dir)
+            let child = spawn_shell(shell, spec.command.as_deref(), &spec.folder, slave, &spec.dir)
                 .map_err(|e| undo(format!("starting {}: {e}", shell.display())))?;
             let master = AsyncFd::new(master).map_err(|e| undo(format!("making a terminal: {e}")))?;
             Some((child, master))
@@ -707,6 +723,8 @@ struct Keeper {
     keys: VecDeque<u8>,
     /// Why the shell ended, once it has: told to a node after all of the output.
     exited: Option<String>,
+    /// Its program is a command the shell runs (`--command`): an agent's resident session.
+    agent: bool,
     /// Once a node has set it up.
     held: Option<Held>,
     refused: u32,
@@ -728,16 +746,17 @@ impl Keeper {
             acked: 0,
             keys: VecDeque::new(),
             exited: None,
+            agent: spec.command.is_some(),
             held: None,
             refused: 0,
         }
     }
 
     fn kind(&self) -> &'static str {
-        if self.child.is_some() {
-            "shell"
-        } else {
-            "session"
+        match (self.child.is_some(), self.agent) {
+            (true, true) => "agent",
+            (true, false) => "shell",
+            (false, _) => "session",
         }
     }
 
@@ -1101,6 +1120,11 @@ async fn recv_signal(s: Option<&mut Signal>) {
 /// Starts a keeper for `spec` (`exe term-keep …`, in a session of its own, nothing inherited), and returns
 /// once its socket takes connections (or why it didn't within 5 s). The node's PATH, HOME, LANG and TMPDIR
 /// are passed to it for the shell's environment. It fails if the socket's name is taken.
+///
+/// With posix_spawn, never fork(): the keeper makes its session itself ([`keep`]), so there's no `pre_exec`
+/// and std spawns it that way. A fork() from the node, which has many threads, runs libSystem's fork
+/// handlers in the child, and one aborted there (`_os_once_gate_corruption_abort` in `_notify_fork_child`)
+/// while another thread was in a once-init (loupe, thread 9175 [9191]).
 pub async fn start(exe: &Path, spec: &Spec) -> Result<(), String> {
     check_id(&spec.id)?;
     own_dir(&spec.dir).map_err(|e| format!("its folder {}: {e}", spec.dir.display()))?;
@@ -1124,6 +1148,9 @@ pub async fn start(exe: &Path, spec: &Spec) -> Result<(), String> {
     if let Some(shell) = &spec.shell {
         cmd.arg("--shell").arg(shell);
     }
+    if let Some(line) = &spec.command {
+        cmd.arg("--command").arg(line);
+    }
     cmd.arg("--folder")
         .arg(&spec.folder)
         .arg("--cols")
@@ -1143,16 +1170,6 @@ pub async fn start(exe: &Path, spec: &Spec) -> Result<(), String> {
         if let Some(v) = std::env::var_os(k) {
             cmd.env(k, v);
         }
-    }
-    // a session of its own: the shell doesn't end with the node (launchd and a terminal stop the node's group)
-    // SAFETY: only setsid between fork and exec
-    unsafe {
-        cmd.pre_exec(|| {
-            if libc::setsid() == -1 {
-                return Err(std::io::Error::last_os_error());
-            }
-            Ok(())
-        });
     }
     // not waited on once it's going: tokio reaps it when it ends, or launchd once the node's gone
     let mut child = cmd.spawn().map_err(|e| format!("starting {}: {e}", exe.display()))?;
@@ -1497,6 +1514,7 @@ mod tests {
             dir: arg("--dir").unwrap().into(),
             id: arg("--id").unwrap(),
             shell: arg("--shell").map(PathBuf::from),
+            command: arg("--command"),
             folder: arg("--folder").unwrap().into(),
             cols: arg("--cols").unwrap().parse().unwrap(),
             rows: arg("--rows").unwrap().parse().unwrap(),
@@ -1510,6 +1528,7 @@ mod tests {
             dir: dir.join("t"),
             id: id.into(),
             shell: shell.map(PathBuf::from),
+            command: None,
             folder: dir.to_path_buf(),
             cols: 80,
             rows: 24,
@@ -1670,6 +1689,137 @@ mod tests {
         assert!(!socket_path(&terms, "term_9").exists());
         assert!(!log_path(&terms, "term_9").exists());
         assert!(found(&terms).await.is_empty());
+    }
+
+    thread_local! {
+        static FORKS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    extern "C" fn forking() {
+        FORKS.with(|f| f.set(f.get() + 1));
+    }
+
+    /// How many times this thread has called fork(): `pthread_atfork`'s prepare runs in the thread that forks,
+    /// and posix_spawn runs no fork handlers.
+    fn forks_here() -> usize {
+        static COUNTED: std::sync::Once = std::sync::Once::new();
+        // SAFETY: a handler that only counts, in a thread-local
+        COUNTED.call_once(|| assert_eq!(unsafe { libc::pthread_atfork(Some(forking), None, None) }, 0));
+        FORKS.with(|f| f.get())
+    }
+
+    /// The pid at the other end of a keeper's socket.
+    fn peer_pid(reader: &Reader) -> libc::pid_t {
+        let fd = reader.0.as_ref().as_raw_fd();
+        #[cfg(target_os = "macos")]
+        {
+            let mut pid: libc::pid_t = 0;
+            let mut len = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
+            // SAFETY: getsockopt fills at most `len` bytes of `pid`
+            let r = unsafe {
+                libc::getsockopt(fd, libc::SOL_LOCAL, libc::LOCAL_PEERPID, (&mut pid as *mut libc::pid_t).cast(), &mut len)
+            };
+            assert_eq!(r, 0, "{}", std::io::Error::last_os_error());
+            pid
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let mut cred = libc::ucred { pid: 0, uid: 0, gid: 0 };
+            let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
+            // SAFETY: getsockopt fills at most `len` bytes of `cred`
+            let r = unsafe {
+                libc::getsockopt(fd, libc::SOL_SOCKET, libc::SO_PEERCRED, (&mut cred as *mut libc::ucred).cast(), &mut len)
+            };
+            assert_eq!(r, 0, "{}", std::io::Error::last_os_error());
+            cred.pid
+        }
+    }
+
+    /// Sets the keeper up as a node would, checks it's in a session of its own, then hangs it up.
+    async fn alone_then_hung_up(dir: &Path, id: &str) {
+        let (mut reader, mut writer) = connect(dir, id).await.unwrap();
+        let pid = peer_pid(&reader);
+        // SAFETY: getsid takes a pid
+        assert_eq!(unsafe { libc::getsid(pid) }, pid, "terminal {id}'s keeper isn't in a session of its own");
+        writer.setup(&held(id, "shell")).await.unwrap();
+        assert_eq!(next(&mut reader).await, Some(FromKeeper::Held(held(id, "shell"))));
+        writer.hangup().await.unwrap();
+        assert_eq!(next(&mut reader).await, None);
+    }
+
+    #[tokio::test]
+    async fn a_keeper_starts_without_a_fork_in_a_session_of_its_own() {
+        // fork() from the node, which has many threads, runs libSystem's fork handlers in the child, and one
+        // aborted there (_os_once_gate_corruption_abort in _notify_fork_child) while another thread was in a
+        // once-init (loupe, thread 9175 [9191]). posix_spawn runs none: std uses it when there's no pre_exec.
+        use std::os::unix::process::CommandExt;
+        let before = forks_here();
+        let mut forked = std::process::Command::new("/bin/sh");
+        forked.arg("-c").arg("exit 0");
+        // SAFETY: does nothing
+        unsafe { forked.pre_exec(|| Ok(())) };
+        assert!(forked.status().unwrap().success());
+        assert_eq!(forks_here(), before + 1, "a fork is counted");
+
+        let dir = Scratch::new("spawn");
+        let exe = keeper_exe(&dir.0);
+        let cat = cat_shell(&dir.0.join("bin"));
+        let spec = spec(&dir.0, "term_8", Some(cat.as_str()));
+        let before = forks_here();
+        start(&exe, &spec).await.unwrap();
+        assert_eq!(forks_here(), before, "the keeper was started with fork(), not posix_spawn");
+        alone_then_hung_up(&spec.dir, "term_8").await;
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn keepers_start_together_while_other_threads_are_busy() {
+        let dir = Scratch::new("many");
+        let exe = keeper_exe(&dir.0);
+        let cat = cat_shell(&dir.0.join("bin"));
+        // other threads in libc the while: the time zone (libnotify's), users, the environment
+        let busy = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let threads: Vec<_> = (0..4)
+            .map(|_| {
+                let busy = busy.clone();
+                std::thread::spawn(move || {
+                    while busy.load(std::sync::atomic::Ordering::Relaxed) {
+                        // SAFETY: localtime_r and getpwuid_r fill what they're given
+                        unsafe {
+                            let now = libc::time(std::ptr::null_mut());
+                            let mut tm: libc::tm = std::mem::zeroed();
+                            libc::localtime_r(&now, &mut tm);
+                            let mut pw: libc::passwd = std::mem::zeroed();
+                            let mut buf = [0 as libc::c_char; 1024];
+                            let mut out = std::ptr::null_mut();
+                            libc::getpwuid_r(libc::getuid(), &mut pw, buf.as_mut_ptr(), buf.len(), &mut out);
+                        }
+                        let _ = std::env::var_os("HOME");
+                    }
+                })
+            })
+            .collect();
+        let ids: Vec<String> = (0..8).map(|i| format!("term_{}", 100 + i)).collect();
+        let starts: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let (exe, spec) = (exe.clone(), spec(&dir.0, id, Some(cat.as_str())));
+                tokio::spawn(async move { start(&exe, &spec).await })
+            })
+            .collect();
+        let mut failed = Vec::new();
+        for (id, s) in ids.iter().zip(starts) {
+            if let Err(why) = s.await.unwrap() {
+                failed.push(format!("{id}: {why}"));
+            }
+        }
+        busy.store(false, std::sync::atomic::Ordering::Relaxed);
+        for t in threads {
+            t.join().unwrap();
+        }
+        assert!(failed.is_empty(), "{failed:?}");
+        for id in &ids {
+            alone_then_hung_up(&dir.0.join("t"), id).await;
+        }
     }
 
     #[tokio::test]

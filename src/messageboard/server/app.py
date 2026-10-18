@@ -671,28 +671,32 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             on every change: their new posts become agent.wake / agent.prompt for their node."""
             if not settings.on("CORE_WAKES"):
                 return
-            def look() -> None:
+            def look() -> list[float]:
+                """When to look again sooner than the clock: posts held for a session's channel can go then."""
+                recheck: list[float] = []
                 conn = db.connect(db_path)
                 try:
                     # a mention no agent will hear is said in its thread (MB-416), whether or not any is woken here
                     unheard.sweep(conn)
                     agents = waking.core_woken(waking.resident_agents(conn, every=True), streams.kinds_on)
                     if not agents:
-                        return
+                        return recheck
                     daemons = {r[0] for r in conn.execute(
                         "SELECT m.handle FROM members m JOIN tokens t ON t.member_id = m.id WHERE t.role = 'daemon'")}
                     after = dict(conn.execute(waking.FROM).fetchall())
-                    waking.tick(conn, agents, board.pending_wakes(conn, only=set(agents), after=after), daemons)
+                    waking.tick(conn, agents, board.pending_wakes(conn, only=set(agents), after=after), daemons,
+                                recheck)
                     waking.put_away(conn, agents)
                 finally:
                     conn.close()
+                return recheck
             while not changes.closing:
-                seen = changes.version
+                seen, recheck = changes.version, []
                 try:
-                    await asyncio.to_thread(look)
+                    recheck = await asyncio.to_thread(look)
                 except Exception:  # noqa: BLE001 - one bad look mustn't stop waking
                     log.exception("core waking failed")
-                await changes.wait(seen, 30)
+                await changes.wait(seen, min([30.0] + [max(0.5, t - time.time() + 0.1) for t in recheck]))
 
         async def janitor():
             while True:
@@ -2591,6 +2595,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                 "created_at": r["created_at"], "edited_at": r["edited_at"],
                 "deleted": bool(r["deleted"]), "reply_count": r["reply_count"], "last_reply_at": r["last_reply_at"],
                 "title": r["title"],
+                # replies and side threads (replies.md), on rows that have them
+                **{k: r[k] if k in r.keys() else None for k in ("reply_to", "side_of", "also_in_thread", "side_count")},
                 "attachments": attachments, "attachment_count": len(by_msg.get(r["id"], [])),
                 "reactions": reactions.get(r["id"], []), "mentions": mentions.get(r["id"], []),
             })
@@ -3352,15 +3358,27 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
 
     @app.get("/api/channel/next")
     async def channel_next(request: Request, session_id: str, after: int | None = None, name: str | None = None,
-                           cwd: str | None = None, wait: float = Query(50, ge=0, le=55),
+                           cwd: str | None = None, wait: float = Query(50, ge=0, le=55), proto: int | None = None,
+                           got: str | None = None, read: str | None = None, back: str | None = None,
                            p: Principal = Depends(token_principal), conn=Depends(get_db)):
-        """Long poll for a session's channel (`mb channel`, with the session's own board token):
-        its new mentions, DMs and people's replies in its threads, taken from its inbox as
-        they're handed over. While it polls, the Mac doesn't start a copy of the session for
-        them. The first call (no `after`) only returns where to start: what was already waiting
-        stays for check_inbox. It stops taking once its session has gone (its channel closed, or
-        the client with it). With MB_NODE_SESSIONS_ONLY, a session no node started gets 403 saying
-        how to move it in (MB-418)."""
+        """Long poll for a session's channel (`pointman channel`, with the session's own board token):
+        its new mentions, DMs and people's replies in its threads. Each is only offered: the channel says on
+        its next polls what Claude Code's own transcript shows it did with each (board.channel_note): `got`
+        (queued: in hand), `read` (in the conversation: it leaves the inbox, with 👀) or `back` (never taken,
+        or let go). One neither queued nor read goes back to core's waker. The first call (no `after`)
+        returns where to start: the member's inbox cursor, so what was already waiting comes on the next. It
+        stops taking once its session has gone (its channel closed, or the client with it). A channel from
+        before that (no `proto=2`) is refused before it attaches, so the waker delivers that session's posts:
+        it counted a post written as delivered, and lost every one Claude Code dropped (#board-eng [7940]).
+        With MB_NODE_SESSIONS_ONLY, a session no node started gets 403 saying how to move it in (MB-418)."""
+        if proto != 2:
+            raise HTTPException(409, "this channel is older than core: update pointman (`pointman upgrade`) and "
+                                     "start the session again. Until then core's waker brings it its posts.")
+        try:
+            said = {k: [int(x) for x in (v or "").split(",") if x.strip()] for k, v in
+                    (("got", got), ("read", read), ("back", back))}
+        except ValueError:
+            raise HTTPException(400, "got, read and back are post ids, with commas between")
         if sessions.node_only() and not await sessions.started_by_node(conn, changes, session_id,
                                                                        mcp_tools.REPORT_WAIT):
             raise HTTPException(403, sessions.not_from_node(conn, session_id))
@@ -3368,10 +3386,11 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         mid = await asyncio.to_thread(sessions.attach, conn, session_id, p.member_id, name, cwd, until)
         if mid is None:
             raise HTTPException(403, "that session uses another member's token")
-        handle = board.member(conn, mid)["handle"]
+        await asyncio.to_thread(board.channel_note, conn, mid, said["got"], said["read"], said["back"])
+        me = board.member(conn, mid)
         if after is None:
-            return {"handle": handle, "items": [],
-                    "cursor": conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages").fetchone()[0]}
+            return {"handle": me["handle"], "items": [], "cursor": me["inbox_cursor"] or 0}
+        handle = me["handle"]
         deadline = time.monotonic() + wait
         gone = asyncio.Event()
 
@@ -3388,12 +3407,12 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         try:
             while True:
                 seen = changes.inbox
-                # its session's gone: what's come stays in its inbox for the waker, not taken by a poll nobody
+                # its session's gone: what's come stays in its inbox for the waker, not offered to a poll nobody
                 # reads (nodemove, thread 8162 [8196]: a resident session put away lost the first post after it,
                 # to the poll in flight when it exited)
                 if gone.is_set() or not await asyncio.to_thread(sessions.attached, conn, mid):
                     return {"handle": handle, "items": [], "cursor": after}
-                after, items = await asyncio.to_thread(board.channel_take, conn, mid, after)
+                after, items = await asyncio.to_thread(board.channel_take, conn, mid, after, session_id)
                 left = deadline - time.monotonic()
                 if items or left <= 0 or changes.closing:
                     return {"handle": handle, "items": items, "cursor": after}

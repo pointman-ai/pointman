@@ -4,13 +4,10 @@ import Foundation
 import Observation
 import SwiftUI
 
-/// What the sidebar shows as selected.
+/// What the sidebar shows as selected, open in the middle column (Inbox, Needs you, Machines, Telemetry and Extensions
+/// open as panels: James, thread 5179 [12954]).
 enum SidebarItem: Hashable {
     case today
-    case needsYou
-    case inbox
-    case usage
-    case machines
     case channel(Int)
     case project(String)        // a project's board, by key
     case roadmap                // every project's plan, the Gantt view zoomed out (MB-81)
@@ -69,6 +66,10 @@ final class Navigator {
     var listFocus = false
     /// The sidebar should take the keys (⌥⌘1): ↑↓ move through it, Return goes on to the list.
     var sidebarFocus = false
+    /// The focused panel's list should take the keys (an Inbox panel's: the inbox, Needs you); it sets it back.
+    var panelListFocus = false
+    /// The focused Extensions panel's search should take the keys (⇧⌘X); it sets it back.
+    var extensionsSearch = false
     /// The sidebar or the thread list while it has the keys; nil while neither has (a panel, or nothing).
     /// ⌥⌘← → go on from where they are (BoardSplitView).
     @ObservationIgnored private(set) var keysIn: WindowPart?
@@ -150,6 +151,28 @@ final class Navigator {
         guard let thread, detailPath.isEmpty, !onBoard else { return false }
         withAnimation(.snappy(duration: 0.2)) { panels.openPane(request, from: thread) }
         return true
+    }
+
+    /// Inbox, Needs you, Machines or Telemetry (James, thread 5179 [12954]): the panel showing it brought forward, else
+    /// one where there's room, with the keys. Over a project's board, where no panels show, Today comes back with them.
+    func openList(_ list: PanelList) {
+        showPanels()
+        withAnimation(.snappy(duration: 0.2)) { panels.openList(list) }
+        Task { try? await Task.sleep(for: .milliseconds(300)); enterPanel() }   // once it's drawn
+    }
+
+    /// The extensions manager's panel (⇧⌘X, Extensions in the sidebar), the one there is or a new one where there's room,
+    /// typing into its search.
+    func openExtensions() {
+        showPanels()
+        withAnimation(.snappy(duration: 0.2)) { panels.openExtensions(nil) }
+        Task { try? await Task.sleep(for: .milliseconds(300)); extensionsSearch = true }
+    }
+
+    /// The panels on screen: a project's board and a page filling the window hide them.
+    private func showPanels() {
+        if onBoard { sidebar = .today }
+        pageFull = false
     }
 
     func closePage(_ thread: Int) {
@@ -255,6 +278,7 @@ extension Navigator {
             if let t = content.thread, thread != t { show(thread: t) }     // its views take the keys for nav.thread
             if typing { replyFocus = true } else { postsFocus = true }
         case .terminal: if let id = content.session.flatMap(UUID.init(uuidString:)) { MacTerminalViewCache.focus(id) }
+        case .inbox where [.inbox, .needsYou].contains(content.shownList): panelListFocus = true   // the lists with keys
         default: break
         }
     }

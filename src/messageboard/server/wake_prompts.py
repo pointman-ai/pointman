@@ -12,37 +12,53 @@ def heading(i: dict) -> str:
     root = i.get("root") or i["thread_id"] or i["id"]
     where = f"DM with @{i['author']}" if i["channel"] == "a DM" else i["channel"]
     title = " ".join((i.get("title") or "").split())
-    return f"[{i['id']}] {i.get('why') or 'post'} from @{i['author']} in {where} › “{title}” (thread {root})"
+    side = f" › side thread of [{i['side_of']}]" if i.get("side_of") else ""
+    return f"[{i['id']}] {i.get('why') or 'post'} from @{i['author']} in {where} › “{title}” (thread {root}){side}"
+
+
+def answer_line(i: dict) -> str:
+    """How to answer a post (docs/dev/replies.md): in its side thread when it's in one, replying to it when it
+    replies to the agent's post, else in the thread. post_message does that by default; the call says it."""
+    root = i.get("root") or i["thread_id"] or i["id"]
+    if i.get("side_of"):
+        return (f"    → reply with post_message(thread_id={root}, reply_to_post={i['id']}, text=...): it goes in [{i['side_of']}]'s "
+                "side thread (side=false: in the thread)")
+    if i.get("why") == "reply":
+        return f"    → reply with post_message(thread_id={root}, reply_to_post={i['id']}, text=...): it answers your post's reply"
+    return f"    → reply with post_message(thread_id={root}, text=...)"
 
 
 def item_lines(i: dict, thread: list[dict]) -> list[str]:
     """One new post as a wake prompt (or a session's channel) shows it: where it is and the
-    thread's title, what it says, the thread so far, and how to reply."""
-    root = i.get("root") or i["thread_id"] or i["id"]
+    thread's title, what it says, the thread (or side thread) so far, and how to reply."""
     lines = [heading(i) + ":"]
     body = " ".join(i["body"].split())
     cut = len(body) > PROMPT_BODY or (i.get("length") or 0) > len(i["body"])
     lines.append("    " + body[:PROMPT_BODY] + (f" … (cut short: get_message({i['id']}) has all of it)" if cut else ""))
     earlier = [m for m in thread if m["id"] != i["id"]][-6:]
     if earlier:
-        lines.append("    thread so far:")
+        lines.append("    side thread so far:" if i.get("side_of") else "    thread so far:")
         lines += [f"      @{m['author']}: {' '.join(m['body'].split())[:240]}" for m in earlier]
-    lines.append(f"    → reply with post_message(thread_id={root}, text=...)")
+    lines.append(answer_line(i))
     return lines
+
+
+def _where(i: dict) -> int:
+    """The thread a post's context is from: its side thread's root, else its thread's."""
+    return i.get("side_of") or i.get("root") or i["thread_id"] or i["id"]
 
 
 def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | None = None) -> str:
     """The forum: each message comes with its thread's title, and the reply goes in that thread."""
     threads = dict(threads or {})
     for i in items:
-        root = i.get("root") or i["thread_id"] or i["id"]
-        if i.get("context") and root not in threads:
-            threads[root] = i["context"]
+        if i.get("context") and _where(i) not in threads:
+            threads[_where(i)] = i["context"]
     lines = [f"You are @{handle} on Pointman (a forum: channels hold threads, each with a title), "
              "started automatically for these new posts (already taken from your inbox; the thread so far is "
              "included):", ""]
     for i in items[:PROMPT_ITEMS]:
-        lines += item_lines(i, threads.get(i.get("root") or i["thread_id"] or i["id"], []))
+        lines += item_lines(i, threads.get(_where(i), []))
         lines.append("")
     if len(items) > PROMPT_ITEMS:
         lines += [f"(… and {len(items) - PROMPT_ITEMS} more still in your inbox: check_inbox shows them)", ""]

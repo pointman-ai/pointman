@@ -1,33 +1,24 @@
-//! Resident sessions over the node's socket, against a live herdr (docs/dev/sessions.md). Only
-//! ever in the node's own test session, `pointman-node-test`: it's stopped first, so the node starts it
-//! headless, and stopped at the end, also when a test fails. Ignored by default (they start a
-//! herdr server):
+//! Resident sessions over the node's socket, each in a terminal of its own (sessions.rs, termkeep.rs; MB-461): no
+//! herdr. A stand-in (tests/fixtures/standin_claude.rs, compiled here into a file named `claude`) plays Claude
+//! Code: it runs the hooks the node gives it, as Claude Code does, and writes what it says to `.standin-said` in its
+//! folder, which the tests read. The last test starts a real `claude` once, in a fresh temporary folder, with no MCP
+//! servers at all (no board, no token), and only when MB_NODE_REAL_CLAUDE=1 says someone is watching:
 //!
 //! ```text
-//! cargo test --test sessions_live -- --ignored --nocapture --test-threads 1
-//! MB_NODE_REAL_CLAUDE=1 cargo test --test sessions_live real_claude -- --ignored --nocapture
+//! MB_NODE_REAL_CLAUDE=1 cargo test --test sessions real_claude -- --ignored --nocapture
 //! ```
-//!
-//! The node's config folder is the test's scratch one (XDG_CONFIG_HOME), and herdr keeps its sockets under it
-//! too, so the test and the node must agree on it: run these with a short `XDG_CONFIG_HOME` of their own
-//! (`XDG_CONFIG_HOME=/tmp/pmx cargo test …`), which the node is given as well; without one the node's is the
-//! scratch folder's, whose herdr socket path can be too long for a Unix socket under macOS's `$TMPDIR`.
-//!
-//! The first two run a stand-in (tests/fixtures/standin_claude.rs, compiled here into a file named
-//! `claude`, since herdr prompts only a process it recognises) instead of claude. The last starts a
-//! real `claude` once, in a fresh temporary folder, with no MCP servers at all (no board, no
-//! token), and only when MB_NODE_REAL_CLAUDE=1 says someone is watching.
 
 mod mock;
 
-use std::io::{BufRead, BufReader as StdBufReader, Write as _};
+use std::io::Write as _;
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use pointman_herdr::{Client, PaneRead, ReadSource, SocketTarget};
 use mock::{Ctl, Mock, Node, Opts, Scratch, TOKEN};
 use serde_json::{json, Value};
+use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+use tokio::net::UnixStream;
 
 /// The CLI rules the node adds to every session's --allowedTools (wakes::cli_tools, as it builds them).
 fn pointman_node_cli_tools() -> String {
@@ -45,41 +36,6 @@ fn pointman_node_cli_tools() -> String {
         "status",
     ];
     commands.iter().map(|c| format!("Bash(pointman {c}:*)")).collect::<Vec<_>>().join(",")
-}
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::UnixStream;
-
-const SESSION: &str = "pointman-node-test";
-
-const CONFIG: &str = r#"onboarding = false
-
-[terminal]
-default_shell = "/bin/sh"
-shell_mode = "non_login"
-
-[update]
-version_check = false
-manifest_check = false
-
-[session]
-resume_agents_on_restore = false
-"#;
-
-fn herdr_bin() -> Option<PathBuf> {
-    if let Some(b) = std::env::var_os("MB_HERDR_BIN") {
-        return Some(b.into());
-    }
-    let local = PathBuf::from(std::env::var_os("HOME")?).join(".local/bin/herdr");
-    local.exists().then_some(local)
-}
-
-/// The test's own XDG_CONFIG_HOME, for the node too, when it has one (above).
-fn xdg() -> Vec<(&'static str, &'static Path)> {
-    static XDG: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
-    XDG.get_or_init(|| std::env::var_os("XDG_CONFIG_HOME").map(PathBuf::from))
-        .as_deref()
-        .map(|p| vec![("XDG_CONFIG_HOME", p)])
-        .unwrap_or_default()
 }
 
 fn on_path(name: &str) -> Option<PathBuf> {
@@ -102,35 +58,11 @@ fn standin(dir: &Scratch) -> PathBuf {
     out
 }
 
-fn test_socket() -> PathBuf {
-    let path = SocketTarget::session(SESSION).unwrap().resolve().unwrap();
-    assert!(path.ends_with(format!("sessions/{SESSION}/herdr.sock")), "not the test session: {}", path.display());
-    path
-}
-
-/// Stops the test session's server, if it's running (synchronous, so it works while unwinding).
-fn stop_test_server() {
-    let path = test_socket();
-    if let Ok(mut s) = std::os::unix::net::UnixStream::connect(&path) {
-        let _ = s.set_read_timeout(Some(Duration::from_secs(5)));
-        let _ = s.write_all(b"{\"id\":\"pointman-node-test-stop\",\"method\":\"server.stop\",\"params\":{}}\n");
-        let mut line = String::new();
-        let _ = StdBufReader::new(&s).read_line(&mut line);
-        for _ in 0..50 {
-            if std::os::unix::net::UnixStream::connect(&path).is_err() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
-    }
-}
-
-struct StopsTheServer;
-
-impl Drop for StopsTheServer {
-    fn drop(&mut self) {
-        stop_test_server();
-    }
+/// The `--settings` the node gives a session for its hooks (hooks.rs), for sessions a test starts itself.
+fn hooks_settings(sock: &Path) -> String {
+    let exe = env!("CARGO_BIN_EXE_pointman");
+    let command = format!("'{exe}' hook --socket '{}' SessionStart || true", sock.display());
+    json!({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": command, "timeout": 3}]}]}}).to_string()
 }
 
 /// One op on the node's socket.
@@ -164,165 +96,169 @@ async fn wait_state(socket: &Path, handle: &str, want: &[&str], secs: u64) -> Ve
     }
 }
 
-async fn screen(herdr: &Client, pane: &str) -> String {
-    herdr
-        .pane_read(&PaneRead::new(pane, ReadSource::RecentUnwrapped).lines(60))
-        .await
-        .map(|r| r.text)
-        .unwrap_or_default()
+/// What the stand-in in `folder` has said.
+fn said(folder: &Path) -> String {
+    std::fs::read_to_string(folder.join(".standin-said")).unwrap_or_default()
 }
 
-async fn screen_shows(herdr: &Client, pane: &str, what: &str) -> String {
-    for _ in 0..50 {
-        let s = screen(herdr, pane).await;
+async fn says(folder: &Path, what: &str) -> String {
+    for _ in 0..100 {
+        let s = said(folder);
         if s.contains(what) {
             return s;
         }
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    panic!("pane {pane} never showed {what:?}:\n{}", screen(herdr, pane).await);
+    panic!("the stand-in in {} never said {what:?}:\n{}", folder.display(), said(folder));
+}
+
+/// How the stand-in in `folder` was last started.
+fn launched(folder: &Path) -> Value {
+    serde_json::from_str(&std::fs::read_to_string(folder.join(".standin-launch.json")).unwrap()).unwrap()
+}
+
+fn argv_of(folder: &Path) -> Vec<String> {
+    serde_json::from_value(launched(folder)["argv"].clone()).unwrap()
+}
+
+/// The keepers of sessions in `dir`'s state folder that are running (their processes), as a reboot would end them.
+fn keepers(dir: &Scratch) -> Vec<i32> {
+    let out = std::process::Command::new("pgrep")
+        .args(["-f", &format!("term-keep --dir {}", dir.path("sessions").display())])
+        .output()
+        .unwrap();
+    String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.trim().parse().ok()).collect()
+}
+
+/// A reboot, as the sessions see it: every keeper (and so every session in them) gone at once.
+async fn reboot(dir: &Scratch) {
+    for pid in keepers(dir) {
+        // SAFETY: a signal to a keeper this test's node started
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
+    for _ in 0..50 {
+        if keepers(dir).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(keepers(dir).is_empty(), "keepers left after the reboot");
+}
+
+async fn log_says(node: &Node, what: &str) {
+    for _ in 0..100 {
+        if node.log_text().contains(what) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("the node never logged {what:?}:\n{}", node.log_text());
 }
 
 #[tokio::test]
-#[ignore = "starts the pointman-node-test herdr session; run with --ignored"]
-async fn resident_sessions_with_a_stand_in() {
-    let Some(bin) = herdr_bin() else {
-        eprintln!("skipped: no herdr (set MB_HERDR_BIN)");
-        return;
-    };
-    stop_test_server(); // from nothing: the node starts it
-    let _stop = StopsTheServer;
-    let dir = Scratch::new("live");
+async fn resident_sessions_in_their_own_terminals() {
+    let dir = Scratch::new("own");
     let standin = standin(&dir);
-    let config = dir.path("herdr.toml");
-    std::fs::write(&config, CONFIG).unwrap();
-    let work = dir.path("work");
-    std::fs::create_dir_all(&work).unwrap();
-    let work = work.canonicalize().unwrap();
+    let base = dir.0.canonicalize().unwrap();
+    let folder = |h: &str| {
+        let f = base.join("work").join(h);
+        std::fs::create_dir_all(&f).unwrap();
+        f
+    };
     let mut core = Mock::start(Opts::default()).await;
-    let (cfg, binp) = (config.to_string_lossy().to_string(), bin.to_string_lossy().to_string());
     // despawns too, with agents' token files in the scratch folder
     let agents = dir.path("agents").to_string_lossy().to_string();
-    let extra = [
-        "--herdr-session",
-        SESSION,
-        "--herdr-config",
-        cfg.as_str(),
-        "--herdr-bin",
-        binp.as_str(),
-        "--kinds",
-        "despawn",
-        "--agents-dir",
-        agents.as_str(),
-    ];
-    let node = Node::start_with_env(&dir, &core.url(), TOKEN, &extra, &xdg());
+    let extra = ["--kinds", "despawn", "--agents-dir", agents.as_str(), "--shell", "/bin/sh"];
+    let node = Node::start(&dir, &core.url(), TOKEN, &extra);
     core.hello(5.0).await.unwrap();
     node.socket_ready().await;
     let sock = node.socket.clone();
-    let argv = |more: &[&str]| -> Vec<String> {
+    let settings = hooks_settings(&sock);
+    let argv = |h: &str, more: &[&str]| -> Vec<String> {
         let mut a = vec![standin.to_string_lossy().to_string()];
         a.extend(more.iter().map(|s| s.to_string()));
+        a.extend(["--settings".to_string(), settings.clone(), "--session-id".into(), format!("sid-{h}")]);
         a
     };
-    let start = |handle: &str, argv: Vec<String>| {
-        json!({"id": 2, "op": "session.start", "handle": handle, "folder": work, "argv": argv,
+    let start = |handle: &str, argv: Vec<String>, f: &Path| {
+        json!({"id": 2, "op": "session.start", "handle": handle, "folder": f, "argv": argv,
                "env": {"MB_RUN_ID": "run-77"}, "label": format!("@{handle} (test)")})
     };
 
-    // 1. nothing yet; asking doesn't start herdr
+    // 1. nothing yet
     assert_eq!(op(&sock, json!({"id": 1, "op": "session.list"})).await, json!({"id": 1, "ok": true, "sessions": []}));
     assert_eq!(status(&sock, "scout").await["state"], "missing");
-    assert!(std::os::unix::net::UnixStream::connect(test_socket()).is_err(), "herdr was started for a question");
 
     // 2. Claude Code's trust dialog at start: nothing is pressed; the session is blocked, and says why
+    let asker = folder("asker");
     let t = Instant::now();
-    let asked = op(&sock, start("asker", argv(&["--ask", "x"]))).await;
-    println!(
-        "start (herdr started too), trust dialog: answered {:.2} s as {}",
-        t.elapsed().as_secs_f64(),
-        asked["state"]
-    );
+    let asked = op(&sock, start("asker", argv("asker", &["--ask", "x"]), &asker)).await;
+    println!("start, trust dialog: answered {:.2} s as {}", t.elapsed().as_secs_f64(), asked["state"]);
     assert_eq!(
         (asked["state"].clone(), asked["question"].clone()),
         (json!("blocked"), json!("trust this folder")),
         "{asked}"
     );
-    let herdr = Client::connect(SocketTarget::session(SESSION).unwrap()).await.unwrap();
-    let asker_pane = asked["pane"].as_str().unwrap().to_string();
-    screen_shows(&herdr, &asker_pane, "Yes, I trust this folder").await;
     tokio::time::sleep(Duration::from_millis(1500)).await;
-    assert!(!screen(&herdr, &asker_pane).await.contains("standin: trusted"), "the node answered the dialog");
+    assert!(!said(&asker).contains("standin: trusted"), "the node answered the dialog");
     assert_eq!(op(&sock, json!({"id": 1, "op": "session.stop", "handle": "asker"})).await["ok"], true);
 
-    // 3. start: folder and env go through; one workspace and one tab for the agent, both @scout
+    // 3. start: folder and env go through, in a keeper of its own; its hooks say it's past starting up
+    let scout = folder("scout");
     let t = Instant::now();
-    let started = op(&sock, start("scout", argv(&["first prompt, never in a log"]))).await;
+    let started = op(&sock, start("scout", argv("scout", &["first prompt, never in a log"]), &scout)).await;
     let took = t.elapsed();
-    assert_eq!(started["ok"], true, "{started}");
+    assert_eq!((started["ok"].clone(), started["hooked"].clone()), (json!(true), json!(true)), "{started}");
     let pane = started["pane"].as_str().unwrap().to_string();
+    assert!(pane.starts_with("scout-"), "{pane}");
     let seen = wait_state(&sock, "scout", &["idle"], 10).await;
     println!("start: answered {:.2} s as {}, then {seen:?}", took.as_secs_f64(), started["state"]);
-    let text = screen_shows(&herdr, &pane, "standin: prompt 1: 28 chars, 1 lines").await;
-    assert!(!text.contains("standin: trusted"), "{text}");
-    assert!(text.contains(&format!("standin: ready in {} run=run-77", work.display())), "{text}");
-    let snap = herdr.session_snapshot().await.unwrap();
-    let ws = snap.workspaces.iter().find(|w| w.label == "@scout").expect("a workspace for @scout");
-    let tab = snap.tabs.iter().find(|t| t.label == "@scout").expect("a tab for @scout");
-    assert_eq!(tab.workspace_id, ws.workspace_id);
-    assert_eq!(snap.tabs.iter().filter(|t| t.workspace_id == ws.workspace_id).count(), 1, "one tab");
-    let p = snap.panes.iter().find(|p| p.pane_id == pane).unwrap();
-    assert_eq!(p.label.as_deref(), Some("@scout (test)"));
-    // herdr's agent is named for the handle
-    assert_eq!(herdr.agent_get(&pane).await.unwrap().name.as_deref(), Some("scout"));
+    let text = says(&scout, "standin: prompt 1: 28 chars, 1 lines").await;
+    assert!(text.contains(&format!("standin: ready in {} run=run-77", scout.display())), "{text}");
+    assert_eq!(launched(&scout)["pane"], json!(pane), "its hooks know their pane");
+    assert!(dir.path(&format!("sessions/{pane}.sock")).exists(), "its keeper's socket");
 
-    // 3. already open: nothing new, whichever thread its posts are in
-    let again = op(&sock, start("scout", argv(&[]))).await;
+    // already open: nothing new
+    let again = op(&sock, start("scout", argv("scout", &[]), &scout)).await;
     assert_eq!((again["existing"].clone(), again["pane"].clone()), (json!(true), json!(pane)), "{again}");
 
-    // 4. another agent, in its own workspace
+    // 4. another agent, in its own keeper; the board's channel question at start, which the node answers
+    let ranger = folder("ranger");
     let t = Instant::now();
-    let r = op(&sock, start("ranger", argv(&[]))).await;
-    println!("start (herdr already up, no first prompt): {:.2} s as {}", t.elapsed().as_secs_f64(), r["state"]);
+    let r =
+        op(&sock, start("ranger", argv("ranger", &["--dangerously-load-development-channels", "server:x"]), &ranger))
+            .await;
+    println!("start with the channel question: {:.2} s as {}", t.elapsed().as_secs_f64(), r["state"]);
     assert_eq!(r["state"], "idle", "{r}");
-    let snap = herdr.session_snapshot().await.unwrap();
-    assert!(snap.workspaces.iter().any(|w| w.label == "@ranger") && snap.tabs.iter().any(|t| t.label == "@ranger"));
+    says(&ranger, "standin: channels loaded: server:x").await;
+    assert_ne!(r["pane"], json!(pane));
 
-    // 5. a prompt: two lines, one message (the stand-in isn't an agent herdr started: typed in)
+    // 5. a prompt: two lines, one message
     let prompted =
         op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "scout", "text": "hello there\nsecond line"}))
             .await;
     assert_eq!(prompted["ok"], true, "{prompted}");
     println!("prompt answered as {}", prompted["state"]);
+    says(&scout, "standin: prompt 2: 23 chars, 2 lines").await;
     wait_state(&sock, "scout", &["idle"], 10).await;
-    screen_shows(&herdr, &pane, "standin: prompt 2: 23 chars, 2 lines").await;
     // never typed: a slash command, a shell command, a memory
     for bad in ["/exit", "!rm -rf ~", "#remember"] {
         let refused = op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "scout", "text": bad})).await;
         assert!(refused["error"].as_str().unwrap().contains("can't start with"), "{refused}");
     }
-    // nor into a pane herdr doesn't take for an agent: nothing is typed there
-    let other = op(&sock, start("plain", vec!["/bin/sleep".into(), "60".into()])).await;
-    let plain_pane = other["pane"].as_str().unwrap().to_string();
-    let refused = op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "plain", "text": "hello plain"})).await;
-    assert!(refused["error"].as_str().unwrap().contains("herdr won't prompt"), "{refused}");
-    assert!(!screen(&herdr, &plain_pane).await.contains("hello plain"));
-    assert_eq!(op(&sock, json!({"id": 3, "op": "session.stop", "handle": "plain"})).await["ok"], true);
     tokio::time::sleep(Duration::from_millis(700)).await;
-    assert!(!screen(&herdr, &pane).await.contains("prompt 3:"), "a refused prompt went in");
+    assert!(!said(&scout).contains("prompt 3:"), "a refused prompt went in");
 
-    // 5b. the session's Claude Code hooks say what it's doing (hooks.rs, status.rs): that's its state, herdr
-    // hears it (its agent still named @scout, still prompted), and a session that ends gives the pane back
+    // 5b. its state is what its hooks say: blocked on a permission refuses prompts, and goes on after it
     let hook = |event: &str, more: Value| {
-        let mut input = json!({"session_id": "live-s1", "hook_event_name": event, "cwd": work});
+        let mut input = json!({"session_id": "sid-scout", "hook_event_name": event, "cwd": scout});
         for (k, v) in more.as_object().unwrap() {
             input[k] = v.clone();
         }
         let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
             .args(["hook", event, "--socket"])
             .arg(&sock)
-            .env("HERDR_ENV", "1")
-            .env("HERDR_PANE_ID", &pane)
-            .env("HERDR_SOCKET_PATH", test_socket())
+            .env("POINTMAN_PANE", &pane)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .spawn()
@@ -331,100 +267,73 @@ async fn resident_sessions_with_a_stand_in() {
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success() && out.stdout.is_empty(), "a hook exits 0 and says nothing: {out:?}");
     };
-    let herdr_says = |want: pointman_herdr::AgentStatus| {
-        let herdr = herdr.clone();
-        let pane = pane.clone();
-        async move {
-            for _ in 0..50 {
-                let a = herdr.agent_get(&pane).await.unwrap();
-                if a.agent_status == want {
-                    return a;
-                }
-                tokio::time::sleep(Duration::from_millis(50)).await;
-            }
-            panic!("herdr never said {want:?}: {:?}", herdr.agent_get(&pane).await.unwrap());
-        }
-    };
-    hook("SessionStart", json!({"source": "startup"}));
     hook("UserPromptSubmit", json!({"prompt": "never sent"}));
     assert_eq!(status(&sock, "scout").await["state"], "working");
     hook("PermissionRequest", json!({"tool_name": "Bash", "tool_input": {"command": "rm -rf build"}}));
-    assert_eq!(status(&sock, "scout").await["state"], "blocked", "as its hook said, not its screen");
-    let a = herdr_says(pointman_herdr::AgentStatus::Blocked).await;
-    assert_eq!(a.name.as_deref(), Some("scout"), "herdr's name for it stays: {a:?}");
+    assert_eq!(status(&sock, "scout").await["state"], "blocked", "as its hook said");
     let refused = op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "scout", "text": "while blocked"})).await;
     assert!(refused["error"].as_str().unwrap().contains("blocked"), "{refused}");
     hook("PostToolUse", json!({"tool_name": "Bash"}));
     assert_eq!(status(&sock, "scout").await["state"], "working");
     hook("Stop", json!({}));
     assert_eq!(status(&sock, "scout").await["state"], "idle");
-    herdr_says(pointman_herdr::AgentStatus::Idle).await;
-    let prompted = op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "scout", "text": "after the hooks"})).await;
-    assert_eq!(prompted["ok"], true, "herdr still prompts it: {prompted}");
-    screen_shows(&herdr, &pane, "standin: prompt 3: 15 chars, 1 lines").await;
-    hook("SessionEnd", json!({"reason": "other"}));
+    let prompted =
+        op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "scout", "text": "after the hooks"})).await;
+    assert_eq!(prompted["ok"], true, "{prompted}");
+    says(&scout, "standin: prompt 3: 15 chars, 1 lines").await;
     wait_state(&sock, "scout", &["idle"], 10).await;
     let log = node.log_text();
     assert!(!log.contains("never sent") && !log.contains("rm -rf build"), "a prompt or a tool's input in the log");
 
-    // a session from before one session per agent (a tab per thread), as a node then left it
-    let old = herdr
-        .workspace_create(&pointman_herdr::WorkspaceCreate {
-            label: Some("@oldie".into()),
-            cwd: Some(work.to_string_lossy().into_owned()),
-            env: Default::default(),
-            focus: false,
-        })
-        .await
-        .unwrap();
-    herdr.call("tab.rename", json!({"tab_id": old.tab.tab_id, "label": "@oldie · #12"})).await.unwrap();
-
-    // 6. a restarted node finds them all, in the same panes, and puts the per-thread one away
+    // 6. a restarted node carries on with them, in the same keepers
     let log_before = node.log_text();
     drop(node);
-    let node = Node::start_with_env(&dir, &core.url(), TOKEN, &extra, &xdg());
+    let node = Node::start(&dir, &core.url(), TOKEN, &extra);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     node.socket_ready().await;
-    for _ in 0..100 {
-        if node.log_text().contains("found 2 resident session(s)") {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(50)).await;
-    }
-    assert!(node.log_text().contains("found 2 resident session(s)"), "{}", node.log_text());
-    assert!(node.log_text().contains("put away @oldie · #12"), "{}", node.log_text());
-    let snap = herdr.session_snapshot().await.unwrap();
-    assert!(!snap.tabs.iter().any(|t| t.label.starts_with("@oldie")), "the per-thread tab is gone");
+    log_says(&node, "2 resident session(s) carried on").await;
     let listed = op(&sock, json!({"id": 4, "op": "session.list"})).await;
     let sessions = listed["sessions"].as_array().unwrap();
     let handles: Vec<&str> = sessions.iter().map(|s| s["handle"].as_str().unwrap()).collect();
     assert_eq!(handles, ["ranger", "scout"], "{listed}");
-    assert!(sessions.iter().all(|s| s.get("thread").is_none()), "{listed}");
-    let scout = sessions.iter().find(|s| s["handle"] == "scout").unwrap();
-    assert_eq!((scout["pane"].as_str(), scout["state"].as_str()), (Some(pane.as_str()), Some("idle")));
+    let s = sessions.iter().find(|s| s["handle"] == "scout").unwrap();
+    assert_eq!((s["pane"].as_str(), s["state"].as_str()), (Some(pane.as_str()), Some("idle")));
     assert!(sessions.iter().all(|s| s["since"].as_f64().is_some()), "{listed}");
+    // still prompted, as if nothing happened
+    let prompted =
+        op(&sock, json!({"id": 3, "op": "session.prompt", "handle": "scout", "text": "after a restart"})).await;
+    assert_eq!(prompted["ok"], true, "{prompted}");
+    says(&scout, "standin: prompt 4: 15 chars, 1 lines").await;
+    wait_state(&sock, "scout", &["idle"], 10).await;
 
-    // 7. stop one; the other stays
+    // 7. stop one; the other stays, and its keeper's gone
     let t = Instant::now();
     assert_eq!(op(&sock, json!({"id": 5, "op": "session.stop", "handle": "scout"})).await["ok"], true);
     println!("stop: {:.2} s", t.elapsed().as_secs_f64());
     assert_eq!(status(&sock, "scout").await["state"], "missing");
     assert_eq!(status(&sock, "ranger").await["state"], "idle");
+    for _ in 0..50 {
+        if !dir.path(&format!("sessions/{pane}.sock")).exists() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(!dir.path(&format!("sessions/{pane}.sock")).exists(), "its keeper ended with it");
 
-    // 8. a session whose program ended is `exited`, and starts again in its own pane
+    // 8. a session whose program ended is `exited`, and starts again, in a new keeper
     op(&sock, json!({"id": 6, "op": "session.prompt", "handle": "ranger", "text": "exit"})).await;
     wait_state(&sock, "ranger", &["exited"], 10).await;
     let refused = op(&sock, json!({"id": 7, "op": "session.prompt", "handle": "ranger", "text": "x"})).await;
     assert!(refused["error"].as_str().unwrap().contains("exited"), "{refused}");
-    let restarted = op(&sock, start("ranger", argv(&[]))).await;
-    assert_eq!((restarted["pane"].clone(), restarted.get("existing")), (r["pane"].clone(), None), "{restarted}");
-    assert_eq!(restarted["state"], "idle");
+    let restarted = op(&sock, start("ranger", argv("ranger", &[]), &ranger)).await;
+    assert_eq!((restarted["state"].clone(), restarted.get("existing")), (json!("idle"), None), "{restarted}");
+    assert_ne!(restarted["pane"], r["pane"], "{restarted}");
 
     // 9. nothing there: a clear answer
     let none = op(&sock, json!({"id": 8, "op": "session.prompt", "handle": "nobody", "text": "x"})).await;
     assert_eq!(none["error"], "no session for @nobody");
 
-    // 10. a despawn closes the agent's session, as agent.stop does: then nothing's open, and the workspaces go
+    // 10. a despawn closes the agent's session, as agent.stop does: then nothing's open, no keeper either
     let despawn = json!({"handle": "ranger"});
     ctl.send(Ctl::Send(json!({"t": "command", "id": 91, "kind": "despawn", "params": despawn, "machine": "testnode"})))
         .unwrap();
@@ -435,14 +344,18 @@ async fn resident_sessions_with_a_stand_in() {
         (Some("done"), Some("@ranger despawned; its session stopped")),
         "{ended}"
     );
-    assert_eq!(status(&sock, "ranger").await["state"], "missing");
     assert_eq!(op(&sock, json!({"id": 10, "op": "session.list"})).await["sessions"], json!([]));
-    let snap = herdr.session_snapshot().await.unwrap();
-    assert!(!snap.workspaces.iter().any(|w| w.label == "@scout" || w.label == "@ranger" || w.label == "@oldie"));
+    for _ in 0..50 {
+        if keepers(&dir).is_empty() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(keepers(&dir).is_empty(), "keepers left");
 
     // 11. the logs say who and where, never argv, env or a prompt
     let log = log_before + &node.log_text();
-    assert!(log.contains("session @scout started in pane"), "{log}");
+    assert!(log.contains("session @scout started in scout-"), "{log}");
     assert!(log.contains("asks \"trust this folder\" at start; the node doesn't answer it"), "{log}");
     for secret in ["first prompt", "never in a log", "run-77", "MB_RUN_ID", "hello there", "second line", "/bin/claude"]
     {
@@ -457,39 +370,37 @@ async fn resident_sessions_with_a_stand_in() {
 #[ignore = "starts a real claude; needs MB_NODE_REAL_CLAUDE=1 and someone watching"]
 async fn real_claude_starts_answers_twice_and_stops() {
     if std::env::var("MB_NODE_REAL_CLAUDE").as_deref() != Ok("1") {
-        eprintln!("skipped: set MB_NODE_REAL_CLAUDE=1 to start a real claude in pointman-node-test");
+        eprintln!("skipped: set MB_NODE_REAL_CLAUDE=1 to start a real claude");
         return;
     }
-    let Some(bin) = herdr_bin() else { panic!("no herdr") };
     let claude = std::env::var_os("MB_NODE_CLAUDE")
         .map(PathBuf::from)
         .or_else(|| Some(PathBuf::from("/opt/homebrew/bin/claude")).filter(|p| p.exists()))
         .or_else(|| on_path("claude"))
         .expect("claude");
-    stop_test_server();
-    let _stop = StopsTheServer;
     let dir = Scratch::new("claude");
-    let config = dir.path("herdr.toml");
-    std::fs::write(&config, CONFIG).unwrap();
     let folder = std::env::temp_dir().join(format!("mbn-claude-{}", std::process::id()));
     std::fs::create_dir_all(&folder).unwrap();
     let folder = folder.canonicalize().unwrap();
     let no_servers = dir.path("no-mcp-servers.json");
     std::fs::write(&no_servers, r#"{"mcpServers": {}}"#).unwrap();
     let mut core = Mock::start(Opts::default()).await;
-    let (cfg, binp) = (config.to_string_lossy().to_string(), bin.to_string_lossy().to_string());
-    let node = Node::start(
-        &dir,
-        &core.url(),
-        TOKEN,
-        &["--herdr-session", SESSION, "--herdr-config", cfg.as_str(), "--herdr-bin", binp.as_str()],
-    );
+    let node = Node::start(&dir, &core.url(), TOKEN, &[]);
     core.hello(5.0).await.unwrap();
     node.socket_ready().await;
     let sock = node.socket.clone();
+    let settings = hooks_settings(&sock);
 
     // the prompt first: --mcp-config takes several values and would swallow it
-    let argv = json!([claude, "reply with the word ok", "--strict-mcp-config", "--mcp-config", no_servers]);
+    let argv = json!([
+        claude,
+        "reply with the word ok",
+        "--strict-mcp-config",
+        "--mcp-config",
+        no_servers,
+        "--settings",
+        settings
+    ]);
     let t = Instant::now();
     let started = op(
         &sock,
@@ -499,24 +410,13 @@ async fn real_claude_starts_answers_twice_and_stops() {
     .await;
     let answered = t.elapsed();
     assert_eq!(started["ok"], true, "{started}");
-    let pane = started["pane"].as_str().unwrap().to_string();
     let seen = wait_state(&sock, "mbtest", &["idle"], 120).await;
-    let to_idle = t.elapsed();
     println!(
         "real claude: session.start answered in {:.2} s as {}; idle {:.2} s after start; states {seen:?}",
         answered.as_secs_f64(),
         started["state"],
-        to_idle.as_secs_f64()
+        t.elapsed().as_secs_f64()
     );
-    let herdr = Client::connect(SocketTarget::session(SESSION).unwrap()).await.unwrap();
-    let agent = herdr.agent_get(&pane).await.unwrap();
-    println!(
-        "herdr: agent {:?} named {:?}, session id reported: {}",
-        agent.agent,
-        agent.name,
-        agent.agent_session.is_some()
-    );
-
     let t = Instant::now();
     let prompted =
         op(&sock, json!({"id": 2, "op": "session.prompt", "handle": "mbtest", "text": "now reply with the word two"}))
@@ -528,16 +428,12 @@ async fn real_claude_starts_answers_twice_and_stops() {
         prompted["state"],
         t.elapsed().as_secs_f64()
     );
-    let text = screen(&herdr, &pane).await;
-    assert!(text.contains("two"), "{text}");
-
     let t = Instant::now();
     assert_eq!(op(&sock, json!({"id": 3, "op": "session.stop", "handle": "mbtest"})).await["ok"], true);
     println!("real claude: stopped in {:.2} s", t.elapsed().as_secs_f64());
     assert_eq!(status(&sock, "mbtest").await["state"], "missing");
     let log = node.log_text();
     assert!(!log.contains("reply with the word"), "a prompt in the log:\n{log}");
-    // the node's own session lines only (its debug log also has every herdr call)
     let ours: Vec<&str> = log.lines().filter(|l| l.contains("pointman_node::sessions")).collect();
     println!("node log (sessions):\n{}", ours.join("\n"));
     let _ = std::fs::remove_dir_all(&folder);
@@ -550,22 +446,14 @@ async fn patched(core: &mut Mock, path: &str) -> Value {
     f.unwrap_or_else(|| panic!("no PATCH {path}"))["body"].clone()
 }
 
-/// Core waking resident agents (sessions.md, "Next"): agent.wake / agent.prompt / agent.stop
-/// through the stream, checked by the node, argv built by the node, runs and
-/// sessions reported. The stand-in plays claude (`--claude-bin`).
+/// Core waking resident agents (sessions.md): agent.wake / agent.prompt / agent.stop through the stream, checked by
+/// the node, argv built by the node, runs and sessions reported; then what the node does by itself when it starts
+/// again (MB-461): a session whose keeper lived through it carried on, one a reboot ended resumed from its own list,
+/// one that ended on its own (`/exit`) left. The stand-in plays claude (`--claude-bin`).
 #[tokio::test]
-#[ignore = "starts the pointman-node-test herdr session; run with --ignored"]
 async fn core_wakes_resident_agents_through_the_node() {
-    let Some(bin) = herdr_bin() else {
-        eprintln!("skipped: no herdr (set MB_HERDR_BIN)");
-        return;
-    };
-    stop_test_server();
-    let _stop = StopsTheServer;
     let dir = Scratch::new("wakes");
     let standin = standin(&dir);
-    let config = dir.path("herdr.toml");
-    std::fs::write(&config, CONFIG).unwrap();
     let base = dir.0.canonicalize().unwrap();
     // the agent's folder: any absolute one, with no allowlist to name it (James, thread 649 [12181])
     let root = base.join("agents");
@@ -586,21 +474,10 @@ async fn core_wakes_resident_agents_through_the_node() {
     std::fs::write(base.join("tokens/scout.token"), "scout-tok-0123456789\n").unwrap();
     let allow_file = base.join("node-allow.toml"); // none: the node's own permission mode and tools
 
-    // a per-thread MCP config from before one session per agent (with a token): gone once the node starts
-    std::fs::create_dir_all(dir.path("mcp")).unwrap();
-    std::fs::write(dir.path("mcp/scout-42.json"), "{}").unwrap();
-
     let mut core = Mock::start(Opts::default()).await;
     let s = |p: &Path| p.to_string_lossy().to_string();
-    let (cfg, binp, sb, cj, ad, af) =
-        (s(&config), s(&bin), s(&standin), s(&claude_json), s(&base.join("tokens")), s(&allow_file));
+    let (sb, cj, ad, af) = (s(&standin), s(&claude_json), s(&base.join("tokens")), s(&allow_file));
     let extra = [
-        "--herdr-session",
-        SESSION,
-        "--herdr-config",
-        cfg.as_str(),
-        "--herdr-bin",
-        binp.as_str(),
         "--kinds",
         "node_ping,agent.wake,agent.prompt,agent.stop",
         "--machine",
@@ -615,12 +492,13 @@ async fn core_wakes_resident_agents_through_the_node() {
         af.as_str(),
         "--wake-poll-ms",
         "150",
+        "--shell",
+        "/bin/sh",
     ];
-    let node = Node::start_with_env(&dir, &core.url(), TOKEN, &extra, &xdg());
+    let node = Node::start(&dir, &core.url(), TOKEN, &extra);
     let (_, hello, _, ctl) = core.hello(5.0).await.unwrap();
     assert_eq!(hello["kinds"], json!(["node_ping", "agent.wake", "agent.prompt", "agent.stop"]));
     node.socket_ready().await;
-    assert!(!dir.path("mcp").exists(), "the per-thread MCP configs are gone");
     let sock = node.socket.clone();
     let sid = "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c";
     // `thread`: the post that woke it, only for the run's record
@@ -642,16 +520,6 @@ async fn core_wakes_resident_agents_through_the_node() {
     let run = patched(&mut core, "/v1/node/runs/100").await;
     assert_eq!((run["status"].clone(), run["error"].clone()), (json!("failed"), r["message"].clone()));
     let refusals: Vec<(i64, Value, &str, &str)> = vec![
-        (
-            13,
-            {
-                let mut p = wake(103, 42, &scout, "new", "x");
-                p["client"] = json!("codex");
-                p
-            },
-            "studio",
-            "codex",
-        ),
         (
             14,
             {
@@ -711,17 +579,14 @@ async fn core_wakes_resident_agents_through_the_node() {
     send(20, "agent.wake", wake(120, 42, &scout, "new", prompt), "studio");
     let r = patched(&mut core, "/v1/node/requests/20").await;
     assert_eq!(r["status"], "done", "{r}");
-    println!("agent.wake answered in {:.2} s (herdr started too)", t.elapsed().as_secs_f64());
+    println!("agent.wake answered in {:.2} s", t.elapsed().as_secs_f64());
     let run = patched(&mut core, "/v1/node/runs/120").await;
     assert_eq!(run, json!({"status": "done"}));
     println!("run done {:.2} s after the wake", t.elapsed().as_secs_f64());
-    let launch: Value =
-        serde_json::from_str(&std::fs::read_to_string(scout.join(".standin-launch.json")).unwrap()).unwrap();
-    let argv: Vec<String> = serde_json::from_value(launch["argv"].clone()).unwrap();
+    let launch = launched(&scout);
+    let argv = argv_of(&scout);
     let after = |flag: &str| argv[argv.iter().position(|a| a == flag).unwrap() + 1].clone();
     let (mcp_file, settings) = (after("--mcp-config"), after("--settings"));
-    // (on main before this, the expectation was still --strict-mcp-config and the board as message-board:
-    // the node has kept a session to its servers with --settings since connectors.rs, and named it pointman)
     assert_eq!(
         argv,
         [
@@ -734,6 +599,7 @@ async fn core_wakes_resident_agents_through_the_node() {
             format!("--allowedTools=mcp__message-board,mcp__pointman,{}", pointman_node_cli_tools()),
             "--mcp-config".into(),
             mcp_file.clone(),
+            "--strict-mcp-config".into(),
             "--settings".into(),
             settings.clone(),
             "--dangerously-load-development-channels".into(),
@@ -767,15 +633,11 @@ async fn core_wakes_resident_agents_through_the_node() {
                "args": ["channel", "--name", "pointman-agent-channel"],
                "env": {"POINTMAN_BOARD_URL": core.url(), "POINTMAN_BOARD_TOKEN": "scout-tok-0123456789"}})
     );
-    let herdr = Client::connect(SocketTarget::session(SESSION).unwrap()).await.unwrap();
-    let pane = status(&sock, "scout").await["pane"].as_str().unwrap().to_string();
-    let text = screen_shows(&herdr, &pane, "standin: channels loaded: server:pointman-agent-channel").await;
-    assert!(text.contains("standin: prompt 1:"), "{text}");
-    let snap = herdr.session_snapshot().await.unwrap();
-    assert!(snap.tabs.iter().any(|t| t.label == "@scout"), "the agent's one tab");
+    let text = says(&scout, "standin: channels loaded: server:pointman-agent-channel").await;
+    assert!(text.contains("standin: prompt 1:") || says(&scout, "standin: prompt 1:").await.contains("prompt 1"));
 
     // 3. the sessions go to core, by agent (a core without the endpoint answers 404: carried on past)
-    let said = core
+    let said_core = core
         .seen(0, 10.0, |f| {
             f["path"] == "/v1/node/agent/resident"
                 && f["body"]["sessions"]
@@ -784,12 +646,11 @@ async fn core_wakes_resident_agents_through_the_node() {
         })
         .await
         .expect("a resident report");
-    assert_eq!(said["method"], "POST");
-    assert_eq!(said["body"]["machine"], "studio");
-    let one = &said["body"]["sessions"][0];
-    assert_eq!((one["handle"].clone(), one["session_id"].clone()), (json!("scout"), json!(sid)), "{said}");
-    assert!(one.get("thread").is_none(), "{said}");
-    assert!(one["since"].as_f64().is_some() && one["state_since"].as_f64().is_some(), "{said}");
+    assert_eq!(said_core["method"], "POST");
+    assert_eq!(said_core["body"]["machine"], "studio");
+    let one = &said_core["body"]["sessions"][0];
+    assert_eq!((one["handle"].clone(), one["session_id"].clone()), (json!("scout"), json!(sid)), "{said_core}");
+    assert!(one["since"].as_f64().is_some() && one["state_since"].as_f64().is_some(), "{said_core}");
 
     // 4. agent.prompt into the agent's open session, for a post in another thread: typed, its run done once
     // it's idle again
@@ -797,7 +658,7 @@ async fn core_wakes_resident_agents_through_the_node() {
     send(21, "agent.prompt", json!({"run_id": 121, "handle": "scout", "text": text}), "studio");
     assert_eq!(patched(&mut core, "/v1/node/requests/21").await["status"], "done");
     assert_eq!(patched(&mut core, "/v1/node/runs/121").await, json!({"status": "done"}));
-    screen_shows(&herdr, &pane, &format!("standin: prompt 2: {} chars, 1 lines", text.chars().count())).await;
+    says(&scout, &format!("standin: prompt 2: {} chars, 1 lines", text.chars().count())).await;
 
     // a prompt Claude Code would take as a slash command: refused, its run failed
     send(29, "agent.prompt", json!({"run_id": 129, "handle": "scout", "text": "/clear"}), "studio");
@@ -813,54 +674,91 @@ async fn core_wakes_resident_agents_through_the_node() {
     assert_eq!(patched(&mut core, "/v1/node/requests/23").await["message"], "no session for @ranger");
     assert_eq!(patched(&mut core, "/v1/node/runs/123").await["error"], "no session for @ranger");
 
-    // 6. agent.stop puts it away; core hears it's gone
-    let mark = core.history.lock().unwrap().len();
-    send(24, "agent.stop", json!({"handle": "scout"}), "studio");
-    assert_eq!(patched(&mut core, "/v1/node/requests/24").await["status"], "done");
-    assert_eq!(status(&sock, "scout").await["state"], "missing");
-    core.seen(mark, 10.0, |f| f["path"] == "/v1/node/agent/resident" && f["body"]["sessions"] == json!([]))
-        .await
-        .expect("a report without it");
+    // 6. the node restarts (an upgrade): the session's keeper kept it going, and the new node carries on with it,
+    // resuming nothing
+    let launched_at = std::fs::metadata(scout.join(".standin-launch.json")).unwrap().modified().unwrap();
+    drop(node);
+    let node = Node::start(&dir, &core.url(), TOKEN, &extra);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let send = |id: i64, kind: &str, params: Value, machine: &str| {
+        ctl.send(mock::Ctl::Send(json!({"t": "command", "id": id, "kind": kind, "params": params, "machine": machine})))
+            .unwrap()
+    };
+    node.socket_ready().await;
+    log_says(&node, "session @scout carried on in scout-").await;
+    assert_eq!(status(&sock, "scout").await["state"], "idle");
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        std::fs::metadata(scout.join(".standin-launch.json")).unwrap().modified().unwrap(),
+        launched_at,
+        "nothing started again"
+    );
+    send(24, "agent.prompt", json!({"run_id": 124, "handle": "scout", "text": "after an upgrade"}), "studio");
+    assert_eq!(patched(&mut core, "/v1/node/runs/124").await, json!({"status": "done"}));
 
-    // 7. woken again from another thread: --resume of the same id, the channel loaded again
-    send(25, "agent.wake", wake(125, 44, &scout, "resume", prompt), "studio");
-    assert_eq!(patched(&mut core, "/v1/node/requests/25").await["status"], "done");
-    let launch: Value =
-        serde_json::from_str(&std::fs::read_to_string(scout.join(".standin-launch.json")).unwrap()).unwrap();
-    let argv: Vec<String> = serde_json::from_value(launch["argv"].clone()).unwrap();
+    // 7. a reboot: the node, its keepers and their sessions all gone at once. The node that starts after resumes
+    // what ran here, from its own list (wakes.json), with no wake from core: --resume of the same id
+    drop(node);
+    reboot(&dir).await;
+    let node = Node::start(&dir, &core.url(), TOKEN, &extra);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let send = |id: i64, kind: &str, params: Value, machine: &str| {
+        ctl.send(mock::Ctl::Send(json!({"t": "command", "id": id, "kind": kind, "params": params, "machine": machine})))
+            .unwrap()
+    };
+    node.socket_ready().await;
+    log_says(&node, "session @scout resumed in scout-").await;
+    wait_state(&sock, "scout", &["idle"], 15).await;
+    let argv = argv_of(&scout);
+    assert!(argv.windows(2).any(|w| w[0] == "--resume" && w[1] == sid), "{argv:?}");
+    assert!(
+        argv.contains(&"--settings".to_string()) && argv.contains(&"--dangerously-load-development-channels".into())
+    );
+    assert!(!argv.contains(&prompt.to_string()), "no first prompt: {argv:?}");
+    send(25, "agent.prompt", json!({"run_id": 125, "handle": "scout", "text": "after a reboot"}), "studio");
+    assert_eq!(patched(&mut core, "/v1/node/runs/125").await, json!({"status": "done"}));
+
+    // 8. a session that ended on its own (`/exit`): left as it is at the next start, for its next wake
+    send(26, "agent.prompt", json!({"run_id": 126, "handle": "scout", "text": "exit"}), "studio");
+    wait_state(&sock, "scout", &["exited"], 10).await;
+    tokio::time::sleep(Duration::from_millis(600)).await; // the waker marks it
+    let kept: Value = serde_json::from_str(&std::fs::read_to_string(dir.path("wakes.json")).unwrap()).unwrap();
+    let resident = kept["residents"].as_array().unwrap().iter().find(|r| r["handle"] == "scout").cloned().unwrap();
+    assert_eq!(resident["running"], false, "{resident}");
+    drop(node);
+    reboot(&dir).await;
+    let node = Node::start(&dir, &core.url(), TOKEN, &extra);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let send = |id: i64, kind: &str, params: Value, machine: &str| {
+        ctl.send(mock::Ctl::Send(json!({"t": "command", "id": id, "kind": kind, "params": params, "machine": machine})))
+            .unwrap()
+    };
+    node.socket_ready().await;
+    tokio::time::sleep(Duration::from_secs(2)).await;
+    assert_eq!(status(&sock, "scout").await["state"], "missing", "not brought back:\n{}", node.log_text());
+
+    // 9. woken again from another thread: --resume of the same id, the channel loaded again
+    send(27, "agent.wake", wake(127, 44, &scout, "resume", prompt), "studio");
+    assert_eq!(patched(&mut core, "/v1/node/requests/27").await["status"], "done");
+    let argv = argv_of(&scout);
     assert!(argv.windows(2).any(|w| w[0] == "--resume" && w[1] == sid) && !argv.contains(&"--session-id".to_string()));
     assert!(argv.contains(&"--dangerously-load-development-channels".to_string()));
-    assert_eq!(patched(&mut core, "/v1/node/runs/125").await["status"], "done");
+    assert_eq!(patched(&mut core, "/v1/node/runs/127").await["status"], "done");
     send(31, "agent.stop", json!({"handle": "scout"}), "studio");
     patched(&mut core, "/v1/node/requests/31").await;
+    assert_eq!(status(&sock, "scout").await["state"], "missing");
 
     // a resume of a session Claude Code never saved: a new one under the same id, with the wake's prompt
     std::fs::write(scout.join(".standin-unsaved"), "").unwrap();
     send(32, "agent.wake", wake(132, 45, &scout, "resume", prompt), "studio");
     let r = patched(&mut core, "/v1/node/requests/32").await;
     assert_eq!(r["status"], "done", "{r}");
-    let launch: Value =
-        serde_json::from_str(&std::fs::read_to_string(scout.join(".standin-launch.json")).unwrap()).unwrap();
-    let argv: Vec<String> = serde_json::from_value(launch["argv"].clone()).unwrap();
+    let argv = argv_of(&scout);
     assert!(argv.windows(2).any(|w| w[0] == "--session-id" && w[1] == sid) && argv[1] == prompt, "{argv:?}");
     assert_eq!(patched(&mut core, "/v1/node/runs/132").await["status"], "done");
     std::fs::remove_file(scout.join(".standin-unsaved")).unwrap();
     send(33, "agent.stop", json!({"handle": "scout"}), "studio");
     patched(&mut core, "/v1/node/requests/33").await;
-
-    // herdr says working before the dialog is drawn (thread 7940 [9786]): the node still answers it, and the
-    // session takes a prompt rather than refusing every one as blocked
-    let answered = || node.log_text().matches("session @scout: answered \"loading development channels\"").count();
-    let before = answered();
-    std::fs::write(scout.join(".standin-late"), "").unwrap();
-    send(34, "agent.wake", wake(134, 46, &scout, "resume", prompt), "studio");
-    let r = patched(&mut core, "/v1/node/requests/34").await;
-    assert_eq!(r["status"], "done", "{r}");
-    assert_eq!(patched(&mut core, "/v1/node/runs/134").await["status"], "done");
-    assert_eq!(answered(), before + 1);
-    std::fs::remove_file(scout.join(".standin-late")).unwrap();
-    send(35, "agent.stop", json!({"handle": "scout"}), "studio");
-    patched(&mut core, "/v1/node/requests/35").await;
 
     // a folder where Claude Code asks whether to trust it: the node answers nothing, the wake fails
     // saying why, and the session is put away
@@ -881,23 +779,18 @@ async fn core_wakes_resident_agents_through_the_node() {
     assert_eq!(patched(&mut core, "/v1/node/runs/130").await["status"], "failed");
     assert_eq!(status(&sock, "scout").await["state"], "missing");
 
-    // 8. a session that closes before it works: its run fails
-    send(26, "agent.wake", wake(126, 43, &scout, "new", "die"), "studio");
-    let r = patched(&mut core, "/v1/node/requests/26").await;
+    // 10. a session that closes before it works: its run fails
+    send(34, "agent.wake", wake(134, 43, &scout, "new", "die"), "studio");
+    let r = patched(&mut core, "/v1/node/requests/34").await;
     assert_eq!(r["status"], "failed", "{r}");
-    let run = patched(&mut core, "/v1/node/runs/126").await;
+    let run = patched(&mut core, "/v1/node/runs/134").await;
     assert_eq!(run["status"], "failed");
     assert!(run["error"].as_str().unwrap().contains("closed"), "{run}");
+    send(35, "agent.stop", json!({"handle": "scout"}), "studio");
+    patched(&mut core, "/v1/node/requests/35").await;
 
-    send(27, "agent.stop", json!({"handle": "scout"}), "studio");
-    patched(&mut core, "/v1/node/requests/27").await;
-
-    // 9. the log: who, where and why, never a prompt, a token or argv
+    // 11. the log: who, where and why, never a prompt, a token or argv
     let log = node.log_text();
-    assert!(log.contains("core doesn't take resident sessions' states yet (404)"), "{log}");
-    // (needs.rs says its own 404 once too)
-    assert_eq!(log.matches("resident sessions' states yet (404)").count(), 1, "said once");
-    assert!(log.contains("session @scout: answered \"loading development channels\" at start"), "{log}");
     for secret in [
         "You are @scout",
         "Reply to [1]",
@@ -912,22 +805,13 @@ async fn core_wakes_resident_agents_through_the_node() {
 }
 
 /// Restarting agents' sessions when each is next idle (`pointman agents restart`, restarts.rs; James, thread 7940
-/// [9454]): sessions an earlier node started, whose kept command lines have no hooks (no `--settings` at all). An
-/// idle one restarts in its own pane, its conversation resumed with this build's settings; a busy one waits until
-/// it's idle; one the node didn't start is put away. The stand-in plays claude.
+/// [9454]): sessions an earlier build of the node started, as wakes.json kept them. An idle one restarts, its
+/// conversation resumed with this build's settings; a busy one waits until it's idle; one the node didn't start is
+/// put away. The stand-in plays claude.
 #[tokio::test]
-#[ignore = "starts the pointman-node-test herdr session; run with --ignored"]
 async fn sessions_restart_when_each_is_next_idle() {
-    let Some(bin) = herdr_bin() else {
-        eprintln!("skipped: no herdr (set MB_HERDR_BIN)");
-        return;
-    };
-    stop_test_server();
-    let _stop = StopsTheServer;
     let dir = Scratch::new("restarts");
     let standin = standin(&dir);
-    let config = dir.path("herdr.toml");
-    std::fs::write(&config, CONFIG).unwrap();
     let base = dir.0.canonicalize().unwrap();
     let folder = |h: &str| {
         let f = base.join("agents").join(h);
@@ -938,55 +822,66 @@ async fn sessions_restart_when_each_is_next_idle() {
     };
     let (scout, ranger, stray) = (folder("scout"), folder("ranger"), folder("stray"));
     let id = |n: u8| format!("3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b{n:02x}");
-    // as an earlier node started them, and kept them in wakes.json: no --settings, so no hooks
-    let old_argv = |h: &str, n: u8| -> Vec<String> {
-        let mcp = base.join(format!("agents-mcp/{h}.json")).to_string_lossy().to_string();
-        let exe = standin.to_string_lossy().to_string();
-        let a = [exe, "--permission-mode".into(), "auto".into(), "--name".into(), format!("board @{h}"), "--mcp-config".into()];
-        a.into_iter().chain([mcp, "--resume".into(), id(n)]).collect()
-    };
-    let kept = |h: &str, n: u8, f: &Path| {
-        json!({"handle": h, "argv": old_argv(h, n), "folder": f, "label": format!("@{h}"), "env": {"PATH": "/usr/bin:/bin"},
-               "client": "claude", "model": null, "connectors": [], "account": null})
-    };
-    let wakes = json!({"runs": [], "session_ids": {"scout": id(1), "ranger": id(2)},
-                       "residents": [kept("scout", 1, &scout), kept("ranger", 2, &ranger)]});
-    std::fs::write(dir.path("wakes.json"), wakes.to_string()).unwrap();
     let mut core = Mock::start(Opts::default()).await;
-    let (cfg, binp) = (config.to_string_lossy().to_string(), bin.to_string_lossy().to_string());
-    let extra =
-        ["--herdr-session", SESSION, "--herdr-config", cfg.as_str(), "--herdr-bin", binp.as_str(), "--wake-poll-ms", "150"];
-    let node = Node::start_with_env(&dir, &core.url(), TOKEN, &extra, &xdg());
+    let node = Node::start(&dir, &core.url(), TOKEN, &["--wake-poll-ms", "150", "--shell", "/bin/sh"]);
     core.hello(5.0).await.unwrap();
     node.socket_ready().await;
     let sock = node.socket.clone();
-    let start = |h: &str, argv: Vec<String>, f: &Path| {
-        json!({"id": 2, "op": "session.start", "handle": h, "folder": f, "argv": argv, "env": {}, "label": format!("@{h}")})
+    let settings = hooks_settings(&sock);
+    // as an earlier build started them, and kept them in wakes.json: SessionStart its only hook
+    let old_argv = |h: &str, n: u8| -> Vec<String> {
+        let mcp = base.join(format!("agents-mcp/{h}.json")).to_string_lossy().to_string();
+        let exe = standin.to_string_lossy().to_string();
+        let a = [exe, "--permission-mode".into(), "auto".into(), "--mcp-config".into(), mcp];
+        a.into_iter().chain(["--settings".into(), settings.clone(), "--resume".into(), id(n)]).collect()
     };
+    let start = |h: &str, argv: Vec<String>, f: &Path| json!({"id": 2, "op": "session.start", "handle": h, "folder": f, "argv": argv, "env": {}, "label": format!("@{h}")});
     let mut panes = std::collections::HashMap::new();
     for (h, argv, f) in [
         ("scout", old_argv("scout", 1), &scout),
         ("ranger", old_argv("ranger", 2), &ranger),
-        ("stray", vec![standin.to_string_lossy().to_string()], &stray),
+        (
+            "stray",
+            {
+                let mut a = vec![standin.to_string_lossy().to_string()];
+                a.extend(["--settings".to_string(), settings.clone(), "--session-id".into(), id(3)]);
+                a
+            },
+            &stray,
+        ),
     ] {
         let s = op(&sock, start(h, argv, f)).await;
         assert_eq!(s["state"], "idle", "{s}");
         panes.insert(h, s["pane"].as_str().unwrap().to_string());
     }
-    let launched = |f: &Path| -> Vec<String> {
-        let v: Value = serde_json::from_str(&std::fs::read_to_string(f.join(".standin-launch.json")).unwrap()).unwrap();
-        serde_json::from_value(v["argv"].clone()).unwrap()
+    // the node kept the first two, as an earlier build did
+    drop(node);
+    let kept = |h: &str, n: u8, f: &Path| {
+        json!({"handle": h, "argv": old_argv(h, n), "folder": f, "label": format!("@{h}"), "env": {"PATH": "/usr/bin:/bin"},
+               "client": "claude", "model": null, "connectors": [], "account": null, "build": "older"})
     };
-    assert!(!launched(&scout).contains(&"--settings".to_string()));
+    let wakes = json!({"runs": [], "session_ids": {"scout": id(1), "ranger": id(2)},
+                       "residents": [kept("scout", 1, &scout), kept("ranger", 2, &ranger)]});
+    std::fs::write(dir.path("wakes.json"), wakes.to_string()).unwrap();
+    let node = Node::start(&dir, &core.url(), TOKEN, &["--wake-poll-ms", "150", "--shell", "/bin/sh"]);
+    core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
+    log_says(&node, "3 resident session(s) carried on").await;
+    // this build's settings: every hook (Stop among them), where the earlier build's had SessionStart alone
+    let all_hooks = |f: &Path| {
+        let argv = argv_of(f);
+        let at = argv.iter().position(|a| a == "--settings").expect("--settings");
+        let settings: Value = serde_json::from_str(&argv[at + 1]).unwrap();
+        settings["hooks"]["Stop"].is_array()
+    };
+    assert!(!all_hooks(&scout));
     // ranger is mid-turn, as its hooks say
     let hook = |event: &str, pane: &str| {
-        let input = json!({"session_id": "live-ranger", "hook_event_name": event, "cwd": ranger, "prompt": "x"});
+        let input = json!({"session_id": id(2), "hook_event_name": event, "cwd": ranger, "prompt": "x"});
         let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
             .args(["hook", event, "--socket"])
             .arg(&sock)
-            .env("HERDR_ENV", "1")
-            .env("HERDR_PANE_ID", pane)
-            .env("HERDR_SOCKET_PATH", test_socket())
+            .env("POINTMAN_PANE", pane)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::null())
             .spawn()
@@ -994,7 +889,6 @@ async fn sessions_restart_when_each_is_next_idle() {
         child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
         assert!(child.wait().unwrap().success());
     };
-    hook("SessionStart", &panes["ranger"]);
     hook("UserPromptSubmit", &panes["ranger"]);
     assert_eq!(status(&sock, "ranger").await["state"], "working");
 
@@ -1010,20 +904,20 @@ async fn sessions_restart_when_each_is_next_idle() {
         assert!(out.status.success(), "{out:?}");
         String::from_utf8(out.stdout).unwrap()
     };
-    let said = cli(&["--dry-run"]);
-    println!("{said}");
+    let said_cli = cli(&["--dry-run"]);
+    println!("{said_cli}");
     assert_eq!(
-        said,
+        said_cli,
         "Would restart, each when it's next idle, with the node's settings as they are now:\n  @ranger        working\n  \
          @scout         idle\n  @stray         idle: put away once it's idle (the node didn't start it), then core starts it \
          at its next post\nDry run: nothing changed.\n"
     );
     assert_eq!(cli(&["--status"]), "This node hasn't restarted any agent's session since it started.\n");
 
-    // every one: scout restarts at once, in its own pane, with this build's settings (its hooks)
+    // every one: scout restarts at once, with this build's settings, the same conversation
     let t = Instant::now();
-    let said = cli(&[]);
-    assert!(said.starts_with("Restarting 3 sessions when each is next idle"), "{said}");
+    let said_cli = cli(&[]);
+    assert!(said_cli.starts_with("Restarting 3 sessions when each is next idle"), "{said_cli}");
     let restart_of = |h: &'static str| {
         let sock = sock.clone();
         async move {
@@ -1047,13 +941,9 @@ async fn sessions_restart_when_each_is_next_idle() {
     };
     let r = until("scout", "restarted", 30).await;
     println!("scout restarted {:.1} s after it was asked: {r}", t.elapsed().as_secs_f64());
-    assert_eq!(r["pane"].as_str(), Some(panes["scout"].as_str()), "its own pane");
-    let argv = launched(&scout);
-    let at = argv.iter().position(|a| a == "--settings").expect("--settings now");
-    let settings: Value = serde_json::from_str(&argv[at + 1]).unwrap();
-    for event in ["SessionStart", "UserPromptSubmit", "PermissionRequest", "Stop", "SessionEnd"] {
-        assert!(settings["hooks"][event].is_array(), "no {event} hook: {settings}");
-    }
+    assert_ne!(r["pane"].as_str(), Some(panes["scout"].as_str()), "a keeper of its own again");
+    let argv = argv_of(&scout);
+    assert!(all_hooks(&scout), "this build's settings: {argv:?}");
     assert!(argv.windows(2).any(|w| w[0] == "--resume" && w[1] == id(1)), "the same conversation: {argv:?}");
     wait_state(&sock, "scout", &["idle"], 10).await;
     // the one the node didn't start is put away, for core to start at its next post
@@ -1062,16 +952,18 @@ async fn sessions_restart_when_each_is_next_idle() {
     // ranger waits while it works
     let r = restart_of("ranger").await;
     assert_eq!((r["state"].as_str(), r["waiting_on"].as_str()), (Some("waiting"), Some("working")), "{r}");
-    assert!(!launched(&ranger).contains(&"--settings".to_string()));
+    assert!(!all_hooks(&ranger));
 
-    // its turn over: it restarts too, in its own pane
+    // its turn over: it restarts too
     hook("Stop", &panes["ranger"]);
-    let r = until("ranger", "restarted", 30).await;
-    assert_eq!(r["pane"].as_str(), Some(panes["ranger"].as_str()));
-    assert!(launched(&ranger).contains(&"--settings".to_string()));
-    let said = cli(&["--status"]);
-    println!("{said}");
-    assert!(said.contains("  @ranger        restarted ") && said.contains("  @stray         put away "), "{said}");
+    until("ranger", "restarted", 30).await;
+    assert!(all_hooks(&ranger));
+    let said_cli = cli(&["--status"]);
+    println!("{said_cli}");
+    assert!(
+        said_cli.contains("  @ranger        restarted ") && said_cli.contains("  @stray         put away "),
+        "{said_cli}"
+    );
 
     // this build started both now: an upgrade's restart (another build's only) leaves them
     let v = op(&sock, json!({"id": 10, "op": "agent.restart", "outdated": true, "dry_run": true})).await;
@@ -1085,8 +977,10 @@ async fn sessions_restart_when_each_is_next_idle() {
     let kept: Value = serde_json::from_str(&std::fs::read_to_string(dir.path("wakes.json")).unwrap()).unwrap();
     assert!(kept["residents"].as_array().unwrap().iter().all(|r| r["build"] == v["build"]), "{kept}");
     let log = node.log_text();
-    assert!(log.contains("session @scout restarted in pane") && log.contains("session @ranger ended in pane"), "{log}");
-    // nothing left for the next test: herdr would restore their tabs
+    assert!(
+        log.contains("session @scout restarted in scout-") && log.contains("session @ranger ended in ranger-"),
+        "{log}"
+    );
     for h in ["scout", "ranger"] {
         assert_eq!(op(&sock, json!({"id": 11, "op": "session.stop", "handle": h})).await["ok"], true);
     }

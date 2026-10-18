@@ -400,7 +400,7 @@ pointman agents register nightly --machine mac-m4 --folder ~/Documents/nightly
 ```
 
 **`pointman agents move <name> [--dry-run]`** brings an agent into this node, which detects, wakes and opens only
-the sessions it runs in its own herdr session (MB-418, docs/dev/sessions.md, "Moving a session in"). It says only
+the sessions it runs itself, each in a terminal of its own (MB-418, docs/dev/sessions.md, "Moving a session in"). It says only
 whether the agent lives in the node already and, if not, where it is now; then `Dry run: nothing changed`, or,
 once it's moved, `@agent lives in the node now` (James, thread 8162 [8279]):
 
@@ -417,7 +417,7 @@ $ pointman agents move shipwright
 
 What happens in between: it asks core which conversation the agent is, as you (an owner or admin; macOS asks
 to let `security` read your token). The node finds it in any herdr session on this machine, waits until it's
-idle (never mid-turn, nobody typing in it), ends it there with `/exit` and resumes it in its own herdr session,
+idle (never mid-turn, nobody typing in it), ends it there with `/exit` and resumes it in a terminal of its own,
 its name and conversation kept. One that isn't running is resumed at once (`isn't running`); an agent with no
 conversation starts afresh in its registered folder (`has never run`). It's registered with core where it now
 runs; meanwhile the node holds core's wakes for it, so its conversation never runs twice. "Already lives in the node" means its session is open in the node, or it's
@@ -838,7 +838,9 @@ for this machine and prints `node 0b87249: up to date`, or installs core's build
 `~/.local/bin` as `pointman-node`, with `pointman` linked to it. A service that runs another build (one
 from a checkout) isn't restarted, and `upgrade` says which it runs. With
 `--nodes studio`, studio gets an update job, as Machines' Update button does, when its health says it's
-behind (this node, if `--nodes` names it, goes last). The node's service runs it with `--kinds all`, the build's own list, so a new kind comes with the build;
+behind (this node, if `--nodes` names it, goes last). Whether it's behind is studio's own call, so it's asked to check
+again first (a `health.check` job, waited for up to 30 s): a report from before core's last deploy would say it's up
+to date when it isn't. If it doesn't check again in time, `upgrade` says when its last report was. The node's service runs it with `--kinds all`, the build's own list, so a new kind comes with the build;
 a service file that isn't what `pointman node service install` writes now (an older `--kinds` list, say) is
 written again, keeping its node's name, and loaded. One that's a link (home-manager, Nix) is left as it is.
 

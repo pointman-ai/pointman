@@ -16,7 +16,7 @@ use anyhow::{bail, Context, Result};
 use serde_json::{json, Map, Value};
 use zeroize::Zeroizing;
 
-use super::api::{self, Card, Core};
+use super::api::{Card, Core};
 use super::health::encode;
 
 /// `pm add`'s options for an MCP server: any of them makes `<name>` one.

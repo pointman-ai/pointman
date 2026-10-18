@@ -93,6 +93,8 @@ INPUTS = ("tap", "submit", "select", "scroll_end", "resize", "move", "rank", "op
 # address stays until the spacesheep extension serves pages as panes
 NATIVE = ("thread", "project", "terminal", "inbox", "asset", "page", "extensions")   # project: the Project pane (MB-376);
 # extensions: the apps' extensions manager, on an extension's marketplace page if `listing` names one (thread 9921)
+# an inbox pane's `list`: what it shows, the inbox or Needs you, Machines or Telemetry (James, 5179 [12954])
+LISTS = ("inbox", "needs_you", "machines", "usage")
 
 
 class Refused(Exception):
@@ -1031,6 +1033,9 @@ def check_tree(root, count: list[int]) -> None:
                                                                       pane["listing"])):
                 raise Refused(400, "invalid_request", "layout: an extensions pane names a marketplace page as "
                                                       "publisher/id (pointman-ai/cam), or none for the list")
+            if pane.get("kind") == "inbox" and pane.get("list") not in (None, *LISTS):
+                raise Refused(400, "invalid_request", "layout: an inbox pane's list is one of " + ", ".join(LISTS)
+                              + ", or none for the inbox")
             if pane.get("kind") == "project" and pane.get("project") is not None and not (
                     isinstance(pane["project"], str) and re.fullmatch(r"[A-Z][A-Z0-9]{1,9}", pane["project"])):
                 raise Refused(400, "invalid_request", "layout: a project pane names its project's key (like MB), "

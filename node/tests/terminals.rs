@@ -1,11 +1,10 @@
 //! Terminals and questions from the apps (MB-259), end to end: the real binary against a mock core
-//! (tests/mock) and, for agents' sessions, a stand-in herdr on a socket of its own (never a herdr
-//! anyone uses). Shells are /bin/sh in a scratch folder.
+//! (tests/mock) and, for agents' sessions, a resident session in a keeper of the node's own whose screen the test
+//! draws (tests/fixtures/standin_claude.rs, `--pane`). Shells are /bin/sh in a scratch folder.
 
 mod mock;
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as B64;
@@ -489,19 +488,15 @@ async fn a_shell_stays_while_no_app_looks_and_a_lost_stream_closes_the_rest() {
 #[tokio::test]
 async fn a_session_still_closes_as_idle() {
     let dir = Scratch::new("tsidle");
-    let (herdr, xdg) = serve_herdr(&dir);
-    {
-        let mut h = herdr.lock().unwrap();
-        h.status = "working".into();
-        h.screen = "> ".into();
-    }
     let mut core = Mock::start(Opts::default()).await;
     let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), allow(&dir));
     let args = ["--kinds", "terminal.open", "--machine", MACHINE, "--key-file", &key, "--allow-file", &allow];
-    let more = ["--herdr-session", "fk", "--terminal-idle-secs", "2"];
-    let _node =
-        Node::start_with_env(&dir, &core.url(), TOKEN, &[&args[..], &more[..]].concat(), &[("XDG_CONFIG_HOME", &xdg)]);
+    let more = ["--terminal-idle-secs", "2", "--shell", "/bin/sh"];
+    let node = Node::start(&dir, &core.url(), TOKEN, &[&args[..], &more[..]].concat());
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
+    let pane = scene_session(&dir, &node, "> ").await;
+    hook(&node, &pane, "UserPromptSubmit", json!({}));
     let app = App::new(&dir.path("secret.key"), 11, "session");
     ctl.send(Ctl::Send(json!({"t": "command", "id": 940, "kind": "terminal.open", "params": {
         "terminal": "term_si1", "kind": "session", "handle": "scene", "cols": 80, "rows": 24,
@@ -579,90 +574,90 @@ async fn closing_ends_every_job_the_shell_started() {
     panic!("job {pid} outlived its terminal");
 }
 
-// ------------------------------------------------------------------------------- a stand-in herdr
+// ------------------------------------------------------------------------------- an agent's session
 
-/// One resident session (`@scene`, pane w1:p1) in a herdr that answers as 0.9.0 does.
-#[derive(Default)]
-struct Herdr {
-    status: String,
-    /// The screen: plain, and as pane.read's ansi gives it.
-    screen: String,
-    exited: bool,
-    typed: Vec<String>,
-    keys: Vec<Vec<String>>,
+/// The stand-in (tests/fixtures/standin_claude.rs), compiled into `<dir>/bin/claude`.
+fn standin(dir: &Scratch) -> std::path::PathBuf {
+    let src = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standin_claude.rs");
+    let out = dir.path("bin/claude");
+    std::fs::create_dir_all(out.parent().unwrap()).unwrap();
+    let rustc = std::env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let built = std::process::Command::new(rustc)
+        .args(["--edition", "2021", "-O", "-o"])
+        .arg(&out)
+        .arg(&src)
+        .status()
+        .expect("rustc");
+    assert!(built.success(), "compiling the stand-in");
+    out
 }
 
-type Shared = Arc<Mutex<Herdr>>;
-
-fn pane(h: &Herdr) -> Value {
-    json!({"pane_id": "w1:p1", "terminal_id": "term_x", "workspace_id": "w1", "tab_id": "w1:t1", "focused": true,
-           "agent": "claude", "agent_status": h.status, "revision": 0})
+/// One op on the node's socket.
+async fn op(socket: &Path, v: Value) -> Value {
+    let s = tokio::net::UnixStream::connect(socket).await.unwrap();
+    let (r, mut w) = s.into_split();
+    w.write_all(format!("{v}\n").as_bytes()).await.unwrap();
+    let mut lines = BufReader::new(r).lines();
+    let line = tokio::time::timeout(Duration::from_secs(60), lines.next_line()).await.unwrap().unwrap().unwrap();
+    serde_json::from_str(&line).unwrap()
 }
 
-fn herdr_answer(req: &Value, h: &mut Herdr) -> Value {
-    let p = &req["params"];
-    match req["method"].as_str().unwrap_or_default() {
-        "ping" => json!({"type": "pong", "version": "0.9.0", "protocol": 22}),
-        "session.snapshot" => json!({"type": "session_snapshot", "snapshot": {"version": "0.9.0", "protocol": 22,
-            "workspaces": [{"workspace_id": "w1", "number": 1, "label": "@scene", "focused": true, "pane_count": 1,
-                            "tab_count": 1, "active_tab_id": "w1:t1", "agent_status": h.status}],
-            "tabs": [{"tab_id": "w1:t1", "workspace_id": "w1", "number": 1, "label": "@scene", "focused": true,
-                      "pane_count": 1, "agent_status": h.status}],
-            "panes": [pane(h)], "agents": []}}),
-        "pane.get" => json!({"type": "pane_info", "pane": pane(h)}),
-        "pane.process_info" => {
-            let fg = if h.exited { 100 } else { 200 };
-            json!({"type": "pane_process_info", "process_info": {"pane_id": "w1:p1", "shell_pid": 100,
-                   "foreground_process_group_id": fg, "foreground_processes": [{"pid": 999_999, "name": "claude"}]}})
-        }
-        "pane.read" => {
-            let ansi = p["format"] == "ansi";
-            let text = if ansi {
-                h.screen.replace('\n', "\r\n").replace("Yes", "\x1b[1mYes\x1b[0m")
-            } else {
-                h.screen.clone()
-            };
-            json!({"type": "pane_read", "read": {"pane_id": "w1:p1", "workspace_id": "w1", "tab_id": "w1:t1",
-                   "source": p["source"], "format": if ansi { "ansi" } else { "text" }, "text": text, "revision": 0,
-                   "truncated": false}})
-        }
-        "pane.layout" => json!({"type": "pane_layout", "layout": {"panes": [{"pane_id": "w1:p1", "focused": true,
-                                "rect": {"x": 0, "y": 0, "width": 120, "height": 40}}]}}),
-        "pane.send_text" => {
-            h.typed.push(p["text"].as_str().unwrap_or_default().to_string());
-            json!({"type": "ok"})
-        }
-        "pane.send_keys" => {
-            h.keys.push(p["keys"].as_array().unwrap().iter().map(|k| k.as_str().unwrap().to_string()).collect());
-            json!({"type": "ok"})
-        }
-        other => json!({"id": req["id"], "error": {"code": "unknown_method", "message": other}}),
+const SCENE_SID: &str = "5c1e7e2a-0d4e-4f5a-8b6c-7d8e9f0a1b2c";
+
+/// `@scene`'s resident session, in a keeper of the node's own: the stand-in's `--pane`, showing `screen` (a test
+/// changes it with [`draw`]), idle as its hooks say. Its pane.
+async fn scene_session(dir: &Scratch, node: &Node, screen: &str) -> String {
+    let standin = standin(dir);
+    let folder = dir.path("scene");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::write(folder.join(".standin-screen"), screen).unwrap();
+    let exe = env!("CARGO_BIN_EXE_pointman");
+    let command = format!("'{exe}' hook --socket '{}' SessionStart || true", node.socket.display());
+    let settings = json!({"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": command}]}]}});
+    let argv = json!([standin, "--pane", "--settings", settings.to_string(), "--session-id", SCENE_SID]);
+    let started = op(
+        &node.socket,
+        json!({"id": 1, "op": "session.start", "handle": "scene", "folder": folder, "argv": argv, "env": {}}),
+    )
+    .await;
+    assert_eq!(started["state"], "idle", "{started}\n{}", node.log_text());
+    started["pane"].as_str().unwrap().to_string()
+}
+
+/// What `@scene`'s screen shows from now on.
+fn draw(dir: &Scratch, screen: &str) {
+    std::fs::write(dir.path("scene/.standin-screen"), screen).unwrap();
+}
+
+/// What's been typed into `@scene`'s session.
+fn typed(dir: &Scratch) -> String {
+    String::from_utf8_lossy(&std::fs::read(dir.path("scene/.standin-typed")).unwrap_or_default()).into_owned()
+}
+
+/// What `@scene`'s Claude Code hooks would say: its state.
+fn hook(node: &Node, pane: &str, event: &str, more: Value) {
+    use std::io::Write as _;
+    let mut input = json!({"session_id": SCENE_SID, "hook_event_name": event});
+    for (k, v) in more.as_object().unwrap() {
+        input[k] = v.clone();
     }
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
+        .args(["hook", event, "--socket"])
+        .arg(&node.socket)
+        .env("POINTMAN_PANE", pane)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(input.to_string().as_bytes()).unwrap();
+    assert!(child.wait().unwrap().success());
 }
 
-/// Serves the stand-in at `<dir>/x/herdr/sessions/fk/herdr.sock` (XDG_CONFIG_HOME=<dir>/x).
-fn serve_herdr(dir: &Scratch) -> (Shared, std::path::PathBuf) {
-    let xdg = dir.path("x");
-    let sock_dir = xdg.join("herdr/sessions/fk");
-    std::fs::create_dir_all(&sock_dir).unwrap();
-    let listener = tokio::net::UnixListener::bind(sock_dir.join("herdr.sock")).unwrap();
-    let shared: Shared = Arc::default();
-    let h = shared.clone();
-    tokio::spawn(async move {
-        loop {
-            let Ok((s, _)) = listener.accept().await else { return };
-            let h = h.clone();
-            tokio::spawn(async move {
-                let (r, mut w) = s.into_split();
-                let Ok(Some(line)) = BufReader::new(r).lines().next_line().await else { return };
-                let req: Value = serde_json::from_str(&line).unwrap();
-                let out = herdr_answer(&req, &mut h.lock().unwrap());
-                let out = if out.get("error").is_some() { out } else { json!({"id": req["id"], "result": out}) };
-                let _ = w.write_all(format!("{out}\n").as_bytes()).await;
-            });
-        }
-    });
-    (shared, xdg)
+async fn state_of(node: &Node) -> String {
+    op(&node.socket, json!({"id": 2, "op": "session.status", "handle": "scene"})).await["state"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
 }
 
 const ASKING: &str = "⏺ Checking the login.
@@ -678,41 +673,53 @@ const ASKING: &str = "⏺ Checking the login.
    3. No, and tell Claude what to do differently (esc)
 ";
 
-/// The node on the stand-in herdr, with `kinds` and its allowlist.
-fn node_on_herdr(dir: &Scratch, core: &Mock, xdg: &Path, kinds: &str, allow: &str) -> Node {
+/// The node for an agent's session, with `kinds` and its allowlist.
+fn node_for_sessions(dir: &Scratch, core: &Mock, kinds: &str, allow: &str) -> Node {
     let key = dir.path("secret.key").to_string_lossy().into_owned();
-    Node::start_with_env(
+    Node::start(
         dir,
         &core.url(),
         TOKEN,
-        &["--kinds", kinds, "--machine", MACHINE, "--key-file", &key, "--allow-file", allow, "--herdr-session", "fk"],
-        &[("XDG_CONFIG_HOME", xdg)],
+        &["--kinds", kinds, "--machine", MACHINE, "--key-file", &key, "--allow-file", allow, "--shell", "/bin/sh"],
     )
 }
 
-fn answer(job: i64, question: &str, key: &str) -> Value {
+fn answer(job: i64, question: &str, pane: &str, key: &str) -> Value {
     json!({"t": "command", "id": job, "kind": "session.answer", "params": {
-        "question": question, "handle": "scene", "pane": "w1:p1", "key": key}})
+        "question": question, "handle": "scene", "pane": pane, "key": key}})
 }
 
 #[tokio::test]
 async fn questions_become_cards_and_answers_choose_on_screen() {
     let dir = Scratch::new("tq");
-    let (herdr, xdg) = serve_herdr(&dir);
-    {
-        let mut h = herdr.lock().unwrap();
-        h.status = "blocked".into();
-        h.screen = ASKING.into();
-    }
     let mut core = Mock::start(Opts::default()).await;
     let allow = allow_with(&dir, false);
-    let node = node_on_herdr(&dir, &core, &xdg, "terminal.open,session.answer", &allow);
+    let node = node_for_sessions(&dir, &core, "terminal.open,session.answer", &allow);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
+    let pane = scene_session(&dir, &node, ASKING).await;
+    hook(&node, &pane, "PermissionRequest", json!({"tool_name": "Bash"}));
+    // what it asks, once a question is drawn: blocked, as its hooks say
+    let ask = |screen: &str| {
+        draw(&dir, screen);
+        std::thread::sleep(Duration::from_millis(300));
+        hook(&node, &pane, "PermissionRequest", json!({"tool_name": "Bash"}));
+    };
+    let typed_now = || async {
+        for _ in 0..40 {
+            let t = typed(&dir);
+            if !t.is_empty() {
+                return t;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        typed(&dir)
+    };
 
     // off unless this machine says so (shipwright's review, B5): nothing goes to core, nothing's typed
     tokio::time::sleep(Duration::from_millis(2000)).await;
     assert!(core.history.lock().unwrap().iter().all(|f| f["path"] != "/v1/node/questions"));
-    ctl.send(Ctl::Send(answer(800, "q_1", "1"))).unwrap();
+    ctl.send(Ctl::Send(answer(800, "q_1", &pane, "1"))).unwrap();
     assert!(report(&mut core, 800).await["message"].as_str().unwrap().contains("questions = true"));
     allow_with(&dir, true);
 
@@ -721,7 +728,7 @@ async fn questions_become_cards_and_answers_choose_on_screen() {
         core.call(10.0, |f| f["path"] == "/v1/node/questions").await.unwrap_or_else(|| panic!("{}", node.log_text()));
     let q = &posted["body"];
     // the agent, which has one session: core posts it where the agent is at work
-    assert_eq!((q["handle"].clone(), q["pane"].clone()), (json!("scene"), json!("w1:p1")));
+    assert_eq!((q["handle"].clone(), q["pane"].clone()), (json!("scene"), json!(pane)));
     assert!(q.get("thread").is_none(), "{q}");
     assert_eq!(q["kind"], "permission");
     assert_eq!(q["text"], "Bash command\n\n  gh auth status\n\nDo you want to proceed?");
@@ -736,38 +743,35 @@ async fn questions_become_cards_and_answers_choose_on_screen() {
     let qid = "q_1";
 
     // an answer that isn't an option, one that would stop it asking, or one for another question: nothing typed
-    ctl.send(Ctl::Send(answer(801, qid, "9"))).unwrap();
+    ctl.send(Ctl::Send(answer(801, qid, &pane, "9"))).unwrap();
     assert!(report(&mut core, 801).await["message"].as_str().unwrap().contains("isn't one of"));
-    ctl.send(Ctl::Send(answer(807, qid, "2"))).unwrap();
+    ctl.send(Ctl::Send(answer(807, qid, &pane, "2"))).unwrap();
     assert!(report(&mut core, 807).await["message"].as_str().unwrap().contains("would stop it asking"));
-    ctl.send(Ctl::Send(answer(802, "q_99", "1"))).unwrap();
+    ctl.send(Ctl::Send(answer(802, "q_99", &pane, "1"))).unwrap();
     assert!(report(&mut core, 802).await["message"].as_str().unwrap().contains("isn't open"));
-    assert!(herdr.lock().unwrap().keys.is_empty());
+    assert!(typed(&dir).is_empty());
 
     // two taps at once: one is typed, a tap on "No" (down twice, then Enter), and the other is refused
-    ctl.send(Ctl::Send(answer(803, qid, "3"))).unwrap();
-    ctl.send(Ctl::Send(answer(804, qid, "1"))).unwrap();
+    ctl.send(Ctl::Send(answer(803, qid, &pane, "3"))).unwrap();
+    ctl.send(Ctl::Send(answer(804, qid, &pane, "1"))).unwrap();
     let (a, b) = (report(&mut core, 803).await, report(&mut core, 804).await);
     assert_eq!([&a["status"], &b["status"]].iter().filter(|s| **s == "done").count(), 1, "{a} {b}");
     let refused = if a["status"] == "done" { &b } else { &a };
     assert!(refused["message"].as_str().unwrap().contains("answered already"), "{refused}");
-    assert_eq!(herdr.lock().unwrap().keys.len(), 1, "typed once");
+    let once = typed_now().await;
+    assert!(once == "\x1b[B\x1b[B\r" || once == "\r", "typed once, as the keys choose: {once:?}");
 
     // it stops asking: an answered card isn't marked gone
-    herdr.lock().unwrap().status = "working".into();
+    hook(&node, &pane, "PostToolUse", json!({"tool_name": "Bash"}));
     tokio::time::sleep(Duration::from_millis(2000)).await;
     assert!(core.history.lock().unwrap().iter().all(|f| f["path"] != format!("/v1/node/questions/{qid}")));
 
-    // a new question, and it's answered in herdr instead: gone
-    {
-        let mut h = herdr.lock().unwrap();
-        h.status = "blocked".into();
-        h.screen = ASKING.replace("gh auth status", "ls ~");
-    }
+    // a new question, and it's answered at the machine instead: gone
+    ask(&ASKING.replace("gh auth status", "ls ~"));
     let posted = core.call(10.0, |f| f["path"] == "/v1/node/questions").await.unwrap();
     assert!(posted["body"]["text"].as_str().unwrap().contains("ls ~"));
     tokio::time::sleep(Duration::from_millis(300)).await;
-    herdr.lock().unwrap().status = "idle".into();
+    hook(&node, &pane, "Stop", json!({}));
     let gone = core
         .call(10.0, |f| f["path"] == "/v1/node/questions/q_2")
         .await
@@ -775,19 +779,16 @@ async fn questions_become_cards_and_answers_choose_on_screen() {
     assert_eq!((gone["method"].clone(), gone["body"].clone()), (json!("PATCH"), json!({"state": "gone"})));
 
     // another: an answer for it after the screen changed types nothing
-    {
-        let mut h = herdr.lock().unwrap();
-        h.status = "blocked".into();
-        h.screen = ASKING.replace("gh auth status", "rm -rf build");
-    }
+    ask(&ASKING.replace("gh auth status", "rm -rf build"));
     core.call(10.0, |f| f["path"] == "/v1/node/questions").await.unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
-    herdr.lock().unwrap().screen = ASKING.replace("gh auth status", "rm -rf /");
-    ctl.send(Ctl::Send(answer(805, "q_3", "1"))).unwrap();
+    draw(&dir, &ASKING.replace("gh auth status", "rm -rf /"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    ctl.send(Ctl::Send(answer(805, "q_3", &pane, "1"))).unwrap();
     let r = report(&mut core, 805).await;
     let m = r["message"].as_str().unwrap();
     assert!(m.contains("changed") || m.contains("isn't open"), "{r}");
-    assert_eq!(herdr.lock().unwrap().keys.len(), 1, "nothing more typed");
+    assert_eq!(typed(&dir), once, "nothing more typed");
 
     // switched off: what's on a card is gone
     let next = core.call(10.0, |f| f["path"] == "/v1/node/questions").await.unwrap();
@@ -802,32 +803,30 @@ async fn questions_become_cards_and_answers_choose_on_screen() {
 #[tokio::test]
 async fn a_session_is_watched_then_typed_into_after_keys_on() {
     let dir = Scratch::new("tsess");
-    let (herdr, xdg) = serve_herdr(&dir);
-    {
-        let mut h = herdr.lock().unwrap();
-        h.status = "working".into();
-        h.screen = "⏺ Reading the files\n  Yes, three of them\n> ".into();
-    }
     let mut core = Mock::start(Opts::default()).await;
     let allow = allow(&dir);
-    let node = node_on_herdr(&dir, &core, &xdg, "terminal.open", &allow);
+    let node = node_for_sessions(&dir, &core, "terminal.open", &allow);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
+    let pane = scene_session(&dir, &node, "⏺ Reading the files\n  \x1b[1mYes\x1b[0m, three of them\n> ").await;
+    hook(&node, &pane, "UserPromptSubmit", json!({}));
     let mut app = App::new(&dir.path("secret.key"), 9, "session");
     // the agent's one session here
     ctl.send(Ctl::Send(json!({"t": "command", "id": 901, "kind": "terminal.open", "params": {
         "terminal": "term_w1", "kind": "session", "handle": "scene", "cols": 80, "rows": 24,
         "sealed_key": app.sealed, "keys": true}})))
         .unwrap();
-    // the pane's own size, not the app's
+    // the session's own size, not the app's
     let opened = ctl_frame(&mut core, "term_w1", "opened", 5.0).await;
     assert_eq!((opened["cols"].clone(), opened["rows"].clone()), (json!(120), json!(40)));
 
     // the whole screen first, colours and all
     let mut screen = Screen::new();
-    screen.until(&mut core, &app, "term_w1", "\x1b[2;1H  \x1b[1mYes\x1b[0m, three of them", 5.0).await.unwrap();
+    screen.until(&mut core, &app, "term_w1", ", three of them", 5.0).await.unwrap();
     assert!(screen.out.starts_with("\x1b[?25l\x1b[0m\x1b[2J\x1b[1;1H⏺ Reading the files"), "{:?}", screen.out);
+    assert!(screen.out.contains("\x1b[2;1H  \x1b[1mYes"), "bold as it was drawn: {:?}", screen.out);
     // then only the row that changed
-    herdr.lock().unwrap().screen = "⏺ Reading the files\n  Done.\n> ".into();
+    draw(&dir, "⏺ Reading the files\n  Done.\n> ");
     let before = screen.out.len();
     screen.until(&mut core, &app, "term_w1", "Done.", 5.0).await.unwrap();
     assert_eq!(&screen.out[before..], "\x1b[2;1H\x1b[0m\x1b[2K  Done.\x1b[0m");
@@ -835,7 +834,7 @@ async fn a_session_is_watched_then_typed_into_after_keys_on() {
     // read-only: keys go nowhere until the opener takes them (the open's keys: true doesn't count)
     ctl.send(Ctl::Send(app.frame("term_w1", "no\r"))).unwrap();
     tokio::time::sleep(Duration::from_millis(400)).await;
-    assert!(herdr.lock().unwrap().typed.is_empty());
+    assert!(typed(&dir).is_empty());
     ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": "term_w1", "op": "keys", "on": true}))).unwrap();
     ctl.send(Ctl::Send(app.frame("term_w1", "hi\x1b[A\r"))).unwrap();
     // a character split across two frames arrives whole
@@ -843,22 +842,28 @@ async fn a_session_is_watched_then_typed_into_after_keys_on() {
     ctl.send(Ctl::Send(app.frame_bytes("term_w1", &e[..1]))).unwrap();
     ctl.send(Ctl::Send(app.frame_bytes("term_w1", &e[1..]))).unwrap();
     for _ in 0..40 {
-        if herdr.lock().unwrap().typed.len() >= 2 {
+        if typed(&dir).ends_with('é') {
             break;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;
     }
-    assert_eq!(herdr.lock().unwrap().typed, ["hi\x1b[A\r", "é"], "keys as the keyboard sends them");
+    assert_eq!(typed(&dir), "hi\x1b[A\ré", "keys as the keyboard sends them");
 
-    // the session ends: typing stops (the pane is a shell now), and the terminal closes
-    herdr.lock().unwrap().exited = true;
+    // the session ends: typing stops, and the terminal closes
+    std::fs::write(dir.path("scene/.standin-exit"), "").unwrap();
+    for _ in 0..50 {
+        if state_of(&node).await == "exited" {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
     ctl.send(Ctl::Send(app.frame("term_w1", "rm -rf ~\r"))).unwrap();
     let closed = ctl_frame(&mut core, "term_w1", "closed", 8.0).await;
     assert_eq!(closed["reason"], "the agent's session ended");
-    assert_eq!(herdr.lock().unwrap().typed.len(), 2, "nothing typed into the shell");
+    assert_eq!(typed(&dir), "hi\x1b[A\ré", "nothing typed after it ended");
     let done = report(&mut core, 901).await;
     assert_eq!(done["status"], "done", "{done}");
-    assert_eq!((done["result"]["handle"].clone(), done["result"]["pane"].clone()), (json!("scene"), json!("w1:p1")));
+    assert_eq!((done["result"]["handle"].clone(), done["result"]["pane"].clone()), (json!("scene"), json!(pane)));
     assert!(done["result"].get("thread").is_none(), "{done}");
     let log = node.log_text();
     assert!(!log.contains("Reading the files") && !log.contains("hi\x1b"), "{log}");
@@ -1082,37 +1087,40 @@ async fn shells_open_only_when_a_pinned_device_signs() {
 #[tokio::test]
 async fn answers_need_a_pinned_devices_signature() {
     let dir = Scratch::new("tsigq");
-    let (herdr, xdg) = serve_herdr(&dir);
-    {
-        let mut h = herdr.lock().unwrap();
-        h.status = "blocked".into();
-        h.screen = ASKING.into();
-    }
     let mut core = Mock::start(Opts::default()).await;
     let phone = Phone::new(21);
     let allow = pinned(&dir, true, &[&phone]);
-    let _node = node_on_herdr(&dir, &core, &xdg, "session.answer", &allow);
+    let node = node_for_sessions(&dir, &core, "session.answer", &allow);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
+    let pane = scene_session(&dir, &node, ASKING).await;
+    hook(&node, &pane, "PermissionRequest", json!({"tool_name": "Bash"}));
     core.call(10.0, |f| f["path"] == "/v1/node/questions").await.unwrap();
     let pay = |key: &str, n: u32| {
         json!({"op": "session.answer", "ws": "ws_1", "machine": MACHINE, "ts": unix_now(),
-               "nonce": format!("{n:032x}"), "question": "q_1", "pane": "w1:p1", "key": key})
+               "nonce": format!("{n:032x}"), "question": "q_1", "pane": pane, "key": key})
     };
-    ctl.send(Ctl::Send(answer(1301, "q_1", "1"))).unwrap();
+    ctl.send(Ctl::Send(answer(1301, "q_1", &pane, "1"))).unwrap();
     assert!(report(&mut core, 1301).await["message"]
         .as_str()
         .unwrap()
         .contains("only when one of your devices signs"));
-    let mut cmd = answer(1302, "q_1", "1");
+    let mut cmd = answer(1302, "q_1", &pane, "1");
     cmd["params"]["signed"] = phone.sign(&pay("3", 1));
     ctl.send(Ctl::Send(cmd)).unwrap();
     assert!(report(&mut core, 1302).await["message"].as_str().unwrap().contains("doesn't match the request (key)"));
-    assert!(herdr.lock().unwrap().keys.is_empty());
-    let mut cmd = answer(1303, "q_1", "3");
+    assert!(typed(&dir).is_empty());
+    let mut cmd = answer(1303, "q_1", &pane, "3");
     cmd["params"]["signed"] = phone.sign(&pay("3", 2));
     ctl.send(Ctl::Send(cmd)).unwrap();
     assert_eq!(report(&mut core, 1303).await["status"], "done");
-    assert_eq!(herdr.lock().unwrap().keys, [["down", "down", "enter"]]);
+    for _ in 0..40 {
+        if typed(&dir).ends_with('\r') {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    assert_eq!(typed(&dir), "\x1b[B\x1b[B\r", "down, down, enter");
 }
 
 /// "One check per device" (terminals-signing.md): a device that isn't pinned here opens a shell once core
@@ -2440,12 +2448,12 @@ async fn a_shell_core_wont_take_back_is_closed() {
 #[tokio::test]
 async fn a_session_terminal_outlives_its_node() {
     let dir = Scratch::new("tsessk");
-    let (herdr, xdg) = serve_herdr(&dir);
-    herdr.lock().unwrap().screen = "one\ntwo\n> ".into();
     let mut core = Mock::start(Opts { term_resume: Some(60.0), ..Opts::default() }).await;
     let allow = allow(&dir);
-    let mut first = node_on_herdr(&dir, &core, &xdg, "terminal.open", &allow);
+    let mut first = node_for_sessions(&dir, &core, "terminal.open", &allow);
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    first.socket_ready().await;
+    scene_session(&dir, &first, "one\ntwo\n> ").await;
     let (id, byte) = ("term_w2", 81u8);
     let mut app = App::new(&dir.path("secret.key"), byte, "session");
     ctl.send(Ctl::Send(json!({"t": "command", "id": 905, "kind": "terminal.open", "params": {
@@ -2456,11 +2464,11 @@ async fn a_session_terminal_outlives_its_node() {
     ctl.send(Ctl::Send(json!({"t": "term_ctl", "id": id, "op": "keys", "on": true}))).unwrap();
     tokio::time::sleep(Duration::from_millis(300)).await;
 
-    // the node stops; the next one claims the session's terminal, draws it whole under epoch 1's key, and
-    // its keys are still on
+    // the node stops; the session's keeper keeps it, and the next node carries on with both: it claims the
+    // session's terminal, draws it whole under epoch 1's key, and its keys are still on
     unsafe { libc::kill(first.child.id() as i32, libc::SIGTERM) };
     first.exited(10.0).await;
-    let second = node_on_herdr(&dir, &core, &xdg, "terminal.open", &allow);
+    let second = node_for_sessions(&dir, &core, "terminal.open", &allow);
     let (_, _, _, ctl) = core.hello(10.0).await.expect("the next node");
     assert_eq!(claim(&mut core, 10.0).await["terminals"], json!([{"id": id, "epoch": 1}]));
     app.enter_epoch(&[byte; 32], 1);
@@ -2469,7 +2477,7 @@ async fn a_session_terminal_outlives_its_node() {
     assert!(screen.out.starts_with("\x1b[?25l\x1b[0m\x1b[2J"), "drawn whole: {:?}", screen.out);
     ctl.send(Ctl::Send(app.frame(id, "ok\r"))).unwrap();
     for _ in 0..40 {
-        if herdr.lock().unwrap().typed.iter().any(|t| t == "ok\r") {
+        if typed(&dir).contains("ok\r") {
             return;
         }
         tokio::time::sleep(Duration::from_millis(50)).await;

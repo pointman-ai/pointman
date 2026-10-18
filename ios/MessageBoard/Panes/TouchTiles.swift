@@ -195,6 +195,17 @@ final class TouchTiles: TileTree {
         if stacked { stackShown = true }
     }
 
+    /// Inbox, Needs you, Machines or Telemetry (James, thread 5179 [12954]): the Inbox tile showing it, brought forward,
+    /// else a new one where there's room, in front (on the iPhone the stack comes up on it).
+    func openList(_ list: PanelList) {
+        if let there = tree.leaves.first(where: { $0.content?.shownList == list }) {
+            focus(there.id)
+        } else {
+            newPane(.list(list))
+        }
+        if stacked { stackShown = true }
+    }
+
     /// A sign-in's page, once its value is stored (James, Rota thread 8028): each page tile showing that link
     /// closes.
     func closePages(showing link: String) {
@@ -419,13 +430,29 @@ extension TouchTiles {
     /// Hooks these panels up to the app: who you are, and where you are.
     func connect(_ model: AppModel) {
         me = { [weak model] in model?.me?.handle }
+        #if os(iOS)
+        // the iPad's sidebar, Today's rings and ⌘1/⌘3: the lists as tiles (James, thread 5179 [12954])
+        model.openTile = { [weak self] tab in
+            switch tab {
+            case .needsYou: self?.openList(.needsYou)
+            case .inbox: self?.openList(.inbox)
+            case .mac: self?.openList(.machines)
+            case .extensions: self?.openExtensions(nil)
+            case .today, .board, .projects: break
+            }
+        }
+        #endif
         inThread = { [weak self, weak model] agent, beside in
             guard let self, let model else { return false }
             let viewing: Int?
             if self.stackShown {
                 viewing = self.focusedPanel?.content?.kind == .thread ? self.focusedPanel?.content?.thread : nil
             } else {
+                #if os(iOS)
+                viewing = model.paths[model.listSheet ?? model.tab]?.last?.threadID      // a list's sheet is in front
+                #else
                 viewing = model.paths[model.tab]?.last?.threadID
+                #endif
             }
             return Self.inAgentsThread(agent, beside: beside, viewing: viewing, present: viewing.flatMap { model.threadPresent[$0] } ?? [])
         }

@@ -9413,6 +9413,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/side_of`.
             internal var sideOf: Swift.String?
+            /// a /spawn or /despawn (kind spawn): the apps draw it as a small card that follows the agent's state (MB-285)
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/spawn`.
+            internal var spawn: Components.Schemas.SpawnOut?
             /// - Remark: Generated from `#/components/schemas/PostOut/text`.
             internal var text: Swift.String
             /// - Remark: Generated from `#/components/schemas/PostOut/thread`.
@@ -9443,6 +9447,7 @@ extension Components {
             ///   - secretRequest: an agent asking for a secret (request_secret): {name, why, by, status: open | stored, stored_by}; the apps draw it as a card with Add it
             ///   - side: a side thread's root (one reply or more): its line under the post
             ///   - sideOf: the main-stream post whose side thread it's in; none: the thread's main stream
+            ///   - spawn: a /spawn or /despawn (kind spawn): the apps draw it as a small card that follows the agent's state (MB-285)
             ///   - text:
             ///   - thread:
             internal init(
@@ -9469,6 +9474,7 @@ extension Components {
                 secretRequest: Components.Schemas.PostOut.SecretRequestPayload? = nil,
                 side: Components.Schemas.SideOut? = nil,
                 sideOf: Swift.String? = nil,
+                spawn: Components.Schemas.SpawnOut? = nil,
                 text: Swift.String,
                 thread: Swift.String
             ) {
@@ -9495,6 +9501,7 @@ extension Components {
                 self.secretRequest = secretRequest
                 self.side = side
                 self.sideOf = sideOf
+                self.spawn = spawn
                 self.text = text
                 self.thread = thread
             }
@@ -9522,6 +9529,7 @@ extension Components {
                 case secretRequest = "secret_request"
                 case side
                 case sideOf = "side_of"
+                case spawn
                 case text
                 case thread
             }
@@ -11445,6 +11453,89 @@ extension Components {
                 case device
                 case payload
                 case signature
+            }
+        }
+        /// A /spawn or /despawn in a thread, drawn as a card (spawning.py keeps it on the post).
+        ///
+        /// - Remark: Generated from `#/components/schemas/SpawnOut`.
+        internal struct SpawnOut: Codable, Hashable, Sendable {
+            /// who spawned or despawned it (handle)
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnOut/by`.
+            internal var by: Swift.String?
+            /// the folder it works in
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnOut/dir`.
+            internal var dir: Swift.String?
+            /// the agent
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnOut/handle`.
+            internal var handle: Swift.String
+            /// what the type reads as (Claude Code)
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnOut/label`.
+            internal var label: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/SpawnOut/machine`.
+            internal var machine: Swift.String?
+            /// why it couldn't start
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnOut/note`.
+            internal var note: Swift.String?
+            /// spawning | ready | failed | despawned
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnOut/status`.
+            internal var status: Swift.String
+            /// what it was spawned to do, if anything
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnOut/task`.
+            internal var task: Swift.String?
+            /// claude | codex | gemini
+            ///
+            /// - Remark: Generated from `#/components/schemas/SpawnOut/type`.
+            internal var _type: Swift.String?
+            /// Creates a new `SpawnOut`.
+            ///
+            /// - Parameters:
+            ///   - by: who spawned or despawned it (handle)
+            ///   - dir: the folder it works in
+            ///   - handle: the agent
+            ///   - label: what the type reads as (Claude Code)
+            ///   - machine:
+            ///   - note: why it couldn't start
+            ///   - status: spawning | ready | failed | despawned
+            ///   - task: what it was spawned to do, if anything
+            ///   - _type: claude | codex | gemini
+            internal init(
+                by: Swift.String? = nil,
+                dir: Swift.String? = nil,
+                handle: Swift.String,
+                label: Swift.String? = nil,
+                machine: Swift.String? = nil,
+                note: Swift.String? = nil,
+                status: Swift.String,
+                task: Swift.String? = nil,
+                _type: Swift.String? = nil
+            ) {
+                self.by = by
+                self.dir = dir
+                self.handle = handle
+                self.label = label
+                self.machine = machine
+                self.note = note
+                self.status = status
+                self.task = task
+                self._type = _type
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case by
+                case dir
+                case handle
+                case label
+                case machine
+                case note
+                case status
+                case task
+                case _type = "type"
             }
         }
         /// - Remark: Generated from `#/components/schemas/SprintOut`.

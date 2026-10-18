@@ -210,6 +210,18 @@ final class Panels: TileTree {
         open(PanelContent(kind: .extensions, listing: listing))
     }
 
+    /// An Inbox panel showing `list` (James, thread 5179 [12954]): the one showing it takes the focus, else a new one
+    /// where there's room.
+    func openList(_ list: PanelList) {
+        if let there = tree.leaves.first(where: { $0.content?.shownList == list }) {
+            if zoomed != nil { zoomed = nil }
+            focus(there.id)
+            persist()
+            return
+        }
+        open(.list(list))
+    }
+
     // MARK: splitting, closing, moving
 
     /// A panel opened with no side named (⌘D's New Panel, a terminal, a page, an extension's pane, Open in a

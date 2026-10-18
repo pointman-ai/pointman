@@ -511,3 +511,31 @@ def test_an_agent_that_has_spoken_stays_when_a_run_fails(world):
     _run_fails(world, open_run(world["data"], "scene", card), MODEL_ERROR)
     assert "scene" in [m["handle"] for m in c.get("/api/members", headers=james).json()]
     assert not [r for r in c.get("/api/requests", headers=mac).json() if r["kind"] == "despawn"]
+
+
+def test_v1_posts_carry_the_spawn_card(world):
+    """MB-285 (James, thread 649 [4406]): /v1 posts of kind spawn carry the card, so the apps draw it
+    (they drew the post's text once they moved to /v1), and it follows the agent: spawning, ready,
+    failed, despawned. Other posts have none."""
+    c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
+    posts = lambda: {p["id"]: p for p in c.get(f"/v1/workspaces/ws_1/threads/thr_{tid}/posts?limit=50",
+                                                headers=james).json()["items"]}
+    mid = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn helper codex studio ~/work/helper\nwrite the docs"},
+                 headers=james).json()["id"]
+    card = posts()[f"post_{mid}"]
+    assert card["kind"] == "spawn"
+    assert card["spawn"] == {"handle": "helper", "type": "codex", "label": card["spawn"]["label"], "machine": "studio",
+                             "dir": "~/work/helper", "status": "spawning", "by": "james", "task": "write the docs",
+                             "note": None}
+    assert card["spawn"]["label"]
+    assert all(p["spawn"] is None for p in posts().values() if p["kind"] != "spawn")
+    node.take("spawn")                                 # studio's node sets it up
+    assert posts()[f"post_{mid}"]["spawn"]["status"] == "ready"
+    gone = c.post(f"/api/threads/{tid}/posts", json={"body": "/despawn helper"}, headers=james).json()["id"]
+    despawned = posts()[f"post_{gone}"]["spawn"]
+    assert (despawned["handle"], despawned["status"], despawned["by"]) == ("helper", "despawned", "james")
+    # a failed one says why
+    bad = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james).json()["id"]
+    node.take("spawn", fail="Codex CLI agents don't run on this node: it runs Claude Code only")
+    failed = posts()[f"post_{bad}"]["spawn"]
+    assert failed["status"] == "failed" and "runs Claude Code only" in failed["note"]

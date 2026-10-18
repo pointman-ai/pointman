@@ -18,11 +18,12 @@ from types import SimpleNamespace
 
 from fastapi import APIRouter, Depends, Query, Request
 
-from .. import board, decisions
+from .. import board, decisions, replies
 from .. import needs as needs_records
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, workspace
-from .conversations import actor, list_channels, needs_you_items, posts_out, present_out, status_out
+from .conversations import (actor, follows_out, list_channels, needs_you_items, posts_out, present_out, side_out,
+                            status_out)
 from .models import EventCounts, EventOut, EventPage, ThemesVersion, TodayUpdated
 from .needs import record_out
 
@@ -126,6 +127,15 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
             work[(ws, decode("member", row.agent.id))].append(row)
     items = items_by_id(c, list({r["subject"] for r in rows if r["kind"] in ("item.created", "item.updated")}
                                 | {int(m.item[5:]) for m in moves.values()}))
+    # side.updated and follow.updated: each root's side thread, and the reader's follow, as they are now
+    side_ids = list({r["subject"] for r in rows if r["kind"] in ("side.updated", "follow.updated")})
+    side_rows = {r["id"]: r for r in c.execute(f"SELECT * FROM messages WHERE id IN ({','.join('?' * len(side_ids))})",
+                                               side_ids)} if side_ids else {}
+    sides = replies.sides(c, member_id, list(side_rows.values()))
+    followed = {}
+    if wanted := [i for i in {r["subject"] for r in rows if r["kind"] == "follow.updated"}]:
+        found = [f for i in wanted for f in replies.follows(c, member_id, root_id=i)]
+        followed = {decode("post", o.root.id): o for o in follows_out(c, ctx, member_id, found)}
     roots = {}
     for r in rows:      # deleted posts' threads, which their post no longer gives
         if r["kind"] == "post.deleted":
@@ -203,6 +213,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
             thread = int(post.thread[4:])
         elif r["kind"] == "post.deleted" and roots.get(r["subject"]):
             thread = roots[r["subject"]][0]
+        elif r["subject"] in side_rows and r["kind"] in ("side.updated", "follow.updated"):
+            thread = side_rows[r["subject"]]["thread_id"] or r["subject"]
         else:
             thread = None
         out.append(EventOut(cursor=encode("event", r["id"]), type=r["kind"], at=iso(r["at"]),
@@ -245,7 +257,12 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             needs_you=needs.get(r["workspace_id"]) if r["kind"] == "needs_you.changed" else None,
                             needs_records=records.get(r["workspace_id"]) if r["kind"] == "needs_you.changed" else None,
                             today=TodayUpdated(sections=[s for s, bit in TODAY_BITS.items() if r["subject"] & bit],
-                                               version=r["id"]) if r["kind"] == "today.updated" else None))
+                                               version=r["id"]) if r["kind"] == "today.updated" else None,
+                            root=encode("post", r["subject"]) if r["kind"] in ("side.updated", "follow.updated")
+                            else None,
+                            side=side_out(sides[r["subject"]]) if r["kind"] == "side.updated" and r["subject"] in sides
+                            else None,
+                            follow=followed.get(r["subject"]) if r["kind"] == "follow.updated" else None))
     return out
 
 

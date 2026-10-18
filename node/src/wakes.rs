@@ -69,7 +69,7 @@ pub const PERMISSION_MODES: [&str; 4] = ["auto", "default", "acceptEdits", "plan
 /// RESIDENT_GRACE).
 pub const GRACE_SECS: f64 = 30.0;
 
-/// The PATH a session gets (herdr's panes start with a bare one): `~/.local/bin` for `mb` and
+/// The PATH a session gets (before your shell's start-up files add to it): `~/.local/bin` for `mb` and
 /// `pointman-node`, NixOS's profiles where they're there (it has no `ls` or `tail` in /usr/bin or /bin;
 /// ttydirect, thread 6653 [7468]), and the usual places, Homebrew's included.
 pub fn session_path() -> String {
@@ -380,7 +380,7 @@ pub struct Wake {
     pub mcp_records: Vec<crate::mcp_records::Record>,
     /// Claude Code permission rules a person granted it (agent_registry.rule_problem): its runs may do these.
     pub permissions: Vec<String>,
-    /// A resident agent's session lives in a herdr pane; any other's runs as `claude -p` and ends with
+    /// A resident agent's session lives in a terminal the node runs; any other's runs as `claude -p` and ends with
     /// its turn (runs.rs). Cores before that only woke resident ones, so it's resident unless it says.
     pub resident: bool,
 }
@@ -849,7 +849,7 @@ fn is_rule(line: &str) -> bool {
 #[derive(Serialize, Deserialize, Default)]
 struct Kept {
     runs: Vec<Run>,
-    /// The session id each agent was woken with, for reports when herdr hasn't one.
+    /// The session id each agent was woken with, for reports when its hooks haven't said one.
     #[serde(default)]
     session_ids: BTreeMap<String, String>,
     /// How each resident session was started, to start it again on another account.
@@ -885,6 +885,15 @@ struct Launched {
     /// made again from these whenever it starts again (a restart, or a move to another account).
     #[serde(default)]
     records: Vec<crate::mcp_records::Record>,
+    /// Whether it was running when the node last saw it: false once it ended on its own (`/exit`), so the node
+    /// doesn't bring it back at start ([`Waker::resume_at_start`]). Stopped, despawned or moved away, it isn't
+    /// kept at all.
+    #[serde(default = "yes")]
+    running: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl Launched {
@@ -1533,7 +1542,7 @@ impl Waker {
             handle: wake.handle.clone(),
             argv: resume_argv(&argv),
             folder: folder.to_string_lossy().into_owned(),
-            label: sessions::tab_label(&wake.handle),
+            label: sessions::session_label(&wake.handle),
             env: base.clone(),
             client: wake.client.clone(),
             model: wake.model.clone(),
@@ -1543,6 +1552,7 @@ impl Waker {
             build: self.build.clone(),
             mcp: Some(mcp_word(wake.mcp)),
             records: wake.mcp_records.clone(),
+            running: true,
         };
         // the account it runs on (rota), as a run's: the hooks' env goes in the owner-only launch file
         let mut env = base;
@@ -1830,7 +1840,7 @@ impl Waker {
 
     // ------------------------------------------------------------ sessions moved in (MB-418)
 
-    /// Whether the agent has a session open in the node's herdr session.
+    /// Whether the agent has a session open in the node.
     async fn open_here(&self, handle: &str) -> bool {
         let req = sessions::Request { op: "session.status".into(), handle: Some(handle.into()), ..Default::default() };
         let state = self.sessions.handle(req).await.ok().and_then(|s| s["state"].as_str().map(str::to_string));
@@ -1902,17 +1912,6 @@ impl Waker {
                 status["pane"].as_str().unwrap_or("?")
             ));
         }
-        // the node's herdr session couldn't start with an older herdr (nixos's 0.8.2, 7940 [9683])
-        let bin = self.sessions.herdr_bin();
-        if let Ok(Some(v)) = crate::health::herdr_version(bin).await {
-            if !pointman_herdr::new_enough(&v) {
-                let (a, b, c) = pointman_herdr::MIN_VERSION;
-                return Err(format!(
-                    "this node's herdr ({}) is {v}: its own herdr session needs herdr {a}.{b}.{c} or newer",
-                    bin.display()
-                ));
-            }
-        }
         let (c, machine) = crate::runs::off_runtime(|| {
             let c = self.configure(wake, false, spec.token_later)?;
             let machine = machine_servers(&self.opts.board.claude_json, &c.folder);
@@ -1922,7 +1921,7 @@ impl Waker {
         Ok(MovePlan { folder: c.folder, servers: c.servers, left_out })
     }
 
-    /// Starts a moved session in the node's herdr session as a resident one: `claude --resume <id>` with no
+    /// Starts a moved session in the node as a resident one: `claude --resume <id>` with no
     /// prompt, built as a wake's (the board as the agent, its channel, rota's account) and kept as a session
     /// the node started, so it follows the account and core hears of it under its handle. Its pane and state;
     /// one core woke meanwhile counts. One that doesn't get going is put away again.
@@ -1979,7 +1978,7 @@ impl Waker {
             handle: spec.handle.clone(),
             argv: resume,
             folder: c.folder.to_string_lossy().into_owned(),
-            label: sessions::tab_label(&spec.handle),
+            label: sessions::session_label(&spec.handle),
             env: base.clone(),
             client: "claude".into(),
             model: c.wake.model.clone(),
@@ -1989,6 +1988,7 @@ impl Waker {
             build: self.build.clone(),
             mcp: Some(mcp_word(c.wake.mcp)),
             records: c.wake.mcp_records.clone(),
+            running: true,
         };
         // the account it runs on (rota), as a wake's
         let mut env = base;
@@ -2143,7 +2143,7 @@ impl Waker {
         }
         l.account = Some(to.clone());
         l.moved_at = now();
-        (l.argv, l.build) = (argv, self.build.clone());
+        (l.argv, l.build, l.running) = (argv, self.build.clone(), true);
         self.launched.lock().unwrap().insert(handle.to_string(), l);
         self.keep();
         info!("session @{handle} moved from {from} to {to} (resumed)");
@@ -2306,7 +2306,7 @@ impl Waker {
         }
         let stop =
             || sessions::Request { op: "session.stop".into(), handle: Some(handle.into()), ..Default::default() };
-        let Some(mut l) = self.launched.lock().unwrap().get(handle).cloned() else {
+        let Some(l) = self.launched.lock().unwrap().get(handle).cloned() else {
             self.sessions.handle(stop()).await?;
             info!(
                 "session @{handle} put away to restart: the node didn't start it, so core starts it at its next post"
@@ -2323,10 +2323,30 @@ impl Waker {
         };
         // the account it goes on (rota), asked before it's ended
         let prepared = self.runs.prepare(l.info()).await;
-        let pane = self.sessions.end(handle, RESTART_EXIT_WAIT).await?;
+        self.sessions.end(handle, RESTART_EXIT_WAIT).await?;
         if let (Some(status), Some(id)) = (self.status.get(), &id) {
             status.expect(id, handle, true);
         }
+        let (pane, state) = self
+            .start_again(l, argv, prepared)
+            .await
+            .map_err(|why| format!("it was ended, and didn't start again ({why}): core resumes it at its next post"))?;
+        info!("session @{handle} restarted in {pane} ({state}) with this build's settings");
+        Ok(Restarted::InPlace { pane })
+    }
+
+    /// A session the node keeps, started again from its own record with its conversation resumed (`argv`, made
+    /// by [`Waker::rebuilt`]) on the account `prepared` says: after a restart ended it, or at start when it's gone
+    /// ([`Waker::resume_at_start`]). One Claude Code never saved (no turn ever finished) starts afresh under the
+    /// same id, as a wake starts it. Its pane and state; Err (and the node forgets it, for core to resume at its
+    /// next post) when it didn't start.
+    async fn start_again(
+        &self,
+        mut l: Launched,
+        argv: Vec<String>,
+        prepared: Option<crate::runs::Prepared>,
+    ) -> Result<(String, String), String> {
+        let handle = l.handle.clone();
         let mut env = l.env.clone();
         env.insert("PATH".into(), session_path());
         if let Some(p) = &prepared {
@@ -2334,7 +2354,7 @@ impl Waker {
         }
         let start = |argv: Vec<String>| sessions::Request {
             op: "session.start".into(),
-            handle: Some(handle.to_string()),
+            handle: Some(handle.clone()),
             folder: Some(l.folder.clone()),
             argv: Some(argv),
             env: Some(env.clone()),
@@ -2342,10 +2362,10 @@ impl Waker {
             text: None,
         };
         let mut answer = self.sessions.handle(start(argv.clone())).await;
-        let exited = |a: &Result<Value, String>| a.as_ref().is_ok_and(|a| a["state"] == "exited");
-        if exited(&answer) && self.never_saved(&pane).await {
-            // a conversation Claude Code never saved (no turn ever finished): a new one under the same id, as a
-            // wake starts it
+        let pane_of = |a: &Result<Value, String>| a.as_ref().ok().and_then(|a| a["pane"].as_str()).map(str::to_string);
+        if answer.as_ref().is_ok_and(|a| a["state"] == "exited")
+            && self.never_saved(&pane_of(&answer).unwrap_or_default()).await
+        {
             let fresh = argv.iter().map(|a| if a == "--resume" { "--session-id".into() } else { a.clone() }).collect();
             answer = self.sessions.handle(start(fresh)).await;
         }
@@ -2354,25 +2374,115 @@ impl Waker {
         if answer.is_err() || matches!(state.as_str(), "exited" | "missing") || asked {
             if asked {
                 // a question at start the node doesn't answer: put away, as a wake's would be
-                let _ = self.sessions.handle(stop()).await;
+                let stop =
+                    sessions::Request { op: "session.stop".into(), handle: Some(handle.clone()), ..Default::default() };
+                let _ = self.sessions.handle(stop).await;
             }
-            self.launched.lock().unwrap().remove(handle);
+            self.launched.lock().unwrap().remove(&handle);
             self.keep();
-            let why = match answer {
+            return Err(match answer {
                 Err(e) => e,
                 Ok(a) if asked => format!("it asked {} at start", a["question"].as_str().unwrap_or("a question")),
                 Ok(_) => format!("it {state} as it started"),
-            };
-            return Err(format!("it was ended, and didn't start again ({why}): core resumes it at its next post"));
+            });
         }
         if let Some(a) = prepared.and_then(|p| p.account) {
             l.account = Some(a);
         }
-        (l.argv, l.build, l.moved_at) = (argv, self.build.clone(), now());
-        self.launched.lock().unwrap().insert(handle.to_string(), l);
+        let pane = pane_of(&answer).unwrap_or_default();
+        (l.argv, l.build, l.moved_at, l.running) = (argv, self.build.clone(), now(), true);
+        self.launched.lock().unwrap().insert(handle, l);
         self.keep();
-        info!("session @{handle} restarted in pane {pane} ({state}) with this build's settings");
-        Ok(Restarted::InPlace { pane })
+        Ok((pane, state))
+    }
+
+    /// The node starts: what ran here before and isn't running now (a reboot, a crash, a keeper gone past its
+    /// time) is resumed by this node alone, from its own list, with no core (MB-461; James, #board-eng 7940
+    /// [9720]). One whose conversation is open in a herdr pane (herdr's `board`, where the node ran sessions
+    /// before, or a person's own) is ended there once it's idle and resumed here, as `agents move` does, its wakes
+    /// held meanwhile; one open anywhere else is left as it is, never run twice. One that ended on its own
+    /// (`/exit`) isn't brought back.
+    pub async fn resume_at_start(self: &Arc<Self>, moves: &Arc<crate::moves::Moves>) {
+        let was: Vec<Launched> = self.launched.lock().unwrap().values().filter(|l| l.running).cloned().collect();
+        let claude_dir = crate::moves::claude_dir();
+        let mut each = Vec::new();
+        for l in was {
+            let handle = l.handle.clone();
+            let req =
+                sessions::Request { op: "session.status".into(), handle: Some(handle.clone()), ..Default::default() };
+            let state = self.sessions.handle(req).await.ok().and_then(|s| s["state"].as_str().map(str::to_string));
+            if !matches!(state.as_deref(), Some("missing" | "exited") | None) {
+                continue; // carried on from the last node: it never stopped
+            }
+            let Some(id) = self.session_of(&l) else {
+                warn!("session @{handle} isn't resumed at start: no conversation kept for it");
+                continue;
+            };
+            let open = {
+                let (dir, id) = (claude_dir.clone(), id.clone());
+                crate::runs::off_runtime(move || crate::moves::running(&dir, &id))
+            };
+            let me = self.clone();
+            let moves = moves.clone();
+            // each on its own: one waiting to be idle in herdr holds up none of the others
+            each.push(tokio::spawn(async move {
+                let lock = me.move_lock(&handle);
+                let _moving = lock.lock().await;
+                let ended_elsewhere = match open {
+                    Some(pid) => {
+                        me.hold(&handle);
+                        match moves.end_in_herdr(&handle, &id).await {
+                            Ok(()) => true,
+                            Err(why) => {
+                                me.release(&handle, false).await;
+                                warn!(
+                                    "session @{handle} isn't resumed at start: its conversation is open in pid {pid} \
+                                     ({why})"
+                                );
+                                return;
+                            }
+                        }
+                    }
+                    None => false,
+                };
+                let waking = me.wake_lock(&handle);
+                let _waking = waking.lock().await;
+                let argv = match crate::runs::off_runtime(|| me.rebuilt(&l, &id)) {
+                    Ok(a) => a,
+                    Err(e) => {
+                        if ended_elsewhere {
+                            me.release(&handle, false).await;
+                        }
+                        warn!("session @{handle} isn't resumed at start: its MCP servers couldn't be set up ({e})");
+                        return;
+                    }
+                };
+                let prepared = me.runs.prepare(l.info()).await;
+                if let Some(status) = me.status.get() {
+                    status.expect(&id, &handle, true);
+                }
+                let out = me.start_again(l, argv, prepared).await;
+                if ended_elsewhere {
+                    me.release(&handle, out.is_ok()).await;
+                }
+                match out {
+                    Ok((pane, state)) => info!(
+                        "session @{handle} resumed in {pane} ({state}): it ran here before the node started{}",
+                        if ended_elsewhere { ", in a herdr pane" } else { "" }
+                    ),
+                    Err(why) => {
+                        warn!("session @{handle} isn't resumed at start ({why}): core resumes it at its next post")
+                    }
+                }
+            }));
+        }
+        // herdr's board, once every session that was in it has moved in
+        tokio::spawn(async move {
+            for t in each {
+                let _ = t.await;
+            }
+            crate::moves::stop_old_board().await;
+        });
     }
 
     /// Watches the sessions: finishes runs, and tells core what its sessions are doing.
@@ -2390,6 +2500,22 @@ impl Waker {
                 }
             };
             let states: HashMap<String, State> = views.iter().map(|v| (v.handle.clone(), v.state)).collect();
+            // a session that ended on its own (`/exit`) isn't brought back at start (resume_at_start)
+            let ended: Vec<&str> = views
+                .iter()
+                .filter(|v| v.state == State::Exited && self.sessions.ended_on_purpose(&v.handle))
+                .map(|v| v.handle.as_str())
+                .collect();
+            let mut forgot = false;
+            for h in ended {
+                if let Some(l) = self.launched.lock().unwrap().get_mut(h).filter(|l| l.running) {
+                    l.running = false;
+                    forgot = true;
+                }
+            }
+            if forgot {
+                self.keep();
+            }
             if let Some(status) = self.status.get() {
                 // a session that closed waits on nobody, whatever its hooks said last
                 status.seen(&views.iter().map(|v| (v.handle.clone(), v.state)).collect::<Vec<_>>());
@@ -2771,6 +2897,7 @@ mod tests {
             build: "1a2b-3c-4d.0".into(),
             mcp: Some("board".into()),
             records: vec![],
+            running: true,
         };
         assert_eq!(
             l.info(),
@@ -2842,6 +2969,7 @@ mod tests {
             build: String::new(),
             mcp: None,
             records: vec![],
+            running: true,
         };
         assert_eq!(l.mcp(), Mcp::Board);
         let all =

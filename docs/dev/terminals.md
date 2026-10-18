@@ -11,7 +11,7 @@ James, thread 2800 [3738]: reach nodes and agents' sessions from the apps. Three
 
 - **Questions as cards.** A resident agent's session stops on a question, such as a permission prompt.
   The question shows in its thread as a card, and an owner answers it with a tap.
-- **A session, watched.** An agent's herdr pane opens in the app read-only. "Take the keys" lets you type.
+- **A session, watched.** An agent's resident session opens in the app read-only. "Take the keys" lets you type.
 - **A shell on any node.** A login shell opens in a folder on a machine.
 
 The interface below is MB-259's. Change it there first, and tell core, the node and the apps.
@@ -25,8 +25,8 @@ The interface below is MB-259's. Change it there first, and tell core, the node 
 5. The node types the key and reports the job `done`. If it reports `failed`, the card opens again.
 6. Once the pane moves on, the node sends `PATCH /v1/node/questions/q_12` `{state: "gone"}`.
 
-**From the node.** When a resident session is `blocked` (its Claude Code hooks say so, docs/dev/sessions.md;
-herdr only for a session that has never reported), the node reads the question there and sends it. It's a `call` on the stream, or plain HTTPS with the node's token:
+**From the node.** When a resident session is `blocked` (its Claude Code hooks say so, docs/dev/sessions.md),
+the node reads the question on its screen and sends it. It's a `call` on the stream, or plain HTTPS with the node's token:
 
 ```json
 POST /v1/node/questions
@@ -43,8 +43,8 @@ POST /v1/node/questions
   its session is the agent's one session, in no thread of its own (James, thread 1018 [5655]), so the
   card goes in the thread of its running run, else of its latest; 404 if it has had none.
 - `kind` is `permission` or `question`. There are 1 to 12 options, each a `key` (what gets typed:
-  1 to 16 printable ASCII characters, never a control key) and a `label`. `pane` is herdr's id
-  (letters, digits, `:`, `.`, `_`, `-`). Control characters are taken out of the words and labels
+  1 to 16 printable ASCII characters, never a control key) and a `label`. `pane` is the session's
+  (its keeper's id, sessions.rs: letters, digits, `:`, `.`, `_`, `-`). Control characters are taken out of the words and labels
   (new lines and tabs stay), so a card shows them and never obeys them.
 - **The same question again** from the same pane (say, after the node reconnects) is the card already
   there, with the same id. A **different** one from that pane replaces it: the old card goes `gone`.
@@ -101,7 +101,7 @@ POST /v1/workspaces/{ws}/terminals
        "folder": "~/Documents", "opened_at": "2026-10-07T10:00:00.000Z"}
 ```
 
-- **`kind`:** `session` (an agent's herdr pane: `handle`, its one session) or `shell` (a PTY with the
+- **`kind`:** `session` (an agent's resident session: `handle`, its one session) or `shell` (a PTY with the
   person's login shell in `folder`, home by default). A shell gets a small environment of its own, never
   the node's: `HOME`, `USER`, `PATH`, `LANG`, `TERM=xterm-256color`, and `COLORTERM=truecolor` with
   `TERM_PROGRAM=Pointman`, as Ghostty says it, so Neovim and the like use 24-bit colour, which the apps
@@ -218,8 +218,8 @@ ESC ] 7501 ; state=blocked:kind=permission:app=terraform:msg=QXBwbHkgMyB0byBhZGQ
   you](needs-you.md)).
 - **Feature detection:** `OSC 7501 ; ?` is answered `OSC 7501 ; ? ST` into the shell (the standard states
   and kinds). Nothing from a report is ever written back.
-- An agent's session terminal (a herdr pane) has no raw output to read: its session reports through Claude
-  Code's hooks instead.
+- An agent's session terminal is drawn from the node's screen of it, not its raw output: its session reports
+  through Claude Code's hooks instead.
 
 ## Direct paths (James, thread 6216 [6616], [6650])
 
@@ -372,8 +372,13 @@ closing.
 through a drop only when it says so, and closes them at once otherwise.
 
 **The node keeps its shells.** A shell's PTY is held by a keeper of its own, which outlives the node, as
-a run's keeper does (run-keep). An agent's session already lives in herdr or tmux, and survives the same
-way. The node started next adopts the keepers it finds.
+a run's keeper does (run-keep). An agent's resident session has a keeper of its own too (sessions.rs), and
+survives the same way. The node started next adopts the keepers it finds.
+
+- **Started with posix_spawn, never fork()** (loupe, thread 9175 [9191]). A fork() from the node, which has
+  many threads, runs libSystem's fork handlers in the child, and one aborted there when another thread was
+  in a once-init. So a keeper (a shell's or a run's) makes its own session first thing (`setsid`), and the
+  node starts it with no `pre_exec`, which std does with posix_spawn.
 
 - **The keeper is the one place the key and epoch live** while the node is gone, in its memory and never
   on disk. Nothing the node saves holds the key, sealed or not: the machine's key is a plain file that any
@@ -449,8 +454,8 @@ open while no app looks, until it's closed, and its app comes back to the same s
 
 **It stays.** Core doesn't close a shell when its app goes, when it's idle, or after 8 hours
 (`SHELL_MAX_SECONDS` is `None`: James picked "until I close it"; a cap would go there). The node keeps it
-the same way, with no idle close. An agent's session still closes as before: it lives in herdr anyway, and
-a new one opens on the same pane. A shell closes when:
+the same way, with no idle close. An agent's session terminal still closes as before: the session lives on in
+its own keeper, and a new terminal opens on it. A shell closes when:
 
 - the shell exits, or a side says `close`;
 - its node is gone and doesn't claim it back ([Resume](#resume-james-thread-1018-6661-loupe-6653-6673));

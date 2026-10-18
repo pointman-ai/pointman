@@ -3,7 +3,7 @@
 //! session keeps the command line it started with, so one an earlier build of the node started keeps that
 //! build's settings until it starts again: before 3a4bc339, no Claude Code hooks, so no Needs you records from it.
 //!
-//! `agent.restart` marks the node's sessions (in its own herdr session; `claude -p` runs end with their turn, so
+//! `agent.restart` marks the node's sessions (each in its own terminal, sessions.rs; `claude -p` runs end with their turn, so
 //! they're left alone), every one, those named, or only those another build started (`outdated`). Each restarts
 //! when it's next idle ([`Waker::restart`]): never while it works, asks something, answers a post, has text in
 //! its prompt box or runs something in the background (a command, a subagent); then `/exit` in its pane, and
