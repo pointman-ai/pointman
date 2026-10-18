@@ -270,10 +270,16 @@ def test_a_profiles_folder_client_and_residence(world):
 
 
 def test_spawn_with_just_the_profiles_name(world):
-    """`/spawn loupe` alone brings back a despawned @loupe as it was; otherwise it spawns @loupe from the
-    loupe profile (thread 7431, 7674)."""
+    """`/spawn loupe` alone brings back a despawned @loupe as it was; with none, a name never picks a profile, only
+    --profile does (thread 7431 [13606]): it's refused, saying the flag, or needs a type as any new agent does."""
     c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
-    post = say(c, james, tid, "/spawn loupe").json()
+    for text, meant in [("/spawn loupe", "/spawn loupe --profile loupe"),
+                        ("/spawn Loupe studio ~/site", "/spawn loupe studio ~/site --profile loupe")]:
+        r = say(c, james, tid, text)
+        assert r.status_code == 400 and r.json()["detail"] == f"loupe is an agent profile: {meant}", text
+    r = say(c, james, tid, "/spawn cairn")             # not a profile here
+    assert r.status_code == 400 and r.json()["detail"].startswith("usage: "), r.text
+    post = say(c, james, tid, "/spawn loupe --profile loupe").json()
     assert post["body"].startswith("⏳ Spawning **loupe** from the loupe profile (0.3.0): Claude Code (opus)")
     node.take("spawn")
     woke(node)
@@ -437,7 +443,9 @@ def test_pointman_spawn_takes_a_profile(world):
                            "`~/agents/ux2`."), said
     p = node.take("spawn")["params"]
     assert (p["profile"], p["profile_version"], p["model"]) == ("loupe", "0.3.0", "opus")
-    said = c.post("/v1/workspaces/ws_1/commands/run", json={"text": "/spawn loupe"}, headers=james).json()["reply"]
+    r = c.post(run, json={"text": "/spawn loupe"}, headers=james)
+    assert r.status_code == 400 and "loupe is an agent profile: /spawn loupe --profile loupe" in r.text, r.text
+    said = c.post(run, json={"text": "/spawn loupe --profile loupe"}, headers=james).json()["reply"]
     assert said.startswith("Spawning **loupe** from the loupe profile"), said
 
 

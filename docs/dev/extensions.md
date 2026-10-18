@@ -260,8 +260,9 @@ rules = ["Bash(xcodebuild:*)"]
 
 - **Spawning one.** `/spawn <name> [claude|codex|gemini] [machine] [~/folder] --profile <profile>`, the flag
   anywhere after the name (James, thread 7431 [13557]): `/spawn ux2 --profile loupe` makes @ux2 from the loupe
-  profile in the workspace's catalogue, and the other words read as without it. `/spawn loupe` alone brings
-  back a despawned @loupe as it was; with none, it makes @loupe from the loupe profile. The client is the one
+  profile in the workspace's catalogue, and the other words read as without it. The flag is the one way to pick
+  a profile: `/spawn loupe` alone brings back a despawned @loupe as it was, and with none, it's refused
+  (`loupe is an agent profile: /spawn loupe --profile loupe`). The client is the one
   given, else the profile's `client`, and must be one of its `clients`; the model is the profile's, for its own
   client (`codex:o4-mini --profile loupe` names another). The folder is the one given, else the profile's
   `folder`. A profile's id where the type goes (`/spawn ux2 loupe`) is refused, saying the flag

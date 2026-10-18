@@ -594,8 +594,9 @@ A failure (CLI missing, a path that climbs out) sets the card to `failed` with t
 **From an agent profile** ([extensions.md](extensions.md#agent-profiles), MB-399): `--profile <id>`, anywhere
 after the name, names a profile in the workspace's catalogue (James, thread 7431 [13557]), and the other words read
 as without it (`codex --profile loupe` names its client). `/spawn ux2 --profile loupe` makes @ux2 from the loupe
-profile, and `/spawn loupe` alone does too, unless there's a despawned @loupe, which comes back as it was (its
-profile too). The profile gives the client, model, folder (`~/agents/{name}` unless it says another), description and face, and the request's params gain
+profile. A name alone never picks one: `/spawn loupe` brings back a despawned @loupe as it was (its profile too),
+and with none, it's refused, saying `/spawn loupe --profile loupe`. The profile gives the client, model, folder
+(`~/agents/{name}` unless it says another), description and face, and the request's params gain
 `profile`, `profile_version` and `resident`. A machine whose node is on the stream must list the kind
 `agent.profile` (one from before profiles can't read `[agent]`); with no node on, the spawn waits for one, as any
 does. A node without the package fails the spawn with `result: {profile_missing: <id>}`, and the card says to

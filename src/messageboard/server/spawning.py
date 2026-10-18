@@ -21,11 +21,11 @@ A type can name its model (`claude:haiku`), and the "/" menu suggests the ones i
 (models). A spawned agent whose run fails before it has said a word (a model Claude Code doesn't know)
 is despawned, its card says why, and @board tells whoever spawned it (never_started).
 
-An agent profile (an extension with `[agent]`; docs/dev/extensions.md, "Agent profiles") is named with a flag
-(James, thread 7431 [13557]): `/spawn ux2 --profile loupe` (or `codex --profile loupe`, naming its client) makes
-@ux2 from the loupe profile, and `/spawn loupe` alone does too, unless there's a despawned @loupe to bring back.
-The profile gives its client, model, folder, description and face, and the registry row records it. Only a machine
-whose node lists PROFILE_KIND runs one.
+An agent profile (an extension with `[agent]`; docs/dev/extensions.md, "Agent profiles") is named with a flag,
+the one way to pick one (James, thread 7431 [13557]): `/spawn ux2 --profile loupe` (or `codex --profile loupe`,
+naming its client) makes @ux2 from the loupe profile. A name alone never picks one: `/spawn loupe` brings back a
+despawned @loupe, and with none, says to write `/spawn loupe --profile loupe`. The profile gives its client, model,
+folder, description and face, and the registry row records it. Only a machine whose node lists PROFILE_KIND runs one.
 
 A profile (installed on the machine, as its node needs) and its required dependencies (dependencies.py; AP4, MB-402,
 thread 7431 [13370], [13432]) must be in place first. With
@@ -297,9 +297,13 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
     profiles = profiles or {}
     named = profile is not None                  # the /spawn names it (--profile), rather than its name being one
     if profile is None and kind is None:
-        # `/spawn loupe` alone: a despawned @loupe comes back as it was, else @loupe is made from the
-        # loupe profile (thread 7431)
-        profile = prev.get("profile") if existing is not None else (handle if handle in profiles else None)
+        # `/spawn loupe` alone: a despawned @loupe comes back as it was (its profile too); a new one named like a
+        # profile isn't made from it, since only --profile picks one (loupe, thread 7431 [13606])
+        if existing is not None:
+            profile = prev.get("profile")
+        elif handle in profiles:
+            meant = ["/spawn", handle, *filter(None, [machine, folder]), "--profile", handle]
+            raise SpawnError(f"{handle} is an agent profile: {' '.join(meant)}")
     made = None
     if profile is not None:
         made = profiles.get(profile)

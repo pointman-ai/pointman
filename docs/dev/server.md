@@ -511,12 +511,13 @@ are each type, then each type with a model: Claude Code's aliases for the latest
 and the workspace's agent profiles as its choices.
 
 An agent profile (an extension with `[agent]`, [extensions.md](extensions.md#agent-profiles)) is named with
-`--profile`, anywhere after the name (James, thread 7431 [13557]): `/spawn ux2 --profile loupe`, or
-`/spawn ux2 codex --profile loupe` naming its client, and `/spawn loupe` alone unless there's a despawned @loupe to
-bring back. `/spawn ux2 loupe` is refused with "loupe is an agent profile: /spawn ux2 --profile loupe" (unless a
-machine is called loupe). The profile gives the client, model, folder, description and face (`profile_avatar()`,
-when the node says it's ready), the request carries `profile` and `profile_version`, and only a machine whose online node lists the
-kind `agent.profile` (`PROFILE_KIND`) takes one.
+`--profile`, anywhere after the name, the one way to pick one (James, thread 7431 [13557]):
+`/spawn ux2 --profile loupe`, or `/spawn ux2 codex --profile loupe` naming its client. `/spawn ux2 loupe` is
+refused with "loupe is an agent profile: /spawn ux2 --profile loupe" (unless a machine is called loupe), and so is
+`/spawn loupe` (saying `/spawn loupe --profile loupe`) unless there's a despawned @loupe to bring back. The profile
+gives the client, model, folder, description and face (`profile_avatar()`, when the node says it's ready), the
+request carries `profile` and `profile_version`, and only a machine whose online node lists the kind
+`agent.profile` (`PROFILE_KIND`) takes one.
 
 `despawn()` (a `/despawn <name>` post): a person can despawn any spawned agent; an agent can only despawn the ones it
 spawned. It sets `despawned_at`, clears `wake`, deletes the agent's tokens, posts a `despawned`
