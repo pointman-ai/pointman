@@ -13,10 +13,13 @@
 //!   (`agent.skills`, else the package's `skills/`) is readable with `--add-dir`, and one line in the
 //!   prompt names it. Its `[permissions] rules` go into its agents' `--allowedTools`, each checked as a
 //!   granted rule is (patchbay, [13068]); never into other agents' runs (behaviors.rs leaves profiles out).
+//! - **Optional dependencies it lacks** (AP4, MB-402; [13370]): `agent.wake`'s `missing`, `[{id, why, how}]`, is
+//!   one line after the persona and before the behaviours, naming each and how to ask (`how` is core's words).
 
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
+use serde_json::Value;
 
 use crate::behaviors::{body, find, valid_id};
 
@@ -151,6 +154,60 @@ pub fn add(prompt: &str, id: Option<&str>, dir: &Path, state: &Path) -> Added {
     out
 }
 
+/// An optional dependency the agent's profile has that isn't set up for it (`agent.wake`'s `missing`).
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Missing {
+    pub id: String,
+    #[serde(default)]
+    pub why: String,
+    /// How to ask for it, in core's words.
+    #[serde(default)]
+    pub how: String,
+}
+
+/// `missing` as a wake has it: each one that reads (an extension's id), and why each other one was left out.
+pub fn parse_missing(v: Option<&Value>) -> Result<(Vec<Missing>, Vec<String>), String> {
+    let items = match v {
+        None | Some(Value::Null) => return Ok((vec![], vec![])),
+        Some(Value::Array(a)) => a,
+        Some(_) => return Err("missing: a list of {id, why, how}".into()),
+    };
+    let (mut ok, mut problems) = (Vec::<Missing>::new(), vec![]);
+    for item in items {
+        match serde_json::from_value::<Missing>(item.clone()) {
+            Ok(m) if !valid_id(&m.id) => problems.push(format!("missing {:?}: not an extension id", m.id)),
+            Ok(m) if ok.iter().any(|o| o.id == m.id) => {}
+            Ok(m) => ok.push(m),
+            Err(e) => problems.push(format!("missing {item}: {e}")),
+        }
+    }
+    Ok((ok, problems))
+}
+
+/// The prompt's line for what's missing, or None when nothing is: one line, each dependency with its why and how.
+pub fn missing_line(missing: &[Missing]) -> Option<String> {
+    let flat = |s: &str, n: usize| -> String {
+        let one: String = s.split_whitespace().collect::<Vec<_>>().join(" ");
+        one.chars().take(n).collect::<String>().trim_end_matches(['.', ';', ' ']).to_string()
+    };
+    let each: Vec<String> = missing
+        .iter()
+        .map(|m| {
+            let (why, how) = (flat(&m.why, 200), flat(&m.how, 300));
+            let mut said = m.id.clone();
+            if !why.is_empty() {
+                said = format!("{said} ({why})");
+            }
+            if !how.is_empty() {
+                said = format!("{said}: {how}");
+            }
+            said
+        })
+        .collect();
+    (!each.is_empty())
+        .then(|| format!("(Optional extensions your profile has that aren't set up for you: {}.)", each.join("; ")))
+}
+
 /// A profile package for tests: AGENT.md with frontmatter, and `skills/` when asked.
 #[cfg(test)]
 pub fn fixture(root: &Path, id: &str, extra: &str, skills: bool) {
@@ -250,6 +307,37 @@ mod tests {
         assert_eq!((p.persona.as_str(), p.skills, p.version.as_str()), ("# Loupe\n\nYou design.", None, "0.3.0"));
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn a_line_names_each_missing_dependency_and_how_to_ask() {
+        let wake = serde_json::json!([
+            {"id": "opendesign", "why": "makes the designs", "how": "ask an owner to run `pointman add opendesign`."},
+            {"id": "figma", "how": "ask in your thread"},
+            {"id": "figma", "why": "again"},
+            {"id": "plain"},
+            {"id": "../x", "why": "x"},
+            {"why": "no id"},
+        ]);
+        let (got, left_out) = parse_missing(Some(&wake)).unwrap();
+        assert_eq!(got.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["opendesign", "figma", "plain"]);
+        assert_eq!(left_out.len(), 2, "{left_out:?}");
+        assert_eq!(
+            missing_line(&got).unwrap(),
+            "(Optional extensions your profile has that aren't set up for you: opendesign (makes the designs): ask \
+             an owner to run `pointman add opendesign`; figma: ask in your thread; plain.)"
+        );
+        // one line, whatever core's words have in them
+        let m = Missing { id: "x".into(), why: "two\nlines".into(), how: "a\n\nb.".into() };
+        assert_eq!(
+            missing_line(&[m]).unwrap(),
+            "(Optional extensions your profile has that aren't set up for you: x (two lines): a b.)"
+        );
+        // none: nothing
+        assert_eq!(missing_line(&[]), None);
+        assert_eq!(parse_missing(None).unwrap(), (vec![], vec![]));
+        assert_eq!(parse_missing(Some(&Value::Null)).unwrap(), (vec![], vec![]));
+        assert!(parse_missing(Some(&serde_json::json!("figma"))).unwrap_err().contains("missing"));
     }
 
     #[test]

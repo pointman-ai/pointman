@@ -429,6 +429,13 @@ shows it on its node. What the node does with it is in [`node/src/profiles.rs`](
   `pointman spawn <name>` gets the same, in `--append-system-prompt`, from the `profile` core names
   for it on this machine (`GET /v1/node/agents/{handle}?machine=`, with the node's token; a 404, as an
   older core gives, opens it without one and says so).
+- **Optional dependencies it lacks** (AP4, MB-402; thread 7431 [13370]): `agent.wake` may carry `missing`,
+  `[{id, why, how}]` (`how` in core's words). The node adds one line after the persona and before the
+  behaviours: "(Optional extensions your profile has that aren't set up for you: opendesign (makes the
+  designs): ask an owner to run `pointman add opendesign`.)". With none, nothing is added. The node reads a
+  manifest's `[dependencies]` (`version`, `optional`, `why`; [`manifest.rs`](../../node/src/extensions/manifest.rs))
+  and leaves out one it can't read, as it does an unknown field. Core checks them, at spawn and on
+  `pointman add` (cli.md).
 - **Missing:** if the profile isn't installed, is turned off or isn't a profile, the run goes ahead
   without it. Node health lists each installed profile as `extension/<id>`, kind `profile`: ok, stopped
   when it's turned off, or failing when its persona can't be read. A profile a wake asked for that isn't
@@ -948,11 +955,15 @@ node's side is [`node/src/health`](../../node/src/health).
 
 - **What it reports,** hourly, after each fix and on a `health.check` job (`POST /v1/node/health`):
   - `node`: its commit, the one core's package carries (`pointman upgrade`, MB-107), or else the HEAD
-    of the checkout it was installed from. Behind when core runs a commit it doesn't have (MB-98).
+    of the checkout it was installed from. Behind when core runs a commit it doesn't have (MB-98). Its
+    `platform` is the machine as a manifest's `platforms` names it (`macos-arm64`, `linux-x86_64`): core checks
+    a dependency's platforms against it (AP4, MB-402).
   - `client/claude`, `client/codex`, `client/gemini`: the version (an npm package's from its
     package.json), the newest from wherever it was installed from (Homebrew, npm), and whether it's
     signed in (`claude auth status`, `codex login status`; Gemini can't say).
-  - `extension/<id>`: running, failing or stopped, and one that's turned on but missing. One kept stopped
+  - `extension/<id>`: running, failing or stopped, and one that's turned on but missing. Each one installed
+    here has its `version`, whatever its kind (`extension`, `behavior`, `profile`), and so does one that isn't
+    running yet or can't start: core checks dependencies by it (AP4, MB-402). One kept stopped
     by its settings (MB-383) is failing, with nothing to fix from the apps, and its `why` names the file,
     each key and what's wrong (`~/.config/pointman/extensions/dailies/config.toml: stable_seconds must be
     at least 0 (it's -1)`), or the table in agent.toml. A table there that couldn't move to its file

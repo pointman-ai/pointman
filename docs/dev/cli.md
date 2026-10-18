@@ -246,6 +246,16 @@ pointman remove codex                # the copy `add` installed; one you install
   which. `--keep-sessions` leaves them as they are.
 - **`pointman remove`** stops the extension and takes it off the nodes. Its files stay, so adding it back
   is quick, and the workspace's catalogue keeps it.
+- **What it depends on** (AP4, MB-402): core's answer to the install lists the extension's `[dependencies]`
+  (docs/dev/extensions.md), a need each. The required ones are added and installed in the same call. `add`
+  follows their jobs, as it does the extension's own, then says it in plain lines:
+  - `Also added on mac-m4 and nixos: Open Design, which Loupe needs (makes the designs)`.
+  - `Optional, not installed on mac-m4: Figma (reads your files): pointman add figma`.
+  - `Needs you: …` when only a person can do it: a community publisher's (the marketplace's warning, and
+    `pointman add <id>` asks you on your device) or a service that isn't signed in (`pointman sign-in <id>`).
+
+  A dependency that didn't go in says so on its node's line, and the command exits 1. When `--nodes` names
+  only this machine, core is asked about this node too, but only when the package has dependencies.
 - **For development,** `pointman add ~/src/pointman-rota` installs a folder you have (a clone) on this
   machine. Run it again after an edit.
 
@@ -385,6 +395,11 @@ and folder unless you name others. When the agent runs on this machine, `spawn` 
 that agent in your terminal, with the MCP servers its runs get here: the workspace's granted it, from core
 (`pointman list`), never your own Claude Code config's. One spawned from a profile also gets its persona,
 skills and rules, from the profile core names (`GET /v1/node/agents/{handle}`). `--no-open` only spawns it.
+
+A profile whose dependencies need setting up first waits on its setup card (AP4, MB-402), an approval for the
+workspace's owners. `spawn` prints core's reply and who has the card: `@ux2 waits on its setup card, with
+@james: it's spawned once they allow it.` Then it exits 0, with nothing to wait for or open here. Optional
+dependencies still missing go in the agent's prompt as one line saying how to ask for them.
 
 ### `pointman agents`
 

@@ -1137,17 +1137,21 @@ impl Extensions {
         for id in ids {
             let pid = format!("extension/{id}");
             let Some(host) = hosts.get(&id) else {
+                // installed and not running: its version still, which core checks dependencies by (AP4, MB-402)
+                let have = looked.iter().find(|(i, _, _)| *i == id).and_then(|(_, _, m)| m.as_ref().ok());
+                let name = have.map(|m| m.extension.name.clone()).filter(|n| !n.is_empty()).unwrap_or(id.clone());
+                let why = match have {
+                    Some(_) => format!("installed on {}, but not running yet, or it can't start", self.opts.machine),
+                    None => format!("not installed on {}, or it can't start", self.opts.machine),
+                };
                 out.push(part(
                     &pid,
                     "extension",
-                    &id,
-                    None,
+                    &name,
+                    have.map(Manifest::version),
                     "failing",
                     &["update"],
-                    Some(format!(
-                        "not installed on {}, or it can't start (the node's log says why)",
-                        self.opts.machine
-                    )),
+                    Some(format!("{why} (the node's log says why)")),
                 ));
                 continue;
             };
@@ -2098,6 +2102,32 @@ for line in sys.stdin:
 
     fn python3() -> Option<&'static str> {
         ["/usr/bin/python3", "/opt/homebrew/bin/python3"].into_iter().find(|p| Path::new(p).exists())
+    }
+
+    /// An extension installed here that isn't running (not started yet, or it can't start) still has its version in
+    /// node health, as core checks a dependency by it (AP4, MB-402); one that isn't installed has none.
+    #[tokio::test]
+    async fn health_says_the_version_of_one_installed_but_not_running() {
+        let dir = std::env::temp_dir().join(format!("mbn-nohost-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        install_demo(&dir, "0.1.0", 10);
+        let x = demo_node(&dir, "/nowhere/python3");
+        std::fs::write(dir.join("agent.toml"), "extensions = [\"demo\", \"gone\"]\n").unwrap();
+        let parts = x.health_parts().await; // before it's started: no process for it
+        let part = |id: &str| parts.iter().find(|p| p["id"] == id).cloned().unwrap_or_else(|| panic!("{parts:?}"));
+        let demo = part("extension/demo");
+        assert_eq!(
+            (&demo["name"], &demo["version"], &demo["state"]),
+            (&json!("Demo"), &json!("0.1.0"), &json!("failing"))
+        );
+        assert_eq!(
+            demo["why"],
+            "installed on studio, but not running yet, or it can't start (the node's log says why)"
+        );
+        let gone = part("extension/gone");
+        assert_eq!((&gone["version"], &gone["state"]), (&Value::Null, &json!("failing")));
+        assert_eq!(gone["why"], "not installed on studio, or it can't start (the node's log says why)");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// MB-383: a newest version whose schema refuses the settings leaves the older one running (health
