@@ -52,6 +52,8 @@ struct SideThreadView: View {
     @State private var selected: Int?
     @State private var reacting = false
     @State private var typeTrigger = 0
+    /// the posts' room in the panel, over the reply box: a short side thread fills it
+    @State private var room: CGFloat = 0
     #if os(macOS)
     @FocusState private var postsFocused: Bool
     #endif
@@ -86,8 +88,17 @@ struct SideThreadView: View {
                     }
                     Color.clear.frame(height: 9).id("bottom")
                 }
+                // a short side thread sits at the bottom as tall as its room, so it's clicked where it's drawn: put there
+                // by the scroll view's alignment anchor, it was drawn at the bottom but hit-tested at the top, and a
+                // click on the root's Show more did nothing (James, thread 649 [13552]; the thread's own, 1018 [10811])
+                .frame(minHeight: room, alignment: .bottom)
             }
-            .defaultScrollAnchor(.bottom)
+            .onScrollGeometryChange(for: CGFloat.self) { g in
+                max(0, g.containerSize.height - g.contentInsets.top - g.contentInsets.bottom).rounded(.down)
+            } action: { _, now in room = now }
+            // it opens at its newest reply; Show more then opens a post downwards, as in the thread, rather than
+            // keeping the bottom where it was and pushing what you were reading up out of sight
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
             .overlay {
                 if posts.isEmpty {
                     if let failure { LoadFailedView(failure: failure) { await load() } } else if !loaded { LoadingView() }
