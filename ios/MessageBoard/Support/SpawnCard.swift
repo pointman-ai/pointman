@@ -1,7 +1,8 @@
 import SwiftUI
 
 /// A /spawn or /despawn in a thread (by a person or an agent), drawn as a card: the agent, what it
-/// is and where it runs, who spawned it, and how far along it is (spawning, ready, failed, despawned).
+/// is and where it runs, who spawned it, and how far along it is (spawning, waiting on its setup card, ready, failed,
+/// despawned).
 struct SpawnInfo: Codable, Hashable {
     let handle: String
     var type: String? = nil
@@ -12,6 +13,23 @@ struct SpawnInfo: Codable, Hashable {
     var by: String? = nil
     var note: String? = nil
     var task: String? = nil         // what it was spawned to do (the /spawn's lines below the command)
+    /// status `setup`: a spawn from a profile waiting on its setup card (AP4; depcore, thread 7431 [13411])
+    var setup: SetupWait? = nil
+
+    struct SetupWait: Codable, Hashable {
+        /// its setup approvals' ids
+        let approvals: [String]?
+        /// whose devices decide ("@james")
+        let who: [String]?
+
+        enum CodingKeys: String, CodingKey { case approvals, who = "for" }
+    }
+
+    /// "Waiting on @james" (its setup card's), short enough for the card's one line on a phone
+    var setupWaiting: String {
+        let who = setup?.who ?? []
+        return who.isEmpty ? "Waiting for its setup" : "Waiting on \(ExtensionList.list(who))"
+    }
 }
 
 extension Message {
@@ -46,6 +64,7 @@ struct SpawnCard: View {
         case "ready": return ("Ready", "checkmark.circle.fill", .green)
         case "failed": return ("Couldn't start", "exclamationmark.triangle.fill", .orange)
         case "despawned": return ("Despawned", "moon.zzz.fill", .secondary)
+        case "setup": return (info.setupWaiting, "person.badge.clock", Tone.warm)
         default: return ("Spawning…", "hourglass", .accentColor)
         }
     }

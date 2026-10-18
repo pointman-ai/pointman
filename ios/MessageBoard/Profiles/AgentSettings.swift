@@ -1,10 +1,10 @@
 import SwiftUI
 
-// How an agent runs, on its profile (core's agent registry on API v1, thread 1809 [1865]): the
-// machine whose node runs it, its folder, client and model, its tools, whether it's resident, its
-// limits, and where those came from. Owners and admins edit them here; the agent's machine still
-// checks every wake against its own allowed folders and clients, so an edit can't make a machine
-// run anything it hasn't allowed. Shared with the Mac.
+// How an agent runs, on its profile (core's agent registry on API v1, thread 1809 [1865]): the agent
+// profile it was spawned from (MB-403), the machine whose node runs it, its folder, client and model, its
+// tools, whether it's resident, its limits, and where those came from. Owners and admins edit them here;
+// the agent's machine still checks every wake against its own allowed folders and clients, so an edit
+// can't make a machine run anything it hasn't allowed. Shared with the Mac.
 
 struct AgentSettingsSection: View {
     @Environment(AppModel.self) private var model
@@ -18,6 +18,9 @@ struct AgentSettingsSection: View {
         if !missing {
             Section {
                 if let agent {
+                    if let profile = agent.profile {
+                        AgentProfileRow(id: profile)
+                    }
                     ForEach(AgentSettings.rows(agent), id: \.0) { label, value in
                         LabeledContent(label, value: value)
                     }
@@ -84,6 +87,33 @@ struct AgentSettingsSection: View {
         let v1 = BoardV1(api)
         guard let ws = try await model.workspaceID(v1) else { return }
         agent = try await v1.editAgent(handle, in: ws, changes)
+    }
+}
+
+/// The agent profile an agent was spawned from (MB-403): its name and version, opening its page in the extensions
+/// manager. One the workspace's catalogue doesn't have any more shows its id and says so.
+struct AgentProfileRow: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openURL) private var openURL
+    let id: String
+
+    var body: some View {
+        let e = model.extensions?.first { $0.id == id && ExtensionList.isProfile($0) }
+        LabeledContent("Profile") {
+            if let e, let path = Marketplace.path(of: e), let url = URL(string: "pointman://extensions/\(path)") {
+                Button { openURL(url) } label: {
+                    Text(e.version.isEmpty ? e.name : "\(e.name) \(e.version)")
+                }
+                .buttonStyle(.borderless)
+                .accessibilityLabel("The \(e.name) profile: open its page")
+                #if os(macOS)
+                .clickable()
+                #endif
+            } else {
+                Text(model.extensions == nil ? id : "\(id), not in the catalogue now")
+            }
+        }
+        .accessibilityIdentifier("agent-profile")
     }
 }
 
@@ -204,16 +234,18 @@ enum AgentExtensions {
     /// claude.ai connectors' names start with this (`claude.ai Gmail`)
     static let connector = "claude.ai "
 
-    /// The workspace's extensions granted `handle`, MCP servers first, each by name.
+    /// The workspace's extensions granted `handle`, MCP servers first, each by name. Not its profile: a profile's
+    /// `agents` are those spawned from it, not granted it, and it shows under How it runs.
     static func granted(to handle: String, in all: [BoardV1.Extension]) -> [BoardV1.Extension] {
-        sorted(all.filter { has($0, handle) })
+        sorted(all.filter { has($0, handle) && !ExtensionList.isProfile($0) })
     }
 
     /// Those it could be given: not granted yet, and not in core (GitHub is everyone's). Not a client, which is for
-    /// whole machines (`pm add codex`), nor a kind this app doesn't know.
+    /// whole machines (`pm add codex`), nor a profile (an agent is spawned from one), nor a kind this app doesn't know.
     static func offered(to handle: String, in all: [BoardV1.Extension]) -> [BoardV1.Extension] {
         sorted(all.filter {
             !has($0, handle) && !ExtensionList.runsInCore($0) && ExtensionList.isKnown($0) && !ExtensionList.isClient($0)
+                && !ExtensionList.isProfile($0)
         })
     }
 

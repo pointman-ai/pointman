@@ -6249,7 +6249,8 @@ internal enum Operations {
     }
     /// Edit Agent
     ///
-    /// Change an agent's settings: owners and admins, through an app; audited with what they were.
+    /// Change an agent's settings: owners and admins, through an app; audited with what they were. A profile
+    /// must be an agent profile in the workspace's catalogue.
     ///
     /// - Remark: HTTP `PATCH /workspaces/{ws}/agents/{handle}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/patch(editAgent)`.
@@ -7420,7 +7421,8 @@ internal enum Operations {
     ///
     /// Approve it, signed by one of your devices that's in: `signed.payload` is `{op: "approval", id,
     /// request_sha256, ws, machine, ts, nonce}`, its request_sha256 the card's. Then the node's calls on its routes run
-    /// as you, up to its limit, for 2 minutes; audited with the device that signed.
+    /// as you, up to its limit, for 2 minutes; audited with the device that signed. A setup card's calls core runs
+    /// at once, before it answers (`calls` has each one's status), and its spawn goes on.
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/approvals/{aid}/approve`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/approvals/{aid}/approve/post(approve)`.
@@ -12280,7 +12282,9 @@ internal enum Operations {
     /// names some. Each node there now is sent a job: it fetches the package from core (the newest within `want`,
     /// which it keeps to from then on), checks it, installs it in its own folder and starts it. A client (kind
     /// `client`) it installs from npm instead, unless its person installed one already (no `want`: npm's newest). A
-    /// node that's off, or joins later, is sent one when it connects. Follow each job.
+    /// node that's off, or joins later, is sent one when it connects. Follow each job. Its `[dependencies]` come back
+    /// as `needs`, and the required ones are added to the catalogue and installed with it, before it (a community
+    /// publisher's only with an owner's `allow_unverified`; docs/dev/extensions.md, "Dependencies").
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/extensions/{ext}/install`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/extensions/{ext}/install/post(installExtension)`.

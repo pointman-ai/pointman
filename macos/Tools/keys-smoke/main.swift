@@ -2126,6 +2126,40 @@ struct ReplySmokeStub: ClientTransport {
 /// Replies and side threads by keys (docs/dev/replies.md; keyboard-only, 5179 [5994]): Return on a post opens its side
 /// thread beside the thread, typing into its reply box, and a reply there goes in that side thread; Q quotes a post in
 /// the thread itself; F follows a post's side thread.
+/// /spawn's suggestions take Tab in the reply box (MB-403, AP5; the Mac is keyboard-first): the first suggestion for the
+/// word being typed goes in, an agent profile, or a profile's other client's word.
+@MainActor func spawnTabChecks(model: AppModel, nav: Navigator, window: NSWindow) async {
+    let keptMenu = model.commandMenu, keptAt = model.commandMenuAt, keptList = model.extensions
+    model.commandMenu = [BoardCommand(
+        name: "spawn", usage: "/spawn <name> <claude|codex|gemini|profile> [machine] [~/folder]", summary: "Start a new agent",
+        args: [.init(name: "name", hint: "a new handle", choices: nil, optional: nil, rest: nil, prefixes: nil, choicesBy: nil),
+               .init(name: "type", hint: nil, choices: ["claude", "codex", "gemini", "loupe", "claude:opus"], optional: nil, rest: nil,
+                     prefixes: nil, choicesBy: nil),
+               .init(name: "machine", hint: nil, choices: ["mac-m4"], optional: true, rest: true, prefixes: nil, choicesBy: nil)])]
+    model.commandMenuAt = Date()
+    let profile = #"[{"id": "loupe", "name": "Loupe", "version": "0.3.0", "settings": {}, "kind": "profile", "adds": ["agent"], "#
+        + #""detail": {"agent": {"description": "Designer.", "clients": ["claude", "codex"], "client": "claude"}}}]"#
+    model.extensions = try? JSONDecoder().decode([BoardV1.Extension].self, from: Data(profile.utf8))
+    nav.replyFocus = true
+    await settle(0.6)
+    let before = textView(window)?.string ?? ""
+    textView(window)?.string = "/spawn ux2 l"
+    await press("o", "tab", window: window)
+    let profileTaken = textView(window)?.string ?? "-"
+    check("Tab in the reply box takes /spawn's first suggestion, a profile", profileTaken == "/spawn ux2 loupe ",
+          "text \(profileTaken.debugDescription), extensions \(model.extensions?.count ?? -1)")
+    textView(window)?.string = "/spawn ux2 loupe:"
+    await press("c", "tab", window: window)
+    let clientTaken = textView(window)?.string ?? "-"
+    check("Tab takes a profile's other client too", clientTaken == "/spawn ux2 loupe:codex ", "text \(clientTaken.debugDescription)")
+    textView(window)?.string = ""
+    await press("x", "delete", window: window)                              // the box's text, as the binding has it
+    textView(window)?.string = before
+    model.commandMenu = keptMenu
+    model.commandMenuAt = keptAt
+    model.extensions = keptList
+}
+
 @MainActor func replyChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
     let now = Date().timeIntervalSince1970
     model.adoptConfig(AppConfig(version: 900, values: [AppConfig.vimKey: .bool(false)]))   // Return sends
@@ -2311,6 +2345,10 @@ Task { @MainActor in
         await sidebarPanelChecks(model: model, nav: nav, window: window)
         consoleLinkCheck(nav: nav)
         await thisMacDownloadChecks(model: model)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "profiles" {      // just these: KEYS_SMOKE_ONLY=profiles
+        await spawnTabChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "replies" {       // just these: KEYS_SMOKE_ONLY=replies
@@ -4100,6 +4138,7 @@ Task { @MainActor in
         consoleLinkCheck(nav: nav)
         await thisMacDownloadChecks(model: model)
         await replyChecks(model: model, nav: nav, window: window)
+        await spawnTabChecks(model: model, nav: nav, window: window)
 
         let failed = results.filter { !$0.1 }
         print("\(results.count - failed.count) of \(results.count) passed")

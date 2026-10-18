@@ -9,7 +9,9 @@ import SwiftUI
 // then signs the card's hash with this device's key (DeviceKey, as a terminal's open is signed); core checks it
 // came from one of your devices that's in, and runs the command's calls as you for 2 minutes, keeping each on the
 // card. Deny needs neither. Owners only. Cards come from GET …/approvals, then approval.created and
-// approval.updated; a push opens one. Shared with the Mac.
+// approval.updated; a push opens one. A setup card (kind `setup`, AP4 and AP5: patchbay, thread 7431 [13370]) is a
+// /spawn from an agent profile that needs something first: each need, the rules and capabilities it gets, and the
+// calls Approve makes; it's signed with all of that, and waits a day. Shared with the Mac.
 
 /// One command asking to act as you, as core serves it (ApprovalOut).
 struct Approval: Codable, Hashable, Identifiable {
@@ -50,6 +52,80 @@ struct Approval: Codable, Hashable, Identifiable {
     /// the fingerprint of the device that approved or denied it
     var decidedByDevice: String? = nil
     var calls: [Call] = []
+    /// command: a command on a machine acting as you | setup: an agent from a profile, set up first
+    var kind = "command"
+    /// a setup card's: what it sets up
+    var setup: Setup? = nil
+    /// a setup card's: the calls Approve runs, in order (patchbay, thread 7431 [13452]; depcore [13463])
+    var plan: [PlanCall]? = nil
+
+    /// One call of a setup card's plan: its method, route and body (none: the call sends none). Signed as served.
+    struct PlanCall: Codable, Hashable {
+        let method: String
+        let path: String
+        var body: JSONValue? = nil
+
+        /// As core hashes it: no `body` key for a call without one. Nil when its body has a number Python would
+        /// write otherwise (a fraction): this app can't sign that exactly.
+        var card: CanonicalJSON? {
+            var fields: [String: CanonicalJSON] = ["method": .string(method), "path": .string(path)]
+            if let body {
+                guard let written = body.canonical else { return nil }
+                fields["body"] = written
+            }
+            return .object(fields)
+        }
+    }
+
+    /// A setup card's (depcore, thread 7431 [13387]): the profile, the agent and its machine, what it needs, and the
+    /// rules and capabilities it gets. Signed as core serves it.
+    struct Setup: Codable, Hashable {
+        /// One dependency of the profile, as that machine and the workspace have it.
+        struct Need: Codable, Hashable {
+            let id: String
+            /// node | mcp | client | core: where it's set up
+            let kind: String
+            let required: Bool
+            /// ok | missing | outdated | not_in_catalogue | unsupported | unconnected
+            let state: String
+            var why: String? = nil
+            /// the range the profile asks for
+            var version: String? = nil
+            /// official | verified | community: the marketplace's
+            var tier: String? = nil
+            /// add | install | upgrade | grant | connect: what Approve does for it
+            var action: String? = nil
+            var name: String? = nil
+
+            /// As core hashes it: a key with no value left out.
+            var card: CanonicalJSON {
+                var fields: [String: CanonicalJSON] = ["id": .string(id), "kind": .string(kind), "required": .bool(required),
+                                                       "state": .string(state)]
+                for (key, value) in [("why", why), ("version", version), ("tier", tier), ("action", action), ("name", name)] {
+                    if let value { fields[key] = .string(value) }
+                }
+                return .object(fields)
+            }
+        }
+
+        let profile: String
+        let version: String
+        /// the agent's handle
+        let agent: String
+        let machine: String
+        let needs: [Need]
+        /// Claude Code permission rules its runs get
+        let rules: [String]
+        let capabilities: [String]
+
+        var card: CanonicalJSON {
+            .object(["profile": .string(profile), "version": .string(version), "agent": .string(agent), "machine": .string(machine),
+                     "needs": .array(needs.map(\.card)), "rules": .array(rules.map(CanonicalJSON.string)),
+                     "capabilities": .array(capabilities.map(CanonicalJSON.string))])
+        }
+    }
+
+    var isSetup: Bool { kind == "setup" }
 
     var isPending: Bool { state == "pending" }
     var isApproved: Bool { state == "approved" }
@@ -80,11 +156,15 @@ struct Approval: Codable, Hashable, Identifiable {
     }
 
     /// What's signed, through its hash: the command, its routes, the limit, the machine and the expiry, each as
-    /// core serves them.
+    /// core serves them; a setup card's `setup` too.
     var card: CanonicalJSON {
-        .object(["command": .string(command),
-                 "routes": .array(routes.map { .object(["method": .string($0.method), "path": .string($0.path)]) }),
-                 "limit": .int(limit), "machine": .string(machine), "expires_at": .string(expiresAt)])
+        var fields: [String: CanonicalJSON] = [
+            "command": .string(command),
+            "routes": .array(routes.map { .object(["method": .string($0.method), "path": .string($0.path)]) }),
+            "limit": .int(limit), "machine": .string(machine), "expires_at": .string(expiresAt)]
+        if let setup { fields["setup"] = setup.card }
+        if let plan { fields["plan"] = .array(plan.compactMap(\.card)) }
+        return .object(fields)
     }
 
     /// SHA-256 of the card's canonical JSON, lowercase hex: what core's `request_sha256` should be.
@@ -93,7 +173,7 @@ struct Approval: Codable, Hashable, Identifiable {
     }
 
     /// The card shown is the card core asks this device to sign. When it isn't, Approve can't be pressed.
-    var matchesCard: Bool { cardSHA256 == requestSHA256 }
+    var matchesCard: Bool { (plan ?? []).allSatisfy { $0.card != nil } && cardSHA256 == requestSHA256 }
 
     /// "2 routes", "1 route"; "up to 12 calls"
     var routesLine: String {
@@ -105,12 +185,14 @@ struct Approval: Codable, Hashable, Identifiable {
 /// byte for byte. Written out here rather than left to JSONSerialization, whose escapes aren't Python's for every
 /// character (control characters, `/`) and may change between systems.
 indirect enum CanonicalJSON: Equatable {
-    case string(String), int(Int), array([CanonicalJSON]), object([String: CanonicalJSON])
+    case string(String), int(Int), bool(Bool), null, array([CanonicalJSON]), object([String: CanonicalJSON])
 
     var text: String {
         switch self {
         case .string(let s): return Self.quoted(s)
         case .int(let n): return String(n)
+        case .bool(let b): return b ? "true" : "false"
+        case .null: return "null"
         case .array(let list): return "[" + list.map(\.text).joined(separator: ",") + "]"
         case .object(let fields):
             // Python sorts keys by code point; Swift's < on String is by Unicode scalars too for these (ASCII) keys
@@ -137,6 +219,31 @@ indirect enum CanonicalJSON: Equatable {
             }
         }
         return out + "\""
+    }
+}
+
+extension JSONValue {
+    /// As Python's json.dumps writes it, for a hash: whole numbers as integers (as core's bodies have them). Nil for a
+    /// fraction, whose digits this app can't promise to write as Python does.
+    var canonical: CanonicalJSON? {
+        switch self {
+        case .string(let s): return .string(s)
+        case .bool(let b): return .bool(b)
+        case .null: return .null
+        case .number(let n):
+            guard n == n.rounded(), abs(n) < 9_007_199_254_740_992 else { return nil }
+            return .int(Int(n))
+        case .array(let list):
+            let written = list.compactMap(\.canonical)
+            return written.count == list.count ? .array(written) : nil
+        case .object(let fields):
+            var written: [String: CanonicalJSON] = [:]
+            for (k, v) in fields {
+                guard let w = v.canonical else { return nil }
+                written[k] = w
+            }
+            return .object(written)
+        }
     }
 }
 
@@ -393,10 +500,15 @@ struct ApprovalCard: View {
         let open = a.isOpen(at: now)
         return VStack(alignment: .leading, spacing: Space.s) {
             header(now: now, open: open)
-            Text(a.summary)
-                .font(.callout)
-                .fixedSize(horizontal: false, vertical: true)
+            if !a.isSetup {                       // a setup card's headline says it all (loupe, thread 7431 [13429])
+                Text(a.summary)
+                    .font(.callout)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
             command
+            if let setup = a.setup {
+                SetupNeeds(setup: setup)
+            }
             routes
             if open {
                 if a.matchesCard {
@@ -435,10 +547,16 @@ struct ApprovalCard: View {
     private func header(now: Date, open: Bool) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: Space.s) {
             Label {
-                (Text(a.machine).fontWeight(.semibold) + Text(" asks to act as you"))
-                    .font(.headline)
+                if let setup = a.setup {
+                    (Text("Set up ") + Text("@\(setup.agent)").fontWeight(.semibold)
+                        + Text(" from \(setup.profile) \(setup.version) on \(setup.machine)"))
+                        .font(.headline)
+                } else {
+                    (Text(a.machine).fontWeight(.semibold) + Text(" asks to act as you"))
+                        .font(.headline)
+                }
             } icon: {
-                Image(systemName: "person.badge.key.fill").foregroundStyle(Tone.needsYou)
+                Image(systemName: a.isSetup ? "person.crop.circle.badge.plus" : "person.badge.key.fill").foregroundStyle(Tone.needsYou)
             }
             Spacer(minLength: Space.s)
             if open {
@@ -469,14 +587,21 @@ struct ApprovalCard: View {
     private var routes: some View {
         DisclosureGroup(isExpanded: $routesShown) {
             VStack(alignment: .leading, spacing: Space.xs) {
-                ForEach(Array(a.routes.enumerated()), id: \.offset) { _, r in
-                    HStack(alignment: .firstTextBaseline, spacing: Space.s) {
-                        Text(r.method.uppercased()).font(.caption.monospaced().weight(.semibold))
-                            .frame(minWidth: 48, alignment: .leading)
-                        Text(r.path).font(.caption.monospaced())
-                            .textSelection(.enabled)
-                            .fixedSize(horizontal: false, vertical: true)
+                if let plan = a.plan {                  // a setup card's: each call as it runs, its body too (signed)
+                    ForEach(Array(plan.enumerated()), id: \.offset) { _, call in
+                        VStack(alignment: .leading, spacing: 1) {
+                            route(call.method, call.path)
+                            if let body = call.body {
+                                Text(body.canonical?.text ?? "a body with a number this app can't sign exactly")
+                                    .font(.caption2.monospaced()).foregroundStyle(.secondary)
+                                    .textSelection(.enabled)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .padding(.leading, 48 + Space.s)
+                            }
+                        }
                     }
+                } else {
+                    ForEach(Array(a.routes.enumerated()), id: \.offset) { _, r in route(r.method, r.path) }
                 }
                 if a.askedBy != a.machine {
                     Text("Asked by \(a.askedBy)").font(.caption).foregroundStyle(.secondary)
@@ -484,9 +609,20 @@ struct ApprovalCard: View {
             }
             .padding(.top, Space.xs)
         } label: {
-            Text("May call " + a.routesLine).font(.subheadline).foregroundStyle(.secondary)
+            Text(a.plan.map { "Approve runs \($0.count) call\($0.count == 1 ? "" : "s")" } ?? "May call " + a.routesLine)
+                .font(.subheadline).foregroundStyle(.secondary)
         }
         .accessibilityIdentifier("approval-routes")
+    }
+
+    private func route(_ method: String, _ path: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: Space.s) {
+            Text(method.uppercased()).font(.caption.monospaced().weight(.semibold))
+                .frame(minWidth: 48, alignment: .leading)
+            Text(path).font(.caption.monospaced())
+                .textSelection(.enabled)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private var buttons: some View {
@@ -549,13 +685,16 @@ struct ApprovalCard: View {
 
     // MARK: words
 
-    /// "9:41"
-    static func clock(_ seconds: Int) -> String { String(format: "%d:%02d", seconds / 60, seconds % 60) }
+    /// "9:41"; a setup card's day, "23:59:41"
+    static func clock(_ seconds: Int) -> String {
+        seconds < 3600 ? String(format: "%d:%02d", seconds / 60, seconds % 60)
+            : String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
+    }
 
     /// "9 minutes 41 seconds"
     static func spoken(_ seconds: Int) -> String {
         let f = DateComponentsFormatter()
-        f.allowedUnits = [.minute, .second]
+        f.allowedUnits = [.hour, .minute, .second]
         f.unitsStyle = .full
         return f.string(from: TimeInterval(seconds)) ?? clock(seconds)
     }
@@ -564,6 +703,8 @@ struct ApprovalCard: View {
         let done = a.calls.filter { $0.status != nil }.count, running = a.calls.count - done
         let ran = "\(done) call\(done == 1 ? "" : "s") ran" + (running > 0 ? ", \(running) running" : "")
         switch a.state {
+        case "approved" where a.setup != nil:
+            return "Approved: setting up @\(a.setup?.agent ?? "") · \(ran)"
         case "approved":
             let until = a.ends.map { " until \(Fmt.time($0))" } ?? ""
             return "Approved: running as you\(until) · \(ran)"
@@ -611,6 +752,143 @@ struct ApprovalCard: View {
         } catch {
             problem = "Couldn't deny it: \(LoadFailure(error).message)"
         }
+    }
+}
+
+// MARK: - a setup card's needs
+
+/// A setup card's needs (a row each: where it's set up, its state on that machine and what Approve does for it, why the
+/// profile wants it, required or optional, and its tier), a warning for any from an unverified publisher, then the rules
+/// and capabilities the agent gets. All of it, never cut short: it's what the device signs.
+struct SetupNeeds: View {
+    let setup: Approval.Setup
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s) {
+            if !setup.needs.isEmpty {
+                part("What it needs") {
+                    ForEach(setup.needs, id: \.id) { row($0) }
+                }
+            }
+            let unverified = setup.needs.filter(SetupWords.unverified)
+            if !unverified.isEmpty {
+                Label(SetupWords.warning(unverified), systemImage: "exclamationmark.shield")
+                    .font(.caption).foregroundStyle(Tone.needsYou)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("setup-unverified")
+            }
+            if !setup.rules.isEmpty {
+                part("Permission rules its runs get") {
+                    ForEach(setup.rules, id: \.self) { Text($0).font(.caption.monospaced()).textSelection(.enabled) }
+                }
+            }
+            if !setup.capabilities.isEmpty {
+                part("Capabilities") {
+                    ForEach(setup.capabilities, id: \.self) { Text($0).font(.caption.monospaced()).textSelection(.enabled) }
+                }
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("setup-needs")
+    }
+
+    private func part(_ title: String, @ViewBuilder _ rows: () -> some View) -> some View {
+        VStack(alignment: .leading, spacing: Space.xs) {
+            Text(title).font(.subheadline).foregroundStyle(.secondary)
+            rows()
+        }
+    }
+
+    private func row(_ need: Approval.Setup.Need) -> some View {
+        let ready = need.state == "ok"
+        return HStack(alignment: .top, spacing: Space.s) {
+            Image(systemName: SetupWords.symbol(need.kind)).foregroundStyle(.secondary).frame(width: 20)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                    Text(need.name ?? need.id).font(.subheadline.weight(.semibold))
+                    if let version = need.version {
+                        Text(version).font(.caption.monospaced()).foregroundStyle(.tertiary)
+                    }
+                    Text(need.required ? "Required" : "Optional")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(need.required ? AnyShapeStyle(Tone.working) : AnyShapeStyle(.secondary))
+                        .padding(.horizontal, Space.xs + 1).padding(.vertical, 1)
+                        .background(Capsule().fill(need.required ? Tone.working.opacity(Fill.chip) : Color.primary.opacity(0.06)))
+                        .fixedSize()
+                    if SetupWords.unverified(need) {     // the warning below names it: this says why
+                        Text("Community")
+                            .font(.caption2.weight(.semibold)).foregroundStyle(Tone.needsYou)
+                            .padding(.horizontal, Space.xs + 1).padding(.vertical, 1)
+                            .background(Capsule().fill(Tone.needsYou.opacity(Fill.chip)))
+                            .fixedSize()
+                            .accessibilityLabel("Community: an unverified publisher")
+                    } else if let tier = need.tier.flatMap(Marketplace.Tier.init(rawValue:)) {
+                        TierBadge(tier: tier)
+                    }
+                }
+                Text(SetupWords.state(need, in: setup))
+                    .font(.caption.weight(ready ? .regular : .medium))
+                    .foregroundStyle(ready ? AnyShapeStyle(.secondary) : AnyShapeStyle(need.required ? Tone.needsYou : Tone.warm))
+                    .fixedSize(horizontal: false, vertical: true)
+                if let why = need.why {
+                    Text(why).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("setup-need-\(need.id)")
+    }
+}
+
+/// A setup card's words (shared, and tested).
+enum SetupWords {
+    static func symbol(_ kind: String) -> String {
+        switch kind {
+        case "node": "desktopcomputer"
+        case "mcp": "server.rack"
+        case "client": "terminal"
+        case "core": "cloud"
+        default: "puzzlepiece.extension"
+        }
+    }
+
+    /// Where it stands on the agent's machine, then what Approve does about it: "Not on studio · Approve installs it".
+    static func state(_ need: Approval.Setup.Need, in setup: Approval.Setup) -> String {
+        let machine = setup.machine
+        let now: String = switch need.state {
+        case "ok": need.kind == "node" || need.kind == "client" ? "Ready on \(machine)" : "Ready"
+        case "missing": need.kind == "mcp" ? "Not given to @\(setup.agent) yet" : "Not on \(machine)"
+        case "outdated": "Older than \(need.version ?? "it asks for") on \(machine)"
+        case "not_in_catalogue": "Not in the workspace's extensions"
+        case "unsupported": "Doesn't run on \(machine)"
+        case "unconnected": "Not connected"
+        case let other: other.replacingOccurrences(of: "_", with: " ").capitalized
+        }
+        let then: String? = switch need.action {
+        case "add": "Approve adds it"
+        case "install": "Approve installs it on \(machine)"
+        case "upgrade": "Approve upgrades it on \(machine)"
+        case "grant": "Approve gives it to @\(setup.agent)"
+        case "connect": "Connect it in Settings › Extensions"
+        case nil where need.state != "ok" && !need.required: "Skipped: @\(setup.agent) is told how to ask for it"
+        default: nil
+        }
+        return then.map { now + " · " + $0 } ?? now
+    }
+
+    /// From a publisher Pointman hasn't verified: community, or a tier this app doesn't know (badged Community).
+    static func unverified(_ need: Approval.Setup.Need) -> Bool {
+        guard let tier = need.tier else { return false }
+        return tier != Marketplace.Tier.official.rawValue && tier != Marketplace.Tier.verified.rawValue
+    }
+
+    /// "opendesign is from an unverified publisher: …"
+    static func warning(_ needs: [Approval.Setup.Need]) -> String {
+        let names = ExtensionList.list(needs.map { $0.name ?? $0.id })
+        return needs.count == 1
+            ? "\(names) is from a publisher Pointman hasn't verified, and nobody here has checked it. Approve only if you trust them."
+            : "\(names) are from publishers Pointman hasn't verified, and nobody here has checked them. Approve only if you trust them."
     }
 }
 

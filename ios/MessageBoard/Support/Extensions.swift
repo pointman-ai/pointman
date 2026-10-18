@@ -7,7 +7,8 @@ import SwiftUI
 // off) and whether it needs you: a sign-in, or a node where it's failing, in red and first. The
 // workspace's MCP servers are among them (kind `mcp`; James, thread 10562 [10780]), each with Add MCP
 // Server…'s form to change it, and the coding clients agents run on (kind `client`: Claude Code, Codex CLI,
-// Gemini CLI; James, thread 10399 [10869]), each yours or added on each machine. A kind this app doesn't know
+// Gemini CLI; James, thread 10399 [10869]), each yours or added on each machine, and the agent profiles /spawn makes
+// agents from (kind `profile`, MB-403), each with the agents spawned from it. A kind this app doesn't know
 // (a newer core's) is a plain row, and the rest of the list loads as ever (loupe, thread 10873 [11045]). An
 // install goes to every machine unless you pick one. Viewing what an extension makes needs nothing on this
 // device: its results are kinds the apps already draw. Shared with the Mac.
@@ -36,8 +37,15 @@ struct ExtensionsSection: View {
     }
 
     private var list: some View {
+        Group {
+            extensions
+            profiles
+        }
+    }
+
+    private var extensions: some View {
         Section {
-            let ordered = ExtensionList.ordered(model.extensions ?? [])
+            let ordered = ExtensionList.ordered((model.extensions ?? []).filter { !ExtensionList.isProfile($0) })
             let first = ordered.first?.id
             ForEach(ordered, id: \.id) { e in
                 if !ExtensionList.isKnown(e) {
@@ -61,7 +69,7 @@ struct ExtensionsSection: View {
                     }
                 }
             }
-            if model.extensions?.isEmpty == true {
+            if model.extensions != nil, ordered.isEmpty {
                 Text("None yet.").foregroundStyle(.secondary)
             }
             if model.extensions == nil, let failure = model.extensionsFailure {
@@ -84,6 +92,25 @@ struct ExtensionsSection: View {
                 }
         } footer: {
             Text("Anything added to Pointman, MCP servers and the clients agents run on too. Some run on your machines' nodes, some in core. What they make shows here with nothing to install.")
+        }
+    }
+
+    /// The agent profiles (MB-403), a kind of their own: agents packaged to share, each with where it's installed and
+    /// the agents spawned from it. Only once the workspace has one.
+    @ViewBuilder private var profiles: some View {
+        let profiles = ExtensionList.ordered((model.extensions ?? []).filter(ExtensionList.isProfile))
+        if !profiles.isEmpty {
+            Section {
+                ForEach(profiles, id: \.id) { e in
+                    ExtensionRow(ext: e, canEdit: canEdit, machines: machines) { change in
+                        try await apply(change, to: e)
+                    }
+                }
+            } header: {
+                Text("Agent profiles")
+            } footer: {
+                Text("Agents packaged to share, from the marketplace or a repo. /spawn <name> <profile> makes an agent from one on a machine it's added to.")
+            }
         }
     }
 
@@ -168,7 +195,7 @@ struct ExtensionsSection: View {
         SettingsNav.shared.formKeys = nil
         // a field of the form may have had the keys: the page has them again once the list is back
         if let stops { DispatchQueue.main.async { stops.focusPage() } }
-        let first = ExtensionList.ordered(model.extensions ?? []).first?.id
+        let first = ExtensionList.ordered((model.extensions ?? []).filter { !ExtensionList.isProfile($0) }).first?.id
         stops?.current.wrappedValue = (saved ?? was).map { $0.name == first ? SettingsItem.extensions.id : "agents.extension.\($0.name)" }
             ?? SettingsItem.addMcpServer.id
     }
@@ -220,11 +247,36 @@ enum ExtensionList {
 
     /// The kinds this app knows how to show and change. `kind` is open (loupe, thread 10873 [11045]): a newer core
     /// may send another, which shows as a plain row, its name and that a newer app manages it.
-    static let knownKinds: Set<String> = ["extension", "behaviour", "mcp", "client"]
+    static let knownKinds: Set<String> = ["extension", "behaviour", "mcp", "client", "profile"]
     static func isKnown(_ e: BoardV1.Extension) -> Bool { knownKinds.contains(e.kind ?? "extension") }
 
     /// A coding client agents run on (Claude Code, Codex CLI, Gemini CLI: James, thread 10399 [10869]).
     static func isClient(_ e: BoardV1.Extension) -> Bool { e.kind == "client" }
+
+    /// An agent profile (MB-396): `/spawn <name> <profile>` makes an agent from it; `agents` are those it made.
+    static func isProfile(_ e: BoardV1.Extension) -> Bool { e.kind == "profile" }
+
+    /// A profile's `[agent]` table, as the list gives it in `detail.agent` (patchbay, thread 7431 [13379]); a core
+    /// from before that gives only its id and name.
+    static func profile(_ e: BoardV1.Extension) -> AgentProfile? {
+        guard isProfile(e) else { return nil }
+        let agent = e.detail?.additionalProperties.value["agent"] as? [String: Any] ?? [:]
+        func text(_ key: String) -> String? { (agent[key] as? String).flatMap { $0.isEmpty ? nil : $0 } }
+        return AgentProfile(id: e.id, name: e.name, version: e.version, description: text("description"),
+                            clients: agent["clients"] as? [String] ?? [], client: text("client"), model: text("model"))
+    }
+
+    /// The workspace's agent profiles, by id.
+    static func profiles(_ list: [BoardV1.Extension]?) -> [AgentProfile] {
+        (list ?? []).compactMap(profile).sorted { $0.id < $1.id }
+    }
+
+    /// What an agent from it runs in: "Claude Code (opus), or Codex".
+    static func runsIn(_ p: AgentProfile) -> String? {
+        guard let first = p.defaultClient else { return nil }
+        let others = p.clients.filter { $0 != first }.map(AgentSettings.client)
+        return AgentSettings.client(first) + (p.model.map { " (\($0))" } ?? "") + (others.isEmpty ? "" : ", or " + list(others))
+    }
 
     /// A client on one machine: added by Pointman (`pm add`'s copy, which Add and Remove change), or the person's
     /// own (Homebrew, npm, Claude's installer), which Pointman leaves alone.
@@ -324,6 +376,11 @@ enum ExtensionList {
             let agents = (e.agents ?? []).map { "@" + $0 }
             return agents.isEmpty ? "Not on for any agent yet" : "On for " + list(agents)
         }
+        if isProfile(e) {                   // where it's installed (a spawn needs it there), and who's from it
+            let at = installedOn(e), agents = (e.agents ?? []).map { "@" + $0 }
+            return (at.isEmpty ? "Not on a machine yet" : "On " + list(at)) + " · "
+                + (agents.isEmpty ? "no agent from it yet" : list(agents) + (agents.count == 1 ? " is" : " are") + " from it")
+        }
         let at = installedOn(e)
         return at.isEmpty ? "Not on a machine yet" : "On " + list(at)
     }
@@ -361,6 +418,7 @@ enum ExtensionList {
     static func icon(_ e: BoardV1.Extension) -> String {
         if e.kind == "mcp" { return e.command != nil ? "terminal" : "globe" }      // as its row in Settings
         if let known = icon(id: e.id) { return known }
+        if isProfile(e) { return "person.text.rectangle" }
         let adds = e.adds ?? []
         if adds.contains("guidance") { return "text.book.closed" }
         if adds.contains("mcp") { return "server.rack" }
@@ -380,6 +438,26 @@ enum ExtensionList {
         default: return nil
         }
     }
+}
+
+/// An agent profile, as /spawn offers it and Settings › Extensions lists it: its `[agent]` table's parts the apps
+/// show (docs/dev/extensions.md, "Agent profiles").
+struct AgentProfile: Equatable, Hashable {
+    let id: String
+    let name: String
+    let version: String
+    /// what an agent from it is: its description, once spawned
+    let description: String?
+    /// the clients it runs on
+    let clients: [String]
+    /// its default client, if it names one (else the first of `clients`)
+    let client: String?
+    let model: String?
+
+    var defaultClient: String? { client ?? clients.first }
+
+    /// /spawn's words for its other clients: `loupe:codex`
+    var otherTypes: [String] { clients.filter { $0 != defaultClient }.map { "\(id):\($0)" } }
 }
 
 /// Under a design's card, and on its page: "Open in Claude" (or Figma), where the design itself
@@ -441,6 +519,13 @@ struct ExtensionRow: View {
                 }
                 if let adds = ExtensionList.adds(ext) {
                     Text(adds).font(.caption).foregroundStyle(.secondary)
+                }
+                if let profile = ExtensionList.profile(ext) {
+                    if let runs = ExtensionList.runsIn(profile) {
+                        Text(runs).font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text("/spawn <name> \(profile.id)").font(.caption.monospaced()).foregroundStyle(.secondary)
+                        .textSelection(.enabled)
                 }
                 if let trouble = ExtensionList.problem(ext) {
                     Text(trouble).font(.caption.weight(.medium)).foregroundStyle(Tone.needsYou)

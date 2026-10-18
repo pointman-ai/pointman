@@ -389,7 +389,7 @@ enum Marketplace {
         (list ?? []).first { e in
             guard e.id == card.id else { return false }
             switch e.kind ?? "extension" {
-            case "extension", "behaviour": return true
+            case "extension", "behaviour", "profile": return true
             case "client": return card.kind == "client"
             default: return false
             }

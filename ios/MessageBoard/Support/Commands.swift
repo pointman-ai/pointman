@@ -3,7 +3,8 @@ import SwiftUI
 /// While a post starts with "/": the commands it can be (from the board, so a new one needs no app
 /// update), then, once one is picked, its usage with the argument being typed picked out and what
 /// that argument can be right now: agent types, machines, that machine's folders, agents to
-/// despawn. Shared by both apps.
+/// despawn. /spawn's agent profiles are rows with their descriptions (MB-403). On the Mac, Tab takes
+/// the first. Shared by both apps.
 struct CommandSuggestions: View {
     @Environment(AppModel.self) private var model
     @Binding var text: String
@@ -13,6 +14,8 @@ struct CommandSuggestions: View {
     @ScaledMetric(relativeTo: .subheadline) private var listCap: CGFloat = 260
 
     private var typing: CommandInput.Typing? { CommandInput.typing(text, commands: commands ?? []) }
+    /// the workspace's agent profiles, /spawn's rows
+    private var allProfiles: [AgentProfile] { ExtensionList.profiles(model.extensions) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -42,7 +45,8 @@ struct CommandSuggestions: View {
                     .accessibilityIdentifier("command-suggestions")
                 }
             case .arg(let cmd, let index, let partial, let earlier):
-                argHelp(cmd, index: index, partial: partial, earlier: earlier)
+                argHelp(cmd, index: index, partial: partial, earlier: earlier,
+                        profiles: CommandInput.profiles(cmd, index: index, partial: partial, in: allProfiles))
                     .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
             case nil:
                 EmptyView()
@@ -95,9 +99,11 @@ struct CommandSuggestions: View {
         .accessibilityIdentifier("command-\(cmd.name)")
     }
 
-    private func argHelp(_ cmd: BoardCommand, index: Int, partial: String, earlier: [String: String]) -> some View {
+    private func argHelp(_ cmd: BoardCommand, index: Int, partial: String, earlier: [String: String],
+                         profiles: [AgentProfile]) -> some View {
         let arg = cmd.args[index]
-        let choices = CommandInput.choices(for: arg, partial: partial, earlier: earlier)
+        let choices = CommandInput.choices(for: arg, partial: partial, earlier: earlier,
+                                           except: CommandInput.profileWords(cmd, index: index, allProfiles))
         return VStack(alignment: .leading, spacing: 6) {
             Text(usage(cmd, current: index)).font(.system(.subheadline, design: .monospaced))
             if !choices.isEmpty {
@@ -116,6 +122,14 @@ struct CommandSuggestions: View {
                         }
                     }
                 }
+            }
+            if !profiles.isEmpty {
+                profileRows(profiles, cmd: cmd, index: index, partial: partial)
+            }
+            if !choices.isEmpty || !profiles.isEmpty {
+                #if os(macOS)
+                Text("Tab takes the first").font(.caption2).foregroundStyle(.tertiary)
+                #endif
             } else if let hint = arg.hint ?? (arg.optional == true ? "optional: send without it" : nil) {
                 Text(hint).font(.caption).foregroundStyle(.secondary)
             } else if arg.choices != nil {
@@ -125,6 +139,49 @@ struct CommandSuggestions: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 10).padding(.vertical, 8)
+    }
+
+    /// /spawn's agent profiles: each its id, what it runs in and its description; a tap puts its id in, and its other
+    /// clients' words (`loupe:codex`) are chips of their own.
+    private func profileRows(_ profiles: [AgentProfile], cmd: BoardCommand, index: Int, partial: String) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("Agent profiles").font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                .padding(.bottom, 2)
+            ForEach(profiles, id: \.id) { p in
+                HStack(alignment: .top, spacing: Space.s) {
+                    Button { pick(p.id, cmd: cmd, index: index) } label: {
+                        VStack(alignment: .leading, spacing: 1) {
+                            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                                Text(p.id).font(.system(.subheadline, design: .monospaced).weight(.semibold))
+                                if let runs = ExtensionList.runsIn(p) {
+                                    Text(runs).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                                }
+                            }
+                            if let about = p.description {
+                                Text(about).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            }
+                        }
+                        .padding(.vertical, 5)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain).clickable()
+                    .accessibilityLabel([p.id, p.description].compactMap { $0 }.joined(separator: ": "))
+                    .accessibilityIdentifier("command-profile-\(p.id)")
+                    ForEach(p.otherTypes.filter { CommandInput.matches($0, partial) }, id: \.self) { word in
+                        Button { pick(word, cmd: cmd, index: index) } label: {
+                            Text(word).font(.caption)
+                                .padding(.horizontal, 8).padding(.vertical, 4)
+                                .background(Color.accentColor.opacity(Fill.chip), in: Capsule())
+                        }
+                        .buttonStyle(.plain).clickable()
+                        .padding(.top, 4)
+                        .accessibilityLabel("\(p.id) on \(AgentSettings.client(String(word.split(separator: ":").last ?? "")))")
+                        .accessibilityIdentifier("command-choice-\(word)")
+                    }
+                    Spacer(minLength: 0)                // its chips beside it, however wide the box
+                }
+            }
+        }
     }
 
     /// The usage line with the argument being typed in the accent colour and bold.
@@ -151,6 +208,7 @@ struct CommandSuggestions: View {
     private func load() async {
         guard let api = model.api, let got = try? await api.commands() else { return }
         let vault = (try? await api.vault()) ?? []                     // its names, for /secrets allow|disallow
+        if model.extensions == nil { await model.refreshExtensions() }  // /spawn's profiles, with their descriptions
         commands = CommandInput.merged(got + [Self.secrets(vault: vault, members: model.members)],
                                        with: ExtensionForms.commands(model.extensionForms))   // the app's own: add is never posted
         model.boardCommands = got
@@ -350,7 +408,8 @@ enum CommandInput {
 
     /// What to offer for an argument: its choices (for the machine picked, when they depend on
     /// it), matched by the start of the whole value or of any part of it, the first five.
-    static func choices(for arg: BoardCommand.Arg, partial: String, earlier: [String: String] = [:]) -> [String] {
+    static func choices(for arg: BoardCommand.Arg, partial: String, earlier: [String: String] = [:],
+                        except: Set<String> = []) -> [String] {
         var all = arg.choices ?? []
         if let by = arg.choicesBy {
             // one earlier argument, or several whose values together are the key ("allow DEER_API_KEY")
@@ -362,7 +421,33 @@ enum CommandInput {
             }
         }
         var seen = Set<String>()
-        return Array(all.filter { matches($0, partial) && seen.insert($0).inserted }.prefix(shown))
+        return Array(all.filter { !except.contains($0) && matches($0, partial) && seen.insert($0).inserted }.prefix(shown))
+    }
+
+    /// While /spawn's type is typed: the workspace's agent profiles core offers there (MB-403), those whose id, or one of
+    /// its other clients' words (`loupe:codex`), matches what's typed; four at most.
+    static func profiles(_ cmd: BoardCommand, index: Int, partial: String, in all: [AgentProfile]) -> [AgentProfile] {
+        guard cmd.name == "spawn", cmd.args.indices.contains(index), cmd.args[index].name == "type" else { return [] }
+        let offered = Set(cmd.args[index].choices ?? [])
+        return Array(all.filter { p in offered.contains(p.id) && ([p.id] + p.otherTypes).contains { matches($0, partial) } }
+            .prefix(4))
+    }
+
+    /// The type choices drawn as profile rows, so not as chips too.
+    static func profileWords(_ cmd: BoardCommand, index: Int, _ all: [AgentProfile]) -> Set<String> {
+        guard cmd.name == "spawn", cmd.args.indices.contains(index), cmd.args[index].name == "type" else { return [] }
+        return Set(all.flatMap { [$0.id] + $0.otherTypes })
+    }
+
+    /// Tab (the Mac): the text with the first thing offered for the argument being typed put in, as a click on it
+    /// would: the first chip, else the first profile. Nil when nothing's offered.
+    static func takingFirst(_ text: String, commands: [BoardCommand], profiles all: [AgentProfile]) -> String? {
+        guard case .arg(let cmd, let index, let partial, let earlier) = typing(text, commands: commands) else { return nil }
+        let first = choices(for: cmd.args[index], partial: partial, earlier: earlier, except: profileWords(cmd, index: index, all)).first
+            ?? profiles(cmd, index: index, partial: partial, in: all).first.map { p in
+                matches(p.id, partial) ? p.id : p.otherTypes.first { matches($0, partial) } ?? p.id
+            }
+        return first.map { picking($0, in: text, cmd: cmd, index: index) }
     }
 
     /// "spark" finds ~/Documents/aurelio/alai/spark/main, "macbook" an "M4 Max MacBook Pro"; a

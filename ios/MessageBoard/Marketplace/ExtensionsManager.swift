@@ -680,7 +680,7 @@ extension Marketplace {
     /// An installed one's marketplace page: its repo's owner and its id (one from core's own, pointman-ai's); none for
     /// an MCP server made here or a client.
     static func path(of e: BoardV1.Extension) -> String? {
-        guard e.kind == nil || e.kind == "extension" || e.kind == "behaviour" else { return nil }
+        guard e.kind == nil || e.kind == "extension" || e.kind == "behaviour" || e.kind == "profile" else { return nil }
         let repo = e.source?.additionalProperties.value["repo"] as? String
         let owner = repo?.split(separator: "/").first.map(String.init) ?? "pointman-ai"
         return "\(owner)/\(e.id)"

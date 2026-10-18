@@ -36,6 +36,11 @@
       "title": "Permissions",
       "type": "array"
      },
+     "profile": {
+      "description": "an agent profile in the workspace's catalogue (its id); null for none",
+      "title": "Profile",
+      "type": "string"
+     },
      "resident": {
       "title": "Resident",
       "type": "boolean"
@@ -148,6 +153,11 @@
       },
       "title": "Permissions",
       "type": "array"
+     },
+     "profile": {
+      "description": "the agent profile it's from (an extension's id): its node adds the profile's persona to each run",
+      "title": "Profile",
+      "type": "string"
      },
      "resident": {
       "default": false,
@@ -524,6 +534,12 @@
       "title": "Id",
       "type": "string"
      },
+     "kind": {
+      "default": "command",
+      "description": "command: a node's command acting as you; setup: core's card for a spawn from an agent profile whose dependencies aren't in place, whose calls core runs itself once it's approved",
+      "title": "Kind",
+      "type": "string"
+     },
      "limit": {
       "description": "how many calls at most",
       "title": "Limit",
@@ -538,8 +554,17 @@
       "title": "Person",
       "type": "string"
      },
+     "plan": {
+      "description": "a setup card's: the calls Approve runs, in order, each {method, path, body?} (no `body` key for one that sends none). Its hash covers it, as served",
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Plan",
+      "type": "array"
+     },
      "request_sha256": {
-      "description": "what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, each as served here",
+      "description": "what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup` and `plan`, each as served here",
       "title": "Request Sha256",
       "type": "string"
      },
@@ -549,6 +574,12 @@
       },
       "title": "Routes",
       "type": "array"
+     },
+     "setup": {
+      "additionalProperties": true,
+      "description": "a setup card's: {profile, version, agent, machine, needs, rules, capabilities}, each need {id, kind, required, state, why?, version?, tier?, action?, name?} (dependencies.py). Its hash covers it, as served",
+      "title": "Setup",
+      "type": "object"
      },
      "state": {
       "description": "pending | approved | denied | expired | done",
@@ -1150,6 +1181,12 @@
       "description": "markdown, for the person who ran it only (it can hold a new token)",
       "title": "Reply",
       "type": "string"
+     },
+     "setup": {
+      "additionalProperties": true,
+      "description": "`pointman spawn` from a profile whose dependencies need setting up: {approval: \"apr_12\", for: [\"@james\"]}, the setup card it waits on and whose it is (approvals.py)",
+      "title": "Setup",
+      "type": "object"
      }
     },
     "required": [
@@ -2075,6 +2112,12 @@
    },
    "ExtensionInstallIn": {
     "properties": {
+     "allow_unverified": {
+      "default": false,
+      "description": "an owner or admin confirmed the marketplace's warning for a required dependency from a community publisher, so it's added too; a node's token can't",
+      "title": "Allow Unverified",
+      "type": "boolean"
+     },
      "nodes": {
       "anyOf": [
        {
@@ -2145,6 +2188,16 @@
        "$ref": "#/components/schemas/ExtensionJobOut"
       },
       "title": "Jobs",
+      "type": "array"
+     },
+     "needs": {
+      "default": [],
+      "description": "its dependencies (dependencies.py), once per state: {id, kind, required, why, version, state, tier, action, name, machines (where that state holds), added (to the catalogue by this call), jobs (the installs this call sent for it), error? (why it wasn't added)}. The required ones are added and installed with it, a community publisher's only with allow_unverified; the optional ones are listed",
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Needs",
       "type": "array"
      },
      "scope": {
@@ -9892,7 +9945,7 @@
     "properties": {
      "adds": {
       "default": [],
-      "description": "what it adds, in this order: commands | tools (for agents) | events | mcp (an MCP server for sessions) | guidance (a behaviour) | links (link pills) | accounts (forms for its accounts)",
+      "description": "what it adds, in this order: commands | tools (for agents) | events | mcp (an MCP server for sessions) | guidance (a behaviour) | links (link pills) | accounts (forms for its accounts) | agent (an agent profile: /spawn <name> <profile>)",
       "items": {
        "type": "string"
       },
@@ -9901,7 +9954,7 @@
      },
      "agents": {
       "default": [],
-      "description": "a behaviour or an MCP server: the agents granted it (handles), PUT/DELETE \u2026/extensions/{id}/agents/{handle}",
+      "description": "a behaviour or an MCP server: the agents granted it (handles), PUT/DELETE \u2026/extensions/{id}/agents/{handle}; a profile: the agents spawned from it",
       "items": {
        "type": "string"
       },
@@ -9982,7 +10035,7 @@
      },
      "kind": {
       "default": "extension",
-      "description": "what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT \u2026/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy). An app shows a kind it doesn't know by its name, for a newer app to manage",
+      "description": "what it is, open to kinds added later: extension (packaged: from core or its own repo) | behaviour (guidance an agent is granted) | mcp (an MCP server made with PUT \u2026/extensions/{id}, changed and removed the same way) | client (a coding client agents run on: claude, codex, gemini; each node in `nodes` has it, `status.how` says how: pointman for `pm add`'s copy) | profile (an agent profile: /spawn <name> <profile>; `agents` are those spawned from it). An app shows a kind it doesn't know by its name, for a newer app to manage",
       "examples": [
        "client"
       ],
@@ -10095,7 +10148,7 @@
      },
      "state": {
       "default": "available",
-      "description": "ready (on a node, connected, or on for an agent) | available (nothing has it yet) | needs_sign_in",
+      "description": "ready (on a node, connected, on for an agent, or a profile an agent is from) | available (nothing has it yet) | needs_sign_in",
       "title": "State",
       "type": "string"
      },
@@ -12011,7 +12064,7 @@
     ]
    },
    "patch": {
-    "description": "Change an agent's settings: owners and admins, through an app; audited with what they were.",
+    "description": "Change an agent's settings: owners and admins, through an app; audited with what they were. A profile\nmust be an agent profile in the workspace's catalogue.",
     "operationId": "editAgent",
     "parameters": [
      {
@@ -12380,7 +12433,7 @@
   },
   "/workspaces/{ws}/approvals/{aid}/approve": {
    "post": {
-    "description": "Approve it, signed by one of your devices that's in: `signed.payload` is `{op: \"approval\", id,\nrequest_sha256, ws, machine, ts, nonce}`, its request_sha256 the card's. Then the node's calls on its routes run\nas you, up to its limit, for 2 minutes; audited with the device that signed.",
+    "description": "Approve it, signed by one of your devices that's in: `signed.payload` is `{op: \"approval\", id,\nrequest_sha256, ws, machine, ts, nonce}`, its request_sha256 the card's. Then the node's calls on its routes run\nas you, up to its limit, for 2 minutes; audited with the device that signed. A setup card's calls core runs\nat once, before it answers (`calls` has each one's status), and its spawn goes on.",
     "operationId": "approve",
     "parameters": [
      {
@@ -13919,7 +13972,7 @@
   },
   "/workspaces/{ws}/extensions/{ext}/install": {
    "post": {
-    "description": "Add an extension to nodes (owners and admins, or one of the workspace's nodes): every node unless `nodes`\nnames some. Each node there now is sent a job: it fetches the package from core (the newest within `want`,\nwhich it keeps to from then on), checks it, installs it in its own folder and starts it. A client (kind\n`client`) it installs from npm instead, unless its person installed one already (no `want`: npm's newest). A\nnode that's off, or joins later, is sent one when it connects. Follow each job.",
+    "description": "Add an extension to nodes (owners and admins, or one of the workspace's nodes): every node unless `nodes`\nnames some. Each node there now is sent a job: it fetches the package from core (the newest within `want`,\nwhich it keeps to from then on), checks it, installs it in its own folder and starts it. A client (kind\n`client`) it installs from npm instead, unless its person installed one already (no `want`: npm's newest). A\nnode that's off, or joins later, is sent one when it connects. Follow each job. Its `[dependencies]` come back\nas `needs`, and the required ones are added to the catalogue and installed with it, before it (a community\npublisher's only with an owner's `allow_unverified`; docs/dev/extensions.md, \"Dependencies\").",
     "operationId": "installExtension",
     "parameters": [
      {
