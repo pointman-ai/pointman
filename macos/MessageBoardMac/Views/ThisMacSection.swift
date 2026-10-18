@@ -22,14 +22,14 @@ struct ThisMacSection: View {
     private var section: some View {
         Section {
             Toggle("Agents can work on this Mac", isOn: Binding(get: { on }, set: { switchTo($0) }))
-                .disabled(node.busy || model.api == nil || wrongBoard)
+                .disabled(node.busy || model.api == nil || wrongBoard || (node.inTheDownload && !on))
                 .settingStop(SettingsItem.thisMac.id, activate: { switchTo(!on) })
                 .accessibilityIdentifier("this-mac-node")
             if node.setUpFor == nil && node.status != .needsApproval {
                 LabeledContent("Its name among your machines", value: name)
             }
             LabeledContent("Node", value: stateLine)
-            if node.status == .needsApproval {
+            if node.status == .needsApproval || node.problemIsLoginItems {
                 Button("Open Login Items…") { node.openLoginItems() }
                     .settingStop("agents.this-mac.login-items", activate: { node.openLoginItems() })
             }
@@ -68,6 +68,9 @@ struct ThisMacSection: View {
     private var footer: String {
         if node.status == .notCarried {
             return "Pointman from the download runs this Mac's node, so agents can work here. This build doesn't carry it."
+        }
+        if node.inTheDownload, !on {
+            return ThisMacNode.moveFirst
         }
         if wrongBoard, let server = node.setUpFor {
             return "This Mac's node is set up for \(URL(string: server)?.host() ?? server), not this board."
@@ -140,7 +143,11 @@ private struct AsksToRunTheNode: ViewModifier {
                 }
                 Button("Not Now", role: .cancel) { asked = true }
             } message: {
-                Text("Pointman can run this Mac's node, so your agents work here, as you. It's one switch, under Settings › Agents & Extensions › This Mac.")
+                if ThisMacNode.shared.inTheDownload {
+                    Text("Pointman can run this Mac's node, so your agents work here, as you. First drag Pointman into Applications and open it from there: from its download, macOS won't let it.")
+                } else {
+                    Text("Pointman can run this Mac's node, so your agents work here, as you. It's one switch, under Settings › Agents & Extensions › This Mac.")
+                }
             }
     }
 }

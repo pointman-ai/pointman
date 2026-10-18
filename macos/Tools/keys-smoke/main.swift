@@ -1851,6 +1851,32 @@ struct SmokeBodyStub: ClientTransport {
     }
 }
 
+/// This Mac's node from the download (James, thread 9793 [12816]: "Operation not permitted" on its switch): an app
+/// still in its download (macOS's translocated copy, or the disk image) says to put Pointman in Applications first and
+/// asks macOS for nothing; one put anywhere else goes on. Fake bundles carrying the node, so nothing registers.
+@MainActor func thisMacDownloadChecks(model: AppModel) async {
+    let root = URL(filePath: NSTemporaryDirectory()).appending(path: "smoke-thismac")
+    try? FileManager.default.removeItem(at: root)
+    defer { try? FileManager.default.removeItem(at: root) }
+    func app(_ path: String) -> URL {
+        let bundle = root.appending(path: path)
+        let program = ThisMacNode.program(in: bundle), plist = ThisMacNode.plist(in: bundle)
+        for dir in [program, plist] { try? FileManager.default.createDirectory(at: dir.deletingLastPathComponent(), withIntermediateDirectories: true) }
+        FileManager.default.createFile(atPath: program.path, contents: Data("#!/bin/sh\nexit 0\n".utf8), attributes: [.posixPermissions: 0o755])
+        FileManager.default.createFile(atPath: plist.path, contents: Data("<plist/>".utf8))
+        return bundle
+    }
+    let put = app("Applications/Pointman.app"), translocated = app("AppTranslocation/7A1B2C3D/d/Pointman.app")
+    check("an app put in Applications isn't in its download; macOS's translocated copy of one is",
+          ThisMacNode.carries(put) && !ThisMacNode.inTheDownload(put) && ThisMacNode.inTheDownload(translocated),
+          "carried \(ThisMacNode.carries(put)), put \(ThisMacNode.inTheDownload(put)), translocated \(ThisMacNode.inTheDownload(translocated))")
+    guard let api = model.api else { check("This Mac from the download says to move Pointman first", false, "no API"); return }
+    let node = ThisMacNode(bundle: translocated)
+    await node.turnOn(api: api, name: "smoke", pin: .this("ab"))
+    check("turned on from its download, This Mac says to put Pointman in Applications first",
+          node.problem == ThisMacNode.moveFirst && !node.problemIsLoginItems, "problem \(node.problem ?? "none")")
+}
+
 /// The console's link goes to the browser, never a page panel (James, thread 9793 [12814]: on the sign-in screen the
 /// panel was out of sight, so Open console.pointman.ai did nothing): `handle` says no, and openURL's caller gives it to
 /// the system.
@@ -1935,6 +1961,7 @@ Task { @MainActor in
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "market" {        // just these: KEYS_SMOKE_ONLY=market
         await marketplaceChecks(model: model, nav: nav, window: window)
         consoleLinkCheck(nav: nav)
+        await thisMacDownloadChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "video" {         // just these: KEYS_SMOKE_ONLY=video
@@ -3706,6 +3733,7 @@ Task { @MainActor in
 
         await marketplaceChecks(model: model, nav: nav, window: window)
         consoleLinkCheck(nav: nav)
+        await thisMacDownloadChecks(model: model)
 
         let failed = results.filter { !$0.1 }
         print("\(results.count - failed.count) of \(results.count) passed")

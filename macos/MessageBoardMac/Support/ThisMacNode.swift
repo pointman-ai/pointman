@@ -41,6 +41,8 @@ final class ThisMacNode {
     private(set) var setUpFor: String?
     private(set) var busy = false
     var problem: String?
+    /// the problem is Login Items': its button shows, to allow Pointman there
+    private(set) var problemIsLoginItems = false
 
     let bundle: URL
 
@@ -74,6 +76,19 @@ final class ThisMacNode {
 
     /// Whether the running app carries the node: Settings' search finds This Mac only then (SettingsItem.shown).
     nonisolated static let inThisBuild = carries(Bundle.main.bundleURL)
+
+    /// Whether it runs from the download rather than where it was put: macOS's read-only copy of an app opened where
+    /// it was downloaded (App Translocation), or the disk image itself. From there macOS won't let it add the node
+    /// under Login Items ("The operation couldn't be completed. Operation not permitted": James, 9793 [12816]).
+    var inTheDownload: Bool { Self.inTheDownload(bundle) }
+
+    nonisolated static func inTheDownload(_ bundle: URL) -> Bool {
+        if bundle.standardizedFileURL.path.contains("/AppTranslocation/") { return true }
+        return (try? bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true
+    }
+
+    static let moveFirst = "Pointman is running from its download, so macOS won't let it add this Mac's node under "
+        + "Login Items. Drag Pointman into Applications, open it from there, and turn this on again."
 
     private var service: SMAppService { .agent(plistName: Self.label + ".plist") }
 
@@ -141,11 +156,13 @@ final class ThisMacNode {
     func turnOn(api: API, name: String, pin: NodePin) async {
         busy = true
         problem = nil
+        problemIsLoginItems = false
         defer {
             busy = false
             refresh()
         }
         do {
+            guard !inTheDownload else { throw Problem(Self.moveFirst) }
             if let server = setUpFor, !Self.same(server, api.baseURL) {
                 throw Problem("This Mac's node is set up for \(URL(string: server)?.host() ?? server), not this board.")
             }
@@ -192,6 +209,7 @@ final class ThisMacNode {
     /// A setup that didn't finish takes its job out again, so the switch is off and turning it on tries again.
     private func failed(_ error: Error) async {
         problem = LoadFailure(error).message
+        problemIsLoginItems = (error as? Problem)?.code == "login_items"
         Self.log.error("NODE didn't turn on: \(LoadFailure(error).message, privacy: .public)")
         if setUpFor == nil, service.status != .notRegistered {
             try? await service.unregister()
@@ -204,7 +222,12 @@ final class ThisMacNode {
             try service.register()
         } catch {
             // waiting for its switch, or registered already (a setup the app quit during): not a problem
-            guard service.status == .requiresApproval || service.status == .enabled else { throw error }
+            guard service.status == .requiresApproval || service.status == .enabled else {
+                Self.log.error("NODE register failed: \(String(describing: error), privacy: .public)")
+                throw Problem("macOS didn't let Pointman add this Mac's node under Login Items (\(LoadFailure(error).message)). "
+                              + "Check that Pointman is allowed in System Settings › General › Login Items & Extensions, then turn this on again.",
+                              code: "login_items")
+            }
         }
         let state = String(describing: service.status)
         Self.log.notice("NODE registered \(Self.label, privacy: .public): \(state, privacy: .public)")
@@ -295,7 +318,11 @@ final class ThisMacNode {
         let status: Int32 = try await withCheckedThrowingContinuation { done in
             p.terminationHandler = { done.resume(returning: $0.terminationStatus) }
             do {
-                try p.run()
+                do {
+                    try p.run()
+                } catch {
+                    throw Problem("This Mac's node couldn't be started to set it up: \(LoadFailure(error).message)")
+                }
                 let writer = input.fileHandleForWriting
                 _ = fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1)      // init gone already: an error, not SIGPIPE
                 try? writer.write(contentsOf: Data((token + "\n").utf8))
