@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, usage, v1, vault, waking
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -638,6 +638,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     # what the MCP tools share with the REST API (filled in as the pieces are defined)
     ctx = SimpleNamespace(db_path=db_path, data_dir=data_dir, storage=storage, changes=None)
     ctx.notifier = notifier
+    # a push to each owner an upgrade card asks (upgrades.py), as a setup card's (spawning.notify_setup)
+    upgrades.notify = lambda member_id, aid, title, body: notifier.send_async(
+        conn_factory=lambda: db.connect(db_path), title=title, body=body, member_id=member_id, category="approval",
+        data={"approval": f"apr_{aid}"})
     # the extensions core knows, from their manifests (registry.py): their command kinds are request kinds
     ctx.registry = registry.Registry()
     ctx.request_kinds = REQUEST_KINDS

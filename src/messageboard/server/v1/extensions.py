@@ -28,7 +28,7 @@ from pydantic import BaseModel, Field
 
 from ...extensions import manifest
 from .. import (agent_extensions, audit, dependencies, ext_scope, extension_releases, github, github_app,
-               mcp_servers, node_binding, oauth, sessions, sign_ins, vault)
+               mcp_servers, node_binding, oauth, sessions, sign_ins, upgrades, vault)
 from .. import db as core_db
 from .common import CODES, ApiError, Workspace, caller, conn, encode, iso, not_found, person, workspace
 from .conversations import actor
@@ -271,9 +271,14 @@ def extension_package(ext: str, request: Request, version: str | None = None,
     `platform` (the node's own, as `macos-arm64`) picks one, and one with no build for it is a 404 that
     says which it has; others ignore it. Its SHA-256 is in `X-MB-SHA256`, its version in
     `X-MB-Version` and a build's platform in `X-MB-Platform`. A node installs from it, after checking
-    the hash."""
+    the hash. Only approved versions: an agent profile's that waits for an owner's OK (upgrades.py) is a 409,
+    `pending_approval`, and one an owner turned down `refused`."""
     build = ""
     got = extension_releases.catalogue(c, member_id=p.member_id, only=(ext, version) if version else None).get(ext)
+    if got is None and version and (held := _held(c, p, ext, version)):
+        raise ApiError(409, "pending_approval" if held == "pending" else "refused",
+                       f"{ext} {version} waits for an owner to approve its upgrade" if held == "pending" else
+                       f"an owner turned down {ext} {version}: it isn't served", more={"state": held})
     if got is None or ext in extension_releases.taken(getattr(request.app.state.ctx, "registry", None)):
         raise not_found("extension")
     if got.manifest.client is not None:
@@ -298,14 +303,44 @@ def extension_package(ext: str, request: Request, version: str | None = None,
         "Content-Disposition": f'attachment; filename="{name}.tar.gz"'})
 
 
+def _held(c: sqlite3.Connection, p, ext: str, version: str) -> str | None:
+    """How a version in one of the caller's workspaces is held (pending or refused), or None."""
+    cond, arg = extension_releases._whose(None, p.member_id)
+    row = c.execute(f"SELECT state FROM extension_holds WHERE {cond} AND ext = ? AND version = ? ORDER BY state",
+                    (arg, ext, version)).fetchone()
+    return row["state"] if row else None
+
+
 @router.get("/extensions/{ext}/versions", tags=["extensions"])
 def extension_versions(ext: str, request: Request, p=Depends(caller), c: sqlite3.Connection = Depends(conn)) -> dict:
-    """Every version of an extension the caller can install, newest first: core keeps each release from
-    its own repo. What `pointman add rota>=0.4,<1` picks from, as uv does."""
+    """Every approved version of an extension the caller can install, newest first: core keeps each release from
+    its own repo. What `pointman add rota>=0.4,<1` picks from, as uv does. `pending`: an agent profile's versions
+    newer than those that wait for an owner's OK (upgrades.py), newest first, each {version, added: {dependencies,
+    rules, capabilities}, persona_changed}; one an owner turned down isn't there."""
     got = extension_releases.versions(c, member_id=p.member_id).get(ext)
     if not got or ext in extension_releases.taken(getattr(request.app.state.ctx, "registry", None)):
         raise not_found("extension")
-    return {"id": ext, "versions": got}
+    return {"id": ext, "versions": got, "pending": upgrades.pending(c, member_id=p.member_id).get(ext, [])}
+
+
+@router.post("/workspaces/{ws}/extensions/{ext}/versions/{version}/approve", tags=["extensions"])
+def approve_version(ext: str, version: str, w: Workspace = Depends(workspace), p=Depends(person),
+                    c: sqlite3.Connection = Depends(conn)) -> dict:
+    """Approve an agent profile's version that waits for an OK (upgrades.py): served from now on, so nodes move to it
+    at their next `pointman upgrade`, and the cards asking about it close. What an upgrade card's plan calls last, as
+    the owner who allowed it; an owner or admin may call it too, for one whose card expired or was turned down.
+    Approving one that wasn't held changes nothing."""
+    if w.role not in ("owner", "admin"):
+        raise ApiError(403, "forbidden", "only the workspace's owners and admins approve a version")
+    if not c.execute("SELECT 1 FROM extension_releases WHERE workspace_id = ? AND ext = ? AND version = ?",
+                     (w.id, ext, version)).fetchone():
+        raise not_found("version")
+    with core_db.transaction(c):
+        was = upgrades.approve(c, w.id, ext, version)
+        if was:
+            audit.by(c, p, "extension.approved", ext, {"version": version, "was": was}, w.id)
+            ext_scope.changed(c, w.id, ext, "changed")
+    return {"id": ext, "version": version, "state": "approved", "was": was}
 
 
 @router.get("/extensions/detect", tags=["extensions"])

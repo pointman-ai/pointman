@@ -209,7 +209,8 @@ def test_a_compiled_release_keeps_a_package_per_platform(gh):
     r = c.get("/v1/extensions/tick/package", headers=mac)
     assert r.status_code == 400 and "say which platform's build" in r.json()["error"]["message"]
     assert c.get("/v1/extensions/tick/package?platform=..%2Fetc", headers=mac).status_code == 422
-    assert c.get("/v1/extensions/tick/versions", headers=mac).json() == {"id": "tick", "versions": ["0.1.0"]}
+    assert c.get("/v1/extensions/tick/versions", headers=mac).json() == {"id": "tick", "versions": ["0.1.0"],
+                                                                         "pending": []}
 
     # the same release again changes nothing; Python ones ignore the platform
     again = add(gh, tag="v0.1.0")

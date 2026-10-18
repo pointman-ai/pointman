@@ -2,7 +2,8 @@
 person, the person approves it signed from one of their devices, and the node's calls on its card run as them for
 two minutes. The node's routes take its own token; the person's, an app signed in as them. A setup card (kind
 `setup`, a spawn's: AP4, thread 7431 [13370]) is core's own: no node sees it, and once it's approved core runs its
-calls itself, then tells the spawn."""
+calls itself, then tells the spawn. So is an upgrade card (kind `upgrade`, a profile's release that asks for more:
+AP6, MB-404, upgrades.py), whose plan ends by approving the version."""
 
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ import sqlite3
 import httpx
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import approvals, audit, board, node_binding, sessions, spawning
+from .. import approvals, audit, board, node_binding, sessions, spawning, upgrades
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, person, workspace
 from .models import ApprovalAsk, ApprovalCallIn, ApprovalOut, ApprovalSigned, ApprovalsPage
@@ -30,7 +31,7 @@ def out(c: sqlite3.Connection, a: dict) -> ApprovalOut:
         expires_at=iso(a["expires_at"]), approved_at=iso(a["approved_at"]), ends_at=iso(a["ends_at"]),
         decided_by_device=a["decided_by_device"],
         calls=[{**x, "at": iso(x["at"])} for x in a["calls"]], kind=a.get("kind") or "command", setup=a.get("setup"),
-        plan=approvals.plan_out(a["plan"]) if a.get("kind") == "setup" else None)
+        upgrade=a.get("upgrade"), plan=approvals.plan_out(a["plan"]) if a.get("kind") in approvals.CORE_KINDS else None)
 
 
 def refused(e: approvals.Refused) -> ApiError:
@@ -173,9 +174,9 @@ def _why(answer) -> str:
 
 
 async def run_setup(app, db_path, a: dict, p) -> dict:
-    """A setup card just approved (approvals.py): its planned calls, one by one, as its person, each counted on the
-    card as a node's are; the first that's refused stops them. Then it's done, and its spawn hears how it went
-    (spawning.setup_ran). The card as it is then."""
+    """A setup or upgrade card just approved (approvals.py): its planned calls, one by one, as its person, each counted
+    on the card as a node's are; the first that's refused stops them. Then it's done, and its spawn hears how it went
+    (spawning.setup_ran), or its upgrade (upgrades.ran). The card as it is then."""
     failed = None
     for step in a["plan"]:
         def start(c, step=step):
@@ -206,7 +207,7 @@ async def run_setup(app, db_path, a: dict, p) -> dict:
     def finish(c):
         with core_db.transaction(c):
             got = approvals.done(c, approvals.get(c, a["id"], lock=True))
-            spawning.setup_ran(c, got, failed)
+            (upgrades.ran if got["kind"] == "upgrade" else spawning.setup_ran)(c, got, failed)
             return got
 
     return await asyncio.to_thread(_own, db_path, finish)
@@ -244,8 +245,9 @@ async def approve(aid: str, body: ApprovalSigned, request: Request, w: Workspace
                   p=Depends(person)):
     """Approve it, signed by one of your devices that's in: `signed.payload` is `{op: "approval", id,
     request_sha256, ws, machine, ts, nonce}`, its request_sha256 the card's. Then the node's calls on its routes run
-    as you, up to its limit, for 2 minutes; audited with the device that signed. A setup card's calls core runs
-    at once, before it answers (`calls` has each one's status), and its spawn goes on."""
+    as you, up to its limit, for 2 minutes; audited with the device that signed. A setup or upgrade card's calls
+    core runs at once, before it answers (`calls` has each one's status), and its spawn goes on (or its version is
+    served)."""
     db_path = request.app.state.ctx.db_path
 
     def decide(c):
@@ -255,13 +257,15 @@ async def approve(aid: str, body: ApprovalSigned, request: Request, w: Workspace
                                                       "command": a["command"]}, w.id)
             if a["kind"] == "setup":
                 spawning.setup_approved(c, a)       # another owner's card for the same spawn closes
+            elif a["kind"] == "upgrade":
+                upgrades.approved(c, a)             # or for the same upgrade
         return a
 
     try:
         a = await asyncio.to_thread(_own, db_path, decide)
     except approvals.Refused as e:
         raise refused(e) from None
-    if a["kind"] == "setup":
+    if a["kind"] in approvals.CORE_KINDS:
         a = await run_setup(request.app, db_path, a, p)
     return await asyncio.to_thread(_own, db_path, lambda c: out(c, a))
 

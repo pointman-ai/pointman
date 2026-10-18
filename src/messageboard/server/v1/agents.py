@@ -396,8 +396,8 @@ def stop_run(run: str, w: Workspace = Depends(workspace), p=Depends(actor), c: s
 # ---------------------------------------------------------------- the registry (agent_registry.py)
 
 AGENT_SELECT = """SELECT m.id, m.handle, m.name, m.description, m.wake, s.machine, s.folder, s.client, s.model, s.mcp,
-                         s.resident, s.limits, s.behaviors, s.mcp_servers, s.permissions, s.profile, s.source,
-                         s.updated_at, e.handle AS editor
+                         s.resident, s.limits, s.behaviors, s.mcp_servers, s.permissions, s.profile, s.notes,
+                         s.source, s.updated_at, e.handle AS editor
                   FROM members m LEFT JOIN agent_settings s ON s.member_id = m.id
                   LEFT JOIN members e ON e.id = s.updated_by"""
 
@@ -409,7 +409,8 @@ def agent_out(r: sqlite3.Row) -> AgentOut:
                     limits=AgentLimits(**agent_registry.limits(r["limits"])),
                     behaviors=agent_registry.behaviors(r["behaviors"]),
                     mcp_servers=agent_registry.behaviors(r["mcp_servers"]),
-                    permissions=agent_registry.behaviors(r["permissions"]), profile=r["profile"], source=r["source"],
+                    permissions=agent_registry.behaviors(r["permissions"]), profile=r["profile"], notes=r["notes"],
+                    source=r["source"],
                     wakes=bool(r["wake"]), updated_at=iso(r["updated_at"]), updated_by=r["editor"])
 
 
@@ -465,7 +466,8 @@ def get_agent(handle: str, w: Workspace = Depends(workspace), p=Depends(actor), 
 def edit_agent(handle: str, body: AgentChanges, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
                c: sqlite3.Connection = Depends(conn)):
     """Change an agent's settings: owners and admins, through an app; audited with what they were. A profile
-    must be an agent profile in the workspace's catalogue."""
+    must be an agent profile in the workspace's catalogue. `notes`, at most 4000 characters ("" or null clears
+    them), reach its next wake."""
     if p.token_kind != "app" or w.role not in ("owner", "admin"):
         raise ApiError(403, "forbidden", "only a workspace's owners and admins change an agent's settings")
     row = agent_row(c, w, handle)
@@ -617,9 +619,10 @@ def owners_job(c: sqlite3.Connection, job: sqlite3.Row, doing: str) -> Workspace
 def node_agent(handle: str, machine: str = Query(min_length=1, max_length=64), p=Depends(caller),
                c: sqlite3.Connection = Depends(conn)) -> dict:
     """One of the machine's agents, as its node opens a session for it (`pointman spawn <name>`): the agent profile
-    it's from, whose persona the session gets (docs/dev/extensions.md, "Agent profiles"; null: none), so a PATCH
-    reaches opened sessions as it does woken runs. Only an agent the registry runs on this node's own machine, in
-    that machine's workspace, and not despawned: any other is no such agent."""
+    it's from, whose persona the session gets (docs/dev/extensions.md, "Agent profiles"; null: none), and the
+    workspace's notes for it, added after the persona (null: none), so a PATCH reaches opened sessions as it does
+    woken runs. Only an agent the registry runs on this node's own machine, in that machine's workspace, and not
+    despawned: any other is no such agent."""
     if not node_binding.is_node(p):
         raise ApiError(403, "forbidden", "this is a node's, with its node's token")
     machine = sessions.clean_machine(machine)
@@ -627,13 +630,13 @@ def node_agent(handle: str, machine: str = Query(min_length=1, max_length=64), p
         node_binding.check(c, p, machine)
     except node_binding.Mismatch as e:
         raise ApiError(403, "forbidden", str(e)) from None
-    row = c.execute(f"""SELECT m.handle, s.profile FROM members m JOIN agent_settings s ON s.member_id = m.id
+    row = c.execute(f"""SELECT m.handle, s.profile, s.notes FROM members m JOIN agent_settings s ON s.member_id = m.id
                         WHERE m.handle = ? AND m.kind = 'agent' AND {IN_REGISTRY} AND m.despawned_at IS NULL
                         AND s.machine = ? AND m.id IN (SELECT member_id FROM workspace_members WHERE workspace_id = ?)""",
                     (handle.lstrip("@").lower(), machine, node_binding.workspace_of_machine(c, machine))).fetchone()
     if row is None:
         raise not_found("agent")
-    return {"handle": row["handle"], "profile": row["profile"]}
+    return {"handle": row["handle"], "profile": row["profile"], "notes": row["notes"]}
 
 
 @router.put("/node/agents/{handle}/registration", response_model=AgentOut, include_in_schema=False)

@@ -43,12 +43,12 @@ CHANNEL_GRACE = 10
 
 def resident_agents(conn, every: bool = False) -> list[dict]:
     """The registry's resident agents (agent_registry.py): {handle, machine, folder, client, model, mcp,
-    idle_minutes, max_runs_per_hour, behaviors, profile, resident}; with `every`, the others too (for a node taking
-    RUNS). How long an idle session stays is the registry's limit, else 30 minutes. The permission mode
+    idle_minutes, max_runs_per_hour, behaviors, profile, notes, resident}; with `every`, the others too (for a node
+    taking RUNS). How long an idle session stays is the registry's limit, else 30 minutes. The permission mode
     and the tools allowed without asking aren't core's at all: the node sets them."""
     try:
         rows = conn.execute(f"""SELECT m.handle, s.machine, s.folder, s.client, s.model, s.mcp, s.limits, s.behaviors,
-                                       s.mcp_servers, s.permissions, s.profile, s.resident
+                                       s.mcp_servers, s.permissions, s.profile, s.notes, s.resident
                                 FROM agent_settings s JOIN members m ON m.id = s.member_id
                                 WHERE {'s.folder IS NOT NULL' if every else 's.resident = 1'}
                                   AND m.despawned_at IS NULL""").fetchall()
@@ -64,7 +64,8 @@ def resident_agents(conn, every: bool = False) -> list[dict]:
                     "max_runs_per_hour": limits.get("max_runs_per_hour") or RUNS_PER_HOUR,
                     "behaviors": db.loads(r["behaviors"], []) or [],
                     "mcp_servers": db.loads(r["mcp_servers"], []) or [],
-                    "permissions": db.loads(r["permissions"], []) or [], "profile": r["profile"]})
+                    "permissions": db.loads(r["permissions"], []) or [], "profile": r["profile"],
+                    "notes": r["notes"]})
     return out
 
 
@@ -407,6 +408,9 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                     # the agent profile it's from: the node adds its persona after this prompt, before the
                     # behaviours (docs/dev/extensions.md, "Agent profiles")
                     "profile": a.get("profile"),
+                    # the workspace's notes for it (agent_registry.py): the node adds them after the persona, under
+                    # "Notes from your workspace" (AP6, MB-404)
+                    "notes": a.get("notes"),
                     # its profile's optional dependencies not in place on its machine, {id, why, how}: the node
                     # adds a line saying how to ask for them (dependencies.py)
                     "missing": dependencies.missing(conn, audit.workspace_of(conn, m["id"]), a.get("profile"),

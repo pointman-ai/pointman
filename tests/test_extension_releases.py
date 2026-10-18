@@ -337,14 +337,15 @@ def test_every_version_is_kept_and_any_one_can_be_had(gh):
         assert c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota", "tag": tag},
                       headers=james).status_code == 201
     assert c.get("/v1/extensions/rota/versions", headers=mac).json() == \
-        {"id": "rota", "versions": ["0.7.0", "0.6.0", "0.5.0"]}
+        {"id": "rota", "versions": ["0.7.0", "0.6.0", "0.5.0"], "pending": []}
     r = c.get("/v1/extensions/rota/package?version=0.6.0", headers=mac)
     assert r.status_code == 200 and r.headers["x-mb-version"] == "0.6.0"
     assert hashlib.sha256(r.content).hexdigest() == r.headers["x-mb-sha256"]
     assert c.get("/v1/extensions/rota/package", headers=mac).headers["x-mb-version"] == "0.7.0"
     assert c.get("/v1/extensions/rota/package?version=0.4.0", headers=mac).status_code == 404
     # a default one, as every workspace has it from its repo (thread 9921 [12842])
-    assert c.get("/v1/extensions/blender/versions", headers=mac).json() == {"id": "blender", "versions": ["0.1.1"]}
+    assert c.get("/v1/extensions/blender/versions", headers=mac).json() == {"id": "blender", "versions": ["0.1.1"],
+                                                                            "pending": []}
     assert c.get("/v1/extensions/blender/package?version=0.1.1", headers=mac).status_code == 200
     assert c.get("/v1/extensions/blender/package?version=0.2.0", headers=mac).status_code == 404
     olive = other_workspace(gh["env"]["data"])

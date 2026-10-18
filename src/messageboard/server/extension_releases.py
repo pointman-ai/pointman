@@ -13,6 +13,10 @@ services (registry.py), and none since its own extensions/ folder emptied (threa
 - **Served only to that workspace:** `GET /v1/extensions/{id}/package` gives a caller its workspaces'
   newest version (or the one `?version=` names: every version is kept); a repo can't take the name of a
   service core runs. Nodes check the hash, and this version is the `latest` node health compares with.
+- **An agent profile's upgrade that asks for more waits** (upgrades.py; AP6, MB-404): a release that adds required
+  dependencies, rules or capabilities (or, a community publisher's, changes its persona or skills) is held
+  (extension_holds) until an owner allows its upgrade card. Until then it isn't served: the catalogue, its versions
+  and node health's `latest` are each extension's approved versions.
 - **Compiled ones** (`[run] runtime = "binary"`, James, thread 2255 [3563]): the release carries one
   asset per platform its manifest lists, `<id>-<version>-<platform>.tar.gz`, with the extension's
   files at its top (extension.toml, the tag's own, and bin/<id>). Core fetches each through the App
@@ -163,6 +167,10 @@ class Release:
     version: str
     manifest: str            # its extension.toml, as text
     packages: dict[str, tuple[bytes, str]]     # platform ('' for source) → the package and its SHA-256
+    # an agent profile's (upgrades.py): its publisher's tier, and the index's card for each required dependency, asked
+    # before the release is kept, since that's inside a transaction
+    tier: str | None = None
+    listed: dict[str, dict | None] | None = None
 
 
 def owner_allowed(owner: str, installed: bool = True) -> bool:
@@ -356,7 +364,30 @@ def fetch(installation: int | None, repo: str, tag: str | None = None) -> Releas
                            "to run")
     packages = _builds(installation, repo, tag, assets, got, files["extension.toml"]) if got.binary \
         else {"": pack(files)}
-    return Release(ext, repo, tag, commit, got.extension.version, files["extension.toml"].decode("utf-8"), packages)
+    rel = Release(ext, repo, tag, commit, got.extension.version, files["extension.toml"].decode("utf-8"), packages)
+    if got.agent is not None:            # what holding its upgrade (upgrades.py) asks the index, asked now
+        rel.tier = publisher_tier(repo)
+        rel.listed = {}
+        for dep, d in got.dependencies.items():
+            if not d.optional:
+                try:
+                    rel.listed[dep] = find(dep)
+                except IndexDown:
+                    rel.listed[dep] = None
+    return rel
+
+
+def publisher_tier(repo: str) -> str:
+    """Whose a repo is, as a profile's upgrades are held for it (upgrades.py): official for an account
+    MB_EXTENSION_OWNERS names, else the marketplace's tier; community when it doesn't list it or couldn't say. It may
+    ask the index, so never inside a transaction."""
+    if repo.split("/", 1)[0].lower() in named_owners():
+        return "official"
+    try:
+        card = listing(repo)
+    except IndexDown:
+        return "community"
+    return card["tier"] if card else "community"
 
 
 def build_name(ext: str, version: str, platform: str) -> str:
@@ -444,6 +475,9 @@ def keep(conn, workspace_id: int, rel: Release, member_id: int | None, via: str)
         audit.record(conn, member_id, "extension.release", rel.ext,
                      {"repo": rel.repo, "tag": rel.tag, "commit": rel.commit, **hashes, "via": via},
                      workspace_id=workspace_id)
+    from . import upgrades
+
+    upgrades.landed(conn, workspace_id, rel)          # a profile's that asks for more waits for an OK
     return True
 
 
@@ -690,15 +724,22 @@ def _whose(workspace_id: int | None, member_id: int | None) -> tuple[str, int | 
     return "workspace_id IN (SELECT workspace_id FROM workspace_members WHERE member_id = ?)", member_id
 
 
+# a version its workspace hasn't approved (upgrades.py): an extension_releases row's hold
+HELD = """EXISTS (SELECT 1 FROM extension_holds h WHERE h.workspace_id = extension_releases.workspace_id
+                      AND h.ext = extension_releases.ext AND h.version = extension_releases.version)"""
+
+
 def catalogue(conn, *, workspace_id: int | None = None, member_id: int | None = None,
-              only: tuple[str, str] | None = None) -> dict[str, Entry]:
-    """Each outside extension's newest version (by version, then by when it came): a workspace's, or
-    those of every workspace a member is in. `only` (id, version): that version, for a pin. A
-    compiled one's source has its builds: each platform's package's hash."""
+              only: tuple[str, str] | None = None, held: bool = False) -> dict[str, Entry]:
+    """Each outside extension's newest approved version (by version, then by when it came): a workspace's, or
+    those of every workspace a member is in. `only` (id, version): that version, for a pin. `held`: versions waiting
+    for an owner's OK (upgrades.py) too. A compiled one's source has its builds: each platform's package's hash."""
     cond, arg = _whose(workspace_id, member_id)
     args = (arg,)
     if only is not None:
         cond, args = f"{cond} AND ext = ? AND version = ?", (arg, *only)
+    if not held:
+        cond = f"{cond} AND NOT {HELD}"
     out: dict[str, Entry] = {}
     best: dict[str, tuple] = {}
     builds: dict[tuple, dict[str, str]] = {}           # (workspace, ext, version) → platform → sha256
@@ -727,11 +768,12 @@ def catalogue(conn, *, workspace_id: int | None = None, member_id: int | None = 
 
 
 def versions(conn, *, workspace_id: int | None = None, member_id: int | None = None) -> dict[str, list[str]]:
-    """Every version kept of each outside extension, newest first: what a pin like `rota>=0.4,<1` is
-    picked from (thread 2255 [3342]: versions as uv has them)."""
+    """Every approved version kept of each outside extension, newest first: what a pin like `rota>=0.4,<1` is
+    picked from (thread 2255 [3342]: versions as uv has them). One waiting for an owner's OK (upgrades.py) isn't."""
     cond, arg = _whose(workspace_id, member_id)
     out: dict[str, set[str]] = {}
-    for r in conn.execute(f"SELECT DISTINCT ext, version FROM extension_releases WHERE {cond}", (arg,)):
+    for r in conn.execute(f"SELECT DISTINCT ext, version FROM extension_releases WHERE {cond} AND NOT {HELD}",
+                          (arg,)):
         out.setdefault(r["ext"], set()).add(r["version"])
     return {e: sorted(vs, key=_version_key, reverse=True) for e, vs in out.items()}
 
@@ -758,8 +800,13 @@ def package_file(conn, workspace_id: int, ext: str, version: str, name: str) -> 
 
 
 def remove(conn, workspace_id: int, ext: str) -> int:
-    """Take an extension out of the workspace's catalogue, every version (nodes keep what they have).
-    Returns how many versions went (a compiled one has a row per platform)."""
+    """Take an extension out of the workspace's catalogue, every version (nodes keep what they have), and any
+    profile upgrade's holds and cards with it. Returns how many versions went (a compiled one has a row per
+    platform)."""
+    from . import upgrades
+
+    conn.execute("DELETE FROM extension_holds WHERE workspace_id = ? AND ext = ?", (workspace_id, ext))
+    upgrades.gone(conn, workspace_id, ext)
     return len({r["version"] for r in conn.execute(
         "DELETE FROM extension_releases WHERE workspace_id = ? AND ext = ? RETURNING version",
         (workspace_id, ext)).fetchall()})

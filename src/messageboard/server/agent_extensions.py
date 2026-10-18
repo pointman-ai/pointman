@@ -1,6 +1,8 @@
 """Each agent's extensions (James, thread 2484 [3458]; grants for every kind, thread 10562 [10785]): granted with
 PUT /v1/workspaces/{ws}/extensions/{name}/agents/{handle} (`pm grant`), taken away with its DELETE (`pm revoke`), or
-`/agent <name> add|remove <extension>` in a thread. `/agent <name>` alone says what it has.
+`/agent <name> add|remove <extension>` in a thread. `/agent <name>` alone says what it has. `/agent <name> notes <text>`
+sets the workspace's notes for it (agent_registry.py; AP6, MB-404), which its node adds after its persona; with no text
+it clears them.
 
 An agent's own are its behaviours (guidance its node adds to that agent's runs: the registry's `behaviors`), the
 workspace's MCP servers (mcp_servers.py: a grant puts it on that server's `agents`, as Allow does) and claude.ai
@@ -14,7 +16,7 @@ from __future__ import annotations
 
 from . import agent_registry, audit, board, ext_scope, extension_releases, mcp_servers
 
-USAGE = "/agent <name> [add|remove <extension>]"
+USAGE = "/agent <name> [add|remove <extension> | notes <text>]"
 
 
 class Missing(LookupError):
@@ -23,12 +25,16 @@ class Missing(LookupError):
 
 def parse(text: str) -> tuple[str, str, str | None] | None:
     """'/agent cairn add karpathy' -> ('cairn', 'add', 'karpathy'); '/agent cairn' -> ('cairn', 'list',
-    None); None if the post isn't /agent."""
+    None); '/agent cairn notes Ship on Fridays.' -> ('cairn', 'notes', 'Ship on Fridays.'), the text as written,
+    lines and all ('' clears them); None if the post isn't /agent."""
     parts = (text or "").strip().split()
     if not parts or parts[0].lower() != "/agent":
         return None
     if len(parts) == 2:
         return parts[1].lstrip("@").lower(), "list", None
+    if len(parts) >= 3 and parts[2].lower() == "notes":
+        rest = (text or "").strip()[len(parts[0]):].lstrip()[len(parts[1]):].lstrip()[len(parts[2]):]
+        return parts[1].lstrip("@").lower(), "notes", rest.strip()
     if len(parts) != 4 or parts[2].lower() not in ("add", "remove"):
         raise board.BoardError(f"usage: {USAGE}")
     return parts[1].lstrip("@").lower(), parts[2].lower(), parts[3].lower()
@@ -101,9 +107,29 @@ def grant(conn, registry, p, workspace_id: int, name: str, handle: str, on: bool
     return done
 
 
+def notes(conn, p, workspace_id: int, handle: str, text: str) -> str:
+    """`/agent <name> notes <text>`, as person `p` (inside the caller's transaction): the agent's notes set, or
+    cleared with no text, audited as a PATCH is. What to tell them."""
+    may(conn, p, workspace_id)
+    if handle not in agents(conn, workspace_id):
+        raise Missing(f"there's no agent @{handle} here")
+    agent_id = board.member_by_handle(conn, handle)["id"]
+    try:
+        before, after = agent_registry.edit(conn, agent_id, workspace_id, p.member_id, {"notes": text or None})
+    except agent_registry.Invalid as e:
+        raise board.BoardError(str(e)) from None
+    audit.by(conn, p, "agent.settings", f"mem_{agent_id}", {"handle": handle, "before": before, "after": after},
+             workspace_id)
+    return (f"**{handle}** has the workspace's notes now ({len(after['notes'])} characters): its node adds them to "
+            "its next runs, after its persona.") if after["notes"] else \
+        f"**{handle}** has no notes from the workspace now."
+
+
 def change(conn, registry, p, workspace_id: int, handle: str, action: str, ext: str | None) -> str:
     """/agent, as person `p` (inside the caller's transaction): what to tell them, in markdown."""
     try:
+        if action == "notes":
+            return notes(conn, p, workspace_id, handle, ext or "")
         if action == "list":
             may(conn, p, workspace_id)
             if handle not in agents(conn, workspace_id):
@@ -135,17 +161,21 @@ def run(conn, registry, p, text: str, *, thread_id: int | None, workspace_id: in
         raise board.BoardError("/agent goes in a thread: reply with it there")
     said = change(conn, registry, p, workspace_id, *parsed)
     root = board.message(conn, thread_id)
+    meta = {"agent_notes": {"agent": parsed[0]}} if parsed[1] == "notes" else \
+        {"agent_extension": dict(zip(("agent", "action", "extension"), parsed))}
     return board.post(conn, root["channel_id"], p.member_id, f"🧩 {said}", thread_id=root["thread_id"] or root["id"],
-                      meta={"agent_extension": dict(zip(("agent", "action", "extension"), parsed))})
+                      meta=meta)
 
 
 def listing(conn, registry, workspace_id: int) -> dict:
     """/agent in the "/" menu, for owners and admins: its agents, then what each can add or remove."""
     names = agents(conn, workspace_id)
     exts = sorted(behaviours(registry, conn, workspace_id) + [s["name"] for s in mcp_servers.listing(conn, workspace_id)])
-    return {"name": "agent", "usage": "/agent <name> add|remove <extension> · /agent <name>",
-            "summary": "An agent's own extensions: a behaviour's guidance in its runs, or an MCP server for them",
+    return {"name": "agent",
+            "usage": "/agent <name> add|remove <extension> · /agent <name> notes <text> · /agent <name>",
+            "summary": "An agent's own extensions (a behaviour's guidance in its runs, or an MCP server for them), "
+                       "and the workspace's notes for it",
             "args": [{"name": "name", "choices": names},
-                     {"name": "action", "optional": True, "choices": ["add", "remove"]},
+                     {"name": "action", "optional": True, "choices": ["add", "remove", "notes"]},
                      {"name": "extension", "optional": True, "choices": exts,
                       "hint": "a behaviour (like karpathy) or an MCP server (like linear)"}]}

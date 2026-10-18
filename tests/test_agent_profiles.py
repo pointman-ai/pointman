@@ -438,9 +438,11 @@ def test_a_node_reads_the_profile_of_an_agent_it_opens(world):
     node.take("spawn")
     woke(node)
     assert c.get(url.format("ux2"), params={"machine": "studio"}, headers=mac).json() == {"handle": "ux2",
-                                                                                          "profile": "loupe"}
+                                                                                          "profile": "loupe",
+                                                                                          "notes": None}
     assert c.get(url.format("@Plain"), params={"machine": "studio"}, headers=mac).json() == {"handle": "plain",
-                                                                                             "profile": None}
+                                                                                             "profile": None,
+                                                                                             "notes": None}
     # a PATCH shows at once
     assert c.patch("/v1/workspaces/ws_1/agents/plain", json={"profile": "loupe"}, headers=james).status_code == 200
     assert c.get(url.format("plain"), params={"machine": "studio"}, headers=mac).json()["profile"] == "loupe"

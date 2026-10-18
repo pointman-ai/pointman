@@ -170,6 +170,15 @@ def remember(conn, member_id: int, workspace_id: int, text: str, kind: str | Non
                          now)).fetchone()[0]
 
 
+def seed(conn, member_id: int, workspace_id: int, text: str) -> int:
+    """A memory from an agent profile's memory folder (spawning.seed_memory; AP6, MB-404), the agent's own: a note,
+    its text as written (its file is at most 8 KB, so it may be more than one statement's MAX_CHARS). Its id."""
+    now = db.now()
+    return conn.execute("""INSERT INTO memories (workspace_id, member_id, kind, body, refs, created_at, updated_at)
+                           VALUES (?, ?, 'note', ?, '[]', ?, ?) RETURNING id""",
+                        (workspace_id, member_id, text, now, now)).fetchone()[0]
+
+
 def get(conn, member_id: int, memory_id: int):
     """One of the member's memories (not forgotten)."""
     row = conn.execute("SELECT * FROM memories WHERE id = ? AND member_id = ? AND deleted = 0 AND board = 0",

@@ -12,7 +12,8 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import FileResponse, Response
 
 from ...env import env
-from .. import audit, extension_releases, github_evidence, idle, node_binding, node_health, otel, sessions, spawning
+from .. import (audit, extension_releases, github_evidence, idle, node_binding, node_health, otel, sessions, spawning,
+               upgrades)
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, iso, workspace
 from .models import HealthCheck, HealthFix, HealthJobOut, NodeHealthOut, NodeHealthReport
@@ -161,11 +162,14 @@ async def node_otlp_send(signal: str, request: Request, p=Depends(node)):
 @router.get("/workspaces/{ws}/health", response_model=list[NodeHealthOut], tags=["machines"])
 def health(request: Request, machine: str | None = None, all: bool = False, w: Workspace = Depends(workspace),
            p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
-    """Each node's health: by default only what needs something (an update, a sign-in, a restart) or is
-    failing; `all` for every part. `stale` when a node hasn't reported in over 3 hours. A node reads it too
-    (`pm upgrade --nodes x`)."""
+    """Each node's health: by default only what needs something (an update, a sign-in, a restart), is
+    failing, or has an update waiting for an owner's OK (`pending`: an agent profile's, upgrades.py); `all` for
+    every part. `latest` is the newest approved version. `stale` when a node hasn't reported in over 3 hours. A node
+    reads it too (`pm upgrade --nodes x`)."""
     out = node_health.nodes(c, w.id, catalogue(request, c, w.id), machine=machine, everything=all,
-                            versions=extension_releases.versions(c, workspace_id=w.id))
+                            versions=extension_releases.versions(c, workspace_id=w.id),
+                            pending={e: [x["version"] for x in vs]
+                                     for e, vs in upgrades.pending(c, workspace_id=w.id).items()})
     return [NodeHealthOut(machine=n["machine"], reported_at=iso(n["reported_at"]), stale=n["stale"],
                           parts=n["parts"], summary=node_health.summary(n)) for n in out]
 

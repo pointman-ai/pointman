@@ -1042,6 +1042,9 @@ class AgentOut(BaseModel):
                                                    "(\"Bash(gh pr merge:*)\"): its runs may do these without asking")
     profile: str | None = Field(None, description="the agent profile it's from (an extension's id): its node adds "
                                                   "the profile's persona to each run")
+    notes: str | None = Field(None, description="the workspace's notes for it (at most 4000 characters): its node "
+                                                "adds them after the persona, under \"Notes from your workspace\"; "
+                                                "an upgrade of its profile never touches them")
     source: str | None = Field(None, description="node: as its machine's wake.toml says | core: edited here | "
                                                  "none: not set up")
     wakes: bool = Field(False, description="a node wakes it when it's mentioned")
@@ -1074,7 +1077,8 @@ class ApprovalOut(BaseModel):
     limit: int = Field(description="how many calls at most")
     request_sha256: str = Field(description="what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted "
                                             "keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, "
-                                            "expires_at}, and a setup card's `setup` and `plan`, each as served here")
+                                            "expires_at}, and a setup card's `setup` and `plan` (an upgrade card's "
+                                            "`upgrade` and `plan`), each as served here")
     state: str = Field(description="pending | approved | denied | expired | done")
     created_at: str
     expires_at: str = Field(description="pending until then: decided by then, or expired")
@@ -1084,14 +1088,21 @@ class ApprovalOut(BaseModel):
     calls: list[ApprovalCall] = []
     kind: str = Field("command", description="command: a node's command acting as you; setup: core's card for a "
                                              "spawn from an agent profile whose dependencies aren't in place, whose "
-                                             "calls core runs itself once it's approved")
+                                             "calls core runs itself once it's approved; upgrade: core's card for an "
+                                             "agent profile's release that asks for more than the version the "
+                                             "workspace approved, run the same way")
     setup: dict | None = Field(None, description="a setup card's: {profile, version, agent, machine, needs, rules, "
                                                  "capabilities}, each need {id, kind, required, state, why?, "
                                                  "version?, tier?, action?, name?} (dependencies.py). Its hash covers "
                                                  "it, as served")
-    plan: list[dict] | None = Field(None, description="a setup card's: the calls Approve runs, in order, each {method, "
-                                                      "path, body?} (no `body` key for one that sends none). Its hash "
-                                                      "covers it, as served")
+    upgrade: dict | None = Field(None, description="an upgrade card's (upgrades.py): {profile, from, to, added: "
+                                                   "{dependencies, rules, capabilities}, persona_diff?}: the versions, "
+                                                   "the required dependencies' ids, rules and capabilities the new one "
+                                                   "adds, and a community publisher's persona and skills changes as a "
+                                                   "unified diff. Its hash covers it, as served")
+    plan: list[dict] | None = Field(None, description="a setup or upgrade card's: the calls Approve runs, in order, "
+                                                      "each {method, path, body?} (no `body` key for one that sends "
+                                                      "none). Its hash covers it, as served")
 
 
 class ApprovalsPage(BaseModel):
@@ -1136,6 +1147,8 @@ class AgentChanges(BaseModel):
                                                             "for none")
     profile: str | None = Field(None, description="an agent profile in the workspace's catalogue (its id); null for "
                                                   "none")
+    notes: str | None = Field(None, max_length=4000, description="the workspace's notes for it, added to its runs' "
+                                                                "prompts after its persona; \"\" or null for none")
 
 
 class AgentRegistration(BaseModel):
@@ -1897,6 +1910,9 @@ class HealthPartOut(BaseModel):
     want: str | None = Field(None, examples=["==0.3.0"], description="an extension: the versions its node keeps "
                                                                        "it to (`pointman add rota==0.3.0`); "
                                                                        "`latest` is the newest of those")
+    pending: str | None = Field(None, examples=["0.4.0"], description="an agent profile's newer version (within "
+                                                                       "`want`) that waits for an owner's OK "
+                                                                       "(upgrades.py); `latest` is approved")
 
     model_config = {"populate_by_name": True}
 

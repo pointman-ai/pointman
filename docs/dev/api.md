@@ -339,6 +339,25 @@ POST /api/threads/1/posts  {"body": "/spawn ux2 loupe"}
                           "note": "Waiting for @james to approve its setup: install opendesign", …}}, …}
 ```
 
+An agent spawned from a profile is the workspace's to tune without forking the profile (AP6, MB-404;
+[extensions.md, "Agent profiles"](extensions.md#agent-profiles)):
+
+- **Notes:** `/agent <name> notes <text>` in a thread (`POST /v1/workspaces/{ws}/threads/{thr}/posts`; owners and
+  admins), or `PATCH /v1/workspaces/{ws}/agents/{handle} {"notes": "…"}`, sets the workspace's notes for it, at most
+  4000 characters, lines and all; with no text it clears them. `agent.wake` and `GET /v1/node/agents/{handle}`
+  carry `notes` (`null` for none), and its node adds them after the persona.
+- **Memory:** its first spawn from a profile copies the profile's `[agent] memory` folder into its own memories (one
+  per `.md` file, at most 50 of 8 KB each), once: `agent_settings.memory_seed` says from which version.
+- **Upgrades:** a profile's release that adds required dependencies, rules or capabilities (or, a community
+  publisher's, changes its persona or skills) waits behind an upgrade card for the owners (`GET
+  /v1/workspaces/{ws}/approvals`, kind `upgrade`); until it's allowed, installs and `pointman upgrade` stay on the
+  approved version.
+
+```http
+POST /v1/workspaces/ws_1/threads/thr_1/posts  {"text": "/agent ux2 notes We ship on Fridays."}
+→ 201 {"text": "🧩 **ux2** has the workspace's notes now (19 characters): its node adds them to its next runs, after its persona.", …}
+```
+
 ## 14. Usage and telemetry
 
 | Method | Path | Role | Params / body | Returns |

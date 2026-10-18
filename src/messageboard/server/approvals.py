@@ -20,6 +20,10 @@ may only ask, and call inside an approval it asked for.
   grants, each with its body), which its hash covers too; their exact routes are the card's. Approved, core runs them itself, as the
   person, through the same counted calls (v1/approvals.py); denied or expired, the spawn ends. A card waits a
   day for an owner, not 10 minutes: nothing on a machine is waiting on it.
+- **Upgrade cards** (kind `upgrade`; AP6, MB-404, thread 7431 [13456]): core asks each owner, for an agent profile's
+  release that asks for more than the version the workspace approved (upgrades.py). The card carries `upgrade`
+  ({profile, from, to, added, persona_diff?}) and its `plan` (adds and installs of its new dependencies, then the
+  version's approval), both in its hash, made and run as a setup card's; denied, the version is refused.
 """
 
 from __future__ import annotations
@@ -39,7 +43,9 @@ MAX_COMMAND, MAX_SUMMARY = 1000, 200
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 SEGMENT = re.compile(r"^[A-Za-z0-9._~@:+-]+$")      # never `%`: a decoded `%74okens` is `tokens` (irohnix, [11247])
 STATES = ("pending", "approved", "denied", "expired", "done")
-KINDS = ("command", "setup")      # a node's command acting as a person; core's setup card for a spawn
+KINDS = ("command", "setup", "upgrade")     # a node's command acting as a person; core's setup card for a spawn,
+                                            # and its upgrade card for a profile's release that asks for more
+CORE_KINDS = ("setup", "upgrade")           # core's own cards: what they show (`setup`, `upgrade`) and their plans
 # what a card may never carry: routes that make a device, a pairing or a token (irohnix, [11225]), and the node's,
 # auth's, admin's, the stream's and approvals' own
 NEVER = [p.split("/")[1:] for p in (
@@ -126,15 +132,15 @@ def card_sha256(row: dict) -> str:
 
     card = {"command": row["command"], "routes": row["routes"], "limit": row["lim"], "machine": row["machine"],
             "expires_at": iso(row["expires_at"])}
-    if row.get("kind") == "setup":
-        card["setup"] = row["setup"]            # what the card shows: its needs, rules and capabilities
-        card["plan"] = plan_out(row["plan"])    # and what Allow runs
+    if row.get("kind") in CORE_KINDS:
+        card[row["kind"]] = row[row["kind"]]    # what the card shows: a setup's needs, rules and capabilities; an
+        card["plan"] = plan_out(row["plan"])    # upgrade's versions and what it adds; and what Allow runs
     return canonical_sha256(card)
 
 
 def plan_out(plan: list[dict]) -> list[dict]:
-    """A setup card's calls as ApprovalOut serves them and its hash covers them: `{method, path, body}`, with no
-    `body` key for a call that sends none (never null)."""
+    """A setup or upgrade card's calls as ApprovalOut serves them and its hash covers them: `{method, path, body}`,
+    with no `body` key for a call that sends none (never null)."""
     return [{"method": c["method"], "path": c["path"], **({"body": c["body"]} if c.get("body") is not None else {})}
             for c in plan]
 
@@ -149,6 +155,7 @@ def _row(r) -> dict:
     d["routes"] = db.loads(d["routes"], []) or []
     d["calls"] = db.loads(d["calls"], []) or []
     d["setup"] = db.loads(d.get("setup"), None)
+    d["upgrade"] = db.loads(d.get("upgrade"), None)
     d["plan"] = db.loads(d.get("plan"), []) or []
     return d
 
@@ -182,23 +189,35 @@ def ask_setup(conn, *, workspace_id: int, person_id: int, machine: str, asked_by
               plan: list[dict], setup: dict) -> dict:
     """A setup card core asks for (inside the caller's transaction): `plan` the calls Allow runs, each {method,
     path, body} with an exact path, which are its routes and its limit; `setup` what it shows."""
+    return ask_core(conn, kind="setup", workspace_id=workspace_id, person_id=person_id, machine=machine,
+                    asked_by=asked_by, command=command, summary=summary, plan=plan, payload=setup)
+
+
+def ask_core(conn, *, kind: str, workspace_id: int, person_id: int, machine: str, asked_by: str, command: str,
+             summary: str, plan: list[dict], payload: dict) -> dict:
+    """One of core's own cards (CORE_KINDS; inside the caller's transaction): `plan` the calls Allow runs, each
+    {method, path, body} with an exact path, which are its routes and its limit; `payload` what it shows, kept as its
+    kind (`setup`, `upgrade`). It waits a day."""
+    if kind not in CORE_KINDS:
+        raise Refused(f"kind: one of {', '.join(CORE_KINDS)}")
     command, summary = str(command or "").strip()[:MAX_COMMAND], " ".join(str(summary or "").split())
     if len(summary) > MAX_SUMMARY:
         summary = summary[:MAX_SUMMARY - 1] + "…"
     if not command or not summary or not 1 <= len(plan) <= MAX_ROUTES:
-        raise Refused(f"a setup card has a command, a summary and 1 to {MAX_ROUTES} calls")
+        raise Refused(f"a {kind} card has a command, a summary and 1 to {MAX_ROUTES} calls")
     routes = check_routes([{"method": c["method"], "path": c["path"]} for c in plan])
     t = db.now()
-    aid = conn.execute("""INSERT INTO approvals (workspace_id, person_id, machine, asked_by, command, summary, routes,
-                                                 lim, state, created_at, expires_at, kind, setup, plan)
-                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, 'setup', ?, ?) RETURNING id""",
+    aid = conn.execute(f"""INSERT INTO approvals (workspace_id, person_id, machine, asked_by, command, summary, routes,
+                                                  lim, state, created_at, expires_at, kind, {kind}, plan)
+                           VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?) RETURNING id""",
                        (workspace_id, person_id, machine, asked_by, command, summary, db.dumps(routes), len(plan), t,
-                        t + SETUP_SECONDS, db.dumps(setup), db.dumps(plan))).fetchone()[0]
+                        t + SETUP_SECONDS, kind, db.dumps(payload), db.dumps(plan))).fetchone()[0]
     return get(conn, aid)
 
 
 def _end(conn, a: dict, state: str) -> dict:
-    """Over: its token gone, and its state set (approval.updated). A setup card denied or expired ends its spawn."""
+    """Over: its token gone, and its state set (approval.updated). A setup card denied or expired ends its spawn; an
+    upgrade card denied refuses its version."""
     _live.pop(a["id"], None)
     conn.execute("DELETE FROM tokens WHERE name = ?", (f"{TOKEN_PREFIX}{a['id']}",))
     conn.execute("UPDATE approvals SET state = ? WHERE id = ?", (state, a["id"]))
@@ -206,11 +225,15 @@ def _end(conn, a: dict, state: str) -> dict:
         from . import spawning
 
         spawning.setup_ended(conn, a, state)
+    if a.get("kind") == "upgrade" and state in ("denied", "expired") and a["state"] == "pending":
+        from . import upgrades
+
+        upgrades.ended(conn, a, state)
     return get(conn, a["id"])
 
 
 def close(conn, a: dict) -> dict:
-    """A setup card nobody needs to decide any more (another owner did): done, with nothing run."""
+    """A setup or upgrade card nobody needs to decide any more (another owner did): done, with nothing run."""
     return _end(conn, a, "done") if a["state"] in ("pending", "approved") else a
 
 

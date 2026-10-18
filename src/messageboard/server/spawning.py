@@ -34,13 +34,17 @@ on is refused, naming those that can. If anything needs setting up, the spawn wa
 setup card (approvals.py) for the spawner if they're an owner or admin, else for each of the workspace's owners.
 Allowed, core runs its calls (adds, installs, grants), and the spawn job goes once that machine's health says every
 required node dependency is `ok`; denied or expired, the spawn ends and its card says why.
+
+An agent's first spawn from a profile seeds its own core memories from the profile's `[agent] memory` folder, once
+(seed_memory; AP6, MB-404).
 """
 
 import difflib
 import logging
 import re
+import tarfile
 
-from . import agent_registry, approvals, avatars, board, db, dependencies, extension_releases
+from . import agent_registry, approvals, avatars, board, db, dependencies, extension_releases, memory
 
 log = logging.getLogger("messageboard.spawning")
 
@@ -53,6 +57,7 @@ HANDLE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 LATEST = {"claude": ["fable", "opus", "sonnet", "haiku"]}
 RUN_MODEL = re.compile(r"^[a-z0-9][a-z0-9.-]{0,99}$")     # as clients report them: not "<synthetic>" or "?"
 PROFILE_KIND = "agent.profile"      # a node that runs agent profiles lists it among its kinds (old ones don't)
+SEED_FILES, SEED_BYTES = 50, 8192   # what a profile's memory folder seeds at most: files, and bytes each
 
 
 class SpawnError(board.BoardError):
@@ -603,6 +608,8 @@ def ready(conn, rid: int) -> int:
     conn.execute("UPDATE members SET wake = 1, wake_machine = ? WHERE id = ?", (r["machine"], member_id))
     agent_registry.from_spawn(conn, member_id, r["machine"], p["dir"], p["type"], p.get("model"), p.get("profile"),
                               p.get("resident") if p.get("profile") else None)
+    if p.get("profile"):
+        seed_memory(conn, r, p, member_id)
     where = f"{TYPES.get(p['type'], p['type'])} on {r['machine']}, working in `{p['dir']}`"
     if p.get("task"):
         by = board.member(conn, p["spawned_by"])["handle"]
@@ -618,6 +625,44 @@ def ready(conn, rid: int) -> int:
                  (f"@{p['handle']} is ready", db.dumps({"message_id": mid}), db.now(), rid))
     update_card(conn, p.get("card_id"), status="ready")
     return mid
+
+
+def seed_memory(conn, req, p: dict, member_id: int) -> int:
+    """An agent's first ready() from a profile (AP6, MB-404; thread 7431 [13456]): the profile's `[agent] memory`
+    folder copied into the agent's own core memories (memory.seed, the agent's), one per .md file in it, its text as
+    written, the first SEED_FILES by path (one over SEED_BYTES left out), and agent_settings.memory_seed set to
+    `<profile>@<version>` either way. Once: never on a later spawn, a bring-back or an upgrade, nor for an agent
+    already made from a profile before (an earlier spawn of it that's done). Its folder and its client's own memory
+    are left alone. How many it copied (inside the caller's transaction)."""
+    earlier = conn.execute(f"""SELECT params FROM requests WHERE kind = 'spawn' AND status = 'done' AND id <> ?
+                               AND {db.json_text('params', 'handle')} = ?""", (req["id"], p["handle"])).fetchall()
+    if any((db.loads(x["params"], {}) or {}).get("profile") for x in earlier):
+        return 0
+    seeded = conn.execute("""UPDATE agent_settings SET memory_seed = ? WHERE member_id = ? AND memory_seed IS NULL
+                             RETURNING member_id""", (f"{p['profile']}@{p['profile_version']}", member_id)).fetchone()
+    if seeded is None:
+        return 0
+    entry = extension_releases.catalogue(conn, workspace_id=req["workspace_id"], held=True,
+                                         only=(p["profile"], p["profile_version"])).get(p["profile"])
+    folder = entry.manifest.agent.memory if entry is not None and entry.manifest.agent is not None else None
+    if not folder or entry.manifest.binary:
+        return 0
+    try:
+        files = extension_releases._unpack(extension_releases.package(conn, entry), top=False,
+                                           what=f"{p['profile']} {p['profile_version']}")[0]
+    except (tarfile.TarError, EOFError, extension_releases.ReleaseError) as e:
+        log.warning("spawn: @%s's memory wasn't seeded from %s: %s", p["handle"], p["profile"], e)
+        return 0
+    copied = 0
+    for path in sorted(x for x in files if x.startswith(folder.rstrip("/") + "/") and x.endswith(".md"))[:SEED_FILES]:
+        text = files[path].decode("utf-8", "replace").strip()
+        if len(files[path]) > SEED_BYTES or not text:
+            log.warning("spawn: %s's %s isn't a memory for @%s: %s", p["profile"], path, p["handle"],
+                        f"over {SEED_BYTES} bytes" if text else "empty")
+            continue
+        memory.seed(conn, member_id, req["workspace_id"], text)
+        copied += 1
+    return copied
 
 
 def failed(conn, req, message: str | None, result=None) -> None:

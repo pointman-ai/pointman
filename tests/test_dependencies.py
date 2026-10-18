@@ -363,6 +363,13 @@ def allow(w, a):
                     json={"signed": sign(w.key, w.fp, **fields)})
 
 
+def approved(w, version: str) -> None:
+    """loupe's newer version allowed, as an owner's Allow on its upgrade card does: one that adds a required
+    dependency waits for that (AP6, MB-404; tests/test_profile_upgrades.py)."""
+    r = w.c.post(f"/v1/workspaces/ws_1/extensions/loupe/versions/{version}/approve", headers=w.james)
+    assert r.status_code == 200 and r.json()["was"] == "pending", r.text
+
+
 def spawn_card(w, mid) -> dict:
     return w.c.get(f"/api/messages/{mid}", headers=w.james).json()
 
@@ -563,6 +570,7 @@ def test_a_community_dependency_needs_the_warning(world, monkeypatch):
     fetched = released(monkeypatch, tool("tickets"))
     to_catalogue(w.data, profile_files(LOUPE.format(more="").replace('version = "0.3.0"', 'version = "0.4.0"')
                                        .replace("[permissions]", 'tickets = { why = "Files bugs." }\n[permissions]')))
+    approved(w, "0.4.0")
     health(w.c, w.mac, "studio", ext_part("opendesign"))
     mid = say(w.c, w.james, w.tid, "/spawn ux2 loupe").json()["id"]
     [a] = cards(w)
@@ -588,6 +596,7 @@ def test_a_failed_setup_call_or_install_ends_the_spawn(world, monkeypatch):
     w.index.list("acme/pointman-tickets", "verified")
     to_catalogue(w.data, profile_files(LOUPE.format(more="").replace('version = "0.3.0"', 'version = "0.4.0"')
                                        .replace("[permissions]", "tickets = {}\n[permissions]")))
+    approved(w, "0.4.0")
 
     def no_release(*args, **kw):
         raise extension_releases.ReleaseError("acme/pointman-tickets has no releases", 404)
@@ -614,6 +623,7 @@ def test_unsupported_refuses_naming_machines_that_can(world):
     w = world
     to_catalogue(w.data, profile_files(LOUPE.format(more="").replace('version = "0.3.0"', 'version = "0.4.0"')
                                        .replace("[permissions]", "resolve = {}\n[permissions]")))
+    approved(w, "0.4.0")
     r = say(w.c, w.james, w.tid, "/spawn ux2 loupe linbox")
     assert r.status_code == 400 and r.json()["detail"] == (
         "linbox can't run what the loupe profile needs (resolve runs on macos-arm64, macos-x86_64): spawn it on studio")

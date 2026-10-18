@@ -271,10 +271,11 @@ rules = ["Bash(xcodebuild:*)"]
   `pointman add <id>` there. A machine whose node is on the stream must list the kind `agent.profile` (an older
   node can't read `[agent]`); with none on, the spawn waits for one, as any does. When the node's ready, the
   registry row gets `profile` (the id) and the profile's `resident`, as a spawn seeds the rest (source `node`).
-- **Each run.** `agent.wake` carries the agent's `profile`, and a session `pointman spawn <name>` opens for an agent
-  there already reads it from `GET /v1/node/agents/{handle}?machine=` (`{handle, profile}`, with the node's token). The node puts the persona (without its
-  frontmatter) after core's prompt and before the behaviours, adds `skills/` with `--add-dir`, and
-  reports a health part if the package is missing, as for a behaviour.
+- **Each run.** `agent.wake` carries the agent's `profile` and `notes`, and a session `pointman spawn <name>` opens
+  for an agent there already reads them from `GET /v1/node/agents/{handle}?machine=` (`{handle, profile, notes}`,
+  with the node's token). The node puts the persona (without its frontmatter) after core's prompt and before the
+  behaviours, adds `skills/` with `--add-dir`, and reports a health part if the package is missing, as for a
+  behaviour.
 - **The registry.** `agent_settings.profile` is in `AgentOut`; owners and admins set it with
   `PATCH …/agents/{handle} {"profile": "loupe"}` (a profile in the workspace's catalogue) or clear it
   with `null`. Settings › Extensions lists, for each profile, the agents spawned from it (`agents`).
@@ -288,9 +289,46 @@ rules = ["Bash(xcodebuild:*)"]
   it has them, `README.md` and an MIT `LICENSE`. With no process, its release is the tag's files, so it needs no
   workflow. tests/test_agent_profile_files.py checks both with core's manifest.
 - **Its dependencies** hold a spawn behind a setup card until they're in place: [Dependencies](#dependencies) (AP4).
-- **Later.** `[permissions]` capabilities, `memory` and `[agent.wakes]` are parsed now and used by upgrades and
-  memory (AP6), capabilities (AP8) and scheduled wakes (AP9). Core never names one profile: all of this is the
-  same for every one.
+- **Upgrades that ask for more wait for an OK** (AP6, MB-404; server/upgrades.py). When a profile's release lands
+  in a workspace's catalogue, core diffs it against the newest version that workspace approved (the first it kept
+  counts as approved): required dependencies added, `[permissions]` rules or capabilities added, and, for a
+  community publisher only (the marketplace's tier; an account MB_EXTENSION_OWNERS names is official), its persona
+  or `skills/` changed.
+  - **No diff:** approved at once, as any release.
+  - **A diff:** held `pending` (`extension_holds`). The package route, the versions route, the workspace's list and
+    node health's `latest` keep to approved versions, so installs and `pointman upgrade` stay on the old one. The
+    versions route adds `pending: [{version, added: {dependencies, rules, capabilities}, persona_changed}]`, those
+    newer than the newest approved, newest first. A health part (`extension/<id>`, kind `extension` or `profile`)
+    gets `pending` and `why: "update waits for approval (<version>)"`, with no `update` need, when one within its
+    `want` waits; it shows without `all`. `?version=` naming a held one is a 409, `pending_approval` (or `refused`).
+  - **The card:** an approval of kind `upgrade` for each owner, made as setup cards are (`approvals.ask_core`;
+    `ApprovalOut.upgrade` is `{profile, from, to, added: {dependencies, rules, capabilities}, persona_diff?}`, the
+    persona and skills changes as a unified diff, cut at 8000 characters). Its `machine` names the machines that
+    have the profile, `asked_by` the repo. Its plan adds each new required dependency the catalogue hasn't got
+    (the index's card for it is asked when the release is fetched: `allow_unverified` for a community
+    publisher's), installs each on the machines that have the profile (their health) and haven't got it, then
+    approves the version: `POST /v1/workspaces/{ws}/extensions/{id}/versions/{version}/approve`, last, so a version
+    whose dependencies couldn't be put in place isn't served. The hash covers `upgrade` and `plan`, as a setup
+    card's covers `setup` and `plan`. It waits a day.
+  - **Allow** runs the plan as the person (the first refused call stops it, before the approval), and closes the
+    other owners' cards; nodes move on their next `pointman upgrade` (or the apps' Upgrade). **Deny** holds the
+    version `refused`: never served, and never asked about again, since a version is kept once. **Expired**, it
+    stays pending; an owner or admin can still approve it with the route. A newer release closes the cards of older
+    ones, and is diffed against the approved version, not the held one.
+- **Notes** (AP6). `agent_settings.notes`, at most 4000 characters, are the workspace's own words for one agent:
+  owners and admins set them with `PATCH …/agents/{handle} {"notes": "…"}` or `/agent <handle> notes <text>` in a
+  thread (the text as written, lines and all; none clears them, as `""` or `null` does). `AgentOut`, `agent.wake`
+  and `GET /v1/node/agents/{handle}` carry them (`null` for none). The node adds them after the persona and before
+  the `missing` line, under "Notes from your workspace". Upgrades never touch them, and editing them alone leaves
+  the registry row's source as it was, so a spawn still seeds it.
+- **Memory, seeded once** (AP6). At an agent's first `ready()` from a profile, core copies the package's
+  `[agent] memory` folder into the agent's own core memories (memory.py, the agent's, kind `note`): one memory per
+  `.md` file in it (subfolders too), its text as written, the first 50 by path, each at most 8 KB (a bigger or
+  empty one is left out). `agent_settings.memory_seed` records `<profile>@<version>`, and a later spawn, bring-back
+  or upgrade never seeds again; nor does an agent made from a profile before seeding was (an earlier spawn of it
+  is done). The agent's folder and its client's own per-folder memory are left alone.
+- **Later.** `[permissions]` capabilities and `[agent.wakes]` are parsed now and used by capabilities (AP8) and
+  scheduled wakes (AP9). Core never names one profile: all of this is the same for every one.
 
 ## Dependencies
 

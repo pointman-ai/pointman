@@ -1171,6 +1171,22 @@ CREATE TABLE IF NOT EXISTS extension_defaults (
     added_at double precision NOT NULL,
     PRIMARY KEY (workspace_id, ext)
 );
+-- a profile's release that asks for more than the version its workspace approved (upgrades.py; AP6, MB-404, thread
+-- 7431 [13456]): held 'pending' until an owner allows its upgrade card (the row goes), or 'refused' once one turns it
+-- down. `added` is the JSON {dependencies, rules, capabilities} it adds, `persona_changed` a community one's persona
+-- or skills changing. A version with no row here is approved
+CREATE TABLE IF NOT EXISTS extension_holds (
+    workspace_id bigint NOT NULL,
+    ext text NOT NULL,
+    version text NOT NULL,
+    state text NOT NULL,
+    from_version text NOT NULL,
+    added text NOT NULL,
+    persona_changed integer NOT NULL DEFAULT 0,
+    created_at double precision NOT NULL,
+    decided_at double precision,
+    PRIMARY KEY (workspace_id, ext, version)
+);
 
 -- columns added after a table was first made, for databases made before them (a column goes in its
 -- table above, in SQLite's order, and here)
@@ -1575,6 +1591,10 @@ ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS mcp_servers text;
 ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS permissions text;
 -- the agent profile it's from (an extension with [agent]; docs/dev/extensions.md, "Agent profiles"): its id
 ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS profile text;
+-- the workspace's notes for it (AP6, MB-404): text of at most 4000 characters its node adds after the persona
+ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS notes text;
+-- the profile version (`<profile>@<version>`) whose memory folder seeded its memories, once (spawning.ready)
+ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS memory_seed text;
 CREATE OR REPLACE FUNCTION events_agent() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO events (at, workspace_id, kind, subject) VALUES (mb_now(), new.workspace_id, 'agent.updated',
@@ -2839,6 +2859,9 @@ CREATE INDEX IF NOT EXISTS approvals_person ON approvals(person_id, id);
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'command';
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS setup text;
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS plan text;
+-- core's upgrade cards for a profile's release that asks for more (upgrades.py; AP6, MB-404): kind 'upgrade', `upgrade`
+-- the JSON the card shows (and its hash covers): {profile, from, to, added, persona_diff?}
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS upgrade text;
 CREATE OR REPLACE FUNCTION events_approval() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO events (at, workspace_id, member_id, kind, subject)

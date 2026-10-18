@@ -20,6 +20,12 @@ it's resident, and its limits.
   docs/dev/extensions.md, "Agent profiles"): a spawn from one seeds it, and owners and admins can set it
   to another in the workspace's catalogue, or clear it. Core sends it with each wake, and the node adds
   the profile's persona to the prompt.
+- **Notes** (`notes`; AP6, MB-404) are the workspace's own words for it, at most 4000 characters, set by owners and
+  admins (PATCH, or `/agent <handle> notes <text>`). Core sends them with each wake, and the node adds them after
+  the persona, so a profile's agent can be told this workspace's ways without forking the profile; an upgrade never
+  touches them. Editing them alone leaves the row's source as it was, so a spawn still seeds it.
+- **Memory seed** (`memory_seed`): the profile version whose memory folder seeded its memories, once
+  (spawning.ready); not a setting.
 """
 
 from __future__ import annotations
@@ -34,7 +40,8 @@ MCP_MODES = ("board", "all")
 LIMIT_TOPS = {"max_minutes": 7 * 24 * 60, "max_budget_usd": 10_000, "max_runs_per_hour": 3600}
 LIMITS = tuple(LIMIT_TOPS)
 FIELDS = ("machine", "folder", "client", "model", "mcp", "resident", "limits", "behaviors", "mcp_servers",
-          "permissions", "profile")
+          "permissions", "profile", "notes")
+MAX_NOTES = 4000
 MODEL = re.compile(r"^[A-Za-z0-9._:\[\]/-]{1,100}$")
 MACHINE = re.compile(r"^[^\x00-\x1f/]{1,64}$")
 BEHAVIOR = re.compile(r"^[a-z][a-z0-9_]{1,31}$")    # an extension's id (extensions/manifest.py)
@@ -137,6 +144,11 @@ def check(changes: dict) -> dict:
             # that it's a profile in the workspace's catalogue is the route's to check (extension_releases)
             if value is not None and not (isinstance(value, str) and BEHAVIOR.match(value)):
                 raise Invalid("profile: an agent profile's id (a-z, 0-9 and _)")
+        elif key == "notes":
+            if value is not None:
+                if not isinstance(value, str) or len(value.strip()) > MAX_NOTES or "\x00" in value:
+                    raise Invalid(f"notes: text of at most {MAX_NOTES} characters")
+                value = value.strip() or None
         else:
             raise Invalid(f"{key}: not a setting")
         out[key] = value
@@ -206,12 +218,15 @@ def edit(conn, member_id: int, workspace_id: int, editor_id: int, changes: dict)
         if new := [s for s in behaviors(changes["mcp_servers"]) if not s.startswith(CONNECTOR) and s not in had]:
             raise Invalid(f"mcp_servers: {new[0]} isn't a claude.ai connector. The workspace's MCP servers are "
                           f"granted to agents themselves: `pm grant {new[0]} <agent>`")
+    # notes alone aren't anything a node seeds (from_spawn), so they leave the row's source as it was
+    core = bool(set(changes) - {"notes"})
     if old is None:
         conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, source, updated_at, updated_by)
-                        VALUES (?, ?, 'core', ?, ?)""", (member_id, workspace_id, db.now(), editor_id))
+                        VALUES (?, ?, ?, ?, ?)""", (member_id, workspace_id, "core" if core or not changes else "node",
+                                                    db.now(), editor_id))
     if changes:
-        sets = ", ".join(f"{k} = ?" for k in changes)
-        conn.execute(f"UPDATE agent_settings SET {sets}, source = 'core', updated_at = ?, updated_by = ? "
+        sets = ", ".join(f"{k} = ?" for k in changes) + (", source = 'core'" if core else "")
+        conn.execute(f"UPDATE agent_settings SET {sets}, updated_at = ?, updated_by = ? "
                      f"WHERE member_id = ?", (*changes.values(), db.now(), editor_id, member_id))
     new = conn.execute("SELECT * FROM agent_settings WHERE member_id = ?", (member_id,)).fetchone()
     return before, {k: new[k] for k in FIELDS}

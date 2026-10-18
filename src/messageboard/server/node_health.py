@@ -12,7 +12,9 @@ runs, what needs doing, and doing it, from the CLI (`mb health`) and the apps.
   `for` is the person an `auth` is theirs to do. Each report replaces that node's last.
 - **Core adds what only it knows:** an extension's `latest` from core's catalogue (outside releases
   too), and the node's: the commit core runs (both say 0.1.0, so the node reports its commit as its
-  version once its install is stamped with it). Trust has one source.
+  version once its install is stamped with it). Trust has one source. `latest` is an approved version: an agent
+  profile's newer one that waits for an owner's OK (upgrades.py; AP6, MB-404) is the part's `pending`, with `why`
+  "update waits for approval (<version>)" and no `update` need, set as health is read, so it's right once allowed.
 - **Fixes are jobs** (kind `health.fix`, {part, action}), one per item, followed like any job
   (`job.updated`); `force` restarts even with a run going. The node never runs a command core sends: it knows how to update, restart or sign
   in each part itself, or asks the extension (`health.fix`). Updating and restarting are for owners
@@ -87,17 +89,21 @@ def newer(latest: str, version: str) -> bool:
     return latest != version if a is None or b is None else a > b
 
 
-def _with_core(parts: list[dict], catalogue: dict[str, str], versions: dict[str, list[str]] | None = None) -> list[dict]:
+def _with_core(parts: list[dict], catalogue: dict[str, str], versions: dict[str, list[str]] | None = None,
+               pending: dict[str, list[str]] | None = None) -> list[dict]:
     """Core's own `latest` for the node's extensions, and an update needed when one is behind.
     `catalogue`: extension id → version; `versions`: id → every version, newest first, so one kept to
-    a range (its `want`) has the newest in it as its latest. The node part is the node's own call: core
-    sends the commit it runs in its reply to the report, and only the node's checkout can tell whether
+    a range (its `want`) has the newest in it as its latest; `pending`: id → its versions newer than those that wait
+    for an owner's OK, newest first, the newest in its range the part's `pending`. The node part is the node's own
+    call: core sends the commit it runs in its reply to the report, and only the node's checkout can tell whether
     that's ahead of it or behind (`git merge-base --is-ancestor`; patchbay and shipwright, thread 2484
     [2620], [2657])."""
     out = []
     for p in parts:
         p = dict(p)
-        ext = p["id"][len("extension/"):] if p["kind"] == "extension" and p["id"].startswith("extension/") else None
+        # an extension's part, or an agent profile's (kind `profile`, as the node reports one)
+        ext = p["id"][len("extension/"):] \
+            if p["kind"] in ("extension", "profile") and p["id"].startswith("extension/") else None
         key = ext if ext and "/" not in ext else None
         if key in catalogue and catalogue[key]:
             # one kept to a range (`want`, as `pointman add rota==0.3.0` sets): the newest in it
@@ -108,6 +114,11 @@ def _with_core(parts: list[dict], catalogue: dict[str, str], versions: dict[str,
             if have and behind and "update" not in p["needs"]:
                 p["needs"] = [*p["needs"], "update"]
                 p.setdefault("why", f"{p['version']} → {p['latest']}")
+        held = (pending or {}).get(key) if key else None
+        if held and (waits := _newest_in(p["want"], held) if p.get("want") else held[0]) \
+                and newer(waits, p.get("latest") or p.get("version") or "0"):
+            p["pending"] = waits
+            p.setdefault("why", f"update waits for approval ({waits})")
         out.append(p)
     return out
 
@@ -121,17 +132,18 @@ def _newest_in(want: str, versions: list[str]) -> str | None:
 
 
 def nodes(conn, workspace_id: int, catalogue: dict[str, str], *, machine: str | None = None,
-          everything: bool = False, versions: dict[str, list[str]] | None = None) -> list[dict]:
+          everything: bool = False, versions: dict[str, list[str]] | None = None,
+          pending: dict[str, list[str]] | None = None) -> list[dict]:
     """Each node's health: {machine, reported_at, stale, parts}. Without `everything`, only the parts
-    that need something, or that failed."""
+    that need something, that failed, or whose update waits for approval."""
     rows = conn.execute(f"""SELECT machine, parts, reported_at FROM node_health WHERE workspace_id = ?
                             {'AND machine = ?' if machine else ''} ORDER BY machine""",
                         (workspace_id, machine) if machine else (workspace_id,)).fetchall()
     out = []
     for r in rows:
-        parts = _with_core(json.loads(r["parts"]), catalogue, versions)
+        parts = _with_core(json.loads(r["parts"]), catalogue, versions, pending)
         if not everything:
-            parts = [p for p in parts if p["needs"] or p.get("state") == "failing"]
+            parts = [p for p in parts if p["needs"] or p.get("state") == "failing" or p.get("pending")]
         out.append({"machine": r["machine"], "reported_at": r["reported_at"],
                     "stale": db.now() - r["reported_at"] > STALE_SECONDS, "parts": parts})
     return out
@@ -193,10 +205,13 @@ def short(version: str) -> str:
 
 
 def summary(node: dict) -> str:
-    """'studio: outdated: claude 2.1.2 → 2.1.4 · needs sign-in: linear (@james)', for `mb health`."""
+    """'studio: outdated: claude 2.1.2 → 2.1.4 · needs sign-in: linear (@james)', for `mb health`; a held update,
+    'update waits for approval: loupe 0.4.0'."""
     groups: dict[str, list[str]] = {}
     for p in node["parts"]:
         label = p.get("name") or p["id"]
+        if p.get("pending"):
+            groups.setdefault("update waits for approval", []).append(f"{label} {p['pending']}")
         for need in p["needs"] or (["failing"] if p.get("state") == "failing" else []):
             word = {"update": "outdated", "auth": "needs sign-in", "restart": "needs a restart"}.get(need, "failing")
             bit = label + (f" {short(p['version'])} → {short(p['latest'])}" if need == "update" and p.get("version")

@@ -343,7 +343,7 @@ def test_a_workspace_from_the_folders_days_gets_the_repos_releases_once(m, monke
     assert listed["codex"]["kind"] == "client" and listed["codex"]["scope"] == "all"
     # and `pointman upgrade` on a node with 0.2.0 moves it to 0.2.1: the newest version, its package and node health
     assert m.c.get("/v1/extensions/spacesheep/versions", headers=m.mac).json() == {"id": "spacesheep",
-                                                                                  "versions": ["0.2.1"]}
+                                                                                  "versions": ["0.2.1"], "pending": []}
     got, dest = fetch_package(m.c, m.mac, "spacesheep", tmp_path / "installed")
     assert dest == tmp_path / "installed" / "spacesheep" / "0.2.1" and got.behavior is not None
     assert (dest / "SKILL.md").read_text() == (FIXTURES / "spacesheep" / "SKILL.md").read_text()
