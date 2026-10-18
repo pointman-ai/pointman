@@ -6,6 +6,7 @@ import HTTPTypes
 import Network
 import OpenAPIRuntime
 import PDFKit
+import ServiceManagement
 import SwiftUI
 
 // A real-key smoke test of your keys on the Mac (configurate, thread 5827 [6887]; run.sh builds and runs it): the main window off screen
@@ -2081,6 +2082,14 @@ struct SmokeBodyStub: ClientTransport {
     guard let api = model.api else { check("This Mac from the download says to move Pointman first", false, "no API"); return }
     let node = ThisMacNode(bundle: translocated)
     await node.turnOn(api: api, name: "smoke", pin: .this("ab"))
+    // the first time on a Mac, register() says "Operation not permitted" as it makes the item and waits for your OK
+    // (thread 9793 [13240]): that's waiting, not a no, and a setup that fails leaves a waiting item in place
+    let waitingIsNotANo = !ThisMacNode.registerRefused(.requiresApproval) && !ThisMacNode.registerRefused(.enabled)
+        && ThisMacNode.registerRefused(.notFound) && ThisMacNode.registerRefused(.notRegistered)
+    let onlyARunningJobGoes = ThisMacNode.takesOutAfterFailing(.enabled) && !ThisMacNode.takesOutAfterFailing(.requiresApproval)
+        && !ThisMacNode.takesOutAfterFailing(.notFound) && !ThisMacNode.takesOutAfterFailing(.notRegistered)
+    check("register's \"Operation not permitted\" with its item waiting for your OK isn't a no, and a failed setup takes out only a running job",
+          waitingIsNotANo && onlyARunningJobGoes, "waiting isn't a no \(waitingIsNotANo), only a running job goes \(onlyARunningJobGoes)")
     check("turned on from its download, This Mac says to put Pointman in Applications first",
           node.problem == ThisMacNode.moveFirst && !node.problemIsLoginItems, "problem \(node.problem ?? "none")")
 }
