@@ -1851,6 +1851,16 @@ struct SmokeBodyStub: ClientTransport {
     }
 }
 
+/// The console's link goes to the browser, never a page panel (James, thread 9793 [12814]: on the sign-in screen the
+/// panel was out of sight, so Open console.pointman.ai did nothing): `handle` says no, and openURL's caller gives it to
+/// the system.
+@MainActor func consoleLinkCheck(nav: Navigator) {
+    let panels = nav.panels.tree.leaves.count
+    let kept = nav.handle(AccountsConfig.console)
+    check("the console's link goes to the browser, never a page panel", !kept && nav.panels.tree.leaves.count == panels,
+          "handled in the app \(kept), panels \(panels) → \(nav.panels.tree.leaves.count)")
+}
+
 Task { @MainActor in
     let now = Date().timeIntervalSince1970
     // its own settings only, and none from the last run (a draft kept in the reply box, panels, yours)
@@ -1924,6 +1934,7 @@ Task { @MainActor in
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "market" {        // just these: KEYS_SMOKE_ONLY=market
         await marketplaceChecks(model: model, nav: nav, window: window)
+        consoleLinkCheck(nav: nav)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "video" {         // just these: KEYS_SMOKE_ONLY=video
@@ -3694,6 +3705,7 @@ Task { @MainActor in
               "shown \(model.shownApprovals().map(\.id)), waiting \(model.approvalsWaiting)")
 
         await marketplaceChecks(model: model, nav: nav, window: window)
+        consoleLinkCheck(nav: nav)
 
         let failed = results.filter { !$0.1 }
         print("\(results.count - failed.count) of \(results.count) passed")

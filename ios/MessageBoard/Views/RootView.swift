@@ -50,6 +50,7 @@ struct RootView: View {
         .environment(\.openURL, OpenURLAction { url in
             let scheme = url.scheme?.lowercased()
             if scheme == "http" || scheme == "https", (model.config ?? AppConfig()).linksOpen == .browser { return .systemAction }
+            if AccountsConfig.browserOnly(url) { return .systemAction }  // the console: in Safari, where its sign-in is
             if SettingsNav.shared.open(url) { return .handled }     // pointman://settings/<page>[#<item>]
             if let id = AppModel.terminalID(in: url) {    // pointman://terminal/term_42: a Needs you record's button
                 showTerminal(id)

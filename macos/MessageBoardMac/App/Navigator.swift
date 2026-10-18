@@ -170,6 +170,7 @@ final class Navigator {
         if BrowserSignIn.shared.take(url) { return true }   // pointman://auth/callback: back from signing in in the browser
         let scheme = url.scheme?.lowercased()
         if scheme == "http" || scheme == "https", links == .browser { return false }
+        if AccountsConfig.browserOnly(url) { return false }  // the console: in the browser, where its sign-in is
         if SettingsNav.shared.open(url) { return true }  // pointman://settings/<page>[#<item>]
         if let id = AppModel.terminalID(in: url) {       // pointman://terminal/term_42
             terminalLink?(id)

@@ -792,4 +792,14 @@ final class SignInTests: XCTestCase {
         let launched = try XCTUnwrap(AccountsConfig.from(given: ["client_2", "http://127.0.0.1:9", nil]) { _ in nil })
         XCTAssertEqual(launched.clientID, "client_2", "launch arguments first, for the stand-in")
     }
+
+    /// The console opens in the browser, never a page pane (James, thread 9793 [12814]: on the sign-in screen the pane
+    /// was behind it, so its button did nothing); other pages are the app's to open.
+    func testTheConsoleOpensInTheBrowser() throws {
+        XCTAssertTrue(AccountsConfig.browserOnly(AccountsConfig.console))
+        XCTAssertTrue(AccountsConfig.browserOnly(try XCTUnwrap(URL(string: "https://Console.Pointman.ai/workspaces?new=1"))))
+        XCTAssertFalse(AccountsConfig.browserOnly(try XCTUnwrap(URL(string: "https://pointman.ai/extensions"))))
+        XCTAssertFalse(AccountsConfig.browserOnly(try XCTUnwrap(URL(string: "https://console.pointman.ai.example.com"))))
+        XCTAssertFalse(AccountsConfig.browserOnly(try XCTUnwrap(URL(string: "pointman://workspace/james"))))
+    }
 }

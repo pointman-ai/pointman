@@ -33,6 +33,13 @@ struct AccountsConfig: Equatable {
     /// where you make a workspace, or invite people to one
     static let console = URL(string: "https://console.pointman.ai")!
 
+    /// Whether a link opens in the browser, never in a page pane: the console's, whose sign-in is the browser's (its
+    /// cookies). On the sign-in screen a page pane was behind it, so Open console.pointman.ai did nothing (James,
+    /// thread 9793 [12814]).
+    static func browserOnly(_ url: URL) -> Bool {
+        ["http", "https"].contains(url.scheme?.lowercased() ?? "") && url.host()?.lowercased() == console.host()
+    }
+
     static var current: AccountsConfig? {
         #if DEBUG
         // simulator runs and screenshots against the stand-in (ios/Tools/signin-standin.py): -MBAuthClientID … launch arguments
