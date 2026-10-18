@@ -46,8 +46,8 @@ there at all. Now no machine needs herdr.
   resume each session it runs, and (new) whether it was `running`. At start, each one marked running that isn't
   (a reboot, a crash, a keeper gone past its time) is started again, `claude --resume <id>` in its folder with this
   build's settings, by this node alone: no core, no network. A conversation another process has open is left
-  (never two processes on one conversation), unless it's in a herdr pane: then it's ended there once it's idle, as
-  `agents move` does, and resumed here (the switchover from herdr's `board`, where the node ran sessions before;
+  (never two processes on one conversation), unless it's in a herdr pane: then it's ended there once it's idle with
+  nothing running in the background, as `agents move` does, and resumed here (the switchover from herdr's `board`, where the node ran sessions before;
   `board` is stopped once it's empty). Ending on purpose takes it off: `/exit` (its program ends with 0), and a
   stop, despawn or move away (it isn't kept at all). An idle session stays running; one that crashes (not 0) is
   resumed at the next start.

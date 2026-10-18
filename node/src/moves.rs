@@ -680,6 +680,24 @@ impl Moves {
             },
         );
         self.step(handle, format!("ending it in pane {} of herdr session {}", found.pane, found.herdr_session));
+        // not while it runs a command in the background, which ending it would end without its agent hearing how it
+        // went (as a restart waits: shipwright's deploy, thread 7940, 14 Oct)
+        let until = Instant::now() + IDLE_WAIT;
+        loop {
+            let (dir, id) = (self.claude_dir.clone(), session_id.to_string());
+            let pid = crate::runs::off_runtime(move || running(&dir, &id));
+            let busy = pid
+                .and_then(|p| u32::try_from(p).ok())
+                .map(|p| crate::runs::off_runtime(move || sessions::background_commands(p)).unwrap_or(0));
+            if busy.unwrap_or(0) == 0 {
+                break;
+            }
+            if Instant::now() >= until {
+                self.end(handle, "failed", Some("it ran commands in the background for 4 hours".into()));
+                return Err("it ran commands in the background for 4 hours: nothing was moved".into());
+            }
+            tokio::time::sleep(POLL).await;
+        }
         let spec = Self::spec(&ask, &found);
         let out = self.clone().run(&ask, found, spec, cancel, IDLE_WAIT, false).await;
         match &out {
