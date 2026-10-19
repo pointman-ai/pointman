@@ -28,17 +28,31 @@ is installed on a node, which puts its text into runs' prompts; James, [3295]), 
 **Clients are extensions** (James, thread 10399 [10869]: "the clients should be treated as extensions, so `pm add
 codex` should be all we need"). Claude Code, Codex CLI and Gemini CLI are catalogue entries of kind `client`
 (https://github.com/pointman-ai/pointman-claude, `pointman-codex`, `pointman-gemini`), each only its npm package
-(`[client] npm`). There's no allow list: a node
-runs agents on any client it has installed, and says which in its hello (`clients`, [stream.md](stream.md#hello-and-welcome)),
-so core refuses a spawn or wake for one it hasn't got with `pm add <client> --nodes <machine>`.
+(`[client] npm`, its version's source). There's no allow list: a node
+runs agents on any client it has installed, and says which in its hello (`clients`, [stream.md](stream.md#hello-and-welcome)).
 
-- `pm add codex` installs it on every node (or those `--nodes` names), and on a node that joins later: npm's newest,
-  with `npm install -g --prefix` into the node's own `~/.local/share/message-board/clients/codex`, from the node's
-  own table of packages (`node/src/clients.rs`), never core's word. Not npm's global folder: on a Mac a Homebrew
-  cask's link is there already, it can need root, and NixOS's is the read-only store.
+**A node installs a client with nothing else on the machine** (James, thread 13661 [14112]): no npm, no Homebrew.
+Each comes from its maker, checked against the sha-256 they publish, from the node's own table
+(`node/src/clients.rs`), never core's word:
+
+| Client | From | Where it goes |
+|---|---|---|
+| Claude Code | Anthropic's native build (downloads.claude.ai: `latest`, then the sha-256 in that version's `manifest.json`), set up by its own `claude install latest` | `~/.local/bin/claude`, which updates itself; a mark in the node's `clients/claude` says the node put it there |
+| Codex CLI | OpenAI's release binary on GitHub (the latest release's `codex-<triple>.tar.gz`, against GitHub's sha-256; musl's on Linux, which NixOS runs) | `~/.local/share/message-board/clients/codex` |
+| Gemini CLI | npm, run with the node's own Node.js (v24 LTS, pinned with its sha-256, in `~/.local/share/message-board/runtimes/`), never the machine's npm | `~/.local/share/message-board/clients/gemini` |
+
+- **On demand:** a spawn or wake for a client the machine hasn't got installs it first, then goes on (`ensure`), so
+  nothing is downloaded that isn't used. The node says it does in its hello's kinds (`client.install`), and core lets
+  those spawns and wakes through to it; a node without that kind is refused with `pm add <client> --nodes <machine>`.
+- `pm add codex` installs it on every node (or those `--nodes` names), and on a node that joins later, at its
+  newest. Never npm's global folder: on a Mac a Homebrew cask's link is there already, it can need root, and NixOS's
+  is the read-only store.
+- Node health's part for each client says where it came from (`from a Homebrew cask`, `from OpenAI's release build,
+  installed by the node`).
 - A client its person installed (Homebrew, Claude's own installer, npm, nix) shows as installed, comes first, and is
   never updated or removed from here: `pm add` leaves it as it is.
-- `pm upgrade` moves the node's copy to npm's newest; `pm remove codex` takes that folder away and nothing else.
+- `pm upgrade` moves the node's copy to its newest; `pm remove codex` takes that folder away and nothing else
+  (for Claude Code, its link and builds in `~/.local/share/claude/versions`, never `~/.claude`).
 - node-allow.toml's old `clients = [...]` does nothing now, and the node says so when it starts.
 - In Settings › Extensions each client shows its machines, each `yours` or `added`. Add and Remove act only on
   `added` copies.
@@ -136,7 +150,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `node` | no | The node API range, as `>=0.1,<1` (the default). A node outside it won't start the extension |
 | | `platforms` | if it has `run` | Any of `macos-arm64`, `macos-x86_64`, `linux-x86_64`, `linux-arm64`, `windows-x86_64` |
 | `run` | `command` | for anything with a process | argv, run from the package's folder. A `service` (GitHub) has no `run`: it runs in core, so core's registry keeps it apart (`registry.services`), nothing installs it, and it may only have `links` and `settings` |
-| | `runtime` | yes | `python3.12` etc. or `binary`, whose `command` is `["bin/<id>", …]`: see [Compiled extensions](#compiled-extensions). A Python extension that ships `pyproject.toml` and `uv.lock` gets an environment of its own, synced from the lockfile (`uv sync --frozen`) into its state folder when the lockfile changes, so extensions never share packages; one without them runs on uv's Python of that version (`uv python find`, installed by uv if missing). Either way the node needs uv, never another Python package |
+| | `runtime` | yes | `python3.12` etc. or `binary`, whose `command` is `["bin/<id>", …]`: see [Compiled extensions](#compiled-extensions). A Python extension that ships `pyproject.toml` and `uv.lock` gets an environment of its own, synced from the lockfile (`uv sync --frozen`) into its state folder when the lockfile changes, so extensions never share packages; one without them runs on uv's Python of that version (`uv python find`, installed by uv if missing). Either way the node needs uv, never another Python package: its own (node/src/uv.rs), which comes with it (the app's `Contents/MacOS/uv`, else `~/.local/share/message-board/bin/uv`, fetched at `pointman init`, `upgrade` and its start), never one on PATH |
 | `detect` | per platform | no | Paths whose presence means the machine could use it. Only for suggestions; never installs anything |
 | `permissions` | `drives_apps`, `network`, `gpu`, `secrets`, `folders`, `rules`, `capabilities` | no | Shown when someone adds it. `secrets` are vault names, or every name under a prefix (`rota.*`: rota.work, rota.spare). The node opens only those for this extension, with the machine's key, from the seal core keeps for that machine (`GET /v1/node/vault/{name}`), and lists only those (`secret.list`). `rules` are Claude Code permission rules (`Bash(spacesheep:*)`) every run on a node with it installed gets in its `--allowedTools`, so agents use a CLI its guidance names without a prompt (thread 6914). The manifest checks each as `request_permission` checks a grant (`agent_registry.rule_problem`: never every command or file, Pointman's own commands or another user's), and the node again (`granted_rule_ok`), logging and leaving out one it refuses. A behaviour may have them too. A profile's are only its agents' runs', never every run on the node's, and `capabilities` (`extensions`, `agents`, `projects`, `health`) are what its agents may do beyond an agent's own: both parsed now, granted from the setup card later (AP4, AP8) |
 | `settings` | | no | A JSON Schema object. Per machine, in a folder of the extension's own: `~/.config/pointman/extensions/<id>/config.toml` ([config.md](config.md#extension-settings-a-folder-each), MB-383), which the node writes with every key (commented out at its default, with its title and description) and checks against this schema when the extension starts. A value it refuses or an unknown key keeps the extension stopped, and node health says which key and why; an edit starts it again. On the command line: `pointman config set node.extensions.<id>.<key> <value>`. Nothing secret is ever a setting's value: a setting names a vault secret (one of `permissions.secrets`), and the extension asks the node for it with `secret.get` |
@@ -761,7 +775,7 @@ shipwright's part; what it needs from the manifest:
   for the same files (sorted, no times or owners), so its SHA-256 names it.
 - **Core serves every package:** `GET /v1/extensions/{id}/package` gives the package with its hash
   (`X-MB-SHA256`) and version (`X-MB-Version`): the newest release core keeps from the extension's own repo for
-  one of the caller's workspaces. A client's is refused: each node installs it from npm. A [compiled one](#compiled-extensions) has a package per platform, and `?platform=`
+  one of the caller's workspaces. A client's is refused: each node installs it from its maker (clients.rs). A [compiled one](#compiled-extensions) has a package per platform, and `?platform=`
   picks the node's. A node checks the hash before unpacking and refuses anything else. The trust root is
   core itself, over TLS with the node's token, as for every command the node takes from it.
 - **Extensions from their own repos (MB-37):** core fetches a release through the workspace's

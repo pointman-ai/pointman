@@ -1,31 +1,47 @@
 //! Clients as extensions (James, thread 10399 [10869]): core's `extension.install` of codex has the node install its
-//! own copy from npm, and core hears it in an update; `extension.remove` takes it away. A stand-in npm and a scratch
-//! home only: no real client is installed, and nothing outside the scratch folder is touched.
+//! own copy, OpenAI's release binary (James, thread 13661 [14112]: nothing needed on the machine first), and core
+//! hears it in an update; `extension.remove` takes it away. A stand-in release (`$POINTMAN_CLIENT_SOURCES`) and a
+//! scratch home only: nothing is downloaded, and nothing outside the scratch folder is touched.
 mod mock;
 
 use mock::{Ctl, Mock, Node, Opts, Scratch, TOKEN};
 use serde_json::{json, Value};
-use std::os::unix::fs::PermissionsExt;
 
-/// npm as far as the node uses it: `install --global --prefix <prefix> … <pkg>@latest` puts the package's
-/// package.json (version from `npm-version`) and a program linked into `<prefix>/bin`.
-const NPM: &str = r#"#!/bin/sh
-echo "$@" >> "$(dirname "$0")/npm-calls"
-prefix="$4"; for a in "$@"; do pkg="$a"; done; pkg="${pkg%@latest}"
-mkdir -p "$prefix/lib/node_modules/$pkg" "$prefix/bin"
-printf '{"version": "%s"}' "$(cat "$(dirname "$0")/npm-version")" > "$prefix/lib/node_modules/$pkg/package.json"
-printf '#!/bin/sh\necho stand-in\n' > "$prefix/lib/node_modules/$pkg/cli.js"
-chmod +x "$prefix/lib/node_modules/$pkg/cli.js"
-ln -sf "../lib/node_modules/$pkg/cli.js" "$prefix/bin/codex"
-"#;
+/// This machine as release binaries on GitHub name it (clients.rs, release_triple).
+fn triple() -> &'static str {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "aarch64-apple-darwin",
+        ("macos", _) => "x86_64-apple-darwin",
+        ("linux", "aarch64") => "aarch64-unknown-linux-musl",
+        _ => "x86_64-unknown-linux-musl",
+    }
+}
+
+/// Codex CLI's latest release as GitHub's API answers, in `sources/`: 0.150.0, its build for this machine as a
+/// .tar.gz, and GitHub's sha-256 of that.
+fn codex_release(dir: &Scratch) {
+    use sha2::Digest;
+    let program = b"#!/bin/sh\necho stand-in\n";
+    let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+    let mut h = tar::Header::new_gnu();
+    h.set_size(program.len() as u64);
+    h.set_mode(0o755);
+    tar.append_data(&mut h, format!("codex-{}", triple()), &program[..]).unwrap();
+    let tgz = tar.into_inner().unwrap().finish().unwrap();
+    let file = dir.path("sources/codex.tar.gz");
+    std::fs::write(&file, &tgz).unwrap();
+    let answer = json!({"tag_name": "rust-v0.150.0", "assets": [{
+        "name": format!("codex-{}.tar.gz", triple()),
+        "browser_download_url": format!("file://{}", file.display()),
+        "digest": format!("sha256:{:x}", sha2::Sha256::digest(&tgz))}]});
+    std::fs::write(dir.path("sources/codex.json"), answer.to_string()).unwrap();
+}
 
 fn setup(dir: &Scratch) {
-    for name in ["tools", "home", "state", "sdk"] {
+    for name in ["tools", "home", "state", "sdk", "sources"] {
         std::fs::create_dir_all(dir.path(name)).unwrap();
     }
-    std::fs::write(dir.path("tools/npm"), NPM).unwrap();
-    std::fs::set_permissions(dir.path("tools/npm"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    std::fs::write(dir.path("tools/npm-version"), "0.150.0").unwrap();
+    codex_release(dir);
     std::fs::write(dir.path("agent.toml"), format!("extensions_dir = \"{}\"\n", dir.path("ext").display())).unwrap();
     // an allowlist from before: its clients do nothing, and the node says so
     std::fs::write(dir.path("allow.toml"), "clients = [\"claude\"]\n").unwrap();
@@ -52,6 +68,7 @@ fn start(dir: &Scratch, core: &Mock) -> Node {
             ("HOME", &dir.path("home")),
             ("POINTMAN_AGENT_STATE", &dir.path("state")),
             ("POINTMAN_EXTENSIONS_SDK", &dir.path("sdk")),
+            ("POINTMAN_CLIENT_SOURCES", &dir.path("sources")),
         ],
     )
 }
@@ -110,21 +127,20 @@ async fn pm_add_codex_installs_the_nodes_own_copy_and_core_hears_it() {
     .await
     .unwrap_or_else(|| panic!("never took extension.install:\n{}", node.log_text()));
 
-    // core's install: the node's own copy, from npm, in the node's folder
+    // core's install: the node's own copy, OpenAI's release binary, in the node's folder
     let (done, updates) = job(&mut core, &node, &ctl, 801, "extension.install", json!({"id": "codex"})).await;
     assert_eq!(
         (done["status"].as_str(), done["message"].as_str()),
-        (Some("done"), Some("Codex CLI 0.150.0 installed on studio, in ~/.local/share/message-board/clients/codex"))
-    );
-    let prefix = dir.path("home/.local/share/message-board/clients/codex");
-    let calls = std::fs::read_to_string(dir.path("tools/npm-calls")).unwrap();
-    assert_eq!(
-        calls.trim(),
-        format!(
-            "install --global --prefix {} --no-fund --no-audit --loglevel=error @openai/codex@latest",
-            prefix.display()
+        (
+            Some("done"),
+            Some(
+                "Codex CLI 0.150.0 installed on studio, OpenAI's release build, in \
+                 ~/.local/share/message-board/clients/codex"
+            )
         )
     );
+    let prefix = dir.path("home/.local/share/message-board/clients/codex");
+    assert_eq!(std::fs::read_to_string(prefix.join("bin/codex")).unwrap(), "#!/bin/sh\necho stand-in\n");
     // core heard before the job's end
     assert_eq!(
         last_clients(&updates),
@@ -136,7 +152,7 @@ async fn pm_add_codex_installs_the_nodes_own_copy_and_core_hears_it() {
     let (refused, _) =
         job(&mut core, &node, &ctl, 802, "extension.install", json!({"id": "codex", "want": ">=1"})).await;
     assert_eq!(refused["status"], "failed");
-    assert_eq!(refused["message"], "a client is installed at npm's newest: `pm add codex`, with no version");
+    assert_eq!(refused["message"], "a client is installed at its newest: `pm add codex`, with no version");
 
     // removed: its folder goes, and core hears it's gone
     let (gone, updates) = job(&mut core, &node, &ctl, 803, "extension.remove", json!({"id": "codex"})).await;

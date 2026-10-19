@@ -195,14 +195,14 @@ SETTINGS: tuple[Setting, ...] = (
     S("APNS_TOPIC", "string", "ai.aurelio.dailies", "The bundle id pushes go to by default.", "integrations"),
     S("APNS_TOPICS", "list", "ai.pointman.ios", "Other bundle ids a device may register with, comma-separated; "
       "each device's pushes go to the one it registered with.", "integrations"),
-    S("RELAYS", "list", None, "Our iroh relays, comma-separated https URLs (e.g. "
-      "`https://sin1.relay.pointman.network`): the only ones nodes and apps use (docs/dev/relays.md). Core gives the "
-      "list to each node and app as it registers, and watches each relay's /healthz.", "integrations"),
-    S("RELAY_QUIC_PORT", "string", None, "The UDP port of the relays' QUIC address discovery, for the list.",
-      "integrations", default_doc="7842, iroh's; `none` for none"),
-    S("RELAY_ACCESS_TOKEN", "secret", None, "The token the relays send with their access check (`POST "
-      "/v1/relay/access`, iroh-relay's `access.http` bearer token). Unset, every check is refused, so no relay lets "
-      "anyone through.", "integrations"),
+    S("CLOUD_URL", "url", "https://api.pointman.ai", "api.pointman.ai, where core passes up each iroh endpoint that "
+      "registers with it, so our relays let it through, and gets the relay list (docs/dev/relays.md).", "integrations"),
+    S("CLOUD_TOKEN", "secret", None, "This core's token for api.pointman.ai's relays' registry: its workspace's name "
+      "and a MAC of it, which the cells' provisioner writes (`<name>.<48 hex>`). Unset, this core isn't on our relays: "
+      "its nodes and apps get none and go direct.", "integrations"),
+    S("RELAY_WATCH", "bool", "", "Core watches each of our relays' /healthz every minute and tells whoever runs it "
+      "when one is down, on Needs you. Ours, not a cell's: its owner can do nothing about our relays.",
+      "integrations"),
     # OpenTelemetry (the standard names)
     S("OTEL_EXPORTER_OTLP_ENDPOINT", "url", None, "Where traces, metrics and logs go (OTLP over HTTP). Setting it "
       "turns OpenTelemetry on.", "otel", raw=True),

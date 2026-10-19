@@ -192,6 +192,14 @@ impl Health {
                 }
             }
         });
+        // a client installed or removed here (`pm add`, or a spawn's or wake's: clients.rs): reported again
+        let (me, mut installs) = (self.clone(), crate::clients::watch_installs());
+        tokio::spawn(async move {
+            while installs.changed().await.is_ok() {
+                tokio::time::sleep(Duration::from_secs(2)).await;
+                me.kick();
+            }
+        });
         if let Some(x) = &self.o.extensions {
             let (me, changed) = (self.clone(), x.changed());
             tokio::spawn(async move {
@@ -246,6 +254,10 @@ impl Health {
             folders: vec![], // agent_folders(), off the runtime's threads
             runner: self.runner.clone(),
             registry: self.registry.clone(),
+            clients: match &self.o.tools {
+                Some(t) => crate::clients::Search::only(t.clone(), None),
+                None => crate::clients::Search::here(None),
+            },
             home,
         }
     }

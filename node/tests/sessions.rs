@@ -497,7 +497,8 @@ async fn core_wakes_resident_agents_through_the_node() {
     ];
     let node = Node::start(&dir, &core.url(), TOKEN, &extra);
     let (_, hello, _, ctl) = core.hello(5.0).await.unwrap();
-    assert_eq!(hello["kinds"], json!(["node_ping", "agent.wake", "agent.prompt", "agent.stop"]));
+    // and it installs a wake's client first where the machine hasn't got it (clients.rs), which core hears
+    assert_eq!(hello["kinds"], json!(["node_ping", "agent.wake", "agent.prompt", "agent.stop", "client.install"]));
     node.socket_ready().await;
     let sock = node.socket.clone();
     let sid = "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c";

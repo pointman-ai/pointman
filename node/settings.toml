@@ -422,6 +422,27 @@ doc = "Where claude, codex and gemini are looked for, and nowhere else (tests): 
 source = "node/src/clients.rs"
 
 [[group.setting]]
+key = "POINTMAN_CLIENT_SOURCES"
+type = "path"
+default_doc = "each client's maker: Anthropic's native builds, OpenAI's releases on GitHub, nodejs.org"
+doc = "A folder of stand-ins the node installs clients from, in place of their makers (tests): `claude/` laid out as Anthropic's releases, `codex.json` as GitHub's answer, `node.tar.gz` and its `node.tar.gz.sha256`."
+source = "node/src/clients.rs"
+
+[[group.setting]]
+key = "POINTMAN_UV"
+type = "path"
+default_doc = "the Pointman app's Contents/MacOS/uv, else the node's own ~/.local/share/message-board/bin/uv"
+doc = "The uv a test's node runs for Python extensions and the docs build, in place of its own; it fetches none (tests)."
+source = "node/src/uv.rs"
+
+[[group.setting]]
+key = "POINTMAN_UV_FROM"
+type = "string"
+default_doc = "Astral's release on GitHub, of the version and sha-256 node/src/uv.rs pins for this machine"
+doc = "`<url> <sha-256>`: the archive `pointman init`, `upgrade` and the node's start fetch the node's own uv from, in place of Astral's (tests)."
+source = "node/src/uv.rs"
+
+[[group.setting]]
 key = "POINTMAN_BOOT_TIME"
 type = "int"
 default_doc = "when the machine last started, as the system says"

@@ -82,6 +82,8 @@ pub struct Places {
     /// launchd's (a Mac), else systemd's
     pub mac: bool,
     pub uid: u32,
+    /// where the node's own uv comes from (uv.rs): this machine's pin, or a test's stand-in
+    pub uv: Result<crate::uv::Source, String>,
 }
 
 impl Places {
@@ -95,6 +97,7 @@ impl Places {
             mac: cfg!(target_os = "macos"),
             // SAFETY: getuid has no preconditions and can't fail
             uid: unsafe { libc::getuid() },
+            uv: crate::uv::Source::here(),
         }
     }
 }
@@ -271,9 +274,10 @@ pub struct Trust<'a> {
 }
 
 /// `pointman init [--node NAME]` (cmd_init): a new node here. Writes agent.toml (with its name), trusts
-/// your devices (MB-324), then sets up the Rust node as its background service ([`service_install`]),
-/// so it starts at login and again if it stops. One node per machine for now. False when a device named
-/// with `--trust-device` wasn't trusted (then it stops there, and exits 1).
+/// your devices (MB-324), fetches the node's own uv (uv.rs; the node tries again at its start when it couldn't),
+/// then sets up the Rust node as its background service ([`service_install`]), so it starts at login and again
+/// if it stops. One node per machine for now. False when a device named with `--trust-device` wasn't trusted
+/// (then it stops there, and exits 1).
 pub fn init(a: &Init, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trust: Trust) -> Result<bool> {
     let name = a.node.map(node_name).transpose()?;
     if let Some(name) = &name {
@@ -304,6 +308,8 @@ pub fn init(a: &Init, p: &Places, m: &mut dyn Machine, out: &mut dyn Write, trus
     if !trust_devices(a.trust_device, &p.allow_file, m, out, trust)? {
         return Ok(false);
     }
+    let exe = std::env::current_exe().ok();
+    writeln!(out, "{}", crate::uv::place(&p.uv, &p.home, exe.as_deref()).unwrap_or_else(|line| line))?;
     if !a.no_service {
         service_install(p, m, out)?;
     }
@@ -1961,7 +1967,23 @@ mod tests {
             allow_file: home.join(".config/pointman/node-allow.toml"),
             mac,
             uid: 501,
+            uv: Ok(uv_stand_in()),
         }
+    }
+
+    /// uv's archive as a `file://` stand-in, one for every test here: init never fetches Astral's in a test.
+    fn uv_stand_in() -> crate::uv::Source {
+        static SOURCE: std::sync::OnceLock<crate::uv::Source> = std::sync::OnceLock::new();
+        SOURCE
+            .get_or_init(|| {
+                let file = std::env::temp_dir().join(format!("mbn-setup-uv-{}.tar.gz", std::process::id()));
+                let body = b"#!/bin/sh\necho uv";
+                let archive = crate::fetch::tests::tar_gz(&[("uv-aarch64-apple-darwin/uv", body, 0o755)], &[]);
+                std::fs::write(&file, &archive).unwrap();
+                let sha256 = crate::fetch::sha256_hex(&archive);
+                crate::uv::Source { url: format!("file://{}", file.display()), sha256 }
+            })
+            .clone()
     }
 
     fn text(out: Vec<u8>) -> String {
@@ -2215,10 +2237,11 @@ mod tests {
             text(out),
             format!(
                 "wrote {}\nNo phone or Mac of yours has its app set up yet. Once one has, pointman init \
-                 --trust-device <fingerprint> pins it here (it's under Settings › This device)\n`pointman` is the \
-                 Rust build now\nrunning ai.aurelio.messageboard.node: {}, taking {}; log: {}\nThen make this \
-                 machine's key, to be let in like a device: sudo pointman machine key\n",
+                 --trust-device <fingerprint> pins it here (it's under Settings › This device)\nuv 0.13.1 → {}\n\
+                 `pointman` is the Rust build now\nrunning ai.aurelio.messageboard.node: {}, taking {}; log: {}\n\
+                 Then make this machine's key, to be let in like a device: sudo pointman machine key\n",
                 p.agent_toml.display(),
+                home.join(".local/share/message-board/bin/uv").display(),
                 bin.display(),
                 NODE_KINDS.join(","),
                 home.join("Library/Logs/message-board-node.log").display()

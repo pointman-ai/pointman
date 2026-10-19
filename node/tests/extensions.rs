@@ -594,7 +594,8 @@ async fn the_real_rota_runs_here() {
     assert!(done["body"]["result"]["text"].as_str().is_some(), "{done}");
 }
 
-/// uv where this machine has it (the node looks in the same places); a test of uv's Pythons passes without.
+/// uv where this machine has it, given to the node ($POINTMAN_UV: it never runs PATH's itself); a test of uv's
+/// Pythons passes without.
 fn uv() -> Option<std::path::PathBuf> {
     let on_path =
         std::env::var_os("PATH").and_then(|p| std::env::split_paths(&p).map(|d| d.join("uv")).find(|u| u.is_file()));
@@ -607,8 +608,8 @@ fn uv() -> Option<std::path::PathBuf> {
     uv
 }
 
-/// A node whose extensions get their Python from uv (no `$POINTMAN_EXTENSIONS_PYTHON`).
-fn start_on_uv(dir: &Scratch, core: &Mock) -> Node {
+/// A node whose extensions get their Python from `uv` (no `$POINTMAN_EXTENSIONS_PYTHON`).
+fn start_on_uv(dir: &Scratch, core: &Mock, uv: &std::path::Path) -> Node {
     let config = dir.path("agent.toml");
     let allow = dir.path("allow.toml");
     let state = dir.path("state");
@@ -618,7 +619,7 @@ fn start_on_uv(dir: &Scratch, core: &Mock) -> Node {
         &core.url(),
         TOKEN,
         &["--extensions", "--config", config.to_str().unwrap(), "--allow-file", allow.to_str().unwrap()],
-        &[("POINTMAN_AGENT_STATE", &state), ("POINTMAN_EXTENSIONS_SDK", &sdk)],
+        &[("POINTMAN_AGENT_STATE", &state), ("POINTMAN_EXTENSIONS_SDK", &sdk), ("POINTMAN_UV", uv)],
     )
 }
 
@@ -643,7 +644,7 @@ async fn a_python_extension_runs_on_uvs_python_or_its_own_environment_from_its_l
             assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
         }
         let mut core = Mock::start(Opts::default()).await;
-        let node = start_on_uv(&dir, &core);
+        let node = start_on_uv(&dir, &core, &uv);
         let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
         let update = frame(&mut core, 60.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
         update.unwrap_or_else(|| panic!("demo never ran on uv's Python:\n{}", node.log_text()));

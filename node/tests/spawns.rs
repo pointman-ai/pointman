@@ -26,17 +26,26 @@ fn home(tag: &str) -> Scratch {
 }
 
 async fn start(dir: &Scratch, claude: &Path) -> (Mock, Node, UnboundedSender<Ctl>) {
+    start_with(dir, claude, &[]).await
+}
+
+/// [`start`], with more of the node's environment.
+async fn start_with(dir: &Scratch, claude: &Path, env: &[(&str, &Path)]) -> (Mock, Node, UnboundedSender<Ctl>) {
     let mut core = Mock::start(Opts::default()).await;
+    // clients only from bin/ (clients.rs), never this computer's own, and nothing downloaded but stand-ins
+    let bin = dir.path("bin");
+    let mut all: Vec<(&str, &Path)> = vec![("HOME", dir.0.as_path()), ("POINTMAN_CLIENTS_IN", &bin)];
+    all.extend_from_slice(env);
     let node = Node::start_with_env(
         dir,
         &core.url(),
         TOKEN,
         &["--kinds", KINDS, "--claude-bin", claude.to_str().unwrap()],
-        // clients only from bin/ (clients.rs), never this computer's own
-        &[("HOME", dir.0.as_path()), ("POINTMAN_CLIENTS_IN", &dir.path("bin"))],
+        &all,
     );
     let (_, hello, _, ctl) = core.hello(5.0).await.expect("hello");
-    for k in KINDS.split(',') {
+    // and it installs a client a spawn needs first (clients.rs): core lets those through
+    for k in KINDS.split(',').chain(["client.install"]) {
         assert!(hello["kinds"].as_array().unwrap().contains(&json!(k)), "{hello}");
     }
     (core, node, ctl)
@@ -107,12 +116,13 @@ async fn a_spawn_in_a_relative_folder_or_of_another_type_is_refused() {
     assert!(f["body"]["message"].as_str().unwrap().contains("isn't an absolute path"), "{f}");
     assert!(f["body"]["result"].is_null(), "{f}");
 
-    // a client that isn't installed here: what installs it
+    // a client that isn't installed here, and can't be (nowhere to download it from): why
     send(&ctl, 45, "spawn", json!({"handle": "scout", "type": "codex", "dir": "~/agents/scout"}));
     let (status, message) = ended(&core, 45, &node).await;
     assert_eq!(status, "failed");
     assert!(
-        message.starts_with("Codex CLI isn't installed on ") && message.contains("`pm add codex --nodes "),
+        message.starts_with("Codex CLI couldn't be downloaded on ")
+            && message.ends_with(": this node has nowhere to download it from"),
         "{message}"
     );
     send(&ctl, 48, "spawn", json!({"handle": "scout", "type": "gemini", "dir": "~/agents/scout"}));
@@ -156,7 +166,7 @@ async fn a_spawn_core_turns_down_fails_saying_why() {
 }
 
 #[tokio::test]
-async fn a_spawn_where_claude_isnt_installed_is_refused() {
+async fn a_spawn_where_claude_can_t_be_installed_fails_saying_why() {
     let dir = home("noclaude");
     std::fs::remove_file(dir.path("bin/claude")).unwrap();
     let (core, node, ctl) = start(&dir, &dir.path("bin/no-claude-here")).await;
@@ -164,10 +174,63 @@ async fn a_spawn_where_claude_isnt_installed_is_refused() {
     let (status, message) = ended(&core, 47, &node).await;
     assert_eq!(status, "failed");
     assert!(
-        message.starts_with("Claude Code isn't installed on ") && message.contains("`pm add claude --nodes "),
+        message.starts_with("Claude Code couldn't be downloaded on ")
+            && message.ends_with(": this node has nowhere to download it from"),
         "{message}"
     );
     assert!(!dir.path("agents/scout").exists());
+}
+
+/// This machine as Claude Code's native builds name it (clients.rs, claude_platform).
+fn claude_platform() -> String {
+    let arch = if std::env::consts::ARCH == "aarch64" { "arm64" } else { "x64" };
+    if std::env::consts::OS == "macos" {
+        return format!("darwin-{arch}");
+    }
+    let musl = Path::new("/lib/libc.musl-x86_64.so.1").exists() || Path::new("/lib/libc.musl-aarch64.so.1").exists();
+    format!("linux-{arch}{}", if musl { "-musl" } else { "" })
+}
+
+/// Anthropic's releases of Claude Code's native build, as stand-ins in `sources/claude`: 2.1.303, whose build, run
+/// as `claude install latest`, puts itself in `~/.local/share/claude/versions` and links `~/.local/bin/claude` as the
+/// real one does.
+fn claude_release(dir: &Scratch) {
+    use sha2::Digest;
+    let build = "#!/bin/sh\necho \"$@\" >> \"$HOME/claude-calls\"\nmkdir -p \"$HOME/.local/share/claude/versions\" \
+                 \"$HOME/.local/bin\"\ncp \"$0\" \"$HOME/.local/share/claude/versions/2.1.303\"\nln -sf \
+                 \"$HOME/.local/share/claude/versions/2.1.303\" \"$HOME/.local/bin/claude\"\n";
+    let base = dir.path("sources/claude");
+    let at = base.join("2.1.303").join(claude_platform());
+    std::fs::create_dir_all(&at).unwrap();
+    std::fs::write(at.join("claude"), build).unwrap();
+    let sha = format!("{:x}", sha2::Sha256::digest(build.as_bytes()));
+    let manifest = json!({"version": "2.1.303", "platforms": {claude_platform(): {"checksum": sha}}});
+    std::fs::write(base.join("2.1.303/manifest.json"), manifest.to_string()).unwrap();
+    std::fs::write(base.join("latest"), "2.1.303\n").unwrap();
+}
+
+#[tokio::test]
+async fn a_spawn_where_claude_isnt_installed_installs_it_first() {
+    // James, thread 13661 [14112]: a new machine needs nothing installed first; the spawn installs its client
+    let dir = home("installclaude");
+    std::fs::remove_file(dir.path("bin/claude")).unwrap();
+    claude_release(&dir);
+    let sources = dir.path("sources");
+    let (core, node, ctl) =
+        start_with(&dir, &dir.path("bin/no-claude-here"), &[("POINTMAN_CLIENT_SOURCES", &sources)]).await;
+    send(&ctl, 49, "spawn", json!({"handle": "scout", "type": "claude", "dir": "~/agents/scout"}));
+    let ready = core.seen(0, 20.0, |f| f["path"] == "/v1/node/agent/spawns/49/ready").await;
+    assert!(ready.is_some(), "never ready:\n{}", node.log_text());
+    // Anthropic's installer ran here, in this home, and its claude is where it puts it
+    assert_eq!(std::fs::read_to_string(dir.path("claude-calls")).unwrap(), "install latest\n");
+    let link = dir.path(".local/bin/claude");
+    assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
+    assert!(dir.path("agents/scout").is_dir());
+    let log = node.log_text();
+    assert!(
+        log.contains("Claude Code 2.1.303 installed on ") && log.contains("installed for an agent that runs on it"),
+        "{log}"
+    );
 }
 
 #[tokio::test]

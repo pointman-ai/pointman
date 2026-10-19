@@ -1693,8 +1693,9 @@ impl Waker {
         let mut wake = wake;
         let allow = Allow::load(&self.opts.allow_file)?;
         let folder = agent_folder(&wake.folder)?;
-        // any client it has installed (clients.rs): the one the node was given, the person's own, or the node's copy
-        let cli = crate::clients::check(&self.opts.clients, &wake.client, &self.opts.relay.machine)?;
+        // any client it has installed (clients.rs): the one the node was given, the person's own, or the node's copy,
+        // installed first when the machine hasn't got it
+        let (cli, _) = crate::clients::ensure(&self.opts.clients, &wake.client, &self.opts.relay.machine)?;
         allow.apply_to(&mut wake)?;
         // its profile's persona first (AP1, MB-399): the agent's own, so only its runs get it, and its rules; the run
         // goes ahead without one this node lacks

@@ -376,3 +376,70 @@ def test_a_jobs_end_quotes_its_result(core):
         text, err = call(c, scene, "request_status", request_id=rid)
         assert not err and json.dumps(long)[1:-1] in text          # all of it, not 800 characters
     assert waking.job_quote(1, {"text": "a ``` b"}) == "````\na ``` b\n````"
+
+
+def test_a_persons_side_thread_reply_naming_the_agent_wakes_it(core):
+    """PFE-40 ([14209]): James's "it's fine you merge @resolvedoc" answered resolvedoc's post in its side thread: a
+    mention, a reply to its post and a side thread it follows, all at once. It wakes the agent, as a mention, with its
+    side thread named. (resolvedoc never heard it because its node turned the post away, its run's turn over though its
+    session lived on with a background task: runs.rs's Seen::done.)"""
+    from messageboard.server import board
+
+    c, mac, james, scene = core["c"], core["mac"], core["james"], core["scene"]
+    ch = general(c, james)
+    with node(c, mac) as ws:
+        warm(c, james, ch)
+        root = thread(c, james, ch, "Resolve", "the markers PR")["id"]
+        text, err = call(c, scene, "post_message", thread_id=root, text="Pushed, and the PR is open.")
+        assert not err, text
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            mine = conn.execute("SELECT MAX(m.id) FROM messages m JOIN members a ON a.id = m.author_id "
+                                "WHERE a.handle = 'scene'").fetchone()[0]
+            me = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+            side = board.post(conn, ch, me, "it's fine you merge @scene", thread_id=root, reply_to=mine, side=True)
+        finally:
+            conn.close()
+        wake = woken(core, ws)
+        assert wake["kind"] == "agent.wake", queue(core, wake)
+        assert (f"[{side}] mention from @james in #general › “Resolve” (thread {root}) › side thread of [{mine}]"
+                in said(wake)), said(wake)
+
+
+def test_a_given_back_post_that_names_the_agent_stays_with_it_past_a_busy_backlog(core):
+    """PFE-40: James's go-ahead [14209] was given back five times, each prompt refused while resolvedoc's run lived on
+    past its turn. Once the given-back posts outgrew a prompt's 10 (a busy thread it was in), the oldest dropped out of
+    its inbox, his among them, and its own check_inbox never showed it. What names the agent stays: in each prompt,
+    and in its inbox."""
+    from messageboard.server import board
+
+    c, mac, james, scene = core["c"], core["mac"], core["james"], core["scene"]
+    ch = general(c, james)
+
+    def refuse(cmd):
+        c.patch(f"/api/requests/{cmd['id']}", headers=mac,
+                json={"status": "failed", "message": "@scene's run has finished its turn"})
+
+    with node(c, mac) as ws:
+        warm(c, james, ch)
+        loft = thread(c, james, ch, "Loft", "@scene relight the loft")["id"]
+        wake = woken(core, ws)
+        c.patch(f"/api/requests/{wake['id']}", headers=mac, json={"status": "done", "message": "started"})
+        busy = thread(c, james, ch, "Busy", "the cut")["id"]
+        assert not call(c, scene, "post_message", thread_id=busy, text="On the cut.")[1]
+        # its run's turn is over (it lives on with a background task): every prompt into it is refused
+        go = c.post(f"/api/channels/{ch}/messages", headers=james,
+                    json={"body": "it's fine you merge @scene", "thread_id": loft}).json()
+        refuse(woken(core, ws))
+        for n in range(12):         # a busy thread it's in: each wakes it, and is given back
+            c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": f"cut note {n}", "thread_id": busy})
+            prompt = woken(core, ws)
+            assert prompt["kind"] == "agent.prompt", queue(core, prompt)
+            assert f"[{go['id']}] mention from @james" in said(prompt), n
+            refuse(prompt)
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            me = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+            assert go["id"] in [r["id"] for r, _ in board.inbox(conn, me, limit=100)]
+        finally:
+            conn.close()

@@ -113,6 +113,10 @@ pub struct Seen {
     pub steps: u64,
     pub activity: Option<String>,
     pub result: Option<Value>,
+    /// the background tasks its session has going (Claude Code's `background_tasks_changed`)
+    pub background: usize,
+    /// its turn is over: a result since its last step
+    pub idle: bool,
 }
 
 impl Seen {
@@ -121,6 +125,7 @@ impl Seen {
         let Ok(v) = serde_json::from_str::<Value>(line) else { return false };
         match v["type"].as_str() {
             Some("assistant") => {
+                self.idle = false;
                 let mut changed = false;
                 for block in v["message"]["content"].as_array().map(Vec::as_slice).unwrap_or_default() {
                     if block["type"] == "tool_use" {
@@ -157,10 +162,23 @@ impl Seen {
             }
             Some("result") => {
                 self.result = Some(v);
+                self.idle = true;
+                false
+            }
+            Some("system") if v["subtype"] == "background_tasks_changed" => {
+                self.background = v["tasks"].as_array().map_or(0, Vec::len);
                 false
             }
             _ => false,
         }
+    }
+
+    /// Its turn is over and nothing is left going: closing its input now ends its session. A turn that ends
+    /// with background tasks going (a watcher on a PR) keeps the session alive until they finish, so its
+    /// input stays open meanwhile, and posts for it go in: closed, @resolvedoc's run 3998 lived on for 2 h
+    /// refusing every post as "finished its turn", and nothing woke it (PFE-40).
+    pub fn done(&self) -> bool {
+        self.result.is_some() && self.idle && self.background == 0
     }
 
     /// How it ended: (status, summary, error, cost).
@@ -937,7 +955,7 @@ impl Runs {
                 let line: Vec<u8> = pending.drain(..=i).collect();
                 let line = String::from_utf8_lossy(&line[..line.len() - 1]).into_owned();
                 stepped |= seen.take(&line);
-                if seen.result.is_some() && open.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                if seen.done() && open.swap(false, std::sync::atomic::Ordering::Relaxed) {
                     // its turn is over: closing its input ends the session. After any post being written, and
                     // whole, on the blocking pool: a full pipe waits for the keeper rather than losing it
                     let (fifo, input) = (p("in"), input.clone());
@@ -1245,7 +1263,8 @@ impl Runs {
             let logs = self.logs.clone();
             let text = text.to_string();
             tokio::task::spawn_blocking(move || crate::codex::enqueue(&logs, run_id, &text))
-                .await.map_err(|e| e.to_string())??;
+                .await
+                .map_err(|e| e.to_string())??;
             return Ok(run_id);
         }
         self.say_to(run_id, text, open, input).await
@@ -1370,6 +1389,38 @@ mod tests {
         bad.take(r#"{"type":"result","is_error":true,"result":"API Error: 529"}"#);
         assert_eq!(bad.ending(false, "").2.as_deref(), Some("API Error: 529"));
         assert_eq!(Seen::default().ending(false, "boom").2.as_deref(), Some("boom"));
+    }
+
+    #[test]
+    fn a_turn_that_ends_with_background_tasks_going_keeps_its_input_open() {
+        // a plain turn: done at its result, as before
+        let mut plain = Seen::default();
+        plain.take(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"On it."}]}}"#);
+        assert!(!plain.done());
+        plain.take(r#"{"type":"result","is_error":false,"result":"Done."}"#);
+        assert!(plain.done());
+        // @resolvedoc's run 3998 (PFE-40): a watcher left going in the background, then its result
+        let mut seen = Seen::default();
+        seen.take(concat!(
+            r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bad2kc8ni","#,
+            r#""task_type":"local_bash","description":"Watch PR 2 until it's merged"}]}"#
+        ));
+        seen.take(r#"{"type":"result","is_error":false,"result":"The PR is open."}"#);
+        assert!(seen.idle && !seen.done(), "its session lives on with the watcher: posts still go in");
+        // a post goes in and it answers: the watcher's still going
+        seen.take(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Bash","input":{}}]}}"#);
+        assert!(!seen.idle && !seen.done());
+        seen.take(r#"{"type":"result","is_error":false,"result":"Answered."}"#);
+        assert!(!seen.done());
+        // the watcher ends (run 3998's was killed at its 2 h limit): idle with nothing going, so its input closes
+        seen.take(r#"{"type":"system","subtype":"background_tasks_changed","tasks":[]}"#);
+        assert!(seen.done());
+        // and if the session takes the watcher's end as a turn of its own, that turn's result ends it
+        seen.take(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"The watcher stopped."}]}}"#);
+        assert!(!seen.done());
+        seen.take(r#"{"type":"result","is_error":false,"result":"Checked the PR."}"#);
+        assert!(seen.done());
+        assert_eq!(seen.ending(false, ""), ("done", Some("Checked the PR.".into()), None, None));
     }
 
     #[test]
