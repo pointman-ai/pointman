@@ -354,7 +354,7 @@ struct SecretChip: View {
             #if os(iOS)
             .frame(minHeight: 32)
             #endif
-            .contentShape(Capsule())
+            .contentShape(SecretChipStyle.shape)
         }
         .buttonStyle(SecretChipStyle(tint: tint, quiet: phase.isHidden))
         .disabled(!canAsk)
@@ -379,7 +379,7 @@ struct SecretChip: View {
         case .asking:
             SecretDots(dot: dot, asking: slow).accessibilityHidden(true)
         case .failed(let why), .offline(let why), .cantShow(let why):
-            Text(why).font(.caption).foregroundStyle(.secondary).lineLimit(3)
+            Text(why).font(.caption).foregroundStyle(.secondary)          // all of it: core's sentence says what to do
                 .fixedSize(horizontal: false, vertical: true)
             if canAsk {
                 Text("Retry").font(.caption.weight(.semibold)).foregroundStyle(Tone.new)
@@ -531,10 +531,13 @@ private struct SecretChipStyle: ButtonStyle {
     let tint: Color
     let quiet: Bool
 
+    /// a pill on one line; a reason that wraps keeps the corners, not a stretched capsule
+    static let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
+
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .background(tint.opacity(configuration.isPressed ? 0.22 : quiet ? 0.08 : 0.12), in: Capsule())
-            .overlay(Capsule().stroke(tint.opacity(configuration.isPressed ? 0.6 : 0.3)))
+            .background(tint.opacity(configuration.isPressed ? 0.22 : quiet ? 0.08 : 0.12), in: Self.shape)
+            .overlay(Self.shape.stroke(tint.opacity(configuration.isPressed ? 0.6 : 0.3)))
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .animation(.easeOut(duration: 0.08), value: configuration.isPressed)
     }
