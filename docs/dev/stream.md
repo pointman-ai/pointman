@@ -55,8 +55,10 @@ it, rides on it.
 - `clients`: the coding clients installed there, which its agents can run on (James, thread 10399 [10869]:
   no allow list; `node/src/clients.rs`). `version` is npm's, when it came from npm; `how` is `pointman`
   for the copy `pm add` installed, else how its person did (npm, cask, formula, native, nix, other).
-  Core refuses a spawn or wake for a client that isn't there, saying `pm add <client> --nodes <machine>`.
-  A node that leaves `clients` out (one from before) decides itself.
+  Core refuses a spawn or wake for a client that isn't there, saying `pm add <client> --nodes <machine>`,
+  unless the node takes `client.install`: then it installs the client itself before the spawn or wake goes on, so
+  core lets both through (spawning.missing_client). A node that leaves `clients` out (one from before) decides
+  itself.
 - `machine`: the computer it runs on. Commands meant for a machine (`requests.machine`) go only to a
   node on it.
 

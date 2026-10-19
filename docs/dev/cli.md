@@ -297,14 +297,16 @@ takes to spawn Codex agents. There's no list of allowed clients to edit: a node 
 - **`pointman upgrade`** moves the copies `add` installed to npm's newest, before the other extensions.
 - **`pointman list --nodes mac-m4`** shows each client there: `added` (by `pointman add`) or `yours`, and how you
   installed it.
-- **Spawning an agent on a client its machine hasn't got** is refused at once, with the fix:
+- **Spawning or moving an agent installs its client** (James, thread 13661 [14115], [14116]): no client is
+  preinstalled. A node that installs a missing one itself (it takes `client.install`) does that before the spawn
+  or wake goes on. A node that doesn't refuses the spawn at once, with the fix:
 
   ```text
   nixos doesn't have Codex CLI: `pm add codex --nodes nixos` installs it, then spawn again
   ```
 
-  An agent already there whose client went is held, its posts kept, and the thread is told the same. It hears
-  them once the client's back. Gemini CLI installs, but agents don't run on it yet.
+  There, an agent already in place whose client went is held, its posts kept, and the thread is told the same.
+  It hears them once the client's back. Gemini CLI installs, but agents don't run on it yet.
 - **An old `clients = ["claude"]`** in node-allow.toml does nothing now. The node's log and `pointman allow` say so:
   take the line out.
 

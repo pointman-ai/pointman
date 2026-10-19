@@ -71,11 +71,18 @@ stream_clients = lambda machine: None  # noqa: E731
 stream_kinds = lambda machine: None  # noqa: E731
 
 
+CLIENT_INSTALL = "client.install"     # a node that installs a missing client itself, before a spawn or wake goes on
+
+
 def missing_client(machine: str | None, client: str | None) -> str | None:
     """The client (as TYPES calls it) an agent of this type needs and its machine's node says it hasn't got; None
-    when it has, or hasn't said."""
+    when it has, or hasn't said, or its node installs one it lacks on demand (it takes `client.install`: James,
+    thread 13661 [14115], [14116], no client is ever preinstalled). So a spawn there goes on, a wake isn't held and
+    a mention gets no "no client" note (waking.core_woken, unheard.reason); a node that doesn't still refuses."""
     have, client = stream_clients(machine), client or "claude"
-    return None if have is None or client in have else TYPES.get(client, client)
+    if have is None or client in have or CLIENT_INSTALL in (stream_kinds(machine) or ()):
+        return None
+    return TYPES.get(client, client)
 
 
 def add_hint(client: str | None, machine: str | None) -> str:
