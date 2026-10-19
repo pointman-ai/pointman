@@ -7,6 +7,7 @@ struct ThreadView: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav: Navigator?
     @Environment(\.controlActiveState) private var active
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// one of several panels: the panel's strip has its title and menu, so the window's are left alone
     @Environment(\.inPanel) private var inPanel
     /// the panel's strip shows all the time (`app.panes.bar`): it has the title, so the thread needn't
@@ -32,6 +33,7 @@ struct ThreadView: View {
         self.events = events
         self.title = title
         _following = State(initialValue: focus == nil && lead == nil)
+        _landing = State(initialValue: JumpLanding(post: focus, ask: focus == nil ? 0 : 1))     // it opened at a post
         guard let t = cached, !t.posts.isEmpty else { return }
         _thread = State(initialValue: t.thread)
         _posts = State(initialValue: t.posts)
@@ -66,6 +68,15 @@ struct ThreadView: View {
     @State private var dropping = false
     /// the post picked with the keyboard, while the posts have the keys (PostKeys.swift)
     @State private var selected: Int?
+    /// a jump here (PostJumps, a quote's click, the post it opened at): the post and the ask, the post it landed on (marked
+    /// until you scroll it away, pick another or reply) and its flash, and the last ask whose post wasn't in the main stream
+    @State private var landing = JumpLanding()
+    @State private var landed: Int?
+    @State private var landedAt = Date.distantPast
+    @State private var pulse = false
+    @State private var lookedFor = 0
+    /// the ask that made the mark: only that landing goes with it, not one that has started since
+    @State private var landedAsk = 0
     @FocusState private var postsFocused: Bool
     @State private var reacting = false
     @State private var deleting: Message?
@@ -103,7 +114,7 @@ struct ThreadView: View {
     @State private var endShown = false
 
     private var mine: Bool { thread?.author?.id == model.me?.id }
-    private var start: Int { PostEntry.start(posts, earliest: earliest, keeping: [focus, firstUnread, selected], window: Self.window) }
+    private var start: Int { PostEntry.start(posts, earliest: earliest, keeping: [landing.post, firstUnread, selected], window: Self.window) }
 
     /// How many posts are drawn at once: the latest when a thread opens, and while you're at the newest post; the
     /// earlier ones go in above as you scroll up to them (loadEarlier). Each resize or zoom laid out every row the lazy
@@ -130,9 +141,10 @@ struct ThreadView: View {
                     ForEach(PostEntry.rows(shown, firstUnread: firstUnread)) { row in
                         let m = row.message
                         ThreadPostRow(row: row, happened: placed.before[m.id] ?? [], newCount: newCount,
-                                      highlighted: m.id == focus, selected: postsFocused && m.id == selected,
+                                      highlighted: m.id == landed, landed: m.id == landed, pulse: pulse && m.id == landed,
+                                      selected: postsFocused && m.id == selected,
                                       reacting: reacting && postsFocused && m.id == selected,
-                                      onQuote: { id in jump(to: id, proxy) },
+                                      onQuote: { id in go(to: id) },
                                       onSide: { openSide(m) },
                                       onReply: { openSide(m) },
                                       onQuoteInThread: { quoteInThread(m) },
@@ -144,6 +156,7 @@ struct ThreadView: View {
                         .onDisappear {
                             drawn.ids.remove(m.id)
                             if drawn.ids.isEmpty { checkDrawn() }
+                            if m.id == landed, Date().timeIntervalSince(landedAt) > 1 { unland() }   // scrolled out of view
                         }
                         .onAppear {                   // from the click (Navigator.show) to its newest post drawn (MB-307)
                             drawn.ids.insert(m.id)
@@ -196,18 +209,25 @@ struct ThreadView: View {
                 scroll.moving = phase != .idle
                 guard [.tracking, .interacting, .decelerating].contains(phase) else { return }
                 scrolled = true
+                if landing.post != nil { landing.post = nil }       // a jump still placing itself stops: you're scrolling
                 if nearTop { Task { await loadEarlier() } }
             }
-            .task(id: focusLoaded) {
-                if let focus {
-                    try? await Task.sleep(for: .milliseconds(300))
-                    following = false
-                    withAnimation { proxy.scrollTo(focus, anchor: .center) }
-                    for _ in 0..<2 {             // a lazy stack places far posts by estimate: each pass draws
-                        try? await Task.sleep(for: .milliseconds(300))  // the ones around it, and lands nearer
-                        proxy.scrollTo(focus, anchor: .center)
-                    }
+            .task(id: landingLoaded) {           // a jump: to its post once it's loaded, centred, then marked
+                guard let post = landingLoaded.post else { return }
+                if let i = posts.firstIndex(where: { $0.id == post }), start > 0, i - start < 8 {
+                    earliest = posts[max(0, i - 8)].id          // posts drawn above it too, to centre it among
                 }
+                try? await Task.sleep(for: .milliseconds(landingLoaded.ask <= 1 ? 300 : 50))
+                following = false
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(post, anchor: .center) }
+                for _ in 0..<2 {                 // a lazy stack places far posts by estimate: each pass draws
+                    try? await Task.sleep(for: .milliseconds(300))  // the ones around it, and lands nearer
+                    proxy.scrollTo(post, anchor: .center)
+                }
+                if !Task.isCancelled { land(post) }
+            }
+            .onChange(of: PostJumps.shared.latest) { _, jump in      // a link, Needs you, the inbox: here, at its post
+                if let jump, jump.thread == threadId { go(to: jump.inThread) }
             }
             .task(id: firstUnread) {             // open where you left off, not at the bottom
                 if focus == nil, firstUnread != nil, lead == nil {
@@ -219,7 +239,7 @@ struct ThreadView: View {
             .jumpToLatest(posts: posts, proxy: proxy)
             .followsNewest($following, newest: posts.last?.id, proxy: proxy)
             .onChange(of: firstUnread) { _, now in if now != nil, focus == nil { following = false } }   // it opens there
-            .onChange(of: focus) { _, now in if now != nil { following = false } }
+            .onChange(of: selected) { _, now in if landed != nil, now != landed { unland() } }   // you picked another
             .onChange(of: following) { _, now in if now { keepWindow() } }
             .background {                              // takes the keys only when you move to the posts
                 Color.clear.frame(width: 1, height: 1)
@@ -241,6 +261,7 @@ struct ThreadView: View {
             .onChange(of: postsFocused) { _, now in if !now { reacting = false } }
             .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in   // ⌘J
                 if note.object as? ThreadCommand == .jumpToLatest, nav?.thread == threadId {
+                    landing.post = nil                      // a jump still placing itself stops
                     withAnimation(.snappy) { proxy.scrollTo("bottom", anchor: .bottom) }
                 }
             }
@@ -265,6 +286,7 @@ struct ThreadView: View {
                                  editing = posts.last { $0.author?.id == model.me?.id && !$0.deleted && !$0.isDailies }
                              }, sendsWhileUploading: true) {
                         guard let id = send() else { return }
+                        unland()
                         Task {
                             try? await Task.sleep(for: .milliseconds(50))
                             withAnimation { proxy.scrollTo("bottom") }
@@ -430,10 +452,10 @@ struct ThreadView: View {
         }
     }
 
-    /// The post you were sent to, once it's loaded (it can be further back than the newest page).
-    private var focusLoaded: Int? {
-        guard let focus, posts.contains(where: { $0.id == focus }) else { return nil }
-        return focus
+    /// The post a jump asked for, once it's loaded (it can be further back than the newest page), and the ask.
+    private var landingLoaded: JumpLanding {
+        guard let post = landing.post, posts.contains(where: { $0.id == post }) else { return JumpLanding(ask: landing.ask) }
+        return landing
     }
 
     /// Just above the reply box: the thread's status lines that have no run of their own (waiting on
@@ -570,8 +592,13 @@ struct ThreadView: View {
             let opening = readUpTo == 0        // before this load marks it read
             var page = ThreadPages.merged(.init(posts: posts, earlier: earlier), newest: .init(posts: t.posts, earlier: t.earlier),
                                           knownBefore: knownBefore)
-            page = try await api.reachBack(in: t.thread, page, focus: focus, unread: opening ? t.thread.unread : 0,
+            let want = landing
+            page = try await api.reachBack(in: t.thread, page, focus: want.post, unread: opening ? t.thread.unread : 0,
                                            me: model.me?.id, whole: lead != nil)
+            if let post = want.post, want.ask > lookedFor, !page.posts.contains(where: { $0.id == post }) {
+                lookedFor = want.ask                  // not in the main stream: in a side thread, elsewhere, or gone
+                Task { await notHere(post) }
+            }
             if opening {
                 firstUnread = ReadPlace.firstUnread(in: page.posts, unread: t.thread.unread, me: model.me?.id)
                 newCount = t.thread.unread
@@ -817,13 +844,45 @@ struct ThreadView: View {
         nav?.replyFocus = true
     }
 
-    /// A quote's tap: to the post it quotes, here or (in a side thread) beside the thread.
-    private func jump(to id: Int, _ proxy: ScrollViewProxy) {
-        if posts.contains(where: { $0.id == id }) {
-            following = false
-            withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
+    // MARK: jumps (PostJump)
+
+    /// A jump to a post here (PostJumps, a quote's click): there, centred and marked, loading back to it first when it's
+    /// further back than what's loaded. A new ask each time, so it goes there again after you've scrolled away.
+    private func go(to post: Int) {
+        following = false
+        landing = JumpLanding(post: post, ask: landing.ask + 1)
+        if !posts.contains(where: { $0.id == post }) { Task { await load() } }
+    }
+
+    /// Landed: marked, with a flash (none under Reduce Motion), and the keyboard's pick, so J and K go on from it.
+    private func land(_ post: Int) {
+        selected = post
+        landed = post
+        landedAt = Date()
+        landedAsk = landing.ask
+        guard !reduceMotion else { return }
+        withAnimation(Landed.rise) { pulse = true }
+        Task {
+            try? await Task.sleep(for: Landed.held)
+            withAnimation(Landed.fall) { pulse = false }
+        }
+    }
+
+    /// Moved on from it (scrolled it away, picked another, replied): its mark fades.
+    private func unland() {
+        if landing.ask == landedAsk { landing.post = nil }   // nor kept drawn, nor loaded back to: a newer jump stays
+        guard landed != nil else { return }
+        withAnimation(reduceMotion ? nil : Landed.fade) { landed = nil; pulse = false }
+    }
+
+    /// A jump to a post that isn't in the main stream, after reaching back for it: in a side thread (its root here, the
+    /// side thread beside it at the post) or another thread, as core says, or gone, which `place` says in a line.
+    private func notHere(_ post: Int) async {
+        guard let jump = await model.place(of: post) else { return }
+        if jump.thread == threadId, jump.root == nil {
+            model.notice = "Post \(post) isn't in this thread any more"
         } else {
-            nav?.show(thread: threadId, focus: id)
+            nav?.go(jump)
         }
     }
 
@@ -1024,6 +1083,9 @@ private struct ThreadPostRow: View, Equatable {
     let happened: [ThreadEvent]
     let newCount: Int
     let highlighted: Bool
+    /// the post a jump landed on (PostJump), and its flash as it lands
+    let landed: Bool
+    let pulse: Bool
     let selected: Bool
     let reacting: Bool
     let onQuote: (Int) -> Void
@@ -1038,7 +1100,7 @@ private struct ThreadPostRow: View, Equatable {
     static func == (a: Self, b: Self) -> Bool {
         a.row.message == b.row.message && a.row.newDay == b.row.newDay && a.row.firstUnread == b.row.firstUnread
             && a.row.showHeader == b.row.showHeader && a.newCount == b.newCount && a.highlighted == b.highlighted
-            && a.selected == b.selected && a.reacting == b.reacting && a.happened.map(\.id) == b.happened.map(\.id)
+            && a.landed == b.landed && a.pulse == b.pulse && a.selected == b.selected && a.reacting == b.reacting && a.happened.map(\.id) == b.happened.map(\.id)
     }
 
     var body: some View {
@@ -1051,6 +1113,7 @@ private struct ThreadPostRow: View, Equatable {
                        quote: m.replyQuote, onQuote: onQuote, onSide: onSide, onReply: onReply,
                        onQuoteInThread: m.sideOf == nil ? onQuoteInThread : nil,
                        onReact: onReact, onEdit: onEdit, onDelete: onDelete)
+                .landedMark(landed && !selected, pulse: pulse)
                 .overlay(alignment: .bottomTrailing) {
                     if reacting { ReactKeysHint().padding(.trailing, 16) }
                 }

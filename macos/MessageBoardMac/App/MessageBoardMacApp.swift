@@ -29,7 +29,7 @@ struct MessageBoardMacApp: App {
             .onAppear {
                 delegate.model = model
                 delegate.nav = nav
-                nav.threadOf = { [weak model] in await model?.threadOfPost($0) }   // a link to a post finds its thread
+                nav.placeOf = { [weak model] in await model?.place(of: $0, thread: $1) }   // a link to a post finds where it is
                 nav.workspaceLink = { [weak model] in model?.openWorkspace($0) }   // a workspace's signs in to it
                 nav.engagements = model.engagements
             }
@@ -95,7 +95,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             else if let approval { model?.approvalAsked = ApprovalAsked(id: approval) }
             else if let thread {
                 model?.engagements.note(.thread(thread), .push)
-                nav?.open(.thread(thread, focus: message))
+                guard let message, let board = model, let navigator = nav else { nav?.open(.thread(thread)); return }
+                Task { @MainActor in                         // a jump to its post, which may be in a side thread
+                    if let jump = await board.place(of: message, thread: thread) { navigator.go(jump) }
+                    else { navigator.open(.thread(thread)) }
+                }
             } else { nav?.openList(.inbox) }                // its panel (James, thread 5179 [12954])
         }
     }
@@ -121,6 +125,7 @@ struct BoardCommands: Commands {
             item("Select a Post", "thread.select_post", act)
             item("Edit Your Last Post…", "thread.edit_last", act)
             item("Jump to Latest", "thread.jump_latest", act)
+            item("Go to the Side Thread's Post", "thread.side_root", act)
             Divider()
             item("Copy Link", "thread.copy_link", act)
             item("Rename Thread…", "thread.rename", act)

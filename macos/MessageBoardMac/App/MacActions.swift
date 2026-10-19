@@ -38,6 +38,7 @@ struct MacActions {
         case "terminal.take_back": return focusedTerminal?.driver != nil
         case "terminal.let_agent": return focusedTerminal?.canHandOver == true
         case "panels.reopen": return panels.canReopen
+        case "thread.side_root": return panels.focusedPanel?.content?.root != nil
         default: return id.hasPrefix("thread.") ? nav.thread != nil : true
         }
     }
@@ -82,6 +83,7 @@ struct MacActions {
         case "thread.select_post": nav.postsFocus = true
         case "thread.edit_last": post(.threadCommand, ThreadCommand.editLast)
         case "thread.jump_latest": post(.threadCommand, ThreadCommand.jumpToLatest)
+        case "thread.side_root": return nav.goToSideRoot()
         case "thread.copy_link": post(.threadCommand, ThreadCommand.copyLink)
         case "thread.rename": post(.threadCommand, ThreadCommand.rename)
         case "thread.stop_agent": post(.threadCommand, ThreadCommand.stopAgent)

@@ -124,13 +124,26 @@ side thread (`side_of`) and to that post (`reply_to`), unless it says otherwise.
 
 - **A post:** Reply (menu, swipe; on the Mac Return or `o`, `post.reply`) replies in its side thread, or
   starts one. "Quote in thread" (`q`) answers in the main stream with the quote. React stays on `r`.
-- **The quote:** a one-line quote above a reply; a tap scrolls to the post.
+- **The quote:** a one-line quote above a reply; a tap goes to the post, as a link to it does (below).
 - **A side thread's line:** under its root, "3 replies · 1 new · last 04:38", with who replied.
 - **Opening a side thread:** a panel beside the thread on the Mac and the iPad's tiles, pushed in on the
   iPhone. It's the thread panel with the root: `{"kind": "thread", "thread": "thr_868", "root": "post_901"}`
   in a layout. An agent's open_pane of a thread never lands in one (pane_agents' thread place skips a
-  `root`). Inside, replies are in time order with their
-  quotes, and the composer has "Also post in the thread".
+  `root`). Its name, on its panel's strip, its tile, over it and as the iPhone's title, is whose post it's on:
+  "Side thread · @loupe's post", with two bubbles for its symbol where a thread has one. At its top that post is
+  a quote's line; a click goes to it in the thread itself (on the Mac also ⌥⌘U, `thread.side_root`). Inside,
+  replies are in time order with their quotes, and the composer has "Also post in the thread".
+- **A jump to a post** (a link `pointman://thread/<id>?post=<id>`, a post's pill, a quote, Needs you, the
+  inbox, a notification), one path in both apps (`PostJump` in JumpToLatest.swift): where the post is first
+  (`AppModel.place`, from the thread as loaded, else core's post), then the panel or tile showing its thread
+  focused, or its thread opened where threads open; on the iPhone the thread on top goes there rather than
+  being pushed again. The thread loads back to the post when it's older than what's loaded, and goes there
+  centred. A post in a side thread opens its side thread beside the thread (pushed in on the iPhone) at the
+  post, the thread at its root. A post that's gone says so in one line. Each ask is new, so the same link
+  clicked again after scrolling away goes back (it did nothing, its post unchanged), and so does a Needs you
+  or inbox row clicked again on the Mac. The post it lands on has the highlight and a 3 pt bar of it on its
+  leading edge, with a 0.6 s flash as it lands (none under Reduce Motion), until you scroll it out of view,
+  pick another post or reply; on the Mac it's the keyboard's pick too, so J and K go on from it.
 - **The inbox:** the rows above, each with why, plus a Followed tab listing followed side threads with
   their unread counts and Done.
 

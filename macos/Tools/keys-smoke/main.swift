@@ -2465,6 +2465,214 @@ struct ReplySmokeStub: ClientTransport {
           "sent \(sent.withLock { $0.filter { $0.contains("follow") } })")
 }
 
+/// Jumps to a post (James, thread 649 [14218]: "they don't always take me to the message … even worse when I've clicked one
+/// of those alerts, then I scroll, lose the message, then click again"): a link to a post lands on it, on screen in its
+/// scroll view, in each way one didn't. In the thread that's open; the same link again after scrolling away (the target
+/// unchanged, nothing happened); a post further back than the loaded page; a post in a side thread (its side thread opens
+/// at it); a post in another panel's thread; a post that's gone (a line says so). The post
+/// it lands on has the highlight's bar on its leading edge, and a side thread's panel is named for its post, ⌥⌘U going
+/// to that post in the thread (649 [14224]). A core of its own: thread 5000 of 300 posts (5000 its first, 5299 its newest)
+/// paged newest first as core pages them, a side thread under 5255 with 5400 in it, 5401 gone, and thread 6000 of 30.
+/// With KEYS_SMOKE_SHOTS set, the landed post and the side thread's panel beside its thread, by day and by night, go there.
+@MainActor func jumpChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
+    guard let api = model.api else { check("jumps: an API", false); return }
+    let sent = Locked<[String]>([]), bodies = Locked<[String]>([])
+    @Sendable func at(_ id: Int) -> String {
+        ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_792_300_000 + Double(id % 1000) * 60))
+    }
+    @Sendable func postOut(_ id: Int) -> String {
+        let thread = id >= 6000 ? 6000 : 5000, side = id == 5400 ? 5255 : nil
+        let by = id % 2 == 0 ? #"{"id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "human"}"#
+            : #"{"id": "mem_5", "handle": "configurate", "name": "Configurate", "kind": "agent"}"#
+        let text = side == nil ? "Post \(id) of the long thread." : "Reply \(id) in the side thread."
+        var extra = side.map { #", "side_of": "post_\#($0)", "reply_to": "post_\#($0)""# } ?? ""
+        if id == 5255 { extra = #", "side": {"count": 1, "last_at": "\#(at(5400))", "last_id": "post_5400", "people": ["james"], "unread": 0}"# }
+        return #"{"id": "post_\#(id)", "thread": "thr_\#(thread)", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "\#(at(id))"\#(extra)}"#
+    }
+    @Sendable func head(_ thread: Int, posts: [Int], earlier: String?) -> String {
+        let title = thread == 5000 ? "Jumps" : "Another thread"
+        let newest = posts.last ?? thread
+        return #"{"id": "thr_\#(thread)", "channel": "ch_3", "title": "\#(title)", "created_at": "\#(at(thread))", "replies": \#(thread == 5000 ? 299 : 29), "last_post_at": "\#(at(newest))", "posts": [\#(posts.map(postOut).joined(separator: ", "))]\#(earlier.map { #", "earlier": "\#($0)""# } ?? "")}"#
+    }
+    BoardV1.answer(api, with: ReplySmokeStub(sent: sent, bodies: bodies) { method, path in
+        let query = Dictionary((URLComponents(string: "http://core" + path)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
+                               uniquingKeysWith: { a, _ in a })
+        if path.hasSuffix("/me") {
+            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+        }
+        if method == "GET", path.contains("/threads/thr_5000/posts") {
+            if query["side_of"] == "post_5255" { return (200, Data(#"{"items": [\#(postOut(5255)), \#(postOut(5400))]}"#.utf8)) }
+            guard let cursor = query["after"], cursor.hasPrefix("c"), let before = Int(cursor.dropFirst()) else {
+                return (200, Data(#"{"items": []}"#.utf8))                 // after the newest: nothing new
+            }
+            let limit = Int(query["limit"] ?? "") ?? 200, from = max(5000, before - limit)
+            let items = Array((from..<before).reversed()).map(postOut)        // newest first, as core pages back
+            let next = from > 5000 ? #", "next": "c\#(from)""# : ""
+            return (200, Data(#"{"items": [\#(items.joined(separator: ", "))]\#(next)}"#.utf8))
+        }
+        if method == "GET", path.contains("/threads/thr_6000/posts") { return (200, Data(#"{"items": []}"#.utf8)) }
+        if method == "GET", path.contains("/threads/thr_5000") { return (200, Data(head(5000, posts: Array(5250...5299), earlier: "c5250").utf8)) }
+        if method == "GET", path.contains("/threads/thr_6000") { return (200, Data(head(6000, posts: Array(6000...6029), earlier: nil).utf8)) }
+        if method == "GET", path.contains("/posts/post_5401") { return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8)) }
+        if method == "GET", let r = path.range(of: "/posts/post_"), let id = Int(path[r.upperBound...].prefix { $0.isNumber }) {
+            let thread = id >= 6000 ? 6000 : 5000                           // a post and its thread, as core answers getPost
+            let head = #"{"id": "thr_\#(thread)", "channel": "ch_3", "title": "Jumps", "created_at": "\#(at(thread))", "replies": 299}"#
+            return (200, Data(#"{"post": \#(postOut(id)), "thread": \#(head)}"#.utf8))
+        }
+        if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
+        if method == "POST", path.hasSuffix("/read") { return (204, Data()) }
+        return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+    })
+    _ = try? await model.workspaceID(BoardV1(api))
+    nav.placeOf = { [weak model] in await model?.place(of: $0, thread: $1) }      // as the app's window sets it
+    model.threadCache[5000] = nil
+    model.threadCache[6000] = nil
+
+    // one panel, on thread 5000, at its newest post
+    if nav.panels.zoomed != nil { nav.panels.toggleZoom() }
+    if let main = nav.panels.tree.leaves.first(where: { $0.content?.isMainThread == true }) { nav.panels.focus(main.id) }
+    for p in nav.panels.tree.leaves where p.id != nav.panels.focused { nav.panels.close(p.id) }
+    nav.show(thread: 5000)
+    window.makeFirstResponder(nil)
+    await settle(2.0)
+
+    @MainActor func field(_ text: String) -> NSTextField? { selectableTexts(window.contentView!).first { $0.stringValue.contains(text) } }
+    /// drawn, and inside the visible part of its scroll view
+    @MainActor func visible(_ f: NSTextField) -> Bool {
+        guard let scroll = f.enclosingScrollView else { return false }
+        return scroll.contentView.bounds.insetBy(dx: 0, dy: 12).intersects(f.convert(f.bounds, to: scroll.contentView))
+    }
+    @MainActor func shown(_ text: String) -> Bool { field(text).map(visible) ?? false }
+    /// in the thread's own panel, not in its side thread's (whose root is drawn there too)
+    @MainActor func inThread(_ text: String) -> Bool {
+        let fields = selectableTexts(window.contentView!)
+        let side = fields.first { $0.stringValue.contains("Reply 5400 in") }?.enclosingScrollView
+        return fields.contains { $0.stringValue.contains(text) && $0.enclosingScrollView !== side && visible($0) }
+    }
+    @MainActor func lands(_ text: String, within seconds: Double = 6) async -> Bool {
+        for _ in 0..<Int(seconds / 0.25) where !shown(text) { await settle(0.25) }
+        return shown(text)
+    }
+    @MainActor func link(_ thread: Int, _ post: Int) { _ = nav.handle(URL(string: "pointman://thread/\(thread)?post=\(post)")!) }
+    @MainActor func away() async {                                  // ⌘J: to the newest post, the jumped-to one out of sight
+        await settle(1.0)                                           // once the jump has stopped placing itself
+        MacActions(model: model, nav: nav).run("thread.jump_latest")
+        await settle(1.2)
+    }
+    @MainActor func state() -> String {
+        "focused \(nav.panels.focusedPanel?.content.map { "\($0.kind.rawValue) \($0.thread ?? 0) root \($0.root ?? 0)" } ?? "-"), "
+            + "nav \(nav.thread ?? 0) at \(nav.focus ?? 0), panels \(nav.panels.count), asked \(sent.withLock { $0.filter { $0.contains("5000") || $0.contains("posts/post_") }.suffix(4) })"
+    }
+
+    // a link to a post in the open thread, not on screen: there
+    link(5000, 5262)
+    let there = await lands("Post 5262 of")
+    check("jump: a link to a post in the open thread scrolls to it", there, state())
+
+    // scrolled away, the same link again: back to it (the same target did nothing)
+    await away()
+    let gone = !shown("Post 5262 of")
+    link(5000, 5262)
+    let back = await lands("Post 5262 of")
+    check("jump: the same link again, after scrolling away, goes back to it", gone && back, "scrolled away: \(gone), \(state())")
+
+    // the post it lands on is marked: the highlight's bar on its leading edge, which a post beside it hasn't
+    await settle(1.0)
+    let marked = leadingEdge("Post 5262 of", window), beside = leadingEdge("Post 5263 of", window)
+    var apart = 0.0
+    if let m = marked, let b = beside {
+        let dr: Double = abs(m.r - b.r), dg: Double = abs(m.g - b.g), db: Double = abs(m.b - b.b)
+        apart = dr + dg + db
+    }
+    let edges = "leading edge \(String(describing: marked)) vs the next post's \(String(describing: beside))"
+    check("jump: the post it lands on has a bar on its leading edge", apart > 0.3, edges)
+    await shots("landed", window)
+
+    // a post further back than the loaded page (the newest 50): loaded back to it, there
+    link(5000, 5010)
+    let further = await lands("Post 5010 of", within: 10)
+    check("jump: a post further back than what's loaded loads back to it and lands", further, state())
+
+    // a post in a side thread: its side thread opens beside the thread, at the post
+    link(5000, 5400)
+    for _ in 0..<24 where nav.panels.focusedPanel?.content != .side(5000, root: 5255) { await settle(0.25) }
+    let sideOpen = nav.panels.focusedPanel?.content == .side(5000, root: 5255)
+    let inSide = await lands("Reply 5400 in")
+    check("jump: a post in a side thread opens its side thread at it", sideOpen && inSide, state())
+    let sidePanel = nav.panels.tree.leaves.first { $0.content == .side(5000, root: 5255) }
+    check("a side thread's panel is named for its post, with its own symbol",
+          PanelTitles.title(sidePanel?.content, model: model) == "Side thread · @configurate's post"
+            && sidePanel?.content?.symbol != PanelContent.thread(5000).symbol,
+          "title \(PanelTitles.title(sidePanel?.content, model: model)), symbol \(sidePanel?.content?.symbol ?? "-")")
+
+    // ⌥⌘U in the side thread: to its post in the thread itself, the thread's panel focused (the thread at its newest first)
+    await away()
+    if let side = sidePanel { nav.panels.focus(side.id) }
+    await settle(0.4)
+    let fromSide = nav.panels.focusedPanel?.content == .side(5000, root: 5255), rootAway = !inThread("Post 5255 of")
+    window.makeFirstResponder(nil)
+    await press("opt+cmd+u", window: window)
+    for _ in 0..<12 where nav.panels.focusedPanel?.content != .thread(5000) { await settle(0.25) }
+    for _ in 0..<24 where !inThread("Post 5255 of") { await settle(0.25) }
+    let toRoot = nav.panels.focusedPanel?.content == .thread(5000), rootShown = inThread("Post 5255 of")
+    check("⌥⌘U in a side thread goes to its post in the thread", fromSide && rootAway && toRoot && rootShown,
+          "from the side thread \(fromSide), its post out of sight \(rootAway), \(state())")
+    await shots("side-beside", window)                                      // by day and by night: it draws its views again
+
+    // a post in another panel's thread: that panel focused, at the post
+    if let side = nav.panels.tree.leaves.first(where: { $0.content?.root != nil }) { nav.panels.close(side.id) }
+    nav.panels.open(.thread(6000))
+    await settle(1.5)
+    if let main = nav.panels.tree.leaves.first(where: { $0.content == .thread(5000) }) { nav.panels.focus(main.id) }
+    await settle(0.6)
+    link(6000, 6003)
+    for _ in 0..<12 where nav.panels.focusedPanel?.content != .thread(6000) { await settle(0.25) }
+    let otherFocused = nav.panels.focusedPanel?.content == .thread(6000), otherShown = await lands("Post 6003 of")
+    check("jump: a post in another panel's thread focuses that panel, at the post", otherFocused && otherShown, state())
+    if let other = nav.panels.tree.leaves.first(where: { $0.content == .thread(6000) }) { nav.panels.close(other.id) }
+    await settle(0.5)
+
+    // a post that's gone: a line says so
+    model.notice = nil
+    link(5000, 5401)
+    for _ in 0..<20 where model.notice == nil { await settle(0.25) }
+    check("jump: a post that's gone says so", model.notice?.contains("5401") == true, "notice \(model.notice ?? "none")")
+    model.notice = nil
+
+}
+
+/// The colour on the leading edge of a post's row, beside its text: where a jump's bar is (0 to 1 each).
+@MainActor func leadingEdge(_ text: String, _ window: NSWindow) -> (r: Double, g: Double, b: Double)? {
+    guard let f = selectableTexts(window.contentView!).first(where: { $0.stringValue.contains(text) }),
+          let scroll = f.enclosingScrollView, let root = window.contentView?.superview, let image = capture(window) else { return nil }
+    let edge = scroll.convert(scroll.bounds, to: nil), row = f.convert(f.bounds, to: nil)
+    let rep = NSBitmapImageRep(cgImage: image), scale = Double(image.width) / root.bounds.width
+    guard let c = rep.colorAt(x: Int((edge.minX + 1.5) * scale), y: Int((root.bounds.height - row.midY) * scale))?.usingColorSpace(.sRGB)
+    else { return nil }
+    return (Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent))
+}
+
+/// The window as it is, by day and by night (Automatic's themes), into KEYS_SMOKE_SHOTS/mac-<name>-light|dark.png.
+@MainActor func shots(_ name: String, _ window: NSWindow) async {
+    guard let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] else { return }
+    let look = UserDefaults.standard.string(forKey: Look.key)
+    UserDefaults.standard.removeObject(forKey: Look.key)
+    for (scheme, appearance) in [("light", NSAppearance.Name.aqua), ("dark", .darkAqua)] {
+        NSApp.appearance = NSAppearance(named: appearance)
+        window.appearance = NSAppearance(named: appearance)
+        ActiveLook.shared.reload()
+        await settle(1.2)
+        if let image = capture(window), let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) {
+            try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("mac-\(name)-\(scheme).png"))
+        }
+    }
+    NSApp.appearance = nil
+    window.appearance = nil
+    if let look { UserDefaults.standard.set(look, forKey: Look.key) }
+    ActiveLook.shared.reload()
+    await settle(0.6)
+}
+
 Task { @MainActor in
     let now = Date().timeIntervalSince1970
     // its own settings only, and none from the last run (a draft kept in the reply box, panels, yours)
@@ -2555,6 +2763,10 @@ Task { @MainActor in
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "replies" {       // just these: KEYS_SMOKE_ONLY=replies
         await replyChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "jumps" {         // just these: KEYS_SMOKE_ONLY=jumps
+        await jumpChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "sidebar" {       // just these: KEYS_SMOKE_ONLY=sidebar
@@ -3670,8 +3882,8 @@ Task { @MainActor in
 
         // a link to a post ("[8894]") opens the thread it's in, at it; one core can't find opens nothing, never a
         // thread by the post's number (thread 1018 [8900]: the Mac had no lookup and opened "thread 8885")
-        let lookup = nav.threadOf
-        nav.threadOf = { $0 == 8894 ? 7991 : nil }
+        let lookup = nav.placeOf
+        nav.placeOf = { post, _ in post == 8894 ? PostJump(thread: 7991, post: post) : nil }
         _ = nav.handle(URL(string: "messageboard://message/8894")!)
         await settle(0.3)
         check("a link to a post opens its thread at it", nav.thread == 7991 && nav.focus == 8894,
@@ -3680,7 +3892,7 @@ Task { @MainActor in
         await settle(0.3)
         check("a link to a post core can't find opens nothing", nav.thread == 7991 && nav.focus == 8894,
               "thread \(String(describing: nav.thread)), focus \(String(describing: nav.focus))")
-        nav.threadOf = lookup
+        nav.placeOf = lookup
 
         // zoomed in, a window narrower than its content needs grows to it and keeps it as its least, so nothing is cut
         // off and resizing moves the content (thread 649 [8228]: it held the content at its least, still and cut off).
@@ -4343,6 +4555,7 @@ Task { @MainActor in
         leftTheSandboxCheck()
         await replyChecks(model: model, nav: nav, window: window)
         await spawnTabChecks(model: model, nav: nav, window: window)
+        await jumpChecks(model: model, nav: nav, window: window)
 
         let failed = results.filter { !$0.1 }
         print("\(results.count - failed.count) of \(results.count) passed")

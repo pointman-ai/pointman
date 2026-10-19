@@ -109,6 +109,18 @@ final class TouchTiles: TileTree {
     /// A thread picked in a list, a link or a notification: where it's open already, that panel; else
     /// the focused panel if it holds a thread (or nothing yet), else the first thread panel, else the
     /// focused one.
+    /// A jump's thread (PostJump; James, thread 649 [14218]): as `show(thread:)`, every time, the same jump again too
+    /// (its tile may have closed since); from its own side thread's tile (its root's line, a link to a post in the
+    /// thread) the thread's tile, or a new one beside.
+    func show(jump: PostJump) {
+        if let side = focusedPanel?.content, side.root != nil, side.thread == jump.thread, jump.root != side.root {
+            if let main = tree.leaves.first(where: { $0.content == .thread(jump.thread) }) { focus(main.id) }
+            else { open(.thread(jump.thread), from: focused) }
+            return
+        }
+        show(thread: jump.thread)
+    }
+
     func show(thread id: Int) {
         if focusedPanel?.content?.root != nil, focusedPanel?.content?.thread == id { return }   // its side thread's tile
         if let there = tree.leaves.first(where: { $0.content == .thread(id) }) {

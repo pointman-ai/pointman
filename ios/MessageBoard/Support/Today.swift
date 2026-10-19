@@ -284,7 +284,7 @@ struct TodayView: View {
         default:
             guard let route = AppModel.route(for: url) else { return openElsewhere(url) }
             if case .thread(let id, let focus) = route, focus == id {      // a post: its thread, never its number
-                Task { if let thread = await model.threadOfPost(id) { open(.thread(thread, focus: id)) } }
+                Task { if let jump = await model.place(of: id) { open(.thread(jump.thread, focus: jump.post)) } }
             } else {
                 open(route)
             }

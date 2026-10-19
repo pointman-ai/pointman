@@ -338,6 +338,7 @@ struct InboxListView: View {
     /// the side threads you follow, in place of what's for you (docs/dev/replies.md): F, or the switch on top
     @State private var followed = false
     @FocusState private var listFocused: Bool
+    @State private var clicks = ClickAgain()
 
     private var follows: [SideFollow] { model.follows ?? [] }
 
@@ -359,6 +360,7 @@ struct InboxListView: View {
                 ForEach(items) { item in
                     InboxRow(item: item, channel: model.channels.first { $0.id == item.message.channelId }?.title ?? "")
                         .themedRow(item.id, selection: selection)
+                        .simultaneousGesture(TapGesture().onEnded { if clicks.again(item.id, picked: selection) { open(item) } })
                         .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
                         .onDrag { PanelDrag.thread(item.threadId ?? item.message.threadId ?? item.message.id) }
                 }
@@ -384,13 +386,7 @@ struct InboxListView: View {
                 return
             }
             guard let item = items.first(where: { $0.id == id }) else { return }
-            let thread = item.threadId ?? item.message.threadId ?? item.message.id
-            model.engagements.note(.thread(thread), .mention)
-            if let root = item.message.sideOf {          // in a side thread: the thread at its root, the side thread beside it
-                show(SideRef(thread: thread, root: root))
-            } else {
-                nav.show(thread: thread, focus: item.message.id)
-            }
+            open(item)
         }
         .overlay {
             if followed {
@@ -448,6 +444,14 @@ struct InboxListView: View {
     private func switchList() {
         selection = nil
         followed.toggle()
+    }
+
+    /// Its post (a jump, PostJump): in a side thread, the thread at its root and the side thread beside it at the post.
+    private func open(_ item: InboxItem) {
+        let thread = item.threadId ?? item.message.threadId ?? item.message.id
+        model.engagements.note(.thread(thread), .mention)
+        clicks.opened(item.id)
+        nav.go(PostJump(thread: thread, post: item.message.id, root: item.message.sideOf))
     }
 
     /// A side thread: its thread at its root, and the side thread beside it.
@@ -559,6 +563,23 @@ struct MachinesListView: View {
     }
 }
 
+// MARK: - a row clicked again
+
+/// A list's row clicked again while it's the one picked (James, thread 649 [14218]: back to its post after you'd scrolled
+/// away): the pick doesn't change, so the list's onChange doesn't open it again, and this does. A first click opens it
+/// through the pick, and that click's own end a moment later isn't a second open.
+struct ClickAgain {
+    private var last: (id: AnyHashable, at: Date)?
+
+    mutating func opened<ID: Hashable>(_ id: ID) { last = (AnyHashable(id), Date()) }
+
+    func again<ID: Hashable>(_ id: ID, picked: ID?) -> Bool {
+        guard picked == id else { return false }
+        guard let last, last.id == AnyHashable(id) else { return true }
+        return Date().timeIntervalSince(last.at) > 0.4
+    }
+}
+
 // MARK: - needs you
 
 /// Approvals first (a command on one of your machines asking to act as you), then decisions for you and agents'
@@ -579,6 +600,7 @@ struct NeedsYouListView: View {
     @State private var failure: LoadFailure?
     @State private var loaded = false
     @FocusState private var listFocused: Bool
+    @State private var clicks = ClickAgain()
 
     /// the posts and core's records, newest first
     private var entries: [NeedsEntry] { NeedsEntry.merge(posts: items, records: model.needsRecords) }
@@ -617,6 +639,7 @@ struct NeedsYouListView: View {
                     switch entry {
                     case .post(let item):
                         NeedsYouRow(item: item).themedRow(entry.id, selection: selection)
+                            .simultaneousGesture(TapGesture().onEnded { if clicks.again(entry.id, picked: selection) { open(item) } })
                             .contextMenu { Button("Done") { Task { await done(item) } } }
                     case .record(let record):
                         NeedsRecordRow(record: record) { openURL($0) }.themedRow(entry.id, selection: selection)
@@ -635,8 +658,7 @@ struct NeedsYouListView: View {
         .windowTitle("Needs you", subtitle: waiting == 0 ? "" : "\(waiting) waiting")   // not from a panel among others
         .onChange(of: selection) { _, id in
             guard let item = entries.first(where: { $0.id == id })?.post else { return }   // a record has no thread
-            model.engagements.note(.thread(item.thread.id), .mention)
-            nav.show(thread: item.thread.id, focus: item.message.id)
+            open(item)
         }
         .onKeyPress(phases: [.down, .repeat]) { press in
             if let a = approvals.first(where: { Self.row($0) == selection }) {      // Return approves, ⌫ denies
@@ -718,6 +740,13 @@ struct NeedsYouListView: View {
         guard let i = ids.firstIndex(of: id) else { return }
         let rest = ids.filter { $0 != id }
         selection = rest.isEmpty ? nil : rest[min(i, rest.count - 1)]
+    }
+
+    /// Its post (a jump, PostJump): in a side thread, the thread at its root and the side thread beside it at the post.
+    private func open(_ item: NeedsYouItem) {
+        model.engagements.note(.thread(item.thread.id), .mention)
+        clicks.opened(NeedsEntry.post(item).id)
+        nav.go(PostJump(thread: item.thread.id, post: item.message.id, root: item.message.sideOf))
     }
 
     /// Off the list (dealt with somewhere else); back on it if the board didn't take it.

@@ -31,8 +31,11 @@ enum SideThreads {
 
 struct SideThreadView: View {
     @Environment(AppModel.self) private var model
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(macOS)
     @Environment(Navigator.self) private var nav: Navigator?
+    #else
+    @Environment(\.dismiss) private var dismiss
     #endif
     let thread: Int
     let root: Int
@@ -54,6 +57,16 @@ struct SideThreadView: View {
     @State private var typeTrigger = 0
     /// the posts' room in the panel, over the reply box: a short side thread fills it
     @State private var room: CGFloat = 0
+    /// a jump to one of its posts (PostJumps): the post and the ask, the post it landed on (marked until you move on)
+    /// and its flash
+    @State private var landing = JumpLanding()
+    @State private var landed: Int?
+    @State private var landedAt = Date.distantPast
+    @State private var pulse = false
+    /// the ask that made the mark: only that landing goes with it
+    @State private var landedAsk = 0
+    /// on screen, not under a screen pushed on it (the iPhone's: a jump back to its thread steps back only from the top)
+    @State private var onTop = false
     #if os(macOS)
     @FocusState private var postsFocused: Bool
     #endif
@@ -62,6 +75,29 @@ struct SideThreadView: View {
     private var replies: [Message] { posts.filter { $0.id != root } }
     private var outgoing: [OutgoingPost] { (model.outbox[thread] ?? []).filter { $0.answer?.sideOf == root } }
     private var threadTitle: String? { model.knownThread(thread)?.title ?? model.threadCache[thread]?.thread.title }
+    /// "Side thread · @loupe's post" (Replies.sideTitle), as its panel's strip says it
+    private var title: String { rootPost.map { Replies.sideTitle(by: $0.author?.handle) } ?? model.sideTitle(thread: thread, root: root) }
+    /// its name over it, but on the iPhone, whose bar has it
+    private var showsTitle: Bool {
+        #if os(macOS)
+        true
+        #else
+        model.columns
+        #endif
+    }
+    /// the key to its root's post, beside its line (the Mac's)
+    private var rootKeys: String {
+        #if os(macOS)
+        Keys.shared.symbols("thread.side_root")
+        #else
+        ""
+        #endif
+    }
+    /// The post a jump asked for, once it's loaded, and the ask.
+    private var landingLoaded: JumpLanding {
+        guard let post = landing.post, posts.contains(where: { $0.id == post }) else { return JumpLanding(ask: landing.ask) }
+        return landing
+    }
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -126,11 +162,32 @@ struct SideThreadView: View {
             .safeAreaInset(edge: .bottom, spacing: 0) { replyBox(proxy) }
             .onChange(of: posts.last?.id) { _, _ in
                 model.settleOutbox(thread, with: posts.suffix(8))
-                withAnimation { proxy.scrollTo("bottom") }
+                if landing.post == nil { withAnimation { proxy.scrollTo("bottom") } }     // a jump's post stays in view
             }
+            .task(id: landingLoaded) {           // a jump: to its post once it's loaded, centred, then marked
+                guard let post = landingLoaded.post else { return }
+                try? await Task.sleep(for: .milliseconds(landingLoaded.ask <= 1 ? 300 : 50))
+                withAnimation(reduceMotion ? nil : .default) { proxy.scrollTo(post, anchor: .center) }
+                for _ in 0..<2 {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    proxy.scrollTo(post, anchor: .center)
+                }
+                if !Task.isCancelled { land(post) }
+            }
+            .onChange(of: PostJumps.shared.latest) { _, jump in      // a link to one of its posts: there
+                guard let jump, jump.thread == thread else { return }
+                if jump.root == root { landing = JumpLanding(post: jump.post, ask: landing.ask + 1) }
+                #if os(iOS)
+                // to a post in its thread's main stream, on the iPhone: back to the thread it's pushed in on, which goes there
+                if jump.root == nil, !model.columns, onTop { dismiss() }
+                #endif
+            }
+            #if os(macOS)
+            .onChange(of: selected) { _, now in if landed != nil, now != landed { unland() } }   // you picked another
+            #endif
         }
         #if os(iOS)
-        .navigationTitle("Side thread")
+        .navigationTitle(title)
         .navigationBarTitleDisplayMode(.inline)
         .background { SkyBackground() }
         .sheet(item: $editing) { m in
@@ -149,6 +206,11 @@ struct SideThreadView: View {
         }
         .task(id: root) { await load() }
         .task { if model.follows == nil { await model.loadFollows() } }
+        .onAppear {                              // opened by a jump to one of its posts: it lands there
+            onTop = true
+            if let jump = PostJumps.shared.fresh(thread: thread, root: root) { landing = JumpLanding(post: jump.post, ask: 1) }
+        }
+        .onDisappear { onTop = false }
         .onAppear {
             guard SideThreads.typingIn == root else { return }
             SideThreads.typingIn = nil
@@ -171,18 +233,23 @@ struct SideThreadView: View {
         .onChange(of: model.gaps) { _, _ in Task { await load() } }
     }
 
-    /// Over the root: what it is, the thread it's in, and Follow.
+    /// Over the root: what it is, whose post it's on and the thread it's in, and Follow; then that post as a quote's line,
+    /// which goes to it in the thread (James, thread 649 [14224]).
     private var header: some View {
-        HStack(spacing: Space.s) {
-            Image(systemName: "bubble.left.and.bubble.right").foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 1) {
-                #if os(macOS)
-                Text("Side thread").font(.headline)
-                #endif
-                if let threadTitle { Text("in \(threadTitle)").font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+        VStack(alignment: .leading, spacing: Space.s) {
+            HStack(spacing: Space.s) {
+                Image(systemName: Replies.sideSymbol).foregroundStyle(.secondary)
+                VStack(alignment: .leading, spacing: 1) {
+                    if showsTitle {
+                        Text(title).font(.headline).lineLimit(1)
+                            .accessibilityIdentifier("side-title")
+                    }
+                    if let threadTitle { Text("in \(threadTitle)").font(.caption).foregroundStyle(.secondary).lineLimit(1) }
+                }
+                Spacer(minLength: Space.s)
+                followButton
             }
-            Spacer(minLength: Space.s)
-            followButton
+            if let r = rootPost { SideRootLine(root: r, keys: rootKeys) { goToRoot() } }
         }
         .padding(.horizontal, Space.l).padding(.top, Space.m).padding(.bottom, Space.s)
         .frame(maxWidth: .infinity)
@@ -231,15 +298,21 @@ struct SideThreadView: View {
     @ViewBuilder private func row(_ m: Message, _ proxy: ScrollViewProxy) -> some View {
         // in a side thread every reply answers its root: only a reply to another reply shows its quote
         let quote = m.replyTo != nil && m.replyTo != root ? m.replyQuote : nil
-        #if os(macOS)
-        MessageRow(message: m, selected: postsFocused && m.id == selected, quote: quote,
-                   onQuote: { id in jump(to: id, proxy) }, onReply: { answerPost(m) },
-                   onReact: { e in Task { await react(m, e) } }, onEdit: { editing = m }, onDelete: { deleting = m })
-        #else
-        MessageRow(message: m, inThread: true, quote: quote, onQuote: { id in jump(to: id, proxy) },
-                   onReply: { answerPost(m) }, onReact: { e in Task { await react(m, e) } },
-                   onEdit: { editText = m.body; editing = m }, onDelete: { deleting = m })
-        #endif
+        let on = m.id == landed
+        Group {
+            #if os(macOS)
+            MessageRow(message: m, highlighted: on, selected: postsFocused && m.id == selected, quote: quote,
+                       onQuote: { id in jump(to: id, proxy) }, onReply: { answerPost(m) },
+                       onReact: { e in Task { await react(m, e) } }, onEdit: { editing = m }, onDelete: { deleting = m })
+                .landedMark(on && !(postsFocused && m.id == selected), pulse: pulse && on)
+            #else
+            MessageRow(message: m, inThread: true, highlighted: on, quote: quote, onQuote: { id in jump(to: id, proxy) },
+                       onReply: { answerPost(m) }, onReact: { e in Task { await react(m, e) } },
+                       onEdit: { editText = m.body; editing = m }, onDelete: { deleting = m })
+                .landedMark(on, pulse: pulse && on)
+            #endif
+        }
+        .onDisappear { if on, Date().timeIntervalSince(landedAt) > 1 { unland() } }    // scrolled out of view
     }
 
     /// Reply on a post in it: the box answers that post (the root needs no quote: everything here answers it).
@@ -252,10 +325,41 @@ struct SideThreadView: View {
         #endif
     }
 
-    /// A quote's tap: to that post (a quote here is of a post here).
+    /// A quote's tap: to that post (a quote here is of a post here), as a jump lands.
     private func jump(to id: Int, _ proxy: ScrollViewProxy) {
-        selected = id
-        withAnimation(.snappy) { proxy.scrollTo(id, anchor: .center) }
+        landing = JumpLanding(post: id, ask: landing.ask + 1)
+    }
+
+    /// Landed: marked, with a flash (none under Reduce Motion); on the Mac the keyboard's pick too, so J and K go on from it.
+    private func land(_ post: Int) {
+        selected = post
+        landed = post
+        landedAt = Date()
+        landedAsk = landing.ask
+        guard !reduceMotion else { return }
+        withAnimation(Landed.rise) { pulse = true }
+        Task {
+            try? await Task.sleep(for: Landed.held)
+            withAnimation(Landed.fall) { pulse = false }
+        }
+    }
+
+    /// Moved on from it (scrolled it away, picked another, replied): its mark fades, and new replies are followed again.
+    private func unland() {
+        if landing.ask == landedAsk { landing.post = nil }   // nor kept drawn, nor loaded back to: a newer jump stays
+        guard landed != nil else { return }
+        withAnimation(reduceMotion ? nil : Landed.fade) { landed = nil; pulse = false }
+    }
+
+    /// The post it's on, in the thread itself (its line at the top; on the Mac thread.side_root's key): a jump there, its
+    /// thread's panel focused or opened, the post marked. On the iPhone, back to the thread it was pushed in on.
+    private func goToRoot() {
+        let jump = PostJump(thread: thread, post: root)
+        #if os(macOS)
+        nav?.go(jump)
+        #else
+        model.show(jump)
+        #endif
     }
 
     private func load() async {
@@ -263,6 +367,9 @@ struct SideThreadView: View {
         do {
             let got = try await api.sideThread(root, in: thread)
             if got != posts { posts = got }
+            if let handle = got.first(where: { $0.id == root })?.author?.handle, model.sideRoots[root] != handle {
+                model.sideRoots[root] = handle            // its panel's name, before its thread has loaded
+            }
             failure = nil
             loaded = true
             markRead()
@@ -288,6 +395,7 @@ struct SideThreadView: View {
         let uploads = pending.filter { $0.result == nil }
         guard !body.isEmpty || !files.isEmpty || !uploads.isEmpty else { return }
         let a = PostAnswer(replyTo: answer?.replyTo ?? root, sideOf: root, alsoInThread: alsoInThread, quote: answer?.quote)
+        unland()
         text = ""
         pending = []
         answer = nil

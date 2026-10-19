@@ -99,6 +99,13 @@ doc = "Scroll the open thread to its newest post"
 on = ["mac"]
 
 [[action]]
+id = "thread.side_root"
+name = "Go to the Side Thread's Post"
+keys = ["opt+cmd+u"]
+doc = "From a side thread's panel, go to the post it's on, in the thread itself"
+on = ["mac"]
+
+[[action]]
 id = "thread.copy_link"
 name = "Copy Link"
 keys = ["shift+cmd+c"]
