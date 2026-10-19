@@ -17,17 +17,9 @@ fn repo() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
-/// Core's table: docs/dev/commands.json. Until core's branch with it is merged, tests/fixtures/commands.json (a copy
-/// of it, mirrorcore/mirror b3cc5c6b) stands in; once the real one is here the copy must go, so the two can't
-/// drift apart.
+/// Core's table: docs/dev/commands.json.
 fn table() -> Value {
-    let (real, copy) = (repo().join("docs/dev/commands.json"), repo().join("node/tests/fixtures/commands.json"));
-    assert!(
-        !(real.exists() && copy.exists()),
-        "docs/dev/commands.json is here: remove node/tests/fixtures/commands.json, which stood in for it"
-    );
-    let file = if real.exists() { real } else { copy };
-    serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap()
+    serde_json::from_str(&std::fs::read_to_string(repo().join("docs/dev/commands.json")).unwrap()).unwrap()
 }
 
 /// Each command in clap's tree, as `pointman cli-tree` says it: its path, its verbs, whether it takes `--thread`,
