@@ -556,6 +556,11 @@ use_secret ─► vault_tickets (one use, 5 min) ─► `mb vault run` ─► PO
   to a node bound to its machine) to an online, approved machine holding the current version's
   seal. That node opens it and seals it again to `to`, and core passes the result on unopened:
   core never sees the value. Each reveal is logged with the device that signed.
+- **Pointers, never values** (secret_access.py; James, thread 7431 [13773]). A value is sealed
+  where it's typed (the apps' form, `pointman secrets add`, an agent's node), and
+  `/secrets add NAME pointman://secret/NAME` is sent in its place: posted, it stays as the poster's
+  post once NAME is a ready item they may use, and `pointman://secret/NAME` in any post points at it.
+  Any other value after `/secrets add`, posted or run, is refused with a 400 that doesn't repeat it.
 - **The log** (`vault_log`) records `stored`, `shared`, `saved`, `run`, `resealed`, `granted`,
   `ungranted`, `revoked` and `revealed`, with who, which machine and a path, command or device,
   never a value.

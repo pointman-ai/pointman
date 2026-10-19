@@ -7,6 +7,7 @@ import json
 from pathlib import Path
 
 from messageboard.server import commands, db, secret_access
+from tests.test_approvals import call, james_device, signed
 from tests.test_permissions import NODE, in_background
 from tests.test_terminals import core, next_of, rows, stream  # noqa: F401  (core: a fixture)
 
@@ -14,7 +15,7 @@ RUN = "/v1/workspaces/ws_1/commands/run"
 CLI_DOC = Path(commands.__file__).resolve().parents[3] / "docs" / "dev" / "cli.md"
 
 
-def run(core, text, who="james", thread=None):
+def run(core, text, who="james", thread=None):  # noqa: F811
     return core["c"].post(RUN, json={"text": text, **({"thread": thread} if thread is not None else {})},
                           headers=core[who])
 
@@ -29,7 +30,7 @@ def refused(r, status=400) -> str:
     return r.json()["error"]["message"]
 
 
-def reply(core, text, who="james"):
+def reply(core, text, who="james"):  # noqa: F811
     """Posted in the fixture's thread, as the apps post."""
     return core["c"].post(f"/v1/workspaces/ws_1/threads/{core['thread']}/posts", json={"text": text}, headers=core[who])
 
@@ -54,7 +55,7 @@ def test_cli_md_says_both_forms_and_what_only_a_machine_does():
         assert f"`{local}`" in exempt or f"`{local.split()[0]} " in exempt, local
 
 
-def test_the_menu_has_every_command_as_the_table_says(core):
+def test_the_menu_has_every_command_as_the_table_says(core):  # noqa: F811
     c = core["c"]
     mine = {x["name"]: x for x in c.get("/v1/workspaces/ws_1/commands", headers=core["james"]).json()}
     for entry in commands.COMMANDS:
@@ -71,7 +72,7 @@ def test_the_menu_has_every_command_as_the_table_says(core):
 # ---------------------------------------------------------------- the run route
 
 
-def test_thread_bound_ones_run_in_the_thread_named(core):
+def test_thread_bound_ones_run_in_the_thread_named(core):  # noqa: F811
     assert "acts in a thread" in refused(run(core, "/pin https://example.com/spec Spec"))
     r = run(core, "/pin https://example.com/spec Spec", thread=core["thread"])
     assert said(r).startswith("📌 Pinned") and r.json()["post"].startswith("post_")
@@ -86,7 +87,7 @@ def test_thread_bound_ones_run_in_the_thread_named(core):
         said(r)
 
 
-def test_who_may_run_what(core):
+def test_who_may_run_what(core):  # noqa: F811
     for text in ("/health", "/pin https://example.com", "/member list"):
         assert run(core, text, who="mac").status_code == 403, text           # a node never runs one
     assert run(core, "/member list", who="scene").status_code == 403         # an owner's or admin's, from an app
@@ -99,7 +100,7 @@ def test_who_may_run_what(core):
         assert run(core, bad).status_code == 400, bad
 
 
-def test_a_run_command_posted_is_refused_and_nothing_is_posted(core):
+def test_a_run_command_posted_is_refused_and_nothing_is_posted(core):  # noqa: F811
     before = rows(core, "SELECT COUNT(*) AS n FROM messages")[0]["n"]
     for text in ("/health", "/member list", "/ext list", "/secrets list", "/secrets remove X"):
         r = reply(core, text)
@@ -111,7 +112,7 @@ def test_a_run_command_posted_is_refused_and_nothing_is_posted(core):
 # ---------------------------------------------------------------- /secrets: a pointer, never a value
 
 
-def stored(core, name="DEER_API_KEY"):
+def stored(core, name="DEER_API_KEY"):  # noqa: F811
     """James stores `name` from the app, sealed to studio."""
     c, james = core["c"], core["james"]
     cx = db.connect(core["data"] / "board.db")
@@ -124,7 +125,7 @@ def stored(core, name="DEER_API_KEY"):
                  json={"seals": [{"machine": "studio", "sealed": "SEALED"}]}).status_code == 200
 
 
-def test_a_value_is_refused_and_never_repeated(core):
+def test_a_value_is_refused_and_never_repeated(core):  # noqa: F811
     stored(core)
     for text in ("/secrets add DEER_API_KEY sk-live-not-for-a-post", "/secrets add sk-live-not-for-a-post",
                  "/secrets add DEER_API_KEY pointman://secret/OTHER sk-live-x"):
@@ -135,7 +136,7 @@ def test_a_value_is_refused_and_never_repeated(core):
     assert not rows(core, "SELECT id FROM audit WHERE detail::text LIKE '%sk-live%'")
 
 
-def test_a_sealed_secrets_pointer_is_kept_as_the_post(core):
+def test_a_sealed_secrets_pointer_is_kept_as_the_post(core):  # noqa: F811
     stored(core)
     text = "/secrets add DEER_API_KEY pointman://secret/DEER_API_KEY"
     assert "DEER_API_KEY** v1 is in the vault" in said(run(core, text))           # no thread: nothing posted
@@ -150,7 +151,7 @@ def test_a_sealed_secrets_pointer_is_kept_as_the_post(core):
     assert "no DEER_API_KEY in the vault that you may use" in refused(reply(core, text, who="scene"))
 
 
-def test_secrets_list_allow_disallow_remove(core):
+def test_secrets_list_allow_disallow_remove(core):  # noqa: F811
     stored(core)
     assert "**DEER_API_KEY** v1 · for @james · on studio" in said(run(core, "/secrets list"))
     assert said(run(core, "/secrets allow DEER_API_KEY @scene")) == "@scene may use **DEER_API_KEY** now."
@@ -166,7 +167,7 @@ def test_secrets_list_allow_disallow_remove(core):
 # ---------------------------------------------------------------- extensions
 
 
-def test_add_list_upgrade_remove_and_the_catalogue(core):
+def test_add_list_upgrade_remove_and_the_catalogue(core):  # noqa: F811
     c, mac = core["c"], core["mac"]
     assert c.post("/v1/node/agent/heartbeat", json={"info": {"hostname": "studio"}}, headers=mac).status_code == 200
     out = said(run(core, "/add blender --nodes studio"))
@@ -183,7 +184,7 @@ def test_add_list_upgrade_remove_and_the_catalogue(core):
     assert "isn't one of its options" in refused(run(core, "/add blender --everywhere"))
 
 
-def test_mcp_servers_take_secrets_never_values(core):
+def test_mcp_servers_take_secrets_never_values(core):  # noqa: F811
     stored(core, "DOCS_TOKEN")
     out = said(run(core, "/add docs --url https://docs.example/mcp --header Authorization=secret:DOCS_TOKEN"))
     assert out.startswith("Added the MCP server **docs** (https://docs.example/mcp, on every node), for no agents yet")
@@ -200,7 +201,7 @@ def test_mcp_servers_take_secrets_never_values(core):
 # ---------------------------------------------------------------- settings: /config /themes /permissions
 
 
-def test_config_set_get_list_unset(core):
+def test_config_set_get_list_unset(core):  # noqa: F811
     assert said(run(core, "/config set app.panes.opacity 0.8")) == "`app.panes.opacity` = `0.8`."
     assert said(run(core, "/config get app.panes.opacity")) == "`app.panes.opacity` = `0.8` (app.toml)"
     assert said(run(core, "/config set app.links.open_in_app true --on mobile")) == \
@@ -210,7 +211,7 @@ def test_config_set_get_list_unset(core):
     assert "isn't set" in said(run(core, "/config get app.panes.opacity"))
 
 
-def test_themes_list_and_new(core):
+def test_themes_list_and_new(core):  # noqa: F811
     listed = said(run(core, "/themes list"))
     first = listed.split("\n")[0].removeprefix("- ").removesuffix(" (built in)")
     assert said(run(core, f"/themes new my-dusk --from {first}")).startswith(f"Made **my-dusk** from {first}")
@@ -223,7 +224,7 @@ def test_themes_list_and_new(core):
     assert "isn't an id" in refused(run(core, "/themes new My_Theme"))
 
 
-def test_permissions_list_through_its_node_and_request_as_a_card(core):
+def test_permissions_list_through_its_node_and_request_as_a_card(core):  # noqa: F811
     c = core["c"]
     assert "--machine" in refused(run(core, "/permissions list"))
     with stream(c, core["mac"], NODE) as node:
@@ -251,7 +252,7 @@ PARTS = [{"id": "node", "kind": "node", "version": "0.1.0", "state": "ok"},
           "state": "ok", "needs": ["update"], "why": "2.1.2 → 2.1.4"}]
 
 
-def test_health_show_check_fix(core):
+def test_health_show_check_fix(core):  # noqa: F811
     c = core["c"]
     assert c.post("/v1/node/health", json={"machine": "studio", "parts": PARTS}, headers=core["mac"]).status_code == 200
     shown = said(run(core, "/health"))
@@ -263,7 +264,7 @@ def test_health_show_check_fix(core):
     assert "--what: update, auth or restart" in refused(run(core, "/health fix --what nuke"))
 
 
-def test_nodes_status_and_devices(core):
+def test_nodes_status_and_devices(core):  # noqa: F811
     with stream(core["c"], core["mac"], NODE):
         nodes = said(run(core, "/nodes"))
         assert "on studio · stream" in nodes and "takes permission.add, permission.list" in nodes
@@ -280,7 +281,7 @@ def test_nodes_status_and_devices(core):
 # ---------------------------------------------------------------- /tasks /projects
 
 
-def test_tasks_and_projects(core):
+def test_tasks_and_projects(core):  # noqa: F811
     c, james = core["c"], core["james"]
     c.post("/v1/workspaces/ws_1/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
     c.post("/v1/workspaces/ws_1/items", json={"level": "task", "title": "Mirror the CLI", "parent": "MB"}, headers=james)
@@ -290,3 +291,27 @@ def test_tasks_and_projects(core):
     assert found.startswith("- MB-1 · ") and found.endswith("· Mirror the CLI")
     assert said(run(core, "/tasks search nothing-like-it")).startswith("No tasks match")
     assert "--limit: a number" in refused(run(core, "/tasks search mirror --limit lots"))
+
+
+# ---------------------------------------------------------------- under a card: pointman acting as you
+
+
+def test_a_card_runs_only_the_command_it_names(core):  # noqa: F811
+    """`pointman pin` acts as James through a card (approvals.py) whose route is this one; since the route runs
+    every command, a call on that card runs /pin only, never /secrets allow or a token."""
+    c, mac, james = core["c"], core["mac"], core["james"]
+    stored(core)
+    k, fp = james_device(core)
+    a = c.post("/v1/node/approvals", headers=mac, json={
+        "machine": "studio", "command": f"pointman pin https://example.com/spec Spec --thread {core['n']}",
+        "summary": "Run /pin https://example.com/spec Spec",
+        "routes": [{"method": "POST", "path": "/v1/workspaces/ws_1/commands/run"}], "limit": 5}).json()
+    assert c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}/approve", headers=james,
+                  json=signed(k, fp, a)).status_code == 200
+    for text in ("/secrets allow DEER_API_KEY @scene", "/token create sneaky admin", "/unpin Spec"):
+        r = call(c, mac, a, "POST", "/v1/workspaces/ws_1/commands/run", {"text": text})
+        assert r.json()["status"] == 403, (text, r.text)
+    r = call(c, mac, a, "POST", "/v1/workspaces/ws_1/commands/run",
+             {"text": "/pin https://example.com/spec Spec", "thread": core["n"]})
+    assert r.json()["status"] == 200 and r.json()["body"]["reply"].startswith("📌 Pinned"), r.text
+    assert c.get("/v1/workspaces/ws_1/secrets/DEER_API_KEY", headers=james).json()["access"] == ["james"]

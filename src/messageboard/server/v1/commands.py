@@ -6,6 +6,9 @@ would, through v1/conversations.py's `command`, in the thread the call names.
 - **Who may:** the role the command's own route needs: /add as POST …/extensions/{ext}/install, /config as PUT
   /me/config. The owners' and admins' own (/member, /token, /machine, /pair) only from an app, as ever. A node never
   runs one (`actor`).
+- **Under a card:** `pointman` acting as you calls this route inside an approval (approvals.py), whose card names the
+  command (`Run /pin …`). Since this one route runs every command, such a call runs only the command its card names,
+  as a route would bound it, and never one that makes a token or a pairing (/token, /member, /pair: approvals.NEVER).
 - **The answer:** `reply`, markdown for whoever ran it only; `post` when it posted in the thread; `setup` for a spawn
   that waits on its setup card.
 - **Secrets:** core never holds a value (vault.py). `/secrets add NAME pointman://secret/NAME` is what a client sends
@@ -23,7 +26,7 @@ import sqlite3
 import anyio
 from fastapi import APIRouter, Depends, Request, Response
 
-from .. import (admin_commands, agent_extensions, board, commands as table, db as core_db, ext_commands, ext_scope,
+from .. import (admin_commands, agent_extensions, approvals, board, commands as table, db as core_db, ext_commands, ext_scope,
                 github_watch, permissions as core_permissions, secret_access, spawning, terminals, themes as core_themes)
 from . import config as v1_config, extensions, health as v1_health, items as v1_items, people, permissions
 from . import secrets as v1_secrets, terminals as v1_terminals, themes as v1_themes
@@ -68,6 +71,7 @@ def run_command(body: CommandRun, request: Request, w: Workspace = Depends(works
     answers its setup card in `setup` (approvals.py)."""
     text = body.text.strip()
     name = text.split(maxsplit=1)[0][1:].lower() if text.startswith("/") else ""
+    under_card(c, p, name)
     root = in_thread(c, w, p, body.thread) if body.thread is not None else None
     try:
         if name in admin_commands.NAMES:
@@ -96,6 +100,18 @@ def run_command(body: CommandRun, request: Request, w: Workspace = Depends(works
         raise ApiError(400, "invalid_request", str(e)) from None
     raise ApiError(400, "invalid_request", f"no command {'/' + name if name else 'there'}: one of "
                                            f"{', '.join('/' + c['name'] for c in table.COMMANDS)}, or an extension's")
+
+
+def under_card(c: sqlite3.Connection, p, name: str) -> None:
+    """A call inside an approval runs only the command its card names (`Run /pin …`, its summary as `pointman`
+    makes it), and never one that makes a token or a pairing."""
+    if not (p.name or "").startswith(approvals.TOKEN_PREFIX):
+        return
+    a = approvals.get(c, int(p.name.removeprefix(approvals.TOKEN_PREFIX)))
+    named = ((a or {}).get("summary") or "").split()
+    if name in ("token", "member", "pair") or named[:1] != ["Run"] or named[1:2] != [f"/{name}"]:
+        raise ApiError(403, "forbidden", f"this was approved as {(a or {}).get('summary')!r}: /{name or '…'} isn't "
+                                         "what it named, so it needs a card of its own")
 
 
 def in_thread(c: sqlite3.Connection, w: Workspace, p, thread) -> sqlite3.Row:
