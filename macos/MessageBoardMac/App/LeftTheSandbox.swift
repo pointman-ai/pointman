@@ -14,19 +14,19 @@ enum LeftTheSandbox {
         home.appending(path: "Library/Containers/\(bundle)/Data/Library/Preferences/\(bundle).plist")
     }
 
-    /// Carries the container's settings into `defaults`, once. Its keys, as carried (none: nothing to carry, or done).
+    /// Carries the container's settings into `defaults`' own domain (`domain`: the app's, or a test's suite), once, in
+    /// one write: the whole file merged under what's there. Its keys, as carried (none: nothing to carry, or done).
     @discardableResult
-    static func carryOver(into defaults: UserDefaults = .standard, home: URL = URL(filePath: NSHomeDirectory()),
+    static func carryOver(into defaults: UserDefaults = .standard, domain: String? = Bundle.main.bundleIdentifier,
+                          home: URL = URL(filePath: NSHomeDirectory()),
                           bundle: String? = Bundle.main.bundleIdentifier) -> [String] {
-        guard let bundle, !defaults.bool(forKey: doneKey) else { return [] }
+        guard let bundle, let domain, !defaults.bool(forKey: doneKey) else { return [] }
         defer { defaults.set(true, forKey: doneKey) }
         guard let data = try? Data(contentsOf: containerSettings(home: home, bundle: bundle)),
               let kept = (try? PropertyListSerialization.propertyList(from: data, format: nil)) as? [String: Any] else { return [] }
-        var carried: [String] = []
-        for (key, value) in kept.sorted(by: { $0.key < $1.key }) where key != doneKey && defaults.object(forKey: key) == nil {
-            defaults.set(value, forKey: key)
-            carried.append(key)
-        }
+        let here = defaults.persistentDomain(forName: domain) ?? [:]
+        let carried = kept.keys.filter { $0 != doneKey && here[$0] == nil }.sorted()
+        defaults.setPersistentDomain(here.merging(kept.filter { carried.contains($0.key) }) { now, _ in now }, forName: domain)
         return carried
     }
 }
