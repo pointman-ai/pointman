@@ -2499,14 +2499,11 @@ impl Waker {
 
     /// The node starts: what ran here before and isn't running now (a reboot, a crash, a keeper gone past its
     /// time) is resumed by this node alone, from its own list, with no core (MB-461; James, #board-eng 7940
-    /// [9720]). One whose conversation is open in a herdr pane (herdr's `board`, where the node ran sessions
-    /// before, or a person's own) is ended there once it's idle and resumed here, as `agents move` does, its wakes
-    /// held meanwhile; one open anywhere else is left as it is, never run twice. One that ended on its own
-    /// (`/exit`) isn't brought back.
-    pub async fn resume_at_start(self: &Arc<Self>, moves: &Arc<crate::moves::Moves>) {
+    /// [9720]). One whose conversation is open anywhere else is left as it is, never run twice; one that ended
+    /// on its own (`/exit`) isn't brought back.
+    pub async fn resume_at_start(self: &Arc<Self>) {
         let was: Vec<Launched> = self.launched.lock().unwrap().values().filter(|l| l.running).cloned().collect();
         let claude_dir = crate::moves::claude_dir();
-        let mut each = Vec::new();
         for l in was {
             let handle = l.handle.clone();
             let req =
@@ -2523,37 +2520,20 @@ impl Waker {
                 let (dir, id) = (claude_dir.clone(), id.clone());
                 crate::runs::off_runtime(move || crate::moves::running(&dir, &id))
             };
+            if let Some(pid) = open {
+                warn!("session @{handle} isn't resumed at start: its conversation is open in pid {pid}");
+                continue;
+            }
             let me = self.clone();
-            let moves = moves.clone();
-            // each on its own: one waiting to be idle in herdr holds up none of the others
-            each.push(tokio::spawn(async move {
+            // each on its own: one slow to start holds up none of the others
+            tokio::spawn(async move {
                 let lock = me.move_lock(&handle);
                 let _moving = lock.lock().await;
-                let ended_elsewhere = match open {
-                    Some(pid) => {
-                        me.hold(&handle);
-                        match moves.end_in_herdr(&handle, &id).await {
-                            Ok(()) => true,
-                            Err(why) => {
-                                me.release(&handle, false).await;
-                                warn!(
-                                    "session @{handle} isn't resumed at start: its conversation is open in pid {pid} \
-                                     ({why})"
-                                );
-                                return;
-                            }
-                        }
-                    }
-                    None => false,
-                };
                 let waking = me.wake_lock(&handle);
                 let _waking = waking.lock().await;
                 let argv = match crate::runs::off_runtime(|| me.rebuilt(&l, &id)) {
                     Ok(a) => a,
                     Err(e) => {
-                        if ended_elsewhere {
-                            me.release(&handle, false).await;
-                        }
                         warn!("session @{handle} isn't resumed at start: its MCP servers couldn't be set up ({e})");
                         return;
                     }
@@ -2562,28 +2542,16 @@ impl Waker {
                 if let Some(status) = me.status.get() {
                     status.expect(&id, &handle, true);
                 }
-                let out = me.start_again(l, argv, prepared).await;
-                if ended_elsewhere {
-                    me.release(&handle, out.is_ok()).await;
-                }
-                match out {
-                    Ok((pane, state)) => info!(
-                        "session @{handle} resumed in {pane} ({state}): it ran here before the node started{}",
-                        if ended_elsewhere { ", in a herdr pane" } else { "" }
-                    ),
+                match me.start_again(l, argv, prepared).await {
+                    Ok((pane, state)) => {
+                        info!("session @{handle} resumed in {pane} ({state}): it ran here before the node started")
+                    }
                     Err(why) => {
                         warn!("session @{handle} isn't resumed at start ({why}): core resumes it at its next post")
                     }
                 }
-            }));
+            });
         }
-        // herdr's board, once every session that was in it has moved in
-        tokio::spawn(async move {
-            for t in each {
-                let _ = t.await;
-            }
-            crate::moves::stop_old_board().await;
-        });
     }
 
     /// Watches the sessions: finishes runs, and tells core what its sessions are doing.

@@ -256,7 +256,7 @@ GET/PUT /v1/workspaces/{ws}/layout
   {"title": "Spark", "root": {"pane": {"extension": "linear", "open": "board", "target": {"project": "ALA"}}}}]}]}
 ```
 
-- **Addresses**, as herdr names its panes: `w1:t2:p3` is window 1, tab 2, pane 3, panes counted in
+- **Addresses:** `w1:t2:p3` is window 1, tab 2, pane 3, panes counted in
   reading order (depth first, left to right, top to bottom). `t2:p3` is in the front window, `w2:p3` in
   window 2's front tab, `p3` in the front tab. The CLI (`--at t1:p2`), agents' tools and the apps use
   them.

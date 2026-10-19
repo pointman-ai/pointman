@@ -23,8 +23,8 @@ from . import audit, db, settings
 
 HANDLE_CHARS = re.compile(r"[^a-z0-9_-]+")
 OPEN = ("busy", "idle", "shell", "open", "waiting")
-NOT_FROM_NODE = ("This session wasn't started by a Pointman node, so the board doesn't take it: run "
-                 "`pointman agents move {name}` in it to bring it in.")
+NOT_FROM_NODE = ("This session wasn't started by a Pointman node, so the board doesn't take it: end it, then "
+                 "run `pointman agents move {name}` on its machine to bring it in.")
 
 
 def node_only() -> bool:

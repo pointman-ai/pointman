@@ -1,7 +1,7 @@
 """Moving an agent between nodes (`pointman agents move <name> --node <machine>`, #board-eng [9510], [9519]).
 
 A move within one machine is one `agents.move` job for its node, which ends the session where it runs, resumes it
-in its own herdr session and registers it (v1/agents.py). Between two machines it's two jobs:
+in a terminal of the node's own and registers it (v1/agents.py). Between two machines it's two jobs:
 
 1. **The source's** (S): params as a move's, plus `to` (the destination D), `to_key` (D's approved X25519 key,
    the one secrets are sealed to) and `to_folder` (the folder asked for there, or null). S's node ends the session,
@@ -12,7 +12,7 @@ in its own herdr session and registers it (v1/agents.py). Between two machines i
 2. **The destination's** (D), made in the same transaction that takes job 1's result (`ended`), as the same
    person: params as a move's, plus `from` (S), `conversation: {sha256, size, iroh, relay, addrs}` (job 1's
    offer), `from_folder`, `from_home` and `folder` (job 1's `to_folder`). D's node fetches it from S's, checks its
-   sha256, opens it, resumes the conversation in its herdr and registers the agent with this job. Job 1's result gets
+   sha256, opens it, resumes the conversation in a terminal of its own and registers the agent with this job. Job 1's result gets
    `next`: job 2's id, so the CLI follows both. A dry run chains too, with no conversation: D's node says what it
    would do.
 

@@ -172,7 +172,7 @@
      },
      "resident": {
       "default": false,
-      "description": "lives in an open session (herdr) instead of a run per wake",
+      "description": "lives in an open session in its node instead of a run per wake",
       "title": "Resident",
       "type": "boolean"
      },
@@ -231,7 +231,7 @@
       "type": "string"
      },
      "resident": {
-      "description": "lives in an open session (herdr) instead of a run per wake",
+      "description": "lives in an open session in its node instead of a run per wake",
       "title": "Resident",
       "type": "boolean"
      },
@@ -6040,7 +6040,7 @@
      },
      "sessions": {
       "default": [],
-      "description": "its resident agents' sessions (herdr)",
+      "description": "its resident agents' sessions",
       "items": {
        "$ref": "#/components/schemas/ResidentSessionOut"
       },
@@ -7415,7 +7415,7 @@
       "type": "array"
      },
      "pane": {
-      "description": "herdr's pane: a signed answer names it",
+      "description": "the session's pane: a signed answer names it",
       "title": "Pane",
       "type": "string"
      },
@@ -12228,7 +12228,7 @@
   },
   "/workspaces/{ws}/agents/{handle}/session": {
    "get": {
-    "description": "Which conversation an agent is, where, and whether it's open now, as core knows it: for `pointman agents\nmove` (MB-418), which resumes it in its node's own herdr session wherever it is, or starts it fresh when\ncore knows none. A session's member that isn't registered too. Owners and admins, through an app (`move`\nasks as you).",
+    "description": "Which conversation an agent is, where, and whether it's open now, as core knows it: for `pointman agents\nmove` (MB-418), which resumes it in a terminal of its node's own wherever it is, or starts it fresh when\ncore knows none. A session's member that isn't registered too. Owners and admins, through an app (`move`\nasks as you).",
     "operationId": "agentSession",
     "parameters": [
      {

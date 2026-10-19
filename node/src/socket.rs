@@ -299,8 +299,7 @@ mod tests {
             settle: Duration::from_secs(1),
             alone: Duration::from_secs(5),
         });
-        let status =
-            crate::status::Status::new(crate::status::Options { herdr: std::sync::Arc::new(NoHerdr), file: None });
+        let status = crate::status::Status::new(None);
         let ctx = Ctx {
             stream: s.clone(),
             vault,
@@ -371,12 +370,6 @@ mod tests {
         assert_eq!(v, serde_json::json!({"id": 15, "ok": true, "applied": true}));
         let v: Value = serde_json::from_str(&answer(r#"{"id": 16, "op": "session.report"}"#, &ctx).await).unwrap();
         assert!(v["error"].as_str().unwrap().starts_with("not a report"));
-    }
-
-    struct NoHerdr;
-
-    impl crate::status::Herdr for NoHerdr {
-        fn send(&self, _: crate::status::HerdrCall) {}
     }
 
     #[test]

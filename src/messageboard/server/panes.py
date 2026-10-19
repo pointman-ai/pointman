@@ -26,7 +26,7 @@ meanwhile, and the node sends its content afresh. One nobody claims closes then,
 
 A person's layout is theirs, in `layouts`, one per workspace: windows, each with tabs, each tab a tree
 of splits and panes (James, 5179 [5226]). A pane's address is `w1:t2:p3` (window 1, tab 2, pane 3 in
-reading order), as herdr names its panes. The layout has a version that guards against two devices
+reading order). The layout has a version that guards against two devices
 saving over each other, and saving it is a `layout.updated` event for that person's apps only.
 
 Each device keeps its own layout (James, thread 7235): only the devices its person set to share use one

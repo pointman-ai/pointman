@@ -5,7 +5,7 @@ import XCTest
 @testable import MessageBoard
 #endif
 
-/// Panes (MB-342): a layout as core keeps it (windows, tabs, a tree of panes) and herdr-style addresses.
+/// Panes (MB-342): a layout as core keeps it (windows, tabs, a tree of panes) and its addresses (`w1:t2:p3`).
 final class PaneLayoutTests: XCTestCase {
     static let json = #"""
     {"version": 3, "windows": [{"tab": 0, "tabs": [{"title": "MB-286", "root": {"split": "h", "ratio": 0.6, "children": [

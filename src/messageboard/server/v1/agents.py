@@ -31,7 +31,7 @@ RUN_SELECT = """SELECT r.*, m.handle, m.name, m.kind AS member_kind, c.workspace
                 JOIN members m ON m.id = r.member_id JOIN channels c ON c.id = r.channel_id"""
 REF = re.compile(r"\b([A-Z][A-Z0-9]{0,9}-\d{1,6})\b")       # an item's ref in a post: MB-123
 REGISTER_KIND = "agents.register"       # a node registers agents where they run (a Needs you tap)
-MOVE_KIND = agent_moves.KIND            # a node moves an agent's session into its herdr (…/agents/{handle}/move)
+MOVE_KIND = agent_moves.KIND            # a node moves an agent's session into itself (…/agents/{handle}/move)
 
 
 def runs_seen(w: Workspace, p) -> tuple[str, tuple]:
@@ -531,7 +531,7 @@ def register_agent(handle: str, body: AgentRegistration, w: Workspace = Depends(
 def agent_session(handle: str, w: Workspace = Depends(workspace), p=Depends(actor),
                   c: sqlite3.Connection = Depends(conn)):
     """Which conversation an agent is, where, and whether it's open now, as core knows it: for `pointman agents
-    move` (MB-418), which resumes it in its node's own herdr session wherever it is, or starts it fresh when
+    move` (MB-418), which resumes it in a terminal of its node's own wherever it is, or starts it fresh when
     core knows none. A session's member that isn't registered too. Owners and admins, through an app (`move`
     asks as you)."""
     if p.token_kind != "app" or w.role not in ("owner", "admin"):
@@ -562,7 +562,7 @@ def move_agent(handle: str, body: AgentMove, request: Request, w: Workspace = De
                c: sqlite3.Connection = Depends(conn)):
     """Move an agent's session into a node from any machine (`pointman agents move`, #board-eng [9487], [9510]): an
     `agents.move` job for the node of the machine it runs on (`from`, else the one core knows for its session,
-    …/session), which waits for the session to be idle, ends it, resumes it in its own herdr session and registers
+    …/session), which ends the session where it is, resumes it in a terminal of the node's own and registers
     it (PUT /v1/node/agents/{handle}/registration). To another machine (`to`), that job sends the conversation on,
     sealed to `to`'s key, and core then gives `to`'s node a second job that takes it in and registers it there
     (agent_moves.py); the first job's result names it (`next`). Owners and admins, through an app; audited. 409 when

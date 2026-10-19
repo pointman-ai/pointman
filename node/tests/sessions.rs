@@ -1,5 +1,5 @@
-//! Resident sessions over the node's socket, each in a terminal of its own (sessions.rs, termkeep.rs; MB-461): no
-//! herdr. A stand-in (tests/fixtures/standin_claude.rs, compiled here into a file named `claude`) plays Claude
+//! Resident sessions over the node's socket, each in a terminal of its own (sessions.rs, termkeep.rs; MB-461). A
+//! stand-in (tests/fixtures/standin_claude.rs, compiled here into a file named `claude`) plays Claude
 //! Code: it runs the hooks the node gives it, as Claude Code does, and writes what it says to `.standin-said` in its
 //! folder, which the tests read. The last test starts a real `claude` once, in a fresh temporary folder, with no MCP
 //! servers at all (no board, no token), and only when MB_NODE_REAL_CLAUDE=1 says someone is watching:

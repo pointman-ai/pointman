@@ -232,7 +232,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AgentOut/profile`.
             internal var profile: Swift.String?
-            /// lives in an open session (herdr) instead of a run per wake
+            /// lives in an open session in its node instead of a run per wake
             ///
             /// - Remark: Generated from `#/components/schemas/AgentOut/resident`.
             internal var resident: Swift.Bool?
@@ -268,7 +268,7 @@ extension Components {
             ///   - notes: the workspace's notes for it (at most 4000 characters): its node adds them after the persona, under "Notes from your workspace"; an upgrade of its profile never touches them
             ///   - permissions: Claude Code permission rules a person granted it ("Bash(gh pr merge:*)"): its runs may do these without asking
             ///   - profile: the agent profile it's from (an extension's id): its node adds the profile's persona to each run
-            ///   - resident: lives in an open session (herdr) instead of a run per wake
+            ///   - resident: lives in an open session in its node instead of a run per wake
             ///   - source: node: as its machine's wake.toml says | core: edited here | none: not set up
             ///   - updatedAt:
             ///   - updatedBy: who last edited it (handle); none when imported
@@ -356,7 +356,7 @@ extension Components {
             internal var machine: Swift.String
             /// - Remark: Generated from `#/components/schemas/AgentRegistration/model`.
             internal var model: Swift.String?
-            /// lives in an open session (herdr) instead of a run per wake
+            /// lives in an open session in its node instead of a run per wake
             ///
             /// - Remark: Generated from `#/components/schemas/AgentRegistration/resident`.
             internal var resident: Swift.Bool?
@@ -371,7 +371,7 @@ extension Components {
             ///   - folder: an absolute path there, or ~/…
             ///   - machine:
             ///   - model:
-            ///   - resident: lives in an open session (herdr) instead of a run per wake
+            ///   - resident: lives in an open session in its node instead of a run per wake
             ///   - sessionId: the Claude session it is (`pointman agents move`): 409 when the handle is another session's member; kept as the agent's one session, which core resumes when it wakes it
             internal init(
                 client: Swift.String? = nil,
@@ -8398,7 +8398,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NodeOut/publishing`.
             internal var publishing: Components.Schemas.NodePublishingOut?
-            /// its resident agents' sessions (herdr)
+            /// its resident agents' sessions
             ///
             /// - Remark: Generated from `#/components/schemas/NodeOut/sessions`.
             internal var sessions: [Components.Schemas.ResidentSessionOut]?
@@ -8426,7 +8426,7 @@ extension Components {
             ///   - opens: the sealed-secret formats it can open
             ///   - platform:
             ///   - publishing: what its folder-watching is doing (the Python node's heartbeat)
-            ///   - sessions: its resident agents' sessions (herdr)
+            ///   - sessions: its resident agents' sessions
             ///   - usage: what each Claude Code session open on it uses, the most memory first (James, thread 6216: measure first)
             ///   - version:
             ///   - via: how it's connected: stream (the node stream) | http (today's daemon)
@@ -10359,7 +10359,7 @@ extension Components {
             internal var machine: Swift.String?
             /// - Remark: Generated from `#/components/schemas/QuestionOut/options`.
             internal var options: [Components.Schemas.QuestionOption]
-            /// herdr's pane: a signed answer names it
+            /// the session's pane: a signed answer names it
             ///
             /// - Remark: Generated from `#/components/schemas/QuestionOut/pane`.
             internal var pane: Swift.String?
@@ -10379,7 +10379,7 @@ extension Components {
             ///   - kind: permission | question
             ///   - machine: where the session is: a signed answer names it
             ///   - options:
-            ///   - pane: herdr's pane: a signed answer names it
+            ///   - pane: the session's pane: a signed answer names it
             ///   - state: open | answered | gone (the session moved on without an answer from here)
             ///   - text:
             internal init(

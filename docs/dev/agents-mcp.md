@@ -368,8 +368,8 @@ spark-voice and boardsmith are moved in; James says when):
   next report, so the check waits up to `REPORT_WAIT` (4 s) for it.
 - **The board's tools** (`identify`, step 2 above): a Claude Code call (`claudecode/toolUseId`) whose
   `X-MB-Session` isn't such a session, or that sends none, is refused with one line, before any lookup and
-  with no member made: "This session wasn't started by a Pointman node, so the board doesn't take it: run
-  `pointman agents move <name>` in it to bring it in." `<name>` is the session's member's handle when it
+  with no member made: "This session wasn't started by a Pointman node, so the board doesn't take it: end it,
+  then run `pointman agents move <name>` on its machine to bring it in." `<name>` is the session's member's handle when it
   names a session that has one. Other clients (no tool-use id) and people's own tokens are as before.
 - **The channel**: a session id no node started gets 403 with the same line.
 - **No automatic names**: `sessions.report`, `member_for` and `attach` make no member for a session.
@@ -380,9 +380,9 @@ Off, core is as it was. `tests/test_node_sessions.py` covers both.
 ### Moving a session in
 
 `pointman agents move <name>` brings an agent in from outside the node: it asks core which conversation the agent
-is (`GET /v1/workspaces/{ws}/agents/{handle}/session`, owners and admins), and the node finds it in any herdr
-session on the machine, or resumes it if it isn't running, or starts the agent afresh in its folder when core
-knows no conversation of it. Once its node has checked it could start there and begun the move (from then it holds core's wakes for the
+is (`GET /v1/workspaces/{ws}/agents/{handle}/session`, owners and admins), and the node resumes it if it isn't
+running (ending it first if it's suspended), or starts the agent afresh in its folder when core knows no
+conversation of it. Once its node has checked it could start there and begun the move (from then it holds core's wakes for the
 agent, as its old session is still open), it registers the agent as you with `PUT
 /v1/workspaces/{ws}/agents/{handle}/registration` (`{machine, folder, client: "claude", resident: true,
 session_id}`); then the node waits until the session is idle, ends it there with `/exit`, resumes the

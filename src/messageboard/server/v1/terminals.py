@@ -107,7 +107,7 @@ def ask_question(body: NewQuestion, request: Request, p=Depends(node), c: sqlite
         raise ApiError(400, "invalid_request", "machine: which machine the session is on")
     speaks_for(c, p, machine)
     if not terminals.PANE.fullmatch(body.pane):
-        raise ApiError(400, "invalid_request", "pane: herdr's pane id (letters, digits, : . _ -)")
+        raise ApiError(400, "invalid_request", "pane: the session's pane id (letters, digits, : . _ -)")
     ws = audit.workspace_of(c, p.member_id)
     agent = terminals.agent_in(c, ws, body.handle)
     if agent is None:

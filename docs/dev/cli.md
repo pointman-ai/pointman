@@ -451,31 +451,29 @@ once it's moved, `@agent lives in the node now` (James, thread 8162 [8279]):
 
 ```text
 $ pointman agents move boardsmith --dry-run
-@boardsmith is in herdr session nvim, pane wH:p1.
+@boardsmith isn't running.
 Dry run: nothing changed.
 $ pointman agents move boardsmith
-@boardsmith is in herdr session nvim, pane wH:p1.
+@boardsmith isn't running.
 @boardsmith lives in the node now.
 $ pointman agents move shipwright
 @shipwright already lives in the node.
 ```
 
 What happens in between: it asks core which conversation the agent is, as you (an owner or admin; macOS asks
-to let `security` read your token). The node finds it in any herdr session on this machine, waits until it's
-idle (never mid-turn, nobody typing in it), ends it there with `/exit` and resumes it in a terminal of its own,
-its name and conversation kept. One that isn't running is resumed at once (`isn't running`); an agent with no
-conversation starts afresh in its registered folder (`has never run`). It's registered with core where it now
+to let `security` read your token). The node resumes it in a terminal of its own, its name and conversation
+kept (`isn't running`); one suspended with ^Z is ended first (`is suspended (pid N)`), and one still open in a
+terminal has to be ended there first. An agent with no conversation starts afresh in its registered folder
+(`has never run`). It's registered with core where it now
 runs; meanwhile the node holds core's wakes for it, so its conversation never runs twice. "Already lives in the node" means its session is open in the node, or it's
-registered there as resident and asleep (core wakes it there). Run in the session itself, the move happens once
-its turn is over (`moves into the node when this turn ends`). `--status` lists a move's steps, `--cancel` stops
-one still waiting, and `--pane P --herdr-session S` moves the session in that pane instead.
+registered there as resident and asleep (core wakes it there). `--status` lists a move's steps, `--cancel` stops
+one still waiting, and `--session ID` moves that conversation instead of the one core knows.
 
 It works from any machine: an agent core saw on another one is moved by that machine's node, through core (an
-`agents.move` job), and the lines say where (`@rtx-render is on nixos, suspended outside herdr.`, then
+`agents.move` job), and the lines say where (`@rtx-render is on nixos, suspended.`, then
 `@rtx-render lives in the node on nixos now.`). `--from M` names the machine it's on when core doesn't know.
 `--node N` moves it to another node: the node it's on ends it and hands its conversation over sealed to N's
-machine key, and N resumes it (in `--folder F`, else its folder with N's home folder). A
-session suspended (^Z) outside herdr is ended and moved; one running outside herdr has to be ended there first.
+machine key, and N resumes it (in `--folder F`, else its folder with N's home folder).
 
 **`pointman agents restart [name…] [--outdated] [--dry-run]`** restarts the agent sessions in this node, every
 one or those named, each when it's next idle (James, thread 7940 [9454]). A session keeps the settings it was
@@ -807,11 +805,11 @@ Claude Code starts these; you set them up once.
   `$POINTMAN_BOARD_TOKEN`.
 - **`pointman hook <Event>`** is a session's Claude Code hook: it tells this machine's node what the session
   is doing (working, idle, blocked on a permission, a question or a sign-in, stopped by a usage limit), so
-  "Needs you" and herdr hear it from the session itself. The sessions the node starts have it already. For
+  "Needs you" hears it from the session itself. The sessions the node starts have it already. For
   your own sessions:
 
   ```bash
-  pointman hook install     # merged into ~/.claude/settings.json; your other hooks (herdr's too) stay
+  pointman hook install     # merged into ~/.claude/settings.json; your other hooks stay
   pointman hook status
   pointman hook remove      # only Pointman's come out
   ```

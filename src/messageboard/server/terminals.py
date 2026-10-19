@@ -1,7 +1,7 @@
 """Terminals from the apps (docs/dev/terminals.md; MB-259, core's part MB-264): agents' questions as
 cards, their sessions watched, and a shell on any node.
 
-**Questions.** A node whose resident agent's herdr pane is `blocked` reads the question there and sends
+**Questions.** A node whose resident agent's session is `blocked` reads the question there and sends
 it (POST /v1/node/questions). Core posts it as a card, by the agent, in the thread of its running run (else
 its latest: one agent is one session, in no thread of its own): the post's `question`. A workspace owner answers with a tap, and core sends the node `session.answer`, which types
 the key into the pane. When the pane is no longer blocked the node says the question is gone. Each
