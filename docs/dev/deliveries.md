@@ -123,7 +123,7 @@ D's node fetches into `<inbox>/.pointman/<sha256>.part`, preallocated to the siz
 listing the 8 MiB chunks that have landed (written after their bytes are synced, every 128 MiB).
 
 - **In parallel:** 4 connections × 4 streams, each stream a chunk at a time, written where it goes. From core
-  (job 4) the same chunks are HTTP range requests on the signed link, 8 at a time.
+  (job 4) the same chunks are HTTP range requests on the signed link, 16 at a time (16 filled mac-m4's line from the bucket on 19 Oct: 26 MiB/s).
 - **A drop** (a connection lost, a stream reset, 30 s of nothing) puts its chunk back; D dials again after 1,
   2, 4 … 30 s and carries on with what's missing, giving up after 8 rounds in a row that bring nothing. A
   refusal (not on offer, changed since) ends it at once.

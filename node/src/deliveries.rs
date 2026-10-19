@@ -51,7 +51,7 @@ pub const CHUNK: u64 = 8 << 20;
 /// Connections to the sender's node at once, and streams (a chunk each) on each.
 pub const LANES: usize = 4;
 pub const EACH: usize = 4;
-/// Range requests on core's link at once (the relay): 16 filled a line from Bali to the bucket (26 MiB/s).
+/// Range requests on core's link at once (the relay): 16 filled mac-m4's line from the bucket (26 MiB/s, 19 Oct).
 pub const HTTP_RANGES: usize = 16;
 /// How long a fetch over iroh waits for a direct path. Through n0's relay alone, nixos → mac-m4 on two networks
 /// went at 0.2–1 MB/s, against 26 MiB/s down from the board (PFE-18): with no direct path it goes by the board.
