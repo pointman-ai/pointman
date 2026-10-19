@@ -760,7 +760,7 @@ struct ThreadView: View {
             NotificationCenter.default.post(name: .permissionCardKey, object: PermissionCardKey(message: m.id, allow: allow))
         case "v" where SecretPointers.has(m.body), "c" where SecretPointers.has(m.body):
             // its secrets (SecretChips.swift): V reveals or hides them, C copies the one shown
-            NotificationCenter.default.post(name: .secretKey, object: SecretKey(message: m.id, copy: press.characters.lowercased() == "c"))
+            NotificationCenter.default.post(name: .secretKey, object: SecretKeyPress(message: m.id, copy: press.characters.lowercased() == "c"))
         default:
             return .ignored
         }

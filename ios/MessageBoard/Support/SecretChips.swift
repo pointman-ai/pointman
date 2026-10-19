@@ -244,11 +244,13 @@ private struct SecretPhasesKey: EnvironmentKey {
 }
 
 extension Notification.Name {
-    /// The Mac's selected post: V reveals (or hides) its secrets, C copies the one shown. `object` is a SecretKey.
+    /// The Mac's selected post: V reveals (or hides) its secrets, C copies the one shown. `object` is a SecretKeyPress.
     static let secretKey = Notification.Name("secretKey")
 }
 
-struct SecretKey {
+/// V or C pressed on the Mac's selected post. Not `SecretKey`: that's IrohLib's, and an app type by that name
+/// hides it from TerminalDirect.
+struct SecretKeyPress {
     let message: Int
     let copy: Bool
 }
@@ -330,7 +332,7 @@ struct SecretChip: View {
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .secretKey)) { note in
-            guard let key = note.object as? SecretKey, key.message == message else { return }
+            guard let key = note.object as? SecretKeyPress, key.message == message else { return }
             if key.copy {
                 if case .shown(let value, _) = phase { copy(value) }
             } else if case .shown = phase {
