@@ -150,17 +150,32 @@ def test_an_approval_must_be_signed_by_an_owners_device_for_exactly_this(core):
         assert next_of(node, "command")["kind"] == "permission.add"
 
 
-def test_an_approval_waits_for_the_node_to_take_it(core):
+def test_an_approval_for_a_machine_whose_node_is_away_goes_to_it_when_it_is_back(core):
+    """James, thread 1018 [13734]: his iPhone's Approve met an offline mac-m4, and core refused it six times, which
+    looked like nothing happening. Core keeps it now: the card says approved, and the node gets the job, its
+    signature unchanged, once it's back on the stream taking permission rules (a node that doesn't take them never
+    does)."""
     c, james = core["c"], core["james"]
     k, fp = a_device(core)
     perm = ask(core).json()
     url = f"/v1/workspaces/ws_1/permissions/{perm['id']}/approve"
-    r = c.post(url, headers=james, json={"signed": sign(k, fp, **payload(perm))})
-    assert r.status_code == 409 and "studio" in r.json()["error"]["message"]
+    signed = sign(k, fp, **payload(perm))
+    r = c.post(url, headers=james, json={"signed": signed})
+    assert r.status_code == 200, r.text
+    assert r.json()["state"] == "approved" and r.json()["device"] == fp
+    assert rows(core, "SELECT status FROM requests WHERE kind = 'permission.add'") == [{"status": "queued"}]
+    assert c.post(url, headers=james, json={"signed": sign(k, fp, **payload(perm))}).status_code == 409   # once
     terminals_only = {**NODE, "kinds": ["terminal.open"]}
     with stream(c, core["mac"], terminals_only):
-        assert c.post(url, headers=james, json={"signed": sign(k, fp, **payload(perm))}).status_code == 409
-    assert c.get(f"/v1/workspaces/ws_1/permissions/{perm['id']}", headers=james).json()["state"] == "open"
+        time.sleep(0.5)
+    assert rows(core, "SELECT status FROM requests WHERE kind = 'permission.add'") == [{"status": "queued"}]
+    with stream(c, core["mac"], NODE) as node:
+        cmd = next_of(node, "command")
+        assert cmd["kind"] == "permission.add" and cmd["machine"] == "studio" and cmd["params"]["signed"] == signed
+        finish(node, cmd, "done", f"added `{RULE}` to permissions.allow in {FILE} on studio, approved on iPhone")
+    assert c.get(f"/v1/workspaces/ws_1/permissions/{perm['id']}", headers=james).json()["state"] == "added"
+    reply = posts(core)[-1]
+    assert reply["author"]["handle"] == "james" and reply["mentions"] == ["scene"] and "added" in reply["text"]
 
 
 def test_not_now_declines_it_and_tells_whoever_asked(core):

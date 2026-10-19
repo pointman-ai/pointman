@@ -1213,7 +1213,11 @@ async fn a_permission_rule_goes_in_only_when_a_pinned_device_signs_it() {
     refused(&mut core, &ctl, 1, cmd("perm_1", Value::Null), "has to be signed").await;
     refused(&mut core, &ctl, 2, cmd("perm_1", stranger.sign(&pay(1, "perm_1", unix_now()))), "hasn't joined").await;
     refused(&mut core, &ctl, 3, cmd("perm_2", mac.sign(&pay(2, "perm_1", unix_now()))), "doesn't match").await;
-    refused(&mut core, &ctl, 4, cmd("perm_1", mac.sign(&pay(3, "perm_1", unix_now() - 600))), "clock").await;
+    // signed ahead of this clock, or longer ago than core keeps an approval for a node that's away (a day; one
+    // signed 10 min ago is taken: James, thread 1018 [13734])
+    refused(&mut core, &ctl, 4, cmd("perm_1", mac.sign(&pay(3, "perm_1", unix_now() + 600))), "clock").await;
+    refused(&mut core, &ctl, 40, cmd("perm_1", mac.sign(&pay(30, "perm_1", unix_now() - 25 * 3600))), "waited")
+        .await;
     assert_eq!(std::fs::read_to_string(&settings).unwrap(), untouched);
 
     let ok = mac.sign(&pay(4, "perm_1", unix_now()));

@@ -45,7 +45,8 @@ P-256 over `"pointman-sig-v1\n" + payload`, where payload is JSON with sorted ke
 ```
 
 - `request`, `rule`, `list`, `machine` and `file` are copied from the card (`permission` on the post).
-- `ts` is unix seconds, within 60 s of core's and the node's clocks; `nonce` is 16 random bytes as hex.
+- `ts` is unix seconds, within 60 s of core's clock when you approve. The node takes it up to a day old,
+  since core keeps an approval for a machine whose node is away (below); `nonce` is 16 random bytes as hex.
 - `file` is always `~/.claude/settings.json` for now. A node refuses any other.
 
 ## Lists
@@ -82,8 +83,10 @@ An `autoMode` list the node creates starts with `"$defaults"`, so Claude Code's 
   `list_permissions(machine=None)`.
 - `POST /v1/workspaces/{ws}/permissions/{id}/approve` `{signed}` (`approvePermission`): owners only, through a paired device's
   app (as terminals: B2). The signature is required. Checked with `devices.check` against the payload
-  above. 409 unless it's open and the machine's node is on the stream taking `permission.add`. Queues the
-  job with params `{request, rule, list, file, thread, handle, signed}`; audited.
+  above. 409 unless it's open. Queues the job with params `{request, rule, list, file, thread, handle, signed}`;
+  audited. A machine whose node is away gets it once its node is back on the stream taking `permission.add`,
+  as any job, and the card says `approved` till then (James, thread 1018 [13734]: an Approve that met an
+  offline mac-m4 used to be refused, which looked like nothing happening).
 - `POST /v1/workspaces/{ws}/permissions/{id}/decline` (`declinePermission`): owners only; audited.
   Approve and decline both answer with the `Permission`.
 - **Events:** `permission.updated` `{post, permission}` on every change of state, as `question.updated`.
@@ -98,8 +101,9 @@ The node does it only when all of these hold:
 
 1. The node takes the kind (`--kinds …,permission.add`; install scripts' `--with-terminals` adds it), and
    node-allow.toml doesn't say `permission_grants = false`.
-2. `signed::verify` with op `permission.add`: a device pinned here, the signature, this machine and
-   workspace, `ts` within 60 s, a nonce not seen in 10 minutes.
+2. `signed::verify_queued` with op `permission.add`: a device pinned here, the signature, this machine and
+   workspace, `ts` at most a day old (`QUEUED_FOR`: core may have kept it while the node was away) and at
+   most 60 s ahead, a nonce not seen in 10 minutes.
 3. The payload's `request`, `rule`, `list` and `file` are the job's, `file` is `~/.claude/settings.json`,
    and `list` is one of the five.
 4. The request hasn't been added before (kept on disk, so a restart doesn't forget).
