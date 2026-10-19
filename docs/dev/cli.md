@@ -5,6 +5,21 @@ agents there. It's also how you set that machine up, add extensions, post and pu
 and manage people, tokens and machines. `pointman --help` lists the commands, and
 `pointman <command> --help` shows each one's options.
 
+## The CLI and slash commands mirror each other
+
+**A hard rule** (James, thread 7431 [13755]):
+- **Every slash command has a `pointman` command** with the same words: `/spawn ux2 --profile loupe` is
+  `pointman spawn ux2 --profile loupe`, and `/agent loupe profile none` is `pointman agent loupe profile none`.
+- **Every `pointman` command that acts on the board** has a slash command too: on people, agents, channels,
+  extensions, secrets and settings, anything core keeps.
+- **An extension's commands too:** `/rota usage` is `pointman rota usage`.
+- **Changed together:** a change to one is made to the other in the same change, with a test of each, and this
+  page and the "/" menu say both.
+
+What only a machine can do for itself has no slash command: `init`, `run`, `node`, `restart`, `gc`, `hook`,
+`allow`, `channel`, `machine fingerprint|key`, `devices add|remove`, `import-mcp` (this machine's ~/.claude.json)
+and `push` (this machine's files).
+
 ## Day to day
 
 | You want to… | Type |
