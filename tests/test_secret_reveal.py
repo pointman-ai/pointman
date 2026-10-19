@@ -212,6 +212,34 @@ def test_an_expired_version_isnt_revealed(vault):
     assert r.status_code == 409 and "no version to reveal" in r.json()["error"]["message"]
 
 
+def test_a_reveal_is_cores_own_job(vault):
+    """Core's own kind (terminals.CORE_KINDS), as a terminal's: nobody asks for one, it's in no listing, it's never
+    claimed over HTTP, and only the node that took it answers it (another node can't hand the app a seal of its
+    own making)."""
+    c, v, james, nixos = vault["c"], vault, vault["james"], vault["tokens"]["nixos"]
+    assert c.post("/v1/workspaces/ws_1/jobs", headers=james, json={"kind": "secret.reveal", "params": {}}
+                  ).status_code == 400
+    assert c.post("/api/requests", headers=james, json={"kind": "secret.reveal", "params": {}}).status_code == 400
+    sql(v, """INSERT INTO requests (kind, params, created_by, machine, workspace_id, created_at, updated_at)
+              VALUES ('secret.reveal', '{}', 'james', 'laptop', 1, 0, 0)""")
+    assert c.post("/api/requests/claim", headers=v["tokens"]["laptop"],
+                  json={"machine": "laptop", "kinds": ["secret.reveal"]}).json() is None
+    sql(v, "DELETE FROM requests WHERE kind = 'secret.reveal'")
+    with stream(c, v["tokens"]["laptop"], hello("laptop")) as laptop:
+        t, out = in_background(lambda: reveal(v, signed(v)))
+        cmd = next_of(laptop, "command")
+        for who in (james, nixos):
+            assert not [r for r in c.get("/api/requests", headers=who).json() if r["kind"] == "secret.reveal"]
+        assert all(j["kind"] != "secret.reveal"
+                   for j in c.get("/v1/workspaces/ws_1/jobs", headers=james).json()["items"])
+        forged = c.patch(f"/v1/node/requests/{cmd['id']}", headers=nixos,
+                         json={"status": "done", "result": {"sealed": "made-up"}})
+        assert forged.status_code == 404
+        answer(laptop, cmd, {"status": "done", "result": {"sealed": "sealed-to-the-app"}})
+        t.join(15)
+        assert out["r"].json() == {"sealed": "sealed-to-the-app", "machine": "laptop"}
+
+
 def test_the_spec_names_what_the_apps_generate_from(core):
     spec = core["c"].get("/v1/openapi.json").json()
     ops = {op["operationId"]: (method, path) for path, item in spec["paths"].items() for method, op in item.items()}
