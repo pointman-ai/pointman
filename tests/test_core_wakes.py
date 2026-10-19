@@ -311,7 +311,8 @@ def test_a_wake_or_prompt_its_node_refuses_gives_its_posts_back(core):
         loft = thread(c, james, ch, "Loft", "@scene relight the loft")
         wake = command(ws)
         assert wake["kind"] == "agent.wake", queue(core, wake)
-        assert inbox_ids() == ([], {loft["id"]})              # given to the wake: out of its inbox, 👀
+        # given to the wake: out of its inbox, with no 👀 until its node says the session has it (649 [14207])
+        assert inbox_ids() == ([], set())
         why = "@scene has run 9 going: posts go into it with agent.prompt"
         c.patch(f"/api/requests/{wake['id']}", headers=mac, json={"status": "failed", "message": why})
         c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac, json={"status": "failed", "error": why})
@@ -543,14 +544,15 @@ def test_an_agent_out_of_usage_says_so_until_a_run_works(core):
         c.patch(f"/api/requests/{wake['id']}", headers=mac, json={"status": "done", "message": "started"})
         limited(wake["params"]["run_id"])
         assert said(barn["id"]) == [note]
-        # its limit reset (another account, or the time came): a run that works clears it
-        assert c.patch(f"/api/runs/{run_of('@scene one more', loft['id'])}", headers=mac,
-                       json={"status": "done"}).status_code == 200
+        # its limit reset (another account, or the time came): a run that works (it answers) clears it
+        worked = run_of("@scene one more", loft["id"])
+        assert not call(c, core["scene"], "post_message", thread_id=loft["id"], text="Back: relit.")[1]
+        assert c.patch(f"/api/runs/{worked}", headers=mac, json={"status": "done"}).status_code == 200
         conn = db.connect(core["data"] / "board.db")
         assert unheard.limits(conn, db.now()) == {}
         conn.close()
         text, _ = call(c, james, "who_is_available")
-        assert "@scene · wakes when mentioned" in text and "out of usage" not in text, text
+        assert "- @scene · " in text and "out of usage" not in text, text     # (online now: it just posted)
         # and a limit after that is told again
         limited(run_of("@scene and the attic", loft["id"]))
         assert said(loft["id"]) == [note, note]
