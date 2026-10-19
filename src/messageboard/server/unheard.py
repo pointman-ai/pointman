@@ -61,10 +61,14 @@ def _out_of_usage(h: str, limit: dict, where: str) -> str:
 
 
 def reason(m, registered: dict[str, dict], woken: set[str], now: float,
-           held: dict[int, dict] | None = None) -> tuple[str, str] | None:
+           held: dict[int, dict] | None = None, machines: set[int] | None = None) -> tuple[str, str] | None:
     """(why, what's said) for an agent member that won't hear a mention now, else None. `held`: limits(), the
-    agents out of usage."""
+    agents out of usage. `machines`: the machines' own members (a node token's: @mac, @linux), which no node runs,
+    as nothing reads their posts: told so, not to move them into a node (PFE-29)."""
     h = m["handle"]
+    if machines and m["id"] in machines:
+        return "machine", (f"`@{h}` is a machine: scripts and jobs there post as it, but it doesn't read posts, so "
+                           "nothing hears this. Mention the agent it's for.")
     if m["despawned_at"]:
         return "despawned", f"`@{h}` was despawned, so nothing hears this. `/spawn {h}` brings it back as it was."
     if held and (limit := held.get(m["id"])) is not None:
@@ -107,6 +111,7 @@ def sweep(conn) -> list[int]:
     registered = {a["handle"]: a for a in agents}
     woken = set(waking.core_woken(agents, waking.stream_kinds))
     held = limits(conn, now) if found else {}
+    machines = {r[0] for r in conn.execute("SELECT member_id FROM tokens WHERE role = 'daemon'")} if found else set()
     with db.transaction(conn):
         conn.execute("UPDATE unheard_seen SET last_id = ? WHERE k = 'mentions'", (top,))
         me = thread_status.board_member(conn) if found else None
@@ -116,7 +121,7 @@ def sweep(conn) -> list[int]:
             m = conn.execute("SELECT * FROM members WHERE id = ?", (f["member_id"],)).fetchone()
             if m is None or m["kind"] != "agent" or m["id"] == me:
                 continue
-            got = reason(m, registered, woken, now, held)
+            got = reason(m, registered, woken, now, held, machines)
             if got is None:
                 continue
             if (post := _say(conn, me, f["channel_id"], f["root"], m["handle"], *got, now)) is not None:

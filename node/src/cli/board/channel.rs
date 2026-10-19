@@ -395,20 +395,46 @@ fn root(item: &Value) -> &Value {
     ["root", "thread_id", "id"].iter().map(|k| &item[*k]).find(|v| truthy(v)).unwrap_or(&item["id"])
 }
 
+/// The files a post carries, as core's wake prompt lists them (wake_prompts.py's `files_line`): a
+/// delivery's asset ids, so the session needn't ask get_message for them (PFE-29).
+fn files_line(i: &Value) -> Option<String> {
+    let named: Vec<String> = i["files"]
+        .as_array()?
+        .iter()
+        .map(|f| {
+            let v = f["version"].as_u64().map(|n| format!(", v{n}")).unwrap_or_default();
+            format!("pointman://asset/{} ({}{v})", text(&f["id"]), f["title"].as_str().unwrap_or(""))
+        })
+        .collect();
+    (!named.is_empty()).then(|| format!("    files: {}", named.join(", ")))
+}
+
 /// One new post as a wake prompt (or a session's channel) shows it: where it is and the thread's
-/// title, what it says, the thread so far, and how to reply (wake.py's `item_lines`).
+/// title, what it says, its files, the thread so far, and how to reply (wake_prompts.py's `item_lines`).
 pub fn item_lines(i: &Value, thread: &[Value]) -> Vec<String> {
     let (id, root, author) = (text(&i["id"]), text(root(i)), text(&i["author"]));
     let channel = text(&i["channel"]);
     let place = if channel == "a DM" { format!("DM with @{author}") } else { channel };
     let title = i["title"].as_str().unwrap_or("");
     let why = text(&i["why"]);
-    let mut lines = vec![format!("[{id}] {why} from @{author} in {place} › “{title}” (thread {root}):")];
+    let job = &i["job"];
+    let head = if why == "job" && job.is_object() {
+        // its own post: the result of a job it asked for, posted as it where it asked (PFE-21)
+        format!(
+            "[{id}] job {} ({}) done: its result, posted as you in {place} › “{title}” (thread {root}):",
+            text(&job["id"]),
+            text(&job["kind"])
+        )
+    } else {
+        format!("[{id}] {why} from @{author} in {place} › “{title}” (thread {root}):")
+    };
+    let mut lines = vec![head];
     let raw = i["body"].as_str().unwrap_or("");
     let body = squash(raw);
     let cut = body.chars().count() > PROMPT_BODY || i["length"].as_u64().unwrap_or(0) > raw.chars().count() as u64;
     let more = if cut { format!(" … (cut short: get_message({id}) has all of it)") } else { String::new() };
     lines.push(format!("    {}{more}", first_n(&body, PROMPT_BODY)));
+    lines.extend(files_line(i));
     let earlier: Vec<&Value> = thread.iter().filter(|m| m["id"] != i["id"]).collect();
     let earlier = &earlier[earlier.len().saturating_sub(6)..];
     if !earlier.is_empty() {
@@ -975,6 +1001,35 @@ mod tests {
         let lines = item_lines(&part, &[]);
         assert_eq!(lines[1], "    hi … (cut short: get_message(3) has all of it)");
         assert_eq!(lines.last().unwrap(), "    → reply with post_message(thread_id=2, text=...)");
+    }
+
+    #[test]
+    fn a_delivery_says_its_files_and_a_jobs_result_says_its_job() {
+        // @linux's 13333: three as_is files, posted by the machine, naming the agent (PFE-29)
+        let files = json!([{"id": 1903, "version": 2, "title": "C0028-f100.mov"},
+                           {"id": 1904, "version": null, "title": "C0028-f180.mov"}]);
+        let delivery = json!({"id": 13333, "thread_id": 10399, "author": "linux", "channel": "#youtube",
+                              "title": "Spacesheep v1", "why": "mention", "body": "@editor C0028 again",
+                              "files": files});
+        let lines = item_lines(&delivery, &[]);
+        assert_eq!(lines[0], "[13333] mention from @linux in #youtube › “Spacesheep v1” (thread 10399):");
+        assert_eq!(
+            lines[2],
+            "    files: pointman://asset/1903 (C0028-f100.mov, v2), pointman://asset/1904 (C0028-f180.mov)"
+        );
+        // no files: no line, as before
+        assert!(!item_lines(&item(), &[]).iter().any(|l| l.contains("files:")));
+        // its own post, a job's result (core's `job` inbox reason)
+        let result = json!({"id": 13900, "thread_id": 13800, "author": "editor", "channel": "#youtube", "title": "Loft",
+                            "why": "job", "body": "Rendered 10 frames", "job": {"id": 512, "kind": "blender.render"},
+                            "files": [{"id": 1950, "version": 1, "title": "loft.mp4"}]});
+        let lines = item_lines(&result, &[]);
+        assert_eq!(
+            lines[0],
+            "[13900] job 512 (blender.render) done: its result, posted as you in #youtube › “Loft” \
+                              (thread 13800):"
+        );
+        assert_eq!(lines[2], "    files: pointman://asset/1950 (loft.mp4, v1)");
     }
 
     #[test]

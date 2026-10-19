@@ -304,3 +304,21 @@ def test_a_machines_post_reaches_the_agents_session_through_its_channel(core):
         got = c.get("/api/channel/next", headers=scene,
                     params={"session_id": sid, "after": start["cursor"], "wait": 0, "proto": 2}).json()
         assert [(i["id"], i["author"]) for i in got["items"]] == [(note["id"], "mac")]
+
+
+def test_a_mention_of_a_machine_says_it_reads_nothing(core):
+    """PFE-29: a mention of @mac or @linux (a node's own member, which scripts and jobs post as) got "isn't run by any
+    node … run `pointman agents move mac`", which can't help: a machine reads no posts. It says so, and whom to
+    mention instead, once a day per thread, as the other notices do."""
+    c, james = core["c"], core["james"]
+    ch = general(c, james)
+    warm(c, james, ch)
+    root = thread(c, james, ch, "Renders", "@mac render the loft")["id"]
+    deadline = time.time() + 8
+    while not [b for a, b in posts(core, root) if a == "board"] and time.time() < deadline:
+        time.sleep(0.1)
+    assert posts(core, root) == [("board", "🔇 `@mac` is a machine: scripts and jobs there post as it, but it doesn't "
+                                           "read posts, so nothing hears this. Mention the agent it's for.")]
+    c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@mac are you there?", "thread_id": root})
+    time.sleep(1.0)
+    assert len([a for a, _ in posts(core, root) if a == "board"]) == 1
