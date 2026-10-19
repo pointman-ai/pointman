@@ -887,6 +887,27 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 await asyncio.sleep(1)
                 await changes.until(lambda: changes.inbox > seen, 30)
 
+        async def relay_watch():
+            """Our iroh relays (relays.py, PFE-32): each one's /healthz every minute, and a Needs you record for whoever
+            runs core when one is down, cleared when it answers again. Nothing to watch without RELAYS."""
+            if not relays.listed():
+                return
+            watch = relays.Watch()
+
+            def once():
+                conn = db.connect(db_path)
+                try:
+                    return watch.once(conn)
+                finally:
+                    conn.close()
+            while not changes.closing:
+                try:
+                    for line in await asyncio.to_thread(once):
+                        log.info("relays: %s", line)
+                except Exception:  # noqa: BLE001 - one bad pass mustn't stop it
+                    log.exception("relays: watching failed")
+                await asyncio.sleep(relays.WATCH_EVERY)
+
         task = asyncio.create_task(janitor())
         needs_you = asyncio.create_task(needs_you_watch())
         mirror = asyncio.create_task(mirroring())
@@ -899,6 +920,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         indexer = asyncio.create_task(search_indexing())
         note_writer = asyncio.create_task(notes_writing())
         releases = asyncio.create_task(public_releases())
+        relay_watching = asyncio.create_task(relay_watch())
         asyncio.get_running_loop().run_in_executor(None, adopt_plain_images)
         asyncio.get_running_loop().run_in_executor(None, own_deploy)
         # the MCP app is mounted, and mounted apps don't get lifespan events: run its manager here
@@ -918,6 +940,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             indexer.cancel()
             note_writer.cancel()
             releases.cancel()
+            relay_watching.cancel()
             mirror.cancel()
             clock_task.cancel()
             waker.cancel()

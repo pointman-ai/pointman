@@ -2,6 +2,8 @@
 for its device as each asks for the relay list, which comes from core's env; a relay lets through only endpoints
 registered in the last week; one machine or device holds at most a few."""
 
+import json
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -16,14 +18,16 @@ from tests.test_terminals import device_key
 STUDIO = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0", "kinds": []}
 SG = "https://sg1.relay.pointman.network"
 NODE_ID, APP_ID = "5e" * 32, "a7" * 32
+TOKEN = "relays-own-token-0123456789"
 
 
 @pytest.fixture
 def core(tmp_path, monkeypatch):
     monkeypatch.setenv("MB_STORAGE", "local")
     monkeypatch.setenv("MB_STREAM", "1")
-    monkeypatch.setenv("RELAYS", f"{SG}, http://plain.example ,")
-    monkeypatch.delenv("RELAY_QUIC_PORT", raising=False)
+    monkeypatch.setenv("MB_RELAY_ACCESS_TOKEN", TOKEN)
+    monkeypatch.setenv("MB_RELAYS", f"{SG}, http://plain.example ,")
+    monkeypatch.delenv("MB_RELAY_QUIC_PORT", raising=False)
     with TestClient(create_app(tmp_path)) as c:
         studio = make_token(tmp_path, "studio", "agent")             # a node's token
         james = make_token(tmp_path, "james", "admin")               # the CLI: an app with no device
@@ -100,11 +104,106 @@ def test_only_a_fresh_endpoint_may_relay_and_one_machine_holds_a_few(core):
 
 
 def test_the_list_comes_from_core_s_env(monkeypatch):
-    monkeypatch.setenv("RELAYS", "https://a.example/, https://b.example")
-    monkeypatch.setenv("RELAY_QUIC_PORT", "none")
+    monkeypatch.setenv("MB_RELAYS", "https://a.example/, https://b.example")
+    monkeypatch.setenv("MB_RELAY_QUIC_PORT", "none")
     assert relays.listed() == [{"url": "https://a.example/", "quic_port": None},
                                {"url": "https://b.example/", "quic_port": None}]
-    monkeypatch.setenv("RELAY_QUIC_PORT", "9443")
+    monkeypatch.setenv("MB_RELAY_QUIC_PORT", "9443")
     assert relays.listed()[0]["quic_port"] == 9443
-    monkeypatch.setenv("RELAYS", "")
+    monkeypatch.setenv("MB_RELAYS", "")
     assert relays.listed() == []
+
+
+def access(c, endpoint: str | None, token: str | None = TOKEN):
+    """iroh-relay's access.http, as it asks: a POST with the endpoint's ID in a header and the relays' token."""
+    headers = {"X-Iroh-Endpoint-Id": endpoint} if endpoint is not None else {}
+    if token is not None:
+        headers["Authorization"] = f"Bearer {token}"
+    return c.post("/v1/relay/access", headers=headers)
+
+
+def test_a_relay_asks_who_may_relay_with_its_own_token(core, monkeypatch):
+    """PFE-32: iroh-relay's `access.http` POSTs each connecting endpoint's ID, and lets it through only for a 200 that
+    says `true`. Registered and fresh, it's true; anything else, false; without the relays' token, nobody may ask."""
+    c, conn = core["c"], core["conn"]
+    relays.register(conn, NODE_ID, 1, machine="studio")
+    r = access(c, NODE_ID)
+    assert (r.status_code, r.text) == (200, "true"), r.text
+    for other in (APP_ID, "", "not hex", NODE_ID.upper()):
+        r = access(c, other)
+        assert (r.status_code, r.text) == (200, "false"), other
+    r = access(c, None)
+    assert (r.status_code, r.text) == (200, "false")
+    conn.execute("UPDATE iroh_endpoints SET seen_at = ?", (db.now() - relays.FRESH - 1,))
+    assert access(c, NODE_ID).text == "false", "unseen for a week"
+    # no token, another token, a person's or a node's token: nobody else may ask which endpoints are ours
+    relays.register(conn, NODE_ID, 1, machine="studio")
+    for token in (None, "nope", core["studio"]["Authorization"].split()[-1], core["mac"]["Authorization"].split()[-1]):
+        r = access(c, NODE_ID, token)
+        assert r.status_code == 401 and r.text != "true", token
+    # unset, every check is refused: a relay set up before core has its token lets nobody through
+    monkeypatch.delenv("MB_RELAY_ACCESS_TOKEN")
+    assert access(c, NODE_ID).status_code == 401
+
+
+def test_a_relay_down_is_on_needs_you_for_whoever_runs_core_until_it_answers(core, monkeypatch):
+    """PFE-32's alert: core looks at each relay's /healthz; down for DOWN_AFTER looks in a row, a Needs you record for
+    the person who runs core (once), cleared at its first good look, a record left from before a restart too."""
+    conn = core["conn"]
+    monkeypatch.setenv("MB_RELAYS", f"{SG}, https://ash1.relay.pointman.network")
+    down: set[str] = set()
+    looked: list[str] = []
+
+    def looker(url: str) -> str | None:
+        looked.append(url)
+        return "/healthz didn't answer (timed out)" if url == SG + "/" and SG in down else None
+
+    watch = relays.Watch(looker=looker, clock=lambda: 1792370000.0)
+    records = lambda: [dict(r) for r in conn.execute(  # noqa: E731
+        "SELECT id, state, title, msg, members FROM needs_records WHERE starts_with(id, 'core/relays/')")]
+    assert watch.once(conn) == [] and records() == []
+    assert looked == [SG + "/", "https://ash1.relay.pointman.network/"]
+    down.add(SG)
+    for _ in range(relays.DOWN_AFTER - 1):
+        assert watch.once(conn) == [] and records() == [], "not on the first look or two"
+    assert watch.once(conn) == ["sg1.relay.pointman.network is down: /healthz didn't answer (timed out)"]
+    [rec] = records()
+    james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    assert rec["id"] == "core/relays/sg1.relay.pointman.network" and rec["state"] == "error"
+    assert rec["title"] == "Relay sg1.relay.pointman.network is down" and "since 00:33 UTC" in rec["msg"]
+    assert json.loads(rec["members"]) == [james]
+    assert watch.once(conn) == [] and len(records()) == 1, "said once"
+    down.clear()
+    assert watch.once(conn) == ["sg1.relay.pointman.network is back"] and records() == []
+    # a record left from before a restart goes at a new watch's first good look
+    down.add(SG)
+    for _ in range(relays.DOWN_AFTER):
+        watch.once(conn)
+    assert len(records()) == 1
+    down.clear()
+    assert relays.Watch(looker=looker).once(conn) == ["sg1.relay.pointman.network is back"] and records() == []
+
+
+def test_a_look_says_what_was_wrong(monkeypatch):
+    class Answer:
+        def __init__(self, body: bytes):
+            self.body = body
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self, n: int) -> bytes:
+            return self.body
+
+    monkeypatch.setattr(relays.urllib.request, "urlopen", lambda url, timeout: Answer(b'{"status":"ok"}'))
+    assert relays.look("https://x.example/") is None
+    monkeypatch.setattr(relays.urllib.request, "urlopen", lambda url, timeout: Answer(b'{"status":"draining"}'))
+    assert "draining" in relays.look("https://x.example/")
+
+    def refused(url, timeout):
+        raise relays.urllib.error.URLError("connection refused")
+    monkeypatch.setattr(relays.urllib.request, "urlopen", refused)
+    assert relays.look("https://x.example/") == "/healthz didn't answer (connection refused)"
