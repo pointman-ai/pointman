@@ -22,7 +22,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, memory, needs, node_binding, pane_agents, panes, permissions, pins, replies, secret_requests, sessions, spawning, splits, terminals, thread_status, unheard, vault
+from . import audit, avatars, board, charts, db, decisions, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, memory, needs, node_binding, pane_agents, panes, permissions, pins, replies, secret_access, secret_requests, sessions, spawning, splits, terminals, thread_status, unheard, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -930,7 +930,17 @@ def build(ctx) -> MCPServer:
                             "in this thread with an @mention of you, which wakes you. End your turn rather than "
                             "polling.")
                 return f"[{mid}] {note}"
-            if (text or "").strip().split(maxsplit=1)[:1] == ["/secrets"]:     # a person's (MB-243), never posted
+            said = (text or "").strip().split()
+            if said[:2] == ["/secrets", "add"]:
+                # a value its node took out and stored (store_secret), and its pointer in its place (thread 7431
+                # [13773]): posted as written, once it's in the vault; any value is refused (secret_access.py)
+                try:
+                    with db.transaction(conn):
+                        mid = secret_access.run(conn, p, text, thread_id=thread_id)
+                except board.BoardError as e:
+                    raise ToolError(str(e)) from e
+                return f"Posted [{mid}]: `pointman://secret/{said[2]}` points at it; use_secret(\"{said[2]}\") uses it."
+            if said[:1] == ["/secrets"]:     # a person's (MB-243), never posted
                 raise ToolError("/secrets is for people: whoever stored a secret changes who may use it. To use one "
                                 "that's stored already, ask with request_secret(name, why, thread_id), which they "
                                 "allow in one tap.")
