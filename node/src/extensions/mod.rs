@@ -173,8 +173,8 @@ pub struct Options {
     /// the Python every Python extension runs on instead of uv's (`$POINTMAN_EXTENSIONS_PYTHON`, tests)
     pub python: Option<PathBuf>,
     pub sdk: Option<PathBuf>,
-    /// uv, which gives each Python extension its Python ([`pyenv`])
-    pub uv: Option<PathBuf>,
+    /// uv, which gives each Python extension its Python ([`pyenv`]), or why the node hasn't one (uv.rs)
+    pub uv: crate::uv::Uv,
 }
 
 pub struct Extensions {
@@ -2157,7 +2157,7 @@ for line in sys.stdin:
                 base_kinds: vec![],
                 python: Some(PathBuf::from(py)),
                 sdk: None,
-                uv: None,
+                uv: crate::uv::Uv::none("none in tests"),
             },
             Stream::with_wait(Duration::from_millis(50), Default::default()),
             Vault::new(dir.join("k"), "studio".into(), dir.to_path_buf()),
@@ -2383,7 +2383,7 @@ for line in sys.stdin:
                 base_kinds: vec![],
                 python: Some(PathBuf::from(py)),
                 sdk: None,
-                uv: None,
+                uv: crate::uv::Uv::none("none in tests"),
             },
             stream,
             vault,
@@ -2466,7 +2466,7 @@ for line in sys.stdin:
                 base_kinds: vec![],
                 python: Some(PathBuf::from(py)),
                 sdk: None,
-                uv: None,
+                uv: crate::uv::Uv::none("none in tests"),
             },
             Stream::with_wait(Duration::from_millis(50), Default::default()),
             Vault::new(dir.join("k"), "studio".into(), dir.clone()),

@@ -158,8 +158,8 @@ pub struct Launch {
     /// SDK they import
     pub python: Option<PathBuf>,
     pub sdk: Option<PathBuf>,
-    /// uv, which gives a Python extension its Python (pyenv.rs)
-    pub uv: Option<PathBuf>,
+    /// uv, which gives a Python extension its Python (pyenv.rs), or why the node hasn't one (uv.rs)
+    pub uv: crate::uv::Uv,
 }
 
 pub struct Host {
@@ -267,8 +267,8 @@ impl Host {
         if let Some(python) = &self.launch.python {
             return Ok(Some(python.clone()));
         }
-        let uv = self.launch.uv.clone().ok_or_else(|| {
-            HostError::new(format!("{} runs on Python, which this node gets from uv, and it hasn't uv", self.id))
+        let uv = self.launch.uv.get().map_err(|why| {
+            HostError::new(format!("{} runs on Python, which this node gets from uv, and it hasn't uv: {why}", self.id))
         })?;
         let (runtime, root, env_dir, scratch) =
             (run.runtime.clone(), self.root.clone(), self.state_dir.join("venv"), self.state_dir.clone());

@@ -99,8 +99,8 @@ async fn the_docs_are_published_with_the_spacesheep_cli() {
     git(&origin, &["commit", "-q", "-m", "docs"]);
     let checkout = dir.path("checkout");
     git(&dir.0, &["clone", "-q", origin.to_str().unwrap(), checkout.to_str().unwrap()]);
-    // uv, stood in for: `uv run -q --with markdown python <build.py> …` runs it with python3; and the
-    // CLI, whose index space is already on Spacesheep
+    // uv, stood in for and given to the node ($POINTMAN_UV: it never runs PATH's): `uv run -q --with markdown
+    // python <build.py> …` runs it with python3; and the CLI, whose index space is already on Spacesheep
     let bin = dir.path("bin");
     std::fs::create_dir_all(&bin).unwrap();
     std::fs::write(bin.join("uv"), format!("#!/bin/sh\nshift 5\nexec {} \"$@\"\n", python())).unwrap();
@@ -128,6 +128,7 @@ async fn the_docs_are_published_with_the_spacesheep_cli() {
     let (config, allow, key, state, sdk) =
         (dir.path("agent.toml"), dir.path("allow.toml"), dir.path("secret.key"), dir.path("state"), dir.path("sdk"));
     let path = std::path::PathBuf::from(format!("{}:/usr/bin:/bin:/opt/homebrew/bin", bin.display()));
+    let uv = bin.join("uv");
     let args = [
         "--extensions",
         "--config",
@@ -143,6 +144,7 @@ async fn the_docs_are_published_with_the_spacesheep_cli() {
         ("POINTMAN_AGENT_STATE", &state),
         ("POINTMAN_EXTENSIONS_PYTHON", Path::new(python())),
         ("POINTMAN_EXTENSIONS_SDK", &sdk),
+        ("POINTMAN_UV", &uv),
         ("PATH", &path),
     ];
     let node = Node::start_with_env(&dir, &core.url(), TOKEN, &args, &vars);

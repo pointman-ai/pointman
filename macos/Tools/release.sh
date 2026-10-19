@@ -3,8 +3,10 @@
 #   macos/Tools/release.sh [--allow-dirty | --publish]
 # 1. builds the app (Release) and the node (node/, release, arm64: the app is Apple silicon only, as iroh's Mac
 #    slice is), and puts the node in Pointman.app/Contents/MacOS with its launchd job in Contents/Library/LaunchAgents
-#    (macos/Node), which the app registers with SMAppService: one Login Items switch, no script;
-# 2. signs it inside out under the hardened runtime: the frameworks, the node (macos/Node/node.entitlements), then
+#    (macos/Node), which the app registers with SMAppService: one Login Items switch, no script. uv goes beside the
+#    node (Contents/MacOS/uv, ~28 MB), Astral's arm64 build of the version node/src/uv.rs pins, checked against the
+#    sha-256 it pins there: the node's Python extensions get their Python from it, so a new Mac needs nothing first;
+# 2. signs it inside out under the hardened runtime: the frameworks, uv, the node (macos/Node/node.entitlements), then
 #    the app (its own entitlements, without get-task-allow), as POINTMAN_SIGN_IDENTITY ("Developer ID Application:
 #    …"). With none it signs ad hoc, for tests on this Mac only, and says so;
 # 3. notarises and staples the app, then the DMG, with an App Store Connect API key: NOTARY_KEY_ID, NOTARY_ISSUER
@@ -85,6 +87,29 @@ CARGO_INCREMENTAL=0 CARGO_TARGET_DIR=$build/cargo \
 node_bin=$build/cargo/aarch64-apple-darwin/release/pointman
 [[ $(lipo -archs "$node_bin") == arm64 ]] || die "the node isn't arm64: $(lipo -archs "$node_bin")"
 
+# ---- uv: the version and sha-256 node/src/uv.rs pins for aarch64-apple-darwin (one place to change it), from
+# Astral's release on GitHub, kept in $build between builds and checked each time
+uv_rs=$repo/node/src/uv.rs
+uv_version=$(sed -n 's/^pub const VERSION: &str = "\(.*\)";$/\1/p' "$uv_rs")
+uv_sha=$(sed -n 's/^ *("aarch64-apple-darwin", "\([0-9a-f]\{64\}\)"),$/\1/p' "$uv_rs")
+[[ -n $uv_version && ${#uv_sha} == 64 ]] || die "no uv pin for aarch64-apple-darwin in $uv_rs"
+uv_tgz=$build/uv-$uv_version-aarch64-apple-darwin.tar.gz
+if [[ ! -f $uv_tgz ]]; then
+    say "fetching uv $uv_version (aarch64-apple-darwin)"
+    curl -fsSL --retry 3 -o "$uv_tgz.part" \
+        "https://github.com/astral-sh/uv/releases/download/$uv_version/uv-aarch64-apple-darwin.tar.gz"
+    mv -f "$uv_tgz.part" "$uv_tgz"
+fi
+if [[ $(shasum -a 256 "$uv_tgz" | cut -d' ' -f1) != $uv_sha ]]; then
+    rm -f "$uv_tgz"
+    die "uv $uv_version's archive isn't the sha-256 node/src/uv.rs pins ($uv_sha): not used, and removed"
+fi
+uv_dir=$build/uv-$uv_version
+rm -rf "$uv_dir"
+mkdir -p "$uv_dir"
+tar -xzf "$uv_tgz" -C "$uv_dir" --strip-components 1 uv-aarch64-apple-darwin/uv
+[[ $(lipo -archs "$uv_dir/uv") == arm64 ]] || die "uv isn't arm64: $(lipo -archs "$uv_dir/uv")"
+
 # ---- the app: Release, unsigned (signed below, inside out, with the entitlements a release has)
 say "building the app (xcodebuild, Release)"
 xcodebuild -quiet -project "$repo/macos/MessageBoardMac.xcodeproj" -scheme MessageBoardMac -configuration Release \
@@ -100,12 +125,14 @@ mkdir -p "$app/Contents/Library/LaunchAgents"
 cp "$repo/macos/Node/ai.aurelio.pointman.node.plist" "$app/Contents/Library/LaunchAgents/"
 plutil -lint -s "$app/Contents/Library/LaunchAgents/ai.aurelio.pointman.node.plist"
 ditto "$node_bin" "$app/Contents/MacOS/pointman-node"
+ditto "$uv_dir/uv" "$app/Contents/MacOS/uv"
 
-# ---- signing, inside out: what's in Frameworks, the node, then the app
+# ---- signing, inside out: what's in Frameworks, uv and the node, then the app
 sign() { codesign --force --options runtime $timestamp --sign "$sign_as" "$@"; }
 for f in "$app"/Contents/Frameworks/*(N) "$app"/Contents/PlugIns/*(N); do
     sign "$f"
 done
+sign --identifier uv "$app/Contents/MacOS/uv"
 sign --identifier pointman-node --entitlements "$repo/macos/Node/node.entitlements" "$app/Contents/MacOS/pointman-node"
 sign --entitlements "$repo/macos/MessageBoardMac/MessageBoardMac.entitlements" "$app"
 codesign --verify --strict --deep --verbose=1 "$app"

@@ -62,6 +62,7 @@ mod terminals;
 mod termkeep;
 mod themes;
 mod usage;
+mod uv;
 mod video;
 mod wakes;
 
@@ -1081,7 +1082,9 @@ fn allow(a: AllowArgs) -> Result<()> {
 async fn run(a: RunArgs) -> Result<()> {
     // MB-117: ~/.config/message-board into ~/.config/pointman, once; only for the node that runs from its
     // own agent.toml, so a test's node (its own config, server or token) never moves the real folder
-    if a.config.is_none() && a.server.is_none() && a.token_file.is_none() && config::env("AGENT_CONFIG").is_none() {
+    let own_config =
+        a.config.is_none() && a.server.is_none() && a.token_file.is_none() && config::env("AGENT_CONFIG").is_none();
+    if own_config {
         for line in config::move_old_config(&config::home(), &config::config_dir()) {
             info!("config: {line}");
         }
@@ -1241,6 +1244,10 @@ async fn run(a: RunArgs) -> Result<()> {
         Some(waker.clone()),
     );
     let extensions = a.extensions.then(|| {
+        // the node's own uv for Python extensions, fetched in the background when it's missing or another pin's
+        // (uv.rs); never by a test's node
+        let exe = std::env::current_exe().ok();
+        let uv = uv::at_start(&config::home(), exe.as_deref(), own_config, uv::Source::here());
         let (python, sdk) = extensions::python_runtime(&extensions::default_state_dir());
         let x = extensions::Extensions::new(
             extensions::Options {
@@ -1253,7 +1260,7 @@ async fn run(a: RunArgs) -> Result<()> {
                 base_kinds: base_kinds.clone(),
                 python,
                 sdk,
-                uv: config::find_uv(),
+                uv,
             },
             stream.clone(),
             vault.clone(),

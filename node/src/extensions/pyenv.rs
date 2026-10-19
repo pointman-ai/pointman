@@ -120,10 +120,11 @@ mod tests {
         assert!(version("python3.12; rm -rf").is_err());
     }
 
-    /// uv where this machine has it; these need it (and its Python 3.12, kept by uv), so they say so and
-    /// pass without.
+    /// uv where this machine has it: the node's own, else (for these tests only) one on PATH. These need it (and
+    /// its Python 3.12, kept by uv), so they say so and pass without.
     fn uv() -> Option<PathBuf> {
-        let uv = crate::config::find_uv();
+        let on_path = || std::env::split_paths(&std::env::var_os("PATH")?).map(|d| d.join("uv")).find(|u| u.is_file());
+        let uv = crate::config::find_uv().or_else(on_path);
         if uv.is_none() {
             eprintln!("no uv on this machine: skipped");
         }

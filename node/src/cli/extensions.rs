@@ -1737,6 +1737,17 @@ pub fn upgrade(a: UpgradeArgs) -> Result<()> {
     if a.names.is_empty() {
         // a node running now has sessions an earlier build may have started; with none, nothing's asked of it
         let node_runs = std::os::unix::net::UnixStream::connect(config::default_socket()).is_ok();
+        // the node's own uv, which comes with it (uv.rs): this build's pin. The app's node has the app's
+        let (p, exe) = (super::setup::Places::here(), std::env::current_exe().ok());
+        if !super::setup::app_runs_node(&p, &mut super::setup::Real) {
+            match crate::uv::place(&p.uv, &p.home, exe.as_deref()) {
+                Ok(line) => println!("{line}"),
+                Err(line) => {
+                    println!("{line}");
+                    trouble = true;
+                }
+            }
+        }
         let (bad, restarted) = upgrade_node(&here);
         trouble = bad || trouble;
         // then agents' sessions an earlier build started, each when it's next idle (James, thread 7940 [9457])
