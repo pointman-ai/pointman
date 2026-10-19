@@ -260,7 +260,7 @@ struct SecretChip: View {
         /// asked; progress shows once it's taken longer than `slow`
         case asking(Date)
         case shown(String, Date)
-        /// can't be asked from here, or what came back can't be shown: no Retry
+        /// refused (not on its list), can't be asked from here, or what came back can't be shown: no Retry
         case cantShow(String)
         case failed(String)
         /// this device is offline, or no machine holding it is
@@ -274,7 +274,8 @@ struct SecretChip: View {
     /// the press shows at once; progress only after this
     static let slow: Duration = .milliseconds(400)
 
-    /// What an error from a reveal means for the chip.
+    /// What an error from a reveal means for the chip. Retry only where asking again can change the answer (offline,
+    /// 409, a timeout, core failing); a refusal (403: not on its list) says core's words with no button (loupe, [14173]).
     static func phase(after error: Error) -> Phase {
         switch error as? SecretReveal.Failure {
         case .offline:
@@ -282,6 +283,9 @@ struct SecretChip: View {
         case .cantSign(let why), .unreadable(let why):
             return .cantShow(why)
         case nil:
+            if let p = error as? VaultWrite.Problem, let status = p.status, (400..<500).contains(status), ![408, 429].contains(status) {
+                return .cantShow(p.message)
+            }
             let f = LoadFailure(error)
             return f.offline ? .offline(f.message) : .failed(f.message)
         }

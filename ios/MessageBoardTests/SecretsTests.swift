@@ -220,12 +220,20 @@ final class SecretPointerTests: XCTestCase {
             XCTAssertEqual(error as? SecretReveal.Failure, .offline)
             XCTAssertEqual(SecretChip.phase(after: error), .offline("No machine holding it is online."))
         }
-        SecretCore.answer = { _, _ in (403, ["error": ["code": "forbidden", "message": "you may not use OPENAI_KEY"]]) }
+        let refusal = "you're not on OPENAI_KEY's list: ask whoever stored it to add you"
+        SecretCore.answer = { _, _ in (403, ["error": ["code": "forbidden", "message": refusal]]) }
         do {
             _ = try await SecretReveal.reveal("OPENAI_KEY", api: api, ws: ws, sign: sign, wire: wire())
             XCTFail("403 is refused")
         } catch {
-            XCTAssertEqual(SecretChip.phase(after: error), .failed("you may not use OPENAI_KEY"))
+            XCTAssertEqual(SecretChip.phase(after: error), .cantShow(refusal), "a refusal: core's words, no Retry")
+        }
+        SecretCore.answer = { _, _ in (502, ["error": ["code": "bad_gateway", "message": "the node didn't answer"]]) }
+        do {
+            _ = try await SecretReveal.reveal("OPENAI_KEY", api: api, ws: ws, sign: sign, wire: wire())
+            XCTFail("502 fails")
+        } catch {
+            XCTAssertEqual(SecretChip.phase(after: error), .failed("the node didn't answer"), "asking again can work: Retry")
         }
         do {
             _ = try await SecretReveal.reveal("OPENAI_KEY", api: api, ws: ws, sign: { _ in throw DeviceKey.Problem.noEnclave }, wire: wire())
@@ -233,7 +241,10 @@ final class SecretPointerTests: XCTestCase {
         } catch {
             XCTAssertEqual(SecretChip.phase(after: error), .cantShow(DeviceKey.Problem.noEnclave.errorDescription!))
         }
-        XCTAssertEqual(SecretCore.asked.count, 2, "an ask that can't be signed isn't sent")
+        XCTAssertEqual(SecretCore.asked.count, 3, "an ask that can't be signed isn't sent")
+        XCTAssertEqual(SecretChip.phase(after: VaultWrite.Problem("slow", status: 429)), .failed("slow"))
+        XCTAssertEqual(SecretChip.phase(after: VaultWrite.Problem("This board can't reveal secrets yet.", status: 404)),
+                       .cantShow("This board can't reveal secrets yet."))
         XCTAssertEqual(SecretChip.phase(after: URLError(.notConnectedToInternet)), .offline("This device is offline."))
     }
 
@@ -358,7 +369,9 @@ final class SecretRenderTests: XCTestCase {
          "GRAFANA_TOKEN", .asking(Date())),
         (3, "james", "/secrets add STRIPE_KEY pointman://secret/STRIPE_KEY", "STRIPE_KEY",
          .shown("sk_live_EXAMPLEnotARealKey0000000000000000", Date())),
-        (4, "shipwright", "The deploy key is pointman://secret/HETZNER_SSH.", "HETZNER_SSH", .failed("you may not use HETZNER_SSH")),
+        (4, "shipwright", "The deploy key is pointman://secret/HETZNER_SSH.", "HETZNER_SSH",
+         .cantShow("you're not on HETZNER_SSH's list: ask whoever stored it to add you")),
+        (6, "rtx-render", "nixos's token: pointman://secret/NIXOS_DEPLOY", "NIXOS_DEPLOY", .failed("the node didn't answer")),
         (5, "nodemove", "nixos holds pointman://secret/NIXOS_TOKEN", "NIXOS_TOKEN", .offline("No machine holding it is online.")),
     ]
 
