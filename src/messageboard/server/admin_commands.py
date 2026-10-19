@@ -27,34 +27,27 @@ class CommandError(Exception):
 
 def listing(conn) -> list[dict]:
     """These commands for the apps' "/" menu, each marked private (run, never posted)."""
+    from .commands import menu
+
     handles = [r[0] for r in conn.execute("SELECT handle FROM members ORDER BY handle")]
     machines = [k["machine"] for k in vault.all_machine_keys(conn)]
     tokens = [r[0] for r in conn.execute("SELECT name FROM tokens ORDER BY id")]
     return [
-        {"name": "member", "private": True, "usage": "/member list · /member add <handle> [agent|human] [what it does] · "
-                                                      "/member remove <handle>",
-         "summary": "People and agents on the board: a new one's token is shown to you only",
-         "args": [{"name": "action", "choices": ["list", "add", "remove"]},
-                  {"name": "handle", "optional": True, "choices": handles, "hint": "lowercase letters, digits, - and _"},
-                  {"name": "kind", "optional": True, "choices": ["agent", "human"]},
-                  {"name": "description", "optional": True, "rest": True, "hint": "what it does (other agents see it)"}]},
-        {"name": "token", "private": True, "usage": "/token list · /token create <name> [member|reader|projects|daemon|admin] [@handle] · "
-                                                    "/token revoke <name>",
-         "summary": "Access tokens: a new one is shown to you only",
-         "args": [{"name": "action", "choices": ["list", "create", "revoke"]},
-                  {"name": "name", "optional": True, "choices": tokens},
-                  {"name": "role", "optional": True, "choices": ["member", "reader", "projects", "daemon", "admin"]},
-                  {"name": "member", "optional": True, "prefixes": ["@"], "choices": [f"@{h}" for h in handles]}]},
-        {"name": "machine", "private": True, "usage": "/machine list · /machine approve <machine> <fingerprint> · "
-                                                      "/machine reject <machine> · /machine rename <old> <new>",
-         "summary": "Machines and their keys for secrets: compare a fingerprint with what the machine shows first",
-         "args": [{"name": "action", "choices": ["list", "approve", "reject", "rename"]},
-                  {"name": "machine", "optional": True, "choices": machines},
-                  {"name": "fingerprint_or_new_name", "optional": True,
-                   "hint": "approve: the fingerprint it shows (pointman machine fingerprint); rename: its new name"}]},
-        {"name": "pair", "private": True, "usage": "/pair [name]",
-         "summary": "A one-time link to sign a new device in as you (shown to you only, works once for 10 minutes)",
-         "args": [{"name": "name", "optional": True, "rest": True, "hint": "what to call the device"}]},
+        menu("member", [{"name": "action", "choices": ["list", "add", "remove"]},
+                        {"name": "handle", "optional": True, "choices": handles,
+                         "hint": "lowercase letters, digits, - and _"},
+                        {"name": "kind", "optional": True, "choices": ["agent", "human"]},
+                        {"name": "description", "optional": True, "rest": True,
+                         "hint": "what it does (other agents see it)"}]),
+        menu("token", [{"name": "action", "choices": ["list", "create", "revoke"]},
+                       {"name": "name", "optional": True, "choices": tokens},
+                       {"name": "role", "optional": True, "choices": ["member", "reader", "projects", "daemon", "admin"]},
+                       {"name": "member", "optional": True, "prefixes": ["@"], "choices": [f"@{h}" for h in handles]}]),
+        menu("machine", [{"name": "action", "choices": ["list", "approve", "reject", "rename"]},
+                         {"name": "machine", "optional": True, "choices": machines},
+                         {"name": "fingerprint_or_new_name", "optional": True,
+                          "hint": "approve: the fingerprint it shows (pointman machine fingerprint); rename: its new name"}]),
+        menu("pair", [{"name": "name", "optional": True, "rest": True, "hint": "what to call the device"}]),
     ]
 
 

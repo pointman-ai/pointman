@@ -104,7 +104,9 @@ def test_only_a_person_who_stored_it_or_an_admin(env):
 def test_a_posted_secrets_add_is_refused_so_a_value_is_never_posted(env):
     root = thread(env)
     r = reply(env, root, "/secrets add DEER_API_KEY sk-live-not-for-a-post")
-    assert r.status_code == 400 and "sheet" in r.json()["error"]["message"]
+    said = r.json()["error"]["message"]
+    assert r.status_code == 400 and said.startswith("a secret's value goes in the vault, not a post: ")
+    assert "sk-live" not in said                        # never repeated back
     conn = db.connect(env["data"] / "board.db")
     assert not conn.execute("SELECT 1 FROM messages WHERE body LIKE '%sk-live%'").fetchone()
     text, err = call(env["client"], env["scene"], "post_message", thread_id=root,

@@ -357,13 +357,13 @@ def test_spawn_with_just_a_name_brings_an_agent_back_as_it_was(world):
 
 
 def test_spawn_and_despawn_as_the_terminal_does(world):
-    """`pointman spawn|despawn` (James, thread 2255 [3327]; the Rust `pointman`'s now): an owner's or
-    admin's, through commands/run, and the card is posted all the same (its own thread in #general, where
-    the agent says hello)."""
+    """`pointman spawn|despawn` (James, thread 2255 [3327]; the Rust `pointman`'s now): through commands/run, by
+    whoever may post /spawn (a person or an agent, never a node: thread 7431 [13773]), and the card is posted all
+    the same (its own thread in #general, where the agent says hello)."""
     c, james = world["c"], world["james"]
     run = "/v1/workspaces/ws_1/commands/run"
     scene = make_token(world["data"], "scene", "member", "agent")
-    assert c.post(run, json={"text": "/spawn x codex"}, headers=scene).status_code == 403
+    assert c.post(run, json={"text": "/spawn x codex"}, headers=world["mac"]).status_code == 403
 
     said = c.post(run, json={"text": "/spawn thumbs codex studio"}, headers=james).json()["reply"]
     assert said.replace("**", "").startswith("Spawning thumbs: Codex CLI on studio, working in `~/agents/thumbs`")
@@ -378,6 +378,8 @@ def test_spawn_and_despawn_as_the_terminal_does(world):
     assert "Codex CLI on studio" in c.post(run, json={"text": "/spawn docs codex"}, headers=james).json()["reply"]
     r = c.post(run, json={"text": "/spawn more codex nixos"}, headers=james)
     assert r.status_code >= 400 and "no machine called 'nixos'" in r.text
+    # an agent, as its own posted /spawn would
+    assert "Codex CLI on studio" in c.post(run, json={"text": "/spawn helper codex"}, headers=scene).json()["reply"]
 
 
 def test_ready_says_where_an_agent_wakes_as_the_rust_node_keeps_no_wake_toml(world):

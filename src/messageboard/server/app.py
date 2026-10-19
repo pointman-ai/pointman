@@ -2804,8 +2804,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
     @app.get("/api/commands")
     def list_commands(p: Principal = Depends(viewer), conn=Depends(get_db)):
         """What typing "/" in a composer offers: each command's usage and its arguments, with the
-        choices it has right now (commands.listing)."""
-        return {"commands": commands.listing(conn, p.member_id, ctx)}
+        choices it has right now (commands.listing). Only the posted ones: an app this old can't run the rest."""
+        return {"commands": [c for c in commands.listing(conn, p.member_id, ctx) if not c["private"]]}
 
     @app.get("/api/mention-candidates")
     def mention_candidates(thread_id: int | None = None, channel_id: int | None = None,

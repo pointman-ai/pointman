@@ -13,11 +13,11 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import agent_extensions, audit, board, db as core_db, decisions, ext_commands, github_watch, pins, replies, search as core_search, secret_access, secret_requests, spawning, thread_status
+from .. import agent_extensions, audit, board, commands as table, db as core_db, decisions, ext_commands, github_watch, pins, replies, search as core_search, secret_access, secret_requests, spawning, thread_status
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
-from .models import (Answer, AnswerOut, CommandResult, CommandRun, AnswerResult, AttachedFileOut, AuthorOut, ChannelChanges, ChannelOut, ChannelRead,
-                     CommandArgOut, CommandOut, DecisionOut, EditPost, InboxCount, InboxItem, InboxPage, InboxSeen,
+from .models import (Answer, AnswerOut, AnswerResult, AttachedFileOut, AuthorOut, ChannelChanges, ChannelOut, ChannelRead,
+                     DecisionOut, EditPost, InboxCount, InboxItem, InboxPage, InboxSeen,
                      LastPostOut, NeedsYouItem, NewChannel, NewDM, NewPost, NewThread, Page, PinOut, PostInThread,
                      PostOut, PresentOut, StatusLineOut, ProfileOut, ProfilePostOut, ProfileStatsOut, RankedHit, RankedOut,
                      ReactionOut, ReadThrough, RenditionOut, ReplyQuoteOut, SearchOut, Settle, SideFollowOut, SideOut,
@@ -271,9 +271,15 @@ def attachable(c: sqlite3.Connection, request: Request, w: Workspace, p, files: 
 def command(c: sqlite3.Connection, p, text: str, thread_id: int | None, channel_id: int,
             asked: dict | None = None, *, registry=None, workspace_id: int | None = None, ctx=None) -> int | None:
     """A post that's a command does that instead, as on every surface: `/spawn` and `/despawn`
-    (spawning.py), `/pin` and `/unpin` (pins.py), `/github watch` (github_watch.py), `/secrets allow|disallow`
-    (secret_access.py), `/agent` (agent_extensions.py). Returns the post it makes, or None for an ordinary
-    post. Inside the caller's transaction."""
+    (spawning.py), `/pin` and `/unpin` (pins.py), `/github watch` (github_watch.py), `/secrets allow|disallow` and
+    a sealed `/secrets add` (secret_access.py), `/agent` (agent_extensions.py), an extension's verb (ext_commands.py).
+    The commands the table marks private (/health, /member…) are run, not posted (v1/commands.py): one posted is
+    refused. Returns the post it makes, or None for an ordinary post. Inside the caller's transaction."""
+    first = (text or "").strip().split(maxsplit=1)[:1]
+    name = first[0][1:].lower() if first and first[0].startswith("/") else ""
+    if name != "secrets" and table.BY_NAME.get(name, {}).get("private"):
+        raise ApiError(400, "invalid_request", f"/{name} is run, not posted: the apps run it from the \"/\" menu, "
+                                               f"and `pointman {table.BY_NAME[name].get('cli', name)}` is the same")
     if spawning.parse_quietly(text) is not None:
         return spawning.run(c, p.member_id, text, thread_id=thread_id, channel_id=channel_id, ctx=ctx)
     if pins.parse(text) is not None:
@@ -1005,54 +1011,3 @@ def get_profile(handle: str, after: str | None = None, limit: int = Query(30, ge
                               else None)
                for r, o in zip(rows, posts_out(c, x, p.member_id, rows))],
         next=encode("post", rows[-1]["id"]) if more else None)
-
-
-@router.get("/workspaces/{ws}/commands", response_model=list[CommandOut], tags=["conversations"])
-def list_commands(request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
-                  c: sqlite3.Connection = Depends(conn)):
-    """What typing "/" in a composer offers: each command, its arguments, and the choices each has
-    now (the machines, folders and agents there are)."""
-    from .. import commands
-
-    from .. import admin_commands
-
-    listed = commands.listing(c, p.member_id, request.app.state.ctx, w.id)
-    if admin_commands.may(w.role, p.kind):          # a workspace's owners and admins: the admin commands too
-        listed += [agent_extensions.listing(c, _registry(request), w.id), *admin_commands.listing(c)]
-    if w.role != "guest":                           # each extension's own (/rota usage), where it's installed
-        listed = ext_commands.merged(listed, ext_commands.listing(_registry(request), c, w.id))
-    return [CommandOut(name=cmd["name"], usage=cmd["usage"], summary=cmd["summary"], private=cmd.get("private", False),
-                       extension=cmd.get("extension"), verbs=cmd.get("verbs"),
-                       args=[CommandArgOut(**{k: v for k, v in a.items() if k in CommandArgOut.model_fields})
-                             for a in cmd.get("args", [])])
-            for cmd in listed]
-
-
-@router.post("/workspaces/{ws}/commands/run", response_model=CommandResult, tags=["conversations"])
-def run_command(body: CommandRun, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
-                c: sqlite3.Connection = Depends(conn)):
-    """A private command (`private` in the "/" menu: /member, /token, /machine, /pair), run as you and
-    never posted (MB-224). Owners and admins, from an app; each change is in the audit. The reply can
-    hold a new token or a pairing link: show it to you, once. `/agent` runs here too, unposted, for
-    `pointman agent` (agent_extensions.py), and `/spawn` and `/despawn` for `pointman spawn|despawn`,
-    whose card is posted as ever (spawning.from_terminal)."""
-    from .. import admin_commands
-
-    if p.token_kind != "app" or not admin_commands.may(w.role, p.kind):
-        raise ApiError(403, "forbidden", "a workspace's owners and admins run these, from an app")
-    try:
-        if agent_extensions.parse(body.text) is not None:
-            with core_db.transaction(c):
-                return CommandResult(reply=agent_extensions.change(c, _registry(request), p, w.id,
-                                                                   *agent_extensions.parse(body.text)))
-        if spawning.parse_quietly(body.text) is not None:          # `pointman spawn|despawn`
-            with core_db.transaction(c):
-                reply, setup = spawning.from_terminal(c, p.member_id, body.text, request.app.state.ctx)
-            return CommandResult(reply=reply, setup=setup)
-    except board.BoardError as e:
-        raise ApiError(400, "invalid_request", str(e)) from None
-    try:
-        reply = admin_commands.run(c, p, w.id, body.text, request.app.state.ctx.base_url(request))
-    except admin_commands.errors() as e:
-        raise ApiError(400, "invalid_request", str(e)) from None
-    return CommandResult(reply=reply)

@@ -1502,8 +1502,9 @@ class CommandOut(BaseModel):
     usage: str
     summary: str
     args: list[CommandArgOut] = []
-    private: bool = Field(False, description="never posted: send it to POST …/commands/run, and show the answer "
-                                              "to the person who ran it only (MB-224: /member, /token, /machine, /pair)")
+    private: bool = Field(False, description="never posted: send it to POST …/commands/run (with `thread`, the one "
+                                              "it's typed in), and show its `reply` to the person who ran it only; a "
+                                              "post it makes shows in the thread as any does")
     extension: str | None = Field(None, description="an extension's own commands (MB-276): its id. Posted like any "
                                                     "command; its machine answers in the thread")
     verbs: list[dict] | None = Field(None, description="an extension's: each verb (the first argument), what it does, "
@@ -1511,11 +1512,16 @@ class CommandOut(BaseModel):
 
 
 class CommandRun(BaseModel):
-    text: str = Field(min_length=2, max_length=2000, examples=["/member add scene agent the virtual set"])
+    text: str = Field(min_length=2, max_length=2000, examples=["/member add scene agent the virtual set",
+                                                               "/pin https://example.com/spec Spec"])
+    thread: int | str | None = Field(None, examples=["thr_868"],
+                                     description="the thread it's run in (thr_… or its number): needed by one that acts "
+                                                 "in a thread (/pin, /github, /secrets allow, an extension's verb)")
 
 
 class CommandResult(BaseModel):
     reply: str = Field(description="markdown, for the person who ran it only (it can hold a new token)")
+    post: str | None = Field(None, examples=["post_1803"], description="the post it made in the thread, if it did")
     setup: dict | None = Field(None, description="`pointman spawn` from a profile whose dependencies need setting up: "
                                                  "{approval: \"apr_12\", for: [\"@james\"]}, the setup card it waits "
                                                  "on and whose it is (approvals.py)")
