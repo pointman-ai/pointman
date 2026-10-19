@@ -41,11 +41,12 @@ DRIVE_OPS = ("send", "read", "wait")
 DRIVER_SECONDS = 3600                     # a driver's time from the open, renewed by the node on each use
 # core's own commands to a node, sent only by its own routes (owners' devices only: here, permissions.py,
 # panes.py's) and only to a node bound to that machine, never claimed over HTTP: a terminal's, an answer's, a
-# permission rule's and a pane's. `device.` stays core's too, so no one queues a node a job by that name
-CORE_KINDS = ("terminal.", "session.", "permission.", "pane.", "device.")
+# permission rule's, a pane's and a secret shown in an app (v1/secrets.py's secret.reveal, which carries a seal
+# and a signature). `device.` stays core's too, so no one queues a node a job by that name
+CORE_KINDS = ("terminal.", "session.", "permission.", "pane.", "device.", "secret.")
 CORE_KINDS_SQL = ("(substr(kind, 1, 9) = 'terminal.' OR substr(kind, 1, 8) = 'session.'"
                   " OR substr(kind, 1, 11) = 'permission.' OR substr(kind, 1, 5) = 'pane.'"
-                  " OR substr(kind, 1, 7) = 'device.')")
+                  " OR substr(kind, 1, 7) = 'device.' OR substr(kind, 1, 7) = 'secret.')")
 KINDS = ("permission", "question")
 TERMINAL_KINDS = ("session", "shell")
 SEALED_KEY_BYTES = 32 + 12 + 32 + 16      # the vault's v1 seal of a 32-byte key: ephemeral key, nonce, key, tag

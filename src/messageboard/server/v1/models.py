@@ -1280,7 +1280,7 @@ class SecretVersionOut(BaseModel):
 
 
 class SecretLogOut(BaseModel):
-    action: str = Field(description="stored | saved | run | resealed | granted | ungranted | revoked")
+    action: str = Field(description="stored | saved | run | resealed | granted | ungranted | revoked | revealed")
     version: int | None = None
     by: str | None = Field(None, description="handle")
     machine: str | None = None
@@ -2283,6 +2283,19 @@ class DeviceSigned(BaseModel):
     signed: Signed = Field(description='op "device.join", with ws, device (the fingerprint of the device to let '
                                        'in), key (its key) and name; or "device.leave", with ws and device. No '
                                        "machine: it holds on every machine. Signed by one of your devices that's in")
+
+
+class SecretReveal(BaseModel):
+    """Show a vault item's value in the app that asks (thread 7431 [13773]): a machine that holds its seal opens
+    it and seals it again to `to`, a key only this app has. Core never sees the value."""
+    signed: Signed = Field(description='op "secret.reveal", with ws, name (the item\'s) and to (base64 of the app\'s '
+                                       "32-byte X25519 key to seal it to); machine left out or null, since core "
+                                       "picks it. Signed by one of your devices that's in")
+
+
+class SecretRevealed(BaseModel):
+    sealed: str = Field(description="the value sealed to `to` by the node, as it sent it: only the app opens it")
+    machine: str = Field(description="the machine whose node opened it")
 
 
 class QuestionAnswer(BaseModel):

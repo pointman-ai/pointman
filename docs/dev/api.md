@@ -390,6 +390,16 @@ POST /v1/workspaces/ws_1/threads/thr_1/posts  {"text": "/agent ux2 notes We ship
 | GET | `/api/vault/{name}` | member | | VaultItem (the last 500 log entries) |
 | POST | `/api/vault/{name}/revoke` | person | | `{ok, saved_at: ["path on machine (vN)"]}` |
 | DELETE | `/api/vault/{name}/access/{handle}` | person | | VaultItem |
+| POST | `/v1/workspaces/{ws}/secrets/{name}/reveal` | person, app | `{signed}` | `{sealed, machine}`. `403` not on its list, or the device isn't in; `404` no such item; `409` no holder online; `502` its node failed; `504` no answer in 15 s. |
+
+**Reveal** (thread 7431 [13773]): the app shows a vault item's value. `signed` is `{op: "secret.reveal", ws,
+name, to, ts, nonce}` from one of the person's devices that's in, `to` base64 of the app's own 32-byte X25519
+key (`machine` left null: core picks it). Core checks it as an approval's, takes the nonce once, and queues
+`secret.reveal` (one of core's own kinds, `terminals.CORE_KINDS`) to an approved machine holding the current
+version's seal whose node is on the stream: params `{name, secret, version, sealed, signed}`. The node opens
+its seal, seals the value to `to` and answers `{sealed}`, which core passes on as it came, then logs
+`revealed` (the person, the machine, the signing device's fingerprint) and audits `secret.reveal`. The job
+keeps only `{name, version}` afterwards.
 
 `MachineKey` = `{machine, status: approved | pending | changed, fingerprint,
 approved_fingerprint, sent_at, approved_at, approved_by}`.
