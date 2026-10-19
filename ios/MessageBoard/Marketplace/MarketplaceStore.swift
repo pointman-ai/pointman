@@ -31,6 +31,8 @@ final class MarketplaceStore {
     /// pages by `publisher/id`, once loaded
     private(set) var details: [String: Marketplace.Detail] = [:]
     private(set) var detailFailures: [String: String] = [:]
+    /// how many times `refresh()` asked again: a page showing reads itself again on each
+    private(set) var round = 0
     /// what's happening to an extension, by id: "Adding to the workspace…"
     private(set) var working: [String: String] = [:]
     /// how its last Install, Update or Remove went, by id, while it isn't working
@@ -52,6 +54,8 @@ final class MarketplaceStore {
 
     @ObservationIgnored private let fixed: Marketplace.Client?
     @ObservationIgnored private var searching: Task<Void, Never>?
+    /// pages loaded before the last `refresh()`, each read again when it next shows
+    @ObservationIgnored private var stale: Set<String> = []
     /// how long a follow waits between reads of the workspace's list, and how many reads
     @ObservationIgnored var followEvery: Duration = .seconds(3)
     @ObservationIgnored var followReads = 20
@@ -76,9 +80,18 @@ final class MarketplaceStore {
         }
     }
 
-    /// Searches again if the query changed since the list was answered (or nothing was asked yet).
-    func refreshIfNeeded() {
-        if answered != query.first || failure != nil { search() }
+    /// Everything again, as the index has it now (the manager showing again, or the app back in front: a release out
+    /// since it last asked, James, thread 9921 [14478]): Browse's list for the query in force, as many cards as it
+    /// showed, and the pages loaded, each read again when it shows (`round`). What's shown stays until the answers
+    /// come, and stays if the index doesn't answer.
+    func refresh() {
+        searching?.cancel()
+        let asked = query.first
+        let shown = answered == asked && failure == nil ? cards.count : 0
+        searching = Task { await load(asked, more: false, keeping: shown) }
+        guard !details.isEmpty else { return }
+        stale = Set(details.keys)
+        round += 1
     }
 
     /// The next page, if there is one and none is loading.
@@ -89,20 +102,29 @@ final class MarketplaceStore {
         await load(q, more: true)
     }
 
-    private func load(_ q: Marketplace.Query, more: Bool) async {
+    /// `keeping`: a refresh's, the cards the list showed, read again up to that many (the list doesn't shrink under
+    /// you) and kept if the index doesn't answer.
+    private func load(_ q: Marketplace.Query, more: Bool, keeping shown: Int = 0) async {
         loading = true
         defer { loading = false }
         do {
-            let page = try await client.page(q)
+            var page = try await client.page(q)
+            var items = page.items
+            while items.count < shown, let after = page.next {
+                var again = q
+                again.cursor = after
+                page = try await client.page(again)
+                items += page.items.filter { c in !items.contains { $0.path == c.path } }
+            }
             guard !Task.isCancelled, q.first == query.first || more else { return }
-            cards = more ? cards + page.items.filter { c in !cards.contains { $0.path == c.path } } : page.items
+            cards = more ? cards + items.filter { c in !cards.contains { $0.path == c.path } } : items
             next = page.next
             answered = q.first
             failure = nil
         } catch is CancellationError {
         } catch let e as URLError where e.code == .cancelled {
         } catch {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, shown == 0 else { return }
             if !more { cards = []; next = nil }
             answered = q.first
             failure = Self.words(error)
@@ -111,14 +133,17 @@ final class MarketplaceStore {
 
     // MARK: pages
 
-    /// An extension's page, from the index (again, with `fresh`).
+    /// An extension's page, from the index (again, with `fresh`, or loaded before the last `refresh()`).
     func detail(_ path: String, fresh: Bool = false) async {
-        guard fresh || details[path] == nil else { return }
+        guard fresh || details[path] == nil || stale.contains(path) else { return }
         let parts = path.split(separator: "/").map(String.init)
         guard parts.count == 2 else { return }
         do {
             details[path] = try await client.detail(parts[0], parts[1])
             detailFailures[path] = nil
+            stale.remove(path)
+        } catch is CancellationError {
+        } catch let e as URLError where e.code == .cancelled {
         } catch {
             detailFailures[path] = Self.words(error)
         }

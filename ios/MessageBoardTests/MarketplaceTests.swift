@@ -239,6 +239,36 @@ final class MarketplaceTests: XCTestCase {
         XCTAssertFalse(Marketplace.removable(github, in: list), "core's: nothing to remove from a machine")
     }
 
+    /// What the machines run, not the catalogue's newest (patchbay, thread 9921 [14484]): Dailies read "0.1.1 · Update to
+    /// 0.1.1" with mac-m4 on 0.1.0, and GitHub 0.1.0 with the machines on 0.6.1. A page's header says what's installed and
+    /// what's newer, and never offers an older release than the machines run (resolve: 0.4.1 in, the index at 0.4.0).
+    func testTheVersionShownIsTheOneInstalled() throws {
+        let list = try record("""
+        [{"id": "dailies", "name": "Dailies", "version": "0.1.1", "settings": {}, "kind": "extension", "state": "ready", "nodes": [{"node": "mac-m4", "machine": "mac-m4", "state": "running", "version": "0.1.0"}]},
+         {"id": "github", "name": "GitHub", "version": "0.1.0", "settings": {}, "kind": "extension", "state": "ready", "nodes": [{"node": "mac-m4", "machine": "mac-m4", "state": "running", "version": "0.6.1"}, {"node": "nixos", "machine": "nixos", "state": "running", "version": "0.6.1"}]},
+         {"id": "resolve", "name": "DaVinci Resolve", "version": "0.4.1", "settings": {}, "kind": "extension", "state": "ready", "nodes": [{"node": "mac-m4", "machine": "mac-m4", "state": "running", "version": "0.4.1"}]},
+         {"id": "cam", "name": "Camera", "version": "0.1.2", "settings": {}, "kind": "extension", "state": "ready", "nodes": [{"node": "mac-m4", "machine": "mac-m4", "state": "running"}]},
+         {"id": "linear", "name": "linear", "version": "1", "settings": {}, "kind": "mcp", "url": "https://mcp.linear.app/mcp", "scope": "all", "state": "ready"}]
+        """)
+        XCTAssertEqual(list.map(Marketplace.lowest), ["0.1.0", "0.6.1", "0.4.1", "0.1.2", "1"], "no node says: the catalogue's")
+        // the rows (here and Settings › Extensions) say the same, and nothing for core's own "1"
+        XCTAssertEqual(list.map(ExtensionList.version), ["0.1.0", "0.6.1", "0.4.1", "0.1.2", nil])
+
+        let dailies = try card("dailies", version: "0.1.1")
+        XCTAssertEqual(Marketplace.standing(dailies, in: list), .update(from: "0.1.0", to: "0.1.1"))
+        XCTAssertEqual(Marketplace.versions(dailies, Marketplace.standing(dailies, in: list)), ["0.1.0 installed", "0.1.1 available"])
+        let github = try card("github", version: "0.6.1")
+        XCTAssertEqual(Marketplace.versions(github, Marketplace.standing(github, in: list)), ["0.6.1 installed"])
+        let behind = try card("resolve", version: "0.4.0")
+        XCTAssertEqual(Marketplace.standing(behind, in: list), .installed("0.4.1"))
+        XCTAssertEqual(Marketplace.versions(behind, Marketplace.standing(behind, in: list)), ["0.4.1 installed"])
+        let ahead = try card("resolve", version: "0.4.2")
+        XCTAssertEqual(Marketplace.versions(ahead, Marketplace.standing(ahead, in: list)), ["0.4.1 installed", "0.4.2 available"])
+        // not installed: the index's newest, and nothing where it has none
+        XCTAssertEqual(Marketplace.versions(ahead, .available), ["0.4.2"])
+        XCTAssertEqual(Marketplace.versions(try card(version: ""), .available), [])
+    }
+
     func testVersionsInOrder() {
         XCTAssertTrue(Marketplace.older("0.9.0", than: "0.10.0"))
         XCTAssertFalse(Marketplace.older("0.10.0", than: "0.9.0"))
@@ -277,14 +307,18 @@ final class MarketplaceTests: XCTestCase {
 
     // MARK: the store, against a stand-in index
 
-    /// Answers like the stand-in: the fixture's cards, two a page, filtered by tier.
-    private func index(_ hits: Locked<[String]>) throws -> Marketplace.Client {
+    /// Answers like the stand-in: the fixture's cards, two a page, filtered by tier; with `versions`, newer releases of
+    /// some (by id), and with `down`, not at all.
+    private func index(_ hits: Locked<[String]>, versions: Locked<[String: String]>? = nil, down: Locked<Bool>? = nil) throws -> Marketplace.Client {
         let file = try XCTUnwrap(Bundle(for: MarketplaceTests.self).url(forResource: "marketplace-fixture", withExtension: "json"))
-        let raw = try XCTUnwrap((try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])?["extensions"]
-                                as? [[String: Any]])
+        let fixture = try XCTUnwrap((try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])?["extensions"]
+                                    as? [[String: Any]])
         return Marketplace.Client(base: URL(string: "https://market.invalid")!) { request in
             let url = request.url!
             hits.withLock { $0.append(url.path + (url.query.map { "?" + $0 } ?? "")) }
+            if down?.withLock({ $0 }) == true { throw URLError(.notConnectedToInternet) }
+            let newer = versions?.withLock { $0 } ?? [:]
+            let raw = fixture.map { e in newer[e["id"] as? String ?? ""].map { v in e.merging(["version": v]) { $1 } } ?? e }
             let q = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
             func value(_ n: String) -> String? { q.first { $0.name == n }?.value }
             let ok = HTTPURLResponse(url: url, statusCode: 200, httpVersion: nil, headerFields: nil)!
@@ -338,6 +372,101 @@ final class MarketplaceTests: XCTestCase {
         try await waitFor { store.answered != nil }
         XCTAssertEqual(store.failure, "The marketplace isn't reachable.")
         XCTAssertTrue(store.cards.isEmpty)
+    }
+
+    /// A refresh reads the list again, as far as it showed, and each page loaded when it next shows; with the index
+    /// away, what's shown stays (James, thread 9921 [14478]: resolve 0.3.0 here with 0.4.1 out).
+    func testARefreshReadsItAllAgain() async throws {
+        let hits = Locked<[String]>([])
+        let newer = Locked<[String: String]>([:])
+        let down = Locked(false)
+        let store = MarketplaceStore(client: try index(hits, versions: newer, down: down))
+        store.query.tiers = [.verified]
+        store.search()
+        try await waitFor { store.answered != nil }
+        await store.more()
+        await store.detail("lumen-dev/darksky")
+        XCTAssertEqual(store.details["lumen-dev/darksky"]?.card.version, "1.2.0")
+        XCTAssertEqual(store.round, 0)
+
+        newer.withLock { $0["darksky"] = "1.3.0" }
+        hits.withLock { $0 = [] }
+        store.refresh()
+        try await waitFor { store.cards.first?.version == "1.3.0" }
+        XCTAssertEqual(store.cards.map(\.id), ["darksky", "tickets", "fieldnotes", "sentry"], "as many as it showed")
+        XCTAssertNil(store.next)
+        XCTAssertEqual(store.round, 1)
+        XCTAssertEqual(store.details["lumen-dev/darksky"]?.card.version, "1.2.0", "the page as it was, until it shows")
+        await store.detail("lumen-dev/darksky")
+        XCTAssertEqual(store.details["lumen-dev/darksky"]?.card.version, "1.3.0")
+        await store.detail("lumen-dev/darksky")                        // once a refresh
+        XCTAssertEqual(hits.withLock { $0 }, ["/v1/marketplace/extensions?tier=verified",
+                                              "/v1/marketplace/extensions?tier=verified&cursor=2",
+                                              "/v1/marketplace/extensions/lumen-dev/darksky"])
+
+        // the index away: the list as it was, and nothing said
+        down.withLock { $0 = true }
+        hits.withLock { $0 = [] }
+        store.refresh()
+        try await waitFor { !hits.withLock { $0 }.isEmpty && !store.loading }
+        XCTAssertEqual(store.cards.count, 4)
+        XCTAssertNil(store.failure)
+        // nothing shown yet: a refresh is a search, and says why not
+        let empty = MarketplaceStore(client: try index(hits, down: down))
+        empty.refresh()
+        try await waitFor { empty.answered != nil }
+        XCTAssertNotNil(empty.failure)
+    }
+
+    /// The manager reads the marketplace, its page and the workspace's extensions again each time it shows, and when
+    /// the app comes back to the front with it open; closed, it reads nothing (James, thread 9921 [14478]).
+    func testTheManagerReadsAgainWhenItShowsAndWhenTheAppComesBack() async throws {
+        let hits = Locked<[String]>([])
+        let reads = Locked(0)                                           // core's list of the workspace's extensions
+        let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_market_again")
+        BoardV1.answer(api, with: BodyStub { method, path, _ in
+            if path.hasSuffix("/me") {
+                return (200, #"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#)
+            }
+            if method == "GET", path == "/v1/workspaces/ws_1/extensions" {
+                reads.withLock { $0 += 1 }
+                return (200, "[]")
+            }
+            return (404, #"{"error": {"code": "not_found", "message": "Not Found"}}"#)
+        })
+        let model = AppModel(api: api)
+        let store = MarketplaceStore(client: try index(hits))
+        func asked(_ path: String) -> Int { hits.withLock { $0.filter { $0 == path }.count } }
+        let list = "/v1/marketplace/extensions", page = "/v1/marketplace/extensions/lumen-dev/darksky"
+        func core() -> Int { reads.withLock { $0 } }
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        func manager() -> UIViewController {
+            UIHostingController(rootView: NavigationStack { ExtensionsManager(start: "lumen-dev/darksky", store: store) }.environment(model))
+        }
+
+        window.rootViewController = manager()
+        try await waitFor({ asked(list) == 1 && asked(page) >= 1 && core() == 1 }, seconds: 5)
+        let pageReads = asked(page)
+        NotificationCenter.default.post(name: AppActivity.becameActive, object: nil)     // back to the front
+        try await waitFor({ asked(list) == 2 && asked(page) == pageReads + 1 && core() == 2 }, seconds: 5)
+
+        window.rootViewController = UIViewController()                  // closed, then shown again
+        try await Task.sleep(for: .milliseconds(300))
+        window.rootViewController = manager()
+        try await waitFor({ asked(list) == 3 && core() == 3 }, seconds: 5)
+
+        window.rootViewController = UIViewController()
+        try await Task.sleep(for: .milliseconds(300))
+        let before = (asked(list), core())
+        NotificationCenter.default.post(name: AppActivity.becameActive, object: nil)
+        try await Task.sleep(for: .milliseconds(500))
+        XCTAssertEqual(asked(list), before.0, "closed: the app coming back reads nothing")
+        XCTAssertEqual(core(), before.1)
     }
 
     // MARK: installing, through core
@@ -599,6 +728,64 @@ final class MarketplaceTests: XCTestCase {
             let cards = ["spacesheep", "resolve"].compactMap { id in all.first { $0.card.id == id } }
             try await shoot("trust", ScrollView { VStack(spacing: Space.l) { ForEach(cards, id: \.card.id) { TrustCard(detail: $0) } }
                 .padding(Space.l) }.background(Color(uiColor: .systemBackground)), scheme: scheme)
+        }
+    }
+
+    /// The installed rows and a page's header, against a workspace whose machines run other versions than its catalogue
+    /// says (thread 9921 [14484]): Camera's node a release behind, GitHub's ahead of the catalogue, Rota on an older
+    /// version on one machine, Resolve newer than the index. iPhone, dark, as PNGs in MARKET_PROOF_DIR with `VERSIONS_TAG`
+    /// in their names (before, after). Skipped without it.
+    func testRenderInstalledVersions() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["MARKET_PROOF_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("MARKET_PROOF_DIR not set")
+        }
+        let tag = ProcessInfo.processInfo.environment["VERSIONS_TAG"] ?? "after"
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        MarketIndex.fill(try fixtureText())
+        URLProtocol.registerClass(MarketIndex.self)
+        defer { URLProtocol.unregisterClass(MarketIndex.self) }
+        let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_market_versions")
+        BoardV1.answer(api, with: StubTransport { _, path, _ in
+            if path.hasSuffix("/me") {
+                return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            }
+            if path.hasSuffix("/extensions") {
+                return (200, Data("""
+                [{"id": "cam", "name": "Camera", "version": "0.1.1", "settings": {}, "kind": "extension", "state": "ready",
+                  "source": {"repo": "pointman-ai/pointman-cam"}, "nodes": [{"node": "mac-m4", "machine": "mac-m4", "state": "running", "version": "0.1.0"}]},
+                 {"id": "github", "name": "GitHub", "version": "0.1.0", "settings": {}, "kind": "extension", "state": "ready",
+                  "source": {"repo": "pointman-ai/pointman-github"}, "nodes": [{"node": "mac-m4", "machine": "mac-m4", "state": "running", "version": "0.6.0"}, {"node": "nixos", "machine": "nixos", "state": "running", "version": "0.6.0"}]},
+                 {"id": "resolve", "name": "DaVinci Resolve", "version": "0.4.1", "settings": {}, "kind": "extension", "state": "ready",
+                  "source": {"repo": "pointman-ai/pointman-resolve"}, "nodes": [{"node": "mac-m4", "machine": "mac-m4", "state": "running", "version": "0.4.1"}]},
+                 {"id": "rota", "name": "Rota", "version": "0.13.0", "settings": {}, "kind": "extension", "state": "ready",
+                  "source": {"repo": "pointman-ai/pointman-rota"}, "nodes": [{"node": "mac-m4", "machine": "mac-m4", "state": "running", "version": "0.12.0"}, {"node": "nixos", "machine": "nixos", "state": "running", "version": "0.13.0"}]}]
+                """.utf8))
+            }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        let model = AppModel(api: api)
+        model.nodes = [NodeInfo(node: "mac-m4", machine: "mac-m4", via: "stream", online: true),
+                       NodeInfo(node: "nixos", machine: "nixos", via: "stream", online: true)]
+        await model.refreshExtensions()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.overrideUserInterfaceStyle = .dark
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let base = URL(string: "https://market.invalid")!
+        for (name, start) in [("installed", nil), ("page-rota", "pointman-ai/rota"), ("page-resolve", "pointman-ai/resolve")] as [(String, String?)] {
+            let store = MarketplaceStore(client: Marketplace.Client(base: base))
+            window.rootViewController = UIHostingController(rootView: NavigationStack {
+                ExtensionsManager(start: start, store: store).navigationTitle("Extensions").navigationBarTitleDisplayMode(.inline)
+            }.environment(model).lookScheme())
+            for _ in 0..<40 { try await Task.sleep(for: .milliseconds(100)) }
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            let url = dir.appendingPathComponent("iphone-\(name)-\(tag).png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
         }
     }
 

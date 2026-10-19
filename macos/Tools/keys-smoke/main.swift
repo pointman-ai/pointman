@@ -1802,7 +1802,8 @@ final class MarketSmoke: URLProtocol {
 
 /// The extensions manager by keys (James, thread 9921 [12540]; keyboard-only, 5179 [5994]): its panel opens typing into
 /// the search, Return opens the first result's page, I installs it through core, h goes back, T filters by tier, / is the
-/// search again, the website's link opens a page in the panel there is, and a community one installs nothing.
+/// search again, the website's link opens a page in the panel there is, and a community one installs nothing; with the
+/// app back in front, it reads everything again.
 @MainActor func marketplaceChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
     MarketSmoke.fill()
     URLProtocol.registerClass(MarketSmoke.self)
@@ -1929,6 +1930,21 @@ final class MarketSmoke: URLProtocol {
     check("⌫ on an installed one's page asks, and Return removes it from every machine", removeAsked != nil
           && posts().last == "POST /v1/workspaces/ws_1/extensions/pomodoro/uninstall" && window.attachedSheet == nil,
           "asked \(removeAsked != nil), posts \(posts()), sheet left \(window.attachedSheet != nil)")
+
+    // the app back in front (James, thread 9921 [14478]: resolve 0.3.0 in the panel with 0.4.1 out): the panel reads the
+    // marketplace's list, its page and the workspace's extensions again
+    func coreReads() -> Int { sent.withLock { $0.filter { $0.hasPrefix("GET") && $0.hasSuffix("/workspaces/ws_1/extensions") }.count } }
+    func indexReads(_ path: String) -> Int { MarketSmoke.lock.withLock { MarketSmoke.asked.filter { URL(string: $0)?.path == path }.count } }
+    let list = "/v1/marketplace/extensions", page = "/v1/marketplace/extensions/jdoe/pomodoro"
+    await settle(1.0)
+    let readsBefore = (coreReads(), indexReads(list), indexReads(page))
+    NotificationCenter.default.post(name: AppActivity.becameActive, object: NSApp)
+    for _ in 0..<20 where coreReads() == readsBefore.0 || indexReads(list) == readsBefore.1 || indexReads(page) == readsBefore.2 {
+        await settle(0.25)
+    }
+    check("the app back in front, the Extensions panel reads the marketplace, its page and the workspace's extensions again",
+          coreReads() > readsBefore.0 && indexReads(list) > readsBefore.1 && indexReads(page) > readsBefore.2,
+          "core \(readsBefore.0) → \(coreReads()), list \(readsBefore.1) → \(indexReads(list)), page \(readsBefore.2) → \(indexReads(page))")
 }
 
 /// The sidebar's panels (James, thread 5179 [12954]), in the main window: ⇧⌘X opens Extensions in a panel typing into its
