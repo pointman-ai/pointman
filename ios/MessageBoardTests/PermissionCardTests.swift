@@ -28,6 +28,37 @@ final class PermissionCardTests: XCTestCase {
         XCTAssertLessThan(PermissionCard.rank(approved), PermissionCard.rank(added))
     }
 
+    /// Approve's (or Not now's) first send got to core and only its answer was lost: Wire sent it again after the lost
+    /// connection, and the second met core's 409 ("that request isn't open any more"). As core has it now, decided as the
+    /// tap asked by you: done, with no line (approved, the card follows it); by someone else, or the other way, it was
+    /// decided before the tap (loupe, 1018 [14322]).
+    func testA409AfterALostConnectionWithYourDecisionIsDone() async {
+        func core(_ state: String, by: String?) -> BoardV1 {
+            var fields: [String: Any] = ["id": "perm_12", "rule": Self.request.rule, "list": "permissions.allow", "machine": "mac-m4",
+                                         "file": "~/.claude/settings.json", "why": "the Mac's terminal key", "state": state]
+            if let by { fields["decided_by"] = by }
+            let body = (try? JSONSerialization.data(withJSONObject: fields)) ?? Data()
+            return BoardV1(base: URL(string: "https://perm.invalid")!, token: "t-\(UUID().uuidString)",
+                           transport: StubTransport { method, path, _ in
+                               XCTAssertEqual("\(method) \(path)", "GET /v1/workspaces/ws_1/permissions/perm_12")
+                               return (200, body)
+                           })
+        }
+        let decided = "It was already decided before your tap."
+        for (state, approving) in [("approved", true), ("added", true), ("failed", true), ("declined", false)] {
+            let (now, line) = await PermissionCard.afterRefusal(Self.request, approving: approving, v1: core(state, by: "james"),
+                                                                 ws: "ws_1", me: "james")
+            XCTAssertEqual(now?.state, state)
+            XCTAssertNil(line, "\(state) after \(approving ? "Approve" : "Not now"), by you: done")
+        }
+        var (_, line) = await PermissionCard.afterRefusal(Self.request, approving: true, v1: core("approved", by: "sam"), ws: "ws_1", me: "james")
+        XCTAssertEqual(line, decided, "someone else's")
+        (_, line) = await PermissionCard.afterRefusal(Self.request, approving: true, v1: core("declined", by: "james"), ws: "ws_1", me: "james")
+        XCTAssertEqual(line, decided, "declined, and you tapped Approve")
+        (_, line) = await PermissionCard.afterRefusal(Self.request, approving: true, v1: core("open", by: nil), ws: "ws_1", me: "james")
+        XCTAssertEqual(line, "mac-m4 isn't taking permission rules right now.")
+    }
+
     /// core's `Permission`, as the generated client decodes it, becomes the card's request
     func testCoreShapeMaps() throws {
         let json = #"{"id":"perm_3","rule":"Bash(cargo test:*)","list":"permissions.allow","machine":"nixos","file":"~/.claude/settings.json","why":"run the node's tests","asked_by":"pm-cli","state":"failed","decided_by":"james","device":"293E-AB12","result":"settings.json isn't valid JSON"}"#

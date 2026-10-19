@@ -409,7 +409,8 @@ extension AppModel {
 
     /// Approve: the owner's check, then this device signs the card, then core runs the command's calls as you.
     /// Throws, in words, when it can't: expired, decided already, a card that isn't the one signed, the check
-    /// cancelled, or core's refusal (a device that isn't in).
+    /// cancelled, or core's refusal (a device that isn't in). Core's 409 for a card it now has approved is this
+    /// tap's own: its first send got there and only the answer was lost, so Wire sent it again (loupe, 1018 [14322]).
     func approve(_ a: Approval) async throws {
         if let why = ApprovalSigning.refusal(a) { throw VaultWrite.Problem(why) }
         guard let api, approvalsDeciding.insert(a.id).inserted else { return }   // one at a time, wherever it's pressed
@@ -424,6 +425,7 @@ extension AppModel {
             keepApproval(try await v1.approve(a.id, signed: signed, in: ws))
         } catch let e as BoardV1.Failure where e.status == 409 || e.status == 404 {
             await settle(a, v1: v1, ws: ws)
+            if approvals.first(where: { $0.id == a.id }).map(Self.approvedNow) == true { return }
             throw e
         } catch {
             if approvals.first(where: { $0.id == a.id })?.isPending ?? true { approvalsDecidedHere.remove(a.id) }
@@ -431,7 +433,8 @@ extension AppModel {
         }
     }
 
-    /// Deny: unsigned, with no check, as it grants nothing.
+    /// Deny: unsigned, with no check, as it grants nothing. Core's 409 for a card it now has denied is this tap's
+    /// own, sent again after a lost connection, as Approve's.
     func deny(_ a: Approval) async throws {
         guard a.isPending, let api, approvalsDeciding.insert(a.id).inserted else { return }
         defer { approvalsDeciding.remove(a.id) }
@@ -442,11 +445,17 @@ extension AppModel {
             keepApproval(try await v1.deny(a.id, in: ws))
         } catch let e as BoardV1.Failure where e.status == 409 || e.status == 404 {
             await settle(a, v1: v1, ws: ws)
+            if approvals.first(where: { $0.id == a.id })?.state == "denied" { return }
             throw e
         } catch {
             approvalsDecidedHere.remove(a.id)
             throw error
         }
+    }
+
+    /// Approved, its calls running or run: not a card another owner's choice closed (`done` with nothing approved).
+    static func approvedNow(_ a: Approval) -> Bool {
+        a.isApproved || (a.state == "done" && a.approvedAt != nil)
     }
 
     /// Decided or gone before the tap: the card as core has it now.

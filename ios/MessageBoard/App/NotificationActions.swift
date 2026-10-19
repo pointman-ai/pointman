@@ -135,6 +135,9 @@ enum NotificationActions {
                         + (a.text.map { ": “\($0)”" } ?? ".")
                 }
             case .deny(let approval):
+                // denied after all: its first send got there and only the answer was lost (Wire sent it again)
+                let v1 = BoardV1(api)
+                if let ws = try? await v1.workspace().id, (try? await v1.approval(approval, in: ws))?.state == "denied" { return }
                 content.title = "It wasn't denied"
                 content.body = "Tap to see it in the app."
                 content.userInfo = ["approval": approval]
