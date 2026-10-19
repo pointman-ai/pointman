@@ -108,6 +108,16 @@ const CORE_CALLS: &[(&str, &str)] = &[
     ("POST", "/v1/node/notes/"),
 ];
 
+/// And `GET /v1/node/messages/{id}`, for a post the extension made itself (its `files.publish` with a `post`,
+/// whose answer has the `message_id`): just its reactions, so a ✅ on a Resolve marker's post turns the marker
+/// green (James, thread 13661 [14154]). Any other id is a 404 without asking core.
+const OWN_POST: &str = "/v1/node/messages/";
+/// What of its own post an extension gets back.
+const OWN_POST_KEYS: &[&str] = &["id", "thread_id", "deleted", "reactions"];
+/// How many of each extension's posts the node keeps, newest, in `extension-posts/<id>.json` in its state folder
+/// (not the extension's own, which it can write).
+const OWN_POSTS_KEPT: usize = 5000;
+
 /// Uploads and publishing, for commands' outputs and extensions' `files.publish` (files.rs).
 pub trait Files: Send + Sync {
     /// `/v1/node/publish`'s payload with `file` (a local path) in place of `sha256`; every `file`
@@ -472,6 +482,29 @@ impl Extensions {
 
     fn ext_state(&self) -> PathBuf {
         self.opts.state_dir.join("extensions")
+    }
+
+    fn own_posts_file(&self, id: &str) -> PathBuf {
+        self.opts.state_dir.join("extension-posts").join(format!("{id}.json"))
+    }
+
+    /// The posts `id` made with `files.publish`, oldest first ([`OWN_POST`]).
+    fn own_posts(&self, id: &str) -> Vec<i64> {
+        let kept = read_json(&self.own_posts_file(id));
+        kept.as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default()
+    }
+
+    /// One more post of `id`'s, kept with its newest [`OWN_POSTS_KEPT`].
+    fn keep_own_post(&self, id: &str, message: i64) {
+        static ONE: Mutex<()> = Mutex::new(());
+        let _one = ONE.lock().unwrap();
+        let mut posts = self.own_posts(id);
+        if posts.contains(&message) {
+            return;
+        }
+        posts.push(message);
+        posts.drain(..posts.len().saturating_sub(OWN_POSTS_KEPT));
+        write_json(&self.own_posts_file(id), &json!(posts));
     }
 
     // ------------------------------------------------------------ which run here
@@ -1897,12 +1930,34 @@ impl NodeMethods for Extensions {
                     let mut roots: Vec<PathBuf> = manifest.permissions.folders.iter().map(|f| expand(f)).collect();
                     roots.push(self.ext_state().join(id));
                     let body = p.get("body").cloned().unwrap_or(p);
-                    files.publish(body, &roots).await.map_err(|e| format!("{e:#}"))
+                    let published = files.publish(body, &roots).await.map_err(|e| format!("{e:#}"))?;
+                    if let Some(message) = published.get("message_id").and_then(Value::as_i64) {
+                        self.keep_own_post(id, message);
+                    }
+                    Ok(published)
                 }
                 "core.call" => {
                     let m = p.get("method").and_then(Value::as_str).unwrap_or("GET").to_uppercase();
                     let full = p.get("path").and_then(Value::as_str).unwrap_or("");
                     let (path, query_string) = full.split_once('?').unwrap_or((full, ""));
+                    if let Some(message) =
+                        path.strip_prefix(OWN_POST).filter(|_| m == "GET").and_then(|n| n.parse::<i64>().ok())
+                    {
+                        if !self.own_posts(id).contains(&message) {
+                            let why = format!("{id} made no post {message}");
+                            return Ok(
+                                json!({"status": 404, "body": {"error": {"code": "not_found", "message": why}}}),
+                            );
+                        }
+                        let (status, body) = self.core("GET", path, Map::new(), None).await?;
+                        let body = match body {
+                            Value::Object(o) if status == 200 => Value::Object(
+                                o.into_iter().filter(|(k, _)| OWN_POST_KEYS.contains(&k.as_str())).collect(),
+                            ),
+                            other => other,
+                        };
+                        return Ok(json!({"status": status, "body": body}));
+                    }
                     let ok = CORE_CALLS.iter().any(|(cm, prefix)| *cm == m && path.starts_with(prefix))
                         && !path.contains("..");
                     if !ok {

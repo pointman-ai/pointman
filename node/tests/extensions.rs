@@ -49,6 +49,11 @@ params = { type = "object" }
 kind = "demo.secret"
 title = "Ask for a secret it may not have"
 params = { type = "object" }
+
+[[commands]]
+kind = "demo.posts"
+title = "Post, then read posts back"
+params = { type = "object" }
 "#;
 
 const SCRIPT: &str = r#"
@@ -74,6 +79,17 @@ for line in sys.stdin:
             send({"jsonrpc": "2.0", "id": 900, "method": "secret.get", "params": {"name": "other.thing"}})
             answer = json.loads(sys.stdin.readline())
             send({"jsonrpc": "2.0", "method": "done", "params": {"id": cid, "result": {"answer": answer}}})
+        elif p["kind"] == "demo.posts":
+            # a post through files.publish (unless told not to), then core.call for each path the test names
+            asks = [("files.publish", {"body": {"project": {"slug": "demo"}, "asset": {"path": "a.txt"},
+                                                "files": [{"role": "main", "sha256": "ab" * 32}],
+                                                "post": {"thread_id": 5}}})][:1 if p["params"].get("post", True) else 0]
+            asks += [("core.call", {"method": m, "path": path}) for m, path in p["params"]["calls"]]
+            answers = []
+            for n, (method, params) in enumerate(asks):
+                send({"jsonrpc": "2.0", "id": 910 + n, "method": method, "params": params})
+                answers.append(json.loads(sys.stdin.readline()))
+            send({"jsonrpc": "2.0", "method": "done", "params": {"id": cid, "result": {"answers": answers}}})
         else:
             send({"jsonrpc": "2.0", "method": "done",
                   "params": {"id": cid, "result": {"text": "echo", "kind": p["kind"], "params": p["params"]}}})
@@ -216,7 +232,9 @@ async fn an_extension_runs_and_its_jobs_are_done_and_reported() {
     let parts = health["parts"].as_array().unwrap();
     let demo = parts.iter().find(|p| p["id"] == "extension/demo").unwrap_or_else(|| panic!("{health}"));
     assert_eq!((demo["state"].as_str(), demo["version"].as_str()), (Some("ok"), Some("0.2.0")), "{demo}");
-    let fix = socket_op(&node.socket, json!({"id": 2, "op": "node.fix", "part": "extension/demo", "action": "restart"})).await;
+    let fix =
+        socket_op(&node.socket, json!({"id": 2, "op": "node.fix", "part": "extension/demo", "action": "restart"}))
+            .await;
     assert_eq!(fix["ok"], true, "{fix}");
     // and its status for the Python node's heartbeat, its credentials form with it (thread 1018 [4458])
     let got = socket_op(&node.socket, json!({"id": 3, "op": "node.extensions"})).await;
@@ -226,6 +244,81 @@ async fn an_extension_runs_and_its_jobs_are_done_and_reported() {
     // it runs without the node's token, from the newest version, with its log in its state folder
     assert!(dir.path("state/extensions/demo/extension.log").exists());
     assert!(!node.log_text().contains(TOKEN));
+}
+
+/// `demo.posts`, done: each answer the extension got, in order.
+async fn posts_job(
+    core: &mut Mock,
+    ctl: &tokio::sync::mpsc::UnboundedSender<Ctl>,
+    node: &Node,
+    rid: i64,
+    params: Value,
+) -> Value {
+    ctl.send(Ctl::Send(json!({"t": "command", "id": rid, "kind": "demo.posts", "params": params}))).unwrap();
+    let path = format!("/v1/node/requests/{rid}");
+    let done = core
+        .call(20.0, |f| f["path"] == path.as_str() && f["body"]["status"].is_string())
+        .await
+        .unwrap_or_else(|| panic!("no report:\n{}", node.log_text()));
+    assert_eq!(done["body"]["status"], "done", "{done}");
+    done["body"]["result"]["answers"].clone()
+}
+
+/// A post an extension made through `files.publish` it may read back with `core.call`, as its reactions alone (a ✅
+/// on a Resolve marker's post turns the marker green; James, thread 13661 [14154]), after the node restarts too. Any
+/// other post is a 404 that core is never asked, and other messages' paths are refused as before.
+#[tokio::test]
+async fn an_extension_reads_back_its_own_posts_and_no_others() {
+    let dir = Scratch::new("own");
+    setup(&dir);
+    let mut core = Mock::start(Opts::default()).await;
+    let node = start(&dir, &core);
+    let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+
+    let calls = json!([
+        ["GET", "/v1/node/messages/4301"],
+        ["GET", "/v1/node/messages/4302"],
+        ["GET", "/v1/node/messages/0"],
+        ["GET", "/v1/node/messages/4301/thread"],
+        ["DELETE", "/v1/node/messages/4301"]
+    ]);
+    let answers = posts_job(&mut core, &ctl, &node, 520, json!({"calls": calls})).await;
+    assert_eq!(answers[0]["result"]["message_id"], 4301, "{answers}");
+    let reactions = json!([{"emoji": "✅", "count": 1, "handles": ["james"], "mine": false}]);
+    let own = json!({"status": 200, "body": {"id": 4301, "thread_id": 5, "deleted": false, "reactions": reactions}});
+    assert_eq!(answers[1]["result"], own, "its own post, and only what it needs of it");
+    for (n, id) in [(2, 4302), (3, 0)] {
+        let missing = json!({"status": 404, "body": {"error": {"code": "not_found", "message": format!("demo made no post {id}")}}});
+        assert_eq!(answers[n]["result"], missing, "{answers}");
+    }
+    for n in [4, 5] {
+        let refused = answers[n]["error"]["message"].as_str().unwrap_or("");
+        assert!(refused.starts_with("demo may not call"), "{answers}");
+    }
+    let asked: Vec<String> = core
+        .history
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|f| f["path"].as_str().filter(|p| p.starts_with("/v1/node/messages/")).map(str::to_string))
+        .collect();
+    assert_eq!(asked, ["/v1/node/messages/4301"], "core is asked for its own post alone");
+    // kept in the node's state folder, not the extension's own
+    assert_eq!(std::fs::read_to_string(dir.path("state/extension-posts/demo.json")).unwrap(), "[4301]");
+    assert!(!dir.path("state/extensions/demo/extension-posts").exists());
+
+    // and after the node restarts, with nothing posted since
+    drop(node);
+    let node = start(&dir, &core);
+    let (_, _hello, _, ctl) = core.hello(10.0).await.expect("hello again");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran again:\n{}", node.log_text()));
+    let answers =
+        posts_job(&mut core, &ctl, &node, 521, json!({"post": false, "calls": [["GET", "/v1/node/messages/4301"]]}))
+            .await;
+    assert_eq!(answers[0]["result"], own, "{answers}");
 }
 
 /// `pointman-node update --kinds` changes the node's own kinds: its extensions' stay, and their next offer
@@ -409,7 +502,8 @@ async fn its_settings_are_a_file_of_its_own() {
     assert!(dir.path("state/extensions/settings-moved.json").exists());
 
     let health = socket_op(&node.socket, json!({"id": 9, "op": "node.health"})).await;
-    let stuck = health["parts"].as_array().unwrap().iter().find(|p| p["id"] == "extension_settings/open-design").cloned();
+    let stuck =
+        health["parts"].as_array().unwrap().iter().find(|p| p["id"] == "extension_settings/open-design").cloned();
     let stuck = stuck.unwrap_or_else(|| panic!("{health}"));
     let why = stuck["why"].as_str().unwrap();
     assert_eq!((stuck["state"].as_str(), stuck["needs"].clone()), (Some("failing"), json!([])), "{stuck}");
