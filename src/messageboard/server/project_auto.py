@@ -5,7 +5,7 @@ With a project's `auto` on:
   need closed is ready: `items.ready_at`, from the first time. A blocker reopened and closed again looks at its
   agents again, and the alerts themselves keep anyone from hearing twice.
 - **Who hears:** its doers, else its owner. Agents only: a person reads their own board.
-- **Once they're free:** an agent is free with no item in the project's active category (as its owner or a doer),
+- **Once they're free:** an agent is free with no task in the project's active category (as its owner or a doer),
   and no ready item there it was told about and hasn't moved since: it hears about one at a time. Each time it's
   free after a move of one of its items there, or something of its becomes ready, it hears about its oldest ready
   item it hasn't heard about yet. The rest wait their turn.
@@ -102,9 +102,11 @@ def assignees(conn, item_id: int) -> list[int]:
 
 
 def busy(conn, member_id: int, project_id: int) -> bool:
-    """Something of the agent's is in progress in the project (an item in its active category it owns or does), or
-    it was told an item there is ready and hasn't moved it since: it hears about one at a time."""
-    if conn.execute("""SELECT 1 FROM items i WHERE i.project_id = ? AND i.category = 'active'
+    """Something of the agent's is in progress in the project (a task in its active category it owns or does), or
+    it was told an item there is ready and hasn't moved it since: it hears about one at a time. Tasks only (James:
+    "no remaining in-progress tasks"): an active project is its own project_id, and an active epic is its tasks'
+    container, so their owner would never be free (shipwright, thread 14876 [15045]: AUTO's live check)."""
+    if conn.execute("""SELECT 1 FROM items i WHERE i.project_id = ? AND i.level = 'task' AND i.category = 'active'
                        AND (i.owner_id = ? OR i.id IN (SELECT item_id FROM item_people WHERE role = 'doer'
                                                        AND member_id = ?)) LIMIT 1""",
                     (project_id, member_id, member_id)).fetchone():

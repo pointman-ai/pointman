@@ -129,6 +129,27 @@ def test_it_waits_while_its_agent_has_something_in_progress(env):
     assert [(r, w) for r, w, _, _ in alerts(env)] == [(b1, ["scene"]), (b2, ["scene"])]
 
 
+def test_an_active_project_or_epic_it_owns_doesnt_keep_it_busy(env):
+    """Only tasks in progress keep an agent busy. The project is in itself (project_id is its own id), and the
+    live check's owner of the Active project never heard (shipwright, thread 14876 [15045]); an epic it owns
+    that's Building is the same."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    project(c, james)
+    assert c.patch(f"{BASE}/items/PFE", headers=james, json={"owner": "scene"}).status_code == 200
+    move(c, james, "PFE", "Active")
+    epic = c.post(f"{BASE}/items", headers=james, json={"level": "epic", "title": "Core", "parent": "PFE",
+                                                        "owner": "scene"}).json()["ref"]
+    move(c, james, epic, "Building")
+    holder = task(c, james, "Holder", owner="scene", parent=epic)
+    a = task(c, james, "Step 1", owner="scene", parent=epic)
+    b = task(c, james, "Step 2", owner="scene", parent=epic, needs=[a])
+    move(c, scene, holder, "In progress")
+    move(c, scene, a, "Done")
+    assert alerts(env) == []                         # the holder's in progress
+    move(c, scene, holder, "Done")
+    assert [(x, w) for x, w, _, _ in alerts(env)] == [(b, ["scene"])]
+
+
 def test_each_item_is_announced_once(env):
     """A blocker reopened and closed again, or more moves while its agent is free, say nothing new."""
     c, james, scene = env["client"], env["james"], env["scene"]

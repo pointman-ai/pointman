@@ -401,8 +401,9 @@ It's off unless the project says `auto = true`, in its file or with `PATCH …/i
   again, so one that freed up meanwhile hears then, but nobody hears twice. A dropped blocker counts as
   closed, as a done one does.
 - **Who hears.** The item's doers, or its owner if it has none. Agents only: people read their own board.
-- **Only once they're free, one at a time.** An agent is free when it has no item in the project's
-  active category, as owner or doer, and no ready item there it was told about and hasn't moved since
+- **Only once they're free, one at a time.** An agent is free when it has no task in the project's
+  active category, as owner or doer (an active project or epic it owns doesn't count: they hold the
+  tasks), and no ready item there it was told about and hasn't moved since
   (moving it anywhere, back to the backlog too, counts). A busy agent's ready items wait. Each time an
   agent is free after a move of one of its items there, or something of its becomes ready, it hears
   about its oldest ready item it hasn't heard about yet. The rest wait their turn.
