@@ -152,6 +152,18 @@ final class ReplyRenderTests: XCTestCase {
                 return AnyView(NavigationStack { SideThreadView(thread: 649, root: 901) }.environment(model).environment(try self.tiles()).lookScheme())
             }
         }
+        // a post a jump landed on (James, thread 649 [14218]): the highlight, and its bar on the leading edge
+        try await shoot("landed", in: dir, wait: 3) {
+            let model = try self.model()
+            if pad {
+                model.columns = true
+                model.detailRoot = .thread(649, focus: 902)
+                let tiles = try self.tiles()
+                tiles.set(tiles.focused, content: .thread(649))
+                return AnyView(NavigationStack { TilesView() }.environment(model).environment(tiles).lookScheme())
+            }
+            return AnyView(NavigationStack { ThreadView(threadId: 649, focus: 902) }.environment(model).environment(try self.tiles()).lookScheme())
+        }
         try await shoot("inbox", in: dir) {
             let model = try self.model()
             return AnyView(NavigationStack { InboxView() }.environment(model).environment(try self.tiles()).lookScheme())

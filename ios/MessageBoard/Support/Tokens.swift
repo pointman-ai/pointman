@@ -53,6 +53,8 @@ enum Fill {
     static let edge = 0.3
     /// a label's or a chip's background
     static let chip = 0.15
+    /// the post a jump landed on, as it lands: a flash of the highlight over it (LandedMark)
+    static let pulse = 0.28
 }
 
 /// Pointman's own light (brand v1: James, thread 7991 [8899]; tokens.css in the brand system), for the

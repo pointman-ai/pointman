@@ -122,9 +122,10 @@ struct PanelContent: Codable, Hashable {
     /// The list an Inbox panel shows; nil for any other kind.
     var shownList: PanelList? { kind == .inbox ? list ?? .inbox : nil }
 
-    /// What it's called and its icon before what's in it: an Inbox panel's list's (Needs you, Machines), else its kind's.
-    var label: String { shownList?.title ?? kind.title }
-    var symbol: String { shownList?.symbol ?? kind.symbol }
+    /// What it's called and its icon before what's in it: a side thread's (Replies.sideTitle), an Inbox panel's list's
+    /// (Needs you, Machines), else its kind's.
+    var label: String { root != nil ? Replies.sideTitle(by: nil) : shownList?.title ?? kind.title }
+    var symbol: String { root != nil ? Replies.sideSymbol : shownList?.symbol ?? kind.symbol }
 }
 
 struct Panel: Codable, Hashable, Identifiable {

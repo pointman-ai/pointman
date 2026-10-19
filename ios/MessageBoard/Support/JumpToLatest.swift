@@ -1,5 +1,89 @@
 import SwiftUI
 
+// MARK: - a jump to a post
+
+/// A jump to a post (James, thread 649 [14218]): a link (`pointman://thread/<id>?post=<id>`, a post's pill, a quote),
+/// Needs you, the inbox or a notification, each the same way: where the post is (AppModel.place), then each app's
+/// navigator shows it (the Mac's Navigator.go, AppModel.show on the iPad and iPhone), and the thread view showing it
+/// goes there and marks it. Each ask has its own number, so the thread on screen goes to its post on every ask: the
+/// same link clicked again after you'd scrolled away did nothing, its post unchanged. Shared with the Mac.
+struct PostJump: Equatable {
+    let thread: Int
+    let post: Int
+    /// the root of the side thread the post is in: its thread opens at the root, the side thread beside it at the post
+    var root: Int? = nil
+    /// the ask's number (PostJumps), and when it was made
+    var n = 0
+    var at = Date.distantPast
+
+    /// where it lands in the thread's main stream: the post, or the root of its side thread
+    var inThread: Int { root ?? post }
+}
+
+/// The asks to jump, one after another. A thread view (or side thread) on the latest's thread goes to its post when it
+/// comes; one opened by it opens at the post already, and a side thread opened by it lands as it appears (`fresh`).
+/// Observed.
+@MainActor @Observable final class PostJumps {
+    static let shared = PostJumps()
+    private(set) var latest: PostJump?
+    private var count = 0
+
+    @discardableResult func ask(_ jump: PostJump) -> PostJump {
+        count += 1
+        var asked = jump
+        asked.n = count
+        asked.at = Date()
+        latest = asked
+        return asked
+    }
+
+    /// The latest ask, if it's for this side thread and was made a moment ago: a side thread opened for it lands on its
+    /// post as it appears, and one opened later by hand doesn't.
+    func fresh(thread: Int, root: Int) -> PostJump? {
+        guard let j = latest, j.thread == thread, j.root == root, Date().timeIntervalSince(j.at) < 5 else { return nil }
+        return j
+    }
+}
+
+/// Where a jump lands in a thread view: the post it asked for and the ask, so the view goes there again on a new ask for
+/// the same post (its `.task(id:)`), once that post is loaded.
+struct JumpLanding: Equatable {
+    var post: Int?
+    var ask = 0
+}
+
+extension View {
+    /// The post a jump landed on (James, thread 649 [14218]): the highlighted look (the row's own `highlighted`) and a
+    /// 3 pt bar of the highlight on its leading edge, so which post it was is clear, and a flash of it as it lands
+    /// (`pulse`; none under Reduce Motion, which the view leaves it off for).
+    func landedMark(_ on: Bool, pulse: Bool) -> some View {
+        modifier(LandedMark(on: on, pulse: pulse))
+    }
+}
+
+private struct LandedMark: ViewModifier {
+    let on: Bool
+    let pulse: Bool
+
+    func body(content: Content) -> some View {
+        content
+            .overlay {
+                if on { Tone.highlight.opacity(pulse ? Fill.pulse : 0).allowsHitTesting(false).accessibilityHidden(true) }
+            }
+            .overlay(alignment: .leading) {
+                if on { Rectangle().fill(Tone.highlight).frame(width: 3).allowsHitTesting(false).accessibilityHidden(true) }
+            }
+    }
+}
+
+/// A jump's post as it lands: a flash of 0.6 s (up, then down), and how its mark goes once you've moved on.
+enum Landed {
+    static let rise = Animation.easeIn(duration: 0.15)
+    static let held = Duration.milliseconds(150)
+    static let fall = Animation.easeOut(duration: 0.45)
+    static let fade = Animation.easeOut(duration: 0.35)
+}
+
 extension View {
     /// A thread that wasn't fetched ahead is laid out empty, and its posts then arrived below the
     /// window, leaving it blank until you scrolled (thread 1018): once they're in, start at the

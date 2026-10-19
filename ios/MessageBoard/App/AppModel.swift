@@ -252,6 +252,8 @@ final class AppModel {
 
     /// "Moved to james.pointman.network" after following the board to its new address.
     var notice: String?
+    /// each side thread's root's poster, by root, as the side thread loaded it: its name before its thread has loaded
+    var sideRoots: [Int: String] = [:]
     /// The terminal open now (Support/Terminals.swift): one at a time, in a sheet on the iPhone and
     /// iPad, a pane on the Mac. It stays open with the sheet put away, under a live banner.
     var terminal: TerminalSession?
@@ -1351,6 +1353,7 @@ final class AppModel {
     // MARK: navigation
 
     func open(_ route: Route, in tab: Tab? = nil) {
+        if case .thread(let id, let focus?) = route { return show(PostJump(thread: id, post: focus), in: tab) }   // a jump
         #if os(iOS)
         if columns { return show(route, from: tab) }
         // in its tab if that's one of yours; else where you are: the list's sheet in front, or the tab
@@ -1382,6 +1385,8 @@ final class AppModel {
             sidebarPick = .channel(id)
             detailRoot = focus.map { .thread($0) }
             detailPath = []
+        case .thread(let id, let focus?):         // a jump: its post's thread goes there, the one on screen too
+            show(PostJump(thread: id, post: focus), in: tab)
         case .thread:
             detailRoot = route
             detailPath = []
@@ -1447,40 +1452,91 @@ final class AppModel {
             .map { BoardLinks.Place(title: $0.title, channel: $0.channelId) }
     }
 
-    /// Opens a link's route. A link to a post (messageboard://message/1893) opens its thread at it:
-    /// core takes a thread's id for a thread, so the post's thread is asked for first.
+    /// Opens a link's route. A link to a post (`pointman://thread/40?post=1170`, messageboard://message/1893) is a jump
+    /// to it (PostJump): where it is first (core takes a thread's id for a thread), then its thread at it.
     func openLink(_ route: Route, in tab: Tab? = nil) {
-        guard case .thread(let id, let focus) = route, focus == id else {
+        guard case .thread(let id, let focus?) = route else {
             engagements.note(route, .link)
             return open(route, in: tab)
         }
         Task {
-            guard let thread = await threadOfPost(id) else { return }
-            engagements.note(.thread(thread), .link)
-            open(.thread(thread, focus: id), in: tab)
+            guard let jump = await place(of: focus, thread: focus == id ? nil : id) else { return }
+            engagements.note(.thread(jump.thread), .link)
+            show(jump, in: tab)
         }
     }
 
-    /// A push notification tapped: its thread, in the Board, opened from a push (the engagement log).
+    /// A push notification tapped: its thread, in the Board, opened from a push (the engagement log), at its post.
     func openFromPush(_ route: Route) {
         engagements.note(route, .push)
-        open(route, in: .board)
+        guard case .thread(let id, let focus?) = route else { return open(route, in: .board) }
+        Task {
+            guard let jump = await place(of: focus, thread: id) else { return open(.thread(id), in: .board) }
+            show(jump, in: .board)
+        }
     }
 
-    /// The thread a post is in, for a link to the post ("[1893]", messageboard://message/1893), on every
-    /// device and from Today. Nil, saying so, when core can't give it: the post's number opened as a thread
+    /// A side thread's name (Replies.sideTitle): whose post it's on, from its thread as the app has it, else as the side
+    /// thread itself loaded it (`sideRoots`).
+    func sideTitle(thread: Int, root: Int) -> String {
+        Replies.sideTitle(by: threadCache[thread]?.posts.first { $0.id == root }?.author?.handle ?? sideRoots[root])
+    }
+
+    /// Where a post is, for a jump to it (PostJump): its thread, and the side thread it's in. From what the app has when
+    /// that's the post in its thread's main stream, else from core, on every device and from Today. Nil, saying so in
+    /// one plain line, when core hasn't it for you (deleted, or not yours to see): a post's number opened as a thread
     /// was "cannot load" for a thread that isn't there (shipwright, thread 1018 [8900]).
-    func threadOfPost(_ id: Int) async -> Int? {
+    func place(of post: Int, thread: Int? = nil) async -> PostJump? {
+        if let thread, let m = threadCache[thread]?.posts.first(where: { $0.id == post }), m.sideOf == nil {
+            return PostJump(thread: thread, post: post)
+        }
         guard let api else { return nil }
         do {
-            let post = try await api.message(id)
-            return post.threadId ?? post.id
-        } catch let failure as BoardV1.Failure where failure.status == 404 {
-            notice = "Couldn't find post \(id)"
+            let m = try await api.message(post)
+            return PostJump(thread: m.threadId ?? m.id, post: post, root: m.sideOf)
+        } catch let failure as BoardV1.Failure where failure.status == 404 || failure.status == 403 {
+            notice = "Post \(post) isn't there: it was deleted, or isn't yours to see"
         } catch {
-            notice = LoadFailure.line("Couldn't open post \(id)", error)
+            notice = LoadFailure.line("Couldn't open post \(post)", error)
         }
         return nil
+    }
+
+    /// A jump's post on screen (PostJumps), as every link, Needs you, the inbox and a notification show one: the thread
+    /// already on screen goes there itself (in the iPad's tiles, or on top of the iPhone's stack), else its thread opens
+    /// at it; a side thread's post with its side thread beside the thread, or pushed in on it on the iPhone.
+    func show(_ jump: PostJump, in tab: Tab? = nil) {
+        let jump = PostJumps.shared.ask(jump)
+        let side = jump.root.map { Route.side(jump.thread, root: $0) }
+        #if os(iOS)
+        if columns {
+            detailRoot = .thread(jump.thread, focus: jump.inThread)
+            detailPath = []
+            if let root = jump.root {        // once its thread's tile is placed, beside it
+                Task {
+                    try? await Task.sleep(for: .milliseconds(100))
+                    NotificationCenter.default.post(name: .openSideThread, object: SideRef(thread: jump.thread, root: root))
+                }
+            }
+            return
+        }
+        let stack = tab.flatMap { tabs.contains($0) ? $0 : nil } ?? listSheet ?? self.tab
+        if let tab, tabs.contains(tab) { listSheet = nil; self.tab = tab }
+        #else
+        let stack = tab ?? self.tab
+        self.tab = stack
+        #endif
+        switch paths[stack]?.last {
+        case .side(let t, let r)? where t == jump.thread && (r == jump.root || jump.root == nil):
+            break        // its side thread on top goes there itself, or back to its thread for one in the main stream
+        case .side(let t, _)? where t == jump.thread:
+            if let side { paths[stack, default: []].append(side) }     // another side thread of the thread under it
+        case .thread(let t, _)? where t == jump.thread:
+            if let side { paths[stack, default: []].append(side) }
+        default:
+            paths[stack, default: []].append(.thread(jump.thread, focus: jump.inThread))
+            if let side { paths[stack, default: []].append(side) }
+        }
     }
 
     /// The board's own links: pointman:// as core will write them (MB-119), and messageboard:// and

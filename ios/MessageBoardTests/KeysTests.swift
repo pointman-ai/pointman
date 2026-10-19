@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 135)
+        XCTAssertEqual(keys.actions.count, 136)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -119,6 +119,8 @@ final class KeysTests: XCTestCase {
             "list.deny": ["delete"],
             // replies and side threads (docs/dev/replies.md): ↩ replies in the side thread, Q quotes in the thread, F follows
             "post.quote": ["q"], "post.follow": ["f"], "list.followed": ["f"],
+            // from a side thread's panel to the post it's on, in the thread (James, thread 649 [14224]): u for up
+            "thread.side_root": ["opt+cmd+u"],
             // the extensions manager (thread 9921): Neovim's moves, I installs, U updates, dd removes, T C S filter and sort
             "extensions.next": ["j", "down"], "extensions.previous": ["k", "up"], "extensions.first": ["g>g", "home"],
             "extensions.last": ["shift+g", "end"], "extensions.open": ["l", "enter"], "extensions.back": ["h", "left"],

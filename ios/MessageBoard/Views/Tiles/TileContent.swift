@@ -93,7 +93,7 @@ enum TileTitles {
     static func title(_ content: PanelContent?, model: AppModel) -> String {
         guard let content else { return "New panel" }
         switch content.kind {
-        case .thread where content.root != nil: return "Side thread"
+        case .thread where content.root != nil: return model.sideTitle(thread: content.thread ?? 0, root: content.root ?? 0)
         case .thread: return content.thread.map { model.knownThread($0)?.title ?? "Thread \($0)" } ?? "Thread"
         case .file, .artifact: return content.title ?? content.asset.map { "\(content.kind.title) \($0)" } ?? content.kind.title
         case .page: return content.url.flatMap { URL(string: $0)?.host() } ?? content.kind.title

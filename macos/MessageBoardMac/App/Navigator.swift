@@ -36,7 +36,7 @@ final class Navigator {
     var thread: Int?
     /// the card open beside a project's board (its item's id)
     var item: String?
-    /// a post to scroll to and highlight in the open thread
+    /// the post the open thread opens at, when a jump opened it (PostJump; the thread on screen takes a jump from PostJumps)
     var focus: Int?
     var detailPath: [Route] = []
     /// Pages open above threads, by thread (James, 1018 [2376]): a Spacesheep page or one of our
@@ -81,10 +81,10 @@ final class Navigator {
     /// The open thread's posts should take the keys, the newest selected (⇧Tab in the reply box,
     /// → in the list, ⌥⌘↑): PostKeys.swift.
     var postsFocus = false
-    /// The thread a post is in (the app sets it to AppModel.threadOfPost): a link to a post opens that
-    /// thread at it, since core takes a thread's id for a thread. Unset, a post's number opened as a thread
+    /// Where a post is, in a thread or not (the app sets it to AppModel.place): a link to a post jumps there, since core
+    /// takes a thread's id for a thread and the post can be in a side thread. Unset, a post's number opened as a thread
     /// that isn't there (thread 1018 [8900]).
-    @ObservationIgnored var threadOf: ((Int) async -> Int?)?
+    @ObservationIgnored var placeOf: ((_ post: Int, _ thread: Int?) async -> PostJump?)?
     /// A terminal's link followed (`pointman://terminal/term_42`, a Needs you record's button; the app sets it):
     /// the terminal where this app has it, else why it can't.
     @ObservationIgnored var terminalLink: ((String) -> Void)?
@@ -121,7 +121,42 @@ final class Navigator {
         }
     }
 
+    /// A thread in the focused panel's place (or the panel showing it focused); at `focus`, a jump to that post.
     func show(thread id: Int, focus: Int? = nil) {
+        if let focus { return go(PostJump(thread: id, post: focus)) }
+        place(thread: id, focus: nil)
+    }
+
+    /// A jump to a post (PostJump; James, thread 649 [14218]), as every link, Needs you, the inbox and a notification ask
+    /// one: the panel showing its thread focused, or its thread opened where threads open, at the post and marked; a side
+    /// thread's post with the side thread beside it, at the post. The thread on screen goes there on every ask.
+    func go(_ jump: PostJump) {
+        let jump = PostJumps.shared.ask(jump)
+        // from its side thread's panel to the thread itself (its root's line, ⌥⌘U, a link there): the panel showing the
+        // thread, else one beside; Panels.show leaves a side thread's panel focused for its own thread
+        if let side = panels.focusedPanel?.content, side.root != nil, side.thread == jump.thread, jump.root != side.root {
+            if let main = panels.tree.leaves.first(where: { $0.content == .thread(jump.thread) }) {
+                panels.focus(main.id)
+            } else {
+                withAnimation(.snappy(duration: 0.2)) { panels.open(.thread(jump.thread), from: panels.focused) }
+            }
+        } else if thread == jump.thread {
+            panels.show(thread: jump.thread)     // the panel showing it focused, as a new `thread` has PanelsView do
+        }
+        place(thread: jump.thread, focus: jump.inThread)
+        if let root = jump.root {
+            NotificationCenter.default.post(name: .openSideThread, object: SideRef(thread: jump.thread, root: root))
+        }
+    }
+
+    /// The focused side thread's post, in its thread (its root's line, keys.toml's thread.side_root): a jump there.
+    @discardableResult func goToSideRoot() -> Bool {
+        guard let content = panels.focusedPanel?.content, let thread = content.thread, let root = content.root else { return false }
+        go(PostJump(thread: thread, post: root))
+        return true
+    }
+
+    private func place(thread id: Int, focus: Int?) {
         // a click on a thread not on screen yet: its PERF line runs from here (MB-307)
         if !panels.tree.leaves.contains(where: { $0.content?.thread == id }) {
             Perf.start("thread-\(id)")
@@ -226,11 +261,11 @@ final class Navigator {
                .first(where: { $0.name == "thread" })?.value.flatMap(Int.init) {
             route = .asset(id, seek: seek, version: version, thread: thread)
         }
-        if case .thread(let id, let focus) = route, focus == id {      // a post: its thread first, never its number
+        if case .thread(let id, let focus?) = route {     // a post: where it is first (a side thread?), never its number
             Task {
-                guard let thread = await threadOf?(id) else { return }
-                engagements?.note(.thread(thread), .link)
-                open(.thread(thread, focus: id))
+                guard let jump = await placeOf?(focus, focus == id ? nil : id) else { return }
+                engagements?.note(.thread(jump.thread), .link)
+                go(jump)
             }
             return true
         }

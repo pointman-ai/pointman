@@ -90,6 +90,16 @@ enum Replies {
     static func merged(_ loaded: [Message], with arrived: [Message]) -> [Message]? {
         LivePosts.merged(loaded, with: arrived)
     }
+
+    /// A side thread's name, one look for it everywhere (James, thread 649 [14224]): its panel's strip and tile, the
+    /// top of it, the iPhone's title. Whose post it's on: "Side thread · @loupe's post".
+    static func sideTitle(by handle: String?) -> String {
+        guard let handle, !handle.isEmpty else { return "Side thread" }
+        return "Side thread · @\(handle)'s post"
+    }
+
+    /// A side thread's symbol, wherever it's named: two bubbles, where a thread has one.
+    static let sideSymbol = "bubble.left.and.bubble.right"
 }
 
 /// Why something's in your inbox (docs/dev/replies.md: mention, dm, reply, side, needs), as its row says it.
@@ -161,6 +171,39 @@ struct ReplyQuoteLine: View {
         .accessibilityLabel(Replies.quoteLabel(quote))
         .accessibilityHint("Goes to that post")
         .accessibilityIdentifier("reply-quote")
+    }
+}
+
+/// The top of a side thread: the post it's on, as a quote's line (ReplyQuoteLine's look, with its poster's face). A
+/// click or tap goes to that post in the thread itself, marked as a jump marks it (James, thread 649 [14224]); `keys`,
+/// the Mac's key for it, beside it.
+struct SideRootLine: View {
+    let root: Message
+    var keys = ""
+    var onTap: () -> Void = {}
+
+    var body: some View {
+        let quote = Replies.quote(of: root)
+        Button(action: onTap) {
+            HStack(spacing: 6) {
+                RoundedRectangle(cornerRadius: 1).fill(.tertiary).frame(width: 2, height: 16)
+                Avatar(member: root.author, size: 16)
+                (Text(quote.name).fontWeight(.semibold).foregroundStyle(.secondary)
+                 + Text("  " + Replies.quoteText(quote)).foregroundStyle(.tertiary))
+                    .lineLimit(1).truncationMode(.tail)
+                Spacer(minLength: 4)
+                Image(systemName: "arrow.up.forward").font(.caption2.weight(.semibold)).foregroundStyle(.tertiary)
+                if !keys.isEmpty { Text(keys).font(.caption2.monospaced()).foregroundStyle(.tertiary) }
+            }
+            .font(.footnote)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain).clickable()
+        .help(keys.isEmpty ? "Go to \(quote.name)'s post in the thread" : "Go to \(quote.name)'s post in the thread (\(keys))")
+        .accessibilityLabel("Side thread on \(quote.name)'s post: \(Replies.quoteText(quote))")
+        .accessibilityHint("Goes to that post in the thread")
+        .accessibilityIdentifier("side-root")
     }
 }
 

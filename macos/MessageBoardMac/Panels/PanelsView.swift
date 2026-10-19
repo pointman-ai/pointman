@@ -186,7 +186,7 @@ enum PanelTitles {
     static func title(_ content: PanelContent?, model: AppModel) -> String {
         guard let content else { return "New panel" }
         switch content.kind {
-        case .thread where content.root != nil: return "Side thread"
+        case .thread where content.root != nil: return model.sideTitle(thread: content.thread ?? 0, root: content.root ?? 0)
         case .thread: return content.thread.map { model.knownThread($0)?.title ?? "Thread \($0)" } ?? "Thread"
         case .file, .artifact: return content.title ?? content.asset.map { "\(content.kind.title) \($0)" } ?? content.kind.title
         case .terminal:
@@ -325,7 +325,7 @@ private struct PanelFrame: View {
                 .foregroundStyle(focused ? Tone.ink : .secondary)
                 .frame(minWidth: 16, minHeight: 16)
                 .background(RoundedRectangle(cornerRadius: 4).fill(focused ? AnyShapeStyle(Tone.working) : AnyShapeStyle(Color.primary.opacity(0.08))))
-            Image(systemName: panel.content?.kind.symbol ?? "plus.square.dashed").foregroundStyle(.secondary)
+            Image(systemName: panel.content?.symbol ?? "plus.square.dashed").foregroundStyle(.secondary)
             Text(PanelTitles.title(panel.content, model: model)).font(.callout.weight(.semibold)).lineLimit(1)
             if let sub = PanelTitles.subtitle(panel.content, model: model) {
                 Text(sub).font(.callout).foregroundStyle(.secondary).lineLimit(1)
@@ -779,7 +779,7 @@ private struct PanelMoveOverlay: View {
         let m = panels.moving
         if let id = m.panel, let p = panels.tree.panel(id), let from = frames[id] {
             let title = PanelTitles.title(p.content, model: model)
-            let symbol = p.content?.kind.symbol ?? "plus.square.dashed"
+            let symbol = p.content?.symbol ?? "plus.square.dashed"
             let width = min(from.width, 300)
             ZStack(alignment: .topLeading) {
                 if let t = m.target, let f = frames[t.panel] {

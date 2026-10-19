@@ -28,6 +28,10 @@ struct SplitView: View {
                     .navigationDestination(for: Route.self) { RouteView(route: $0) }
             }
             .onChange(of: model.detailRoot, initial: true) { _, root in place(root) }
+            // a jump (PostJump): its thread's tile, each time, though `detailRoot` is the same as the last one's
+            .onChange(of: PostJumps.shared.latest) { _, jump in
+                if let jump { withAnimation(TilesView.spring) { tiles.show(jump: jump) } }
+            }
             // A terminal shown outside the tiles (a machine's row, an agent's session from its thread or profile, a
             // question's card, the banner's Show, a terminal's link) goes in a terminal tile, as one opened in a tile
             // does: the columns have no terminal sheet (James, 5179 [10123]). Initial too: a sheet up as the window
