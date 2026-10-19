@@ -134,3 +134,11 @@ listing the 8 MiB chunks that have landed (written after their bytes are synced,
 - **Landing:** the partial is renamed to `<inbox>/<into>/<name>`. A file there already with the same sha256 is
   left as it is (done, nothing fetched); a different one is kept, and the new one is `<stem> (2).<ext>`.
 - **Room:** D needs the size plus 10 GB free (`min_free_gb`), checked before the first byte.
+
+## Checks
+
+| What | Where | Covers |
+|---|---|---|
+| Two nodes in one test | `node/src/deliveries.rs` tests (`cargo test --bin pointman deliveries`) | 48 MiB over local iroh on 2 × 4 streams; the sender's node dropped mid-transfer and back at the same address with its kept offers; a fetch stopped halfway carrying on from its list; a bad checksum throwing the partial away; another key, a changed file and no room refused; ranges from an HTTP server as from core; names and folders kept in the inbox |
+| The whole chain | `node/scripts/e2e_deliveries.py` | a local core and three nodes: `push --to @editor` direct (held on both machines, `/media` 404, the post naming @editor), and `push --to d2` with D2's iroh off by the relay (4 jobs, the blob stored) |
+| Two machines, no core | `pointman xfer-bench offer <file>` on one, `pointman xfer-bench fetch '<its line>' --into <dir>` on the other | the same offer and fetch as the jobs, timed, with the path iroh took (`way`) |
