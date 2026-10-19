@@ -422,6 +422,13 @@ doc = "Where claude, codex and gemini are looked for, and nowhere else (tests): 
 source = "node/src/clients.rs"
 
 [[group.setting]]
+key = "POINTMAN_CLIENT_SOURCES"
+type = "path"
+default_doc = "each client's maker: Anthropic's native builds, OpenAI's releases on GitHub, nodejs.org"
+doc = "A folder of stand-ins the node installs clients from, in place of their makers (tests): `claude/` laid out as Anthropic's releases, `codex.json` as GitHub's answer, `node.tar.gz` and its `node.tar.gz.sha256`."
+source = "node/src/clients.rs"
+
+[[group.setting]]
 key = "POINTMAN_UV"
 type = "path"
 default_doc = "the Pointman app's Contents/MacOS/uv, else the node's own ~/.local/share/message-board/bin/uv"
