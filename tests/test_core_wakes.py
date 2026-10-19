@@ -403,7 +403,7 @@ def test_posts_given_back_dont_hide_new_ones(core):
         thread(c, james, ch, "Loft", "@scene relight the loft")
         wake = command(ws)
         assert wake["kind"] == "agent.wake", queue(core, wake)
-        why = "herdr session board didn't come up"
+        why = "its terminal didn't come up"
         c.patch(f"/api/requests/{wake['id']}", headers=mac, json={"status": "failed", "message": why})
         c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac, json={"status": "failed", "error": why})
     # away from its node, 60 more posts for it, which its waker has looked past (as rtx-render's had, over posts

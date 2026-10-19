@@ -1036,13 +1036,12 @@ node's side is [`node/src/health`](../../node/src/health).
     the board's own. Claude Code holds their sign-ins, so the node asks it (`claude mcp get`, from
     the server's folder). A server pinned to a version (`npx pkg@1.2`, `uvx pkg==1.2`) gets the
     newest from npm or PyPI.
-  - `node/pointman-node` and `herdr`: the Rust node's (MB-50), when it runs beside this one: its version
-    (under `node`), and herdr's version and whether the node's herdr session is up. Both nodes have
+  - `node/pointman-node` and `node/sessions`: the Rust node's (MB-50), when it runs beside this one: its
+    version (under `node`), and how many resident sessions it runs. Both nodes have
     the machine's one token and core keeps one report per machine, so the Rust node answers
     `node.health` on its socket ([`node/src/health.rs`](../../node/src/health.rs)) and the Python
     node adds those parts to its report; their fixes go back as `node.fix`. Restarting `node/pointman-node`
-    stops it for launchd or systemd to start again; herdr keeps the resident sessions, so the node
-    never restarts or updates it itself.
+    stops it for launchd or systemd to start again; each resident session's keeper holds it meanwhile.
   - `mcp/codex/<name>`: Codex's, as `codex mcp list --json` reads its config, with whether an OAuth
     one is signed in (Codex keeps those sign-ins). A stdio one is `unknown`: Codex doesn't check it
     without starting it.

@@ -25,7 +25,6 @@ hmac = "0.12"
 # n0's relays when they don't); iroh 1.x needs Rust 1.91 (node/rust-toolchain.toml)
 iroh = "1.3"
 libc = "0.2"
-pointman-herdr = { path = "../crates/pointman-herdr" }
 pointman-vault = { path = "../crates/pointman-vault" }
 rand_core = { version = "0.6", features = ["getrandom"] }
 p256 = { version = "0.13", default-features = false, features = ["ecdsa", "std"] }

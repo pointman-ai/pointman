@@ -3,7 +3,7 @@ import Foundation
 // A person's layout, kept in core (docs/dev/panes.md, "Layouts"; windows and tabs from James and
 // shipwright, thread 5179 [5226]/[5227]): windows, each with tabs, each tab a tree of panes. It names
 // how to open each pane, never a pane's id, so opening it opens fresh panes. Panes are addressed
-// herdr's way: `w1:t2:p3` is window 1, tab 2, pane 3, panes counted in reading order (the tree's
+// by place: `w1:t2:p3` is window 1, tab 2, pane 3, panes counted in reading order (the tree's
 // order: left to right in a row, top to bottom in a column); `t2:p3` is the front window's, `p3` the
 // current tab's. Changes are made here first and drawn at once, then saved with the version they
 // were made on (409: another device or an agent saved first; theirs comes back as layout.updated).

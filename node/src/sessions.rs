@@ -1,5 +1,5 @@
 //! Resident sessions: agents living in interactive Claude Code sessions the node runs itself, each in a terminal
-//! of its own (docs/dev/sessions.md; MB-461, James in #board-eng 7940 [9725]: "drop the herdr requirement"). The
+//! of its own (docs/dev/sessions.md; MB-461, James in #board-eng 7940 [9725]). The
 //! node's local socket takes `session.start`, `session.status`, `session.prompt`, `session.stop` and `session.list`.
 //!
 //! - **Where:** one session per agent (James, thread 1018 [5655]), in a terminal its keeper holds (termkeep.rs,
@@ -159,12 +159,6 @@ fn processes() -> Result<Vec<(u32, u32, u32)>, String> {
 fn commands_of(group: u32, table: &[(u32, u32, u32)]) -> usize {
     let ours: std::collections::HashSet<u32> = table.iter().filter(|p| p.2 == group).map(|p| p.0).collect();
     table.iter().filter(|p| ours.contains(&p.1) && p.2 != group).count()
-}
-
-/// How many commands a program (`pid`, leading its own process group) left running: [`commands_of`] over every
-/// process here. A session in a herdr pane (its program a job of its shell) leads its own group too.
-pub fn background_commands(pid: u32) -> Result<usize, String> {
-    Ok(commands_of(pid, &processes()?))
 }
 
 /// A question Claude Code asks at start, known by its exact words. A session that asks one the node

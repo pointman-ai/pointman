@@ -1,7 +1,7 @@
 """Agents live in the node (MB-418, #pm-agents thread 8162): with MB_NODE_SESSIONS_ONLY, core takes the Claude Code
 sessions a node started (its agents' resident sessions and runs) and no others, and names none automatically. A
 session elsewhere is moved in with `pointman agents move`: registered with its session id, resumed by the node in
-its own herdr session and reported as resident, it's its agent over the stream and on its channel. Off, core is
+a terminal of its own and reported as resident, it's its agent over the stream and on its channel. Off, core is
 as it was."""
 
 import hashlib
@@ -19,8 +19,8 @@ from tests.fake_waker import open_run
 from tests.test_board import call, channel_id, mcp
 from tests.test_server import make_token
 
-LINE = ("This session wasn't started by a Pointman node, so the board doesn't take it: run "
-        "`pointman agents move {}` in it to bring it in.")
+LINE = ("This session wasn't started by a Pointman node, so the board doesn't take it: end it, then "
+        "run `pointman agents move {}` on its machine to bring it in.")
 HELLO = {"t": "hello", "protocol": 1, "node": "studio-rs", "machine": "studio", "version": "0.1.0", "kinds": []}
 
 
@@ -62,7 +62,7 @@ def claude_code(c, headers, tool="whoami", tool_use_id="toolu_1", **args):
 
 def named_session(conn, parent_id, session_id="S-spark", name="nvim-5", handle="spark-triage") -> int:
     """A session outside the node on a shared token that chose its name (as spark-triage did in James's own
-    herdr session), from before the switch."""
+    terminal), from before the switch."""
     mid = sessions.create(conn, session_id, parent_id, name, "/Users/j/spark", "studio", "idle")
     if handle:
         board.rename(conn, mid, handle)
@@ -287,7 +287,7 @@ MOVED = {"spark-triage": "S-spark",     # a session's member on the shared token
 @pytest.mark.parametrize("who", list(MOVED))
 def test_a_moved_session_is_its_agent_over_the_stream_and_on_its_channel(core, monkeypatch, only, who):
     """The path `move` takes, end to end: the agent is registered with its session as the person; the node resumes
-    that session in its own herdr session (MB_TOKEN the agent's token, else the shared user-scope one; MB_SESSION
+    that session in a terminal of its own (MB_TOKEN the agent's token, else the shared user-scope one; MB_SESSION
     its id) and reports it; then its channel attaches to the agent, not a member of its own, and its calls through
     the node's relay are the agent's. For spark-triage (a session's member on the shared token) and an agent with
     a token of its own, with the switch on and off."""

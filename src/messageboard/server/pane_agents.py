@@ -9,7 +9,7 @@ themselves, or for one agent (app.panes.agents, app.panes.blocked). The tools ch
 pane, and a shell it asks for is a request the person approves (`ask: true`): a shell needs their
 device's signature.
 
-Places are addresses, as herdr names its panes (James, 5179 [5226]): `w1:t2:p3` is window 1, tab 2,
+Places are addresses (James, 5179 [5226]): `w1:t2:p3` is window 1, tab 2,
 pane 3, counting panes in reading order; `t2:p3` is in the front window, `w2:p3` in window 2's front
 tab, `p3` in the front tab, and `t2` (or `w1:t2`) a whole tab.
 

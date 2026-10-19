@@ -460,7 +460,7 @@ pub fn driver_until(asked: Option<u64>, now: u64) -> u64 {
     asked.unwrap_or(now + DRIVE_FOR.as_secs()).min(most)
 }
 
-/// What a key's name types, by tmux's and herdr's names (`Enter`, `C-c`, `M-x`, `Up`, `F5`, `BSpace`…); one character
+/// What a key's name types, by tmux's names (`Enter`, `C-c`, `M-x`, `Up`, `F5`, `BSpace`…); one character
 /// types itself.
 pub fn key_bytes(name: &str) -> Result<Vec<u8>, String> {
     let fixed: &[u8] = match name {

@@ -7,14 +7,10 @@
 //! - **Whose session:** an agent's when the node started it (the waker says which session id it gave which agent,
 //!   [`Status::expect`]); a `/clear` or `/resume` in its pane carries it on to the new session id. Any other
 //!   session is a person's (theirs report only once they've run `pointman hook install`).
-//! - **Where:** a session in one of the node's own panes (`POINTMAN_PANE`, its keeper: sessions.rs) is in
-//!   [`NODE_PANES`]; one in a person's herdr pane (`HERDR_PANE_ID`) is in that herdr's socket. Only the session
-//!   that holds a pane speaks for it: the first there, until it ends or its process is gone, and an agent's session
-//!   always (so a `claude` an agent runs inside its own pane never speaks for it).
-//! - **Out, to herdr** (a person's own, when it's there): a session in a herdr pane has its state reported there
-//!   (`pane.report_agent`, source `pointman`, agent `claude`, with a message saying why it's blocked or what
-//!   stopped it), so herdr shows what the session said instead of what its screen looks like; SessionEnd
-//!   releases the pane. Nothing about the node's own panes goes to herdr.
+//! - **Where:** a session in one of the node's own panes says which (`POINTMAN_PANE`, its keeper: sessions.rs);
+//!   a person's own session is in none. Only the session that holds a pane speaks for it: the first there, until
+//!   it ends or its process is gone, and an agent's session always (so a `claude` an agent runs inside its own
+//!   pane never speaks for it).
 //! - **Out, to the node:** sessions.rs takes a node pane's state from here ([`Status::state_of_pane`]). The node's
 //!   own sessions always have their hooks (wakes.rs); one that hasn't reported yet is starting.
 //! - **Out, as records** (needlink.rs) for agents only: `sessions/<handle>/permission|question|auth` (blocked)
@@ -26,7 +22,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -36,13 +32,6 @@ use crate::hooks::Report;
 use crate::needlink::{clean, NeedRecord, NeedSet, NeedSink};
 use crate::sessions::State;
 
-/// Where the node's own sessions' panes are, in place of a herdr socket: their keepers (sessions.rs). Nothing
-/// is told to herdr about them.
-pub const NODE_PANES: &str = "node";
-/// The source herdr hears reports from.
-pub const SOURCE: &str = "pointman";
-/// The agent herdr hears about.
-pub const AGENT: &str = "claude";
 /// The program records name.
 pub const APP: &str = "claude-code";
 /// Sessions not heard from in this long are forgotten.
@@ -114,14 +103,6 @@ impl Problems {
     fn is_empty(&self) -> bool {
         self.limit.is_none() && self.error.is_none()
     }
-
-    /// One line for herdr.
-    fn line(&self) -> Option<String> {
-        self.limit
-            .as_ref()
-            .map(|l| format!("usage limit: {l}"))
-            .or_else(|| self.error.as_ref().map(|e| e.said.clone().unwrap_or_else(|| e.what.clone())))
-    }
 }
 
 /// A StopFailure's error that needs a person (or a wait): its record's word and what it means. The rest
@@ -152,10 +133,9 @@ struct Entry {
     /// The tool it last asked about (AskUserQuestion's ask is a question).
     #[serde(default)]
     last_tool: Option<String>,
+    /// The node's pane it runs in.
     #[serde(default)]
     pane: Option<String>,
-    #[serde(default)]
-    socket: Option<String>,
     #[serde(default)]
     pid: Option<u32>,
     seq: u64,
@@ -167,9 +147,6 @@ struct Entry {
     /// A person's session's limit or failure (an agent's are by handle).
     #[serde(default)]
     problems: Problems,
-    /// What herdr was last told for it.
-    #[serde(skip)]
-    herdr_said: Option<(&'static str, Option<String>)>,
 }
 
 impl Entry {
@@ -181,13 +158,11 @@ impl Entry {
             blocked_by: None,
             last_tool: None,
             pane: None,
-            socket: None,
             pid: None,
             seq,
             at: now(),
             subagent_at: 0.0,
             problems: Problems::default(),
-            herdr_said: None,
         }
     }
 
@@ -217,85 +192,6 @@ struct Agent {
     /// In a pane, taking prompts (else a `claude -p` run, which never waits on anyone).
     resident: bool,
     at: f64,
-}
-
-/// A call to herdr, made in order by [`HerdrSocket`].
-#[derive(Debug, Clone, PartialEq)]
-pub enum HerdrCall {
-    Report { socket: String, pane: String, state: &'static str, message: Option<String>, seq: u64 },
-    Release { socket: String, pane: String, seq: u64 },
-}
-
-impl HerdrCall {
-    fn socket(&self) -> &str {
-        match self {
-            HerdrCall::Report { socket, .. } | HerdrCall::Release { socket, .. } => socket,
-        }
-    }
-}
-
-/// herdr, as this module tells it things.
-pub trait Herdr: Send + Sync {
-    fn send(&self, call: HerdrCall);
-}
-
-/// herdr over its socket: calls made one at a time, in order, off the caller's task.
-pub struct HerdrSocket {
-    tx: tokio::sync::mpsc::UnboundedSender<HerdrCall>,
-}
-
-impl HerdrSocket {
-    pub fn start() -> Arc<HerdrSocket> {
-        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<HerdrCall>();
-        tokio::spawn(async move {
-            let mut warned = false;
-            while let Some(call) = rx.recv().await {
-                let (socket, method, params) = match call {
-                    HerdrCall::Report { socket, pane, state, message, seq } => {
-                        let mut p =
-                            json!({"pane_id": pane, "source": SOURCE, "agent": AGENT, "state": state, "seq": seq});
-                        if let Some(m) = message {
-                            p["message"] = json!(m);
-                        }
-                        (socket, "pane.report_agent", p)
-                    }
-                    HerdrCall::Release { socket, pane, seq } => (
-                        socket,
-                        "pane.release_agent",
-                        json!({"pane_id": pane, "source": SOURCE, "agent": AGENT, "seq": seq}),
-                    ),
-                };
-                let target = pointman_herdr::SocketTarget::Path(PathBuf::from(&socket));
-                let client = match pointman_herdr::Client::unchecked(target, pointman_herdr::ClientOptions::default()) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        debug!("herdr at {socket}: {e}");
-                        continue;
-                    }
-                };
-                match client.call_with_timeout(method, params, Some(Duration::from_secs(2))).await {
-                    Ok(_) => {}
-                    Err(e) if e.is_disconnect() => debug!("herdr at {socket} isn't there: {method} not sent"),
-                    Err(e) => {
-                        let code = e.code().unwrap_or("error").to_string();
-                        if warned {
-                            debug!("herdr {method}: {code}");
-                        } else {
-                            warn!("herdr {method}: {code} (said once; more at debug)");
-                            warned = true;
-                        }
-                    }
-                }
-            }
-        });
-        Arc::new(HerdrSocket { tx })
-    }
-}
-
-impl Herdr for HerdrSocket {
-    fn send(&self, call: HerdrCall) {
-        let _ = self.tx.send(call);
-    }
 }
 
 /// A session that ended, and the seq of its end: a report from before it (a hook that came late) is dropped, so
@@ -330,16 +226,15 @@ struct Inner {
     problems: HashMap<String, Problems>,
     /// What each agent's records are now, by handle.
     raised: HashMap<String, NeedSet>,
-    /// Which session holds each (herdr socket, pane).
-    owners: HashMap<(String, String), String>,
+    /// Which session holds each of the node's panes.
+    owners: HashMap<String, String>,
     /// An agent's pane between a `/clear` (or `/resume`) ending its session and the next one starting there.
-    carried: HashMap<(String, String), String>,
+    carried: HashMap<String, String>,
 }
 
 /// What applying something calls for, done after the lock's let go.
 #[derive(Default)]
 struct Effects {
-    herdr: Vec<HerdrCall>,
     /// Agents whose records may have changed.
     handles: Vec<String>,
     keep: bool,
@@ -352,24 +247,18 @@ fn alive(pid: Option<u32>) -> bool {
     r == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM)
 }
 
-pub struct Options {
-    pub herdr: Arc<dyn Herdr>,
-    /// Where it's kept (None: nowhere, in tests).
-    pub file: Option<PathBuf>,
-}
-
 pub struct Status {
     inner: Mutex<Inner>,
     sink: OnceLock<Arc<dyn NeedSink>>,
-    herdr: Arc<dyn Herdr>,
+    /// Where it's kept (None: nowhere, in tests).
     file: Option<PathBuf>,
 }
 
 impl Status {
-    pub fn new(opts: Options) -> Arc<Status> {
+    pub fn new(file: Option<PathBuf>) -> Arc<Status> {
         let mut inner = Inner::default();
         if let Some(kept) =
-            opts.file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Kept>(&b).ok())
+            file.as_ref().and_then(|f| std::fs::read(f).ok()).and_then(|b| serde_json::from_slice::<Kept>(&b).ok())
         {
             let t = now();
             inner.sessions = kept.sessions.into_iter().filter(|(_, e)| t - e.at < FORGET_AFTER).collect();
@@ -379,16 +268,14 @@ impl Status {
             // each pane's holder again: its newest session there
             let mut by_pane: Vec<(&String, &Entry)> = inner.sessions.iter().collect();
             by_pane.sort_by_key(|(_, e)| e.seq);
-            let owners: Vec<((String, String), String)> = by_pane
-                .into_iter()
-                .filter_map(|(id, e)| Some(((e.socket.clone()?, e.pane.clone()?), id.clone())))
-                .collect();
+            let owners: Vec<(String, String)> =
+                by_pane.into_iter().filter_map(|(id, e)| Some((e.pane.clone()?, id.clone()))).collect();
             inner.owners.extend(owners);
             if !inner.sessions.is_empty() {
                 info!("status: {} session(s) as their hooks last said", inner.sessions.len());
             }
         }
-        Arc::new(Status { inner: Mutex::new(inner), sink: OnceLock::new(), herdr: opts.herdr, file: opts.file })
+        Arc::new(Status { inner: Mutex::new(inner), sink: OnceLock::new(), file })
     }
 
     /// The record registry: from now on agents' records go there (all of them now, at once).
@@ -452,7 +339,7 @@ impl Status {
             g.ended.remove(&id);
             fx.keep = true; // the same conversation, resumed
         }
-        let place = r.socket_pane();
+        let place = r.pane.clone();
         // an agent's /clear or /resume: the new session is the agent's, in the same pane
         if r.event == "SessionStart"
             && matches!(r.source.as_deref(), Some("clear" | "resume"))
@@ -487,9 +374,8 @@ impl Status {
         if r.subagent.is_some() {
             entry.subagent_at = entry.at;
         }
-        if let Some((socket, pane)) = r.socket_pane() {
-            entry.pane = Some(pane);
-            entry.socket = Some(socket);
+        if place.is_some() {
+            entry.pane = place.clone();
         }
         if r.pid.is_some() {
             entry.pid = r.pid;
@@ -603,30 +489,14 @@ impl Status {
         let changed = fresh || ended || entry.view() != before;
         fx.keep |= changed;
         let state = entry.state;
-        let at = place.clone().or_else(|| Some((entry.socket.clone()?, entry.pane.clone()?)));
+        let at = entry.pane.clone();
         g.sessions.insert(id.clone(), entry);
-        // herdr, by the pane's holder only
+        // the pane, by its holder only
         if let Some(p) = at {
-            if self.holds(g, &p, &id, agent.is_some()) {
-                if ended {
-                    g.owners.remove(&p);
-                    fx.herdr.push(HerdrCall::Release { socket: p.0.clone(), pane: p.1.clone(), seq: r.seq });
-                    if let (Some(a), Some("clear" | "resume")) = (&agent, r.reason.as_deref()) {
-                        g.carried.insert(p.clone(), a.handle.clone());
-                    }
-                } else {
-                    let e = g.sessions.get_mut(&id).expect("just put back");
-                    let said = herdr_view(e, &problems);
-                    if e.herdr_said.as_ref() != Some(&said) {
-                        fx.herdr.push(HerdrCall::Report {
-                            socket: p.0.clone(),
-                            pane: p.1.clone(),
-                            state: said.0,
-                            message: said.1.clone(),
-                            seq: r.seq,
-                        });
-                        e.herdr_said = Some(said);
-                    }
+            if self.holds(g, &p, &id, agent.is_some()) && ended {
+                g.owners.remove(&p);
+                if let (Some(a), Some("clear" | "resume")) = (&agent, r.reason.as_deref()) {
+                    g.carried.insert(p, a.handle.clone());
                 }
             }
         }
@@ -647,13 +517,13 @@ impl Status {
 
     /// Whether this session holds the pane (and takes it when it's free): an agent's always does; else the
     /// first session there does until it ends or its process is gone.
-    fn holds(&self, g: &mut Inner, place: &(String, String), id: &str, is_agent: bool) -> bool {
-        let holder = g.owners.get(place).cloned();
+    fn holds(&self, g: &mut Inner, pane: &str, id: &str, is_agent: bool) -> bool {
+        let holder = g.owners.get(pane).cloned();
         match holder {
             Some(h) if h == id => true,
             Some(h) if !is_agent && g.sessions.get(&h).is_some_and(|e| alive(e.pid)) => false,
             _ => {
-                g.owners.insert(place.clone(), id.to_string());
+                g.owners.insert(pane.to_string(), id.to_string());
                 true
             }
         }
@@ -689,7 +559,7 @@ impl Status {
 
     /// The session in the node's pane, by its hooks.
     fn session_in(&self, g: &Inner, pane: &str) -> Option<String> {
-        let held = g.owners.get(&(NODE_PANES.to_string(), pane.to_string())).cloned();
+        let held = g.owners.get(pane).cloned();
         // else an agent's session that last said it was in that pane
         held.filter(|h| g.sessions.contains_key(h)).or_else(|| {
             g.sessions
@@ -704,15 +574,8 @@ impl Status {
     pub fn forget_pane(&self, pane: &str) {
         let handles = {
             let mut g = self.inner.lock().unwrap();
-            let gone: Vec<String> = g
-                .sessions
-                .iter()
-                .filter(|(id, e)| {
-                    e.pane.as_deref() == Some(pane)
-                        && (e.socket.as_deref() == Some(NODE_PANES) || g.agents.get(*id).is_some_and(|a| a.resident))
-                })
-                .map(|(id, _)| id.clone())
-                .collect();
+            let gone: Vec<String> =
+                g.sessions.iter().filter(|(_, e)| e.pane.as_deref() == Some(pane)).map(|(id, _)| id.clone()).collect();
             if gone.is_empty() {
                 return;
             }
@@ -724,7 +587,7 @@ impl Status {
                     handles.push(a.handle.clone());
                 }
             }
-            g.owners.retain(|(_, p), _| p != pane);
+            g.owners.retain(|p, _| p != pane);
             let kept = self.kept(&g);
             drop(g);
             self.save(kept);
@@ -739,28 +602,13 @@ impl Status {
         let fx = {
             let mut g = self.inner.lock().unwrap();
             let Some(id) = newest_of(&g, handle) else { return };
-            let mut fx = Effects { handles: vec![handle.to_string()], keep: true, ..Default::default() };
+            let fx = Effects { handles: vec![handle.to_string()], keep: true };
             let e = g.sessions.get_mut(&id).expect("newest_of found it");
             if e.state != Hooked::Blocked {
                 return;
             }
             e.unblock(if no { Hooked::Idle } else { Hooked::Working });
             e.seq = e.seq.max(now_nanos());
-            let e = e.clone();
-            let problems = g.problems.get(handle).cloned().unwrap_or_default();
-            if let (Some(s), Some(p)) = (e.socket.clone(), e.pane.clone()) {
-                if g.owners.get(&(s.clone(), p.clone())) == Some(&id) {
-                    let said = herdr_view(&e, &problems);
-                    fx.herdr.push(HerdrCall::Report {
-                        socket: s,
-                        pane: p,
-                        state: said.0,
-                        message: said.1.clone(),
-                        seq: e.seq,
-                    });
-                    g.sessions.get_mut(&id).expect("there").herdr_said = Some(said);
-                }
-            }
             let kept = self.kept(&g);
             drop(g);
             self.save(kept);
@@ -776,7 +624,7 @@ impl Status {
     }
 
     /// The node's sessions as it sees them now (the waker's watch): an agent's session that's no longer open
-    /// (exited, or gone from herdr) isn't waiting on anyone, whatever its hooks last said.
+    /// (exited, or its keeper gone) isn't waiting on anyone, whatever its hooks last said.
     pub fn seen(&self, open: &[(String, State)]) {
         let handles = {
             let mut g = self.inner.lock().unwrap();
@@ -860,10 +708,6 @@ impl Status {
     }
 
     fn effects(&self, fx: Effects) {
-        // herdr hears of sessions in its own panes only, never of the node's
-        for call in fx.herdr.into_iter().filter(|c| c.socket() != NODE_PANES) {
-            self.herdr.send(call);
-        }
         let mut handles = fx.handles;
         handles.sort();
         handles.dedup();
@@ -910,88 +754,31 @@ fn newest_of(g: &Inner, handle: &str) -> Option<String> {
         .map(|(id, _)| id.clone())
 }
 
-/// What herdr is told for a session: its state, and why when it's blocked or stopped.
-fn herdr_view(e: &Entry, problems: &Problems) -> (&'static str, Option<String>) {
-    match e.state {
-        Hooked::Working => ("working", None),
-        Hooked::Blocked => {
-            let why = e.msg.clone().unwrap_or_else(|| e.kind.map(|k| k.as_str()).unwrap_or("blocked").to_string());
-            ("blocked", Some(clean(&why, 200)))
-        }
-        Hooked::Idle => ("idle", problems.line().map(|l| clean(&l, 200))),
-    }
-}
-
-impl Report {
-    /// Where it runs: the node's own pane ([`NODE_PANES`]), else a herdr socket and pane, when it says both.
-    fn socket_pane(&self) -> Option<(String, String)> {
-        if let Some(p) = &self.node_pane {
-            return Some((NODE_PANES.to_string(), p.clone()));
-        }
-        Some((self.herdr_socket.clone()?, self.pane.clone()?))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::needlink::tests::Recorder;
 
-    #[derive(Default)]
-    struct FakeHerdr {
-        calls: Mutex<Vec<HerdrCall>>,
-    }
-
-    impl Herdr for FakeHerdr {
-        fn send(&self, call: HerdrCall) {
-            self.calls.lock().unwrap().push(call);
-        }
-    }
-
-    impl FakeHerdr {
-        fn take(&self) -> Vec<String> {
-            std::mem::take(&mut *self.calls.lock().unwrap())
-                .into_iter()
-                .map(|c| match c {
-                    HerdrCall::Report { pane, state, message, .. } => {
-                        format!("{pane} {state}{}", message.map(|m| format!(": {m}")).unwrap_or_default())
-                    }
-                    HerdrCall::Release { pane, .. } => format!("{pane} released"),
-                })
-                .collect()
-        }
-    }
-
-    const BOARD: &str = "/h/sessions/board/herdr.sock";
-    const MINE: &str = "/h/herdr.sock";
-
     struct T {
         status: Arc<Status>,
-        herdr: Arc<FakeHerdr>,
         needs: Arc<Recorder>,
         seq: u64,
     }
 
     impl T {
         fn new(file: Option<PathBuf>) -> T {
-            let herdr = Arc::new(FakeHerdr::default());
-            let status = Status::new(Options { herdr: herdr.clone(), file });
+            let status = Status::new(file);
             let needs = Arc::new(Recorder::default());
             status.set_needs(needs.clone());
-            T { status, herdr, needs, seq: now_nanos() }
+            T { status, needs, seq: now_nanos() }
         }
 
-        /// A hook's report, from a session in a pane of the given herdr.
-        fn hook(&mut self, session: &str, socket: &str, pane: &str, event: &str, more: Value) -> Value {
+        /// A hook's report, from a session in one of the node's panes (its keeper: sessions.rs), or in none.
+        fn hook(&mut self, session: &str, pane: &str, event: &str, more: Value) -> Value {
             self.seq = (self.seq + 1).max(now_nanos()); // as a hook's: when it started
             let mut v = json!({"event": event, "session_id": session, "seq": self.seq});
-            if pane.is_empty() {
-            } else if socket == BOARD {
-                // one of the node's own panes (its keeper: sessions.rs)
-                v["node_pane"] = json!(pane);
-            } else {
+            if !pane.is_empty() {
                 v["pane"] = json!(pane);
-                v["herdr_socket"] = json!(socket);
             }
             for (k, x) in more.as_object().unwrap() {
                 v[k] = x.clone();
@@ -1000,7 +787,7 @@ mod tests {
         }
 
         fn agent(&mut self, session: &str, event: &str, more: Value) -> Value {
-            self.hook(session, BOARD, "w1:p1", event, more)
+            self.hook(session, "w1:p1", event, more)
         }
     }
 
@@ -1013,11 +800,9 @@ mod tests {
         assert_eq!(t.status.state_of_pane("w1:p1"), Some((State::Idle, "s1".into())));
         t.agent("s1", "UserPromptSubmit", json!({}));
         assert_eq!(t.status.state_of_pane("w1:p1").unwrap().0, State::Working);
-        assert!(t.herdr.take().is_empty(), "nothing about the node's own panes goes to herdr");
         // asked: blocked at once, with its record
         t.agent("s1", "PermissionRequest", json!({"tool": "Bash"}));
         assert_eq!(t.status.state_of_pane("w1:p1").unwrap().0, State::Blocked);
-        assert!(t.herdr.take().is_empty(), "nothing about the node's own panes goes to herdr");
         assert_eq!(t.needs.keys(), vec!["sessions/loupe/permission"]);
         let held = t.needs.held.lock().unwrap()["sessions/loupe/permission"].clone();
         assert_eq!(
@@ -1031,17 +816,15 @@ mod tests {
             "Notification",
             json!({"notification": "permission_prompt", "message": "Claude needs your permission to use Bash"}),
         );
-        assert!(t.herdr.take().is_empty(), "nothing about the node's own panes goes to herdr");
+        assert_eq!(t.needs.keys(), vec!["sessions/loupe/permission"]);
         // answered at the machine: the tool ran
         t.agent("s1", "PostToolUse", json!({"tool": "Bash"}));
         assert_eq!(t.status.state_of_pane("w1:p1").unwrap().0, State::Working);
         assert!(t.needs.keys().is_empty(), "nothing lingers after it's answered");
         t.agent("s1", "Stop", json!({}));
         assert_eq!(t.status.state_of_pane("w1:p1").unwrap().0, State::Idle);
-        assert!(t.herdr.take().is_empty(), "nothing about the node's own panes goes to herdr");
         // the end: released, and nothing left
         t.agent("s1", "SessionEnd", json!({"reason": "prompt_input_exit"}));
-        assert!(t.herdr.take().is_empty(), "nothing about the node's own panes goes to herdr");
         assert_eq!(t.status.state_of_pane("w1:p1"), None);
     }
 
@@ -1059,21 +842,20 @@ mod tests {
         let asked = t.seq + 1; // the permission hook started here, and came after the end
         t.seq += 2;
         t.agent("s1", "SessionEnd", json!({"reason": "prompt_input_exit"}));
-        t.herdr.take();
         let late = |seq: u64| -> Report {
             serde_json::from_value(json!({"event": "PermissionRequest", "session_id": "s1", "seq": seq,
-                                         "node_pane": "w1:p1", "tool": "Bash"}))
+                                         "pane": "w1:p1", "tool": "Bash"}))
             .unwrap()
         };
         t.status.report(late(asked)).unwrap();
         assert_eq!(t.status.state_of_pane("w1:p1"), None);
-        assert!(t.needs.keys().is_empty() && t.herdr.take().is_empty());
+        assert!(t.needs.keys().is_empty());
         // nor after a restart: the end is kept with the rest
-        let again = Status::new(Options { herdr: t.herdr.clone(), file: Some(file) });
+        let again = Status::new(Some(file));
         again.set_needs(t.needs.clone());
         again.report(late(asked)).unwrap();
         assert_eq!(again.state_of_pane("w1:p1"), None);
-        assert!(t.needs.keys().is_empty() && t.herdr.take().is_empty());
+        assert!(t.needs.keys().is_empty());
         // a straggler that started after the end (an async hook) doesn't bring it back either; only a new start
         t.status.report(late(t.seq + 5)).unwrap();
         assert!(t.needs.keys().is_empty() && t.status.state_of_pane("w1:p1").is_none());
@@ -1100,7 +882,7 @@ mod tests {
                 _ => t.status.seen(&[("loupe".to_string(), State::Exited)]),
             }
             let late: Report = serde_json::from_value(json!({"event": "PermissionRequest", "session_id": "s1",
-                "seq": asked, "node_pane": "w1:p1", "tool": "Bash"}))
+                "seq": asked, "pane": "w1:p1", "tool": "Bash"}))
             .unwrap();
             t.status.report(late).unwrap();
             assert!(t.needs.keys().is_empty(), "{how}: {:?}", t.needs.keys());
@@ -1152,7 +934,7 @@ mod tests {
         assert_eq!(t.status.state_of_pane("w1:p1").unwrap().0, State::Idle);
         // a late notification from before the answer doesn't bring it back
         let late = serde_json::from_value(json!({"event": "Notification", "session_id": "s1", "seq": 5,
-            "notification": "permission_prompt", "node_pane": "w1:p1"}))
+            "notification": "permission_prompt", "pane": "w1:p1"}))
         .unwrap();
         assert_eq!(t.status.report(late).unwrap()["applied"], false);
         assert!(t.needs.keys().is_empty());
@@ -1177,12 +959,11 @@ mod tests {
         let mut t = T::new(None);
         t.status.expect("run1", "patchbay", false);
         // a run (`claude -p`): what it asks is refused, not waited on
-        t.hook("run1", "", "", "UserPromptSubmit", json!({}));
-        t.hook("run1", "", "", "PermissionRequest", json!({"tool": "Bash"}));
+        t.hook("run1", "", "UserPromptSubmit", json!({}));
+        t.hook("run1", "", "PermissionRequest", json!({"tool": "Bash"}));
         assert!(t.needs.keys().is_empty());
         t.hook(
             "run1",
-            "",
             "",
             "StopFailure",
             json!({"error": "rate_limit",
@@ -1196,22 +977,21 @@ mod tests {
         let said = t.status.limit_of("patchbay");
         assert_eq!(said.as_deref(), Some("Claude usage limit reached. Your limit will reset at 3pm (Europe/London)."));
         // the run ends: the limit doesn't
-        t.hook("run1", "", "", "SessionEnd", json!({"reason": "other"}));
+        t.hook("run1", "", "SessionEnd", json!({"reason": "other"}));
         assert_eq!(t.needs.keys(), vec!["sessions/patchbay/limit"]);
         // the next run fails the same way: one record still
         t.status.expect("run2", "patchbay", false);
-        t.hook("run2", "", "", "UserPromptSubmit", json!({}));
+        t.hook("run2", "", "UserPromptSubmit", json!({}));
         assert_eq!(t.needs.keys(), vec!["sessions/patchbay/limit"], "a prompt alone isn't proof");
         // it works: gone
-        t.hook("run2", "", "", "Stop", json!({}));
+        t.hook("run2", "", "Stop", json!({}));
         assert!(t.needs.keys().is_empty());
         assert_eq!(t.status.limit_of("patchbay"), None);
         // a sign-in failure: an error record; a transient one raises nothing
-        t.hook("run2", "", "", "StopFailure", json!({"error": "overloaded"}));
+        t.hook("run2", "", "StopFailure", json!({"error": "overloaded"}));
         assert!(t.needs.keys().is_empty());
         t.hook(
             "run2",
-            "",
             "",
             "StopFailure",
             json!({"error": "oauth_org_not_allowed", "error_text": "OAuth org not allowed"}),
@@ -1219,35 +999,35 @@ mod tests {
         let err = t.needs.held.lock().unwrap()["sessions/patchbay/error"].clone();
         assert_eq!(err.kind.as_deref(), Some("auth"));
         assert!(err.title.starts_with("@patchbay is signed in to Claude with a login"));
-        t.hook("run2", "", "", "PostToolUse", json!({"tool": "Read"}));
+        t.hook("run2", "", "PostToolUse", json!({"tool": "Read"}));
         assert!(t.needs.keys().is_empty());
     }
 
     #[test]
-    fn a_persons_session_reports_to_herdr_and_raises_nothing() {
+    fn a_persons_session_raises_nothing_and_holds_no_pane() {
         let mut t = T::new(None);
-        t.hook("p1", MINE, "w2:p3", "SessionStart", json!({"source": "startup"}));
-        t.hook("p1", MINE, "w2:p3", "UserPromptSubmit", json!({}));
-        t.hook("p1", MINE, "w2:p3", "PermissionRequest", json!({"tool": "Write"}));
-        assert_eq!(t.herdr.take(), vec!["w2:p3 idle", "w2:p3 working", "w2:p3 blocked: Claude wants to use Write"]);
+        t.hook("p1", "", "SessionStart", json!({"source": "startup"}));
+        t.hook("p1", "", "UserPromptSubmit", json!({}));
+        t.hook("p1", "", "PermissionRequest", json!({"tool": "Write"}));
         assert!(t.needs.take().is_empty(), "only agents' sessions raise records");
-        // not the node's pane, whatever its id
-        assert_eq!(t.status.state_of_pane("w2:p3"), None);
-        // a limit, said to herdr
-        t.hook("p1", MINE, "w2:p3", "StopFailure", json!({"error": "rate_limit", "error_text": "resets 3pm"}));
-        assert_eq!(t.herdr.take(), vec!["w2:p3 idle: usage limit: resets 3pm"]);
+        t.hook("p1", "", "StopFailure", json!({"error": "rate_limit", "error_text": "resets 3pm"}));
+        assert!(t.needs.take().is_empty());
+        assert_eq!(t.status.state_of_pane("w1:p1"), None);
+    }
+
+    #[test]
+    fn a_pane_speaks_through_its_first_session_until_it_ends() {
+        let mut t = T::new(None);
+        t.hook("p1", "w2:p3", "SessionStart", json!({"source": "startup", "pid": std::process::id()}));
+        t.hook("p1", "w2:p3", "UserPromptSubmit", json!({}));
         // a `claude` run inside that session's pane doesn't speak for the pane while the first is alive
-        t.hook("p2", MINE, "w2:p3", "SessionStart", json!({"source": "startup", "pid": std::process::id()}));
-        t.hook("p2", MINE, "w2:p3", "Stop", json!({}));
-        assert!(t.herdr.take().is_empty());
+        t.hook("p2", "w2:p3", "SessionStart", json!({"source": "startup"}));
+        t.hook("p2", "w2:p3", "Stop", json!({}));
+        assert_eq!(t.status.state_of_pane("w2:p3").unwrap(), (State::Working, "p1".into()));
         // once the first has ended, the pane is free
-        t.hook("p1", MINE, "w2:p3", "SessionEnd", json!({"reason": "prompt_input_exit"}));
-        assert_eq!(t.herdr.take(), vec!["w2:p3 released"]);
-        t.hook("p2", MINE, "w2:p3", "UserPromptSubmit", json!({}));
-        assert_eq!(t.herdr.take(), vec!["w2:p3 working"]);
-        // outside herdr: nothing to tell it
-        t.hook("p9", "", "", "UserPromptSubmit", json!({}));
-        assert!(t.herdr.take().is_empty());
+        t.hook("p1", "w2:p3", "SessionEnd", json!({"reason": "prompt_input_exit"}));
+        t.hook("p2", "w2:p3", "UserPromptSubmit", json!({}));
+        assert_eq!(t.status.state_of_pane("w2:p3").unwrap(), (State::Working, "p2".into()));
     }
 
     #[test]
@@ -1256,11 +1036,9 @@ mod tests {
         t.status.expect("s1", "loupe", true);
         t.agent("s1", "SessionStart", json!({"source": "startup"}));
         t.agent("s1", "UserPromptSubmit", json!({}));
-        t.herdr.take();
         // a `claude` the agent runs in its pane (with the person's hooks) never speaks for it
         t.agent("n1", "SessionStart", json!({"source": "startup"}));
         t.agent("n1", "PermissionRequest", json!({"tool": "Bash"}));
-        assert!(t.herdr.take().is_empty());
         assert_eq!(t.status.state_of_pane("w1:p1").unwrap(), (State::Working, "s1".into()));
         assert!(t.needs.keys().is_empty());
         // /clear: the session ends, a new one starts in the pane, and it's still @loupe's
@@ -1294,11 +1072,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pointman-status-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let file = dir.join("status.json");
-        let herdr = Arc::new(FakeHerdr::default());
-        let status = Status::new(Options { herdr: herdr.clone(), file: Some(file.clone()) });
+        let status = Status::new(Some(file.clone()));
         status.expect("s1", "loupe", true);
         let report = |event: &str, seq: u64, more: Value| {
-            let mut v = json!({"event": event, "session_id": "s1", "seq": seq, "node_pane": "w1:p1"});
+            let mut v = json!({"event": event, "session_id": "s1", "seq": seq, "pane": "w1:p1"});
             for (k, x) in more.as_object().unwrap() {
                 v[k] = x.clone();
             }
@@ -1313,7 +1090,7 @@ mod tests {
         assert_eq!(status.raised("loupe"), vec!["sessions/loupe/permission"]);
         // a restarted node knows what its sessions last said
         drop(status);
-        let again = Status::new(Options { herdr, file: Some(file.clone()) });
+        let again = Status::new(Some(file.clone()));
         assert_eq!(again.state_of_pane("w1:p1"), Some((State::Blocked, "s1".into())));
         let needs = Arc::new(Recorder::default());
         again.set_needs(needs.clone());

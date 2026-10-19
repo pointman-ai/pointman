@@ -91,7 +91,7 @@ class NodeOut(BaseModel):
                                                   "value, placeholder, needed, have, sign_in) when it has any")
     publishing: "NodePublishingOut | None" = Field(None, description="what its folder-watching is doing (the "
                                                                     "Python node's heartbeat)")
-    sessions: list["ResidentSessionOut"] = Field([], description="its resident agents' sessions (herdr)")
+    sessions: list["ResidentSessionOut"] = Field([], description="its resident agents' sessions")
     usage: list["SessionUsageOut"] = Field([], description="what each Claude Code session open on it uses, the "
                                                           "most memory first (James, thread 6216: measure first)")
 
@@ -249,7 +249,7 @@ class QuestionOut(BaseModel):
     answer: str | None = Field(None, description="the key they chose")
     answered_at: str | None = None
     machine: str | None = Field(None, description="where the session is: a signed answer names it")
-    pane: str | None = Field(None, description="herdr's pane: a signed answer names it")
+    pane: str | None = Field(None, description="the session's pane: a signed answer names it")
 
 
 class Permission(BaseModel):
@@ -1030,7 +1030,7 @@ class AgentOut(BaseModel):
     client: str = Field("claude", description="claude | codex | gemini")
     model: str | None = None
     mcp: str = Field("board", description="board: the board's tools only (faster) | all: every connector")
-    resident: bool = Field(False, description="lives in an open session (herdr) instead of a run per wake")
+    resident: bool = Field(False, description="lives in an open session in its node instead of a run per wake")
     limits: AgentLimits = AgentLimits()
     behaviors: list[str] = Field([], description="behaviours granted it (extension ids): its node adds those it has "
                                                  "installed to each wake prompt. PUT/DELETE …/extensions/{id}/agents/"
@@ -1158,7 +1158,7 @@ class AgentRegistration(BaseModel):
     folder: str = Field(min_length=1, max_length=500, description="an absolute path there, or ~/…")
     client: str | None = Field(None, description="claude | codex | gemini [default: as it was, else claude]")
     model: str | None = None
-    resident: bool | None = Field(None, description="lives in an open session (herdr) instead of a run per wake")
+    resident: bool | None = Field(None, description="lives in an open session in its node instead of a run per wake")
     session_id: str | None = Field(None, min_length=1, max_length=64,
                                    description="the Claude session it is (`pointman agents move`): 409 when the "
                                                "handle is another session's member; kept as the agent's one "
@@ -2239,7 +2239,7 @@ MemberOut.model_rebuild()
 class NewQuestion(BaseModel):
     """A node: what a resident agent's pane is blocked on."""
     handle: str = Field(min_length=1, max_length=64)
-    pane: str = Field(min_length=1, max_length=128, description="herdr's pane id: session.answer names it again")
+    pane: str = Field(min_length=1, max_length=128, description="the session's pane id: session.answer names it again")
     kind: Literal["permission", "question"]
     text: str = Field(min_length=1, max_length=8000)
     options: list[QuestionOption] = Field(min_length=1, max_length=12)

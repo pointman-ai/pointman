@@ -118,7 +118,7 @@ MAX_WAIT = 50             # seconds terminal_wait waits at most (a tool call's o
 OPEN_WAIT = 8.0           # seconds a terminal tool waits for a shell just put on their screen to open
 DRIVE_GRACE = 5.0         # seconds beyond a drive's own wait for its node to answer
 NOT_RUST_REGEX = re.compile(r"\(\?<?[=!]|\\[1-9]")
-DRIVE_KEY = re.compile(r"(?:[CMS]-)*[A-Za-z0-9]{1,12}|F[0-9]{1,2}")   # herdr's key names: Enter, Tab, C-c, Up…
+DRIVE_KEY = re.compile(r"(?:[CMS]-)*[A-Za-z0-9]{1,12}|F[0-9]{1,2}")   # tmux's key names: Enter, Tab, C-c, Up…
 REFRESH_EVERY = 10.0     # seconds: the MCP instructions' directory is rebuilt at most this often
 # run_on_machine's description, before its commands (describe_commands)
 RUN_ON_MACHINE = (

@@ -1,6 +1,6 @@
 import SwiftUI
 
-// A resident session's prompt as a card (MB-259, layer 1): when herdr says an agent's pane is
+// A resident session's prompt as a card (MB-259, layer 1): when an agent's session says it's
 // blocked, its node reads the question and its options from the pane, and core posts it here. A tap
 // sends the option's key; the node types it into the pane. The card follows `question.updated`:
 // answered (who chose what), or gone, when the pane moved on without a tap. Open, it has the app's

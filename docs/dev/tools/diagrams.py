@@ -192,7 +192,7 @@ def target() -> Svg:
         "agent registry · wake policy and prompts · run state · integrations and sign-in state",
     ], "server")
     s.box(20, 330, 460, 120, "Node: the Mac (executes)", [
-        "keeps sessions alive in herdr (resident, resumed)",
+        "keeps sessions alive (resident, resumed)",
         "local MCP server message-board: tools · identity · channel",
         "hooks: session ids + state · upgrades hand over",
         "dailies · Resolve · Blender · uploads · machine key",

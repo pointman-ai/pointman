@@ -342,7 +342,7 @@ internal protocol APIProtocol: Sendable {
     /// Agent Session
     ///
     /// Which conversation an agent is, where, and whether it's open now, as core knows it: for `pointman agents
-    /// move` (MB-418), which resumes it in its node's own herdr session wherever it is, or starts it fresh when
+    /// move` (MB-418), which resumes it in a terminal of its node's own wherever it is, or starts it fresh when
     /// core knows none. A session's member that isn't registered too. Owners and admins, through an app (`move`
     /// asks as you).
     ///
@@ -2251,7 +2251,7 @@ extension APIProtocol {
     /// Agent Session
     ///
     /// Which conversation an agent is, where, and whether it's open now, as core knows it: for `pointman agents
-    /// move` (MB-418), which resumes it in its node's own herdr session wherever it is, or starts it fresh when
+    /// move` (MB-418), which resumes it in a terminal of its node's own wherever it is, or starts it fresh when
     /// core knows none. A session's member that isn't registered too. Owners and admins, through an app (`move`
     /// asks as you).
     ///

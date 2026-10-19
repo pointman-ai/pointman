@@ -109,7 +109,7 @@ mod tests {
         assert!(fix(r#"{"op":"node.fix","part":"node/sessions","action":"restart"}"#, "studio")
             .unwrap_err()
             .contains("nothing to restart for node/sessions"));
-        assert!(fix(r#"{"op":"node.fix","part":"herdr","action":"restart"}"#, "studio")
+        assert!(fix(r#"{"op":"node.fix","part":"tmux","action":"restart"}"#, "studio")
             .unwrap_err()
             .contains("no part"));
         assert!(fix(r#"{"op":"node.fix","part":"node/pointman-node","action":"update"}"#, "studio")

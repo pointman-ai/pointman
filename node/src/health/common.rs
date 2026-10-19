@@ -463,9 +463,9 @@ mod tests {
         assert!(newer(Some("2.1.10"), Some("2.1.9")));
         assert!(!newer(Some("2.1.9"), Some("2.1.9 (Claude Code)")));
         assert!(!newer(None, Some("1.0")) && !newer(Some("1.0"), None));
-        assert_eq!(version_in("herdr version v1.10.0-beta (abc)").as_deref(), Some("1.10.0"));
+        assert_eq!(version_in("codex-cli version v1.10.0-beta (abc)").as_deref(), Some("1.10.0"));
         assert_eq!(version_in("2.1.4 (Claude Code)").as_deref(), Some("2.1.4"));
-        assert_eq!(version_in("herdr dev"), None);
+        assert_eq!(version_in("codex-cli dev"), None);
     }
 
     #[test]

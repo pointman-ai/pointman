@@ -120,8 +120,9 @@ it changes, at most once a second:
   a person who joined since, or a machine's token bound since. A refusal is logged once, when it changes.
 - **Size:** at most 1,024 records go in a set, by key. The rest are kept and go once there's room.
 
-**Claude Code sessions in herdr** aren't terminals the node hosts. Their hooks report to the node over
-its socket, and also write OSC 7501 to the session's terminal, so herdr, Ghostty and Rex show it as well.
+**People's own Claude Code sessions** aren't terminals the node hosts. With `pointman hook install`, their hooks
+report to the node over its socket, and also write OSC 7501 to the session's terminal, so Ghostty and Rex show it
+as well.
 
 ## Core's routes
 

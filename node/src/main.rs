@@ -321,26 +321,19 @@ enum AgentsCmd {
         yes: bool,
     },
     /// An agent brought into this node, so the board detects, wakes and opens it (MB-418): its conversation as
-    /// core knows it, running in any herdr session here (ended there with /exit once it's idle) or not running,
-    /// resumed in the node's own herdr session, its name and conversation kept; an agent with none starts afresh
-    /// in its folder. It's registered with core as you
+    /// core knows it, closed or suspended (^Z) here, resumed in a terminal of the node's own, its name and
+    /// conversation kept; an agent with none starts afresh in its folder. It's registered with core as you
     Move {
         /// Its name on the board
         name: String,
-        /// The pane it runs in, when it's not the conversation core knows (`herdr --session <name> agent list`)
+        /// This conversation, by its id, rather than the one core knows of the agent
         #[arg(long)]
-        pane: Option<String>,
-        /// The herdr session that pane is in [default: this pane's]
-        #[arg(long = "herdr-session")]
-        herdr_session: Option<String>,
-        /// (Tests) this conversation, by its id, rather than the one core knows of the agent
-        #[arg(long, hide = true, conflicts_with_all = ["pane", "herdr_session"])]
         session: Option<String>,
         /// The node it moves to, on any machine [default: the node of the machine it's on]
-        #[arg(long, conflicts_with_all = ["pane", "herdr_session", "session"])]
+        #[arg(long, conflicts_with = "session")]
         node: Option<String>,
         /// The machine it's on, when core doesn't know
-        #[arg(long, conflicts_with_all = ["pane", "herdr_session", "session"])]
+        #[arg(long, conflicts_with = "session")]
         from: Option<String>,
         /// Its folder on the node it moves to [default: its folder there, with that machine's home]
         #[arg(long, requires = "node")]
@@ -349,10 +342,10 @@ enum AgentsCmd {
         #[arg(long)]
         dry_run: bool,
         /// How this node's last move of it went
-        #[arg(long, conflicts_with_all = ["pane", "herdr_session", "session", "dry_run", "cancel"])]
+        #[arg(long, conflicts_with_all = ["session", "dry_run", "cancel"])]
         status: bool,
         /// Stop a move that's still waiting for the session to be idle
-        #[arg(long, conflicts_with_all = ["pane", "herdr_session", "session", "dry_run"])]
+        #[arg(long, conflicts_with_all = ["session", "dry_run"])]
         cancel: bool,
         /// The node's socket [default: this machine's node's]
         #[arg(long, hide = true)]
@@ -809,12 +802,10 @@ fn main() -> Result<()> {
         }
         Cmd::Agents(AgentsArgs {
             cmd:
-                AgentsCmd::Move { name, pane, herdr_session, session, node, from, folder, dry_run, status, cancel, socket },
+                AgentsCmd::Move { name, session, node, from, folder, dry_run, status, cancel, socket },
         }) => cli::agents::move_here(
             &cli::agents::Move {
                 name: &name,
-                pane: pane.as_deref(),
-                herdr_session: herdr_session.as_deref(),
                 session: session.as_deref(),
                 node: node.as_deref(),
                 from: from.as_deref(),
@@ -1040,9 +1031,9 @@ async fn run(a: RunArgs) -> Result<()> {
         settle: Duration::from_secs(15),
         alone: sessions::ALONE,
     });
-    // what sessions' Claude Code hooks say they're doing (hooks.rs): the word on their state (told to a person's own
-    // herdr for sessions in its panes), and agents' records ("Needs you") from it
-    let status = status::Status::new(status::Options { herdr: status::HerdrSocket::start(), file: Some(status_file) });
+    // what sessions' Claude Code hooks say they're doing (hooks.rs): the word on their state, and agents' records
+    // ("Needs you") from it
+    let status = status::Status::new(Some(status_file));
     sessions.set_status(status.clone());
     // the sessions a node before this one left running, from their keepers: before anything asks for them (the
     // apps' session terminals carried on, the waker)
@@ -1350,10 +1341,10 @@ async fn run(a: RunArgs) -> Result<()> {
         // what ran here before and isn't running now (a reboot, a crash) is resumed, by this node alone (MB-461);
         // then the workspace's MCP servers, so those of them whose servers changed while it was down are found
         // to restart
-        let (waker, moves) = (waker.clone(), moves.clone());
+        let waker = waker.clone();
         let mcp = base_kinds.iter().any(|k| k == "agent.wake").then_some(mcp_servers);
         tokio::spawn(async move {
-            waker.resume_at_start(&moves).await;
+            waker.resume_at_start().await;
             if let Some(m) = mcp {
                 m.start();
             }

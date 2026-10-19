@@ -435,7 +435,7 @@ struct SecretRequest: Codable, Hashable {
     var isOpen: Bool { status == "open" }
 }
 
-/// A resident session's prompt (MB-259): its node read the pane when herdr said it was blocked, and
+/// A resident session's prompt (MB-259): its node read the pane when its hooks said it was blocked, and
 /// core posted it as a card. A tap sends the option's key, which the node types into the pane.
 /// Gone: the pane moved on without a tap (answered in the terminal, or the session ended).
 struct SessionQuestion: Codable, Hashable {

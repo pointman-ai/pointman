@@ -11,12 +11,12 @@
 //!   PostToolUseFailure (a tool ran, so whatever it asked was answered; async, so they never slow a tool down),
 //!   Stop (idle), StopFailure (a usage limit, a sign-in, billing …) and SessionEnd.
 //! - **What's sent:** the event, the session's id, its folder, the notification's type and Claude Code's own
-//!   words for it, the error's type and text, the tool's name, a subagent's id, the herdr pane and socket it runs
-//!   in (`HERDR_PANE_ID`, `HERDR_SOCKET_PATH`), Claude Code's pid, and when the hook started (the node orders
+//!   words for it, the error's type and text, the tool's name, a subagent's id, the node's pane it runs in
+//!   (`POINTMAN_PANE`, for its resident sessions), Claude Code's pid, and when the hook started (the node orders
 //!   reports by it). Never a prompt, a tool's input or output, or the transcript.
 //! - **Where they're installed:** the sessions the node starts get them in their `--settings` (wakes.rs), always.
 //!   People's own sessions get them only when they say so: `pointman hook install` merges them into
-//!   `~/.claude/settings.json` (others' hooks, herdr's included, stay as they are) and `pointman hook remove`
+//!   `~/.claude/settings.json` (others' hooks stay as they are) and `pointman hook remove`
 //!   takes out only these. The command is the same both ways, so a session with both runs it once.
 //! - Each command ends `|| true`: a hook that exits 2 would stop a prompt or keep Claude Code from stopping,
 //!   and an older `pointman` without `hook` (or none at all) mustn't.
@@ -88,15 +88,10 @@ pub struct Report {
     /// A subagent's `agent_id`, when the event is from one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub subagent: Option<String>,
-    /// The herdr pane the session runs in, and that herdr's socket (a person's own herdr).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub pane: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub herdr_socket: Option<String>,
     /// The node's own pane the session runs in, its keeper (`POINTMAN_PANE`, sessions.rs): one of the node's
     /// resident sessions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub node_pane: Option<String>,
+    pub pane: Option<String>,
     /// Claude Code's process.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pid: Option<u32>,
@@ -122,7 +117,6 @@ fn text_field(v: &Value, k: &str, max: usize) -> Option<String> {
 pub fn report_of(event: &str, input: &Value, var: &dyn Fn(&str) -> Option<String>, seq: u64) -> Option<Report> {
     let event = input.get("hook_event_name").and_then(Value::as_str).filter(|e| !e.is_empty()).unwrap_or(event);
     let session_id = input.get("session_id").and_then(Value::as_str).filter(|s| !s.is_empty())?;
-    let in_herdr = var("HERDR_ENV").as_deref() == Some("1");
     let error_text =
         text_field(input, "error_details", MAX_TEXT).or_else(|| text_field(input, "last_assistant_message", MAX_TEXT));
     Some(Report {
@@ -138,9 +132,7 @@ pub fn report_of(event: &str, input: &Value, var: &dyn Fn(&str) -> Option<String
         error_text: if event == "StopFailure" { error_text } else { None },
         tool: text_field(input, "tool_name", 128),
         subagent: text_field(input, "agent_id", 128),
-        pane: var("HERDR_PANE_ID").filter(|p| in_herdr && !p.is_empty()).map(|p| one_line(&p, 64)),
-        herdr_socket: var("HERDR_SOCKET_PATH").filter(|p| in_herdr && !p.is_empty()),
-        node_pane: var("POINTMAN_PANE").filter(|p| !p.is_empty()).map(|p| one_line(&p, 64)),
+        pane: var("POINTMAN_PANE").filter(|p| !p.is_empty()).map(|p| one_line(&p, 64)),
         pid: None,
     })
 }
@@ -377,7 +369,7 @@ pub fn cli(what: &str, file: &Path, socket: &Path) -> anyhow::Result<()> {
             if merge(&mut settings, &ours).map_err(|e| anyhow!("{shown}: {e}"))? {
                 crate::permissions::write(file, &settings).map_err(|e| anyhow!(e))?;
                 println!("Claude Code's hooks are in {shown}: your sessions say what they're doing to this machine's");
-                println!("node from their next start (blocked, a usage limit …), and herdr shows it");
+                println!("node from their next start (blocked, a usage limit …)");
             } else {
                 println!("{shown} has them already");
             }
@@ -422,25 +414,19 @@ mod tests {
             "message": "Claude needs your\npermission to use Bash", "title": "Permission needed",
             "notification_type": "permission_prompt", "prompt": "never this", "tool_input": {"command": "rm -rf /"}
         });
-        let env = env_of(&[("HERDR_ENV", "1"), ("HERDR_PANE_ID", "w9:p5"), ("HERDR_SOCKET_PATH", "/h/herdr.sock")]);
+        let env = env_of(&[("POINTMAN_PANE", "loupe-k9x2")]);
         let r = report_of("Notification", &input, &env, 7).unwrap();
         assert_eq!(r.event, "Notification");
         assert_eq!((r.session_id.as_str(), r.seq, r.cwd.as_deref()), ("abc", 7, Some("/w")));
         assert_eq!(r.notification.as_deref(), Some("permission_prompt"));
         assert_eq!(r.message.as_deref(), Some("Claude needs your permission to use Bash"));
-        assert_eq!((r.pane.as_deref(), r.herdr_socket.as_deref()), (Some("w9:p5"), Some("/h/herdr.sock")));
+        assert_eq!(r.pane.as_deref(), Some("loupe-k9x2"));
         let line = serde_json::to_string(&r).unwrap();
         for never in ["never this", "rm -rf", "t.jsonl"] {
             assert!(!line.contains(never), "{line}");
         }
-        // outside herdr (no HERDR_ENV), no pane; no session id, no report
-        let r = report_of(
-            "Stop",
-            &json!({"session_id": "abc", "hook_event_name": "Stop"}),
-            &env_of(&[("HERDR_PANE_ID", "w1:p1")]),
-            1,
-        )
-        .unwrap();
+        // outside the node's panes, no pane; no session id, no report
+        let r = report_of("Stop", &json!({"session_id": "abc", "hook_event_name": "Stop"}), &env_of(&[]), 1).unwrap();
         assert_eq!(r.pane, None);
         assert!(report_of("Stop", &json!({"hook_event_name": "Stop"}), &env_of(&[]), 1).is_none());
     }
@@ -482,25 +468,25 @@ mod tests {
         for event in EVENTS {
             assert!(is_ours(s[event][0]["hooks"][0]["command"].as_str().unwrap()));
         }
-        assert!(!is_ours("/Users/j/.claude/hooks/herdr-agent-state.sh session"));
+        assert!(!is_ours("/Users/j/.claude/hooks/agent-state.sh session"));
         assert!(!is_ours("'/x/notpointman' hook Stop || true"));
         assert!(!is_ours("pointman hook Stop"), "without || true it isn't one of ours");
     }
 
     #[test]
     fn install_merges_and_remove_takes_only_ours() {
-        let herdr = json!({"type": "command", "command": "/Users/j/.claude/hooks/herdr-agent-state.sh session"});
+        let theirs = json!({"type": "command", "command": "/Users/j/.claude/hooks/agent-state.sh session"});
         let mut file: Map<String, Value> = serde_json::from_value(json!({
             "permissions": {"allow": ["Bash(ls:*)"]},
-            "hooks": {"SessionStart": [{"hooks": [herdr.clone()]}], "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "x"}]}]},
+            "hooks": {"SessionStart": [{"hooks": [theirs.clone()]}], "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "x"}]}]},
             "env": {"A": "1"}
         }))
         .unwrap();
         let ours = settings(Path::new("/Users/j/.local/bin/pointman-node"), None);
         assert!(merge(&mut file, &ours).unwrap());
         assert_eq!(installed(&file), EVENTS.to_vec());
-        // herdr's hook and everything else stay
-        assert_eq!(file["hooks"]["SessionStart"][0]["hooks"][0], herdr);
+        // their hook and everything else stay
+        assert_eq!(file["hooks"]["SessionStart"][0]["hooks"][0], theirs);
         assert_eq!(file["hooks"]["SessionStart"].as_array().unwrap().len(), 2);
         assert_eq!(file["permissions"]["allow"][0], "Bash(ls:*)");
         assert_eq!(file["hooks"]["PreToolUse"][0]["matcher"], "Bash");
@@ -513,7 +499,7 @@ mod tests {
         // remove: only ours
         assert!(remove_from(&mut file).unwrap());
         assert!(installed(&file).is_empty());
-        assert_eq!(file["hooks"]["SessionStart"], json!([{"hooks": [herdr]}]));
+        assert_eq!(file["hooks"]["SessionStart"], json!([{"hooks": [theirs]}]));
         assert!(file["hooks"].get("Stop").is_none());
         assert!(!remove_from(&mut file).unwrap());
         // a file with only ours loses its hooks altogether

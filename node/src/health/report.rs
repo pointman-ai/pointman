@@ -920,7 +920,7 @@ mod tests {
         assert!(e.contains("doesn't run extensions"), "{e}");
         let e = h.fix("node/sessions", "restart", false, None, None).await.unwrap_err();
         assert!(e.contains("nothing to restart for node/sessions"), "{e}");
-        assert!(h.fix("herdr", "restart", false, None, None).await.unwrap_err().contains("studio has no part"));
+        assert!(h.fix("tmux", "restart", false, None, None).await.unwrap_err().contains("studio has no part"));
     }
 
     #[tokio::test]

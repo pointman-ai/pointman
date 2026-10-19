@@ -18,7 +18,7 @@ enum TerminalTyping {
     static var allowed: Bool { UserDefaults.standard.object(forKey: "MBTerminalTyping") as? Bool ?? true }
 }
 
-/// What a terminal opens onto: an agent's session (its herdr pane) or a shell in a folder.
+/// What a terminal opens onto: an agent's session (its pane in its node) or a shell in a folder.
 struct TerminalTarget: Hashable, Identifiable {
     enum Kind: String { case session, shell }
     let kind: Kind
@@ -1618,7 +1618,7 @@ extension MachineNodes {
 
 extension AppModel {
     /// "Open session" on an agent's status line or run row: its machine from core's agent registry,
-    /// then the terminal. Only an agent whose session stays open (resident, in herdr) has one to watch.
+    /// then the terminal. Only an agent whose session stays open (resident, in its node) has one to watch.
     func openSession(_ handle: String) async {
         guard let api else { return }
         let v1 = BoardV1(api)

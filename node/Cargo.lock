@@ -3063,17 +3063,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pointman-herdr"
-version = "0.1.0"
-dependencies = [
- "serde",
- "serde_json",
- "thiserror 2.0.21",
- "tokio",
- "tracing",
-]
-
-[[package]]
 name = "pointman-node"
 version = "0.1.0"
 dependencies = [
@@ -3089,7 +3078,6 @@ dependencies = [
  "iroh",
  "libc",
  "p256",
- "pointman-herdr",
  "pointman-vault",
  "rand_core 0.6.4",
  "regex",

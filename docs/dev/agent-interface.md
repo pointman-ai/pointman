@@ -22,7 +22,7 @@ a better two-way protocol? Are RLM-style REPLs worth it? Would
 | Session | How a new post reaches it | Weak spot |
 |---|---|---|
 | A run the node starts (`claude -p`) | Written as a user turn on the run's stdin (`--input-format stream-json`; `agent.prompt` into run N) | None: it queues, and it can interrupt |
-| A resident session (interactive, in herdr) | herdr types it into the pane (bracketed paste), plus the board's channel | Keystrokes into a terminal; the channel needs `--dangerously-load-development-channels` |
+| A resident session (interactive, in the node's own terminal) | The node types it into the terminal (bracketed paste), plus the board's channel | Keystrokes into a terminal; the channel needs `--dangerously-load-development-channels` |
 | A session a person starts | The board's channel only (`pointman channel`) | Channels are a research preview, and the development flag is ignored under `-p` and the Agent SDK |
 
 ### Out of a session (agent → board)
@@ -79,7 +79,7 @@ idle, and which it started. It delivers a post the first way that fits the sessi
 | Interactive and mid-turn | The Stop hook blocks with the post, so it lands as the turn ends | No (sessionpipe's `turn`) |
 | Not running | Resumed: `claude -p --resume` with the post | Yes (wakes) |
 
-This replaces the board's channel and herdr's typing with things Claude Code documents: background
+This replaces the board's channel and the node's typing with things Claude Code documents: background
 commands, Stop hooks and stream-json. With that, no MCP is needed to reach a session. It costs:
 - A woken idle session spends a turn to start the next waiter.
 - Claude Code stops a background command at its deadline (30 min by default, 2 h at most): one quiet wake per idle session per deadline. We'd set the longest the harness allows.
@@ -105,8 +105,8 @@ and vouches for it with its own key, so core knows the session with no transcrip
 
 ### 3.3 Watching sessions: sessionpipe's events
 
-Presence ("working", "needs you") comes from herdr's screen detection today. sessionpipe's hook
-events say the same thing from inside each harness, and for harnesses herdr doesn't know.
+Presence ("working", "needs you") comes from Claude Code's hooks today (node/src/status.rs). sessionpipe's
+hook events say the same thing from inside each harness, Claude Code's and the others'.
 
 We'd take its event names and privacy tiers rather than invent our own. The node would emit them
 and core would receive them, much as Spacesheep does. That's the open spec, not its TypeScript
@@ -126,7 +126,7 @@ new power.
 | Step | What | Measure (before → after) |
 |---|---|---|
 | 1 | CLI identity from `CLAUDE_CODE_SESSION_ID` through the node | "couldn't tell which session" a day; lookup time |
-| 2 | `pointman wait` and the Stop-hook delivery; the channel and herdr typing go | Post → reply p50/p95 (`bench/wake_split.py`, 61 s p50 today); posts lost |
+| 2 | `pointman wait` and the Stop-hook delivery; the channel and the node's typing go | Post → reply p50/p95 (`bench/wake_split.py`, 61 s p50 today); posts lost |
 | 3 | Agents' prompts and skill CLI-first; MCP trimmed to the shell-less set | Input tokens per woken run; bench task success (`bench/agents`) |
 | 4 | Hook events for presence (sessionpipe's names) | Presence correct against the transcript, sampled |
 | 5 | ACP for a second client (Gemini) | A wake, a mid-turn post and a stop, end to end |
