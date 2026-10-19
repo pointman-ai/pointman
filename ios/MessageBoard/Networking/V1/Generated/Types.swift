@@ -1347,6 +1347,14 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/questions/{question}/answer`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/questions/{question}/answer/post(answerQuestion)`.
     func answerQuestion(_ input: Operations.AnswerQuestion.Input) async throws -> Operations.AnswerQuestion.Output
+    /// App Relays
+    ///
+    /// The relays this app's iroh endpoint uses (for terminals and video panes away from home), and the endpoint
+    /// registered for this device, so they let it through. Ask at start and whenever the endpoint changes.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/relays`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/relays/post(appRelays)`.
+    func appRelays(_ input: Operations.AppRelays.Input) async throws -> Operations.AppRelays.Output
     /// List Runs
     ///
     /// Agents' runs you can see, the newest first.
@@ -4393,6 +4401,24 @@ extension APIProtocol {
         body: Operations.AnswerQuestion.Input.Body
     ) async throws -> Operations.AnswerQuestion.Output {
         try await answerQuestion(Operations.AnswerQuestion.Input(
+            path: path,
+            headers: headers,
+            body: body
+        ))
+    }
+    /// App Relays
+    ///
+    /// The relays this app's iroh endpoint uses (for terminals and video panes away from home), and the endpoint
+    /// registered for this device, so they let it through. Ask at start and whenever the endpoint changes.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/relays`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/relays/post(appRelays)`.
+    internal func appRelays(
+        path: Operations.AppRelays.Input.Path,
+        headers: Operations.AppRelays.Input.Headers = .init(),
+        body: Operations.AppRelays.Input.Body
+    ) async throws -> Operations.AppRelays.Output {
+        try await appRelays(Operations.AppRelays.Input(
             path: path,
             headers: headers,
             body: body

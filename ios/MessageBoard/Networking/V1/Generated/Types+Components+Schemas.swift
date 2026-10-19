@@ -10717,6 +10717,63 @@ extension Components {
                 case text
             }
         }
+        /// An iroh endpoint registering for our relays: the app's own (`endpoint.id()`).
+        ///
+        /// - Remark: Generated from `#/components/schemas/RelayIn`.
+        internal struct RelayIn: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RelayIn/endpoint_id`.
+            internal var endpointId: Swift.String
+            /// Creates a new `RelayIn`.
+            ///
+            /// - Parameters:
+            ///   - endpointId:
+            internal init(endpointId: Swift.String) {
+                self.endpointId = endpointId
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case endpointId = "endpoint_id"
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RelayOut`.
+        internal struct RelayOut: Codable, Hashable, Sendable {
+            /// its QUIC address discovery's UDP port; none when it has none
+            ///
+            /// - Remark: Generated from `#/components/schemas/RelayOut/quic_port`.
+            internal var quicPort: Swift.Int?
+            /// - Remark: Generated from `#/components/schemas/RelayOut/url`.
+            internal var url: Swift.String
+            /// Creates a new `RelayOut`.
+            ///
+            /// - Parameters:
+            ///   - quicPort: its QUIC address discovery's UDP port; none when it has none
+            ///   - url:
+            internal init(
+                quicPort: Swift.Int? = nil,
+                url: Swift.String
+            ) {
+                self.quicPort = quicPort
+                self.url = url
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case quicPort = "quic_port"
+                case url
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/RelaysOut`.
+        internal struct RelaysOut: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/RelaysOut/relays`.
+            internal var relays: [Components.Schemas.RelayOut]
+            /// Creates a new `RelaysOut`.
+            ///
+            /// - Parameters:
+            ///   - relays:
+            internal init(relays: [Components.Schemas.RelayOut]) {
+                self.relays = relays
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case relays
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ReleaseIn`.
         internal struct ReleaseIn: Codable, Hashable, Sendable {
             /// an owner or admin confirmed the marketplace's warning for a community publisher's extension (a 409 `unverified_publisher` without it); a node's token can't

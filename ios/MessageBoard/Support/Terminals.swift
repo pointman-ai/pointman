@@ -1276,6 +1276,7 @@ extension AppModel {
         do {
             // 1. the machine's key, as one the person confirmed on this device (S4: core can't swap it)
             guard let ws = try await workspaceID(v1) else { throw TerminalProblem("Couldn't find the workspace.") }
+            IrohPaths.registering(v1, ws: ws)                  // away from home: our relays, as this device
             guard let key = try await sealingKey(target.machine, v1: v1, ws: ws) else { return }
             // 2. the open, signed with this device's key, asking for nothing (S4; N3)
             let signing = DeviceKey.available
@@ -1412,8 +1413,8 @@ struct TerminalLiveBanner: View {
     }
 
     /// "Live · 3:12 · this Mac · read-only", "Opening…", "The shell exited." The path its frames take:
-    /// this Mac, home or via core. `why`: closed, say why (over the terminal itself the overlay already
-    /// does, so there it's just "Closed").
+    /// this Mac, home or via core (and why there's no relay, when there isn't: PFE-34). `why`: closed, say
+    /// why (over the terminal itself the overlay already does, so there it's just "Closed").
     static func line(_ session: TerminalSession, now: Date, why: Bool = true) -> String {
         switch session.phase {
         case .connecting: return "Connecting…"
@@ -1423,7 +1424,8 @@ struct TerminalLiveBanner: View {
             let secs = Int(now.timeIntervalSince(session.openedAt ?? now))
             let clock = secs >= 3600 ? String(format: "%d:%02d:%02d", secs / 3600, secs / 60 % 60, secs % 60)
                                      : String(format: "%d:%02d", secs / 60, secs % 60)
-            return ["Live", clock, session.path.label, session.keysOn ? "you have the keys" : "read-only",
+            return ["Live", clock, session.path.label, session.path == .core ? IrohPaths.home.problem : nil,
+                    session.keysOn ? "you have the keys" : "read-only",
                     session.lost > 0 ? "some output was lost" : nil,
                     session.reconnected > 0 ? "reconnected" : nil].compactMap { $0 }.joined(separator: " · ")
         case .closed(let reason): return why ? reason : "Closed"
