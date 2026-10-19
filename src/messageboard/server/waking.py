@@ -439,9 +439,10 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
         # to an agent that runs one turn a post filled its 12, and his answer sat unheard). Nor does a machine's
         # (a script's, or a job's end, said through its node: `pointman post`), nor a job's result: a node never
         # answers a post, so neither is a hop in a loop, and a loop through any agent's post is counted there. As an
-        # agent's, a night's deliveries would wait behind its 24 (PFE-20)
+        # agent's, a night's deliveries would wait behind its 24 (PFE-20). Nor does auto mode's "it's ready" (MB-526):
+        # each item says it once, so a chain of tasks ends with its last
         uncounted = any(i.get("author_kind") == "human" or i["author"] in daemons or i.get("why") == "job"
-                        for i in items)
+                        or i.get("ready") for i in items)
         cap = int(a.get("max_runs_per_hour") or RUNS_PER_HOUR)
         if not uncounted and len(starts) >= cap:
             hold(conn, handle, woke, sorted(starts)[-cap])

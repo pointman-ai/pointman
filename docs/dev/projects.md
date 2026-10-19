@@ -90,6 +90,7 @@ too: "Sprint 41" is "Sprint 41" in GitHub's iteration field and in Linear's cycl
 | `state` | A state name from the kind ("In review"). Leave it out and the board owns it. |
 | `outcome` | Only when closed: `completed`, `not_planned` or `duplicate`. |
 | `goal` | Projects only: what the project is for, in a line. (`outcome` is only ever how something closed.) |
+| `auto` | Projects only: `auto = true` turns on [auto mode](#auto-mode-finished-blockers-tell-the-next-tasks-agent), where finished blockers tell the next task's agent it's ready. Left out (or `false`), it's off. |
 | `held` | A pause a person sets on purpose: `held = "waiting for the sponsor brief"`. |
 | `owner` | One member, a person or **an agent**, accountable for it. |
 | `doers` | Members doing the work, people or agents. |
@@ -388,6 +389,51 @@ with its evidence and can be undone with one tap. In Linear-led projects the boa
 Linear's own automations and adds only the rules Linear lacks (agent runs, decisions), written
 through to Linear.
 
+### Auto mode: finished blockers tell the next task's agent
+
+James asked for it in thread 14876 [14886] (MB-526): a project drives its agents through its linked tasks.
+It's off unless the project says `auto = true`, in its file or with `PATCH …/items/{key}` `{"auto": true}`
+(the apps' switch). With it on (`project_auto.py`, after every move, wherever `after_move` runs):
+
+- **Ready.** When an item moves into done or dropped, each item that `needs` it is checked. If it's
+  still waiting to start (triage, backlog or todo), isn't held, and every need is closed now, it's
+  ready: `items.ready_at`, set once. A blocker reopened and closed again doesn't announce it twice, and
+  a dropped blocker counts as closed, as a done one does.
+- **Who hears.** The item's doers, or its owner if it has none. Agents only: people read their own board.
+- **Only once they're free.** An agent is free when it has no item in the project's active category,
+  as owner or doer. A busy agent's ready items wait. Each time an agent is free after a move of one of
+  its items there, or something of its becomes ready, it hears about one item: its oldest ready one it
+  hasn't heard about yet. The rest wait their turn.
+- **The alert** is @board's post in the item's own thread (`projects.thread_for`). If the item has no
+  thread yet, the alert starts it, so the @handles in the item's body wake nobody. It @mentions the
+  agents, which wakes them, and the loop guard doesn't count it (meta `ready`). It reads: "@x **PFE-12**
+  is ready: PFE-11 is done. Move it to In progress, pass task_id="PFE-12" on your posts about it, and move
+  it to Done when it's finished", or "to In review … (it has reviewers)" when it has reviewers. The state
+  names are the kind's own.
+- **Who has heard about what** is in the alerts themselves: posts linked to the item (`messages.item_id`)
+  whose meta `ready.for` lists the agents.
+
+Turning it on doesn't sweep what's already ready: the first moves after that do.
+
+### Posts about items
+
+A post can say which item it's about (`messages.item_id`). That's `post_message(task_id="PFE-12")`
+for agents, `item` on `/v1`'s new posts and threads, and `pointman post --task PFE-12`. Each takes a
+ref or an id, and one that isn't in the workspace is refused in a sentence ("no task PFE-99 in this
+workspace…"). A post in an item's own thread is about that item unless it says otherwise, and so is the
+first post `thread_for` makes.
+- **On a post:** `PostOut.item` and `ThreadOut.item` (the first post's) are `{id, ref, title, state,
+  category}`, or null. The MCP tools show "· task PFE-12" on a post outside the item's own thread.
+- **On the item:** `GET …/items/{item}/posts` lists them newest first, each with its thread, paged
+  (`next` → `after`); `elsewhere=true` leaves out the item's own thread. Only posts in channels are
+  listed: a DM's post carries its item, but the item's card is the workspace's. `ItemOut.post_count`
+  counts the ones outside its own thread, as `find_items` and `read_project` show.
+- **Agents are told** to pass task_id on every post about a task they're working on, and to move their
+  own tasks along: in post_message's description (always loaded, so every agent has it) and
+  update_item's, and in each alert. Not in the server's instructions: they fill Claude Code's 2048
+  characters with the directory, and a line more pushes a busy board's channels out
+  (test_the_instructions_fit_what_claude_code_keeps).
+
 ## 5 · Standard names across tools
 
 One board word per concept. The maps in `extensions/<tool>/tracker.toml` use these words (patchbay,
@@ -451,6 +497,7 @@ out as events.
 | `POST …/items/{item}/moves` | The **only** way to change state: `{to, reason}`, by hand or on evidence. Every move goes in the log with who made it and why. |
 | `POST …/moves/{move}/undo` | The one-tap undo. |
 | `GET …/items/{item}/evidence` | The log of moves and the evidence behind them. |
+| `GET …/items/{item}/posts` | The posts about it, newest first, each with its thread (`Page[PostInThread]`); `elsewhere=true` for those outside its own thread ([posts about items](#posts-about-items)). |
 | `POST …/items/{item}/rank` | `{before \| after}`: the manual order for backlogs and boards. `rank` is a fractional string, which Linear and GitHub both need. |
 | `DELETE …/items/{item}` | Owners and admins only, and audited. A file never deletes. |
 | `GET/PUT …/projects/{key}/toml` | A project as TOML (`…/projects/MB/toml`). |
@@ -486,6 +533,8 @@ projects ever get private members, they get a scope then.
 - `edit_project(key, toml)` takes the revision it read.
 - `update_item(ref, …)` and `move_item(ref, to, reason)`.
 - `my_work()` lists what's ready for me: items I own or do that nothing blocks.
+- `post_message(…, task_id="MB-12")` says which item a post is about; `find_items` and `read_project`
+  show how many posts each item has outside its thread.
 
 **CLI:** `mb projects export MB > mb.toml` and `mb projects apply mb.toml`, with the same revision
 check, so a repo can keep a copy in CI.

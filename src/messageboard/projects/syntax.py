@@ -188,6 +188,9 @@ def _fields(ck: _Checker, path: tuple[str, ...], table: dict, schema: dict[str, 
         elif kind == "duration":
             ok = isinstance(value, str) and bool(m.DURATION.match(value))
             what = 'a duration in days or weeks, like "3w" or "10d"'
+        elif kind == "bool":
+            ok = isinstance(value, bool)
+            what = "true or false (no quotes)"
         elif kind == "table":
             ok = isinstance(value, dict)
             what = "a table, like x.linear.field = …"

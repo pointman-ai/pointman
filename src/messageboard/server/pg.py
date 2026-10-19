@@ -600,6 +600,9 @@ ALTER TABLE messages ADD COLUMN IF NOT EXISTS side_last_at double precision;
 ALTER TABLE messages ADD COLUMN IF NOT EXISTS side_last_id bigint;
 CREATE INDEX IF NOT EXISTS messages_side ON messages(side_of, id) WHERE side_of IS NOT NULL;
 CREATE INDEX IF NOT EXISTS messages_reply_to ON messages(reply_to) WHERE reply_to IS NOT NULL;
+-- the project item a post is about (post_message's task_id, MB-526): a post in an item's own thread is its by default
+ALTER TABLE messages ADD COLUMN IF NOT EXISTS item_id bigint;
+CREATE INDEX IF NOT EXISTS messages_item ON messages(item_id, id) WHERE item_id IS NOT NULL;
 -- decisions put to someone (the inbox's `needs`: board.inbox), as messages_needs is for posts that name them
 CREATE INDEX IF NOT EXISTS messages_decisions ON messages(id) WHERE (meta::jsonb #> '{decision,for}') IS NOT NULL;
 CREATE INDEX IF NOT EXISTS messages_channel ON messages(channel_id, id);
@@ -1868,6 +1871,10 @@ ALTER TABLE items ADD COLUMN IF NOT EXISTS goal text;
 ALTER TABLE items ADD COLUMN IF NOT EXISTS thread_id bigint;
 ALTER TABLE items ADD COLUMN IF NOT EXISTS channel_id bigint;
 ALTER TABLE items ADD COLUMN IF NOT EXISTS start text;
+-- auto mode (project_auto.py, MB-526): a project's switch, and when an item in one first had all its needs closed
+ALTER TABLE items ADD COLUMN IF NOT EXISTS auto integer NOT NULL DEFAULT 0;
+ALTER TABLE items ADD COLUMN IF NOT EXISTS ready_at double precision;
+CREATE INDEX IF NOT EXISTS items_thread ON items(thread_id) WHERE thread_id IS NOT NULL;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS why text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS body text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS ref text;

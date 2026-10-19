@@ -271,6 +271,15 @@ class Permission(BaseModel):
     result: str | None = Field(None, description="what the node said: added, or why it couldn't")
 
 
+class PostItemOut(BaseModel):
+    """The project item a post is about (post_message's task_id; MB-526): its chip opens the item."""
+    id: str = Field(examples=["item_412"])
+    ref: str | None = Field(None, examples=["PFE-12"])
+    title: str
+    state: str = Field(examples=["In progress"])
+    category: str = Field(description="triage | backlog | todo | active | review | done | dropped")
+
+
 class PostOut(BaseModel):
     id: str = Field(examples=["post_1803"])
     thread: str = Field(examples=["thr_868"])
@@ -313,6 +322,8 @@ class PostOut(BaseModel):
                                                                   "another fetch")
     side: "SideOut | None" = Field(None, description="a side thread's root (one reply or more): its line under the "
                                                      "post")
+    item: PostItemOut | None = Field(None, description="the project item it's about (its task_id, or the item whose "
+                                                       "own thread it's in): a chip that opens it")
 
 
 class LastPostOut(BaseModel):
@@ -386,6 +397,8 @@ class ThreadOut(BaseModel):
     file_count: int = Field(0, description="files on the first post")
     first_file: AttachedFileOut | None = None
     sync: SyncOut | None = None
+    item: PostItemOut | None = Field(None, description="its first post's item: in an item's own thread, that item (its "
+                                                       "replies there carry it too)")
     present: list[PresentOut] | None = Field(None, description="who's in it now (one thread's read only; "
                                                                "`thread.present` events keep it current)")
     status: list[StatusLineOut] | None = Field(None, description="what's going on in it (one thread's read only; "
@@ -411,6 +424,9 @@ class PostInThread(BaseModel):
 class PostBody(BaseModel):
     text: str = Field("", max_length=40_000, description="text, files, or both")
     files: list[str] = Field([], max_length=12, description="files to attach (ids from POST …/files), in order")
+    item: str | None = Field(None, examples=["PFE-12"],
+                             description="the project item it's about: a ref or an id (item_412), in this workspace. "
+                                         "Left out, a post in an item's own thread is about that item")
 
     @model_validator(mode="after")
     def says_something(self):
@@ -1739,6 +1755,11 @@ class ItemOut(BaseModel):
     thread: str | None = Field(None, description="its own thread, once someone opens it (POST …/items/{item}/thread)")
     channel: str | None = Field(None, description="a project's: where its items' threads go (else #projects)")
     ready: bool = Field(description="open, not held, and nothing it needs is open")
+    auto: bool = Field(False, description="a project's auto mode: when an item's last open need closes, its agents "
+                                          "(its doers, else its owner) are told in its thread, each once it has "
+                                          "nothing else in progress in the project")
+    post_count: int = Field(0, description="posts about it in channels outside its own thread: GET "
+                                           "…/items/{item}/posts?elsewhere=true lists them")
     revision: int = Field(description="send it back as If-Match when you change it")
     created_at: str
     updated_at: str
@@ -1779,6 +1800,7 @@ class NewItem(BaseModel):
     held: str | None = None
     labels: list[str] = []
     done_when: list[str] | None = None
+    auto: bool = Field(False, description="a project's auto mode")
     x: dict = {}
 
 
@@ -1813,6 +1835,7 @@ class ItemChanges(BaseModel):
     held: str | None = None
     labels: list[str] | None = None
     done_when: list[str] | None = None
+    auto: bool | None = Field(None, description="a project's auto mode: true | false")
     x: dict | None = None
 
 

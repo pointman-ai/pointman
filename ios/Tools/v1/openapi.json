@@ -3455,6 +3455,11 @@
       "title": "Appetite",
       "type": "string"
      },
+     "auto": {
+      "description": "a project's auto mode: true | false",
+      "title": "Auto",
+      "type": "boolean"
+     },
      "body": {
       "maxLength": 100000,
       "title": "Body",
@@ -3624,6 +3629,12 @@
       "title": "Attention",
       "type": "array"
      },
+     "auto": {
+      "default": false,
+      "description": "a project's auto mode: when an item's last open need closes, its agents (its doers, else its owner) are told in its thread, each once it has nothing else in progress in the project",
+      "title": "Auto",
+      "type": "boolean"
+     },
      "body": {
       "title": "Body",
       "type": "string"
@@ -3763,6 +3774,12 @@
       "description": "the item it's under (id)",
       "title": "Parent",
       "type": "string"
+     },
+     "post_count": {
+      "default": 0,
+      "description": "posts about it in channels outside its own thread: GET \u2026/items/{item}/posts?elsewhere=true lists them",
+      "title": "Post Count",
+      "type": "integer"
      },
      "priority": {
       "title": "Priority",
@@ -5067,6 +5084,12 @@
       "title": "Appetite",
       "type": "string"
      },
+     "auto": {
+      "default": false,
+      "description": "a project's auto mode",
+      "title": "Auto",
+      "type": "boolean"
+     },
      "body": {
       "maxLength": 100000,
       "title": "Body",
@@ -5552,6 +5575,14 @@
       "title": "Files",
       "type": "array"
      },
+     "item": {
+      "description": "the project item it's about: a ref or an id (item_412), in this workspace. Left out, a post in an item's own thread is about that item",
+      "examples": [
+       "PFE-12"
+      ],
+      "title": "Item",
+      "type": "string"
+     },
      "reply_to": {
       "description": "the post it answers, in this thread",
       "title": "Reply To",
@@ -5863,6 +5894,14 @@
       "maxItems": 12,
       "title": "Files",
       "type": "array"
+     },
+     "item": {
+      "description": "the project item it's about: a ref or an id (item_412), in this workspace. Left out, a post in an item's own thread is about that item",
+      "examples": [
+       "PFE-12"
+      ],
+      "title": "Item",
+      "type": "string"
      },
      "text": {
       "default": "",
@@ -6376,6 +6415,26 @@
     "title": "Page[JobOut]",
     "type": "object"
    },
+   "Page_PostInThread_": {
+    "properties": {
+     "items": {
+      "items": {
+       "$ref": "#/components/schemas/PostInThread"
+      },
+      "title": "Items",
+      "type": "array"
+     },
+     "next": {
+      "title": "Next",
+      "type": "string"
+     }
+    },
+    "required": [
+     "items"
+    ],
+    "title": "Page[PostInThread]",
+    "type": "object"
+   },
    "Page_PostOut_": {
     "properties": {
      "items": {
@@ -6827,6 +6886,49 @@
     "title": "PostInThread",
     "type": "object"
    },
+   "PostItemOut": {
+    "description": "The project item a post is about (post_message's task_id; MB-526): its chip opens the item.",
+    "properties": {
+     "category": {
+      "description": "triage | backlog | todo | active | review | done | dropped",
+      "title": "Category",
+      "type": "string"
+     },
+     "id": {
+      "examples": [
+       "item_412"
+      ],
+      "title": "Id",
+      "type": "string"
+     },
+     "ref": {
+      "examples": [
+       "PFE-12"
+      ],
+      "title": "Ref",
+      "type": "string"
+     },
+     "state": {
+      "examples": [
+       "In progress"
+      ],
+      "title": "State",
+      "type": "string"
+     },
+     "title": {
+      "title": "Title",
+      "type": "string"
+     }
+    },
+    "required": [
+     "id",
+     "title",
+     "state",
+     "category"
+    ],
+    "title": "PostItemOut",
+    "type": "object"
+   },
    "PostOut": {
     "properties": {
      "also_in_thread": {
@@ -6894,6 +6996,10 @@
       ],
       "title": "Id",
       "type": "string"
+     },
+     "item": {
+      "$ref": "#/components/schemas/PostItemOut",
+      "description": "the project item it's about (its task_id, or the item whose own thread it's in): a chip that opens it"
      },
      "kind": {
       "default": "message",
@@ -9137,6 +9243,10 @@
       ],
       "title": "Id",
       "type": "string"
+     },
+     "item": {
+      "$ref": "#/components/schemas/PostItemOut",
+      "description": "its first post's item: in an item's own thread, that item (its replies there carry it too)"
      },
      "last_post": {
       "$ref": "#/components/schemas/LastPostOut",
@@ -16703,6 +16813,96 @@
      }
     ],
     "summary": "Move Item",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/workspaces/{ws}/items/{item}/posts": {
+   "get": {
+    "description": "The posts about an item (post_message's task_id, /v1's `item`, and its own thread's), newest first, each\nwith its thread: in channels, as its card lists them (a DM's post can carry it, but isn't listed). `next`, passed\nas `after`, is the page before.",
+    "operationId": "itemPosts",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "item",
+      "required": true,
+      "schema": {
+       "title": "Item",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "after",
+      "required": false,
+      "schema": {
+       "title": "After",
+       "type": "string"
+      }
+     },
+     {
+      "in": "query",
+      "name": "limit",
+      "required": false,
+      "schema": {
+       "default": 50,
+       "maximum": 200,
+       "minimum": 1,
+       "title": "Limit",
+       "type": "integer"
+      }
+     },
+     {
+      "description": "only posts outside the item's own thread (its card shows that thread already): post_count counts these",
+      "in": "query",
+      "name": "elsewhere",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "only posts outside the item's own thread (its card shows that thread already): post_count counts these",
+       "title": "Elsewhere",
+       "type": "boolean"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/Page_PostInThread_"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Item Posts",
     "tags": [
      "projects"
     ]

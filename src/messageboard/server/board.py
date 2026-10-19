@@ -549,12 +549,13 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
          attachments: list[tuple[int, int | None]] | None = None, kind: str = "message",
          meta: dict | None = None, title: str | None = None, machine: str | None = None,
          reply_to: int | None = None, side_of: int | None = None, side: bool | None = None,
-         also_in_thread: bool = False) -> int:
+         also_in_thread: bool = False, item_id: int | None = None) -> int:
     """A post: a reply in thread_id, or (without one) the first post of a new thread,
     titled `title` (or from its first line). machine: the computer it came from (default: the
     author's, if it's an agent session on one). In a thread it can answer a post there (reply_to) and go in a
     main-stream post's side thread (side_of, or `side`: reply_to's), shown in the thread too with also_in_thread
-    (replies.place says where, or raises replies.Misplaced)."""
+    (replies.place says where, or raises replies.Misplaced). item_id: the project item it's about (post_message's
+    task_id, MB-526), in the channel's workspace; left out, a post in an item's own thread is about that item."""
     body = (body or "").strip()
     attachments = attachments or []
     if not body and not attachments and not (thread_id is None and (title or "").strip()):
@@ -572,6 +573,14 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
         reply_to, side_of, also_in_thread = replies.place(conn, thread_id, reply_to, side_of, side, also_in_thread)
     elif reply_to is not None or side_of is not None or side or also_in_thread:
         raise replies.Misplaced("a new thread's first post answers nothing: reply_to and side_of are for a post in one")
+    if item_id is not None:
+        if not conn.execute("SELECT 1 FROM items WHERE id = ? AND workspace_id = ?",
+                            (item_id, ch["workspace_id"])).fetchone():
+            raise BoardError(f"no task item_{item_id} in this workspace")
+    elif thread_id is not None:
+        own = conn.execute("SELECT id FROM items WHERE thread_id = ? AND workspace_id = ?",
+                           (thread_id, ch["workspace_id"])).fetchone()
+        item_id = own[0] if own else None
     # a file attaches only in its own workspace: neither an id nor a link carries one across the wall
     def here(asset_id: int) -> bool:
         return conn.execute("SELECT 1 FROM assets a JOIN projects p ON p.id = a.project_id "
@@ -600,10 +609,10 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
         machine = conn.execute("SELECT machine FROM members WHERE id = ?", (author_id,)).fetchone()["machine"]
     # the trace it's posted in, so the run it wakes joins it (otel.py, MB-71): None with OTel off
     mid = conn.execute("""INSERT INTO messages (channel_id, author_id, thread_id, body, kind, meta, created_at, title,
-                                                machine, traceparent, reply_to, side_of, also_in_thread)
-                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS BIGINT) <> 0) RETURNING id""",
+                                                machine, traceparent, reply_to, side_of, also_in_thread, item_id)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CAST(? AS BIGINT) <> 0, ?) RETURNING id""",
                        (channel_id, author_id, thread_id, body, kind, db.dumps(meta), t, title, machine,
-                        otel.traceparent(), reply_to, side_of, also_in_thread)).fetchone()[0]
+                        otel.traceparent(), reply_to, side_of, also_in_thread, item_id)).fetchone()[0]
     for i, (asset_id, version_id) in enumerate(attachments):
         conn.execute("INSERT INTO message_attachments (message_id, position, asset_id, version_id) VALUES (?, ?, ?, ?)",
                      (mid, i, asset_id, version_id))
@@ -1233,6 +1242,7 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
     return {"id": row["id"], "channel_id": row["channel_id"], "thread_id": row["thread_id"],
             "why": why, "author": author["handle"], "author_kind": author["kind"], "files": files,
             "job": (db.loads(row["meta"], {}) or {}).get("job"),
+            "ready": bool((db.loads(row["meta"], {}) or {}).get("ready")),    # auto mode's alert (project_auto.py)
             "channel": f"#{ch['name']}" if ch["kind"] != "dm" else "a DM",
             "body": row["body"][:4000], "length": len(row["body"] or ""),
             "root": root, "thanks": is_thanks(row["body"]),

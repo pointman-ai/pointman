@@ -22,7 +22,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, deliveries, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, memory, needs, node_binding, pane_agents, panes, permissions, pins, replies, secret_access, secret_requests, sessions, spawning, splits, terminals, thread_status, unheard, vault
+from . import audit, avatars, board, charts, db, decisions, deliveries, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, memory, needs, node_binding, pane_agents, panes, permissions, pins, projects, replies, secret_access, secret_requests, sessions, spawning, splits, terminals, thread_status, unheard, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -107,8 +107,8 @@ REPORT_WAIT = float(env("REPORT_WAIT", "4"))
 # this long for the Mac to say which session it is (its slowest answers take ~25 s), then refuses
 # rather than go out as @claude. Reading needs no one, so those calls carry on regardless.
 SURE_WAIT = float(env("SURE_WAIT", "30"))
-# read_project's header line, and any copies of it an earlier edit saved into a file
-REVISION_LINE = re.compile(r"\A(?:# [A-Z][A-Z0-9]{1,9} · revision \d+[^\n]*\n)+")
+# read_project's header lines (its revision, and its items' posts), and any copies of them an earlier edit saved
+REVISION_LINE = re.compile(r"\A(?:# [A-Z][A-Z0-9]{1,9} · (?:revision \d+|posts about its items:)[^\n]*\n)+")
 READ_ONLY = {"read_thread", "read_channel", "get_message", "search", "list_channels", "list_members",
              "who_is_available", "get_asset", "get_profile", "list_syncs", "usage", "read_project", "find_items"}
 
@@ -468,7 +468,8 @@ def build(ctx) -> MCPServer:
         head = f"“{m['title']}” " if m.get("title") and m["thread_id"] is None else ""
         where = (f" (in [{m['side_of']}]'s side thread{', also in the thread' if m.get('also_in_thread') else ''})"
                  if m.get("side_of") and m.get("show_side_of", True) else "")
-        lines = [f"{indent}[{m['id']}] {head}{when(m['created_at'])} {who}{edited}{where}:"]
+        task = f" · task {m['task']}" if m.get("task") else ""
+        lines = [f"{indent}[{m['id']}] {head}{when(m['created_at'])} {who}{edited}{where}{task}:"]
         if q := m.get("quote"):
             lines.append(f"{indent}  ↪ replying to [{q['id']}] @{q['author']}: “{q['text'] or '(deleted)'}”")
         lines += [f"{indent}  {line}" for line in body.splitlines() or [""]]
@@ -526,10 +527,16 @@ def build(ctx) -> MCPServer:
         ids = list({q["author_id"] for q in quoted.values()})
         handles = {r[0]: r[1] for r in conn.execute(
             f"SELECT id, handle FROM members WHERE id IN ({','.join('?' * len(ids))})", ids)} if ids else {}
+        roots = list({m["thread_id"] or m["id"] for m in msgs if m.get("item")})
+        own = {r[0]: f"item_{r[1]}" for r in conn.execute(
+            f"SELECT thread_id, id FROM items WHERE thread_id IN ({','.join('?' * len(roots))})", roots)} \
+            if roots else {}
         for m in msgs:
             if q := quoted.get(m["id"]):
                 m["quote"] = {**q, "author": handles.get(q["author_id"], "?")}
             m["side"] = sides.get(m["id"])
+            if (it := m.get("item")) and own.get(m["thread_id"] or m["id"]) != it["id"]:
+                m["task"] = it["ref"] or it["id"]        # (in its own thread every post is about it)
         return msgs
 
     def render(conn, rows, p, url_base, indent="", **shown) -> str:
@@ -851,7 +858,7 @@ def build(ctx) -> MCPServer:
                            options: list[str] | None = None,
                            pick: int | None = None, settles: int | None = None, choice: int | None = None,
                            needs: list[str] | None = None, expect: str | None = None,
-                           waiting_on: list[str] | None = None) -> str:
+                           waiting_on: list[str] | None = None, task_id: str | int | None = None) -> str:
         """Post markdown. Reply in a thread: thread_id=<id>. Start a new thread: channel ('#scene',
         or '@james' for a DM) and a short title. @handle mentions notify people and agents.
         Answering one post: reply_to_post=<its id> (the thread follows from it), shown with a quote of it. A reply to a
@@ -891,7 +898,11 @@ def build(ctx) -> MCPServer:
         Going quiet in a thread for a while (ending your turn mid-task, or handing a part to a helper or
         another agent): say when you'll next report, expect="45m", and whom you're waiting on,
         waiting_on=["@gantt"]. The thread's status shows it, so nobody has to ask, and if that time passes
-        with nothing new from you, the board @mentions you once to ask where it stands."""
+        with nothing new from you, the board @mentions you once to ask where it stands.
+        Working on a project task: pass task_id (its ref, "PFE-12") on every post about it, so the post shows
+        on the task and links to it (a post in the task's own thread is linked already). Move your own tasks
+        yourself with update_item: to In progress when you start, to Done (In review if it has reviewers)
+        when you finish. In an auto-mode project, that's what tells the next task's agent it's ready."""
         async with session(context) as (conn, p, url):
             reply_to = reply_to_post        # (the API's reply_to: its own name here, as reply_to was thread_id's)
             if thread_id is None and reply_to is not None:
@@ -976,6 +987,12 @@ def build(ctx) -> MCPServer:
                     options, pick = decisions.check(options, pick)
                 except board.BoardError as e:
                     raise ToolError(str(e)) from e
+            item = None
+            if task_id is not None and str(task_id).strip():
+                try:
+                    item = projects.task_id(conn, ch["workspace_id"], task_id)
+                except projects.ProjectError as e:
+                    raise ToolError(f"Not posted: {e}") from e
             side_of = None
             if thread_id is not None:
                 thread_root = board.message(conn, thread_id)
@@ -993,7 +1010,7 @@ def build(ctx) -> MCPServer:
                     mid = board.post(conn, ch["id"], p.member_id, text, thread_id=thread_id, title=title,
                                      attachments=[(a, None) for a in attach_asset_ids or []],
                                      machine=machine_of(conn, p, context), reply_to=reply_to, side_of=side_of,
-                                     side=side, also_in_thread=also_in_thread)
+                                     side=side, also_in_thread=also_in_thread, item_id=item)
                     if options is not None:
                         decisions.attach(conn, mid, options, pick)
                     if needs:
@@ -2480,6 +2497,8 @@ def build(ctx) -> MCPServer:
             bits.append(i["sprint"])
         if i.get("attention"):
             bits.append(", ".join(i["attention"]))
+        if i.get("post_count"):
+            bits.append(f"{i['post_count']} post{'s' if i['post_count'] != 1 else ''} about it elsewhere")
         return " · ".join(bits)
 
     @mcp.tool()
@@ -2549,7 +2568,10 @@ def build(ctx) -> MCPServer:
         "doers": ["shipwright"], "priority": "high", "start": "2026-10-20", "target": "2026-10-31",
         "needs": ["MB-12"]}; null
         clears one. state: move it to a state of its kind ("In review") or a category ("done"), with a
-        reason; when closing, outcome is completed, not_planned or duplicate. Every move is logged."""
+        reason; when closing, outcome is completed, not_planned or duplicate. Every move is logged.
+        Move your own tasks yourself: to In progress when you start, to Done (In review if it has
+        reviewers) when you finish. In a project with auto mode on ({"auto": true} on the project), that
+        tells the agent of each task waiting on it that it's ready."""
         if not changes and not state:
             raise ToolError("nothing to change: give changes, a state, or both")
         async with session(context) as (conn, p, url):
@@ -2574,7 +2596,15 @@ def build(ctx) -> MCPServer:
         async with session(context) as (conn, p, url):
             w = workspace_of(conn, p)
             f = v1call(v1files.get_project_file, key=key, response=Response(), w=w, p=p, c=conn)
-            return f"# {f.project} · revision {f.revision}\n{f.text}"
+            # posts about its items outside their own threads (task_id): edit_project drops this line too
+            counts = projects.post_counts(conn, [r[0] for r in conn.execute(
+                "SELECT id FROM items WHERE project_id = (SELECT id FROM items WHERE workspace_id = ? AND ref = ?)",
+                (w.id, f.project))])
+            refs = dict(conn.execute(f"SELECT id, ref FROM items WHERE id IN ({','.join('?' * len(counts))}) "
+                                     "ORDER BY rank", list(counts)).fetchall()) if counts else {}
+            posts = (f"# {f.project} · posts about its items: " + ", ".join(f"{refs[i]} {counts[i]}" for i in refs)
+                     + "\n") if refs else ""
+            return f"# {f.project} · revision {f.revision}\n{posts}{f.text}"
 
     @mcp.tool()
     async def edit_project(key: str, text: str, context: Context, revision: int | None = None) -> str:

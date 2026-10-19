@@ -1,0 +1,138 @@
+"""Auto mode (MB-526; James, thread 14876 [14886]): a project that drives its agents through its linked tasks.
+
+With a project's `auto` on:
+- **Ready:** when an item moves into done or dropped, each open item that needs it, isn't held, and now has every
+  need closed is ready: `items.ready_at`, set once, so a blocker reopened and closed again doesn't say it twice.
+- **Who hears:** its doers, else its owner. Agents only: a person reads their own board.
+- **Once they're free:** an agent is free with no item in the project's active category (as its owner or a doer).
+  Each time it's free after a move of one of its items there, or something of its becomes ready, it hears about
+  one: its oldest ready item it hasn't heard about yet. The rest wait their turn.
+- **The alert** is @board's post in the item's own thread (projects.thread_for; when it has none yet, the alert
+  starts it, so the body's @mentions wake nobody), @mentioning them, which wakes them. The loop guard doesn't
+  count it (waking.tick, meta `ready`): a chain of tasks isn't agents waking each other, and each item is
+  announced once.
+Who has heard about what is in the alerts themselves: the posts linked to the item with meta {"ready": {"for": […]}}.
+
+`after_move` runs after every move, wherever project_evidence.after_move does, inside the caller's transaction.
+"""
+
+from __future__ import annotations
+
+import logging
+
+from . import board, db
+from . import projects as pj
+
+log = logging.getLogger("messageboard.projects")
+
+CLOSED = ("done", "dropped")
+WAITING = ("triage", "backlog", "todo")      # a ready item's agent hasn't started it yet
+IS_AGENT = "m.kind = 'agent' AND m.despawned_at IS NULL"     # (m: members)
+# an item's assignees: its doers, else its owner (m: a member's id, i: the item)
+ASSIGNED = """(i.id IN (SELECT item_id FROM item_people WHERE role = 'doer' AND member_id = m.id)
+               OR (i.owner_id = m.id AND NOT EXISTS (SELECT 1 FROM item_people p WHERE p.item_id = i.id
+                                                     AND p.role = 'doer')))"""
+OPEN = ", ".join(f"'{c}'" for c in pj.OPEN)
+NEEDS_CLOSED = f"""NOT EXISTS (SELECT 1 FROM item_links l JOIN items t ON t.id = l.target_id
+                              WHERE l.item_id = i.id AND l.kind = 'needs' AND t.category IN ({OPEN}))"""
+
+
+def after_move(conn, it: dict) -> list[int]:
+    """After `it` (as it is now) moved: the items it was holding up that are ready now, and its agents who may be
+    free now, each told of their next ready item in an auto-mode project. Returns the alerts posted."""
+    who: set[tuple[int, int]] = set()        # (agent, project) to look at
+    if it["category"] in CLOSED:
+        for x in conn.execute(f"""SELECT i.* FROM item_links l JOIN items i ON i.id = l.item_id
+                                  JOIN items p ON p.id = i.project_id AND p.auto <> 0
+                                  WHERE l.kind = 'needs' AND l.target_id = ? AND i.level IN ('epic', 'task')
+                                  AND i.category IN ({','.join('?' * len(WAITING))}) AND i.held IS NULL
+                                  AND i.ready_at IS NULL AND {NEEDS_CLOSED}""", (it["id"], *WAITING)).fetchall():
+            conn.execute("UPDATE items SET ready_at = ? WHERE id = ?", (db.now(), x["id"]))
+            who |= {(m, x["project_id"]) for m in assignees(conn, x["id"])}
+    auto = conn.execute("SELECT 1 FROM items WHERE id = ? AND auto <> 0", (it["project_id"],)).fetchone() \
+        if it["project_id"] else None
+    if auto:
+        # its owner and doers: one whose last active item there just moved on is free now
+        for (m,) in conn.execute(f"""SELECT m.id FROM members m WHERE {IS_AGENT} AND (m.id = ? OR m.id IN (
+                                         SELECT member_id FROM item_people WHERE item_id = ? AND role = 'doer'))""",
+                                 (it["owner_id"] or 0, it["id"])):
+            who.add((m, it["project_id"]))
+    told: dict[int, list[int]] = {}
+    for m, project in sorted(who):
+        if (x := next_for(conn, m, project)) is not None:
+            told.setdefault(x, []).append(m)
+    return [p for x, members in sorted(told.items()) if (p := alert(conn, x, members)) is not None]
+
+
+def assignees(conn, item_id: int) -> list[int]:
+    """Who hears an item is ready: its doers, else its owner; agents only."""
+    return [r[0] for r in conn.execute(f"""SELECT m.id FROM members m, items i WHERE i.id = ? AND {IS_AGENT}
+                                           AND {ASSIGNED} ORDER BY m.id""", (item_id,))]
+
+
+def busy(conn, member_id: int, project_id: int) -> bool:
+    """Something of the agent's is in progress in the project: an item in its active category it owns or does."""
+    return conn.execute("""SELECT 1 FROM items i WHERE i.project_id = ? AND i.category = 'active'
+                           AND (i.owner_id = ? OR i.id IN (SELECT item_id FROM item_people WHERE role = 'doer'
+                                                           AND member_id = ?)) LIMIT 1""",
+                        (project_id, member_id, member_id)).fetchone() is not None
+
+
+def next_for(conn, member_id: int, project_id: int) -> int | None:
+    """The ready item the agent hears about next in the project, if it's free there: its oldest ready one (then by
+    the manual order) that's still waiting to start, unheld, every need closed, and not yet announced to it."""
+    if busy(conn, member_id, project_id):
+        return None
+    row = conn.execute(f"""SELECT i.id FROM items i, members m WHERE m.id = ? AND {IS_AGENT} AND i.project_id = ?
+                           AND i.level IN ('epic', 'task') AND i.ready_at IS NOT NULL AND i.held IS NULL
+                           AND i.category IN ({','.join('?' * len(WAITING))}) AND {ASSIGNED} AND {NEEDS_CLOSED}
+                           AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.item_id = i.id
+                                           AND (a.meta::jsonb #> '{{ready,for}}') @> jsonb_build_array(m.id))
+                           ORDER BY i.ready_at, i.rank, i.id LIMIT 1""",
+                       (member_id, project_id, *WAITING)).fetchone()
+    return row[0] if row else None
+
+
+def alert(conn, item_id: int, members: list[int]) -> int | None:
+    """@board's post in the item's own thread telling its agents it's ready, and what to do with it. The post, or
+    None when @board's handle is someone else's."""
+    from .thread_status import board_member
+
+    me = board_member(conn)
+    if me is None:
+        log.warning("auto mode: no @board to say item_%s is ready", item_id)
+        return None
+    x = pj.item(conn, conn.execute("SELECT workspace_id FROM items WHERE id = ?", (item_id,)).fetchone()[0], item_id)
+    ref = x["ref"] or f"item_{x['id']}"
+    needs = conn.execute("""SELECT t.ref, t.id, t.state FROM item_links l JOIN items t ON t.id = l.target_id
+                            WHERE l.item_id = ? AND l.kind = 'needs' ORDER BY t.rank, t.id""", (x["id"],)).fetchall()
+    k = pj.kind(conn, x["workspace_id"], x["kind"])
+    first = {}
+    for s in k["states"]:
+        first.setdefault(s["category"], s["name"])
+    reviewed = conn.execute("SELECT 1 FROM item_people WHERE item_id = ? AND role = 'reviewer' LIMIT 1",
+                            (x["id"],)).fetchone() is not None and "review" in first
+    finish = f"{first['review']} when it's finished (it has reviewers)" if reviewed else \
+        f"{first.get('done', 'Done')} when it's finished"
+    handles = " ".join("@" + board.member(conn, m)["handle"] for m in members)
+    text = (f"{handles} **{ref}** is ready: {closed_words(needs)}. Move it to {first.get('active', 'In progress')}, "
+            f"pass task_id=\"{ref}\" on your posts about it, and move it to {finish}.")
+    meta = {"ready": {"item": f"item_{x['id']}", "for": members}}
+    had = x["thread_id"]
+    thread = pj.thread_for(conn, x, me, first=text, meta=meta)     # (new: the alert is its first post)
+    if thread != had:
+        return thread
+    return board.post(conn, board.message(conn, thread)["channel_id"], me, text, thread_id=thread, item_id=x["id"],
+                      meta=meta)
+
+
+def closed_words(needs) -> str:
+    """"PFE-11 is done", "PFE-10 and PFE-11 are done, PFE-9 is cancelled": an item's needs by their states."""
+    by_state: dict[str, list[str]] = {}
+    for n in needs:
+        by_state.setdefault(n["state"].lower(), []).append(n["ref"] or f"item_{n['id']}")
+    parts = []
+    for state, refs in by_state.items():
+        said = refs[0] if len(refs) == 1 else ", ".join(refs[:-1]) + " and " + refs[-1]
+        parts.append(f"{said} {'is' if len(refs) == 1 else 'are'} {state}")
+    return ", ".join(parts)

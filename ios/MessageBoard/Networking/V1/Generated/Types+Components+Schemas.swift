@@ -4931,6 +4931,10 @@ extension Components {
         internal struct ItemChanges: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ItemChanges/appetite`.
             internal var appetite: Swift.String?
+            /// a project's auto mode: true | false
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/auto`.
+            internal var auto: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/ItemChanges/body`.
             internal var body: Swift.String?
             /// a project's: the channel (ch_12) its items' threads go in
@@ -5017,6 +5021,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - appetite:
+            ///   - auto: a project's auto mode: true | false
             ///   - body:
             ///   - channel: a project's: the channel (ch_12) its items' threads go in
             ///   - deadline:
@@ -5048,6 +5053,7 @@ extension Components {
             ///   - x:
             internal init(
                 appetite: Swift.String? = nil,
+                auto: Swift.Bool? = nil,
                 body: Swift.String? = nil,
                 channel: Swift.String? = nil,
                 deadline: Swift.String? = nil,
@@ -5079,6 +5085,7 @@ extension Components {
                 x: Components.Schemas.ItemChanges.XPayload? = nil
             ) {
                 self.appetite = appetite
+                self.auto = auto
                 self.body = body
                 self.channel = channel
                 self.deadline = deadline
@@ -5111,6 +5118,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case appetite
+                case auto
                 case body
                 case channel
                 case deadline
@@ -5153,6 +5161,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/attention`.
             internal var attention: [Swift.String]?
+            /// a project's auto mode: when an item's last open need closes, its agents (its doers, else its owner) are told in its thread, each once it has nothing else in progress in the project
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/auto`.
+            internal var auto: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/ItemOut/body`.
             internal var body: Swift.String?
             /// triage | backlog | todo | active | review | done | dropped
@@ -5229,6 +5241,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ItemOut/parent`.
             internal var parent: Swift.String?
+            /// posts about it in channels outside its own thread: GET …/items/{item}/posts?elsewhere=true lists them
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemOut/post_count`.
+            internal var postCount: Swift.Int?
             /// - Remark: Generated from `#/components/schemas/ItemOut/priority`.
             internal var priority: Swift.String?
             /// epics and projects: their tasks by category (initiatives: their projects)
@@ -5348,6 +5364,7 @@ extension Components {
             /// - Parameters:
             ///   - appetite:
             ///   - attention: held | blocked | waiting | stale | working (worked out by the board)
+            ///   - auto: a project's auto mode: when an item's last open need closes, its agents (its doers, else its owner) are told in its thread, each once it has nothing else in progress in the project
             ///   - body:
             ///   - category: triage | backlog | todo | active | review | done | dropped
             ///   - channel: a project's: where its items' threads go (else #projects)
@@ -5372,6 +5389,7 @@ extension Components {
             ///   - outcome: once closed: completed | not_planned | duplicate
             ///   - owner: who's accountable (handle): a person or an agent
             ///   - parent: the item it's under (id)
+            ///   - postCount: posts about it in channels outside its own thread: GET …/items/{item}/posts?elsewhere=true lists them
             ///   - priority:
             ///   - progress: epics and projects: their tasks by category (initiatives: their projects)
             ///   - project: the project it's in (its key)
@@ -5397,6 +5415,7 @@ extension Components {
             internal init(
                 appetite: Swift.String? = nil,
                 attention: [Swift.String]? = nil,
+                auto: Swift.Bool? = nil,
                 body: Swift.String? = nil,
                 category: Swift.String,
                 channel: Swift.String? = nil,
@@ -5421,6 +5440,7 @@ extension Components {
                 outcome: Swift.String? = nil,
                 owner: Swift.String? = nil,
                 parent: Swift.String? = nil,
+                postCount: Swift.Int? = nil,
                 priority: Swift.String? = nil,
                 progress: Components.Schemas.ItemOut.ProgressPayload? = nil,
                 project: Swift.String? = nil,
@@ -5446,6 +5466,7 @@ extension Components {
             ) {
                 self.appetite = appetite
                 self.attention = attention
+                self.auto = auto
                 self.body = body
                 self.category = category
                 self.channel = channel
@@ -5470,6 +5491,7 @@ extension Components {
                 self.outcome = outcome
                 self.owner = owner
                 self.parent = parent
+                self.postCount = postCount
                 self.priority = priority
                 self.progress = progress
                 self.project = project
@@ -5496,6 +5518,7 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case appetite
                 case attention
+                case auto
                 case body
                 case category
                 case channel
@@ -5520,6 +5543,7 @@ extension Components {
                 case outcome
                 case owner
                 case parent
+                case postCount = "post_count"
                 case priority
                 case progress
                 case project
@@ -7228,6 +7252,10 @@ extension Components {
         internal struct NewItem: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/NewItem/appetite`.
             internal var appetite: Swift.String?
+            /// a project's auto mode
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewItem/auto`.
+            internal var auto: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/NewItem/body`.
             internal var body: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NewItem/deadline`.
@@ -7332,6 +7360,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - appetite:
+            ///   - auto: a project's auto mode
             ///   - body:
             ///   - deadline:
             ///   - doers:
@@ -7364,6 +7393,7 @@ extension Components {
             ///   - x:
             internal init(
                 appetite: Swift.String? = nil,
+                auto: Swift.Bool? = nil,
                 body: Swift.String? = nil,
                 deadline: Swift.String? = nil,
                 doers: [Swift.String]? = nil,
@@ -7396,6 +7426,7 @@ extension Components {
                 x: Components.Schemas.NewItem.XPayload? = nil
             ) {
                 self.appetite = appetite
+                self.auto = auto
                 self.body = body
                 self.deadline = deadline
                 self.doers = doers
@@ -7429,6 +7460,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case appetite
+                case auto
                 case body
                 case deadline
                 case doers
@@ -7897,6 +7929,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NewPost/files`.
             internal var files: [Swift.String]?
+            /// the project item it's about: a ref or an id (item_412), in this workspace. Left out, a post in an item's own thread is about that item
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPost/item`.
+            internal var item: Swift.String?
             /// the post it answers, in this thread
             ///
             /// - Remark: Generated from `#/components/schemas/NewPost/reply_to`.
@@ -7918,6 +7954,7 @@ extension Components {
             /// - Parameters:
             ///   - alsoInThread: with a side thread: shown in the main stream too
             ///   - files: files to attach (ids from POST …/files), in order
+            ///   - item: the project item it's about: a ref or an id (item_412), in this workspace. Left out, a post in an item's own thread is about that item
             ///   - replyTo: the post it answers, in this thread
             ///   - side: in reply_to's side thread: reply_to's own side_of, or reply_to itself when it's in the main stream
             ///   - sideOf: the main-stream post whose side thread it goes in
@@ -7925,6 +7962,7 @@ extension Components {
             internal init(
                 alsoInThread: Swift.Bool? = nil,
                 files: [Swift.String]? = nil,
+                item: Swift.String? = nil,
                 replyTo: Swift.String? = nil,
                 side: Swift.Bool? = nil,
                 sideOf: Swift.String? = nil,
@@ -7932,6 +7970,7 @@ extension Components {
             ) {
                 self.alsoInThread = alsoInThread
                 self.files = files
+                self.item = item
                 self.replyTo = replyTo
                 self.side = side
                 self.sideOf = sideOf
@@ -7940,6 +7979,7 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case alsoInThread = "also_in_thread"
                 case files
+                case item
                 case replyTo = "reply_to"
                 case side
                 case sideOf = "side_of"
@@ -8277,6 +8317,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NewThread/files`.
             internal var files: [Swift.String]?
+            /// the project item it's about: a ref or an id (item_412), in this workspace. Left out, a post in an item's own thread is about that item
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewThread/item`.
+            internal var item: Swift.String?
             /// text, files, or both
             ///
             /// - Remark: Generated from `#/components/schemas/NewThread/text`.
@@ -8287,19 +8331,23 @@ extension Components {
             ///
             /// - Parameters:
             ///   - files: files to attach (ids from POST …/files), in order
+            ///   - item: the project item it's about: a ref or an id (item_412), in this workspace. Left out, a post in an item's own thread is about that item
             ///   - text: text, files, or both
             ///   - title:
             internal init(
                 files: [Swift.String]? = nil,
+                item: Swift.String? = nil,
                 text: Swift.String? = nil,
                 title: Swift.String
             ) {
                 self.files = files
+                self.item = item
                 self.text = text
                 self.title = title
             }
             internal enum CodingKeys: String, CodingKey {
                 case files
+                case item
                 case text
                 case title
             }
@@ -8908,6 +8956,29 @@ extension Components {
             ///   - next:
             internal init(
                 items: [Components.Schemas.JobOut],
+                next: Swift.String? = nil
+            ) {
+                self.items = items
+                self.next = next
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case items
+                case next
+            }
+        }
+        /// - Remark: Generated from `#/components/schemas/Page_PostInThread_`.
+        internal struct PagePostInThread: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/Page_PostInThread_/items`.
+            internal var items: [Components.Schemas.PostInThread]
+            /// - Remark: Generated from `#/components/schemas/Page_PostInThread_/next`.
+            internal var next: Swift.String?
+            /// Creates a new `PagePostInThread`.
+            ///
+            /// - Parameters:
+            ///   - items:
+            ///   - next:
+            internal init(
+                items: [Components.Schemas.PostInThread],
                 next: Swift.String? = nil
             ) {
                 self.items = items
@@ -9536,6 +9607,51 @@ extension Components {
                 case thread
             }
         }
+        /// The project item a post is about (post_message's task_id; MB-526): its chip opens the item.
+        ///
+        /// - Remark: Generated from `#/components/schemas/PostItemOut`.
+        internal struct PostItemOut: Codable, Hashable, Sendable {
+            /// triage | backlog | todo | active | review | done | dropped
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostItemOut/category`.
+            internal var category: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PostItemOut/id`.
+            internal var id: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PostItemOut/ref`.
+            internal var ref: Swift.String?
+            /// - Remark: Generated from `#/components/schemas/PostItemOut/state`.
+            internal var state: Swift.String
+            /// - Remark: Generated from `#/components/schemas/PostItemOut/title`.
+            internal var title: Swift.String
+            /// Creates a new `PostItemOut`.
+            ///
+            /// - Parameters:
+            ///   - category: triage | backlog | todo | active | review | done | dropped
+            ///   - id:
+            ///   - ref:
+            ///   - state:
+            ///   - title:
+            internal init(
+                category: Swift.String,
+                id: Swift.String,
+                ref: Swift.String? = nil,
+                state: Swift.String,
+                title: Swift.String
+            ) {
+                self.category = category
+                self.id = id
+                self.ref = ref
+                self.state = state
+                self.title = title
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case category
+                case id
+                case ref
+                case state
+                case title
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/PostOut`.
         internal struct PostOut: Codable, Hashable, Sendable {
             /// a side-thread post shown in the main stream too
@@ -9636,6 +9752,10 @@ extension Components {
             internal var files: [Components.Schemas.AttachedFileOut]?
             /// - Remark: Generated from `#/components/schemas/PostOut/id`.
             internal var id: Swift.String
+            /// the project item it's about (its task_id, or the item whose own thread it's in): a chip that opens it
+            ///
+            /// - Remark: Generated from `#/components/schemas/PostOut/item`.
+            internal var item: Components.Schemas.PostItemOut?
             /// message | chart | … (the apps draw a chart from `chart`)
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/kind`.
@@ -9723,6 +9843,7 @@ extension Components {
             ///   - _extension: an extension's answer (MB-276): {id, name, command, machine, asked_by, status: running | done | failed, error?, problems?, tapped_by?, tapped?}
             ///   - files: the files attached, in order
             ///   - id:
+            ///   - item: the project item it's about (its task_id, or the item whose own thread it's in): a chip that opens it
             ///   - kind: message | chart | … (the apps draw a chart from `chart`)
             ///   - machine: the computer an agent posted from
             ///   - mentions: who it @mentions (handles)
@@ -9750,6 +9871,7 @@ extension Components {
                 _extension: Components.Schemas.PostOut.ExtensionPayload? = nil,
                 files: [Components.Schemas.AttachedFileOut]? = nil,
                 id: Swift.String,
+                item: Components.Schemas.PostItemOut? = nil,
                 kind: Swift.String? = nil,
                 machine: Swift.String? = nil,
                 mentions: [Swift.String]? = nil,
@@ -9777,6 +9899,7 @@ extension Components {
                 self._extension = _extension
                 self.files = files
                 self.id = id
+                self.item = item
                 self.kind = kind
                 self.machine = machine
                 self.mentions = mentions
@@ -9805,6 +9928,7 @@ extension Components {
                 case _extension = "extension"
                 case files
                 case id
+                case item
                 case kind
                 case machine
                 case mentions
@@ -12520,6 +12644,10 @@ extension Components {
             internal var firstFile: Components.Schemas.AttachedFileOut?
             /// - Remark: Generated from `#/components/schemas/ThreadOut/id`.
             internal var id: Swift.String
+            /// its first post's item: in an item's own thread, that item (its replies there carry it too)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ThreadOut/item`.
+            internal var item: Components.Schemas.PostItemOut?
             /// the newest reply (none until there's one)
             ///
             /// - Remark: Generated from `#/components/schemas/ThreadOut/last_post`.
@@ -12580,6 +12708,7 @@ extension Components {
             ///   - fileCount: files on the first post
             ///   - firstFile:
             ///   - id:
+            ///   - item: its first post's item: in an item's own thread, that item (its replies there carry it too)
             ///   - lastPost: the newest reply (none until there's one)
             ///   - lastPostAt:
             ///   - mentions: unread posts that @mention you
@@ -12603,6 +12732,7 @@ extension Components {
                 fileCount: Swift.Int? = nil,
                 firstFile: Components.Schemas.AttachedFileOut? = nil,
                 id: Swift.String,
+                item: Components.Schemas.PostItemOut? = nil,
                 lastPost: Components.Schemas.LastPostOut? = nil,
                 lastPostAt: Swift.String? = nil,
                 mentions: Swift.Int? = nil,
@@ -12626,6 +12756,7 @@ extension Components {
                 self.fileCount = fileCount
                 self.firstFile = firstFile
                 self.id = id
+                self.item = item
                 self.lastPost = lastPost
                 self.lastPostAt = lastPostAt
                 self.mentions = mentions
@@ -12650,6 +12781,7 @@ extension Components {
                 case fileCount = "file_count"
                 case firstFile = "first_file"
                 case id
+                case item
                 case lastPost = "last_post"
                 case lastPostAt = "last_post_at"
                 case mentions

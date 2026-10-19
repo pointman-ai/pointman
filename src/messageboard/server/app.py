@@ -37,6 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
+from . import projects as pj
 from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, relays, routing, schema, search, sessions, settings, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking
 from .v1 import people as v1_people
 from .admin import hash_token
@@ -318,6 +319,7 @@ class MessageIn(BaseModel):
     thread_id: int | None = None     # a reply in this thread; without it, the start of a new thread
     title: str | None = None         # the new thread's title (else from its first line)
     attachments: list[AttachmentRef] = []
+    item: str | None = None          # the project item it's about: a ref (PFE-12) or an id (`pointman post --task`)
 
 
 class ThreadIn(BaseModel):
@@ -2720,6 +2722,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         for r in conn.execute(f"""SELECT x.message_id, m.handle FROM mentions x JOIN members m ON m.id = x.member_id
                                   WHERE x.message_id IN ({marks})""", ids):
             mentions.setdefault(r["message_id"], []).append(r["handle"])
+        items = pj.linked(conn, [r["item_id"] for r in rows if "item_id" in r.keys()])
         out = []
         for r in rows:
             attachments = []
@@ -2742,6 +2745,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                 **{k: r[k] if k in r.keys() else None for k in ("reply_to", "side_of", "also_in_thread", "side_count")},
                 "attachments": attachments, "attachment_count": len(by_msg.get(r["id"], [])),
                 "reactions": reactions.get(r["id"], []), "mentions": mentions.get(r["id"], []),
+                "item": items.get(r["item_id"]) if "item_id" in r.keys() else None,     # what it's about (MB-526)
             })
         return out
 
@@ -3004,9 +3008,15 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
         if (mid := slash_spawn(conn, p, body.body, body.thread_id, cid)) is None and \
                 (mid := slash_pin(conn, p, body.body, body.thread_id)) is None and \
                 (mid := slash_github(conn, p, body.body, body.thread_id)) is None:
+            item = None
+            if body.item and body.item.strip():
+                try:
+                    item = pj.task_id(conn, board.channel(conn, cid)["workspace_id"], body.item)
+                except pj.ProjectError as e:
+                    raise HTTPException(400, str(e)) from e
             with db.transaction(conn):
                 mid = board.post(conn, cid, p.member_id, body.body, thread_id=body.thread_id, title=body.title,
-                                 attachments=[(a.asset_id, a.version_id) for a in body.attachments])
+                                 attachments=[(a.asset_id, a.version_id) for a in body.attachments], item_id=item)
         return messages_out(conn, [board.message(conn, mid)], p.member_id, attachment_limit=None)[0]
 
     # ------------------------------------------------------------ spawning agents (spawning.py)

@@ -465,6 +465,9 @@ struct PostArgs {
     /// Reply in this thread
     #[arg(long)]
     reply_to: Option<i64>,
+    /// The project task it's about: its ref (PFE-12) or id, as post_message's task_id
+    #[arg(long)]
+    task: Option<String>,
     /// Post as this token's member, not this machine
     #[arg(long)]
     token: Option<String>,
@@ -813,7 +816,7 @@ fn main() -> Result<()> {
         Cmd::Allow(a) => allow(a),
         Cmd::Post(a) => {
             let board = cli::board()?;
-            cli::post::run(&board.core(a.token.as_deref())?, &a.channel, &a.text, a.reply_to)
+            cli::post::run(&board.core(a.token.as_deref())?, &a.channel, &a.text, a.reply_to, a.task.as_deref())
         }
         Cmd::Health(a) => {
             let core = cli::board()?.as_person(cli::health::card(a.action, a.machine.as_deref()))?;
