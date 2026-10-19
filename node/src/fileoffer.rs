@@ -43,7 +43,11 @@ pub const ALPN: &[u8] = b"pointman/file/1";
 pub const CONNECTIONS: usize = 8;
 /// How long each step may take with nothing happening: an ask, each piece of an answer, a connection with
 /// no range in flight.
+#[cfg(not(test))]
 pub const IDLE: Duration = Duration::from_secs(30);
+/// (Tests wait less for a peer that never answers.)
+#[cfg(test)]
+pub const IDLE: Duration = Duration::from_secs(5);
 /// How long an offer lasts with nothing asked of it.
 pub const KEPT: Duration = Duration::from_secs(24 * 3600);
 /// An ask's line, at most.
@@ -391,10 +395,8 @@ where
     Fut: std::future::Future<Output = Result<(), String>>,
 {
     let lost = |e: String| RangeError::Lost(e);
-    let (mut send, mut recv) = conn.open_bi().await.map_err(|e| lost(e.to_string()))?;
     let ask = json!({"sha256": sha256, "key": key, "offset": offset, "length": length});
-    send.write_all(format!("{ask}\n").as_bytes()).await.map_err(|e| lost(e.to_string()))?;
-    send.finish().map_err(|e| lost(e.to_string()))?;
+    let (_send, mut recv) = asked(conn, &ask).await?;
     answered(&mut recv).await?;
     let mut got = 0u64;
     while got < length {
@@ -425,13 +427,25 @@ where
 
 /// Tells the node offering it that it's all here: it's offered no more.
 pub async fn done(conn: &Connection, sha256: &str, key: &str) -> Result<(), RangeError> {
+    let (_send, mut recv) = asked(conn, &json!({"sha256": sha256, "key": key, "done": true})).await?;
+    answered(&mut recv).await
+}
+
+/// A stream of its own with `ask` written on it, its side finished: each step within [`IDLE`], so a peer that never
+/// answers (a relay that doesn't carry its packets, 13661 [14261]) fails the range, and never holds the fetch.
+async fn asked(conn: &Connection, ask: &Value) -> Result<(SendStream, RecvStream), RangeError> {
     let lost = |e: String| RangeError::Lost(e);
-    let (mut send, mut recv) = conn.open_bi().await.map_err(|e| lost(e.to_string()))?;
-    send.write_all(format!("{}\n", json!({"sha256": sha256, "key": key, "done": true})).as_bytes())
+    let within = |what: &'static str| move |_| lost(format!("{what} within {} s", IDLE.as_secs()));
+    let (mut send, recv) = tokio::time::timeout(IDLE, conn.open_bi())
         .await
+        .map_err(within("no stream"))?
+        .map_err(|e| lost(e.to_string()))?;
+    tokio::time::timeout(IDLE, send.write_all(format!("{ask}\n").as_bytes()))
+        .await
+        .map_err(within("the ask not taken"))?
         .map_err(|e| lost(e.to_string()))?;
     send.finish().map_err(|e| lost(e.to_string()))?;
-    answered(&mut recv).await
+    Ok((send, recv))
 }
 
 /// A fetch's own QUIC: it opens streams and takes none, with room for many MB in flight.

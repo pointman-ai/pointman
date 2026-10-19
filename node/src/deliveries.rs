@@ -53,8 +53,10 @@ pub const LANES: usize = 4;
 pub const EACH: usize = 4;
 /// Range requests on core's link at once (the relay): 16 filled mac-m4's line from the bucket (26 MiB/s, 19 Oct).
 pub const HTTP_RANGES: usize = 16;
-/// How long a fetch over iroh waits for a direct path. Through n0's relay alone, nixos → mac-m4 on two networks
-/// went at 0.2–1 MB/s, against 26 MiB/s down from the board (PFE-18): with no direct path it goes by the board.
+/// How long a fetch over iroh waits for a direct path. Through a relay alone it's slower than the board: nixos →
+/// mac-m4 on two networks went at 0.2–1 MB/s through n0's, and through our own in Singapore at 0.45 MB/s on average
+/// (6 MB/s at best, its connection reset every 10–30 s), against 16 MB/s up to the board and 18–20 down (PFE-33,
+/// thread 13661). With no direct path, it goes by the board.
 pub const DIRECT_WITHIN: Duration = Duration::from_secs(10);
 /// Rounds in a row that bring nothing before a fetch gives up; each waits 1, 2, 4 … 30 s first.
 pub const TRIES: u32 = 8;
@@ -80,6 +82,8 @@ pub struct Tuning {
     pub retry: Duration,
     /// How long a round waits for a direct path over iroh before it gives up on it (None: any path will do).
     pub direct_within: Option<Duration>,
+    /// Rounds in a row that bring nothing before it gives up.
+    pub tries: u32,
 }
 
 impl Default for Tuning {
@@ -93,6 +97,7 @@ impl Default for Tuning {
             say_every: SAID_EVERY,
             retry: Duration::from_secs(1),
             direct_within: Some(DIRECT_WITHIN),
+            tries: TRIES,
         }
     }
 }
@@ -598,8 +603,8 @@ async fn rounds(run: &Arc<Run>, source: &Arc<Source>) -> Result<u32, Failure> {
                     tries = 0;
                 }
                 tries += 1;
-                if tries >= TRIES {
-                    return Err(there(format!("it stopped coming: {e} ({TRIES} tries)")));
+                if tries >= run.tuning.tries {
+                    return Err(there(format!("it stopped coming: {e} ({tries} tries)")));
                 }
                 let wait = (run.tuning.retry * (1u32 << (tries - 1).min(5))).min(Duration::from_secs(30));
                 let here = run.done.lock().unwrap().0.len();
@@ -635,7 +640,7 @@ async fn round(run: &Arc<Run>, source: &Arc<Source>) -> Result<(), RangeError> {
                     }
                     let secs = within.as_secs_f64();
                     return Err(RangeError::Indirect(format!(
-                        "no direct path to it in {secs:.0} s, only n0's relay (slower than the board's)"
+                        "no direct path to it in {secs:.0} s, only a relay (slower than the board)"
                     )));
                 }
             }
@@ -692,7 +697,7 @@ async fn round(run: &Arc<Run>, source: &Arc<Source>) -> Result<(), RangeError> {
     }
 }
 
-/// Whether the connection's bytes go a direct way (an IP path, not n0's relay) within `within`: iroh finds one by
+/// Whether the connection's bytes go a direct way (an IP path, not a relay) within `within`: iroh finds one by
 /// the addresses it was given, or punches through, in a second or two when it can.
 async fn direct_soon(conn: &iroh::endpoint::Connection, within: Duration) -> bool {
     let until = Instant::now() + within;
@@ -1140,6 +1145,7 @@ mod tests {
             say_every: Duration::from_millis(10),
             retry: Duration::from_millis(100),
             direct_within: Some(Duration::from_secs(2)),
+            tries: TRIES,
         }
     }
 
@@ -1465,6 +1471,34 @@ mod tests {
         assert!(got.way.as_deref().is_some_and(|w| w.starts_with("relay")), "{:?}", got.way);
         s.close().await;
         d.close().await;
+    }
+
+    /// thread 13661 [14261]: a peer that takes the connection and never answers a range (its relay refused it, so
+    /// nothing it sends arrives) holds no fetch: each wait ends within IDLE, the round ends, and after its tries the
+    /// fetch fails as one the board may bring, rather than waiting for ever.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_peer_that_never_answers_holds_no_fetch() {
+        let dumb: crate::irohpaths::Also = (fileoffer::ALPN, Arc::new(|conn: iroh::endpoint::Connection| {
+            Box::pin(async move {
+                // the connection's taken, its streams never read
+                tokio::time::sleep(Duration::from_secs(600)).await;
+                drop(conn);
+            })
+        }));
+        let s = endpoint(localhost(), iroh::SecretKey::generate(), vec![dumb]).await;
+        let (d, de) = receiver().await;
+        let offer = fileoffer::offer_of(&s.endpoint, &"aa".repeat(32));
+        let source = Arc::new(Source::Iroh { endpoint: de.endpoint.clone(), offer, key: "aa".repeat(32) });
+        let quick = Tuning { tries: 2, ..tuning() };
+        let t = Instant::now();
+        let got = tokio::time::timeout(Duration::from_secs(60), fetch(source, &sha_of(b"x"), 3 << 20, &d.0, 0.0, quick, |_, _| {}))
+            .await
+            .expect("the fetch ends on its own");
+        let e = got.unwrap_err();
+        assert!(e.relay && e.message.contains("stopped coming"), "{e:?}");
+        assert!(t.elapsed() < Duration::from_secs(30), "within a few IDLEs: {:?}", t.elapsed());
+        s.close().await;
+        de.close().await;
     }
 
     #[test]
