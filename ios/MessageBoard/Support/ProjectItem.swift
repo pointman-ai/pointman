@@ -411,7 +411,7 @@ struct ProjectItemView: View {
             if fresh != moves { moves = fresh }
             failed = nil
         } catch {
-            if item == nil { failed = error.localizedDescription }
+            if item == nil { failed = LoadFailure(error).message }
         }
     }
 
@@ -422,7 +422,7 @@ struct ProjectItemView: View {
                 try await model.projects.move(id, to: target, api: api, ws: ws)
                 failed = nil
                 await load()
-            } catch { failed = error.localizedDescription }
+            } catch { failed = LoadFailure(error).message }
         }
     }
 
@@ -467,7 +467,7 @@ struct ProjectItemView: View {
                 pending = []
                 failed = nil
                 await load()
-            } catch { failed = error.localizedDescription }
+            } catch { failed = LoadFailure(error).message }
         }
     }
 
@@ -478,7 +478,7 @@ struct ProjectItemView: View {
                 try await model.projects.undo(ShownMove(id: m.id, item: id, ref: item?.ref, from: m.fromState ?? "", to: m.toState), api: api, ws: ws)
                 failed = nil
                 await load()
-            } catch { failed = error.localizedDescription }
+            } catch { failed = LoadFailure(error).message }
         }
     }
 }

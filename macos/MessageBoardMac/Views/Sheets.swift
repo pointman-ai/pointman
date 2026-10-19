@@ -165,7 +165,7 @@ struct NewChannelSheet: View {
             await model.refreshBoard()
             dismiss()
             nav.open(.channel(c.id))
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = LoadFailure(error).message }
     }
 }
 

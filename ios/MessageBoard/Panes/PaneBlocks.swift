@@ -256,7 +256,7 @@ private struct Reading {
             } catch let unfit as Unfit {
                 problems.append("\(name): \(unfit.why)")
             } catch {
-                problems.append("\(name): \(error)")
+                problems.append(LoadFailure.line(name, error))
             }
         }
         return out

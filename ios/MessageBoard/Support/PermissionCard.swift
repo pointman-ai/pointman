@@ -71,6 +71,8 @@ struct PermissionCard: View {
     /// the card as core answered the tap, before the event or the thread's reload has it
     @State private var answered: PermissionRequest?
     @State private var sending: Bool = false
+    /// sent again after a lost connection, and that's taken a while (TryingAgain)
+    @State private var tryingAgain = false
     @State private var late: String?
 
     /// the newest of what came with the post and what the tap's answer said: a card only moves on
@@ -106,6 +108,7 @@ struct PermissionCard: View {
                 Text(result).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
             }
             if canDecide { buttons }
+            if canDecide, sending, tryingAgain { TryingAgainLine() }
             if let late {               // by the buttons, where the tap was: a grey caption read as nothing happening
                 Label(late, systemImage: "exclamationmark.circle")    // (James, thread 1018 [13727], [13732])
                     .font(.callout).foregroundStyle(Tone.warm)
@@ -207,18 +210,18 @@ struct PermissionCard: View {
     private func approve() async {
         guard let api = model.api, !sending else { return }
         sending = true
-        defer { sending = false }
+        defer { sending = false; tryingAgain = false }
         let v1 = BoardV1(api)
         do {
             guard let ws = try await model.workspaceID(v1) else { return }
             // signed by this device (as a terminal's open), so the node writes it for a device that's in
             let signed = try TerminalSigning.sign(try PermissionSigning.addPayload(p, ws: ws))
-            answered = try await v1.approvePermission(p.id, signed: signed, in: ws)
+            answered = try await TryingAgain.watch({ tryingAgain = $0 }) { try await v1.approvePermission(p.id, signed: signed, in: ws) }
             late = nil
         } catch is CancellationError {
             return
         } catch let e as BoardV1.Failure where e.status == 409 {
-            await settled(v1)
+            await settled(v1, approving: true)
         } catch {
             model.notice = "Couldn't approve it: \(LoadFailure(error).message)"
         }
@@ -227,27 +230,38 @@ struct PermissionCard: View {
     private func decline() async {
         guard let api = model.api, !sending else { return }
         sending = true
-        defer { sending = false }
+        defer { sending = false; tryingAgain = false }
         let v1 = BoardV1(api)
         do {
             guard let ws = try await model.workspaceID(v1) else { return }
-            answered = try await v1.declinePermission(p.id, in: ws)
+            answered = try await TryingAgain.watch({ tryingAgain = $0 }) { try await v1.declinePermission(p.id, in: ws) }
             late = nil
         } catch let e as BoardV1.Failure where e.status == 409 {
-            await settled(v1)
+            await settled(v1, approving: false)
         } catch {
             model.notice = "Couldn't decline it: \(LoadFailure(error).message)"
         }
     }
 
     /// 409: decided by someone else before the tap, or its machine's node isn't taking it: show what it is now.
-    private func settled(_ v1: BoardV1) async {
-        guard let ws = try? await model.workspaceID(v1), let now = try? await v1.permission(p.id, in: ws) else {
-            late = "\(p.machine) isn't taking permission rules right now."
-            return
+    private func settled(_ v1: BoardV1, approving: Bool) async {
+        let ws = try? await model.workspaceID(v1)
+        let (now, line) = await Self.afterRefusal(p, approving: approving, v1: v1, ws: ws, me: model.me?.handle)
+        if let now { answered = now }
+        late = line
+    }
+
+    /// The request as core has it after its 409, and what to say by the buttons. Decided as the tap asked (approved
+    /// after Approve, declined after Not now) by you, it was this tap: its first send got there and only the answer was
+    /// lost, so Wire sent it again (loupe, 1018 [14322]). That's done, with nothing to say; approved, it's followed.
+    static func afterRefusal(_ p: PermissionRequest, approving: Bool, v1: BoardV1, ws: String?,
+                             me: String?) async -> (PermissionRequest?, String?) {
+        guard let ws, let now = try? await v1.permission(p.id, in: ws) else {
+            return (nil, "\(p.machine) isn't taking permission rules right now.")
         }
-        answered = now
-        late = now.isOpen ? "\(p.machine) isn't taking permission rules right now." : "It was already decided before your tap."
+        if now.isOpen { return (now, "\(p.machine) isn't taking permission rules right now.") }
+        let asTapped = approving ? !now.isDeclined : now.isDeclined
+        return (now, asTapped && (now.decidedBy == nil || now.decidedBy == me) ? nil : "It was already decided before your tap.")
     }
 
     /// Approved: the node adds it at once, and `permission.updated` says so. Ask a few times as well, in

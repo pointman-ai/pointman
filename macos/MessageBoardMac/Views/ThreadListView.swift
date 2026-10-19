@@ -460,7 +460,7 @@ struct InboxListView: View {
     private func done() {
         guard let root = selection else { return }
         Task {
-            do { try await model.markDone(root) } catch { model.notice = "Couldn't mark it done: \(error.localizedDescription)" }
+            do { try await model.markDone(root) } catch { model.notice = LoadFailure.line("Couldn't mark it done", error) }
         }
     }
 
@@ -729,7 +729,7 @@ struct NeedsYouListView: View {
         do {
             try await model.api?.needsYouDone(item.id)
         } catch {
-            model.notice = "Couldn't mark it done: \(error.localizedDescription)"
+            model.notice = LoadFailure.line("Couldn't mark it done", error)
             await load()
         }
     }

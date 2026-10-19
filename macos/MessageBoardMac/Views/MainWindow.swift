@@ -35,6 +35,7 @@ struct MainWindow: View {
         .overlay(alignment: .top) {
             if let notice = model.notice {
                 Text(notice).font(.callout.weight(.medium))
+                    .lineLimit(3)                         // short words (LoadFailure), and never a wall of them
                     .padding(.horizontal, 14).padding(.vertical, 8)
                     .background(.regularMaterial, in: Capsule())
                     .padding(.top, 8)

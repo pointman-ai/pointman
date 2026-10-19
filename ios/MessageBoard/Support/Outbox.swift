@@ -89,7 +89,7 @@ extension AppModel {
             Perf.end("send-\(id)", files.isEmpty ? "" : "\(files.count) file\(files.count == 1 ? "" : "s")", as: "send")
             return m
         } catch {
-            setFailed(error.localizedDescription, id, in: thread)
+            setFailed(LoadFailure(error).message, id, in: thread)
             return nil
         }
     }

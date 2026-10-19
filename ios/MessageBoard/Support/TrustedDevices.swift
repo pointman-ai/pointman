@@ -394,7 +394,7 @@ enum OwnerCheck {
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &why) else {
             throw VaultWrite.Problem(why?.code == LAError.passcodeNotSet.rawValue
                                      ? "Set a passcode on this device first: letting a device in asks for it."
-                                     : why?.localizedDescription ?? "This device can't check it's you.")
+                                     : why.map { LoadFailure($0).message } ?? "This device can't check it's you.")
         }
         do {
             try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)

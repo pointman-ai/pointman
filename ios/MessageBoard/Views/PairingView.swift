@@ -102,7 +102,7 @@ struct PairingView: View {
                 error = nil
                 dismiss()
             } catch {
-                self.error = "Couldn't connect: \(error.localizedDescription)"
+                self.error = LoadFailure.line("Couldn't connect", error)
             }
         }
     }
@@ -148,7 +148,7 @@ struct SelfHostedSection: View {
             error = nil
             dismiss()
         } catch {
-            self.error = "Couldn't connect: \(error.localizedDescription)"
+            self.error = LoadFailure.line("Couldn't connect", error)
         }
     }
 }
@@ -183,7 +183,7 @@ struct ConfirmPairingView: View {
                             do {
                                 try await model.pair(request)
                                 dismiss()
-                            } catch { self.error = error.localizedDescription }
+                            } catch { self.error = LoadFailure(error).message }
                             busy = false
                         }
                     }

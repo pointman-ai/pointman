@@ -431,7 +431,7 @@ struct AssetDetailView: View {
                 versionId = a.latest?.id
             }
             error = nil
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = LoadFailure(error).message }
     }
 
     private func sendNote() async {
@@ -452,7 +452,7 @@ struct AssetDetailView: View {
                 show("Posted on the board too")
                 await loadDiscussions()
             }
-        } catch { show(error.localizedDescription) }
+        } catch { show(LoadFailure(error).message) }
     }
 
     private func loadDiscussions() async {
@@ -484,7 +484,7 @@ struct AssetDetailView: View {
         do {
             try await api.deleteAsset(assetId)
             dismiss()
-        } catch { show(error.localizedDescription) }
+        } catch { show(LoadFailure(error).message) }
     }
 
     /// The full-size file in Quick Look: zoom, full screen, 3D, pages of a PDF.
@@ -492,7 +492,7 @@ struct AssetDetailView: View {
         guard let api = model.api else { return }
         do {
             quickLook = try await MediaCache.shared.download(file, from: api.media(file))
-        } catch { show(error.localizedDescription) }
+        } catch { show(LoadFailure(error).message) }
     }
 
     private func saveAs(_ file: FileRef) async {
@@ -507,7 +507,7 @@ struct AssetDetailView: View {
             try? FileManager.default.removeItem(at: dest)
             try FileManager.default.copyItem(at: local, to: dest)
             show("Saved \(dest.lastPathComponent)")
-        } catch { show(error.localizedDescription) }
+        } catch { show(LoadFailure(error).message) }
     }
 
     private func request(_ kind: String, _ params: [String: JSONValue], _ message: String) async {
@@ -515,7 +515,7 @@ struct AssetDetailView: View {
         do {
             _ = try await api.createRequest(kind, params: params)
             show(model.macOnline ? message : message + " (when it's back online)")
-        } catch { show(error.localizedDescription) }
+        } catch { show(LoadFailure(error).message) }
     }
 
     private func show(_ message: String) {

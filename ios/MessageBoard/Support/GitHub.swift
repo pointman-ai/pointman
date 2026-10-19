@@ -503,7 +503,7 @@ struct GitHubSettingsView: View {
         } catch let e as BoardV1.Failure where e.status == 404 {
             missing = true
         } catch {
-            failure = "Can't load GitHub: \(error.localizedDescription)"
+            failure = LoadFailure.line("Can't load GitHub", error)
         }
     }
 
@@ -515,7 +515,7 @@ struct GitHubSettingsView: View {
             repos = (installations ?? []).isEmpty ? [] : try await v1.gitHubRepos(in: ws)
             reposFailure = nil
         } catch {
-            reposFailure = "Can't ask GitHub for the repos: \(error.localizedDescription)"
+            reposFailure = LoadFailure.line("Can't ask GitHub for the repos", error)
         }
     }
 
@@ -531,7 +531,7 @@ struct GitHubSettingsView: View {
                 ? "Sent you a one-time link in a DM: open it and tap Create on GitHub."
                 : "Sent \(to) a one-time link to make it."
         } catch {
-            note = "Didn't go through: \(error.localizedDescription)"
+            note = LoadFailure.line("Didn't go through", error)
         }
     }
 
@@ -548,7 +548,7 @@ struct GitHubSettingsView: View {
             note = "Finish on GitHub, then come back here."
             openURL(url)
         } catch {
-            note = "Couldn't connect: \(error.localizedDescription)"
+            note = LoadFailure.line("Couldn't connect", error)
         }
     }
 
@@ -563,7 +563,7 @@ struct GitHubSettingsView: View {
             note = nil
             await load()
         } catch {
-            note = "Didn't go through: \(error.localizedDescription)"
+            note = LoadFailure.line("Didn't go through", error)
         }
     }
 
@@ -648,7 +648,7 @@ struct GitHubRepoChannels: View {
             followedIn = on ? followedIn + [channel] : followedIn.filter { $0 != channel }
             failure = nil
         } catch {
-            failure = "Didn't go through: \(error.localizedDescription)"
+            failure = LoadFailure.line("Didn't go through", error)
         }
     }
 }

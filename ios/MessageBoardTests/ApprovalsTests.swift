@@ -269,6 +269,72 @@ final class ApprovalsTests: XCTestCase {
         XCTAssertEqual(ApprovalCard.outcome(model.approvals[0]), "Denied: nothing ran")
     }
 
+    /// Approve's first send got to core and only its answer was lost: Wire sent it again after the lost connection, and
+    /// the second met core's 409 ("it's approved: nothing to approve"). Core has it approved, so it's done: no throw, so
+    /// no "Not approved: …" by the card, and it stays to show its calls (loupe, 1018 [14322]).
+    func testA409AfterALostConnectionWithItApprovedIsDone() async throws {
+        let core = ApprovalCore(role: "owner")
+        let model = await core.model()
+        let key = P256.Signing.PrivateKey()
+        AppModel.approvalCheck = { _ in }
+        AppModel.approvalKey = { key }
+        let card = Self.approval(sha: "", command: "pm grant linear loupe")
+        let pending = Approval(id: card.id, person: card.person, machine: card.machine, askedBy: card.askedBy, command: card.command,
+                               summary: card.summary, routes: card.routes, limit: card.limit, requestSHA256: "", state: "pending",
+                               createdAt: card.createdAt, expiresAt: Self.expiry(540))
+        let open = Approval(id: pending.id, person: pending.person, machine: pending.machine, askedBy: pending.askedBy,
+                            command: pending.command, summary: pending.summary, routes: pending.routes, limit: pending.limit,
+                            requestSHA256: pending.cardSHA256, state: "pending", createdAt: pending.createdAt, expiresAt: pending.expiresAt)
+        var approved = open
+        approved.state = "approved"
+        approved.approvedAt = Self.expiry(-1)
+        core.refuse = "it's approved: nothing to approve"
+        core.one = Self.json(approved)
+        model.keepApproval(open)
+        try await model.approve(open)
+        XCTAssertTrue(core.hits.contains("POST /v1/workspaces/ws_1/approvals/apr_12/approve"))
+        XCTAssertTrue(core.hits.contains("GET /v1/workspaces/ws_1/approvals/apr_12"), "the card as core has it, after the 409")
+        XCTAssertEqual(model.approvals.first?.state, "approved")
+        XCTAssertEqual(model.shownApprovals().map(\.id), ["apr_12"], "decided here: it stays, with its calls")
+        XCTAssertEqual(model.needsYou, 0)
+
+        // done with nothing approved (another owner's choice closed it) isn't this tap's
+        var closed = open
+        closed.state = "done"
+        XCTAssertFalse(AppModel.approvedNow(closed))
+        XCTAssertTrue(AppModel.approvedNow(approved))
+    }
+
+    /// Deny's, the same: core's 409 ("it's denied: nothing to deny") for a card it has denied is done, not "Couldn't
+    /// deny it". A 409 for a card someone approved meanwhile is still said.
+    func testA409AfterALostConnectionWithItDeniedIsDone() async throws {
+        let core = ApprovalCore(role: "owner")
+        let model = await core.model()
+        let a = Self.approval(expires: Self.expiry(300))
+        model.keepApproval(a)
+        core.refuse = "it's denied: nothing to deny"
+        core.one = Self.json(Self.approval(state: "denied", expires: a.expiresAt))
+        try await model.deny(a)
+        XCTAssertEqual(model.approvals.first?.state, "denied")
+        XCTAssertEqual(ApprovalCard.outcome(model.approvals[0]), "Denied: nothing ran")
+
+        let core2 = ApprovalCore(role: "owner")
+        let model2 = await core2.model()
+        let b = Self.approval(expires: Self.expiry(300))
+        model2.keepApproval(b)
+        core2.refuse = "it's approved: nothing to deny"
+        var approved = Self.approval(state: "approved", expires: b.expiresAt)
+        approved.approvedAt = Self.expiry(-1)
+        core2.one = Self.json(approved)
+        do {
+            try await model2.deny(b)
+            XCTFail("approved meanwhile: the Deny didn't happen, and says so")
+        } catch let e as BoardV1.Failure {
+            XCTAssertEqual(e.status, 409)
+            XCTAssertEqual(LoadFailure.line("Couldn't deny it", e), "Couldn't deny it: it's approved: nothing to deny")
+        }
+    }
+
     /// Decided on another of your devices: its card leaves this one when the event comes.
     func testDecidedElsewhereLeaves() async throws {
         let core = ApprovalCore(role: "owner")
@@ -394,6 +460,7 @@ final class ApprovalsTests: XCTestCase {
                                   "request_sha256": a.requestSHA256, "state": a.state, "created_at": a.createdAt,
                                   "expires_at": a.expiresAt, "calls": [] as [Any]]
         if let d = a.decidedByDevice { out["decided_by_device"] = d }
+        if let at = a.approvedAt { out["approved_at"] = at }
         if let e = a.endsAt { out["ends_at"] = e }
         out["calls"] = a.calls.map { c -> [String: Any] in ["method": c.method, "path": c.path, "status": c.status ?? NSNull(), "at": c.at] }
         return out
@@ -408,6 +475,8 @@ private final class ApprovalCore: ClientTransport, @unchecked Sendable {
     var pending: [[String: Any]] = []
     /// what GET …/approvals/{id} answers
     var one: [String: Any]?
+    /// core's words for a 409 to Approve or Deny (decided already), if it gives one
+    var refuse: String?
     private let lock = NSLock()
     private var _hits: [String] = []
     private var _approveBody: Data?
@@ -450,6 +519,10 @@ private final class ApprovalCore: ClientTransport, @unchecked Sendable {
         if path.contains("/approvals/"), method == "GET", let one { return try ok(one) }
         if path.hasSuffix("/inbox") { return try ok(["items": [Any](), "unread": 0]) }
         if path.hasSuffix("/needs-you") || path.hasSuffix("/needs-you/records") { return try ok([Any]()) }
+        if path.hasSuffix("/approve") || path.hasSuffix("/deny"), let refuse {
+            let body = try JSONSerialization.data(withJSONObject: ["error": ["code": "conflict", "message": refuse]])
+            return (HTTPResponse(status: .conflict, headerFields: [.contentType: "application/json"]), HTTPBody(body))
+        }
         if path.hasSuffix("/approve") || path.hasSuffix("/deny") {
             let card = ApprovalsTests.json(ApprovalsTests.approval(state: path.hasSuffix("/approve") ? "approved" : "denied",
                                                                    expires: ApprovalsTests.expiry(300)))

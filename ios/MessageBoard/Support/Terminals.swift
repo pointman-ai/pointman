@@ -403,13 +403,12 @@ final class StreamSocket: TermSocket {
         if let e = error as? URLError {
             switch e.code {
             case .badServerResponse: return "This board doesn't have the stream switched on, so terminals can't open yet."
-            case .notConnectedToInternet, .networkConnectionLost: return "You're offline."
             case .timedOut: return "The board didn't answer in time."
             default: break
             }
         }
         if (error as NSError).domain == NSPOSIXErrorDomain { return "The connection dropped." }
-        return error.localizedDescription
+        return LoadFailure(error).message
     }
 }
 

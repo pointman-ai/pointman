@@ -1041,7 +1041,7 @@ struct ThreadView: View {
                 earlier = all.earlier
                 Perf.mark("thread \(threadId) loads \(page.posts.count) earlier posts")
             } catch {
-                model.notice = "Couldn't load earlier posts: \(error.localizedDescription)"
+                model.notice = LoadFailure.line("Couldn't load earlier posts", error)
                 return
             }
             guard await ThreadScroll.wait(until: { scroll.prepending == nil }, while: { appeared }) else { return }
@@ -1157,7 +1157,7 @@ struct ThreadView: View {
     /// Runs one of your actions on the board; if it fails, says so (nothing you do fails quietly).
     private func attempt(_ what: String, _ action: (API) async throws -> Void) async {
         guard let api = model.api else { return }
-        do { try await action(api) } catch { model.notice = "\(what): \(error.localizedDescription)" }
+        do { try await action(api) } catch { model.notice = LoadFailure.line(what, error) }
     }
 
     private func react(_ m: Message, _ emoji: String) async {
@@ -1403,7 +1403,7 @@ struct InboxView: View {
                         Button {
                             Task {
                                 do { try await model.markDone(f.root.id) }
-                                catch { model.notice = "Couldn't mark it done: \(error.localizedDescription)" }
+                                catch { model.notice = LoadFailure.line("Couldn't mark it done", error) }
                             }
                         } label: { Label("Done", systemImage: "checkmark") }
                         .tint(.green)
@@ -1526,7 +1526,7 @@ struct InboxView: View {
         do {
             try await model.api?.needsYouDone(item.id)
         } catch {
-            model.notice = "Couldn't mark it done: \(error.localizedDescription)"
+            model.notice = LoadFailure.line("Couldn't mark it done", error)
             await load()
         }
     }
@@ -1641,7 +1641,7 @@ struct NeedsYouView: View {
         do {
             try await model.api?.needsYouDone(item.id)
         } catch {
-            model.notice = "Couldn't mark it done: \(error.localizedDescription)"
+            model.notice = LoadFailure.line("Couldn't mark it done", error)
             await load()
         }
     }
@@ -1768,7 +1768,7 @@ struct NewChannelSheet: View {
                                 await model.refreshBoard()
                                 dismiss()
                                 model.open(.channel(c.id), in: .board)
-                            } catch { self.error = error.localizedDescription }
+                            } catch { self.error = LoadFailure(error).message }
                         }
                     }
                     .disabled(name.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -1944,7 +1944,7 @@ struct ShareToThreadSheet: View {
                 _ = try await api.createRequest("publish", params: params)
                 dismiss()
             }
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = LoadFailure(error).message }
     }
 }
 
@@ -1997,6 +1997,6 @@ struct SyncSheet: View {
                                              title: threadId == nil ? newTitle : nil, includeExisting: includeExisting)
             dismiss()
             model.open(.thread(s.threadId), in: .board)
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = LoadFailure(error).message }
     }
 }

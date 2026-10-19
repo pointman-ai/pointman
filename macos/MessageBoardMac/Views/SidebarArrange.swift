@@ -363,7 +363,7 @@ extension Sidebar {
             guard new != old else { return }
             var l = layout
             do { try l.renameGroup(old, to: new) } catch {
-                model.notice = "Couldn't rename it: \((error as? ConfigRefused)?.message ?? "\(error)")"
+                model.notice = "Couldn't rename it: \((error as? ConfigRefused)?.message ?? LoadFailure(error).message)"
                 return
             }
             heading = .group(new)                                         // the keys stay on it

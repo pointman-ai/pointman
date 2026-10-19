@@ -16,6 +16,11 @@ struct DecisionCard: View {
     /// a tap that came after someone else had answered or settled it
     @State private var late = false
     @State private var sending: Int?             // the option on its way; 0 for your own words
+    /// your last tap, and why it didn't go through, by the card with Try again (thread 1018 [14080])
+    @State private var tried: Tap?
+    @State private var failure: String?
+    /// your tap is being sent again after a lost connection, and that's taken a while (TryingAgain)
+    @State private var tryingAgain = false
     @State private var writing: Writing?
     @State private var words = ""
     @FocusState private var wordsFocused: Bool
@@ -27,6 +32,21 @@ struct DecisionCard: View {
 
     /// Your own words: an answer ("Other…"), or what was already decided ("Already decided").
     private enum Writing { case answer, settle }
+
+    /// What a tap sends: an answer or a settling, an option's number or your own words.
+    private struct Tap: Equatable {
+        let settling: Bool
+        let choice: Int?
+        let text: String?
+    }
+
+    /// `failure` and `tried`: renders of a tap on option `tried` that didn't go through.
+    init(message: Message, decision: Decision, failure: String? = nil, tried: Int? = nil) {
+        self.message = message
+        self.decision = decision
+        _failure = State(initialValue: failure)
+        _tried = State(initialValue: tried.map { Tap(settling: false, choice: $0, text: nil) })
+    }
 
     var body: some View {
         let d = answered ?? decision
@@ -46,6 +66,11 @@ struct DecisionCard: View {
             }
             whereLink(d)
             if canAnswer { yourWords(d) }
+            if canAnswer, sending != nil, tryingAgain {
+                TryingAgainLine().padding(.leading, 8)
+            } else if canAnswer, sending == nil, let failure {
+                FailedLine(text: failure, retry: tried.map { tap in { () async in await send(tap) } }).padding(.leading, 8)
+            }
         }
         .padding(10)
         .frame(maxWidth: 520, alignment: .leading)
@@ -231,42 +256,48 @@ struct DecisionCard: View {
     }
 
     private func answer(choice: Int? = nil, text: String? = nil) async {
-        guard let api = model.api else { return }
-        sending = choice ?? 0
-        defer { sending = nil }
-        do {
-            let result = try await api.answer(message.id, choice: choice, text: text)
-            if let d = result.decision { answered = d }
-            writing = nil
-            words = ""
-        } catch {
-            await failed(error, doing: "answer")
-        }
+        await send(Tap(settling: false, choice: choice, text: text))
     }
 
     private func settle(choice: Int? = nil, text: String? = nil) async {
-        guard let api = model.api else { return }
-        sending = choice ?? 0
-        defer { sending = nil }
+        await send(Tap(settling: true, choice: choice, text: text))
+    }
+
+    /// An answer or a settling, sent again by itself once if the connection was lost on the way (Wire,
+    /// BoardV1.repeatable), with "Trying again…" if that takes a while.
+    private func send(_ tap: Tap) async {
+        guard let api = model.api, sending == nil else { return }
+        sending = tap.choice ?? 0
+        tried = tap
+        failure = nil
+        defer { sending = nil; tryingAgain = false }
         do {
-            answered = try await api.settle(message.id, choice: choice, text: text)
+            let d = try await TryingAgain.watch({ tryingAgain = $0 }) { () async throws -> Decision? in
+                if tap.settling { return try await api.settle(message.id, choice: tap.choice, text: tap.text) }
+                return try await api.answer(message.id, choice: tap.choice, text: tap.text).decision
+            }
+            if let d { answered = d }
             writing = nil
             words = ""
         } catch {
-            await failed(error, doing: "mark it decided")
+            await failed(error, tap)
         }
     }
 
     /// A tap that came too late (someone answered or settled it first) turns the card into what
-    /// they decided and says who it was; anything else says what went wrong.
-    private func failed(_ error: Error, doing what: String) async {
+    /// they decided and says who it was. Decided as you tapped, it was your tap after all: its first
+    /// send got there and only the answer was lost. Anything else: one line by the card, with Try again.
+    private func failed(_ error: Error, _ tap: Tap) async {
         let now = try? await model.api?.message(message.id)
         if let d = now?.decision, !d.isOpen {
             answered = d
-            late = true
+            let yours = d.answer.map { $0.memberId != nil && $0.memberId == model.me?.id && $0.choice == tap.choice
+                && (tap.choice != nil || $0.text == tap.text) } ?? false
+            late = !yours
             writing = nil
+            if yours { words = "" }
         } else {
-            model.notice = "Couldn't \(what): \(error.localizedDescription)"
+            failure = LoadFailure.line(tap.settling ? "Couldn't mark it decided" : "Couldn't answer", error)
         }
     }
 

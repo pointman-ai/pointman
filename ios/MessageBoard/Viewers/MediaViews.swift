@@ -460,7 +460,7 @@ struct ModelViewer: View {
             camera = ModelViewer.frame(loaded)
             scene = loaded
             error = nil
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = LoadFailure(error).message }
     }
 }
 
@@ -506,7 +506,7 @@ struct DocumentViewer: View {
             do {
                 let url = try await MediaCache.shared.download(file, from: api.media(file))
                 if file.fileExtension == "pdf" { pdf = PDFDocument(url: url) } else { text = try await Self.text(at: url) }
-            } catch { self.error = error.localizedDescription }
+            } catch { self.error = LoadFailure(error).message }
         }
     }
 }

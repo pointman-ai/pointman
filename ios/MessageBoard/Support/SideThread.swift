@@ -322,12 +322,12 @@ struct SideThreadView: View {
         do {
             try await model.setFollowing(root, !on)
             model.notice = on ? "Stopped following the side thread" : "Following the side thread: its replies come to your inbox"
-        } catch { model.notice = "Couldn't \(on ? "unfollow" : "follow"): \(error.localizedDescription)" }
+        } catch { model.notice = LoadFailure.line("Couldn't \(on ? "unfollow" : "follow")", error) }
     }
 
     private func attempt(_ what: String, _ action: (API) async throws -> Void) async {
         guard let api = model.api else { return }
-        do { try await action(api) } catch { model.notice = "\(what): \(error.localizedDescription)" }
+        do { try await action(api) } catch { model.notice = LoadFailure.line(what, error) }
     }
 
     private func react(_ m: Message, _ emoji: String) async {

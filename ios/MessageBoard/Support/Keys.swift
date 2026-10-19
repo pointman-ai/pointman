@@ -272,7 +272,7 @@ struct KeyAction: Identifiable, Equatable {
     /// keys.toml's actions, and what's wrong with any left out.
     static func load(_ text: String) -> ([KeyAction], [String]) {
         let root: TOMLTable
-        do { root = try TOML.parse(text) } catch { return ([], ["\(error)"]) }
+        do { root = try TOML.parse(text) } catch { return ([], [(error as? TOMLError)?.description ?? LoadFailure(error).message]) }
         var problems: [String] = []
         if case .int(let f)? = root["format"], f != 1 { problems.append("format \(f): this app reads format 1") }
         guard case .array(let list)? = root["action"] else { return ([], problems + ["no [[action]]"]) }

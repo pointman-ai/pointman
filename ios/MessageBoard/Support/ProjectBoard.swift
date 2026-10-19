@@ -234,7 +234,7 @@ struct ProjectBoardView: View {
                 if item.category != column.rawValue { try await projects.move(id, to: column.rawValue, api: api, ws: ws) }
                 if let other { try await projects.place(id, before: other, api: api, ws: ws) }
             } catch {
-                failed = error.localizedDescription
+                failed = LoadFailure(error).message
             }
         }
         return true
@@ -250,7 +250,7 @@ struct ProjectBoardView: View {
                 Task {
                     guard let (api, ws) = await session() else { return }
                     do { try await projects.replan(shown.item, shown.end, to: shown.from, api: api, ws: ws, undoing: true) }
-                    catch { failed = error.localizedDescription }
+                    catch { failed = LoadFailure(error).message }
                 }
             })) { if projects.lastReplan == shown { projects.lastReplan = nil } }
             .id(shown.id)
@@ -258,7 +258,7 @@ struct ProjectBoardView: View {
             MoveToast(text: "\(shown.ref ?? "It") moved to \(shown.to)", tone: Tone.new, action: ("Undo", {
                 Task {
                     guard let (api, ws) = await session() else { return }
-                    do { try await projects.undo(shown, api: api, ws: ws) } catch { failed = error.localizedDescription }
+                    do { try await projects.undo(shown, api: api, ws: ws) } catch { failed = LoadFailure(error).message }
                 }
             })) { if projects.lastMove == shown { projects.lastMove = nil } }
             .id(shown.id)

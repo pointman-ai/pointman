@@ -168,7 +168,7 @@ struct PairDeviceView: View {
             code = made
         } catch {
             code = nil
-            failure = (error as? BoardV1.Failure)?.message ?? "Couldn't make a code: \(error.localizedDescription)"
+            failure = (error as? BoardV1.Failure)?.message ?? LoadFailure.line("Couldn't make a code", error)
         }
     }
 

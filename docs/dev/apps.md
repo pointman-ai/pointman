@@ -719,6 +719,15 @@ move onto it screen by screen. `/api` stays until every screen has moved and the
   generated operation names change.
 - **Core's errors** (`{"error": {"code", "message"}}`) become `BoardV1.Failure(status, code,
   message)`. A screen checks the code (`not_found`, `forbidden`), and shows the message.
+- **Every error a person sees goes through `LoadFailure`** (`Support/LoadStates.swift`): `LoadFailure(error).message`,
+  or `LoadFailure.line("Couldn't answer", error)` for "Couldn't answer: Lost the connection." The connection's in
+  a few words (lost, offline, the board not answering), core's refusal as it said it, anything else to its first
+  sentence; never `error.localizedDescription` or `"\(error)"`, which put the client's whole chain in a toast
+  (thread 1018 [14080]). `tests/test_app_errors.py` fails on one; logs may keep the full error.
+- **A lost connection is tried again once** (`Wire.data`), on a new connection, where a second send can't do
+  anything twice: reads, PUT and DELETE, a write with an Idempotency-Key, and the POSTs in
+  `BoardV1.repeatable` (a decision's answer, approvals, permissions, marking read). A view that wraps its call
+  in `TryingAgain.watch` shows "Trying again…" if that takes over 400 ms.
 - **The workspace** comes from `GET /v1/me` once, and `AppModel.workspaceID(_:)` keeps it, with
   your role in it (`canEditAgents` for owners and admins).
 - **Times** are RFC 3339 strings in the spec; `BoardV1.seconds(_:)` turns one into the seconds

@@ -99,7 +99,7 @@ struct ThemeSchema {
     func check(_ text: String) -> Result<Checked, ThemeProblems> {
         let t: TOMLTable
         do { t = try TOML.parse(text) } catch let e as TOMLError { return .failure(ThemeProblems([e])) } catch {
-            return .failure(ThemeProblems([TOMLError(line: 0, message: "\(error)")]))
+            return .failure(ThemeProblems([TOMLError(line: 0, message: LoadFailure(error).message)]))
         }
         var problems: [TOMLError] = []
         var out: Checked = ["": [:]]

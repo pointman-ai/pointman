@@ -586,7 +586,7 @@ struct ModelViewer: View {
             camera = ModelViewer.frame(loaded)
             scene = loaded
             error = nil
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = LoadFailure(error).message }
     }
 }
 
@@ -637,7 +637,7 @@ struct DocumentViewer: View {
                 if file.fileExtension == "pdf" { pdf = PDFDocument(url: url) } else {
                     text = try String(contentsOf: url, encoding: .utf8)
                 }
-            } catch { self.error = error.localizedDescription }
+            } catch { self.error = LoadFailure(error).message }
         }
     }
 

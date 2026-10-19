@@ -31,6 +31,7 @@ struct RootView: View {
         .overlay(alignment: .top) {
             if let notice = model.notice {
                 Text(notice).font(.footnote.weight(.medium)).multilineTextAlignment(.center)
+                    .lineLimit(3)                         // short words (LoadFailure), and never a wall of them
                     .padding(.horizontal, 14).padding(.vertical, 10)
                     .background(.regularMaterial, in: Capsule())
                     .padding(.top, 8).padding(.horizontal, 16)
