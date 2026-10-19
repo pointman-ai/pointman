@@ -166,9 +166,10 @@ impl Spawns {
         Outcome { status: FINISHED_IN_CORE, message: format!("@{handle} is ready"), result: None }
     }
 
-    /// The agent's folder, made, once the node can run its kind here: its client installed (clients.rs).
+    /// The agent's folder, made, once the node can run its kind here: its client installed, by the node first when
+    /// the machine hasn't got it (clients.rs, `ensure`).
     fn make_folder(&self, kind: &str, dir: &str) -> Result<PathBuf, String> {
-        clients::check(&self.opts.clients, kind, &self.opts.machine)?;
+        clients::ensure(&self.opts.clients, kind, &self.opts.machine)?;
         if dir.trim().is_empty() {
             return Err("the spawn doesn't say which folder".into());
         }

@@ -9,8 +9,8 @@
 //! puts back a client's MCP server the node had moved (mcp_move.put_back).
 //!
 //! A coding client (claude, codex, gemini: kind `client` in core's catalogue) is added, removed, listed and upgraded
-//! by the same commands (James, thread 10399 [10869]): npm's package in the node's own folder (clients.rs), never
-//! core's, with no allowlist to edit.
+//! by the same commands (James, thread 10399 [10869]): the node's own copy from the client's maker (clients.rs),
+//! never core's, with no allowlist to edit.
 //!
 //! Adding, removing and upgrading ask core as this machine's node, with nothing to approve and no list of
 //! extensions on any machine (James, thread 649 [12177]). The files are the Python node's, as they were: in the
@@ -43,7 +43,7 @@ use crate::extensions::version;
 #[derive(clap::Args)]
 pub struct AddArgs {
     /// Its name, with versions as uv has them: rota, rota==0.3.0, 'rota>=0.4,<1', rota@latest; a client agents run
-    /// on (claude, codex, gemini), at npm's newest; or its repo (owner/pointman-rota); or a folder, for development;
+    /// on (claude, codex, gemini), at its newest; or its repo (owner/pointman-rota); or a folder, for development;
     /// or, with --url or --command, an MCP server's name
     pub spec: String,
     #[command(flatten)]
@@ -1555,14 +1555,14 @@ fn add_on_this_node(
 /// What a client added or removed here says after its line: the running node tells core itself.
 const CLIENT_HEARD: &str = "this node tells core within 10 s, and agents on it can run on it from then on";
 
-/// `pointman add codex` (James, thread 10399 [10869]): a client, npm's newest, on every node or each `--nodes`
+/// `pointman add codex` (James, thread 10399 [10869]): a client, its newest (clients.rs), on every node or each `--nodes`
 /// names. Every node: core sends each one a job, this one too, and remembers it for a node that joins later. One
 /// named here is installed by this command; the others by core's jobs. A node where the person installed it
 /// themselves keeps theirs. True when a node didn't take it.
 fn add_client(here: &Here, node: &Node, name: &str, want: Option<&str>, pick: &Pick) -> Result<bool> {
     if want.is_some_and(|w| !w.is_empty()) {
         return Err(said(format!(
-            "pointman add: {} is installed at npm's newest, so it takes no version: pointman add {name}",
+            "pointman add: {} is installed at its newest, so it takes no version: pointman add {name}",
             crate::clients::label(name)
         )));
     }
@@ -1762,7 +1762,7 @@ pub fn upgrade(a: UpgradeArgs) -> Result<()> {
 }
 
 /// `pointman upgrade`'s extensions (each named, else every one installed here): a line each, the clients `pointman
-/// add` installed first (to npm's newest; one you installed is yours to update). Returns whether one went wrong.
+/// add` installed first (to their newest; one you installed is yours to update). Returns whether one went wrong.
 fn upgrade_extensions(here: &Here, asked: &[String]) -> Result<bool> {
     let search = crate::clients::Search::here(None);
     let (clients, others): (Vec<&String>, Vec<&String>) =

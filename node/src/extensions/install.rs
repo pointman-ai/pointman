@@ -5,8 +5,8 @@
 //! already running goes on until the new one is. Removing stops it and turns it off. What this machine could add
 //! (the heartbeat's `detected`) is reports.rs's.
 //!
-//! A coding client (kind `client`: claude, codex, gemini) is installed and removed here too, from npm into the
-//! node's own folder, never from core's packages and with no allowlist (clients.rs); core hears at once.
+//! A coding client (kind `client`: claude, codex, gemini) is installed and removed here too, from its maker (clients.rs),
+//! never from core's packages and with no allowlist; core hears at once.
 
 use std::sync::Arc;
 
@@ -41,7 +41,7 @@ impl Extensions {
     /// node health reports again. What to say.
     async fn client_job(&self, id: &str, remove: bool, want: Option<&str>) -> Result<String, String> {
         if want.is_some_and(|w| !w.is_empty()) {
-            return Err(format!("a client is installed at npm's newest: `pm add {id}`, with no version"));
+            return Err(format!("a client is installed at its newest: `pm add {id}`, with no version"));
         }
         let (search, id_, machine) = (self.client_search(), id.to_string(), self.opts.machine.clone());
         let s = search.clone();

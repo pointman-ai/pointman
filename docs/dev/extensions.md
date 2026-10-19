@@ -28,17 +28,31 @@ is installed on a node, which puts its text into runs' prompts; James, [3295]), 
 **Clients are extensions** (James, thread 10399 [10869]: "the clients should be treated as extensions, so `pm add
 codex` should be all we need"). Claude Code, Codex CLI and Gemini CLI are catalogue entries of kind `client`
 (https://github.com/pointman-ai/pointman-claude, `pointman-codex`, `pointman-gemini`), each only its npm package
-(`[client] npm`). There's no allow list: a node
-runs agents on any client it has installed, and says which in its hello (`clients`, [stream.md](stream.md#hello-and-welcome)),
-so core refuses a spawn or wake for one it hasn't got with `pm add <client> --nodes <machine>`.
+(`[client] npm`, its version's source). There's no allow list: a node
+runs agents on any client it has installed, and says which in its hello (`clients`, [stream.md](stream.md#hello-and-welcome)).
 
-- `pm add codex` installs it on every node (or those `--nodes` names), and on a node that joins later: npm's newest,
-  with `npm install -g --prefix` into the node's own `~/.local/share/message-board/clients/codex`, from the node's
-  own table of packages (`node/src/clients.rs`), never core's word. Not npm's global folder: on a Mac a Homebrew
-  cask's link is there already, it can need root, and NixOS's is the read-only store.
+**A node installs a client with nothing else on the machine** (James, thread 13661 [14112]): no npm, no Homebrew.
+Each comes from its maker, checked against the sha-256 they publish, from the node's own table
+(`node/src/clients.rs`), never core's word:
+
+| Client | From | Where it goes |
+|---|---|---|
+| Claude Code | Anthropic's native build (downloads.claude.ai: `latest`, then the sha-256 in that version's `manifest.json`), set up by its own `claude install latest` | `~/.local/bin/claude`, which updates itself; a mark in the node's `clients/claude` says the node put it there |
+| Codex CLI | OpenAI's release binary on GitHub (the latest release's `codex-<triple>.tar.gz`, against GitHub's sha-256; musl's on Linux, which NixOS runs) | `~/.local/share/message-board/clients/codex` |
+| Gemini CLI | npm, run with the node's own Node.js (v24 LTS, pinned with its sha-256, in `~/.local/share/message-board/runtimes/`), never the machine's npm | `~/.local/share/message-board/clients/gemini` |
+
+- **On demand:** a spawn or wake for a client the machine hasn't got installs it first, then goes on (`ensure`), so
+  nothing is downloaded that isn't used. The node says it does in its hello's kinds (`client.install`), and core lets
+  those spawns and wakes through to it; a node without that kind is refused with `pm add <client> --nodes <machine>`.
+- `pm add codex` installs it on every node (or those `--nodes` names), and on a node that joins later, at its
+  newest. Never npm's global folder: on a Mac a Homebrew cask's link is there already, it can need root, and NixOS's
+  is the read-only store.
+- Node health's part for each client says where it came from (`from a Homebrew cask`, `from OpenAI's release build,
+  installed by the node`).
 - A client its person installed (Homebrew, Claude's own installer, npm, nix) shows as installed, comes first, and is
   never updated or removed from here: `pm add` leaves it as it is.
-- `pm upgrade` moves the node's copy to npm's newest; `pm remove codex` takes that folder away and nothing else.
+- `pm upgrade` moves the node's copy to its newest; `pm remove codex` takes that folder away and nothing else
+  (for Claude Code, its link and builds in `~/.local/share/claude/versions`, never `~/.claude`).
 - node-allow.toml's old `clients = [...]` does nothing now, and the node says so when it starts.
 - In Settings › Extensions each client shows its machines, each `yours` or `added`. Add and Remove act only on
   `added` copies.

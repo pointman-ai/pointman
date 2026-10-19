@@ -347,6 +347,9 @@ pub struct Env {
     pub folders: Vec<PathBuf>,
     pub runner: Arc<dyn Runner>,
     pub registry: Arc<Registry>,
+    /// Where the node's own copies of clients are, and where it downloads them from (clients.rs): an update of one
+    /// goes there.
+    pub clients: crate::clients::Search,
 }
 
 impl Env {
@@ -432,6 +435,15 @@ pub fn test_env(tag: &str, runner: Arc<dyn Runner>, tools: &[&str], latest: Valu
         folders: vec![],
         runner,
         registry: Arc::new(Registry::new(Arc::new(move |url: &str| latest.get(url).cloned()))),
+        // the node's copies in this home, and nothing to download them from
+        clients: crate::clients::Search {
+            path: vec![],
+            usual: vec![],
+            dir: crate::clients::dir_in(&home),
+            home: home.clone(),
+            claude: None,
+            sources: crate::clients::Sources::default(),
+        },
         home,
     }
 }

@@ -268,12 +268,12 @@ enum Cmd {
     // end P3
     // P1 (MB-330): extensions, cli/extensions.rs
     /// Add an extension, on every node or each --nodes names: `pointman add codex` is all agents need to run on
-    /// Codex CLI (claude, codex and gemini are clients, from npm). One that runs in core (GitHub) signs in. Not in
+    /// Codex CLI (claude, codex and gemini are clients, from their makers). One that runs in core (GitHub) signs in. Not in
     /// the workspace's catalogue yet: an owner's add brings it in. With --url or --command, an MCP server (added
     /// again: changed)
     Add(cli::extensions::AddArgs),
     /// Move extensions to the newest version within their range (the old one runs until the new one has
-    /// started), and clients `pointman add` installed to npm's newest, then the node to the build core runs, and
+    /// started), and clients `pointman add` installed to their newest, then the node to the build core runs, and
     /// restart agents' sessions an earlier build of it started, each when it's next idle
     Upgrade(cli::extensions::UpgradeArgs),
     /// Stop an extension, or remove a client `pointman add` installed, on every node or each --nodes names (the
@@ -1115,6 +1115,11 @@ async fn run(a: RunArgs) -> Result<()> {
     if kinds.iter().any(|k| k.trim() == "spawn") {
         // it runs agent profiles (AP1, MB-399), and says so: core spawns from one only on a node that does
         kinds.push(profiles::KIND.into());
+    }
+    if kinds.iter().any(|k| matches!(k.trim(), "spawn" | "agent.wake")) {
+        // and installs the client a spawn or wake needs first, where the machine hasn't got it (clients.rs): core
+        // lets those through to it
+        kinds.push(clients::INSTALL_KIND.into());
     }
     let base_kinds = stream::clean_kinds(kinds.into_iter().chain(added_kinds.clone()));
     // the coding clients installed here, in the hello: core refuses a spawn or wake for one that isn't (clients.rs);

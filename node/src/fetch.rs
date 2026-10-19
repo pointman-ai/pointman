@@ -46,6 +46,33 @@ pub fn get_checked(url: &str, sha256: &str, timeout: Duration) -> Result<Vec<u8>
     Ok(bytes)
 }
 
+/// A big download (Claude Code's ~270 MB build) straight into `dest`, mode 0755, hashed as it comes: renamed there
+/// only when its sha-256 is `sha256`, and nothing left behind when it isn't.
+pub fn save_checked(url: &str, sha256: &str, dest: &Path, timeout: Duration) -> Result<(), String> {
+    if let Some(path) = url.strip_prefix("file://") {
+        let bytes = std::fs::read(path).map_err(|e| format!("{url}: {e}"))?;
+        let got = sha256_hex(&bytes);
+        if !got.eq_ignore_ascii_case(sha256.trim()) {
+            return Err(format!("{url}'s sha-256 is {got}, not {}: not used", sha256.trim()));
+        }
+        return write_program(&bytes, dest);
+    }
+    let mut config = ureq::Agent::config_builder()
+        .http_status_as_error(false)
+        .timeout_global(Some(timeout))
+        .user_agent(format!("pointman/{}", env!("CARGO_PKG_VERSION")));
+    if url.starts_with("https://") {
+        config = config.tls_config(crate::cli::api::tls().map_err(|e| e.to_string())?);
+    }
+    let r = config.build().new_agent().get(url).call().map_err(|e| format!("can't reach {url}: {e}"))?;
+    let status = r.status().as_u16();
+    if status != 200 {
+        return Err(format!("{url} answered {status}"));
+    }
+    let body = r.into_body().into_with_config().limit(LIMIT).reader();
+    write_streamed(body, dest, Some((url, sha256)))
+}
+
 pub fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -75,26 +102,53 @@ pub fn unpack_file(tar_gz: &[u8], name: &str, dest: &Path) -> Result<(), String>
         if !entry.header().entry_type().is_file() || path.file_name().is_none_or(|n| n != name) {
             continue;
         }
-        let mut bytes = Vec::new();
-        entry.read_to_end(&mut bytes).map_err(|e| format!("reading {}: {e}", path.display()))?;
-        return write_program(&bytes, dest);
+        // a quarter of a gigabyte for Codex: copied through, never held whole
+        return write_streamed(&mut entry, dest, None);
     }
     Err(format!("the .tar.gz has no {name}"))
 }
 
 /// `bytes` as the program `dest`, mode 0755, by a rename from beside it (its folder made first).
 pub fn write_program(bytes: &[u8], dest: &Path) -> Result<(), String> {
+    write_streamed(bytes, dest, None)
+}
+
+/// What `from` reads, as the program `dest` (mode 0755): written beside it and renamed over it, and with `check`
+/// ((its url, the sha-256 it must have)) only when it has it. Nothing is left beside it either way.
+fn write_streamed(mut from: impl Read, dest: &Path, check: Option<(&str, &str)>) -> Result<(), String> {
+    use std::io::Write;
     use std::os::unix::fs::PermissionsExt;
     let dir = dest.parent().ok_or_else(|| format!("{} has no folder", dest.display()))?;
     std::fs::create_dir_all(dir).map_err(|e| format!("making {}: {e}", dir.display()))?;
     let name = dest.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let new = dir.join(format!(".{name}.new-{}", std::process::id()));
-    std::fs::write(&new, bytes).map_err(|e| format!("writing {}: {e}", new.display()))?;
-    std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
-    std::fs::rename(&new, dest).map_err(|e| {
+    let written = (|| {
+        let mut f = std::fs::File::create(&new).map_err(|e| format!("writing {}: {e}", new.display()))?;
+        let (mut hash, mut buf) = (Sha256::new(), vec![0u8; 1 << 16]);
+        loop {
+            let n = match from.read(&mut buf) {
+                Ok(0) => break,
+                Ok(n) => n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(e) => return Err(format!("reading it: {e}")),
+            };
+            hash.update(&buf[..n]);
+            f.write_all(&buf[..n]).map_err(|e| format!("writing {}: {e}", new.display()))?;
+        }
+        if let Some((url, want)) = check {
+            let got = format!("{:x}", hash.finalize());
+            if !got.eq_ignore_ascii_case(want.trim()) {
+                return Err(format!("{url}'s sha-256 is {got}, not {}: not used", want.trim()));
+            }
+        }
+        f.sync_all().map_err(|e| format!("writing {}: {e}", new.display()))?;
+        std::fs::set_permissions(&new, std::fs::Permissions::from_mode(0o755)).map_err(|e| e.to_string())?;
+        std::fs::rename(&new, dest).map_err(|e| format!("moving it to {}: {e}", dest.display()))
+    })();
+    if written.is_err() {
         let _ = std::fs::remove_file(&new);
-        format!("moving it to {}: {e}", dest.display())
-    })
+    }
+    written
 }
 
 /// A whole .tar.gz into `dest` (made if it isn't there), the first `strip` parts of each path dropped (Node.js's
@@ -172,13 +226,27 @@ pub mod tests {
             format!("{url}'s sha-256 is {sha}, not {wrong}: not used")
         );
         assert!(get(&format!("file://{}", d.join("gone").display()), WAIT).unwrap_err().contains("gone"));
+        // straight to a file: there when it matches, and nothing at all when it doesn't
+        let dest = d.join("bin/claude");
+        save_checked(&url, &sha, &dest, WAIT).unwrap();
+        assert_eq!(std::fs::read(&dest).unwrap(), b"uv's release");
+        let other = d.join("bin/other");
+        assert!(save_checked(&url, &wrong, &other, WAIT).unwrap_err().ends_with("not used"));
+        assert!(!other.exists());
+        assert_eq!(std::fs::read_dir(d.join("bin")).unwrap().count(), 1, "no half-written file beside it");
+        let mut from: &[u8] = b"streamed";
+        write_streamed(&mut from, &other, Some(("stand-in", &wrong))).unwrap_err();
+        assert!(!other.exists());
     }
 
     #[test]
     fn one_program_comes_out_of_a_release_s_tar_gz() {
         let d = scratch("one");
         let tgz = tar_gz(
-            &[("uv-aarch64-apple-darwin/uvx", b"uvx", 0o755), ("uv-aarch64-apple-darwin/uv", b"#!/bin/sh\necho uv", 0o755)],
+            &[
+                ("uv-aarch64-apple-darwin/uvx", b"uvx", 0o755),
+                ("uv-aarch64-apple-darwin/uv", b"#!/bin/sh\necho uv", 0o755),
+            ],
             &[],
         );
         let dest = d.join("bin/uv");
