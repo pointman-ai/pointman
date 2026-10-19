@@ -10,7 +10,8 @@ import time
 
 from fastapi import APIRouter, Depends, Query, Request, Response
 
-from .. import audit, avatars, board, db as core_db, devices, grants, machines, node_binding, pairing, sessions, vault
+from .. import (audit, avatars, board, db as core_db, devices, ext_scope, grants, machines, node_binding, pairing,
+                sessions, vault)
 from .common import FAILED_AUTH, ApiError, Workspace, caller, conn, decode, encode, iso, limited, not_found, person, workspace
 from .models import (ApiCallOut, AppOut, AuditOut, Grant, Granted, GrantedMember, MachineDecision, MachineKeyOut, MeChanges,
                      MeOut, MemberOut, MyNodeOut, NodeOut, MemberChanges, NewNode, NewPairing, NodeMade, NodePublishingOut, Page, ResidentSessionOut, SessionUsageOut, Pair, Paired, PairingOut, ProgressOut, SessionOut, StatusCountsOut, StatusOut, PublishingFailureOut, PublishingJobOut,
@@ -499,9 +500,26 @@ def node_fingerprint(n: NodeOut) -> str:
                        n.kinds, exts], default=str)
 
 
+def versions_moved(was: str | None, now: str) -> list[str]:
+    """The extensions whose version on a node differs between two of its fingerprints, one it took up or dropped
+    too; none for a node seen the first time."""
+    def versions(fp: str | None) -> dict | None:
+        try:
+            return {e[0]: e[1] for e in json.loads(fp)[-1]} if fp else None
+        except (ValueError, TypeError, IndexError, KeyError):
+            return None
+
+    old, new = versions(was), versions(now)
+    if old is None or new is None:
+        return []
+    return sorted(i for i in old.keys() | new.keys() if old.get(i) != new.get(i))
+
+
 def refresh_nodes(c: sqlite3.Connection, x, workspace_ids: list[int] | None = None) -> int:
     """Each node's fingerprint, kept in node_status: a change there is a node.updated (its trigger), so the
-    apps follow their nodes by events. Returns how many changed."""
+    apps follow their nodes by events. One that moved an extension to another version is that extension's
+    extension.updated too, so the apps' Extensions page says what each machine runs (James, thread 9921 [14478]).
+    Returns how many changed."""
     spaces = workspace_ids or [r[0] for r in c.execute("SELECT id FROM workspaces")]
     changed = 0
     for ws in spaces:
@@ -513,6 +531,8 @@ def refresh_nodes(c: sqlite3.Connection, x, workspace_ids: list[int] | None = No
                 c.execute("""INSERT INTO node_status (node_id, workspace_id, fingerprint, updated_at) VALUES (?, ?, ?, ?)
                              ON CONFLICT (node_id, workspace_id) DO UPDATE SET fingerprint = excluded.fingerprint,
                              updated_at = excluded.updated_at""", (nid, ws, fp, core_db.now()))
+                for ext in versions_moved(kept.get(nid), fp):
+                    ext_scope.changed(c, ws, ext, "changed")
                 changed += 1
     return changed
 
