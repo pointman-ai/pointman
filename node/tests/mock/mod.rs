@@ -583,10 +583,23 @@ fn answer(
         return Some((Duration::ZERO, 200, json!({"exists": true})));
     }
     if method == "POST" && path == "/api/publish" {
+        let mut out =
+            json!({"asset_id": 41, "version_id": 42, "number": 1, "deduped": false, "path": body["asset"]["path"]});
+        if body["post"].is_object() {
+            out["message_id"] = json!(4301); // posted where its `post` said
+        }
+        return Some((Duration::ZERO, 200, out));
+    }
+    // a message, as core's GET /v1/node/messages/{id} answers (with a ✅ on it): any id
+    if let Some(id) =
+        path.strip_prefix("/api/messages/").and_then(|n| n.parse::<i64>().ok()).filter(|_| method == "GET")
+    {
+        let reactions = json!([{"emoji": "✅", "count": 1, "handles": ["james"], "mine": false}]);
         return Some((
             Duration::ZERO,
             200,
-            json!({"asset_id": 41, "version_id": 42, "number": 1, "deduped": false, "path": body["asset"]["path"]}),
+            json!({"id": id, "channel_id": 3, "thread_id": 5, "body": "a marker", "deleted": false,
+                   "author": {"handle": "editor", "name": "Editor"}, "mentions": ["james"], "reactions": reactions}),
         ));
     }
     // review notes: the test's, and marking one synced

@@ -418,6 +418,8 @@ and the extension's process.
 | `settings.changed` | node → ext | `settings` | `{}`. The node doesn't send it since MB-383: a change to config.toml starts the extension again, with the new settings in `initialize`. The stand-in node's `change_settings` still does, for an extension's own `@ext.on_settings` |
 | `secret.get` | ext → node | `name` (one `permissions.secrets` names or covers) | `{value}`, opened with the machine's key; any other name is refused before core is asked |
 | `secret.list` | ext → node | `prefix` | `{names}`: the vault items this machine holds a seal for, under the prefix, that `permissions.secrets` covers. Rota finds its accounts (`rota.*`) this way |
+| `files.publish` | ext → node | `body`: `/v1/node/publish`'s, with `file` (a path in its folders or its state folder) in place of `sha256` | core's answer: `asset_id`, `version_id`, and `message_id` when it posted |
+| `core.call` | ext → node | `method`, `path`, `query`, `body`, `gzip` | `{status, body}`, core's, for the few node routes an extension may call (its syncs, the folder index, review notes, deleting an asset), and `GET /v1/node/messages/{id}` for a post it made with `files.publish`: that post's `id`, `thread_id`, `deleted` and `reactions` alone (a ✅ on a Resolve marker's post; thread 13661 [14154]). Any other post is a 404 core isn't asked; any other call is refused |
 | `shutdown` | node → ext | | `{}`, then it exits |
 | `progress` | ext → node, notification | `id`, `fraction`, `stage`, `detail` (frames, ETA, GPU) | |
 | `checkpoint` | ext → node, notification | `id`, `state` (small JSON) | |
