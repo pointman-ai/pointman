@@ -48,9 +48,10 @@ def parse(text: str) -> tuple[str, str, str | None] | None:
 
 
 def behaviours(registry, conn, workspace_id: int) -> list[str]:
-    """The workspace's behaviours, by id: the packaged extensions an agent is granted."""
+    """The workspace's behaviours, by id: the packaged extensions an agent is granted (not a process carrying a
+    [behavior]: its guidance is every run's on its nodes)."""
     return sorted(i for i, (m, _source) in extension_releases.manifests(registry, conn, workspace_id=workspace_id).items()
-                  if m.behavior is not None)
+                  if m.guidance_only)
 
 
 def profiles(registry, conn, workspace_id: int) -> list[str]:

@@ -263,7 +263,8 @@ class Mcp(_Strict):
 class Behavior(_Strict):
     """A behaviour (the `behavior` kind, thread 2484): guidance for agents, with no process. Its
     SKILL.md (the standard skills format) is added to the wake prompt of each agent core switches it on
-    for, on a node that has it installed and allowed."""
+    for, on a node that has it installed and allowed. A process may carry one too (pointman-resolve's
+    editing rules: James, thread 10399 [14550]): it stays a process, and its guidance goes into wakes the same way."""
     skill: str = Field(default="SKILL.md", pattern=r"^[A-Za-z0-9_][A-Za-z0-9_.-]*\.md$",
                        description="the file in the package with the guidance, frontmatter first")
     clients: list[Literal["claude", "codex", "gemini"]] = Field(default=["claude", "codex", "gemini"], min_length=1,
@@ -489,6 +490,12 @@ class Manifest(_Strict):
         return self.run is None and self.behavior is None and self.client is None and self.agent is None
 
     @property
+    def guidance_only(self) -> bool:
+        """A behaviour (the `behaviour` kind): a [behavior] and no process. One with [run] is a process that carries
+        guidance as well."""
+        return self.behavior is not None and self.run is None
+
+    @property
     def binary(self) -> bool:
         """Compiled: released with one build per platform, each its own package."""
         return self.run is not None and self.run.runtime == "binary"
@@ -528,9 +535,10 @@ class Manifest(_Strict):
                 raise ValueError(f"credentials {c.id}: its item must be {ext}.<name>")
             if not self.permissions.allows_secret(c.item.replace("{label}", "x")):
                 raise ValueError(f"credentials {c.id}: permissions.secrets must cover {c.item}")
-        # links are only how the apps draw its service's links (Spacesheep's pages), so a behaviour may have them
-        if self.behavior is not None and (self.run or self.files):
-            raise ValueError("a behaviour is guidance only: no [run] or files")
+        # links are only how the apps draw its service's links (Spacesheep's pages), so a behaviour may have them; a
+        # process with [run] may carry a [behavior], and its files then (thread 10399 [14550])
+        if self.guidance_only and self.files:
+            raise ValueError("a behaviour is guidance only: no files (or add [run]: a process may carry a [behavior])")
         if self.client is not None and (self.run or self.behavior or self.files or self.links or self.permissions.rules
                                         or self.settings.get("properties")):
             raise ValueError("a client is its npm package only: no [run], behaviour, files, links, rules or settings")

@@ -6,7 +6,10 @@ on that node (James, thread 6914 [9835]); before that it was switched on per age
 the board (repo `jamescalam/pointman-karpathy`, starting from multica-ai/andrej-karpathy-skills). Thread
 2484 has the discussion; this page has what was agreed and what's built.
 
-A behaviour is an extension without a process: a manifest and a `SKILL.md`.
+A behaviour is an extension without a process: a manifest and a `SKILL.md`. A process may carry one too,
+`[behavior]` beside `[run]`, so guidance for using it ships with it: pointman-resolve's Resolve editing rules,
+`skill = "SKILLS.md"` and `files = ["skills"]` (James, thread 10399 [14550]). It stays a process (kind `extension`,
+started as any is), and every run on its nodes gets its guidance as a behaviour's.
 
 ## The package
 
@@ -102,7 +105,7 @@ extensions on a machine (James, thread 649 [12181]):
 On the node ([`node/src/behaviors.rs`](../../node/src/behaviors.rs)): every behaviour installed under the
 node's extensions folder and not turned off goes into every run. Node health lists each one installed as
 `extension/<id>`, kind `behavior`, with its version: ok when it's on, stopped when it's turned off. No agent
-asks for one, so none is ever missing.
+asks for one, so none is ever missing. A process's guidance has no part of its own: the process's is it.
 
 What a hosted core's catalogue allows is James's call, for later.
 

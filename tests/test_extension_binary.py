@@ -327,3 +327,25 @@ def test_a_compiled_extension_end_to_end(gh, tick_binary, tmp_path):
     with pytest.raises(CoreError, match=f"^tick 0.2.0 has no build for {BUILD}: it has {other}$"):
         fetch_package(c, mac, "tick", tmp_path / "installed")
     assert sorted(p.name for p in (tmp_path / "installed" / "tick").iterdir()) == ["0.1.0"]
+
+
+def test_a_compiled_ones_guidance_is_the_tags_where_its_build_has_none(gh):
+    """A compiled extension may carry a [behavior] too (thread 10399 [14550]): its skill file and folder are text, not
+    built, so each platform's package has the tag's unless the build brings its own."""
+    c, mac, fake = gh["client"], gh["env"]["mac"], gh["fake"]
+    guided = toml() + '\n[behavior]\nskill = "SKILLS.md"\nfiles = ["skills"]\n'
+    tag = {**source(), "extension.toml": guided, "SKILLS.md": "Tag's.\n", "skills/a.md": "A.\n",
+           "skills/b/c.md": "C.\n", "skillset.md": "Not under skills/.\n"}
+    assets = {name: build({"extension.toml": guided, "bin/tick": b"\x7fELF tick",
+                           **({"SKILLS.md": "Linux build's own.\n"} if "linux" in name else {})}, {"bin/tick": 0o755})
+              for name in builds()}
+    fake.add(REPO, "v0.1.0", tag, assets)
+    assert add(gh).status_code == 201
+    for platform, skill in (("macos-arm64", b"Tag's.\n"), ("linux-x86_64", b"Linux build's own.\n")):
+        r = c.get(f"/v1/extensions/tick/package?platform={platform}", headers=mac)
+        got = members(r.content)
+        assert {n: oct(m.mode) for n, m in got.items()} == {
+            "bin/tick": "0o755", "extension.toml": "0o644", "SKILLS.md": "0o644", "skills/a.md": "0o644",
+            "skills/b/c.md": "0o644"}
+        with tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz") as tar:
+            assert tar.extractfile("SKILLS.md").read() == skill

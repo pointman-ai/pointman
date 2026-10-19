@@ -998,7 +998,7 @@ impl Extensions {
     fn note_behaviour(&self, id: &str, manifest: &anyhow::Result<Manifest>) -> Option<String> {
         let mut behaviours = self.behaviours.lock().unwrap();
         match manifest {
-            Ok(m) if m.id() == id && (m.behavior.is_some() || m.agent.is_some()) => {
+            Ok(m) if m.id() == id && (m.guidance_only() || m.agent.is_some()) => {
                 let e =
                     Extension { id: id.into(), version: m.version().into(), state: "installed".into(), today: vec![] };
                 let new = behaviours.get(id).is_none_or(|was| was.version != e.version);
@@ -2199,6 +2199,37 @@ for line in sys.stdin:
         std::fs::write(dir.join("state/extensions/enabled.json"), r#"{"off": ["karpathy"]}"#).unwrap();
         assert_eq!(x.follow().await, ["karpathy turned off"]);
         assert!(x.follow().await.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A process that carries a `[behavior]` (pointman-resolve's editing rules, thread 10399 [14550]) is started and
+    /// offered as any process is, and node health has it as an extension, never "installed (a behaviour)".
+    #[tokio::test]
+    async fn a_process_with_a_behaviour_still_runs() {
+        let Some(py) = python3() else { return };
+        let dir = std::env::temp_dir().join(format!("mbn-guided-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        install_demo(&dir, "0.1.0", 10);
+        let root = dir.join("ext/demo/0.1.0");
+        let mut text = std::fs::read_to_string(root.join("extension.toml")).unwrap();
+        text.push_str("[behavior]\nskill = \"SKILLS.md\"\nfiles = [\"skills\"]\n");
+        std::fs::write(root.join("extension.toml"), text).unwrap();
+        std::fs::write(root.join("SKILLS.md"), "Keep the timeline clean.").unwrap();
+        let x = demo_node(&dir, py);
+        assert_eq!(x.follow().await, ["started demo 0.1.0"]);
+        assert!(x.follow().await.is_empty(), "nothing more: not noted as a behaviour as well");
+        let host = x.host("demo").unwrap();
+        assert!(host.started(Duration::from_secs(10)).await, "{:?}", host.error());
+        let (offer, _) = x.offer();
+        let states: Vec<(&str, &str)> = offer.extensions.iter().map(|e| (e.id.as_str(), e.state.as_str())).collect();
+        assert_eq!(states, [("demo", "running")]);
+        let parts = x.health_parts().await;
+        let demo: Vec<&Value> = parts.iter().filter(|p| p["id"] == "extension/demo").collect();
+        assert_eq!(demo.len(), 1, "{parts:?}");
+        assert_eq!((&demo[0]["kind"], &demo[0]["state"]), (&json!("extension"), &json!("ok")));
+        let guidance = crate::health::report::behavior_parts(&dir.join("ext"), &dir.join("state/extensions"));
+        assert!(guidance.is_empty(), "its guidance isn't a part of its own");
+        x.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -285,6 +285,35 @@ mod tests {
         let _ = std::fs::remove_dir_all(&state);
     }
 
+    /// A process may carry a `[behavior]` (pointman-resolve's editing rules, thread 10399 [14550]): its skill goes into
+    /// every wake here as a behaviour's does, its files' folder too, whatever the skill file is called.
+    #[test]
+    fn a_process_extensions_behaviour_goes_into_every_wake() {
+        let (dir, state) = (scratch("process"), scratch("process-state"));
+        let root = dir.join("resolve/0.5.0");
+        let tables = "[run]\ncommand = [\"python\", \"-m\", \"pointman_resolve\"]\nruntime = \"python3.12\"\n\n\
+                      [behavior]\nskill = \"SKILLS.md\"\nfiles = [\"skills\"]\n\n\
+                      [[commands]]\nkind = \"resolve.render\"\ntitle = \"Render\"\nparams = {type = \"object\"}\n";
+        package(&root, "resolve", tables, "Not this one.");
+        std::fs::write(root.join("SKILLS.md"), "---\nname: resolve\n---\nKeep the timeline clean.\n").unwrap();
+        std::fs::create_dir_all(root.join("skills")).unwrap();
+        std::fs::write(root.join("skills/markers.md"), "Markers post themselves.").unwrap();
+        let exts = installed(&dir, &state);
+        assert_eq!(exts.iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["resolve"]);
+        let got = add("Hello.", "claude", &exts);
+        assert_eq!(
+            got.prompt,
+            format!(
+                "Hello.\n\n(This behaviour's files are in {}; paths in it are relative to that folder.)\n\n\
+                 Keep the timeline clean.\n",
+                root.display()
+            )
+        );
+        assert_eq!(got.folders, vec![root]);
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
     #[test]
     fn frontmatter_and_ids() {
         assert_eq!(body(SKILL), "# Rules\n\nThink first.");

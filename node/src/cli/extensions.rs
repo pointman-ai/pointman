@@ -1242,7 +1242,7 @@ pub(crate) fn installed_ids() -> Vec<String> {
 /// every kind with a process the same way, Resolve's and MCP servers too (there's no built-in bridge since
 /// the Python node went, MB-283).
 pub(crate) fn when_it_runs(got: &Manifest, upgrade: bool) -> &'static str {
-    if got.behavior.is_some() {
+    if got.guidance_only() {
         "every agent on this node gets it from its next wake"
     } else if got.agent.is_some() {
         "agents spawned from it here get its persona: /spawn <name> --profile <profile> in a thread"
@@ -2132,7 +2132,7 @@ fn installed_list(here: &Here) -> Vec<Row> {
             });
             continue;
         };
-        let kind = if m.behavior.is_some() {
+        let kind = if m.guidance_only() {
             "behavior"
         } else if m.agent.is_some() {
             "agent"
@@ -2775,7 +2775,9 @@ mod tests {
         h.configured = vec!["blender".into()];
         manifest(&h.extensions_dir.join("blender/0.1.0"), "blender", "0.1.0", RUNS);
         manifest(&h.extensions_dir.join("karpathy/0.2.0"), "karpathy", "0.2.0", "[behavior]\nskill = \"SKILL.md\"\n");
-        manifest(&h.extensions_dir.join("resolve"), "resolve", "0.1.0", RUNS);
+        // a process that carries guidance is a process (thread 10399 [14550])
+        let guided = format!("{RUNS}[behavior]\nskill = \"SKILLS.md\"\nfiles = [\"skills\"]\n");
+        manifest(&h.extensions_dir.join("resolve"), "resolve", "0.1.0", &guided);
         crate::profiles::fixture(&h.extensions_dir.join("loupe/0.3.0"), "loupe", "", false);
         std::fs::create_dir_all(h.extensions_dir.join("broken/0.1.0")).unwrap();
         std::fs::write(h.extensions_dir.join("broken/0.1.0/extension.toml"), "not toml [").unwrap();
@@ -2796,6 +2798,11 @@ mod tests {
             ]
         );
         assert_eq!(rows[0].failed["0.2.0"], "no answer in 30 s");
+        let resolve = Manifest::load(&h.extensions_dir.join("resolve")).unwrap();
+        assert_eq!(
+            when_it_runs(&resolve, false),
+            "the node starts it within 10 s (`pointman nodes` says when it's running)"
+        );
         let entry = |v: &str| ("Blender".to_string(), v.to_string());
         let latest = BTreeMap::from([("blender".to_string(), entry("0.2.0")), ("karpathy".into(), entry("0.2.0"))]);
         let col: Vec<String> = rows.iter().map(|r| latest_column(r, Some(&latest))).collect();
