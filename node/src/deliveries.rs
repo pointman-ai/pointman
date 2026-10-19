@@ -1002,14 +1002,29 @@ pub fn mb_s(bytes: u64, secs: f64) -> f64 {
 /// fetch as the jobs. `offer <file>` hashes it, offers it on an endpoint of its own (a fresh key) and prints
 /// one JSON line, then serves until the fetch says it has it; `fetch '<that line>' --into <dir>` fetches it
 /// there, checks it and says how fast.
-pub async fn bench(what: &str, given: &str, into: &Path, mode: crate::irohpaths::Mode, tuning: Tuning) -> anyhow::Result<()> {
+pub async fn bench(
+    what: &str,
+    given: &str,
+    into: &Path,
+    mode: crate::irohpaths::Mode,
+    tuning: Tuning,
+    key: Option<&Path>,
+) -> anyhow::Result<()> {
     use anyhow::{bail, Context};
+    let secret = match key {
+        Some(path) => crate::irohpaths::key(path).map_err(anyhow::Error::msg)?,
+        None => iroh::SecretKey::generate(),
+    };
+    if what == "id" {
+        println!("{}", secret.public());
+        return Ok(());
+    }
     let on: Arc<dyn Fn(crate::direct::Wire, String, crate::direct::Conn, crate::direct::Proto) + Send + Sync> =
         Arc::new(|_, _, _, _| {});
     let state = std::env::temp_dir().join(format!("pointman-xfer-bench-{}", std::process::id()));
     let offers = Offers::new(Offers::file_in(&state));
     let also = if what == "offer" { vec![offers.also()] } else { vec![] };
-    let iroh = crate::irohpaths::Iroh::start(&mode, iroh::SecretKey::generate(), Arc::default(), on, Arc::new(|| {}), also)
+    let iroh = crate::irohpaths::Iroh::start(&mode, secret, Arc::default(), on, Arc::new(|| {}), also)
         .await
         .map_err(anyhow::Error::msg)?;
     if what == "offer" {

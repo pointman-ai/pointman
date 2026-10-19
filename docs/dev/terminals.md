@@ -230,7 +230,7 @@ opens and closes every terminal, as above; only the frames move. The app picks t
 1. **The same machine:** the node's direct listener on `127.0.0.1`.
 2. **The same network:** the same listener, on one of the node's own addresses.
 3. **Anywhere else:** iroh, which goes direct when the two networks allow and through a relay when they
-   don't.
+   don't: ours, from core's list, which lets through only endpoints core has registered ([relays.md](relays.md)).
 
 The app tries 1 first (it fails at once when no node listens there). Otherwise it tries 2 and 3 together,
 and keeps whichever attaches first. While no direct path is attached, frames go through core as above.

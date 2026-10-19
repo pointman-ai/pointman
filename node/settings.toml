@@ -189,7 +189,7 @@ source = "node/src/config.rs"
 key = "terminals.iroh"
 type = "bool"
 default = true
-doc = "Whether terminals' frames can take iroh from anywhere else (a MacBook away from home, a phone on mobile data): direct when the networks allow, through n0's relays when they don't. The key is `~/.config/pointman/iroh.key`, made at first start. Off: away from this machine and its network, frames go through core."
+doc = "Whether terminals' frames can take iroh from anywhere else (a MacBook away from home, a phone on mobile data): direct when the networks allow, through our relays (core's list; docs/dev/relays.md) when they don't. Deliveries and moves go on the same endpoint. The key is `~/.config/pointman/iroh.key`, made at first start. Off: away from this machine and its network, frames go through core."
 source = "node/src/config.rs"
 
 [[group.setting]]
@@ -685,8 +685,8 @@ hidden = true
 [[group.setting]]
 key = "--iroh"
 type = "string"
-default_doc = "n0, unless agent.toml's `[terminals] iroh` is false"
-doc = "Tests: terminals' iroh endpoint: `off`, `n0`, or only on an address with no relay (`127.0.0.1:0`)."
+default_doc = "relays, unless agent.toml's `[terminals] iroh` is false"
+doc = "Tests: the node's iroh endpoint: `off`, `relays` (ours, core's list), or only on an address with no relay (`127.0.0.1:0`)."
 source = "node/src/main.rs"
 hidden = true
 

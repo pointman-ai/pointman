@@ -1,7 +1,8 @@
 //! Terminals' frames over iroh (docs/dev/terminals.md, "Direct paths", 3): an app that can't reach the node
 //! itself (a MacBook away from home, a phone on mobile data) dials the node's iroh endpoint by its ID, and
-//! gets a QUIC connection that's direct when the two networks allow and goes through a relay when they don't
-//! (n0's, for now). The relay sees only sealed bytes, and the attach is the listener's (direct.rs).
+//! gets a QUIC connection that's direct when the two networks allow and goes through a relay when they don't:
+//! ours, from core's list (relays.rs, docs/dev/relays.md), never n0's. The relay sees only sealed bytes, and the
+//! attach is the listener's (direct.rs).
 //!
 //! - **The endpoint** comes up with the node when node-allow.toml lets it take terminals (else with the
 //!   first one: it can take a few seconds to find its relay), and stays up while the node runs. Its key is
@@ -37,6 +38,7 @@ use tracing::{debug, info, warn};
 
 use crate::config;
 use crate::direct::{self, Conn, Proto, Wire};
+use crate::relays::{Relay, Relays};
 
 pub const ALPN: &[u8] = b"pointman/term/1";
 /// A video pane's frames (video.rs).
@@ -52,13 +54,26 @@ const STREAM_WINDOW: u32 = 256 * 1024;
 const CONNECTION_WINDOW: u32 = 2 << 20;
 
 /// How the node's iroh endpoint reaches out.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
 pub enum Mode {
     Off,
-    /// n0's relays and address lookup (agent.toml's `[terminals] iroh`, on by default).
-    N0,
+    /// Our relays, core's list as it is from moment to moment (relays.rs), and no address lookup: every dial
+    /// carries the relay and addresses it needs (agent.toml's `[terminals] iroh`, on by default).
+    Relays(Arc<Relays>),
     /// No relay, no lookup: only this address (tests: `pointman run --iroh 127.0.0.1:0`).
     Local(SocketAddr),
+}
+
+impl PartialEq for Mode {
+    /// Relays are the same mode when they're the one list.
+    fn eq(&self, other: &Mode) -> bool {
+        match (self, other) {
+            (Mode::Off, Mode::Off) => true,
+            (Mode::Relays(a), Mode::Relays(b)) => Arc::ptr_eq(a, b),
+            (Mode::Local(a), Mode::Local(b)) => a == b,
+            _ => false,
+        }
+    }
 }
 
 /// `$XDG_CONFIG_HOME/pointman/iroh.key`, else `~/.config/pointman/iroh.key`.
@@ -132,18 +147,48 @@ pub struct Iroh {
     pub endpoint: Endpoint,
     accepting: tokio::task::JoinHandle<()>,
     relaying: tokio::task::JoinHandle<()>,
+    /// Core's relay list, put to the endpoint as it changes (Mode::Relays).
+    following: Option<tokio::task::JoinHandle<()>>,
 }
 
 impl Drop for Iroh {
     fn drop(&mut self) {
         self.accepting.abort();
         self.relaying.abort();
+        if let Some(f) = &self.following {
+            f.abort();
+        }
     }
 }
 
 /// The relay an address goes through, if any.
 fn relay_of(addr: &EndpointAddr) -> Option<String> {
     addr.relay_urls().next().map(|u| u.to_string())
+}
+
+/// Puts each change of core's relay list to the endpoint (relays.rs): relays gone are removed, new or changed ones
+/// inserted, with no restart. The endpoint picks its home relay among them itself.
+fn follow_relays(endpoint: &Endpoint, mut list: tokio::sync::watch::Receiver<Vec<Relay>>) -> tokio::task::JoinHandle<()> {
+    let endpoint = endpoint.clone();
+    let mut had = Relays::map(&list.borrow().clone());
+    tokio::spawn(async move {
+        while list.changed().await.is_ok() {
+            let now = Relays::map(&list.borrow_and_update().clone());
+            for url in had.urls::<Vec<_>>() {
+                if !now.contains(&url) {
+                    info!("iroh: relay {url} no longer listed");
+                    endpoint.remove_relay(&url).await;
+                }
+            }
+            for cfg in now.relays::<Vec<_>>() {
+                if had.get(&cfg.url).as_deref() != Some(&*cfg) {
+                    info!("iroh: relay {} listed", cfg.url);
+                    endpoint.insert_relay(cfg.url.clone(), cfg).await;
+                }
+            }
+            had = now;
+        }
+    })
 }
 
 /// Calls `moved` each time the endpoint's relay changes from what it is now: one found after it came up
@@ -175,9 +220,21 @@ impl Iroh {
         let mut alpns = vec![ALPN.to_vec(), VIDEO_ALPN.to_vec()];
         alpns.extend(also.iter().map(|(alpn, _)| alpn.to_vec()));
         let also = Arc::new(also);
+        // the list as it is now, and its changes from here on
+        let mut list = match mode {
+            Mode::Relays(r) => Some(r.watch()),
+            _ => None,
+        };
         let builder = match mode {
             Mode::Off => return Err("iroh is off".into()),
-            Mode::N0 => Endpoint::builder(presets::N0),
+            Mode::Relays(_) => {
+                let now = list.as_mut().map(|l| l.borrow_and_update().clone()).unwrap_or_default();
+                let builder = Endpoint::builder(presets::Minimal).relay_mode(RelayMode::Custom(Relays::map(&now)));
+                // iroh's test relays have certificates of their own
+                #[cfg(test)]
+                let builder = builder.ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify());
+                builder
+            }
             Mode::Local(addr) => Endpoint::builder(presets::Minimal)
                 .relay_mode(RelayMode::Disabled)
                 .clear_ip_transports()
@@ -193,13 +250,14 @@ impl Iroh {
             .bind()
             .await
             .map_err(|e| format!("iroh: {e}"))?;
-        if *mode == Mode::N0 {
+        if matches!(mode, Mode::Relays(_)) {
             // the first terminal's `opened` says its relay, once it has one
             let _ = tokio::time::timeout(std::time::Duration::from_secs(3), endpoint.online()).await;
         }
         info!("iroh: up as {} on {:?}", endpoint.id(), endpoint.bound_sockets());
         // the apps hear of a relay found later, so one away from home tries again at once
         let relaying = watch_relay(&endpoint, moved);
+        let following = list.map(|l| follow_relays(&endpoint, l));
         let ep = endpoint.clone();
         let connections = Arc::new(AtomicUsize::new(0));
         let accepting = tokio::spawn(async move {
@@ -257,13 +315,16 @@ impl Iroh {
                 });
             }
         });
-        Ok(Iroh { endpoint, accepting, relaying })
+        Ok(Iroh { endpoint, accepting, relaying, following })
     }
 
     /// Closes it: its connections end at once, so apps see their paths go.
     pub async fn close(&self) {
         self.accepting.abort();
         self.relaying.abort();
+        if let Some(f) = &self.following {
+            f.abort();
+        }
         self.endpoint.close().await;
     }
 
@@ -330,6 +391,29 @@ mod tests {
         let id = made.public().to_string();
         assert!(id.len() == 64 && id.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()), "{id}");
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// PFE-33 (thread 13661): the endpoint goes through our relays alone, core's list. It comes up with none listed
+    /// yet (direct paths only), and a relay core lists after it's up is taken up there and then: its home relay, with
+    /// no restart.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn core_s_relays_are_taken_up_as_they_come() {
+        let (_map, url, _relay) = iroh::test_utils::run_relay_server().await.unwrap();
+        let list = Relays::new(vec![]);
+        let on: Arc<dyn Fn(Wire, String, Conn, Proto) + Send + Sync> = Arc::new(|_, _, _, _| {});
+        let iroh = Iroh::start(&Mode::Relays(list.clone()), SecretKey::generate(), Arc::default(), on, Arc::new(|| {}), vec![])
+            .await
+            .unwrap();
+        assert_eq!(relay_of(&iroh.endpoint.addr()), None, "none listed: no relay");
+        assert!(list.set(vec![Relay { url: url.to_string(), quic_port: None }]));
+        let t = std::time::Instant::now();
+        while relay_of(&iroh.endpoint.addr()) != Some(url.to_string()) {
+            assert!(t.elapsed() < std::time::Duration::from_secs(10), "the listed relay isn't taken up");
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        assert_eq!(Mode::Relays(list.clone()), Mode::Relays(list.clone()));
+        assert_ne!(Mode::Relays(list), Mode::Relays(Relays::new(vec![])), "another list is another mode");
+        iroh.close().await;
     }
 
     /// ttyapp (7347 [7581], [7590]): a relay found after the endpoint came up is said, and so is another one

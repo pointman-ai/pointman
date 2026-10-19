@@ -24,6 +24,8 @@ hmac = "0.12"
 # direct.rs/irohpath.rs: a terminal's frames anywhere else, over iroh (direct when the networks allow, through
 # n0's relays when they don't); iroh 1.x needs Rust 1.91 (node/rust-toolchain.toml)
 iroh = "1.3"
+# relays.rs: a relay's QUIC address discovery port (RelayQuicConfig), which iroh doesn't re-export; iroh's own copy
+iroh-relay = { version = "1.3", default-features = false }
 libc = "0.2"
 pointman-vault = { path = "../crates/pointman-vault" }
 rand_core = { version = "0.6", features = ["getrandom"] }
