@@ -87,18 +87,17 @@ def get_permission(perm: str, w: Workspace = Depends(workspace), p=Depends(calle
 
 
 @router.post("/workspaces/{ws}/permissions/{perm}/approve", response_model=Permission, tags=["permissions"])
-def approve_permission(perm: str, body: PermissionApproval, request: Request, w: Workspace = Depends(workspace),
+def approve_permission(perm: str, body: PermissionApproval, w: Workspace = Depends(workspace),
                        p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
     """Approve it, signed by your device: its machine's node is sent `permission.add` with the signature,
     checks it against the devices pinned there, and adds the rule. Owners only, through a device's app;
-    audited. 409 once it isn't open, or while the machine's node isn't on the stream taking it."""
+    audited. 409 once it isn't open. A machine whose node is away gets it when its node is back, as any job
+    (James, thread 1018 [13734]: an Approve that met an offline mac-m4 was refused): the card says `approved`
+    till then, and the node takes one signed up to a day before (node/src/permissions.rs, QUEUED_FOR)."""
     owner(c, w, p)
     r = row(c, w, p, perm)
     if r["state"] != "open":
         raise ApiError(409, "conflict", "that request isn't open any more")
-    if not request.app.state.ctx.streams.takes(r["machine"], permissions.KIND, w.id):
-        raise ApiError(409, "conflict", f"{r['machine']}'s node isn't on the stream taking permission rules: try "
-                                        "again when it's back")
     device = checked(c, p, body.signed, {"op": permissions.KIND, "ws": encode("workspace", w.id),
                                          "machine": r["machine"], "request": permissions.ref(r["id"]),
                                          "rule": r["rule"], "list": r["list"], "file": r["file"]})

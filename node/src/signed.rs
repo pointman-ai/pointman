@@ -7,7 +7,8 @@
 //!    `pointman init`, never by core), or one that joined, with a
 //!    chain of signed joins back to a pinned one (joined.rs; "One check per device");
 //! 2. the signature verifies: ECDSA P-256 with SHA-256, over `"pointman-sig-v1\n" + payload`, raw r‖s;
-//! 3. the payload is for this machine and its workspace, `ts` is within 60 s of this clock, and its
+//! 3. the payload is for this machine and its workspace, `ts` is within 60 s of this clock (a permission
+//!    rule's approval that core kept while this node was away: up to a day old, [`verify_queued`]), and its
 //!    `nonce` hasn't been seen in the last 10 minutes;
 //! 4. the rest matches the job exactly (checked by the caller, [`Signed::matches`]).
 //!
@@ -157,7 +158,19 @@ pub fn verify(signed: &Value, op: &str, here: &Here, nonces: &Nonces) -> Result<
     verify_at(signed, op, here, nonces, now())
 }
 
+/// As [`verify`], for a request core kept while this node was away (a permission rule's approval: James, thread
+/// 1018 [13734]): signed up to `max_age` seconds before now, rather than within [`MAX_SKEW`], and never more than
+/// [`MAX_SKEW`] ahead. Its caller's own record on disk (permissions.rs: the requests added) is what stops it being
+/// used twice once the nonces are forgotten.
+pub fn verify_queued(signed: &Value, op: &str, here: &Here, nonces: &Nonces, max_age: i64) -> Result<Signed, String> {
+    check(signed, op, here, nonces, now(), max_age)
+}
+
 pub fn verify_at(signed: &Value, op: &str, here: &Here, nonces: &Nonces, at: i64) -> Result<Signed, String> {
+    check(signed, op, here, nonces, at, MAX_SKEW)
+}
+
+fn check(signed: &Value, op: &str, here: &Here, nonces: &Nonces, at: i64, max_age: i64) -> Result<Signed, String> {
     let field = |k: &str| signed.get(k).and_then(Value::as_str).ok_or_else(|| format!("a signature without its {k}"));
     let fp = normalize(field("device")?);
     let device = here.devices.iter().find(|d| normalize(&d.fingerprint) == fp).ok_or_else(|| untrusted(here, &fp))?;
@@ -194,7 +207,15 @@ pub fn verify_at(signed: &Value, op: &str, here: &Here, nonces: &Nonces, at: i64
         return Err(format!("what {fp} signed is for another workspace"));
     }
     let ts = payload.get("ts").and_then(Value::as_i64).ok_or_else(|| format!("what {fp} signed has no time"))?;
-    if (ts - at).abs() > MAX_SKEW {
+    let age = at - ts;
+    if age > max_age.max(MAX_SKEW) {
+        return Err(if max_age > MAX_SKEW {
+            format!("what {fp} signed is {age} s old: one that waited for this node keeps {max_age} s")
+        } else {
+            format!("what {fp} signed is {} s from this machine's clock (at most {MAX_SKEW})", ts - at)
+        });
+    }
+    if -age > MAX_SKEW {
         return Err(format!("what {fp} signed is {} s from this machine's clock (at most {MAX_SKEW})", ts - at));
     }
     let nonce = s("nonce").filter(|n| n.len() == 32 && n.chars().all(|c| c.is_ascii_hexdigit()));

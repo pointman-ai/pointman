@@ -27,6 +27,10 @@ use crate::wakes::Allow;
 
 /// The job kind: a rule added, signed by a pinned device.
 pub const KIND: &str = "permission.add";
+/// How long an approval keeps (seconds): core holds one approved while this node was away and sends it once the
+/// node is back (James, thread 1018 [13734]), so it may have been signed this long before. The request's record
+/// on disk (`Used`) keeps it from being added twice.
+pub const QUEUED_FOR: i64 = 24 * 60 * 60;
 /// The job kind that reads the lists, for the apps; no signature, as it changes nothing.
 pub const LIST_KIND: &str = "permission.list";
 /// The only file rules go in, as the signature names it.
@@ -380,7 +384,7 @@ impl Permissions {
             .filter(|v| !v.is_null())
             .ok_or_else(|| format!("adding a permission rule has to be signed by a device {m} trusts"))?;
         let here = Here { machine: m, workspace: allow.workspace.as_deref(), devices };
-        let v = signed::verify(signed, KIND, &here, &self.opts.nonces)?;
+        let v = signed::verify_queued(signed, KIND, &here, &self.opts.nonces, QUEUED_FOR)?;
         v.matches(&[
             ("request", field("request")),
             ("rule", field("rule")),
@@ -606,6 +610,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn adds_an_approval_core_kept_while_this_node_was_away() {
+        // James, thread 1018 [13734]: approved on his iPhone while mac-m4 was offline, it comes hours later
+        let f = fixture("queued");
+        let mut p = payload(&format!("{:032x}", 1));
+        p["ts"] = json!(now() - 3 * 60 * 60);
+        let out = f.perms.perform(&job(1, sign(&f.sk, &f.fp, &p), |_| {})).await;
+        assert_eq!(out.status, "done", "{}", out.message);
+        assert_eq!(out.result.unwrap()["added"], json!(true));
+        // over a day: refused, saying so
+        let mut p = payload(&format!("{:032x}", 2));
+        p["ts"] = json!(now() - QUEUED_FOR - 60);
+        p["request"] = json!("perm_13");
+        let out = f.perms.perform(&job(2, sign(&f.sk, &f.fp, &p), |j| j["request"] = json!("perm_13"))).await;
+        assert_eq!(out.status, "failed");
+        assert!(out.message.contains("waited for this node"), "{}", out.message);
+    }
+
+    #[tokio::test]
     async fn refuses_what_doesnt_match_or_isnt_signed() {
         let f = fixture("refuse");
         let n = |i: u8| format!("{:032x}", i);
@@ -634,10 +656,15 @@ mod tests {
         p["file"] = json!("~/.claude/settings.local.json");
         let out = f.perms.perform(&job(20, sign(&f.sk, &f.fp, &p), |j| j["file"] = p["file"].clone())).await;
         assert!(out.message.contains("only in"), "{}", out.message);
-        // signed as another op, machine, or too long ago
-        for (i, (k, v)) in [("op", json!("terminal.open")), ("machine", json!("nixos")), ("ts", json!(now() - 600))]
-            .into_iter()
-            .enumerate()
+        // signed as another op, machine, over a day ago (longer than core keeps one for this node), or ahead
+        for (i, (k, v)) in [
+            ("op", json!("terminal.open")),
+            ("machine", json!("nixos")),
+            ("ts", json!(now() - QUEUED_FOR - 60)),
+            ("ts", json!(now() + 600)),
+        ]
+        .into_iter()
+        .enumerate()
         {
             let mut p = payload(&n(30 + i as u8));
             p[k] = v;
