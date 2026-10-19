@@ -139,7 +139,7 @@ source = "node/src/cli/board.rs"
 key = "min_free_gb"
 type = "number"
 default = 10.0
-doc = "`pointman push` skips a build when the disk has less free than this, in GB."
+doc = "`pointman push` skips a build when the disk has less free than this, in GB; a delivery to this machine leaves this much free too."
 source = "node/src/cli/board.rs"
 
 [[group.setting]]
@@ -195,6 +195,20 @@ key = "terminals.iroh"
 type = "bool"
 default = true
 doc = "Whether terminals' frames can take iroh from anywhere else (a MacBook away from home, a phone on mobile data): direct when the networks allow, through n0's relays when they don't. The key is `~/.config/pointman/iroh.key`, made at first start. Off: away from this machine and its network, frames go through core."
+source = "node/src/config.rs"
+
+[[group.setting]]
+key = "deliveries.inbox"
+type = "path"
+default = "~/Pointman/Inbox"
+doc = "Where files delivered to this machine land (`pointman push --to`, `share_file(to=…)`; docs/dev/deliveries.md), in the folder `--into` names under it, never over another file. Keep it out of `root`: dailies publishes new files there."
+source = "node/src/config.rs"
+
+[[group.setting]]
+key = "deliveries.send"
+type = "list"
+default = []
+doc = "Folders files may be delivered from, besides `root` (`pointman push --to` on this machine, or a `share_file(to=…)` from an agent here)."
 source = "node/src/config.rs"
 
 # ------------------------------------------------------------------------------------------- node-allow.toml

@@ -276,23 +276,23 @@ pub const INBOX: &str = "~/Pointman/Inbox";
 /// isn't TOML, or a table that isn't one, is the defaults, said so.
 pub fn deliveries(config: Option<&Path>) -> Deliveries {
     #[derive(Deserialize, Default)]
-    struct Table {
+    struct DeliveriesTable {
         inbox: Option<String>,
         #[serde(default)]
         send: Vec<String>,
     }
     #[derive(Deserialize, Default)]
-    struct Top {
+    struct DeliveriesTop {
         root: Option<String>,
         min_free_gb: Option<f64>,
-        deliveries: Option<Table>,
+        deliveries: Option<DeliveriesTable>,
     }
     let path = config.map(expand).unwrap_or_else(default_config_path);
     let top = match std::fs::read_to_string(&path) {
-        Err(_) => Top::default(),
-        Ok(text) => toml::from_str::<Top>(&text).unwrap_or_else(|e| {
+        Err(_) => DeliveriesTop::default(),
+        Ok(text) => toml::from_str::<DeliveriesTop>(&text).unwrap_or_else(|e| {
             tracing::warn!("{}: {e}; deliveries go by the defaults", path.display());
-            Top::default()
+            DeliveriesTop::default()
         }),
     };
     let table = top.deliveries.unwrap_or_default();
