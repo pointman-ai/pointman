@@ -312,13 +312,15 @@ pub enum RangeError {
     Lost(String),
     /// This node couldn't keep what came (its disk): no way of asking will help.
     Here(String),
+    /// No direct path to it, only n0's relay: the board's is faster.
+    Indirect(String),
 }
 
 impl std::fmt::Display for RangeError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RangeError::Refused(e) => write!(f, "it says {e}"),
-            RangeError::Lost(e) | RangeError::Here(e) => write!(f, "{e}"),
+            RangeError::Lost(e) | RangeError::Here(e) | RangeError::Indirect(e) => write!(f, "{e}"),
         }
     }
 }

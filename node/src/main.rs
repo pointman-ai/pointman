@@ -703,6 +703,9 @@ struct XferBenchArgs {
     /// fetch: the chunk, in MiB
     #[arg(long, default_value_t = deliveries::CHUNK >> 20)]
     chunk_mb: u64,
+    /// fetch: take n0's relay too, when there's no direct path (the jobs go by the board instead)
+    #[arg(long)]
+    any_path: bool,
 }
 
 /// Logs go to stderr. The level is `$MB_NODE_LOG` (error, warn, info, debug, trace), else `default`.
@@ -965,6 +968,7 @@ fn main() -> Result<()> {
                 lanes: a.lanes.max(1),
                 each: a.each.max(1),
                 chunk: (a.chunk_mb.max(1)) << 20,
+                direct_within: (!a.any_path).then_some(deliveries::DIRECT_WITHIN),
                 ..Default::default()
             };
             runtime()?.block_on(deliveries::bench(&a.what, &a.given, &a.into, mode, tuning))

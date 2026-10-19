@@ -51,8 +51,11 @@ pub const CHUNK: u64 = 8 << 20;
 /// Connections to the sender's node at once, and streams (a chunk each) on each.
 pub const LANES: usize = 4;
 pub const EACH: usize = 4;
-/// Range requests on core's link at once (the relay).
-pub const HTTP_RANGES: usize = 8;
+/// Range requests on core's link at once (the relay): 16 filled a line from Bali to the bucket (26 MiB/s).
+pub const HTTP_RANGES: usize = 16;
+/// How long a fetch over iroh waits for a direct path. Through n0's relay alone, nixos → mac-m4 on two networks
+/// went at 0.2–1 MB/s, against 26 MiB/s down from the board (PFE-18): with no direct path it goes by the board.
+pub const DIRECT_WITHIN: Duration = Duration::from_secs(10);
 /// Rounds in a row that bring nothing before a fetch gives up; each waits 1, 2, 4 … 30 s first.
 pub const TRIES: u32 = 8;
 /// The landed chunks are synced and listed every this many bytes.
@@ -75,6 +78,8 @@ pub struct Tuning {
     pub say_every: Duration,
     /// The first wait before another round; it doubles, to at most 30 s.
     pub retry: Duration,
+    /// How long a round waits for a direct path over iroh before it gives up on it (None: any path will do).
+    pub direct_within: Option<Duration>,
 }
 
 impl Default for Tuning {
@@ -87,6 +92,7 @@ impl Default for Tuning {
             save_every: SAVE_EVERY,
             say_every: SAID_EVERY,
             retry: Duration::from_secs(1),
+            direct_within: Some(DIRECT_WITHIN),
         }
     }
 }
@@ -585,6 +591,7 @@ async fn rounds(run: &Arc<Run>, source: &Arc<Source>) -> Result<u32, Failure> {
             Ok(()) => continue,
             Err(RangeError::Refused(e)) => return Err(there(format!("it didn't come: it says {e}"))),
             Err(RangeError::Here(e)) => return Err(here(e)),
+            Err(RangeError::Indirect(e)) => return Err(there(e)),
             Err(RangeError::Lost(e)) => {
                 drops += 1;
                 if run.fetched.load(Ordering::Relaxed) > before {
@@ -619,6 +626,19 @@ async fn round(run: &Arc<Run>, source: &Arc<Source>) -> Result<(), RangeError> {
             if lanes.is_empty() {
                 return Err(why.unwrap_or(RangeError::Lost("no way to it".into())));
             }
+            if let (Some(within), Lane::Iroh(first)) = (run.tuning.direct_within, &lanes[0]) {
+                if !direct_soon(first, within).await {
+                    for lane in &lanes {
+                        if let Lane::Iroh(c) = lane {
+                            c.close(iroh::endpoint::VarInt::from_u32(0), b"no direct path");
+                        }
+                    }
+                    let secs = within.as_secs_f64();
+                    return Err(RangeError::Indirect(format!(
+                        "no direct path to it in {secs:.0} s, only n0's relay (slower than the board's)"
+                    )));
+                }
+            }
             (lanes, run.tuning.each)
         }
         Source::Local(o) => {
@@ -641,7 +661,7 @@ async fn round(run: &Arc<Run>, source: &Arc<Source>) -> Result<(), RangeError> {
     while let Some(ended) = workers.join_next().await {
         match ended {
             Ok(Ok(())) => {}
-            Ok(Err(e @ (RangeError::Refused(_) | RangeError::Here(_)))) => {
+            Ok(Err(e @ (RangeError::Refused(_) | RangeError::Here(_) | RangeError::Indirect(_)))) => {
                 workers.abort_all();
                 first = Some(e);
                 break;
@@ -669,6 +689,21 @@ async fn round(run: &Arc<Run>, source: &Arc<Source>) -> Result<(), RangeError> {
     match first {
         Some(e) => Err(e),
         None => Ok(()),
+    }
+}
+
+/// Whether the connection's bytes go a direct way (an IP path, not n0's relay) within `within`: iroh finds one by
+/// the addresses it was given, or punches through, in a second or two when it can.
+async fn direct_soon(conn: &iroh::endpoint::Connection, within: Duration) -> bool {
+    let until = Instant::now() + within;
+    loop {
+        if conn.paths().iter().any(|p| p.is_selected() && p.is_ip()) {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
 }
 
@@ -1089,6 +1124,7 @@ mod tests {
             save_every: 4 << 20,
             say_every: Duration::from_millis(10),
             retry: Duration::from_millis(100),
+            direct_within: Some(Duration::from_secs(2)),
         }
     }
 
@@ -1114,12 +1150,11 @@ mod tests {
             Sender { dir, offers, iroh, key, file, bytes }
         }
 
-        /// It on offer, as `file.offer` does it: the source a `file.fetch` would make of its result.
-        fn offered(&self, sha: &str) -> (Arc<Source>, String) {
+        /// It on offer, as `file.offer` does it: its result's `offer`, and the key.
+        fn offered(&self, sha: &str) -> (Value, String) {
             let meta = std::fs::metadata(&self.file).unwrap();
             let key = self.offers.offer(sha, &self.file, &meta);
-            let offer = fileoffer::offer_of(&self.iroh.endpoint, &key);
-            (Arc::new(Source::Iroh { endpoint: self.iroh.endpoint.clone(), offer, key: key.clone() }), key)
+            (fileoffer::offer_of(&self.iroh.endpoint, &key), key)
         }
     }
 
@@ -1128,13 +1163,9 @@ mod tests {
         (Scratch::new("d"), endpoint(localhost(), iroh::SecretKey::generate(), vec![]).await)
     }
 
-    fn via(source: &Arc<Source>, d: &Iroh) -> Arc<Source> {
-        match &**source {
-            Source::Iroh { offer, key, .. } => {
-                Arc::new(Source::Iroh { endpoint: d.endpoint.clone(), offer: offer.clone(), key: key.clone() })
-            }
-            _ => source.clone(),
-        }
+    /// The source a `file.fetch` makes of an offer, on the receiver's endpoint.
+    fn via(offered: &(Value, String), d: &Iroh) -> Arc<Source> {
+        Arc::new(Source::Iroh { endpoint: d.endpoint.clone(), offer: offered.0.clone(), key: offered.1.clone() })
     }
 
     /// thread 13661: a file from one node to another on this machine, its chunks on 2 connections × 4 streams
@@ -1143,7 +1174,8 @@ mod tests {
     async fn a_file_goes_node_to_node_in_parallel_ranges() {
         let s = Sender::new(48 << 20).await;
         let sha = sha_of(&s.bytes);
-        let (offered, key) = s.offered(&sha);
+        let offered = s.offered(&sha);
+        let key = offered.1.clone();
         let (d, de) = receiver().await;
         let source = via(&offered, &de);
         let t = Instant::now();
@@ -1166,12 +1198,7 @@ mod tests {
         assert_eq!(already(&folder, "C0028 window.mov", 7, &sha).await, None);
 
         // told it's all here: offered no more
-        let conn = fileoffer::dial(&de.endpoint, match &*source {
-            Source::Iroh { offer, .. } => offer,
-            _ => unreachable!(),
-        })
-        .await
-        .unwrap();
+        let conn = fileoffer::dial(&de.endpoint, &offered.0).await.unwrap();
         fileoffer::done(&conn, &sha, &key).await.unwrap();
         assert!(s.offers.get(&sha, &key).is_none());
         let again = fetch(source, &sha, s.bytes.len() as u64, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap_err();
@@ -1187,7 +1214,7 @@ mod tests {
     async fn a_drop_mid_transfer_carries_on_when_the_sender_is_back() {
         let s = Sender::new(48 << 20).await;
         let sha = sha_of(&s.bytes);
-        let (offered, _key) = s.offered(&sha);
+        let offered = s.offered(&sha);
         s.offers.pace.store(40, Ordering::Relaxed);
         let at = s.iroh.endpoint.bound_sockets()[0];
         let (d, de) = receiver().await;
@@ -1211,7 +1238,11 @@ mod tests {
         tokio::time::sleep(Duration::from_millis(300)).await;
         // back, with the same key at the same address, and its offers from before
         let offers = Offers::new(Offers::file_in(&s.dir.0));
-        let back = endpoint(at, s.key.clone(), vec![offers.also()]).await;
+        let on: Arc<dyn Fn(crate::direct::Wire, String, crate::direct::Conn, crate::direct::Proto) + Send + Sync> =
+            Arc::new(|_, _, _, _| {});
+        let back = Iroh::start(&Mode::Local(at), s.key.clone(), Arc::default(), on, Arc::new(|| {}), vec![offers.also()])
+            .await
+            .unwrap_or_else(|e| panic!("the sender back at {at}: {e}"));
         let got = tokio::time::timeout(Duration::from_secs(60), fetching).await.unwrap().unwrap().unwrap();
         eprintln!("dropped at {} MiB; {} drops", gone_at >> 20, got.drops);
         assert!(gone_at < 48 << 20, "the drop came before the end");
@@ -1227,28 +1258,32 @@ mod tests {
     async fn a_fetch_stopped_halfway_carries_on_from_its_list() {
         let s = Sender::new(48 << 20).await;
         let sha = sha_of(&s.bytes);
-        let (offered, _key) = s.offered(&sha);
+        let offered = s.offered(&sha);
         s.offers.pace.store(40, Ordering::Relaxed);
         let (d, de) = receiver().await;
         let source = via(&offered, &de);
         let size = s.bytes.len() as u64;
-        let have = Arc::new(AtomicU64::new(0));
         let first = {
-            let (have, work, source, sha) = (have.clone(), d.0.clone(), source.clone(), sha.clone());
-            tokio::spawn(async move {
-                fetch(source, &sha, size, &work, 0.0, tuning(), move |h, _| have.store(h, Ordering::Relaxed)).await
-            })
+            let (work, source, sha) = (d.0.clone(), source.clone(), sha.clone());
+            tokio::spawn(async move { fetch(source, &sha, size, &work, 0.0, tuning(), |_, _| {}).await })
+        };
+        // stopped once its list says 16 chunks (of 48) are on the disk
+        let listed = |d: &Path| -> u64 {
+            std::fs::read(record_of(d, &sha))
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Record>(&b).ok())
+                .map(|r| r.done.iter().map(|(a, b)| b - a).sum())
+                .unwrap_or(0)
         };
         let t = Instant::now();
-        while have.load(Ordering::Relaxed) < 20 << 20 {
+        while listed(&d.0) < 16 {
             assert!(t.elapsed() < Duration::from_secs(20), "it never got going");
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         first.abort();
         let _ = first.await;
-        let kept: Record = serde_json::from_slice(&std::fs::read(record_of(&d.0, &sha)).unwrap()).unwrap();
-        let listed: u64 = kept.done.iter().map(|(a, b)| b - a).sum();
-        assert!(listed >= 16, "the chunks synced are listed: {listed}");
+        let listed = listed(&d.0);
+        assert!((16..48).contains(&listed), "stopped halfway, the chunks synced listed: {listed}");
 
         s.offers.pace.store(0, Ordering::Relaxed);
         let got = fetch(source, &sha, size, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap();
@@ -1264,7 +1299,7 @@ mod tests {
     async fn a_bad_checksum_throws_the_partial_away() {
         let s = Sender::new(6 << 20).await;
         let wrong = sha_of(b"some other file");
-        let (offered, _) = s.offered(&wrong);
+        let offered = s.offered(&wrong);
         let (d, de) = receiver().await;
         let e = fetch(via(&offered, &de), &wrong, s.bytes.len() as u64, &d.0, 0.0, tuning(), |_, _| {})
             .await
@@ -1282,11 +1317,11 @@ mod tests {
     async fn what_isnt_on_offer_isnt_sent() {
         let s = Sender::new(4 << 20).await;
         let sha = sha_of(&s.bytes);
-        let (offered, key) = s.offered(&sha);
+        let offered = s.offered(&sha);
+        let key = offered.1.clone();
         let (d, de) = receiver().await;
         let size = s.bytes.len() as u64;
-        let Source::Iroh { offer, .. } = &*offered else { unreachable!() };
-        let mut other = offer.clone();
+        let mut other = offered.0.clone();
         other["key"] = json!("00".repeat(32));
         let wrong = Arc::new(Source::Iroh { endpoint: de.endpoint.clone(), offer: other, key: "00".repeat(32) });
         let t = Instant::now();
@@ -1350,10 +1385,71 @@ mod tests {
             });
         }
         let d = Scratch::new("http");
-        let source = Arc::new(Source::Http { client: reqwest::Client::new(), url: format!("http://{at}/media/x") });
+        let source = Arc::new(Source::Http { client: files::http_client(4), url: format!("http://{at}/media/x") });
         let got = fetch(source, &sha, bytes.len() as u64, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap();
         assert_eq!(asked.load(Ordering::Relaxed), 6, "a range a chunk");
         assert!(std::fs::read(&got.part).unwrap() == *bytes);
+    }
+
+    /// An endpoint that can only go through `relay` (no IP transport at all), serving `also` if it's given.
+    async fn relay_only(map: iroh::RelayMap, also: Option<crate::irohpaths::Also>) -> iroh::Endpoint {
+        use iroh::endpoint::{presets, PortmapperConfig};
+        let alpns = also.iter().map(|(a, _)| a.to_vec()).collect();
+        let ep = iroh::Endpoint::builder(presets::Minimal)
+            .relay_mode(iroh::RelayMode::Custom(map))
+            .ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify())
+            .portmapper_config(PortmapperConfig::Disabled)
+            .clear_ip_transports()
+            .alpns(alpns)
+            .bind()
+            .await
+            .unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(10), ep.online()).await;
+        if let Some((_, serve)) = also {
+            let e = ep.clone();
+            tokio::spawn(async move {
+                while let Some(incoming) = e.accept().await {
+                    if let Ok(conn) = incoming.await {
+                        tokio::spawn(serve(conn));
+                    }
+                }
+            });
+        }
+        ep
+    }
+
+    /// thread 13661: nixos → mac-m4, on two networks, found no direct path, and n0's relay alone went at 0.2–1
+    /// MB/s against 26 MiB/s down from the board. A fetch with only a relay to go through gives up on it within
+    /// `direct_within`, as a failure the board may mend; with any path allowed (xfer-bench --any-path) it comes.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_relay_alone_isnt_a_direct_path() {
+        let (map, _url, _relay) = iroh::test_utils::run_relay_server().await.unwrap();
+        let dir = Scratch::new("relayed");
+        let file = dir.0.join("C0029 floor.mov");
+        let bytes = noise(3 << 20);
+        std::fs::write(&file, &bytes).unwrap();
+        let sha = sha_of(&bytes);
+        let offers = Offers::new(Offers::file_in(&dir.0));
+        let s = relay_only(map.clone(), Some(offers.also())).await;
+        let key = offers.offer(&sha, &file, &std::fs::metadata(&file).unwrap());
+        let offer = fileoffer::offer_of(&s, &key);
+        assert!(offer["relay"].is_string() && offer["addrs"].as_array().unwrap().is_empty(), "{offer}");
+        let d = relay_only(map, None).await;
+        let source = Arc::new(Source::Iroh { endpoint: d.clone(), offer, key });
+        let size = bytes.len() as u64;
+
+        let work = dir.0.join("in");
+        std::fs::create_dir_all(&work).unwrap();
+        let quick = Tuning { direct_within: Some(Duration::from_millis(500)), ..tuning() };
+        let e = fetch(source.clone(), &sha, size, &work, 0.0, quick, |_, _| {}).await.unwrap_err();
+        assert!(e.relay && e.message.starts_with("no direct path to it"), "{e:?}");
+
+        let any = Tuning { direct_within: None, ..tuning() };
+        let got = fetch(source, &sha, size, &work, 0.0, any, |_, _| {}).await.unwrap();
+        assert!(std::fs::read(&got.part).unwrap() == bytes, "through the relay, the same bytes");
+        assert!(got.way.as_deref().is_some_and(|w| w.starts_with("relay")), "{:?}", got.way);
+        s.close().await;
+        d.close().await;
     }
 
     #[test]

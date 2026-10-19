@@ -137,11 +137,16 @@ def main() -> None:
         assert f["sha256"] == want and f["size"] == size, f
         media = person.get(f["url"])
         assert media.status_code == 404 and "d1" in media.text, (media.status_code, media.text[:300])
-        post = person.get(f"/api/messages/{d['delivered']['message_id']}").json()
-        assert "@editor" in post["text"] and "direct" in post["text"], post["text"]
+        # the post is in editor's DM with s, which james isn't in: read from core's database
+        with core.db() as c:
+            row = c.execute("""SELECT m.body, ch.kind FROM messages m JOIN channels ch ON ch.id = m.channel_id
+                               WHERE m.id = %s""", (d["delivered"]["message_id"],)).fetchone()
+        text = row[0]
+        assert "@editor" in text and "direct" in text and row[1] == "dm", row
+        post = {"id": d["delivered"]["message_id"]}
         print(f"ok  direct: {size >> 20} MiB s → d1 in {secs:.1f} s (the command, start to end), "
               f"{d['job']['message']}")
-        print(f"    held on {machines}, /media 404, post [{post['id']}]: {post['text']!r}")
+        print(f"    held on {machines}, /media 404, post [{post['id']}]: {text!r}")
 
         # 2. the relay: d2 has iroh off, so its fetch fails, s uploads, and d2 fetches from core
         out, secs = push("--to", "d2")
