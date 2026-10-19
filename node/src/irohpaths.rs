@@ -170,10 +170,10 @@ fn relay_of(addr: &EndpointAddr) -> Option<String> {
 /// inserted, with no restart. The endpoint picks its home relay among them itself.
 fn follow_relays(endpoint: &Endpoint, mut list: tokio::sync::watch::Receiver<Vec<Relay>>) -> tokio::task::JoinHandle<()> {
     let endpoint = endpoint.clone();
-    let mut had = Relays::map(&list.borrow().clone());
+    let mut had = Relays::map(&list.borrow());
     tokio::spawn(async move {
         while list.changed().await.is_ok() {
-            let now = Relays::map(&list.borrow_and_update().clone());
+            let now = Relays::map(&list.borrow_and_update());
             for url in had.urls::<Vec<_>>() {
                 if !now.contains(&url) {
                     info!("iroh: relay {url} no longer listed");

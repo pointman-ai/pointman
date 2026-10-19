@@ -3086,6 +3086,7 @@ dependencies = [
  "hkdf",
  "hmac",
  "iroh",
+ "iroh-relay",
  "libc",
  "p256",
  "pointman-vault",

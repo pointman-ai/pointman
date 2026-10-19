@@ -45,10 +45,6 @@ impl Relays {
         Arc::new(Relays { list: watch::Sender::new(list) })
     }
 
-    pub fn now(&self) -> Vec<Relay> {
-        self.list.borrow().clone()
-    }
-
     pub fn watch(&self) -> watch::Receiver<Vec<Relay>> {
         self.list.subscribe()
     }
