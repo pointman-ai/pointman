@@ -1750,6 +1750,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/CommandResult`.
         internal struct CommandResult: Codable, Hashable, Sendable {
+            /// the post it made in the thread, if it did
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandResult/post`.
+            internal var post: Swift.String?
             /// markdown, for the person who ran it only (it can hold a new token)
             ///
             /// - Remark: Generated from `#/components/schemas/CommandResult/reply`.
@@ -1781,16 +1785,20 @@ extension Components {
             /// Creates a new `CommandResult`.
             ///
             /// - Parameters:
+            ///   - post: the post it made in the thread, if it did
             ///   - reply: markdown, for the person who ran it only (it can hold a new token)
             ///   - setup: `pointman spawn` from a profile whose dependencies need setting up: {approval: "apr_12", for: ["@james"]}, the setup card it waits on and whose it is (approvals.py)
             internal init(
+                post: Swift.String? = nil,
                 reply: Swift.String,
                 setup: Components.Schemas.CommandResult.SetupPayload? = nil
             ) {
+                self.post = post
                 self.reply = reply
                 self.setup = setup
             }
             internal enum CodingKeys: String, CodingKey {
+                case post
                 case reply
                 case setup
             }
@@ -1799,15 +1807,74 @@ extension Components {
         internal struct CommandRun: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/CommandRun/text`.
             internal var text: Swift.String
+            /// the thread it's run in (thr_… or its number): needed by one that acts in a thread (/pin, /github, /secrets allow, an extension's verb)
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandRun/thread`.
+            internal struct ThreadPayload: Codable, Hashable, Sendable {
+                /// - Remark: Generated from `#/components/schemas/CommandRun/thread/value1`.
+                internal var value1: Swift.Int?
+                /// - Remark: Generated from `#/components/schemas/CommandRun/thread/value2`.
+                internal var value2: Swift.String?
+                /// Creates a new `ThreadPayload`.
+                ///
+                /// - Parameters:
+                ///   - value1:
+                ///   - value2:
+                internal init(
+                    value1: Swift.Int? = nil,
+                    value2: Swift.String? = nil
+                ) {
+                    self.value1 = value1
+                    self.value2 = value2
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    var errors: [any Swift.Error] = []
+                    do {
+                        self.value1 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    do {
+                        self.value2 = try decoder.decodeFromSingleValueContainer()
+                    } catch {
+                        errors.append(error)
+                    }
+                    try Swift.DecodingError.verifyAtLeastOneSchemaIsNotNil(
+                        [
+                            self.value1,
+                            self.value2
+                        ],
+                        type: Self.self,
+                        codingPath: decoder.codingPath,
+                        errors: errors
+                    )
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeFirstNonNilValueToSingleValueContainer([
+                        self.value1,
+                        self.value2
+                    ])
+                }
+            }
+            /// the thread it's run in (thr_… or its number): needed by one that acts in a thread (/pin, /github, /secrets allow, an extension's verb)
+            ///
+            /// - Remark: Generated from `#/components/schemas/CommandRun/thread`.
+            internal var thread: Components.Schemas.CommandRun.ThreadPayload?
             /// Creates a new `CommandRun`.
             ///
             /// - Parameters:
             ///   - text:
-            internal init(text: Swift.String) {
+            ///   - thread: the thread it's run in (thr_… or its number): needed by one that acts in a thread (/pin, /github, /secrets allow, an extension's verb)
+            internal init(
+                text: Swift.String,
+                thread: Components.Schemas.CommandRun.ThreadPayload? = nil
+            ) {
                 self.text = text
+                self.thread = thread
             }
             internal enum CodingKeys: String, CodingKey {
                 case text
+                case thread
             }
         }
         /// - Remark: Generated from `#/components/schemas/ConfigDeviceOut`.

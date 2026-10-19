@@ -2038,7 +2038,7 @@ final class CommandInputTests: XCTestCase {
             guard case .arg(_, let i, let p, let e) = CommandInput.typing(text, commands: [cmd]) else { return [] }
             return CommandInput.choices(for: cmd.args[i], partial: p, earlier: e)
         }
-        XCTAssertEqual(offered("/secrets "), ["add", "allow", "disallow"])
+        XCTAssertEqual(offered("/secrets "), ["add", "allow", "disallow", "remove", "list"])
         XCTAssertEqual(offered("/secrets allow "), ["DEER_API_KEY"], "the vault's names, not revoked ones")
         XCTAssertEqual(offered("/secrets add "), [], "add takes a new name: the hint, no choices")
         XCTAssertEqual(offered("/secrets allow DEER_API_KEY "), ["@spark-triage"], "who doesn't have it yet")

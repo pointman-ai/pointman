@@ -657,7 +657,9 @@ struct API {
 
     /// What a post can start with: "/" in a composer lists these.
     func commands() async throws -> [BoardCommand] { try await v1.commands(in: try await ws()).map(V1Models.command) }
-    func runCommand(_ text: String) async throws -> String { try await v1.runCommand(text, in: try await ws()) }
+    func runCommand(_ text: String, thread: Int? = nil) async throws -> String {
+        try await v1.runCommand(text, thread: thread, in: try await ws())
+    }
 
     // MARK: machines
 

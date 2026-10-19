@@ -1199,6 +1199,14 @@
    },
    "CommandResult": {
     "properties": {
+     "post": {
+      "description": "the post it made in the thread, if it did",
+      "examples": [
+       "post_1803"
+      ],
+      "title": "Post",
+      "type": "string"
+     },
      "reply": {
       "description": "markdown, for the person who ran it only (it can hold a new token)",
       "title": "Reply",
@@ -1221,12 +1229,28 @@
     "properties": {
      "text": {
       "examples": [
-       "/member add scene agent the virtual set"
+       "/member add scene agent the virtual set",
+       "/pin https://example.com/spec Spec"
       ],
       "maxLength": 2000,
       "minLength": 2,
       "title": "Text",
       "type": "string"
+     },
+     "thread": {
+      "anyOf": [
+       {
+        "type": "integer"
+       },
+       {
+        "type": "string"
+       }
+      ],
+      "description": "the thread it's run in (thr_\u2026 or its number): needed by one that acts in a thread (/pin, /github, /secrets allow, an extension's verb)",
+      "examples": [
+       "thr_868"
+      ],
+      "title": "Thread"
      }
     },
     "required": [
@@ -13379,7 +13403,7 @@
   },
   "/workspaces/{ws}/commands/run": {
    "post": {
-    "description": "A private command (`private` in the \"/\" menu: /member, /token, /machine, /pair), run as you and\nnever posted (MB-224). Owners and admins, from an app; each change is in the audit. The reply can\nhold a new token or a pairing link: show it to you, once. `/agent` runs here too, unposted, for\n`pointman agent` (agent_extensions.py), and `/spawn` and `/despawn` for `pointman spawn|despawn`,\nwhose card is posted as ever (spawning.from_terminal).",
+    "description": "Any slash command, run as you: what `pointman <command>` and the apps' private commands send. One that acts\nin a thread (/pin, /unpin, /github, /secrets allow, an extension's verb, a /spawn's card) needs `thread`, and\nposts there as it would posted; the rest answer only you. Each needs the role its own route does; /member,\n/token, /machine and /pair are a workspace's owners' and admins', from an app, and their reply can hold a new\ntoken or a pairing link: show it to you, once. `/spawn` from a profile whose dependencies need setting up\nanswers its setup card in `setup` (approvals.py).",
     "operationId": "runCommand",
     "parameters": [
      {

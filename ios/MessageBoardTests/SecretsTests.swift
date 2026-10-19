@@ -1,4 +1,5 @@
 import CryptoKit
+import SwiftUI
 import XCTest
 @testable import MessageBoard
 
@@ -54,5 +55,363 @@ final class SecretsTests: XCTestCase {
         XCTAssertEqual(draft.request, 2902)
         XCTAssertEqual(draft.thread, 2318)
         XCTAssertEqual(draft.asker, "scene")
+    }
+}
+
+/// Secrets in posts (SecretChips.swift; James, thread 7431 [13773]): the pointer the reply box posts in a value's
+/// place, the value sealed before anything leaves the device, and the reveal, sealed to a key made for it alone.
+@MainActor
+final class SecretPointerTests: XCTestCase {
+    private let ws = "ws_1"
+    private let value = "sk-live-0123456789abcdef"
+
+    override func setUp() async throws { SecretCore.reset() }
+
+    private func wire() -> Wire { Wire(timeout: 5, reads: 5) { $0.protocolClasses = [SecretCore.self] } }
+    private var api: API { API(baseURL: URL(string: "https://secrets.test")!, token: "mb_test") }
+
+    // MARK: the pointer
+
+    func testThePointerIsAPostNotAValue() {
+        XCTAssertEqual(SecretPointers.command("OPENAI_KEY"), "/secrets add OPENAI_KEY pointman://secret/OPENAI_KEY")
+        XCTAssertNil(SecretCommand.parse(SecretPointers.command("OPENAI_KEY")), "the pointer posts as it is")
+        XCTAssertNil(SecretCommand.ready(SecretPointers.command("OPENAI_KEY")))
+        XCTAssertEqual(SecretCommand.parse("/secrets add OPENAI_KEY \(value)")?.value, value)
+        XCTAssertTrue(SecretCommand.holdsValue("/secrets add OPENAI_KEY \(value)"))
+        XCTAssertTrue(SecretCommand.holdsValue("  /secrets add OPENAI_KEY \(value)\n"))
+        XCTAssertFalse(SecretCommand.holdsValue("/secrets add OPENAI_KEY "))
+        XCTAssertFalse(SecretCommand.holdsValue(SecretPointers.command("OPENAI_KEY")))
+        XCTAssertFalse(SecretCommand.holdsValue("please add it"))
+    }
+
+    /// A value pasted whole is never kept as a draft, even for the moment before the box empties.
+    func testNoDraftKeepsAValue() {
+        let place = "secret-test-\(UUID().uuidString)"
+        Drafts.save("/secrets add OPENAI_KEY \(value)", place)
+        XCTAssertEqual(Drafts.text(place), "")
+        XCTAssertFalse((UserDefaults.standard.dictionary(forKey: "drafts")?.description ?? "").contains(value))
+        Drafts.save("/secrets add OPENAI_KEY", place)
+        XCTAssertEqual(Drafts.text(place), "/secrets add OPENAI_KEY", "the name alone is kept")
+        Drafts.save("/secrets add OPENAI_KEY \(value)", place)
+        XCTAssertEqual(Drafts.text(place), "", "and forgotten once a value comes")
+        Drafts.save("", place)
+    }
+
+    func testPointersInText() {
+        typealias P = SecretPointers.Piece
+        XCTAssertTrue(SecretPointers.has("use pointman://secret/OPENAI_KEY"))
+        XCTAssertFalse(SecretPointers.has("pointman://secret/ alone"))
+        XCTAssertFalse(SecretPointers.has("pointman://thread/12"))
+        XCTAssertEqual(SecretPointers.pieces("Stored as pointman://secret/GRAFANA_KEY; use it."),
+                       [P.text("Stored as "), .secret("GRAFANA_KEY"), .text("; use it.")])
+        XCTAssertEqual(SecretPointers.pieces("It's pointman://secret/rota.work."),
+                       [P.text("It's "), .secret("rota.work"), .text(".")], "the sentence's full stop isn't the name's")
+        XCTAssertEqual(SecretPointers.pieces("in `pointman://secret/K` and <pointman://secret/J>"),
+                       [P.text("in "), .secret("K"), .text(" and "), .secret("J")], "code and brackets go with it")
+        XCTAssertEqual(SecretPointers.pieces("`pointman://secret/K and`"),
+                       [P.text("`"), .secret("K"), .text(" and`")], "a backtick that isn't its own stays")
+        XCTAssertEqual(SecretPointers.pieces("pointman://secret/A,pointman://secret/B"), [P.secret("A"), .text(","), .secret("B")])
+        XCTAssertEqual(SecretPointers.names(in: "pointman://secret/A then pointman://secret/B and pointman://secret/A"), ["A", "B"])
+        XCTAssertEqual(SecretPointers.blocks("Hi **there**\n\nkey: pointman://secret/K\nbye"),
+                       [.text("Hi **there**\n"), .line([.text("key: "), .secret("K")]), .text("bye")])
+        XCTAssertEqual(SecretPointers.blocks(SecretPointers.command("OPENAI_KEY")),
+                       [.line([.text("/secrets add "), .secret("OPENAI_KEY")])], "the box's own post names it once")
+        XCTAssertEqual(SecretPointers.blocks("/secrets add A pointman://secret/B"),
+                       [.line([.text("/secrets add A "), .secret("B")])])
+        XCTAssertEqual(PostLinks.shorten(SecretPointers.command("OPENAI_KEY")), "/secrets add 🔒 OPENAI_KEY", "previews")
+        XCTAssertEqual(PostLinks.shorten("Hi\nuse `pointman://secret/K`."), "Hi\nuse 🔒 K.")
+        XCTAssertEqual(PostLinks.shorten("nothing secret"), "nothing secret")
+    }
+
+    /// A line with a chip wraps by words: each word with its marks, a gap where the spaces were.
+    func testWordsAroundAChip() {
+        let words = SecretText.words(AttributedString("Use  **it** now"))
+        XCTAssertEqual(words.map { $0.map { String($0.characters) } }, ["Use", nil, "**it**", nil, "now"])
+        XCTAssertEqual(SecretText.words(AttributedString(" a")).map { $0 == nil }, [true, false])
+    }
+
+    // MARK: the reply box
+
+    /// `/secrets add NAME value`: only sealed copies leave the device, with no thread (so core announces
+    /// nothing), and the box posts the pointer in its place.
+    func testTheComposerSealsAndPostsThePointer() async throws {
+        let machine = Curve25519.KeyAgreement.PrivateKey()
+        SecretCore.answer = { req, body in
+            switch (req.httpMethod, req.url?.path) {
+            case ("POST", "/v1/workspaces/ws_1/secrets"):
+                return (201, ["id": "secret_5", "item": "OPENAI_KEY", "version": 2,
+                              "seal_to": [["machine": "mac-m4", "key": machine.publicKey.rawRepresentation.base64EncodedString()]]] as [String: Any])
+            case ("PUT", "/v1/workspaces/ws_1/secrets/secret_5/seals"):
+                return (200, ["name": "OPENAI_KEY"])
+            default:
+                return (404, ["error": ["code": "not_found", "message": "Not Found"]])
+            }
+        }
+        var d = SecretDraft(name: "OPENAI_KEY", value: value)
+        d.thread = 2318
+        XCTAssertFalse(d.needsForm, "a value with its name: stored without the form")
+        XCTAssertTrue(SecretDraft(name: "OPENAI_KEY").needsForm)
+        let made = try await SecretCompose.store(d, api: api, ws: ws, wire: wire())
+        XCTAssertEqual(SecretPointers.command(made.item ?? d.name), "/secrets add OPENAI_KEY pointman://secret/OPENAI_KEY")
+
+        let asked = SecretCore.asked
+        XCTAssertEqual(asked.map(\.line), ["POST /v1/workspaces/ws_1/secrets", "PUT /v1/workspaces/ws_1/secrets/secret_5/seals"])
+        for a in asked {
+            XCTAssertFalse(String(decoding: a.body, as: UTF8.self).contains(value), "the value never leaves in the clear: \(a.line)")
+            XCTAssertFalse(String(decoding: a.body, as: UTF8.self).contains(Data(value.utf8).base64EncodedString()))
+        }
+        let made1 = try XCTUnwrap(try JSONSerialization.jsonObject(with: asked[0].body) as? [String: Any])
+        XCTAssertNil(made1["thread"], "the box posts the pointer itself: no announcement from core")
+        let seals = try XCTUnwrap((try JSONSerialization.jsonObject(with: asked[1].body) as? [String: Any])?["seals"] as? [[String: String]])
+        XCTAssertEqual(seals.map { $0["machine"] }, ["mac-m4"])
+        let sealed = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(seals.first?["sealed"])))
+        let shared = try machine.sharedSecretFromKeyAgreement(with: try Curve25519.KeyAgreement.PublicKey(rawRepresentation: sealed.prefix(32)))
+        let key = shared.hkdfDerivedSymmetricKey(using: SHA256.self, salt: Data(sealed.prefix(32)) + machine.publicKey.rawRepresentation,
+                                                 sharedInfo: VaultSeal.info, outputByteCount: 32)
+        let opened = try ChaChaPoly.open(try ChaChaPoly.SealedBox(combined: sealed.dropFirst(32)), using: key, authenticating: Data("5".utf8))
+        XCTAssertEqual(try SecretReveal.value(of: opened, name: "OPENAI_KEY"), value, "and the machine opens it")
+    }
+
+    // MARK: reveal
+
+    /// The ask, signed by this device: op, name, a fresh `to`, the workspace, the time and a nonce, no machine.
+    /// A stand-in core seals the value to `to` as a node does, and the chip's value comes back opened.
+    func testTheRevealRoundTrip() async throws {
+        var signedPayload: String?
+        let value = value
+        SecretCore.answer = { req, body in
+            guard req.httpMethod == "POST", req.url?.path == "/v1/workspaces/ws_1/secrets/OPENAI_KEY/reveal",
+                  let sent = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+                  let signed = sent["signed"] as? [String: String], let p = signed["payload"],
+                  let asked = try? JSONSerialization.jsonObject(with: Data(p.utf8)) as? [String: Any],
+                  let to = asked["to"] as? String, let nonce = asked["nonce"] as? String, let name = asked["name"] as? String,
+                  let sealed = try? VaultSeal.seal(try VaultSeal.payload(name: name, value: value), to: to, info: SecretReveal.info,
+                                                   authenticating: SecretReveal.associated(name: name, nonce: nonce))
+            else { return (400, ["error": ["code": "invalid_request", "message": "stand-in: not a reveal"]]) }
+            return (200, ["sealed": sealed, "machine": "mac-m4"])
+        }
+        let shown = try await SecretReveal.reveal("OPENAI_KEY", api: api, ws: ws, sign: { payload in
+            signedPayload = payload
+            return SignedRequest(device: "3E9D-2B26-01EA-5740", payload: payload, signature: "c2ln")
+        }, wire: wire())
+        XCTAssertEqual(shown, value)
+
+        let asked = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(try XCTUnwrap(signedPayload).utf8)) as? [String: Any])
+        XCTAssertEqual(asked["op"] as? String, "secret.reveal")
+        XCTAssertEqual(asked["name"] as? String, "OPENAI_KEY")
+        XCTAssertEqual(asked["ws"] as? String, ws)
+        XCTAssertNil(asked["machine"], "core picks a machine that's online")
+        XCTAssertEqual(Data(base64Encoded: asked["to"] as? String ?? "")?.count, 32)
+        XCTAssertEqual((asked["nonce"] as? String)?.count, 32)
+        XCTAssertEqual(Set(asked.keys), ["op", "name", "to", "ws", "ts", "nonce"])
+        let body = try XCTUnwrap(try JSONSerialization.jsonObject(with: SecretCore.asked[0].body) as? [String: Any])
+        XCTAssertEqual(body["signed"] as? [String: String],
+                       ["device": "3E9D-2B26-01EA-5740", "payload": signedPayload!, "signature": "c2ln"])
+        XCTAssertFalse(String(decoding: SecretCore.asked[0].body, as: UTF8.self).contains(value))
+    }
+
+    func testARevealCoreRefuses() async throws {
+        let sign: (String) throws -> SignedRequest = { SignedRequest(device: "D", payload: $0, signature: "s") }
+        SecretCore.answer = { _, _ in (409, ["error": ["code": "conflict", "message": "no machine holding OPENAI_KEY is online"]]) }
+        do {
+            _ = try await SecretReveal.reveal("OPENAI_KEY", api: api, ws: ws, sign: sign, wire: wire())
+            XCTFail("409 is offline")
+        } catch {
+            XCTAssertEqual(error as? SecretReveal.Failure, .offline)
+            XCTAssertEqual(SecretChip.phase(after: error), .offline("No machine holding it is online."))
+        }
+        let refusal = "you're not on OPENAI_KEY's list: ask whoever stored it to add you"
+        SecretCore.answer = { _, _ in (403, ["error": ["code": "forbidden", "message": refusal]]) }
+        do {
+            _ = try await SecretReveal.reveal("OPENAI_KEY", api: api, ws: ws, sign: sign, wire: wire())
+            XCTFail("403 is refused")
+        } catch {
+            XCTAssertEqual(SecretChip.phase(after: error), .cantShow(refusal), "a refusal: core's words, no Retry")
+        }
+        SecretCore.answer = { _, _ in (502, ["error": ["code": "bad_gateway", "message": "the node didn't answer"]]) }
+        do {
+            _ = try await SecretReveal.reveal("OPENAI_KEY", api: api, ws: ws, sign: sign, wire: wire())
+            XCTFail("502 fails")
+        } catch {
+            XCTAssertEqual(SecretChip.phase(after: error), .failed("the node didn't answer"), "asking again can work: Retry")
+        }
+        do {
+            _ = try await SecretReveal.reveal("OPENAI_KEY", api: api, ws: ws, sign: { _ in throw DeviceKey.Problem.noEnclave }, wire: wire())
+            XCTFail("no key, no ask")
+        } catch {
+            XCTAssertEqual(SecretChip.phase(after: error), .cantShow(DeviceKey.Problem.noEnclave.errorDescription!))
+        }
+        XCTAssertEqual(SecretCore.asked.count, 3, "an ask that can't be signed isn't sent")
+        XCTAssertEqual(SecretChip.phase(after: VaultWrite.Problem("slow", status: 429)), .failed("slow"))
+        XCTAssertEqual(SecretChip.phase(after: VaultWrite.Problem("This board can't reveal secrets yet.", status: 404)),
+                       .cantShow("This board can't reveal secrets yet."))
+        XCTAssertEqual(SecretChip.phase(after: URLError(.notConnectedToInternet)), .offline("This device is offline."))
+    }
+
+    /// The answer opens with this reveal's key, for this name and nonce only.
+    func testTheAnswerOpensForItsRevealOnly() throws {
+        let key = Curve25519.KeyAgreement.PrivateKey()
+        let payload = try VaultSeal.payload(name: "K", value: "v")
+        let sealed = try VaultSeal.seal(payload, to: key.publicKey.rawRepresentation.base64EncodedString(), info: SecretReveal.info,
+                                        authenticating: SecretReveal.associated(name: "K", nonce: "n1"))
+        XCTAssertEqual(try SecretReveal.open(sealed, with: key, name: "K", nonce: "n1"), payload)
+        XCTAssertThrowsError(try SecretReveal.open(sealed, with: key, name: "K", nonce: "n2"), "another reveal's")
+        XCTAssertThrowsError(try SecretReveal.open(sealed, with: key, name: "J", nonce: "n1"), "another secret's")
+        XCTAssertThrowsError(try SecretReveal.open(sealed, with: Curve25519.KeyAgreement.PrivateKey(), name: "K", nonce: "n1"))
+        let vault = try VaultSeal.seal(payload, to: key.publicKey.rawRepresentation.base64EncodedString(), secret: 5)
+        XCTAssertThrowsError(try SecretReveal.open(vault, with: key, name: "K", nonce: "n1"), "a vault seal isn't a reveal's")
+        XCTAssertThrowsError(try SecretReveal.open("c2hvcnQ=", with: key, name: "K", nonce: "n1"))
+    }
+
+    /// The node's seal (crates/pointman-vault's `a_reveal_opens_only_on_its_device_for_its_name_and_nonce`, mirrorcli,
+    /// thread 7431 [13880]) opens here: the same bytes from fixed keys and nonce.
+    func testTheNodesVectorOpens() throws {
+        let key = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: Data(repeating: 3, count: 32))
+        XCTAssertEqual(key.publicKey.rawRepresentation.base64EncodedString(), "Xf7dO2vUf2+ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI=")
+        let sealed = "pOCSkrZRwni5dyxWn1+puxPZBrRqtoyd+dwrRAn4ogkCAgICAgICAgICAgJqxmVfR2d4nya7kNfgZUCW0NzG+YVBJX4peQtL2jjFaWmwmSZ4CzTjVhynLKNXmBgBcgEhhO6NPs4i/WleE5OI3Q=="
+        let opened = try SecretReveal.open(sealed, with: key, name: "GRAFANA_API_KEY", nonce: "000102030405060708090a0b0c0d0e0f")
+        XCTAssertEqual(String(decoding: opened, as: UTF8.self), #"{"kind":"env","vars":{"GRAFANA_API_KEY":"glc_x"}}"#)
+        XCTAssertEqual(try SecretReveal.value(of: opened, name: "GRAFANA_API_KEY"), "glc_x")
+        XCTAssertThrowsError(try SecretReveal.open(sealed, with: key, name: "GRAFANA_API_KEY", nonce: "000102030405060708090a0b0c0d0e0e"))
+    }
+
+    func testTheValueInThePayload() throws {
+        func env(_ vars: [String: String]) throws -> Data { try JSONSerialization.data(withJSONObject: ["kind": "env", "vars": vars]) }
+        XCTAssertEqual(try SecretReveal.value(of: try env(["K": "v"]), name: "K"), "v")
+        XCTAssertEqual(try SecretReveal.value(of: try env(["OTHER": "v"]), name: "K"), "v", "the only one")
+        XCTAssertEqual(try SecretReveal.value(of: try env(["B": "2", "A": "1"]), name: "K"), "A=1\nB=2")
+        XCTAssertEqual(try SecretReveal.value(of: try env(["K": "\"a b\""]), name: "K"), "a b", "a .env file's quotes come off")
+        XCTAssertEqual(try SecretReveal.value(of: try env(["K": "'x'"]), name: "K"), "x")
+        XCTAssertEqual(try SecretReveal.value(of: try env(["K": "\"x'"]), name: "K"), "\"x'", "only a matching pair")
+        let file = try JSONSerialization.data(withJSONObject: ["kind": "file", "name": "c.json", "data": Data("{}".utf8).base64EncodedString()])
+        XCTAssertEqual(try SecretReveal.value(of: file, name: "c.json"), "{}")
+        let binary = try JSONSerialization.data(withJSONObject: ["kind": "file", "name": "k.der", "data": Data([0xff, 0xfe, 0x00]).base64EncodedString()])
+        XCTAssertThrowsError(try SecretReveal.value(of: binary, name: "k.der")) { error in
+            guard case .cantShow = SecretChip.phase(after: error) else { return XCTFail("\(error)") }
+        }
+        XCTAssertThrowsError(try SecretReveal.value(of: Data("nope".utf8), name: "K"))
+    }
+
+    /// The chip's light: still with no time, lit in turn along the dots, and back to still between passes.
+    func testTheDotsLight() {
+        XCTAssertEqual(SecretDots.light(0, at: 0, loop: 2.8, step: 0.14, width: 0.6), 0)
+        XCTAssertEqual(SecretDots.light(0, at: 0.84, loop: 2.8, step: 0.14, width: 0.6), 1, accuracy: 0.001)
+        XCTAssertEqual(SecretDots.light(1, at: 0.98, loop: 2.8, step: 0.14, width: 0.6), 1, accuracy: 0.001, "a step behind")
+        XCTAssertEqual(SecretDots.light(0, at: 2.0, loop: 2.8, step: 0.14, width: 0.6), 0, "dark between passes")
+        XCTAssertTrue(SecretChip.Phase.hidden.isHidden)
+        XCTAssertEqual(SecretChip.breakable("ab-c"), "a\u{200B}b\u{200B}-\u{200B}c")
+        XCTAssertEqual(SecretChip.breakable("ab-c").replacingOccurrences(of: "\u{200B}", with: ""), "ab-c")
+        XCTAssertEqual(SecretChip.showFor, .seconds(30))
+        XCTAssertEqual(SecretChip.slow, .milliseconds(400))
+    }
+}
+
+/// Core's secrets routes, answered in memory: each request kept with its body.
+final class SecretCore: URLProtocol, @unchecked Sendable {
+    struct Asked {
+        let line: String
+        let body: Data
+    }
+
+    nonisolated(unsafe) private static var log: [Asked] = []
+    nonisolated(unsafe) private static var handler: (URLRequest, Data) -> (Int, Any) = { _, _ in (404, [String: Any]()) }
+    private static let lock = NSLock()
+
+    static var asked: [Asked] { lock.withLock { log } }
+    static var answer: (URLRequest, Data) -> (Int, Any) {
+        get { lock.withLock { handler } }
+        set { lock.withLock { handler = newValue } }
+    }
+
+    static func reset() {
+        lock.withLock {
+            log = []
+            handler = { _, _ in (404, [String: Any]()) }
+        }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "secrets.test" }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        var body = request.httpBody ?? Data()
+        if body.isEmpty, let stream = request.httpBodyStream {
+            stream.open()
+            var buffer = [UInt8](repeating: 0, count: 4096)
+            while stream.hasBytesAvailable {
+                let n = stream.read(&buffer, maxLength: buffer.count)
+                if n <= 0 { break }
+                body.append(buffer, count: n)
+            }
+            stream.close()
+        }
+        let line = "\(request.httpMethod ?? "GET") \(request.url?.path ?? "")"
+        Self.lock.withLock { Self.log.append(Asked(line: line, body: body)) }
+        let (status, json) = Self.answer(request, body)
+        let data = (try? JSONSerialization.data(withJSONObject: json)) ?? Data()
+        let response = HTTPURLResponse(url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+                                       headerFields: ["Content-Type": "application/json"])!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+}
+
+/// Secrets in posts, drawn: posts with chips at rest, revealing, shown, failed and offline, light and dark, as PNGs
+/// in SECRET_RENDER_DIR (TEST_RUNNER_SECRET_RENDER_DIR). Skipped without it.
+@MainActor
+final class SecretRenderTests: XCTestCase {
+    static let posts: [(Int, String, String, String, SecretChip.Phase?)] = [
+        (1, "james", "/secrets add OPENAI_API_KEY pointman://secret/OPENAI_API_KEY", "OPENAI_API_KEY", nil),
+        (2, "loupe", "Stored the Grafana token as pointman://secret/GRAFANA_TOKEN, so `use_secret(\"GRAFANA_TOKEN\")` hands it to one command.",
+         "GRAFANA_TOKEN", .asking(Date())),
+        (3, "james", "/secrets add STRIPE_KEY pointman://secret/STRIPE_KEY", "STRIPE_KEY",
+         .shown("sk_live_EXAMPLEnotARealKey0000000000000000", Date())),
+        (4, "shipwright", "The deploy key is pointman://secret/HETZNER_SSH.", "HETZNER_SSH",
+         .cantShow("you're not on HETZNER_SSH's list: ask whoever stored it to add you")),
+        (6, "rtx-render", "nixos's token: pointman://secret/NIXOS_DEPLOY", "NIXOS_DEPLOY", .failed("the node didn't answer")),
+        (5, "nodemove", "nixos holds pointman://secret/NIXOS_TOKEN", "NIXOS_TOKEN", .offline("No machine holding it is online.")),
+    ]
+
+    static func message(_ id: Int, _ handle: String, _ body: String) -> Message {
+        Message(id: 9000 + id, channelId: 3, threadId: 7431,
+                author: Member(id: id, handle: handle, name: handle.capitalized, kind: handle == "james" ? "human" : "agent",
+                               description: nil, lastSeen: nil, wake: nil),
+                body: body, kind: "message", meta: [:], createdAt: 1_792_370_000 + Double(id * 60), editedAt: nil, deleted: false,
+                replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
+    }
+
+    func testRenderSecrets() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["SECRET_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("SECRET_RENDER_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        let model = AppModel(api: API(baseURL: URL(string: "https://secrets.test")!, token: "mb_renders"))
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let rows = VStack(alignment: .leading, spacing: 14) {
+                ForEach(Self.posts, id: \.0) { p in
+                    MessageRow(message: Self.message(p.0, p.1, p.2), inThread: true)
+                        .environment(\.secretPhases, p.4.map { [p.3: $0] } ?? [:])
+                }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 20)
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: ScrollView { rows }.environment(model).lookScheme())
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(2.5))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            let url = dir.appendingPathComponent("\(device)-secrets-\(style == .dark ? "dark" : "light").png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
     }
 }
