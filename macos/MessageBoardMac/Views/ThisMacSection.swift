@@ -172,7 +172,7 @@ private struct TurnsOnTheNode: ViewModifier {
                 guard ready, node.carried, node.firstAtLaunch() else { return }
                 switch node.atLaunch(wanted: (model.config ?? AppConfig()).macNode) {
                 case .nothing:
-                    return
+                    await node.startAgainIfUpdated()        // a new Pointman over the old: its node, not the old one
                 case .moveFirst:
                     moveFirst = true
                 case .turnOn, .waitForLoginItems:

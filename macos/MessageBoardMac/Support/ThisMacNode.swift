@@ -159,6 +159,14 @@ final class ThisMacNode {
         }
     }
 
+    /// At launch with nothing to turn on: the job started again if launchd was given another build's node.
+    func startAgainIfUpdated() async {
+        refresh()
+        let startedFor = UserDefaults.standard.string(forKey: Self.startedForKey)
+        guard Self.restartsAfterUpdate(status: status, startedFor: startedFor, build: Self.build) else { return }
+        await restartAfterUpdate()
+    }
+
     /// The launch's prompt for Login Items: its job waits for its switch there, or macOS refused to add it.
     var asksForLoginItems: Bool { status == .needsApproval || problemIsLoginItems }
 
@@ -312,6 +320,34 @@ final class ThisMacNode {
         }
         let state = String(describing: service.status)
         Self.log.notice("NODE registered \(Self.label, privacy: .public): \(state, privacy: .public)")
+        UserDefaults.standard.set(Self.build, forKey: Self.startedForKey)       // launchd runs this build's node now
+    }
+
+    /// The app's build whose node launchd was last given (registered, or started again after an update).
+    nonisolated static let startedForKey = "nodeStartedForBuild"
+    nonisolated static var build: String? { Bundle.main.infoDictionary?["CFBundleVersion"] as? String }
+
+    /// Whether this launch starts the node's job again: it's on, and launchd started it for another build. A new
+    /// Pointman copied over the old one doesn't stop the job, so it kept running the old app's node until This Mac
+    /// was switched off and on (James's Air, thread 13661 [14508]). Not for a job that isn't on.
+    nonisolated static func restartsAfterUpdate(status: Status, startedFor: String?, build: String?) -> Bool {
+        status == .on && build != nil && startedFor != build
+    }
+
+    /// The job stopped and started again by launchd, so it runs this app's node (`launchctl kickstart -k`).
+    private func restartAfterUpdate() async {
+        let target = "gui/\(getuid())/\(Self.label)"
+        let exit: Int32 = await Task.detached {
+            let launchctl = Process()
+            launchctl.executableURL = URL(filePath: "/bin/launchctl")
+            launchctl.arguments = ["kickstart", "-k", target]
+            do { try launchctl.run() } catch { return -1 }
+            launchctl.waitUntilExit()
+            return launchctl.terminationStatus
+        }.value
+        let build = Self.build ?? "?"
+        Self.log.notice("NODE started again for build \(build, privacy: .public): kickstart exited \(exit)")
+        if exit == 0 { UserDefaults.standard.set(Self.build, forKey: Self.startedForKey) }
     }
 
     /// Turns it off: launchd stops the node and won't start it at login. agent.toml stays, for turning it on again.
