@@ -2279,8 +2279,8 @@ func leftTheSandboxCheck() {
     guard let defaults = UserDefaults(suiteName: suite) else { check("the sandbox's settings carried over once", false, "no suite"); return }
     defer { defaults.removePersistentDomain(forName: suite) }
     defaults.set("blacklight", forKey: "look")                               // set since: it stays
-    let first = LeftTheSandbox.carryOver(into: defaults, home: home, bundle: bundle)
-    let second = LeftTheSandbox.carryOver(into: defaults, home: home, bundle: bundle)
+    let first = LeftTheSandbox.carryOver(into: defaults, domain: suite, home: home, bundle: bundle)
+    let second = LeftTheSandbox.carryOver(into: defaults, domain: suite, home: home, bundle: bundle)
     check("the sandbox's settings carried over once: the keys this Mac hasn't got, not one set since",
           first == ["appZoom", "machinesSeenAt"] && second.isEmpty && defaults.double(forKey: "appZoom") == 1.25
           && defaults.string(forKey: "look") == "blacklight" && defaults.bool(forKey: LeftTheSandbox.doneKey),
