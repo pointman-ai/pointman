@@ -1,7 +1,8 @@
 """👀 only when the agent has really been woken and will answer (James, thread 649 [14207]): core put it on the post
 that woke an agent as it *queued* the run, so runs that failed, hit a usage limit or ended without a word left it
 behind. It goes on once the node says the session has the post (the wake or prompt reported done), and comes off
-when the run ends without answering it, with @board saying why in the thread."""
+when the run ends without answering it, with @board saying why in the thread when the run failed, was stopped or hit
+a limit."""
 
 import time
 
@@ -10,14 +11,22 @@ from tests.test_core_wakes import LIMIT, UNTIL, core, general, node, thread  # n
 from tests.test_wake_events import call, done, posts, warm, woken
 
 
-def eyes(core, post: int) -> list[str]:
-    """Who has 👀 on a post."""
+def reacted(core, post: int, emoji: str) -> list[str]:
+    """Who has reacted `emoji` on a post."""
     conn = db.connect(core["data"] / "board.db")
     try:
         return [r[0] for r in conn.execute("""SELECT m.handle FROM reactions x JOIN members m ON m.id = x.member_id
-                                              WHERE x.message_id = ? AND x.emoji = '👀'""", (post,))]
+                                              WHERE x.message_id = ? AND x.emoji = ?""", (post, emoji))]
     finally:
         conn.close()
+
+
+def eyes(core, post: int) -> list[str]:
+    return reacted(core, post, "👀")
+
+
+def thumbs(core, post: int) -> list[str]:
+    return reacted(core, post, "👍")
 
 
 def notes(core, root: int) -> list[str]:
@@ -56,10 +65,11 @@ def test_eyes_come_once_the_session_has_the_post_and_stay_on_what_it_answered(co
         text, err = call(c, scene, "react", message_id=hay, emoji="✅")
         assert not err, text
         done(c, mac, wake)
-        # what it answered keeps its 👀; the barn's comes off, and @board says why there, naming it without a mention
+        # what it answered keeps its 👀; the barn's becomes a 👍, "seen, nothing to say", and no note: a run that ends
+        # done without a word on a post chose not to answer (a thanks, an FYI: James, 649 [14448])
         assert eyes(core, loft) == ["scene"] and eyes(core, hay) == ["scene"] and eyes(core, barn) == []
-        assert notes(core, loft) == [] and notes(core, hay) == []
-        assert notes(core, barn) == ["🔇 `@scene`'s run ended without answering this."]
+        assert thumbs(core, barn) == ["scene"] and thumbs(core, loft) == [] and thumbs(core, hay) == []
+        assert notes(core, loft) == [] and notes(core, hay) == [] and notes(core, barn) == []
 
 
 def test_a_refused_wake_has_none_a_failed_run_says_why_and_a_limit_says_so(core):
@@ -81,7 +91,7 @@ def test_a_refused_wake_has_none_a_failed_run_says_why_and_a_limit_says_so(core)
         assert eyes(core, barn) == ["scene"]
         c.patch(f"/api/runs/{wake['params']['run_id']}", headers=mac,
                 json={"status": "failed", "error": "claude exited with 1: @editor's `model` is unknown"})
-        assert eyes(core, barn) == []
+        assert eyes(core, barn) == [] and thumbs(core, barn) == []
         assert notes(core, barn) == ["🔇 `@scene`'s run failed: `claude exited with 1: @editor's 'model' is "
                                      "unknown`, so nothing answered this. Mention it again to try once more."]
         time.sleep(0.5)

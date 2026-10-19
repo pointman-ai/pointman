@@ -186,10 +186,13 @@ def limited(conn, run, limit: dict) -> int | None:
 
 
 def unanswered(conn, run, posts: list[int]) -> list[int]:
-    """A run ended without answering these posts, and their 👀 came off (waking.eyes_back): said in each one's
-    thread, why in its words, so a 👀 gone isn't a silence either (James, 649 [14207]). A run at a limit is said by
-    limited(), and a spawned agent that never got going by its spawn's own word (spawning.never_started, which
-    drops it first). The posts made."""
+    """A run that failed or was stopped without answering these posts, their 👀 taken off (waking.eyes_back): said
+    in each one's thread, why in its words, so a 👀 gone isn't a silence (James, 649 [14207]). A run that ended done
+    without a word chose not to answer (a thanks, an FYI): its 👀 became a 👍, which says it (waking.eyes_back;
+    James, 649 [14448]). A run at a limit is said by limited(), and a spawned agent that never got going by its
+    spawn's own word (spawning.never_started, which drops it first). The posts made."""
+    if run["status"] not in ("failed", "cancelled"):
+        return []
     m = conn.execute("SELECT handle, despawned_at FROM members WHERE id = ?", (run["member_id"],)).fetchone()
     me = thread_status.board_member(conn)
     if m is None or me is None or m["despawned_at"]:
@@ -200,10 +203,8 @@ def unanswered(conn, run, posts: list[int]) -> list[int]:
         error = " ".join((run["error"] or "").split())[:300].replace("`", "'")
         why, text = "run_failed", (f"`@{h}`'s run failed" + (f": `{error}`" if error else "")
                                    + ", so nothing answered this. Mention it again to try once more.")
-    elif run["status"] == "cancelled":
-        why, text = "run_stopped", f"`@{h}`'s run was stopped before it answered this."
     else:
-        why, text = "no_answer", f"`@{h}`'s run ended without answering this."
+        why, text = "run_stopped", f"`@{h}`'s run was stopped before it answered this."
     made, now = [], db.now()
     threads = {r["root"]: r["channel_id"] for r in conn.execute(
         "SELECT COALESCE(thread_id, id) AS root, channel_id FROM messages WHERE id = ANY(?) ORDER BY id", (posts,))}

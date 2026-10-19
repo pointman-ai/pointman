@@ -221,7 +221,8 @@ def took(conn, request) -> int | None:
 def eyes_back(conn, run) -> list[int]:
     """A run of the agent's ended (done, failed, cancelled: a limit is a failed one): each 👀 core put on a post
     for it (took) comes off when the agent didn't answer it, with nothing posted in that post's thread after it
-    (its side threads too) and no ✅ on it, so a 👀 still there means it answered. The posts it came off."""
+    (its side threads too) and no ✅ on it, so a 👀 still there means it answered. A run that ended done chose not
+    to (a thanks, an FYI): its 👀 becomes a 👍, "seen, nothing to say" (James, 649 [14448]). The posts it came off."""
     eyed = set()
     for r in conn.execute("""SELECT params FROM requests WHERE member_id = ? AND status = 'done'
                              AND kind IN ('agent.wake', 'agent.prompt') AND created_at >= ?""",
@@ -243,6 +244,9 @@ def eyes_back(conn, run) -> list[int]:
                 "DELETE FROM reactions WHERE message_id = ? AND member_id = ? AND emoji = '👀'",
                 (post, run["member_id"])).rowcount:
             gone.append(post)
+            if run["status"] == "done":
+                conn.execute("""INSERT INTO reactions (message_id, member_id, emoji, created_at) VALUES (?, ?, '👍', ?)
+                                ON CONFLICT DO NOTHING""", (post, run["member_id"], db.now()))
     return gone
 
 
