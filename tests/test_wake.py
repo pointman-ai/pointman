@@ -42,7 +42,7 @@ def test_mention_starts_a_run_and_replies_resume_the_session(world):
     assert again["run_id"] != p["run_id"]
 
 
-def test_a_failed_run_says_why_and_the_nodes_own_posts_wake_no_one(world):
+def test_a_failed_run_says_why_and_a_machines_post_wakes_only_whom_it_names(world):
     http, james, mac, node = world["http"], world["james"], world["mac"], world["node"]
     ch = general(http, james)
     msg = post(http, james, ch, "@scene break")
@@ -50,9 +50,13 @@ def test_a_failed_run_says_why_and_the_nodes_own_posts_wake_no_one(world):
     node.finish(p["run_id"], "failed", error="the session ended without a result")
     run = runs(http, james)[0]
     assert (run["status"], run["error"]) == ("failed", "the session ended without a result")
-    # a post from the machine itself never wakes anyone, even naming the agent
-    post(http, mac, ch, "@scene dailies are in", thread_id=msg["id"])
+    # a post from the machine itself (a script's, a job's) wakes no one, as an agent's doesn't, unless it names the
+    # agent: then it wakes it, as anyone's mention does. The Python node's own notes about runs no longer exist, and
+    # the Rust node posts nothing of its own (PFE-20: @linux's deliveries never woke @editor)
+    post(http, mac, ch, "dailies are in", thread_id=msg["id"])
     node.quiet()
+    post(http, mac, ch, "@scene dailies are in", thread_id=msg["id"])
+    assert "@scene dailies are in" in node.take("agent.wake")["params"]["prompt"]
 
 
 def test_runs_per_hour_cap(world):

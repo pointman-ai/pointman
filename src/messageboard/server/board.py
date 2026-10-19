@@ -905,6 +905,10 @@ INBOX_RULES = {
                 WHERE mine.author_id = :me""",
     "side": """SELECT s.id FROM side_follows f JOIN messages s ON s.side_of = f.root_id AND s.id > :cursor
                AND s.created_at >= f.followed_at WHERE f.member_id = :me""",
+    # a job's result, posted for the agent that asked for it (meta `job`, waking.job_for): as that agent, where it
+    # asked, so this is the one rule its own posts are in for (PFE-21; by its partial index, as `needs`)
+    "job": """SELECT j.id FROM messages j WHERE j.id > :cursor AND (j.meta::jsonb #> '{job,for}') IS NOT NULL
+                  AND (j.meta::jsonb -> 'job') @> jsonb_build_object('for', CAST(:me AS BIGINT))""",
 }
 # and what wakes an agent besides (docs/dev/replies.md, "Waking agents"): a person's main-stream post, with no reply
 # link and no mention, in a thread it has posted in, from when it joined (the joined CTE)
@@ -920,7 +924,7 @@ _INBOX = """
          found AS (SELECT id, MIN(rank) AS rank FROM hits GROUP BY id)
     SELECT {what}
     FROM found f JOIN messages m ON m.id = f.id JOIN channels c ON c.id = m.channel_id
-    WHERE m.id > :cursor AND m.author_id != :me AND m.deleted = 0 AND c.deleted_at IS NULL{more}"""
+    WHERE m.id > :cursor AND (m.author_id != :me OR f.rank = {own}) AND m.deleted = 0 AND c.deleted_at IS NULL{more}"""
 
 
 def _inbox_sql(what: str, more: str, wakes: bool) -> str:
@@ -928,17 +932,19 @@ def _inbox_sql(what: str, more: str, wakes: bool) -> str:
     hits = "\n        UNION ALL ".join(f"SELECT id, {rank} AS rank FROM ({sql}) AS r{rank}"
                                      for rank, sql in enumerate(rules.values()))
     why = "CASE f.rank " + " ".join(f"WHEN {rank} THEN '{name}'" for rank, name in enumerate(rules)) + " END"
-    return _INBOX.format(joined=JOINED if wakes else "", hits=hits, what=what.format(why=why), more=more)
+    return _INBOX.format(joined=JOINED if wakes else "", hits=hits, what=what.format(why=why), more=more,
+                         own=list(rules).index("job"))
 
 
 def inbox(conn, member_id: int, *, since: int | None = None, limit: int = 50, newest_first: bool = False,
           before: int | None = None, workspace_id: int | None = None,
           posted_since: float | None = None, wakes: bool = False) -> list[tuple[sqlite3.Row, str]]:
     """What's for this member (INBOX_RULES): posts that need them or put a decision to them, @mentions, DMs, replies
-    to their posts, and posts in side threads they follow. Each row comes with why it's here (`needs`, `mention`,
-    `dm`, `reply` or `side`, the first that holds). wakes: what wakes an agent, which is those and a person's
-    main-stream post in a thread it's in (`thread`). before: only older than that post (a page back);
-    workspace_id: only that workspace's; posted_since: only those posted since then (seconds)."""
+    to their posts, posts in side threads they follow, and the results of jobs they asked for. Each row comes with
+    why it's here (`needs`, `mention`, `dm`, `reply`, `side` or `job`, the first that holds). wakes: what wakes an
+    agent, which is those and a person's main-stream post in a thread it's in (`thread`). before: only older than
+    that post (a page back); workspace_id: only that workspace's; posted_since: only those posted since then
+    (seconds)."""
     cursor = since if since is not None else member(conn, member_id)["inbox_cursor"]
     order = "DESC" if newest_first else "ASC"
     more = (" AND m.id < :before" if before is not None else "") + \
@@ -1195,11 +1201,13 @@ def thread_context(conn, root_id: int, before_id: int, limit: int = 6, side_of: 
 
 def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
     """A post as something that wakes agent `handle` (or reaches its session live), with its thread (or side
-    thread) so far; None if it shouldn't. A mention, a DM, a reply to its post and a post in a side thread it
-    follows wake it (docs/dev/replies.md). So does a person's post in the main stream of its thread (`thread`), as
-    before: it wakes the agent routing picks (MB-189; James, thread 868 [3843]: the rules, or every agent there
-    when they find no one), unless it @mentions someone, when it wakes only those it names (thread 1018 [2908]);
-    another agent's post there doesn't (to ask an agent something, @mention it)."""
+    thread) so far and the files it carries; None if it shouldn't. A mention, a DM, a reply to its post and a post
+    in a side thread it follows wake it (docs/dev/replies.md), whoever posts it: a person, an agent, or a machine (a
+    script's or a job's `pointman post`, PFE-20). So does the result of a job it asked for (`job`). So does a
+    person's post in the main stream of its thread (`thread`), as before: it wakes the agent routing picks (MB-189;
+    James, thread 868 [3843]: the rules, or every agent there when they find no one), unless it @mentions someone,
+    when it wakes only those it names (thread 1018 [2908]); another agent's post there doesn't (to ask an agent
+    something, @mention it)."""
     author = conn.execute("SELECT handle, kind FROM members WHERE id = ?", (row["author_id"],)).fetchone()
     if why == "thread" and author["kind"] != "human":
         return None
@@ -1215,8 +1223,14 @@ def wake_item(conn, row, why: str, handle: str | None = None) -> dict | None:
             return None     # routing picked another agent in the thread
     ch = channel(conn, row["channel_id"])
     root = row["thread_id"] or row["id"]
+    # what it delivers: a woken agent is told the asset ids (PFE-21: "Assets 1903,1904,1905" were in the text alone)
+    files = [{"id": r[0], "version": r[1], "title": r[2]} for r in conn.execute(
+        """SELECT ma.asset_id, v.number, a.title FROM message_attachments ma JOIN assets a ON a.id = ma.asset_id
+           LEFT JOIN versions v ON v.id = COALESCE(ma.version_id, a.latest_version_id)
+           WHERE ma.message_id = ? ORDER BY ma.position""", (row["id"],))]
     return {"id": row["id"], "channel_id": row["channel_id"], "thread_id": row["thread_id"],
-            "why": why, "author": author["handle"], "author_kind": author["kind"],
+            "why": why, "author": author["handle"], "author_kind": author["kind"], "files": files,
+            "job": (db.loads(row["meta"], {}) or {}).get("job"),
             "channel": f"#{ch['name']}" if ch["kind"] != "dm" else "a DM",
             "body": row["body"][:4000], "length": len(row["body"] or ""),
             "root": root, "thanks": is_thanks(row["body"]),
@@ -1252,9 +1266,9 @@ def pending_wakes(conn, only: set[str] | None = None,
 
 def _maybe_inbox(conn, only: set[str] | None = None, after: dict[str, int] | None = None) -> set[int]:
     """Agents on a wake list with anything that would wake them: inbox(wakes=True)'s reasons (a mention, a DM, a
-    reply to their post, a post in a side thread they follow, a person's main-stream post in a thread they've posted
-    in; never `needs`, which names people) for all of them at once. Each counts from where it has got to:
-    what it has read, or where core's waking has got to for it (`after`), whichever is later; and only
+    reply to their post, a post in a side thread they follow, a job's result for them, a person's main-stream post in
+    a thread they've posted in; never `needs`, which names people) for all of them at once. Each counts from where
+    it has got to: what it has read, or where core's waking has got to for it (`after`), whichever is later; and only
     posts past the earliest of those are looked at. It was every thread each agent ever posted in: 100 ms
     a look, and a look follows every commit (optimisation sprint, thread 6216). `only`: just these."""
     a = after or {}
@@ -1280,6 +1294,10 @@ def _maybe_inbox(conn, only: set[str] | None = None, after: dict[str, int] | Non
         UNION
         SELECT w.id FROM w JOIN new r ON r.side_of IS NOT NULL AND r.id > w.cur AND r.author_id != w.id
             JOIN side_follows f ON f.member_id = w.id AND f.root_id = r.side_of AND f.followed_at <= r.created_at
+        UNION
+        SELECT w.id FROM w JOIN messages r ON r.id > w.cur AND r.deleted = 0
+            AND (r.meta::jsonb #> '{job,for}') IS NOT NULL
+            AND (r.meta::jsonb -> 'job') @> jsonb_build_object('for', w.id)
         UNION
         SELECT w.id FROM w JOIN new r ON r.thread_id IS NOT NULL AND r.side_of IS NULL AND r.reply_to IS NULL
             AND r.id > w.cur AND r.author_id != w.id
@@ -1363,7 +1381,7 @@ def channel_in_hand(conn, member_id: int, ids: list[int]) -> bool:
 
 def channel_take(conn, member_id: int, after: int, session_id: str) -> tuple[int, list[dict]]:
     """For a session's channel: what's reached its inbox after message `after` that would wake it (not
-    thanks, nor the Mac's posts), and how far it has looked. Chosen by `after`, so a poll that's retried
+    thanks; a machine's post does, PFE-20), and how far it has looked. Chosen by `after`, so a poll that's retried
     gets the same messages again; a post taken from its inbox some other way meanwhile (core's waker,
     check_inbox) isn't handed over again. Each is only offered: it stays in the inbox until the channel says
     Claude Code read it (channel_note), and one it didn't queue goes back after OFFER_SECONDS. Taking them
@@ -1372,10 +1390,8 @@ def channel_take(conn, member_id: int, after: int, session_id: str) -> tuple[int
     rows = inbox(conn, member_id, since=after, limit=50, wakes=True)
     if not rows:
         return after, []
-    daemons = {r[0] for r in conn.execute("SELECT member_id FROM tokens WHERE role = 'daemon'")}
     handle = member(conn, member_id)["handle"]
-    candidates = [i for row, why in rows
-                  if row["author_id"] not in daemons and (i := wake_item(conn, row, why, handle)) and not i["thanks"]]
+    candidates = [i for row, why in rows if (i := wake_item(conn, row, why, handle)) and not i["thanks"]]
     items: list[dict] = []
     if candidates:
         t = db.now()
@@ -1418,12 +1434,14 @@ def active_runs(conn, *, channel_id: int | None = None) -> list[sqlite3.Row]:
 
 def announce(conn, *, asset_id: int, version_id: int, author_id: int, channel_id: int,
              thread_id: int | None = None, text: str | None = None, title: str | None = None,
-             caption: str | None = None) -> int:
+             caption: str | None = None, job: dict | None = None) -> int:
     """Post a file someone chose to share: a reply in `thread_id`, or a new thread in the
-    category (titled `title`, or after the file). Nothing is posted on its own any more."""
+    category (titled `title`, or after the file). Nothing is posted on its own any more. `job`: the result of a
+    job an agent asked for (waking.job_for), which wakes that agent."""
     a = conn.execute("SELECT a.* FROM assets a WHERE a.id = ?", (asset_id,)).fetchone()
     return post(conn, channel_id, author_id, text or caption or "", thread_id=thread_id,
-                attachments=[(asset_id, version_id)], kind="message", meta={"shared": a["path"]},
+                attachments=[(asset_id, version_id)], kind="message",
+                meta={"shared": a["path"], **({"job": job} if job else {})},
                 title=title or (None if text else a["title"]))
 
 

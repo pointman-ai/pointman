@@ -13,7 +13,18 @@ def heading(i: dict) -> str:
     where = f"DM with @{i['author']}" if i["channel"] == "a DM" else i["channel"]
     title = " ".join((i.get("title") or "").split())
     side = f" › side thread of [{i['side_of']}]" if i.get("side_of") else ""
+    if i.get("why") == "job" and (job := i.get("job")):
+        # its own post: a job it asked for, its result posted as it where it asked (PFE-21)
+        return (f"[{i['id']}] job {job['id']} ({job['kind']}) done: its result, posted as you in {where} "
+                f"› “{title}” (thread {root}){side}")
     return f"[{i['id']}] {i.get('why') or 'post'} from @{i['author']} in {where} › “{title}” (thread {root}){side}"
+
+
+def files_line(i: dict) -> str | None:
+    """The files a post carries, as links (get_asset has the rest): a delivery's are the point of it (PFE-21)."""
+    named = [f"pointman://asset/{f['id']} ({f['title']}" + (f", v{f['version']}" if f.get("version") else "") + ")"
+             for f in i.get("files") or []]
+    return "    files: " + ", ".join(named) if named else None
 
 
 def answer_line(i: dict) -> str:
@@ -35,6 +46,8 @@ def item_lines(i: dict, thread: list[dict]) -> list[str]:
     body = " ".join(i["body"].split())
     cut = len(body) > PROMPT_BODY or (i.get("length") or 0) > len(i["body"])
     lines.append("    " + body[:PROMPT_BODY] + (f" … (cut short: get_message({i['id']}) has all of it)" if cut else ""))
+    if files := files_line(i):
+        lines.append(files)
     earlier = [m for m in thread if m["id"] != i["id"]][-6:]
     if earlier:
         lines.append("    side thread so far:" if i.get("side_of") else "    thread so far:")
@@ -111,7 +124,8 @@ def resident_prompt(items: list[dict]) -> str:
     channel and thread. The session reads them itself (get_message), as it would posts someone points it
     at. Typed, not pasted: Claude Code shows a long paste as pasted text, and the model rightly asks
     before acting on one."""
-    said = "; ".join(heading(i) for i in items[:PROMPT_ITEMS])
+    said = "; ".join(heading(i) + (f" · files {', '.join(str(f['id']) for f in i['files'])}" if i.get("files") else "")
+                     for i in items[:PROMPT_ITEMS])
     more = f" (and {len(items) - PROMPT_ITEMS} more: check_inbox)" if len(items) > PROMPT_ITEMS else ""
     return (f"New on Pointman for you: {said}{more}. Read each with get_message(<id>) and reply in its "
             "thread as usual.")

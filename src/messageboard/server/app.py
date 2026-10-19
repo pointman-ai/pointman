@@ -1855,20 +1855,23 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 req = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone() if rid else None
                 params = db.loads(req["params"], {}) if req else post
                 author = (req["member_id"] if req else None) or p.member_id
+                # a job an agent asked for: its result, posted as it, is the agent's to wake for (PFE-21)
+                job = waking.job_for(conn, req) if req else None
                 if params.get("channel_id") or params.get("thread_id"):
                     cid = params.get("channel_id")
                     if params.get("thread_id"):
                         cid = board.message(conn, params["thread_id"])["channel_id"]
                     return board.announce(conn, asset_id=asset_id, version_id=version_id, author_id=author,
                                           channel_id=cid, thread_id=params.get("thread_id"),
-                                          text=params.get("text"), title=params.get("title"), caption=body.caption)
+                                          text=params.get("text"), title=params.get("title"), caption=body.caption,
+                                          job=job)
                 if req and req["kind"] in ("resolve_render", "resolve.render") and not deduped:
                     slug = conn.execute("SELECT p.slug FROM assets a JOIN projects p ON p.id = a.project_id "
                                         "WHERE a.id = ?", (asset_id,)).fetchone()["slug"]
                     cid = board.channel_for_project(conn, slug)
                     tid = board.series_thread(conn, cid, p.member_id, f"resolve:{slug}", "Resolve previews")
                     return board.announce(conn, asset_id=asset_id, version_id=version_id, author_id=author,
-                                          channel_id=cid, thread_id=tid, caption=body.caption)
+                                          channel_id=cid, thread_id=tid, caption=body.caption, job=job)
                 return None
         except board.BoardError as e:
             log.warning("couldn't post asset %s to the board: %s", asset_id, e)
@@ -2004,6 +2007,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                          (p.name, db.now(), row["id"]))
         return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (row["id"],)).fetchone(), p)
 
+    def job_kinds(conn, r) -> set[str]:
+        """Work an agent asks a machine for (waking.job_ended): core's request kinds but a ping, the extensions'
+        commands in the asker's workspace, and a split render's join."""
+        return (REQUEST_KINDS - {"node_ping"}) | {splits.JOIN} | ext_commands.kinds(
+            ctx.registry, conn, audit.workspace_of(conn, r["member_id"]))
+
     @app.patch("/api/requests/{rid}")
     def patch_request(rid: int, body: RequestPatch, p: Principal = Depends(viewer), conn=Depends(get_db)):
         r = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
@@ -2048,6 +2057,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             # a part of a render split across machines, its join, or a render cancelled (splits.py)
             with db.transaction(conn):
                 splits.after_update(conn, rid, media_url)
+        if body.status in ("done", "failed") and r["status"] != body.status:
+            # a job an agent asked for has ended: unless its result was posted for it, its machine says so, which
+            # wakes it (PFE-21)
+            with db.transaction(conn):
+                waking.job_ended(conn, rid, p.member_id, lambda: job_kinds(conn, r))
         row = conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone()
         if r["post_id"] and body.status in ("done", "failed", "cancelled") and r["status"] != body.status:
             # an extension's answer to a post: its slash command, or a tap on its buttons (ext_commands.py)

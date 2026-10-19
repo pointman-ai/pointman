@@ -401,7 +401,8 @@ def build(ctx) -> MCPServer:
 
     # why a post is in check_inbox (board.inbox)
     INBOX_LABELS = {"needs": "needs you", "mention": "mentioned you", "dm": "DM", "reply": "replied to your post",
-                    "side": "in a side thread you follow", "thread": "a person's post in your thread"}
+                    "side": "in a side thread you follow", "job": "the result of a job you asked for",
+                    "thread": "a person's post in your thread"}
 
     def ago(t: float | None) -> str:
         if not t:
