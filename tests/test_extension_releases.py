@@ -510,3 +510,40 @@ def test_a_profile_is_released_as_an_extension(gh):
     r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "loupe", "tag": "v0.4.0"}, headers=james)
     assert r.status_code == 400 and "permissions.rules: 'Bash(sudo rm:*)': nothing as another user" in \
         r.json()["error"]["message"], r.text
+
+
+def test_a_process_with_a_behaviour_keeps_its_skill_and_stays_a_process(gh):
+    """pointman-resolve's editing rules ship with it (James, thread 10399 [14550]): a process carrying a [behavior] is
+    packed with its skill file and folder, which its nodes add to every wake, and the workspace's list has it as a
+    process, its state its nodes', adding guidance. Not a behaviour an agent is granted."""
+    from messageboard.server import agent_extensions
+    from tests.test_behaviors import RESOLVE
+
+    c, james, fake = gh["client"], gh["james"], gh["fake"]
+    fake.releases["pointman-ai/pointman-cutter"] = {"v0.5.0": {
+        "extension.toml": RESOLVE.replace('id = "resolve"', 'id = "cutter"'), "pointman_resolve/__init__.py": "\n",
+        "SKILLS.md": "---\nname: resolve\n---\nKeep the timeline clean.\n", "skills/markers.md": "Markers.\n",
+        "skills/colours/blocks.md": "By block type.\n"}}
+    r = c.post("/v1/workspaces/ws_1/extensions", json={"repo": "cutter"}, headers=james)
+    assert r.status_code == 201, r.text
+    r = c.get("/v1/extensions/cutter/package", headers=james)
+    with tarfile.open(fileobj=io.BytesIO(r.content), mode="r:gz") as tar:
+        assert sorted(tar.getnames()) == ["SKILLS.md", "extension.toml", "pointman_resolve/__init__.py",
+                                          "skills/colours/blocks.md", "skills/markers.md"]
+        assert tar.extractfile("SKILLS.md").read() == b"---\nname: resolve\n---\nKeep the timeline clean.\n"
+
+    def listed() -> dict:
+        return {e["id"]: e for e in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()}["cutter"]
+
+    got = listed()
+    assert (got["kind"], got["runs_in"], got["adds"], got["state"], got["agents"]) == \
+        ("extension", "node", ["guidance"], "available", [])
+    hb = {"hostname": "studio", "extensions": [{"id": "cutter", "version": "0.5.0", "state": "running"}]}
+    assert c.post("/api/agent/heartbeat", json={"info": hb}, headers=gh["env"]["mac"]).status_code == 200
+    got = listed()
+    assert got["state"] == "ready" and [n["machine"] for n in got["nodes"]] == ["studio"]
+    conn = db.connect(gh["env"]["data"] / "board.db")
+    try:
+        assert "cutter" not in agent_extensions.behaviours(gh["env"]["app"].state.ctx.registry, conn, 1)
+    finally:
+        conn.close()

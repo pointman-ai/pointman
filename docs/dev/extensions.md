@@ -19,7 +19,7 @@ is a step some have, like a VS Code extension asking you to log in (MB-237, shap
 
 | `runs_in` | What it is | Signed in by | Day one |
 |---|---|---|---|
-| `node` | Its own process on a node: commands, agent tools, events, settings, outputs. Or an MCP server the node serves to its sessions ([below](#mcp-servers-through-the-node)). Or a behaviour: guidance, a `SKILL.md` the node adds to every run's prompt ([behaviors.md](behaviors.md)). Or an agent profile: who an agent is, which `/spawn` makes agents from ([below](#agent-profiles)) | Nothing, a vault secret it's granted, its accounts (MB-216), or OAuth once per person for an MCP server | Resolve, Blender, Open Design, Rota, Spacesheep, Karpathy rules (`jamescalam/pointman-karpathy`) |
+| `node` | Its own process on a node: commands, agent tools, events, settings, outputs. Or an MCP server the node serves to its sessions ([below](#mcp-servers-through-the-node)). Or a behaviour: guidance, a `SKILL.md` the node adds to every run's prompt ([behaviors.md](behaviors.md)); a process may carry one too. Or an agent profile: who an agent is, which `/spawn` makes agents from ([below](#agent-profiles)) | Nothing, a vault secret it's granted, its accounts (MB-216), or OAuth once per person for an MCP server | Resolve, Blender, Open Design, Rota, Spacesheep, Karpathy rules (`jamescalam/pointman-karpathy`) |
 | `core` | A service connected to the workspace once. GitHub's events (a PR opened, CI failed) arrive at core whether or not any node is on, so they can't belong to a node | The workspace's App install | GitHub |
 
 The manifest says which: `[run]`, `[behavior]`, `[client]` or `[agent]` is `node` (a behaviour or a profile
@@ -59,7 +59,8 @@ Each comes from its maker, checked against the sha-256 they publish, from the no
 
 **An entry's `kind` is open** (loupe, thread 10873 [11045]): a plain string in the spec, never an enum, so an app
 built before a new kind still loads the list and shows that entry as a plain row ("Update Pointman to manage
-this"). The kinds today: `extension`, `behaviour`, `mcp`, `client`, `profile`. The old
+this"). The kinds today: `extension`, `behaviour`, `mcp`, `client`, `profile`. A process that carries a
+`[behavior]` is an `extension`, with `guidance` in its `adds`. The old
 kinds (`extension`, `mcp`, `service`, and `login`, which went with Claude Design) are only in the
 old `…/integrations` paths, deprecated: neither the apps (MB-239) nor the CLI (MB-238) call them.
 
@@ -169,6 +170,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | | `open_with` | no | The app a Mac opens them in ("Open in Blender") |
 | | `preview` | no | The command that turns such a file into something every app can show (`blender.preview`) |
 | `client` | `npm` | for the `client` kind | npm's package for a coding client agents run on (`@openai/codex`). Nothing else: no `run`, behaviour, files, links, rules or settings. The node installs from its own table, which must agree (a test checks) |
+| `behavior` | `skill`, `clients`, `files` | for a behaviour | Guidance for agents ([behaviors.md](behaviors.md)): `skill`, the file in the package with it (`SKILL.md` if not said; frontmatter first), the `clients` it's written for (all three if not said), and `files`, other files or folders in the package agents read when a task needs them. Every run on a node with it installed gets the skill's body after its prompt. Alone, it's a behaviour (kind `behaviour`): no top-level `files`. A process may carry one (`[run]` beside it: pointman-resolve's editing rules, James, thread 10399 [14550]): still kind `extension`, started as any process, `guidance` in its `adds`, and core's package keeps the skill and its `files` (a compiled one's build gets the tag's where it has none). Never beside `[client]` or `[agent]` |
 | `mcp` | `url` | for the `mcp` kind | The MCP server's Streamable HTTP endpoint. The extension is its client, and sessions reach it with `mb mcp --server <id>` |
 | | `scopes`, `instructions` | no | The OAuth scopes to ask for; what sessions are told about it if the server says nothing |
 | `sessions` | `env` | for runs' hooks | The environment variables it may set on the agent runs its node starts (`CLAUDE_CODE_OAUTH_TOKEN`); the node drops any other, and never sets `MB_*`, `PATH` or `HOME` from one. With it, the node asks the extension before each run (`session.prepare`) and tells it how the run ended (`session.ended`). Rota picks each run's Claude account this way (thread 2255, MB-39) |

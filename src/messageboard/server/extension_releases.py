@@ -362,8 +362,7 @@ def fetch(installation: int | None, repo: str, tag: str | None = None) -> Releas
     if got.service:
         raise ReleaseError(f"{ext} has no [run], [behavior], [client] or [agent], so there's nothing for a node "
                            "to run")
-    packages = _builds(installation, repo, tag, assets, got, files["extension.toml"]) if got.binary \
-        else {"": pack(files)}
+    packages = _builds(installation, repo, tag, assets, got, files) if got.binary else {"": pack(files)}
     rel = Release(ext, repo, tag, commit, got.extension.version, files["extension.toml"].decode("utf-8"), packages)
     if got.agent is not None:            # what holding its upgrade (upgrades.py) asks the index, asked now
         rel.tier = publisher_tier(repo)
@@ -395,13 +394,23 @@ def build_name(ext: str, version: str, platform: str) -> str:
     return f"{ext}-{version}-{platform}.tar.gz"
 
 
+def guidance(files: dict[str, bytes], m: manifest.Manifest) -> dict[str, bytes]:
+    """Of a package's files, its [behavior]'s: the skill file and those under `files`, which agents read."""
+    if m.behavior is None:
+        return {}
+    wanted = [m.behavior.skill, *(f.rstrip("/") for f in m.behavior.files)]
+    return {k: v for k, v in files.items() if any(k == w or k.startswith(w + "/") for w in wanted)}
+
+
 def _builds(installation: int | None, repo: str, tag: str, assets: list, got: manifest.Manifest,
-            toml: bytes) -> dict[str, tuple[bytes, str]]:
+            tagged: dict[str, bytes]) -> dict[str, tuple[bytes, str]]:
     """A compiled extension's packages, one per platform its manifest lists, each from the release's
     asset for it: its files at its top, its extension.toml the tag's, and with the file [run] starts.
-    That stays executable, as does any file the asset marks so. With no installation, each from its
-    download link (a public repo's), which GitHub's hourly limit on its API doesn't count."""
-    e, run = got.extension, got.run.command[0]
+    That stays executable, as does any file the asset marks so. A [behavior]'s skill and files are the
+    tag's where the asset hasn't its own (thread 10399 [14550]): guidance isn't built. With no
+    installation, each from its download link (a public repo's), which GitHub's hourly limit on its API
+    doesn't count."""
+    e, run, toml = got.extension, got.run.command[0], tagged["extension.toml"]
     have = {a["name"]: a for a in assets if isinstance(a, dict) and isinstance(a.get("name"), str)
             and a.get("state", "uploaded") == "uploaded"}
     missing = [p for p in e.platforms if build_name(e.id, e.version, p) not in have]
@@ -441,6 +450,7 @@ def _builds(installation: int | None, repo: str, tag: str, assets: list, got: ma
             raise ReleaseError(f"{name}'s extension.toml isn't the one {tag} has: build it from the tag")
         if run not in files:
             raise ReleaseError(f"{name} has no {run}, which [run] starts")
+        files = guidance(tagged, got) | files
         out[platform] = pack(files, executable | {run})
     return out
 

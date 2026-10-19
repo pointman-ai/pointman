@@ -193,9 +193,16 @@ impl Manifest {
     }
 
     /// One the node runs as a process: not a behaviour, a profile or a service (no `[run]`). An MCP server
-    /// for sessions (`[mcp]`, Spacesheep) runs too, and sessions reach it through the node (mcp.rs).
+    /// for sessions (`[mcp]`, Spacesheep) runs too, and sessions reach it through the node (mcp.rs). So does one
+    /// with `[run]` and a `[behavior]` (pointman-resolve's editing rules, thread 10399 [14550]): a process, whose
+    /// guidance goes into every wake here as a behaviour's does (behaviors.rs).
     pub fn runs_here(&self) -> bool {
-        self.run.is_some() && self.behavior.is_none() && self.agent.is_none()
+        self.run.is_some() && self.agent.is_none()
+    }
+
+    /// A behaviour: a `[behavior]` and no process.
+    pub fn guidance_only(&self) -> bool {
+        self.behavior.is_some() && self.run.is_none()
     }
 
     /// `[settings]` as JSON Schema; none is an object with no properties.
@@ -417,6 +424,13 @@ mod tests {
     #[test]
     fn behaviours_and_profiles_dont_run_here_and_mcp_servers_do() {
         assert!(!manifest("[behavior]\nskill = \"SKILL.md\"\n").runs_here());
+        assert!(manifest("[behavior]\nskill = \"SKILL.md\"\n").guidance_only());
+        // a process that carries guidance is a process (pointman-resolve's editing rules, thread 10399 [14550])
+        let m = manifest(
+            "[run]\ncommand = [\"python\", \"-m\", \"x\"]\nruntime = \"python3.12\"\n\
+             [behavior]\nskill = \"SKILLS.md\"\nfiles = [\"skills\"]\n",
+        );
+        assert!(m.runs_here() && !m.guidance_only() && m.behavior.is_some());
         // a profile's tables are let through, the ones only core reads yet too
         let m = manifest(
             "[agent]\npersona = \"AGENT.md\"\nclients = [\"claude\"]\nskills = \"skills\"\n\

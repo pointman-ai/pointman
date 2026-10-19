@@ -23,15 +23,54 @@ skill = "SKILL.md"
 def test_a_behaviour_is_an_extension_with_guidance_and_no_process():
     m = parse(MANIFEST.format(clients=""))
     assert m.behavior.skill == "SKILL.md" and m.behavior.clients == ["claude", "codex", "gemini"]
-    assert not m.service                     # installed on nodes, unlike GitHub, which runs in core
+    assert not m.service and m.guidance_only          # installed on nodes, unlike GitHub, which runs in core
     with pytest.raises(ManifestError, match="guidance only"):
-        parse(MANIFEST.format(clients="") + '\n[run]\ncommand = ["python3", "x.py"]\nruntime = "python3.12"\n')
+        parse(MANIFEST.format(clients="") + '\n[[files]]\nextensions = [".md"]\n')
     with pytest.raises(ManifestError, match="skill"):
         parse(MANIFEST.format(clients="").replace('"SKILL.md"', '"../../.ssh/id.md"'))
     with pytest.raises(ManifestError, match="inside the package"):
         parse(MANIFEST.format(clients='files = ["../../.ssh"]'))
     with pytest.raises(ManifestError, match="clients"):
         parse(MANIFEST.format(clients='clients = ["cursor"]'))
+
+
+RESOLVE = """[extension]
+id = "resolve"
+name = "DaVinci Resolve"
+version = "0.5.0"
+publisher = "aurelio"
+summary = "Preview renders and stills of your Resolve timelines."
+platforms = ["macos-arm64"]
+
+[run]
+command = ["python", "-m", "pointman_resolve"]
+runtime = "python3.12"
+
+[behavior]
+skill = "SKILLS.md"
+files = ["skills"]
+"""
+
+
+def test_a_process_may_carry_a_behaviour_and_stays_a_process():
+    """pointman-resolve's editing rules ship with it (James, thread 10399 [14550]): a [behavior] beside [run] is
+    guidance its nodes add to every wake, and the extension is still a process. Not beside a client or a profile."""
+    from messageboard.cloud import marketplace
+
+    m = parse(RESOLVE)
+    assert m.run is not None and m.behavior.skill == "SKILLS.md" and m.behavior.files == ["skills"]
+    assert not m.guidance_only and not m.service
+    assert marketplace.kind_of(m, "pointman-ai/pointman-resolve")[0] == "process"
+    assert marketplace.kind_of(parse(MANIFEST.format(clients="")), "jamescalam/pointman-karpathy")[0] == "behavior"
+    # with [run], file types too (a behaviour alone may not have them)
+    typed = parse(RESOLVE + '\n[[files]]\nextensions = [".drp"]\nopen_with = "DaVinci Resolve"\n')
+    assert typed.files[0].extensions == [".drp"]
+    with pytest.raises(ManifestError, match="a client is its npm package only"):
+        parse(RESOLVE + '\n[client]\nnpm = "@openai/codex"\n')
+    with pytest.raises(ManifestError, match="a profile is an agent"):
+        parse(RESOLVE + '\n[agent]\npersona = "AGENT.md"\nclients = ["claude"]\ndescription = "Edits."\n')
+    with pytest.raises(ManifestError, match="inside the package"):
+        parse(RESOLVE.replace('files = ["skills"]', 'files = ["../skills"]'))
 
 
 def test_a_behaviours_rules_reach_every_run_and_are_checked_as_a_grant_is():

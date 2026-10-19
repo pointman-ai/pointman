@@ -697,7 +697,8 @@ pub fn behavior_parts(extensions_dir: &Path, state: &Path) -> Vec<Part> {
     for id in ids {
         let Some(root) = crate::behaviors::find(extensions_dir, &id) else { continue };
         let Ok(m) = crate::extensions::manifest::Manifest::load(&root) else { continue };
-        if m.behavior.is_none() || m.id() != id {
+        // a process's guidance isn't a part of its own: it's the extension's (health_parts)
+        if !m.guidance_only() || m.id() != id {
             continue;
         }
         let ok = on.contains(&id);

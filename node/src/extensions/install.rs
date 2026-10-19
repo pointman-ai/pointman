@@ -120,7 +120,7 @@ impl Extensions {
             String::new()
         };
         info!("{name} {version} installed from core in {}", dest.display());
-        if id == "resolve" || got.mcp.is_some() || got.behavior.is_some() || got.agent.is_some() {
+        if id == "resolve" || got.mcp.is_some() || got.guidance_only() || got.agent.is_some() {
             return Ok(format!("{name} {version} installed on {machine}{note}; {}", when_it_runs(&got, false)));
         }
         if !self.wanted().iter().any(|e| e == id) {
