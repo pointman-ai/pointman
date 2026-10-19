@@ -36,6 +36,8 @@ RUN_ENDED = "run_ended"
 # wakes every agent on its machine, not only resident ones (James, thread 649 [4328]: Rust-only)
 RUNS = "agent.run"
 FRESH = 600      # seconds: on an agent's first sight, posts older than this are a backlog
+# why a post is in an agent's inbox when it names the agent (board.inbox): never left behind with given-back posts
+NAMED = ("job", "needs", "mention", "dm", "reply")
 RUNS_PER_HOUR = 24   # the loop guard's default: runs an hour an agent's woken for by agents' posts (James, 1018 [9451])
 NAMESPACE = uuid.UUID("6f1c2a52-3a0e-4c7e-9a35-8b1f0d2a9e11")   # the waker's, so ids look alike
 OPEN = ("working", "idle", "blocked")
@@ -349,13 +351,20 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
         if row["given_back"]:
             # what a refused wake or prompt gave back goes with what woke it now: it doesn't wake it alone
             # (run_ended does, once), but the inbox moves past it with this one. The newest of it fill what's left
-            # of the prompt after what's new; older ones leave the inbox with it, still in their threads
+            # of the prompt after what's new, what names the agent first (a busy thread's posts give way to it);
+            # older ones leave the inbox, still in their threads. James's go-ahead [14209] left too soon (PFE-40): with
+            # fewer given back than room for, a negative start dropped the oldest (8 with room for 9 kept 1)
             room = PROMPT_ITEMS - len(items)
             back = [i for r, why in board.inbox(conn, m["id"], since=row["given_back"] - 1, limit=200, wakes=True)
                     if r["id"] <= row["last_id"] and r["id"] not in offered   # a channel's has had it
                     and (i := board.wake_item(conn, r, why, handle))
                     and not i.get("thanks") and not i.get("skip")] if room > 0 else []
-            items = back[len(back) - room:] + items if back else items
+            named = [i for i in back if i.get("why") in NAMED]
+            named = named[max(0, len(named) - room):]
+            rest = [i for i in back if i.get("why") not in NAMED]
+            spare = room - len(named)
+            kept = named + (rest[max(0, len(rest) - spare):] if spare > 0 else [])
+            items = sorted(kept, key=lambda i: i["id"]) + items
         # (not one its node said has ended, whose end hasn't reached core yet: wake_again)
         running = conn.execute("""SELECT id, status FROM agent_runs WHERE member_id = ?
                                   AND status IN ('running', 'cancelling') AND id <> ? ORDER BY id DESC LIMIT 1""",
