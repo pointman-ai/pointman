@@ -44,7 +44,9 @@ mod register;
 mod relay;
 mod reports;
 mod restarts;
+mod reveal;
 mod runs;
+mod secret_posts;
 mod secrets;
 mod sessions;
 mod settings_doc;
@@ -206,7 +208,19 @@ enum Cmd {
     },
     /// Same as /despawn: no more sessions; its posts stay
     Despawn { name: String },
-    /// Agents: register the ones that post under a name nothing wakes (as you); this node's wake.toml: add, list, remove, grant, revoke
+    /// Same as /agent: what an agent has, or add|remove an extension or MCP server (or a claude.ai connector), set
+    /// its notes, or the profile it's from (as you)
+    Agent {
+        /// Its name on the board
+        name: String,
+        #[arg(value_parser = ["add", "remove", "notes", "profile"])]
+        verb: Option<String>,
+        /// add|remove: the extension; notes: the text (none clears them); profile: its id, or none
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        rest: Vec<String>,
+    },
+    /// Agents: register the ones that post under a name nothing wakes (as you); move one here, restart, export
+    /// one; this node's wake.toml: add, list, remove
     Agents(AgentsArgs),
     /// This node: connected?, its agents and runs, the queue (--nodes: others', or all)
     Status {
@@ -223,6 +237,27 @@ enum Cmd {
     Tasks(cli::board::TasksArgs),
     /// The board as a Claude Code channel (Claude Code starts it; see README)
     Channel(cli::board::ChannelArgs),
+    /// Same as /pin: a link pinned to a thread's title bar, which agents see in read_thread (as you)
+    Pin {
+        /// https://… or pointman://…
+        link: String,
+        /// What to call it [default: from the link]
+        title: Vec<String>,
+        /// The thread's number
+        #[arg(long)]
+        thread: String,
+    },
+    /// Same as /unpin: a pinned link taken off a thread (as you)
+    Unpin {
+        /// The pinned link, or its title
+        #[arg(required = true)]
+        pin: Vec<String>,
+        /// The thread's number
+        #[arg(long)]
+        thread: String,
+    },
+    /// Same as /github: watch a PR's CI from a thread, and the result comes there with an @mention of you (as you)
+    Github(GithubArgs),
     // end P3
     // P1 (MB-330): extensions, cli/extensions.rs
     /// Add an extension, on every node or each --nodes names: `pointman add codex` is all agents need to run on
@@ -245,18 +280,6 @@ enum Cmd {
         #[command(flatten)]
         nodes: cli::nodes::NodesArg,
     },
-    /// Give agents an extension or an MCP server (or a claude.ai connector: "claude.ai Gmail")
-    Grant {
-        name: String,
-        #[arg(required = true, value_name = "HANDLE")]
-        handles: Vec<String>,
-    },
-    /// Take an extension or an MCP server (or a claude.ai connector) from agents
-    Revoke {
-        name: String,
-        #[arg(required = true, value_name = "HANDLE")]
-        handles: Vec<String>,
-    },
     /// Bring in your Claude Code MCP servers (~/.claude.json's own, not a project's) once, as MCP servers of the
     /// workspace's, leaving the board's own
     #[command(name = "import-mcp")]
@@ -268,6 +291,9 @@ enum Cmd {
     // end P1
     /// The server, for its admins: tokens and the catalogue of extensions, as you (serve, backups: where core is)
     Core(cli::core::CoreArgs), // MB-379
+    /// (tests/cli_mirror.rs) each command and its verbs, as JSON, to check against the slash commands
+    #[command(hide = true, name = "cli-tree")]
+    CliTree,
     #[command(external_subcommand)]
     Other(Vec<String>),
 }
@@ -475,6 +501,40 @@ enum MemberCmd {
 }
 
 #[derive(Args)]
+struct GithubArgs {
+    #[command(subcommand)]
+    cmd: GithubCmd,
+}
+
+#[derive(Subcommand)]
+enum GithubCmd {
+    /// When every check of the PR has finished, the result comes to the thread with an @mention of you
+    Watch {
+        /// The PR's link, owner/repo#123, or #123 in a PR's thread
+        pr: String,
+        /// The thread's number
+        #[arg(long)]
+        thread: String,
+    },
+    /// Stop watching a PR from the thread (none named: the one it watches)
+    Unwatch {
+        pr: Option<String>,
+        /// The thread's number
+        #[arg(long)]
+        thread: String,
+    },
+    /// The PRs watched from the thread
+    Watching {
+        /// The thread's number
+        #[arg(long)]
+        thread: String,
+    },
+    /// The github extension's own verbs (`/github add`), from core's table
+    #[command(external_subcommand)]
+    Other(Vec<String>),
+}
+
+#[derive(Args)]
 struct MachineArgs {
     #[command(subcommand)]
     cmd: MachineCmd,
@@ -493,6 +553,9 @@ enum MachineCmd {
     },
     /// Turn down the key a machine sent
     Reject { machine: String },
+    /// Same as /machine rename: what its sessions are called from now on (its node then reports under the new
+    /// name: its agent.toml's `name`), as you
+    Rename { old: String, new: String },
     /// This machine's key, to compare with what the apps show before approving it
     Fingerprint {
         /// This machine's key for secrets [default: the node's]
@@ -770,8 +833,26 @@ fn main() -> Result<()> {
             MachineCmd::List => cli::machine::list(&cli::board()?),
             MachineCmd::Approve { machine, fingerprint } => cli::machine::approve(&machine, fingerprint.as_deref()),
             MachineCmd::Reject { machine } => cli::machine::reject(&machine),
+            MachineCmd::Rename { old, new } => cli::slash::run_here(cli::slash::machine_rename(&old, &new)),
         },
         Cmd::Member(MemberArgs { cmd: MemberCmd::List }) => cli::member::list(&cli::board()?.core(None)?),
+        // thread 7431 [13755]: the slash commands, in the same words, through core's run as you (/member add|remove,
+        // /token and /pair make a token or a pairing, so they're the apps' alone: James, [13870])
+        Cmd::Agent { name, verb, rest } => cli::slash::run_here(cli::slash::agent(&name, verb.as_deref(), &rest)),
+        Cmd::Pin { link, title, thread } => cli::slash::run_here(cli::slash::pin(&link, &title, &thread)),
+        Cmd::Unpin { pin, thread } => cli::slash::run_here(cli::slash::unpin(&pin, &thread)),
+        Cmd::Github(GithubArgs { cmd }) => match cmd {
+            GithubCmd::Watch { pr, thread } => cli::slash::run_here(cli::slash::github("watch", Some(&pr), &thread)),
+            GithubCmd::Unwatch { pr, thread } => {
+                cli::slash::run_here(cli::slash::github("unwatch", pr.as_deref(), &thread))
+            }
+            GithubCmd::Watching { thread } => cli::slash::run_here(cli::slash::github("watching", None, &thread)),
+            GithubCmd::Other(args) => cli::slash::extension_here(&[vec!["github".to_string()], args].concat()),
+        },
+        Cmd::CliTree => {
+            println!("{}", cli::tree::of(&<Cli as clap::CommandFactory>::command()));
+            Ok(())
+        }
         // P2 (MB-331): setup and sessions (cli/setup.rs)
         Cmd::Init(a) => {
             let token = match a.token.as_deref() {
@@ -875,8 +956,6 @@ fn main() -> Result<()> {
         Cmd::Remove(a) => cli::extensions::remove(a),
         Cmd::List(a) => cli::extensions::list(a),
         Cmd::SignIn { name, nodes } => cli::extensions::sign_in(&name, &nodes.nodes),
-        Cmd::Grant { name, handles } => cli::extensions::grant(&name, &handles, true),
-        Cmd::Revoke { name, handles } => cli::extensions::grant(&name, &handles, false),
         // end P1
         Cmd::Core(a) => cli::core::run(a), // MB-379
         Cmd::ImportMcp { dry_run } => {
@@ -1327,6 +1406,14 @@ async fn run(a: RunArgs) -> Result<()> {
         machine: machine_name.clone(),
         claude_dir: moves::claude_dir(),
     });
+    // a secret shown on a person's device, signed there (reveal.rs)
+    let reveals = reveal::Reveals::new(reveal::Options {
+        allow_file: allow_file.clone(),
+        machine: machine_name.clone(),
+        vault: vault.clone(),
+        nonces: nonces.clone(),
+        joined: joined.clone(),
+    });
     let ctx = jobs::Ctx {
         name: cfg.name.into(),
         stream: stream.clone(),
@@ -1341,6 +1428,7 @@ async fn run(a: RunArgs) -> Result<()> {
         register: Some(register::Register::new(machine_name.clone(), stream.clone())),
         moves: Some(moves.clone()),
         mcp_servers: Some(mcp_servers.clone()),
+        reveals: Some(reveals),
     };
     tokio::spawn(jobs::run(ctx, cmd_rx));
     if takes_secrets {

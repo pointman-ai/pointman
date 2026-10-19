@@ -26,6 +26,9 @@ pub struct AddArgs {
     /// What it's for
     #[arg(long)]
     pub note: Option<String>,
+    /// Say it in this thread too, as `/secrets add NAME pointman://secret/NAME` (the thread's number)
+    #[arg(long)]
+    pub thread: Option<String>,
 }
 
 #[derive(clap::Args)]
@@ -38,21 +41,31 @@ pub struct WhoArgs {
 /// A new version of `name`: core says which machines to seal it to, with their approved keys; it's
 /// sealed here to each (the vault's v1 format, bound to the version's number) and only the sealed
 /// copies go back.
-/// `add`, once you approve it on your device. A value given on the command line never goes on the card.
+/// `add`, once you approve it on your device. A value given on the command line never goes on the card. Then it's
+/// said as /secrets add says it, by its pointer (`/secrets add NAME pointman://secret/NAME`; thread 7431 [13774]),
+/// in `--thread` if there's one.
 pub fn add(board: &super::Board, a: AddArgs) -> Result<()> {
+    let said = super::slash::secrets_add(&a.name, a.thread.as_deref())?;
     let value = value(a.value)?;
     if value.is_empty() {
         bail!("pointman secrets add: no value, so nothing stored");
     }
-    let card = Card::new(format!("Store a new version of the secret {}, sealed here", a.name), 2)
+    // core runs a card's /secrets add only when the card names it (`Run /secrets …`)
+    let card = Card::new(format!("Run /secrets add {}: a new version of it, its value sealed here", a.name), 3)
         .route("POST", "/v1/workspaces/{ws}/secrets")
         .route("PUT", "/v1/workspaces/{ws}/secrets/{secret}/seals")
+        .route("POST", "/v1/workspaces/{ws}/commands/run")
         .command(super::command_line_hiding(value.as_str()));
     let core = board.as_person(card)?;
     let core = &core;
     let ws = api::workspace(core)?;
     let access: Vec<&str> = a.access.iter().map(|h| h.trim_start_matches('@')).collect();
     println!("{}", store(core, &ws, &a.name, value, &access, a.note.as_deref())?);
+    let answer = super::slash::send(core, &said.text, said.thread.as_deref())
+        .map_err(|e| anyhow!("it's stored, but `{}` wasn't taken: {e:#}", said.text))?;
+    if said.thread.is_some() {
+        println!("{}", super::slash::said(&answer));
+    }
     Ok(())
 }
 

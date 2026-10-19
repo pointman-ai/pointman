@@ -157,7 +157,19 @@ pub fn verify(signed: &Value, op: &str, here: &Here, nonces: &Nonces) -> Result<
     verify_at(signed, op, here, nonces, now())
 }
 
+/// [`verify`] for a request the signer couldn't address to a machine, as a secret's reveal (core picks a machine
+/// that holds it, after the person's device signs; thread 7431 [13784]): `machine` left out or null is taken here,
+/// and one that names a machine must name this one. Its answer is sealed to a key in what was signed, so a payload
+/// replayed to another machine gives nothing away.
+pub fn verify_any_machine(signed: &Value, op: &str, here: &Here, nonces: &Nonces) -> Result<Signed, String> {
+    check(signed, op, here, nonces, now(), true)
+}
+
 pub fn verify_at(signed: &Value, op: &str, here: &Here, nonces: &Nonces, at: i64) -> Result<Signed, String> {
+    check(signed, op, here, nonces, at, false)
+}
+
+fn check(signed: &Value, op: &str, here: &Here, nonces: &Nonces, at: i64, any_machine: bool) -> Result<Signed, String> {
     let field = |k: &str| signed.get(k).and_then(Value::as_str).ok_or_else(|| format!("a signature without its {k}"));
     let fp = normalize(field("device")?);
     let device = here.devices.iter().find(|d| normalize(&d.fingerprint) == fp).ok_or_else(|| untrusted(here, &fp))?;
@@ -184,7 +196,8 @@ pub fn verify_at(signed: &Value, op: &str, here: &Here, nonces: &Nonces, at: i64
     if s("op") != Some(op) {
         return Err(format!("what {fp} signed isn't a {op}"));
     }
-    if s("machine") != Some(here.machine) {
+    let unaddressed = any_machine && payload.get("machine").is_none_or(Value::is_null);
+    if s("machine") != Some(here.machine) && !unaddressed {
         return Err(format!("what {fp} signed is for another machine, not {}", here.machine));
     }
     let Some(ws) = here.workspace else {

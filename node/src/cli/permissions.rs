@@ -13,6 +13,7 @@ use clap::{Args, Subcommand};
 use serde_json::{json, Value};
 
 use super::api::{self, Core};
+use super::slash::thread_ref;
 use crate::config;
 use crate::permissions::{self, FILE, LISTS};
 
@@ -127,12 +128,6 @@ fn connect(token: Option<&str>, as_agent: Option<&str>) -> Result<Core> {
         )
     };
     Core::new(&board.server, &token)
-}
-
-/// A thread as /v1 names it (thr_N), from its number as typed (4841, thr_4841, [4841]).
-fn thread_ref(t: &str) -> Result<String> {
-    let n = t.trim().trim_start_matches("thr_").trim_matches(|c| c == '[' || c == ']');
-    n.parse::<u64>().map(|n| format!("thr_{n}")).map_err(|_| anyhow!("--thread: a thread's number, like 4841"))
 }
 
 fn request(a: &AskArgs) -> Result<(Core, String, Value)> {

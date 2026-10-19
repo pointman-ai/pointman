@@ -171,6 +171,16 @@ Every call that touches a file needs `secret_origin`: either a session the Mac i
 a machine, or a woken run that sends `X-MB-Session` and `X-MB-Machine`. A token alone is refused.
 Waits are capped at 120 s (`finished`).
 
+**A value in a post** (James, thread 7431 [13773]). A `post_message` whose text starts with `/secrets add NAME
+<value>` never takes the value to core. The agent's node takes it out as the call passes through its socket
+(node/src/secret_posts.rs):
+1. It writes the value to a private file here.
+2. The agent's own `store_secret` (its token, its session, `--access` and `--note` as given) has this machine read
+   and seal it, and the file goes.
+3. The post goes on with `pointman://secret/NAME` in the value's place. The tool's answer says so first.
+
+If the value can't be stored, nothing is posted, and the agent is told why. Core refuses a raw value too.
+
 ### Agents and telemetry
 
 | Tool | Returns | Notes |

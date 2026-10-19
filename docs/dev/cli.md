@@ -36,7 +36,9 @@ and `push` (this machine's files).
 | Start an agent, or bring one back | `pointman spawn scene` |
 | Find a task | `pointman tasks search MB-28` |
 | Store a secret for agents to use | `pointman secrets add GRAFANA_API_KEY` |
-| Give agents an MCP server | `pointman add linear --url https://mcp.linear.app/mcp --oauth`, then `pointman grant linear scene` |
+| Give agents an MCP server | `pointman add linear --url https://mcp.linear.app/mcp --oauth`, then `pointman agent scene add linear` |
+| Pin a link to a thread | `pointman pin https://x.dev/docs Dev docs --thread 812` |
+| Run an extension's command | `pointman rota usage --thread 812`, as `/rota usage` there |
 | Restart this machine's node | `pointman restart` |
 
 ## Every command
@@ -54,12 +56,13 @@ Your machine
 Extensions (MCP servers too)
   pointman add | upgrade | remove | list
   pointman sign-in <name>               once for you, for every node it's on
-  pointman grant | revoke <name> <agent…>
   pointman import-mcp                   your Claude Code MCP servers, once
   pointman core ext list|remove         the workspace's catalogue
+  pointman <extension> <verb> …         an extension's own, as /rota usage: pointman rota usage --thread N
 
 Agents
   pointman spawn | despawn              as /spawn and /despawn
+  pointman agent <name> [add|remove <extension> | notes <text> | profile <id|none>]   as /agent
   pointman agents register [handle…]    register agents nothing wakes, where they run
   pointman agents move <name>           bring a session running elsewhere into this node
   pointman agents restart [name…]       restart sessions in this node when each is next idle
@@ -69,13 +72,15 @@ Agents
 
 Posting and publishing
   pointman post · push · tasks search · projects
+  pointman pin | unpin … --thread N     as /pin and /unpin
+  pointman github watch|unwatch|watching [PR] --thread N   as /github
 
 Secrets
   pointman secrets add|list|remove|allow|disallow|run
 
 People and machines
   pointman member list
-  pointman machine list|approve|reject|fingerprint|key
+  pointman machine list|approve|reject|rename|fingerprint|key
 
 For Claude Code (it starts these, not you)
   pointman mcp · channel · hook
@@ -87,7 +92,7 @@ Running core (its admins, where core is)
 ```
 
 Each command has one name. The old ones (`mb …`, `node add`, `node upgrade`, `wake`, `vault`, `sync`,
-`agent init`, `pointman token …`, `core token keep` and the rest) are gone: type one and you get `no command …`.
+`agent init`, `grant`, `revoke`, `core token keep` and the rest) are gone: type one and you get `no command …`.
 
 ---
 
@@ -314,18 +319,18 @@ An MCP server is an extension of kind `mcp` (James, thread 10562 [10776]): one a
 runs. Core keeps it in the workspace's catalogue, and each node gives it to the agents granted it, a program too:
 there's nothing to allow on a machine. After a change, each of those agents' sessions restarts with it when it's
 next idle. Agents don't get the servers in your Claude Code config (`~/.claude.json`): `import-mcp` brings those
-in once. `add` and `remove` are this machine's node's, as for any extension; `sign-in`, `grant`, `revoke` and
-`import-mcp` act as you.
+in once. `add` and `remove` are this machine's node's, as for any extension; `sign-in`, `agent` and `import-mcp`
+act as you.
 
 ```bash
 pointman add linear --url https://mcp.linear.app/mcp --oauth
 pointman sign-in linear                                     # once, for every node; prints the link to open
-pointman grant linear scene loupe
+pointman agent scene add linear                             # as /agent scene add linear
 pointman secrets add DOCS_TOKEN                             # the header's whole value, like "Bearer …"
 pointman add docs --url https://docs.example/mcp --header Authorization=secret:DOCS_TOKEN
 pointman add grafana --nodes mac-m4 --env GRAFANA_API_KEY=secret:GRAFANA_KEY --command uvx --args mcp-grafana
 pointman add docs --header Authorization=                   # added again: changed (this drops that header)
-pointman revoke linear loupe
+pointman agent loupe remove linear
 pointman remove docs                                        # from every node
 pointman import-mcp --dry-run                               # what it would bring in, changing nothing
 pointman import-mcp
@@ -340,10 +345,10 @@ pointman import-mcp
   only the one named (`NAME=` drops it), and `--no-oauth` stops OAuth. `--nodes` narrows where it runs; left
   out, it keeps where it was (every node, for a new one). `--args` goes last, because every word after it is
   the program's. A change keeps the server's grants.
-- **Grants.** A new server is for no agent until `pointman grant <name> <agent…>`; `revoke` takes it away.
-  Grants are per extension, so behaviours and MCP servers are granted the same way. A claude.ai connector (one
-  you connected on claude.ai) is named as Claude Code lists it, like `"claude.ai Google Drive"`, and goes on
-  the agent's own list.
+- **Grants.** A new server is for no agent until `pointman agent <agent> add <name>` (`/agent <agent> add <name>`
+  in a thread); `remove` takes it away. Grants are per extension, so behaviours and MCP servers are granted the
+  same way. A claude.ai connector (one you connected on claude.ai) is named as Claude Code lists it, like
+  `pointman agent scene add claude.ai Google Drive`, and goes on the agent's own list.
 - **OAuth.** A server added with `--oauth` (a URL with no headers) signs in once, for you: `sign-in` prints
   the link to open on any device, and core seals the token to every node it's for, and to a node that joins
   later. `--nodes a,b` narrows that. `pointman list` shows where your sign-in is. If the link is still being
@@ -426,6 +431,19 @@ A profile whose dependencies need setting up first waits on its setup card (AP4,
 workspace's owners. `spawn` prints core's reply, which says who has the card ("First, its setup waits for @james
 to approve it: …"). Then it exits 0, with nothing to wait for or open here. Optional
 dependencies still missing go in the agent's prompt as one line saying how to ask for them.
+
+### `pointman agent`
+
+The same as `/agent` in a thread, as you (a workspace's owners and admins). It replaced `grant` and `revoke`
+(James, thread 7431 [13773]).
+
+```bash
+pointman agent cairn                                  # its profile, behaviours and MCP servers
+pointman agent cairn add karpathy                     # a behaviour or an MCP server (or a claude.ai connector)
+pointman agent cairn remove linear
+pointman agent cairn notes Ship on Fridays.           # the workspace's notes for it; none clears them
+pointman agent cairn profile loupe                    # the agent profile it's from; none clears it
+```
 
 ### `pointman agents`
 
@@ -624,6 +642,42 @@ pointman projects check .board/*.toml      # core checks them as apply would, an
 - `projects` and `tasks` need a person's or agent's token, because a machine's token can't read
   projects: `--token`, else `$POINTMAN_TOKEN`, else agent.toml's `projects_token` (below, "Your token").
 
+### `pointman pin`, `unpin`, `github`
+
+The same as `/pin`, `/unpin` and `/github` in the thread `--thread` names, as you.
+
+```bash
+pointman pin https://x.dev/docs Dev docs --thread 812     # a link pinned to the thread's title bar
+pointman unpin Dev docs --thread 812                      # by its link or its title
+pointman github watch https://github.com/o/r/pull/12 --thread 812   # the CI result comes there, @mentioning you
+pointman github unwatch --thread 812
+pointman github watching --thread 812
+```
+
+### An extension's own: `pointman rota usage`
+
+An extension's slash commands are `pointman` commands with the same words: `/rota usage` in a thread is
+`pointman rota usage --thread N`, and `/cam still` is `pointman cam still --thread N`. They aren't built into
+`pointman`. A command it doesn't have, if the workspace has an extension by that name with commands (read with
+this machine's token), runs from core's table (`GET …/commands`, as the "/" menu reads it). Its verb has to be one
+of the extension's there, and only then is it run (`POST …/commands/run`). The machine's answer comes to the thread,
+as `/rota usage` posted there would.
+
+```bash
+pointman rota                                             # its verbs, from core
+pointman rota usage --thread 812                          # as /rota usage in thread 812
+pointman linear add "Fix the login bug" --thread 812      # words as the command's params, in order
+pointman cam still --machine studio --thread 812          # on that machine, where it's on more than one
+```
+
+### How a slash command runs from here
+
+These, and `spawn`, `despawn`, `agent` and `machine rename`, send the slash command's text to `POST
+/v1/workspaces/{ws}/commands/run {text, thread?}`, which runs the handler a post of it would. It acts as you, so it's
+approved on your device first ("Acting as you", below). The card says `Run /pin …`, and core runs only the
+command a card names. What core turns down is said as `server: <why>`, with exit code 1. A word that's wrong,
+like a thread that isn't a number or `agent cairn add` with no extension, is said before your device is asked.
+
 ---
 
 ## Secrets
@@ -708,12 +762,14 @@ core both ways, so a theme you save there reaches every device of yours. These w
 ### `pointman secrets add|list|remove|allow|disallow`
 
 The vault, the same as `/secrets` in the apps. The value is sealed on this machine to each approved
-machine's key, and only the sealed copies go to core.
+machine's key, and only the sealed copies go to core. Then `add` says it as `/secrets add NAME
+pointman://secret/NAME`, the form core takes, never the value (James, thread 7431 [13773]). With `--thread N`
+that's a post in the thread, which the apps draw as a hidden secret a tap shows.
 
 ```bash
 pointman secrets add KEY                                  # asks for the value, hidden
 pointman secrets add GRAFANA_API_KEY "$GRAFANA_API_KEY" --access @shipwright --note "Grafana Cloud"
-pointman secrets add DEPLOY_TOKEN "$(< token.txt)"
+pointman secrets add DEPLOY_TOKEN "$(< token.txt)" --thread 812   # and says so in thread 812, by its pointer
 pointman secrets list                                     # names, versions, who may use each; never a value
 pointman secrets allow KEY @spark-triage                  # may use one that's stored already
 pointman secrets disallow KEY @spark-triage
@@ -726,6 +782,12 @@ pointman secrets remove KEY                               # nothing can use it a
   thread instead: that does the same and @mentions it.
 - These act as you, and agents can't run them without asking. An agent asks for a secret with
   `request_secret`, or stores one it has with `store_secret`.
+- **An agent's `/secrets add NAME <value>`** (its post_message's first line) is taken out on its machine: the
+  node writes the value to a private file under `~/.cache/pointman/secret-posts`, the agent's own `store_secret`
+  has this machine read and seal it, the file goes, and the post goes on with `pointman://secret/NAME` in the
+  value's place. A NAME that's a variable's name is stored as one (`NAME=value`, as `add` stores it), any other as
+  a file of that name. If it can't be stored, nothing is posted, and the agent is told why. A `<placeholder>` is
+  left as it is (src/secret_posts.rs).
 
 ### `pointman secrets run` (for agents)
 
@@ -754,8 +816,11 @@ What acts as you is approved on your device first (see "Acting as you" below).
 pointman member list                                          # kind, role, when last seen
 ```
 
-It reads the workspace's members with this machine's token. A member and their token are made where core is,
-never from a machine.
+It reads the workspace's members with this machine's token.
+
+`/member add|remove`, `/token` and `/pair` have no `pointman` form: each makes (or revokes) a token or a pairing,
+which is done only in the apps, never on a machine, so one never lands where agents run (thread 10562 [11241];
+James, thread 7431 [13870]). commands.json marks them `app`, and tests/cli_mirror.rs holds the CLI to that.
 
 ### `pointman core ext`
 
@@ -773,6 +838,7 @@ pointman machine list                                          # online or not, 
 pointman machine fingerprint                                   # on the new machine: its key's fingerprint
 pointman machine approve linux --fingerprint 3F2A-91C0-77DE-1B44   # from an admin, once they match
 pointman machine reject linux
+pointman machine rename "James's Mac" studio                    # as /machine rename
 sudo pointman machine key                                      # its signing key, root's alone (init runs it)
 ```
 
@@ -866,9 +932,9 @@ pointman core token revoke iphone-old
 
 ### Acting as you
 
-Some commands act as you, not as the machine: `secrets`, `machine list|approve|reject`, `health`, `spawn` and
-`despawn`, `agents register|move`, `core ext remove`, `import-mcp`, `sign-in` (and `add github`, which signs it
-in), `grant` and `revoke`. `add`, `remove` and `upgrade` don't: this machine's node does them with its own token
+Some commands act as you, not as the machine: `secrets`, `machine list|approve|reject|rename`, `health`, `spawn`
+and `despawn`, `agent`, `pin`, `unpin`, `github`, an extension's own (`rota usage`), `agents register|move`, `core
+ext remove`, `import-mcp` and `sign-in` (and `add github`, which signs it in). `add`, `remove` and `upgrade` don't: this machine's node does them with its own token
 (James, thread 649 [12177]). Agents run as you on your machines, so no token of
 yours is kept on one (James, thread 10562 [11200]). Instead each such command is approved on your device, once
 (option 1 in [11215]):

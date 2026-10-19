@@ -1,5 +1,5 @@
 //! MCP servers as extensions (James, thread 10562 [10776]; the interface in [10785], [10804]): `pointman add <name>
-//! --url|--command`, `list`, `remove`, `sign-in`, `grant`, `revoke` and `import-mcp`, the real binary against a
+//! --url|--command`, `list`, `remove`, `sign-in`, `agent <handle> add|remove` and `import-mcp`, the real binary against a
 //! stand-in core, as tests/cli_secrets.rs does for the vault. Each test has its own HOME, so `import-mcp` reads a
 //! ~/.claude.json made here, never the person's. What matters most: a header's value never reaches core's record or
 //! the terminal, only a sealed secret.
@@ -166,7 +166,7 @@ fn add_a_url_and_a_program() {
     assert_eq!(
         text(&out.stdout),
         "Added linear: https://mcp.linear.app/mcp, OAuth, on all nodes, for no agents yet.\n\
-         No agent has it yet: pm grant linear <handle…>\n\
+         No agent has it yet: pm agent <handle> add linear\n\
          Sign in once for every node it's on: pm sign-in linear\n"
     );
     // --args goes last: it takes every word after it, those that start with - too
@@ -191,7 +191,7 @@ fn add_a_url_and_a_program() {
     assert_eq!(
         text(&out.stdout),
         "Added grafana: uvx mcp-grafana --debug, GRAFANA_API_KEY=secret:GRAFANA_KEY, on studio, for no agents yet.\n\
-         No agent has it yet: pm grant grafana <handle…>\n"
+         No agent has it yet: pm agent <handle> add grafana\n"
     );
     // a name the catalogue has for an extension isn't an MCP server's
     let out = pointman(&home, &["add", "rota", "--url", "https://x/mcp"], &[]);
@@ -264,13 +264,15 @@ fn listed_among_the_extensions_changed_granted_and_removed() {
         me(),
         (200, json!([rota(), docs()])),
         (200, docs()),
-        // grant, one that core turns down
+        // an agent given it, as /agent does it
         me(),
-        (200, json!({})),
-        (404, json!({"error": {"code": "not_found", "message": "no agent called nobody"}})),
-        // revoke a claude.ai connector
+        (200, json!({"reply": "**scene** has the linear MCP server now: its session restarts with it when idle."})),
+        // one that core turns down
         me(),
-        (204, Value::Null),
+        (400, json!({"error": {"code": "invalid_request", "message": "there's no agent @nobody here"}})),
+        // a claude.ai connector taken away
+        me(),
+        (200, json!({"reply": "**scene** no longer has claude.ai Gmail: its session restarts without it."})),
         // remove: from every node, so --nodes is refused before you're asked
         me(),
         (200, json!([docs()])),
@@ -298,18 +300,15 @@ fn listed_among_the_extensions_changed_granted_and_removed() {
         "Changed docs: https://docs.example/mcp, Authorization: secret:DOCS, X-Team: secret:TEAM, on all nodes, for \
          @scene, @loupe.\nEach agent it's for restarts with it when it's next idle.\n"
     );
-    let out = pointman(&home, &["grant", "linear", "@Scene", "nobody"], &[]);
-    assert_eq!(out.status.code(), Some(1));
-    assert_eq!(
-        text(&out.stdout),
-        "@scene has linear now: its session restarts with it when it's next idle\n@nobody: no agent called nobody\n"
-    );
-    let out = pointman(&home, &["revoke", "claude.ai Gmail", "scene"], &[]);
+    let out = pointman(&home, &["agent", "@scene", "add", "linear"], &[]);
     assert!(out.status.success(), "{}", text(&out.stderr));
-    assert_eq!(
-        text(&out.stdout),
-        "@scene no longer has claude.ai Gmail: its session restarts without it when it's next idle\n"
-    );
+    assert_eq!(text(&out.stdout), "scene has the linear MCP server now: its session restarts with it when idle.\n");
+    let out = pointman(&home, &["agent", "nobody", "add", "linear"], &[]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("server: there's no agent @nobody here"), "{}", text(&out.stderr));
+    let out = pointman(&home, &["agent", "scene", "remove", "claude.ai", "Gmail"], &[]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout), "scene no longer has claude.ai Gmail: its session restarts without it.\n");
     let out = pointman(&home, &["remove", "docs", "--nodes", "studio"], &[]);
     assert!(!out.status.success());
     assert!(text(&out.stderr).contains("an MCP server goes from every node"), "{}", text(&out.stderr));
@@ -325,10 +324,11 @@ fn listed_among_the_extensions_changed_granted_and_removed() {
             "GET /v1/workspaces/ws_1/extensions",
             "PUT /v1/workspaces/ws_1/extensions/docs",
             "GET /v1/me",
-            "PUT /v1/workspaces/ws_1/extensions/linear/agents/scene",
-            "PUT /v1/workspaces/ws_1/extensions/linear/agents/nobody",
+            "POST /v1/workspaces/ws_1/commands/run",
             "GET /v1/me",
-            "DELETE /v1/workspaces/ws_1/extensions/claude.ai%20Gmail/agents/scene",
+            "POST /v1/workspaces/ws_1/commands/run",
+            "GET /v1/me",
+            "POST /v1/workspaces/ws_1/commands/run",
             "GET /v1/me",
             "GET /v1/workspaces/ws_1/extensions",
             "GET /v1/me",
@@ -348,8 +348,10 @@ fn listed_among_the_extensions_changed_granted_and_removed() {
                "headers": {"Authorization": "secret:DOCS", "X-Team": "secret:TEAM"}, "nodes": "all"}),
         "the record whole, its grants left to core"
     );
-    assert_eq!(got[14].auth, format!("Bearer {TOKEN}"), "removed as this machine's node");
+    assert_eq!(got[15].auth, format!("Bearer {TOKEN}"), "removed as this machine's node");
     assert_eq!(got[6].auth, format!("Bearer {PERSON}"), "a grant is yours");
+    assert_eq!(got[6].body, json!({"text": "/agent scene add linear"}));
+    assert_eq!(got[10].body, json!({"text": "/agent scene remove claude.ai Gmail"}), "a connector's name as typed");
     std::fs::remove_dir_all(home).unwrap();
 }
 
@@ -457,7 +459,7 @@ fn import_seals_each_value_here_and_core_never_has_it() {
          pointman-channel: skipped, the board's own (every node gives it to its agents)\n\
          linear (from Linear): added, https://mcp.linear.app/mcp, Authorization: secret:MCP_LINEAR_AUTHORIZATION, on all nodes, for no agents yet\n\
          \x20 Stored MCP_LINEAR_AUTHORIZATION (version 1), sealed to studio. Core never had the value.\n\
-         \x20 No agent has it yet: pm grant linear <handle…>\n\
+         \x20 No agent has it yet: pm agent <handle> add linear\n\
          \x20 Its tools are mcp__linear__… now, not mcp__Linear__…\n\
          fs: skipped, the catalogue has one by that name already\n\
          old: skipped, it's sse, and core's servers are http or stdio\n\
@@ -530,7 +532,7 @@ fn import_says_what_core_refused_and_goes_on() {
     assert!(
         text(&out.stdout).contains(
             "web: added, https://web.example/mcp, no sign-in, on all nodes, for no agents yet\n  \
-             No agent has it yet: pm grant web <handle…>\n  If it signs in with OAuth: pm add web --oauth, then pm \
+             No agent has it yet: pm agent <handle> add web\n  If it signs in with OAuth: pm add web --oauth, then pm \
              sign-in web\n"
         ),
         "{}",
@@ -550,7 +552,8 @@ fn import_with_no_claude_json() {
     std::fs::remove_dir_all(home).unwrap();
 }
 
-/// The old commands are gone, with no aliases (James's rule): `mcp-servers`, `agents grant|revoke`, `agent`.
+/// The old commands are gone, with no aliases (James's rule): `mcp-servers`, `agents grant|revoke`, and `grant`
+/// and `revoke`, which `agent <handle> add|remove` replaced (thread 7431 [13773]).
 #[test]
 fn the_old_commands_are_gone() {
     let core = Core::start(vec![]);
@@ -559,7 +562,8 @@ fn the_old_commands_are_gone() {
         &["mcp-servers", "list"][..],
         &["agents", "grant", "scene", "linear"],
         &["agents", "revoke", "scene", "linear"],
-        &["agent", "scene", "add", "terse"],
+        &["grant", "linear", "scene"],
+        &["revoke", "linear", "scene"],
         &["list", "--all"],
     ] {
         let out = pointman(&home, args, &[]);

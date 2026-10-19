@@ -538,11 +538,13 @@ pub(crate) const APP_LABEL: &str = "ai.aurelio.pointman.node";
 /// the vault's, wakes, terminals and agents' questions, devices and permissions, then spawning agents,
 /// health checks and extension installs from the apps. `--kinds all` is these, so a build with a new kind
 /// takes it once it runs, with no service file to change (thread 6653 [7761]).
-pub(crate) const NODE_KINDS: [&str; 24] = [
+pub(crate) const NODE_KINDS: [&str; 25] = [
     "node_ping",
     "secret_read",
     "secret_save",
     "secret_reseal",
+    // a secret shown on a person's device (thread 7431 [13773])
+    "secret.reveal",
     "agent.wake",
     "agent.prompt",
     "agent.stop",
@@ -1280,7 +1282,7 @@ pub struct Agents<'a> {
 }
 
 /// `pointman agents add|list|remove` (cmd_wake): which agents this machine starts a session for when they're
-/// mentioned, in wake.toml. What an agent gets is `pointman grant` (thread 10562 [10781]).
+/// mentioned, in wake.toml. What an agent gets is `pointman agent <name> add` (thread 7431 [13773]).
 pub fn agents(a: &Agents, path: &Path, home: &Path, out: &mut dyn Write) -> Result<()> {
     let mut cfg = load_wake(path, home)?;
     if a.action == "list" {
@@ -1423,16 +1425,7 @@ pub fn run_command(core: &Core, text: &str) -> Result<String> {
 /// [`run_command`], core's answer whole (CommandResult): its `reply`, and a spawn's `setup` {approval, for} when it
 /// waits on its setup card (AP4, MB-402).
 pub fn command(core: &Core, text: &str) -> Result<Value> {
-    let ws = api::workspace(core)?;
-    let path = format!("/v1/workspaces/{ws}/commands/run");
-    core.post(&path, &json!({"text": text})).map_err(|e| {
-        // api::Core's "POST <path>: <status> <why>"
-        let said = e.to_string();
-        match said.strip_prefix(&format!("POST {path}: ")).and_then(|r| r.split_once(' ')) {
-            Some((status, why)) if status.len() == 3 && status.starts_with('4') => anyhow!("server: {why}"),
-            _ => e,
-        }
-    })
+    super::slash::send(core, text, None)
 }
 
 /// `pointman despawn <name>` (cmd_despawn): the same as /despawn, as you. Its posts stay.

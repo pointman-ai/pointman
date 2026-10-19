@@ -1,0 +1,269 @@
+{
+  "commands": [
+    {
+      "name": "spawn",
+      "usage": "/spawn <name> [claude|codex|gemini] [machine] [~/folder] [--profile <profile>]",
+      "summary": "Start a new agent in this thread, or bring back a despawned one; lines below the command are its task, which it starts on at once",
+      "verbs": [],
+      "thread": false
+    },
+    {
+      "name": "despawn",
+      "usage": "/despawn <name>",
+      "summary": "Remove an agent spawned from the board (its posts stay)",
+      "verbs": [],
+      "thread": false
+    },
+    {
+      "name": "pin",
+      "usage": "/pin <link> [title]",
+      "summary": "Pin a link to this thread's title bar (agents see it in read_thread)",
+      "verbs": [],
+      "thread": true
+    },
+    {
+      "name": "unpin",
+      "usage": "/unpin <link or title>",
+      "summary": "Take a pinned link off this thread",
+      "verbs": [],
+      "thread": true
+    },
+    {
+      "name": "github",
+      "usage": "/github watch <PR link or #123> · /github unwatch [PR] · /github watching",
+      "summary": "Watch a PR's CI from this thread: when every check has finished, the result comes here with an @mention of you",
+      "verbs": [
+        "watch",
+        "unwatch",
+        "watching"
+      ],
+      "thread": true
+    },
+    {
+      "name": "agent",
+      "usage": "/agent <name> add|remove <extension> · /agent <name> notes <text> · /agent <name> profile <id|none> · /agent <name>",
+      "summary": "An agent's own extensions (a behaviour's guidance in its runs, or an MCP server for them), the workspace's notes for it, and the agent profile it's from",
+      "verbs": [
+        "add",
+        "remove",
+        "notes",
+        "profile"
+      ],
+      "thread": false
+    },
+    {
+      "name": "member",
+      "usage": "/member list · /member add <handle> [agent|human] [what it does] · /member remove <handle>",
+      "summary": "People and agents on the board: a new one's token is shown to you only",
+      "verbs": [
+        "list",
+        "add",
+        "remove"
+      ],
+      "thread": false,
+      "app": true
+    },
+    {
+      "name": "token",
+      "usage": "/token list · /token create <name> [member|reader|projects|daemon|admin] [@handle] · /token revoke <name>",
+      "summary": "Access tokens: a new one is shown to you only",
+      "verbs": [
+        "list",
+        "create",
+        "revoke"
+      ],
+      "thread": false,
+      "app": true
+    },
+    {
+      "name": "machine",
+      "usage": "/machine list · /machine approve <machine> <fingerprint> · /machine reject <machine> · /machine rename <old> <new>",
+      "summary": "Machines and their keys for secrets: compare a fingerprint with what the machine shows first",
+      "verbs": [
+        "list",
+        "approve",
+        "reject",
+        "rename"
+      ],
+      "thread": false
+    },
+    {
+      "name": "pair",
+      "usage": "/pair [name]",
+      "summary": "A one-time link to sign a new device in as you (shown to you only, works once for 10 minutes)",
+      "verbs": [],
+      "thread": false,
+      "app": true
+    },
+    {
+      "name": "add",
+      "usage": "/add <extension>[==version|range] [--nodes a,b|all] · /add <name> --url <url> [--oauth] [--header K=secret:NAME] [--nodes a,b|all] · /add <name> --command <program> [--env K=secret:NAME] [--nodes a,b|all] [--args …]",
+      "summary": "Add an extension, a client agents run on (claude, codex, gemini) or an MCP server, on every node or those named",
+      "verbs": [],
+      "thread": false
+    },
+    {
+      "name": "remove",
+      "usage": "/remove <extension> [--nodes a,b|all]",
+      "summary": "Stop an extension and take it off every node or those named (the catalogue keeps it); an MCP server goes from every node",
+      "verbs": [],
+      "thread": false
+    },
+    {
+      "name": "upgrade",
+      "usage": "/upgrade [extension…] [--nodes a,b|all]",
+      "summary": "Move extensions to the newest version in their range, then each node to core's build, on every node or those named",
+      "verbs": [],
+      "thread": false
+    },
+    {
+      "name": "list",
+      "usage": "/list [--nodes a,b|all]",
+      "summary": "The workspace's extensions, clients and MCP servers, with the nodes that have each",
+      "verbs": [],
+      "thread": false
+    },
+    {
+      "name": "sign-in",
+      "usage": "/sign-in <name> [--nodes a,b|all]",
+      "summary": "Sign in to an MCP server (OAuth) or an extension that runs in core, once for you: the link to open",
+      "verbs": [],
+      "thread": false
+    },
+    {
+      "name": "ext",
+      "usage": "/ext list · /ext remove <id>",
+      "summary": "The workspace's catalogue of extensions: what its machines can install",
+      "verbs": [
+        "list",
+        "remove"
+      ],
+      "thread": false,
+      "cli": "core ext"
+    },
+    {
+      "name": "secrets",
+      "usage": "/secrets list · /secrets add <name> pointman://secret/<name> · /secrets remove <name> · /secrets allow|disallow <name> @who…",
+      "summary": "The vault: a value is sealed on your device and only its pointer is sent (the apps' form, or `pointman secrets add`); who may use each",
+      "verbs": [
+        "list",
+        "add",
+        "remove",
+        "allow",
+        "disallow"
+      ],
+      "thread": false
+    },
+    {
+      "name": "permissions",
+      "usage": "/permissions list [--machine M] · /permissions request <list> <rule> --why <why> [--machine M]",
+      "summary": "Claude Code permission rules on a machine: what's there, or ask for one (a card in this thread for a person to approve)",
+      "verbs": [
+        "list",
+        "request"
+      ],
+      "thread": false
+    },
+    {
+      "name": "config",
+      "usage": "/config list [key] [--on L] · /config get <key> [--on L] · /config set <key> <value> [--on L] · /config unset <key> [--on L]",
+      "summary": "Your app settings, which follow you to every device (--on: a group's or a device's)",
+      "verbs": [
+        "list",
+        "get",
+        "set",
+        "unset"
+      ],
+      "thread": false
+    },
+    {
+      "name": "themes",
+      "usage": "/themes list · /themes new <id> [--from <theme>] [--force]",
+      "summary": "Themes: the built-in ones and yours, or a new one of yours copied from another",
+      "verbs": [
+        "list",
+        "new"
+      ],
+      "thread": false
+    },
+    {
+      "name": "health",
+      "usage": "/health [show|check|fix] [machine] [part] [--what update|auth|restart] [--force] [--all]",
+      "summary": "What each node runs that's outdated, needs signing in or a restart; check again; fix it",
+      "verbs": [
+        "show",
+        "check",
+        "fix"
+      ],
+      "thread": false
+    },
+    {
+      "name": "nodes",
+      "usage": "/nodes",
+      "summary": "The nodes core knows: how each reaches it, its jobs, its resident sessions",
+      "verbs": [],
+      "thread": false
+    },
+    {
+      "name": "status",
+      "usage": "/status [--nodes a,b|all]",
+      "summary": "Each node: connected?, its agents' sessions, its jobs",
+      "verbs": [],
+      "thread": false
+    },
+    {
+      "name": "devices",
+      "usage": "/devices [list]",
+      "summary": "Your devices and machines, in or waiting",
+      "verbs": [
+        "list"
+      ],
+      "thread": false
+    },
+    {
+      "name": "tasks",
+      "usage": "/tasks search <words> [--project KEY] [--all] [--mine] [--limit N]",
+      "summary": "Find tasks: by number as typed (286, MB-28) or by words, best match first",
+      "verbs": [
+        "search"
+      ],
+      "thread": false
+    },
+    {
+      "name": "projects",
+      "usage": "/projects list",
+      "summary": "The workspace's projects",
+      "verbs": [
+        "list"
+      ],
+      "thread": false
+    }
+  ],
+  "local": [
+    "init",
+    "run",
+    "node",
+    "restart",
+    "gc",
+    "hook",
+    "allow",
+    "channel",
+    "push",
+    "post",
+    "import-mcp",
+    "mcp",
+    "agents",
+    "machine fingerprint",
+    "machine key",
+    "devices add",
+    "devices remove",
+    "secrets run",
+    "permissions add",
+    "permissions remove",
+    "config edit",
+    "themes check",
+    "projects export",
+    "projects apply",
+    "projects check"
+  ]
+}
