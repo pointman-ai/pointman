@@ -1190,6 +1190,19 @@ CREATE TABLE IF NOT EXISTS extension_holds (
     PRIMARY KEY (workspace_id, ext, version)
 );
 
+-- the iroh endpoints our relays let through (relays.py; PFE-33, thread 13661 [14107]): a node's, for its machine, or
+-- an app's, for its device, each refreshed as it asks for the relay list; a relay's access check reads seen_at
+CREATE TABLE IF NOT EXISTS iroh_endpoints (
+    endpoint_id text PRIMARY KEY,
+    workspace_id bigint NOT NULL,
+    machine text,
+    device_id bigint,
+    seen_at double precision NOT NULL,
+    CHECK ((machine IS NULL) <> (device_id IS NULL))
+);
+CREATE INDEX IF NOT EXISTS iroh_endpoints_machine ON iroh_endpoints(workspace_id, machine);
+CREATE INDEX IF NOT EXISTS iroh_endpoints_device ON iroh_endpoints(workspace_id, device_id);
+
 -- columns added after a table was first made, for databases made before them (a column goes in its
 -- table above, in SQLite's order, and here)
 ALTER TABLE uploads ADD COLUMN IF NOT EXISTS workspace_id bigint;

@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, relays, routing, schema, search, sessions, settings, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -167,6 +167,11 @@ class NotePatch(BaseModel):
 
 class NoteSynced(BaseModel):
     info: dict[str, Any] | None = None
+
+
+class RelayIn(BaseModel):
+    """An iroh endpoint registering for our relays (relays.py): a node's, as it asks for the list."""
+    endpoint_id: str = Field(min_length=64, max_length=64)
 
 
 class DeliveryIn(BaseModel):
@@ -2138,6 +2143,19 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return request_out(row, p, conn)
 
     # ------------------------------------------------------------ deliveries (deliveries.py)
+
+    @app.post("/api/relays")
+    def node_relays(body: RelayIn, p: Principal = Depends(node_only), conn=Depends(get_db)):
+        """The relays this node's iroh endpoint uses, `{relays: [{url, quic_port}]}`, and its endpoint registered for
+        its machine, so they let it through (relays.py). The node asks at its start and every 6 h."""
+        machine = node_binding.machine_of(conn, p.token_id)
+        if not machine:
+            raise HTTPException(409, "this node's token doesn't speak for a machine yet: connect its node first")
+        try:
+            relays.register(conn, body.endpoint_id, audit.workspace_of(conn, p.member_id), machine=machine)
+        except relays.Refused as e:
+            raise HTTPException(e.status, str(e)) from None
+        return {"relays": relays.listed()}
 
     @app.post("/api/deliveries")
     def start_delivery(body: DeliveryIn, p: Principal = Depends(node_only), conn=Depends(get_db)):

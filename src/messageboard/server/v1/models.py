@@ -2520,3 +2520,17 @@ class RecallOut(BaseModel):
     notes: list[RecallNoteOut] = Field([], description="the board's notes to lead with, best first")
     hits: list[RecallHitOut]
     unanswered: list[str] = Field([], description="lanes the search service didn't answer: words alone")
+
+
+class RelayIn(BaseModel):
+    """An iroh endpoint registering for our relays: the app's own (`endpoint.id()`)."""
+    endpoint_id: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
+
+
+class RelayOut(BaseModel):
+    url: str
+    quic_port: int | None = Field(None, description="its QUIC address discovery's UDP port; none when it has none")
+
+
+class RelaysOut(BaseModel):
+    relays: list[RelayOut]
