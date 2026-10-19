@@ -115,8 +115,9 @@ def test_the_list_comes_from_core_s_env(monkeypatch):
 
 
 def access(c, endpoint: str | None, token: str | None = TOKEN):
-    """iroh-relay's access.http, as it asks: a POST with the endpoint's ID in a header and the relays' token."""
-    headers = {"X-Iroh-Endpoint-Id": endpoint} if endpoint is not None else {}
+    """iroh-relay's access.http, as it asks: a POST with the endpoint's ID in `X-Iroh-NodeId` (iroh-relay 1.3.0's
+    main.rs, whatever its docs say) and the relays' token."""
+    headers = {"X-Iroh-NodeId": endpoint} if endpoint is not None else {}
     if token is not None:
         headers["Authorization"] = f"Bearer {token}"
     return c.post("/v1/relay/access", headers=headers)

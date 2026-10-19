@@ -36,11 +36,12 @@ def app_relays(body: RelayIn, w: Workspace = Depends(workspace), p=Depends(calle
 @router.post("/relay/access", response_class=PlainTextResponse, include_in_schema=False)
 def relay_access(request: Request, c: sqlite3.Connection = Depends(conn)):
     """iroh-relay's access check (its `access.http`, PFE-32): `true` for an endpoint registered in the last week
-    (`X-Iroh-Endpoint-Id`), else `false`, which the relay takes as no. Only with the relays' token
-    (`Authorization: Bearer`, RELAY_ACCESS_TOKEN): without it, 401, so nobody else can ask which endpoints are ours."""
+    (`X-Iroh-NodeId`, the header iroh-relay 1.3.0 sends, though its docs say `X-Iroh-Endpoint-Id`), else `false`,
+    which the relay takes as no. Only with the relays' token (`Authorization: Bearer`, RELAY_ACCESS_TOKEN): without
+    it, 401, so nobody else can ask which endpoints are ours."""
     auth = request.headers.get("authorization", "")
     if not relays.token_ok(auth.removeprefix("Bearer ").strip() if auth.startswith("Bearer ") else None):
         limited(("relay-access", request.client.host if request.client else "?"), 1.0, 20, "relay access checks")
         raise ApiError(401, "unauthenticated", "a relay's access check, with the relays' token")
-    endpoint = (request.headers.get("x-iroh-endpoint-id") or "").strip()
+    endpoint = (request.headers.get("x-iroh-nodeid") or "").strip()
     return PlainTextResponse("true" if relays.allowed(c, endpoint) else "false")
