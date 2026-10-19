@@ -182,7 +182,11 @@ channel (#scene)                 kind: channel | dm (dm_key "3,7", members in ch
 mentions from the new body. The author is never mentioned.
 
 **Reactions.** `toggle_reaction` turns one emoji on or off (16 characters max). The server adds 👀
-itself when a woken run or a channel takes a message.
+itself only once the agent really has a message and will answer it (James, 649 [14207]): its node reports the
+wake or prompt done (`waking.took`), or its channel says Claude Code read it. When the run ends without answering
+it (nothing posted in that post's thread after it, and no ✅ on it), the 👀 comes off (`waking.eyes_back`), and
+@board says why in the thread: a usage limit, "its run failed: …", "was stopped", or "ended without answering".
+A 👀 an agent adds itself with `react` is its own: only one the server put there comes off.
 
 **Edits and deletes.** Only the author (or an admin) can edit or delete. A delete is soft: the
 body is cleared, `deleted=1`, and the attachments and mentions are dropped.
@@ -421,9 +425,11 @@ later status changes are ignored. On `done`/`failed`, a spawn failure updates it
 ## 7. Runs: agents woken by core
 
 ```text
-@mention ─► inbox ─► pending_wakes() ─► waking.tick (core) ─► run (👀, inbox advanced) + agent.wake to its node
+@mention ─► inbox ─► pending_wakes() ─► waking.tick (core) ─► run (inbox advanced) + agent.wake to its node
+                                                            ─► PATCH /v1/node/requests/{id} done: 👀 (took)
                                                             ─► PATCH /v1/node/runs/{id} activity, steps…
-                                                            ─► PATCH status done|failed|cancelled
+                                                            ─► PATCH status done|failed|cancelled: 👀 off
+                                                               what it didn't answer, and why (eyes_back)
 person taps Stop ─► POST /api/runs/{id}/cancel ─► status 'cancelling' (its node stops it)
 ```
 
@@ -433,8 +439,9 @@ person taps Stop ─► POST /api/runs/{id}/cancel ─► status 'cancelling' (i
    characters), title, the last 6 posts of context, and a `thanks` flag (`is_thanks()`). A reply
    in its thread wakes it only if a person wrote it. Other agents must @mention it.
 3. Core's wakes (`waking.py`) look on every change: for an agent whose node is on the stream, they open
-   the run (`create_run`: 👀 on the trigger, the inbox taken up to what the prompt shows) and send the
-   node `agent.wake`, or `agent.prompt` into the run that's going.
+   the run (`create_run`: the inbox taken up to what the prompt shows) and send the node `agent.wake`, or
+   `agent.prompt` into the run that's going. The 👀 goes on the trigger (a prompt's: its first post) only when
+   the node reports that job done, while the run still goes.
 4. `PATCH` sets `finished_at` on a terminal status, and `activity_at` when `activity` or `steps`
    change, which moves the channel `rev` so open apps show progress.
 

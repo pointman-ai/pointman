@@ -185,6 +185,34 @@ def limited(conn, run, limit: dict) -> int | None:
     return _say(conn, me, run["channel_id"], run["thread_id"], m["handle"], "usage_limit", text, now)
 
 
+def unanswered(conn, run, posts: list[int]) -> list[int]:
+    """A run ended without answering these posts, and their 👀 came off (waking.eyes_back): said in each one's
+    thread, why in its words, so a 👀 gone isn't a silence either (James, 649 [14207]). A run at a limit is said by
+    limited(), and a spawned agent that never got going by its spawn's own word (spawning.never_started, which
+    drops it first). The posts made."""
+    m = conn.execute("SELECT handle, despawned_at FROM members WHERE id = ?", (run["member_id"],)).fetchone()
+    me = thread_status.board_member(conn)
+    if m is None or me is None or m["despawned_at"]:
+        return []
+    h = m["handle"]
+    if run["status"] == "failed":
+        # its words in code, so nothing in them @mentions anyone
+        error = " ".join((run["error"] or "").split())[:300].replace("`", "'")
+        why, text = "run_failed", (f"`@{h}`'s run failed" + (f": `{error}`" if error else "")
+                                   + ", so nothing answered this. Mention it again to try once more.")
+    elif run["status"] == "cancelled":
+        why, text = "run_stopped", f"`@{h}`'s run was stopped before it answered this."
+    else:
+        why, text = "no_answer", f"`@{h}`'s run ended without answering this."
+    made, now = [], db.now()
+    threads = {r["root"]: r["channel_id"] for r in conn.execute(
+        "SELECT COALESCE(thread_id, id) AS root, channel_id FROM messages WHERE id = ANY(?) ORDER BY id", (posts,))}
+    for root, channel_id in threads.items():
+        if (post := _say(conn, me, channel_id, root, h, why, text, now)) is not None:
+            made.append(post)
+    return made
+
+
 def worked(conn, member_id: int) -> None:
     """A run of the agent's worked: it isn't out of usage, and a limit it hits after this is told again."""
     if conn.execute("DELETE FROM agent_limits WHERE member_id = ?", (member_id,)).rowcount:

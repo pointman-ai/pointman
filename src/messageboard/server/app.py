@@ -2102,7 +2102,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         if r["kind"].startswith("agent.") and body.status in ("done", "failed", "cancelled"):
             # a finished wake keeps no prompt (it can quote posts and DMs): only what it was for
             kept = {k: v for k, v in (db.loads(r["params"], {}) or {}).items() if k in ("run_id", "handle", "thread")}
-            conn.execute("UPDATE requests SET params = ? WHERE id = ?", (db.dumps(kept), rid))
+            with db.transaction(conn):      # (the writer lock first, as the waker takes it: a 👀 alone deadlocked)
+                if r["kind"] in ("agent.wake", "agent.prompt") and body.status == "done" and r["status"] != "done" \
+                        and (eyed := waking.took(conn, r)):
+                    kept["eyes"] = eyed     # its session has the post: 👀 now, off again if its run ends unanswered
+                conn.execute("UPDATE requests SET params = ? WHERE id = ?", (db.dumps(kept), rid))
         if r["kind"] in ("agent.wake", "agent.prompt") and body.status == "failed" and r["status"] != "failed":
             with db.transaction(conn):
                 waking.give_back(conn, r)         # refused: its posts aren't lost (waking.py)
@@ -3603,9 +3607,13 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
             with db.transaction(conn):        # what its node refused while it went: the agent's next wake
                 run = conn.execute("SELECT * FROM agent_runs WHERE id = ?", (rid,)).fetchone()
                 waking.run_ended(conn, run)
+                # a 👀 on what it didn't answer comes off, and the thread is told why (James, 649 [14207])
+                unanswered = waking.eyes_back(conn, run) if r["status"] not in ("done", "failed", "cancelled") else []
                 if limit:
                     unheard.limited(conn, run, limit)     # out of usage: kept until it resets, and said in the thread
-                elif fields["status"] == "done":
+                elif unanswered:
+                    unheard.unanswered(conn, run, unanswered)
+                if fields["status"] == "done" and not limit:
                     unheard.worked(conn, r["member_id"])
         return one_run(conn, rid)
 

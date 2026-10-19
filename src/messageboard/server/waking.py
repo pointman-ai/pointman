@@ -157,13 +157,12 @@ def wakeable(conn) -> tuple[set[str], set[str]]:
 
 
 def create_run(conn, member_id: int, trigger: dict, session_id: str, taken_through: int | None) -> int:
-    """A run: 👀 from the agent on the post that woke it, and what it was given taken from its inbox."""
+    """A run, and what it was given taken from its inbox. Its 👀 comes once its node says the session has the post
+    (took), not now: a queued run that failed or hit a limit left one on posts nobody answered (James, 649 [14207])."""
     rid = conn.execute("""INSERT INTO agent_runs (member_id, channel_id, thread_id, trigger_message_id, status,
                           session_id, started_at) VALUES (?, ?, ?, ?, 'running', ?, ?) RETURNING id""",
                        (member_id, trigger["channel_id"], trigger.get("root") or trigger["thread_id"] or trigger["id"],
                         trigger["id"], session_id, db.now())).fetchone()[0]
-    conn.execute("INSERT INTO reactions (message_id, member_id, emoji, created_at) VALUES (?, ?, '👀', ?) "
-                 "ON CONFLICT DO NOTHING", (trigger["id"], member_id, db.now()))
     if taken_through:
         board.advance_inbox(conn, member_id, taken_through)
     return rid
@@ -186,21 +185,65 @@ FROM = "SELECT handle, last_id FROM core_wakes"
 
 def give_back(conn, request) -> None:
     """A wake or prompt its node refused (it never reached the session: a run still going, say): the posts it
-    carried are the agent's to read again, as its inbox moved past them when the job was queued, and the 👀
-    that said it saw them comes off. Core doesn't wake it for them again (core_wakes keeps its place), so a
-    node that keeps refusing isn't asked over and over (patchbay's run 1964, thread 6216 [6324])."""
+    carried are the agent's to read again, as its inbox moved past them when the job was queued. They have no 👀:
+    that comes only once the session has them (took). Core doesn't wake it for them again (core_wakes keeps its
+    place), so a node that keeps refusing isn't asked over and over (patchbay's run 1964, thread 6216 [6324])."""
     if not request["post_id"] or not request["member_id"]:
         return
     conn.execute("UPDATE members SET inbox_cursor = LEAST(COALESCE(inbox_cursor, 0), ?) WHERE id = ?",
                  (request["post_id"] - 1, request["member_id"]))
-    # the 👀 a run made for these posts (on what woke it), not one of a run going since before them
-    run = (json.loads(request["params"] or "{}") or {}).get("run_id")
-    conn.execute("""DELETE FROM reactions WHERE member_id = ? AND emoji = '👀' AND message_id IN (
-                        SELECT trigger_message_id FROM agent_runs WHERE id = ? AND trigger_message_id >= ?)""",
-                 (request["member_id"], run, request["post_id"]))
     conn.execute("""UPDATE core_wakes SET given_back = LEAST(COALESCE(given_back, ?), ?)
                     WHERE handle = (SELECT handle FROM members WHERE id = ?)""",
                  (request["post_id"], request["post_id"], request["member_id"]))
+
+
+def took(conn, request) -> int | None:
+    """An agent.wake or agent.prompt its node reports done: it started the run with its posts, or typed them into
+    the session going, so the agent has them and will answer. Only now does its 👀 go on the post that woke it: the
+    run's trigger when this started the run (its first post can be one given back from before that: tick), else, a
+    prompt into a run going, the first it carried. At queue time it stayed on posts whose runs then failed, hit a
+    limit, or ended without a word (James, 649 [14207]). Only while its run goes (one whose end came first says
+    nothing). The post, when core put the 👀 there (not one the agent had put itself), for eyes_back. Inside the
+    caller's transaction."""
+    run = (json.loads(request["params"] or "{}") or {}).get("run_id")
+    going = conn.execute("SELECT trigger_message_id FROM agent_runs WHERE id = ? AND status = 'running'",
+                         (run,)).fetchone() if run else None
+    if going is None or not request["post_id"] or not request["member_id"]:
+        return None
+    trigger = going["trigger_message_id"]
+    post = trigger if trigger and trigger >= request["post_id"] else request["post_id"]
+    made = conn.execute("""INSERT INTO reactions (message_id, member_id, emoji, created_at) VALUES (?, ?, '👀', ?)
+                           ON CONFLICT DO NOTHING RETURNING message_id""",
+                        (post, request["member_id"], db.now())).fetchone()
+    return post if made else None
+
+
+def eyes_back(conn, run) -> list[int]:
+    """A run of the agent's ended (done, failed, cancelled: a limit is a failed one): each 👀 core put on a post
+    for it (took) comes off when the agent didn't answer it, with nothing posted in that post's thread after it
+    (its side threads too) and no ✅ on it, so a 👀 still there means it answered. The posts it came off."""
+    eyed = set()
+    for r in conn.execute("""SELECT params FROM requests WHERE member_id = ? AND status = 'done'
+                             AND kind IN ('agent.wake', 'agent.prompt') AND created_at >= ?""",
+                          (run["member_id"], (run["started_at"] or 0) - 1)):
+        p = json.loads(r["params"] or "{}") or {}
+        if p.get("run_id") == run["id"] and p.get("eyes"):
+            eyed.add(p["eyes"])
+    gone = []
+    for post in sorted(eyed):
+        m = conn.execute("SELECT id, thread_id FROM messages WHERE id = ?", (post,)).fetchone()
+        if m is None:
+            continue
+        answered = conn.execute("""SELECT 1 FROM messages WHERE author_id = ? AND thread_id = ? AND id > ?
+                                   AND deleted = 0
+                                   UNION ALL SELECT 1 FROM reactions WHERE message_id = ? AND member_id = ?
+                                   AND emoji = '✅' LIMIT 1""",
+                                (run["member_id"], m["thread_id"] or m["id"], post, post, run["member_id"])).fetchone()
+        if answered is None and conn.execute(
+                "DELETE FROM reactions WHERE message_id = ? AND member_id = ? AND emoji = '👀'",
+                (post, run["member_id"])).rowcount:
+            gone.append(post)
+    return gone
 
 
 def run_ended(conn, run) -> None:
