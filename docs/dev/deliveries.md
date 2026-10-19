@@ -106,7 +106,7 @@ S's offers sit on the node's iroh endpoint beside terminals, video and moves (ir
 
 - **An offer** is `(sha256, key)` → a path, with the size and modified time it was hashed at. `key` is 32 random
   bytes in hex, made per offer: core hands it only to D, in job 2's params, so knowing a file's sha256 (it's on
-  the asset) isn't enough to fetch it. Offers are kept in `<state>/files/offers.json`, so a node that restarts
+  the asset) isn't enough to fetch it. A job listing shows it only to that job's own node (S's job 1, D's fetch). Offers are kept in `<state>/files/offers.json`, so a node that restarts
   mid-transfer still serves them, and last until D says it's done or 24 h pass with no range asked for.
 - **A range** is one bidirectional stream: D writes one line, `{"sha256", "key", "offset", "length"}`, and
   finishes. S answers one line, `{"ok": true}` or `{"error": "…"}`, then exactly `length` bytes, and finishes. S

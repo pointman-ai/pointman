@@ -1118,9 +1118,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     SHOWN_AGENT_PARAMS = ("run_id", "handle", "thread")
 
-    def request_out(r: sqlite3.Row, p: Principal | None = None) -> dict:
+    def request_out(r: sqlite3.Row, p: Principal | None = None, conn=None) -> dict:
         """A request as the caller may see it: a node gets its params whole; anyone else, not what's
-        only the node's (a wake's prompt, a sign-in's state)."""
+        only the node's (a wake's prompt, a sign-in's state). A delivery's offer key is only for its job's own
+        node (`conn` to know the caller's machine): S's for job 1's result, D's for its fetch."""
         params = db.loads(r["params"], {}) or {}
         if p is not None and (p.role == "daemon" or p.token_kind == "node"):
             params = board.for_nodes(params)
@@ -1131,8 +1132,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         elif r["kind"] == "oauth_code":
             params = {k: v for k, v in params.items() if k != "state"}     # a sign-in's state: the node's alone
         result = db.loads(r["result"])
-        if p is None or not (p.role == "daemon" or p.token_kind == "node"):
-            params, result = deliveries.unkeyed(r["kind"], params, result)     # an offer's key: D's node's alone
+        if r["kind"] in deliveries.KINDS and not (
+                conn is not None and node_binding.is_node(p) and r["machine"] is not None
+                and node_binding.machine_of(conn, p.token_id) == r["machine"]):
+            # an offer's key: its job's node's alone, never another machine's node listing jobs (shipwright, 13661)
+            params, result = deliveries.unkeyed(r["kind"], params, result)
         return {
             "id": r["id"], "kind": r["kind"], "params": params,
             "status": r["status"], "progress": r["progress"], "message": r["message"],
@@ -1982,7 +1986,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
                               VALUES (?, ?, ?, ?, ?, ?) RETURNING id""",
                            (body.kind, db.dumps(body.params), p.handle, p.member_id, t, t)).fetchone()[0]
-        return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone(), p)
+        return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone(), p, conn)
 
     @app.get("/api/requests")
     def list_requests(status: str | None = None, limit: int = Query(50, le=500),
@@ -1999,7 +2003,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                 (status, limit))
         else:
             rows = conn.execute(f"SELECT * FROM requests WHERE 1 = 1{whole} ORDER BY id DESC LIMIT ?", (limit,))
-        return [request_out(r, p) for r in rows]
+        return [request_out(r, p, conn) for r in rows]
 
     @app.post("/api/requests/claim")
     def claim_request(body: ClaimIn, p: Principal = Depends(agent), conn=Depends(get_db)):
@@ -2024,7 +2028,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 return None
             conn.execute("UPDATE requests SET status = 'running', claimed_by = ?, updated_at = ? WHERE id = ?",
                          (p.name, db.now(), row["id"]))
-        return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (row["id"],)).fetchone(), p)
+        return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (row["id"],)).fetchone(), p, conn)
 
     @app.patch("/api/requests/{rid}")
     def patch_request(rid: int, body: RequestPatch, p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -2040,7 +2044,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             # a percentage, as the node sends it and splits.py counts it: the apps draw it as a bar
             raise HTTPException(400, f"progress: {numbers.shown(body.progress)} isn't a percentage (0 to 100)")
         if r["status"] == "cancelled" and body.status not in (None, "cancelled"):
-            return request_out(r, p)  # the phone cancelled it; the agent should stop
+            return request_out(r, p, conn)  # the phone cancelled it; the agent should stop
         # a move's end: its next job (or its tokens) in the transaction that takes its result, so the CLI never
         # sees a move's first job done without `next` (agent_moves.py)
         move_ended = r["kind"] == agent_moves.KIND and body.status in agent_moves.ENDED and r["status"] in agent_moves.OPEN
@@ -2117,7 +2121,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                 body=body.message or r["kind"].replace("_", " "),
                                 data={"request_id": rid, **({"asset_id": (body.result or {}).get("asset_id")}
                                                            if body.result else {})})
-        return request_out(row, p)
+        return request_out(row, p, conn)
 
     # ------------------------------------------------------------ deliveries (deliveries.py)
 

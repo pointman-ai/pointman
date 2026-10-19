@@ -164,6 +164,31 @@ def test_a_direct_delivery_lands_held_on_both_machines_and_posts_naming_the_agen
     assert not err and f"file: not on the board, delivered node to node: it's on mac-m4:{LANDED}, studio:{SENT}" in text
 
 
+def test_the_offers_key_is_only_for_its_jobs_own_node(core):
+    """shipwright's review (13661 [13987]): the legacy listing has no machine or workspace filter, so a node token on
+    another machine reading /api/requests must not get the key S's offer is fetched with. S's node sees it in its own
+    job 1's result, D's in its own file.fetch's params, and nobody else in either."""
+    c, conn, studio, mac, james, data = (core[k] for k in ("c", "conn", "studio", "mac", "james", "data"))
+    other = make_token(data, "nixos", "agent")      # a third machine's node, bound to its machine by its hello
+    with node(c, studio, STUDIO) as s, node(c, mac, MAC), node(c, other, {**STUDIO, "node": "nixos-rs", "machine": "nixos"}):
+        one = deliver(c, studio).json()["id"]
+        command(s)
+        finish(c, studio, one, **offered())
+        _, fetch = jobs(conn)
+
+        def seen(headers):
+            listed = {j["id"]: j for j in c.get("/api/requests", headers=headers).json()}
+            return listed[one]["result"]["offer"].get("key"), listed[fetch["id"]]["params"]["offer"].get("key")
+
+        assert seen(studio) == (OFFER["key"], None), "S: its own offer's key, not D's job's"
+        assert seen(mac) == (None, OFFER["key"]), "D: its own fetch's key, not S's job's"
+        assert seen(other) == (None, None), "another machine's node: neither"
+        assert seen(james) == (None, None)
+        # nor in what a PATCH or a claim answers another node with
+        r = c.patch(f"/api/requests/{fetch['id']}", headers=other, json={"progress": 1})
+        assert "key" not in r.json()["params"]["offer"]
+
+
 def test_a_fetch_that_fails_goes_by_the_relay_and_the_upload_clears_held_on(core):
     """Job 2 failed (studio unreachable): job 3, file.upload on studio, sends it to core as push does, which stores the
     bytes and clears held_on (an earlier direct delivery left them held); then job 4 fetches it on mac-m4 from core's
