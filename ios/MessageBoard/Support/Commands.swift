@@ -68,10 +68,10 @@ struct CommandSuggestions: View {
         }
     }
 
-    /// /secrets. `add NAME` is the vault's sheet (Support/Secrets.swift), so a value is never posted;
-    /// `allow|disallow NAME @who` is posted, and core gives or takes the access (MB-243, 74f5986). The
-    /// names come from the vault; who, for allow, the people and agents who don't have it yet (most
-    /// recently seen first), and for disallow, those who do.
+    /// /secrets, in core's menu's place. `add NAME` is the vault's form (Support/Secrets.swift), so a value is never
+    /// posted, only its pointer; `list`, `remove NAME` and `allow|disallow NAME @who` run in core (private: for you
+    /// only, but allow and disallow post their note in the thread; MB-243). The names come from the vault; who, for
+    /// allow, the people and agents who don't have it yet (most recently seen first), and for disallow, those who do.
     static func secrets(vault: [VaultItem] = [], members: [Member] = []) -> BoardCommand {
         let live = vault.filter { $0.revokedAt == nil }
         let names = live.map(\.name)
@@ -84,11 +84,12 @@ struct CommandSuggestions: View {
             who["disallow \(item.name)"] = has.map { "@\($0)" }
         }
         return BoardCommand(
-            name: "secrets", usage: "/secrets add|allow|disallow <name> @who",
-            summary: "Add a secret to the vault (its value is never posted), or give or take someone's access to one",
-            args: [.init(name: "action", hint: nil, choices: ["add", "allow", "disallow"], optional: nil, rest: nil, prefixes: nil, choicesBy: nil),
+            name: "secrets", usage: "/secrets add|allow|disallow|remove|list <name> @who",
+            summary: "The vault: a value is sealed on your device and only its pointer is posted; who may use each",
+            args: [.init(name: "action", hint: nil, choices: ["add", "allow", "disallow", "remove", "list"], optional: nil, rest: nil,
+                         prefixes: nil, choicesBy: nil),
                    .init(name: "name", hint: "its name, like GRAFANA_API_KEY", choices: nil, optional: nil, rest: nil, prefixes: nil,
-                         choicesBy: .init(arg: "action", values: ["allow": names, "disallow": names])),
+                         choicesBy: .init(arg: "action", values: ["allow": names, "disallow": names, "remove": names])),
                    .init(name: "who", hint: "@ an agent or a person", choices: nil, optional: nil, rest: nil, prefixes: nil,
                          choicesBy: .init(arg: "action name", values: who))])
     }
@@ -242,7 +243,7 @@ struct CommandSuggestions: View {
         guard let api = model.api, let got = try? await api.commands() else { return }
         let vault = (try? await api.vault()) ?? []                     // its names, for /secrets allow|disallow
         if model.extensions == nil { await model.refreshExtensions() }  // /spawn's profiles, with their descriptions
-        commands = CommandInput.merged(got + [Self.secrets(vault: vault, members: model.members)],
+        commands = CommandInput.merged(got.filter { $0.name != "secrets" } + [Self.secrets(vault: vault, members: model.members)],
                                        with: ExtensionForms.commands(model.extensionForms))   // the app's own: add is never posted
         model.boardCommands = got
         model.commandMenu = commands
@@ -273,11 +274,12 @@ enum PrivateCommands {
     }
 }
 
-/// A private command to run: the whole line, as typed.
+/// A private command to run: the whole line, as typed, and the thread it was typed in.
 struct PrivateRun: Identifiable {
     let id = UUID()
     let text: String
     let name: String
+    var thread: Int? = nil
 }
 
 /// A private command's answer, for you only. It runs once as the sheet opens; Copy takes the token
@@ -337,7 +339,7 @@ struct PrivateCommandSheet: View {
     private func go() async {
         guard !asked, reply == nil, problem == nil, let api = model.api else { return }
         asked = true
-        do { reply = try await api.runCommand(run.text) } catch { problem = LoadFailure(error).message }
+        do { reply = try await api.runCommand(run.text, thread: run.thread) } catch { problem = LoadFailure(error).message }
     }
 
     private func copy(_ value: String) {

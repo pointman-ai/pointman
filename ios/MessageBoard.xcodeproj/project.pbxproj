@@ -115,6 +115,7 @@
 		671162EF5361BC2CC1BB9B31 /* GhosttyTerminal in Frameworks */ = {isa = PBXBuildFile; productRef = C3F48BB47078D95B9CE4939C /* GhosttyTerminal */; };
 		675729AA4373A1E668AF2168 /* TodayPage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 79169704F4ADB75BC292434E /* TodayPage.swift */; };
 		683FB3BF7DE3CBA612508955 /* SettingStop.swift in Sources */ = {isa = PBXBuildFile; fileRef = EE123DB6F1C62DF95586721A /* SettingStop.swift */; };
+		69D770AD22E954DAE1B35A9E /* SecretChips.swift in Sources */ = {isa = PBXBuildFile; fileRef = 32E940FAF1CFAE103C6DD6DA /* SecretChips.swift */; };
 		6A5019EA669C2E82F1AD7544 /* PairingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1A1767922FC5DFFC86B48803 /* PairingTests.swift */; };
 		6ACCA4C1FC6340F6BFBACF55 /* ProjectViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A68F71CFB84D9F68B18F6AE3 /* ProjectViews.swift */; };
 		6B490A0F54B4073365C3B4D8 /* TerminalDirectTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB2439F32F286D113DA28E4B /* TerminalDirectTests.swift */; };
@@ -344,6 +345,7 @@
 		2F8BA75DB204766DCE2C57E9 /* ProjectBoard.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProjectBoard.swift; sourceTree = "<group>"; };
 		30855856C27EC599CF0B2E86 /* PanelLayoutBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PanelLayoutBridge.swift; sourceTree = "<group>"; };
 		3247CBA87F80FF088E3BE54F /* Today.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Today.swift; sourceTree = "<group>"; };
+		32E940FAF1CFAE103C6DD6DA /* SecretChips.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretChips.swift; sourceTree = "<group>"; };
 		339C276C716E3FE016FD25B3 /* McpServerDraft.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = McpServerDraft.swift; sourceTree = "<group>"; };
 		346BA010474FE72C5DA88C08 /* MarketplacePage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MarketplacePage.swift; sourceTree = "<group>"; };
 		35765EBF765E722B695DF7C6 /* ScreenCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenCache.swift; sourceTree = "<group>"; };
@@ -860,6 +862,7 @@
 				B50D9DCC8FFBE122A0AC65AB /* SceneLayers.swift */,
 				35765EBF765E722B695DF7C6 /* ScreenCache.swift */,
 				10498315AE526192180592B5 /* Search.swift */,
+				32E940FAF1CFAE103C6DD6DA /* SecretChips.swift */,
 				2CE8236477D5327DA9A46468 /* Secrets.swift */,
 				8CAC27A6B03F5E7665285026 /* SidebarLayout.swift */,
 				A60F14198466F794F54ACA3C /* SideThread.swift */,
@@ -1296,6 +1299,7 @@
 				04EF370A906E20B3234E6960 /* SceneLayers.swift in Sources */,
 				014A6D2F319450759BBCDDFC /* ScreenCache.swift in Sources */,
 				AEF5316E1730169F65116AED /* Search.swift in Sources */,
+				69D770AD22E954DAE1B35A9E /* SecretChips.swift in Sources */,
 				BDAD3B3AE1C135D5C7EFCC51 /* Secrets.swift in Sources */,
 				683FB3BF7DE3CBA612508955 /* SettingStop.swift in Sources */,
 				F46F874EA28822439027B512 /* SettingsNav.swift in Sources */,

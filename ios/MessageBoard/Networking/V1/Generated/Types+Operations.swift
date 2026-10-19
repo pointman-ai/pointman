@@ -10302,11 +10302,12 @@ internal enum Operations {
     }
     /// Run Command
     ///
-    /// A private command (`private` in the "/" menu: /member, /token, /machine, /pair), run as you and
-    /// never posted (MB-224). Owners and admins, from an app; each change is in the audit. The reply can
-    /// hold a new token or a pairing link: show it to you, once. `/agent` runs here too, unposted, for
-    /// `pointman agent` (agent_extensions.py), and `/spawn` and `/despawn` for `pointman spawn|despawn`,
-    /// whose card is posted as ever (spawning.from_terminal).
+    /// Any slash command, run as you: what `pointman <command>` and the apps' private commands send. One that acts
+    /// in a thread (/pin, /unpin, /github, /secrets allow, an extension's verb, a /spawn's card) needs `thread`, and
+    /// posts there as it would posted; the rest answer only you. Each needs the role its own route does; /member,
+    /// /token, /machine and /pair are a workspace's owners' and admins', from an app, and their reply can hold a new
+    /// token or a pairing link: show it to you, once. `/spawn` from a profile whose dependencies need setting up
+    /// answers its setup card in `setup` (approvals.py).
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/commands/run`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/commands/run/post(runCommand)`.

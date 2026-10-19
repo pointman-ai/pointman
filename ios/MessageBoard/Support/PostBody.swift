@@ -85,7 +85,9 @@ struct PostBody: View {
         let open = OpenPosts.shared.isOpen(message.id)
         let folded = long && !open && !expanded
         VStack(alignment: .leading, spacing: 4) {
-            if parts.count == 1, case .text = parts[0] {
+            if parts.count == 1, case .text = parts[0], SecretPointers.has(message.body) {
+                SecretText(text: message.body, message: message)          // its secrets as chips (SecretChips.swift)
+            } else if parts.count == 1, case .text = parts[0] {
                 // folded, it can't be selected: on the Mac a click handed it to AppKit's selection field,
                 // which laid out every line over the posts below (MB-241), and clipping that field froze
                 // the app at 100% CPU (thread 1018, 7 Oct). Show more, then select.
@@ -96,6 +98,8 @@ struct PostBody: View {
                 VStack(alignment: .leading, spacing: Space.m) {
                     ForEach(Array(PostShape.shown(parts, folded: folded).enumerated()), id: \.offset) { _, shown in
                         switch shown.part {
+                        case .text(let text) where SecretPointers.has(text):
+                            SecretText(text: text, message: message)
                         case .text(let text):
                             MessageText(text: text, attachments: message.attachments, channel: message.channelId,
                                         selectable: shown.lines == nil)

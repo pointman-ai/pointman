@@ -470,9 +470,9 @@ enum ExtensionLinks {
     }
 }
 
-/// A post's links as their short labels, for one-line previews: GitHub's and extensions'.
+/// A post's links as their short labels, for one-line previews: GitHub's, extensions' and secrets' ("🔒 NAME").
 enum PostLinks {
-    static func shorten(_ text: String) -> String { ExtensionLinks.shorten(GitHubLinks.shorten(text)) }
+    static func shorten(_ text: String) -> String { SecretPointers.shorten(ExtensionLinks.shorten(GitHubLinks.shorten(text))) }
 }
 
 /// A post's text with its GitHub links drawn as pills: a rounded capsule tinted by what the link

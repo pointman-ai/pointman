@@ -8,13 +8,20 @@ import SwiftUI
 // request for a secret is a card on its post (SecretRequestCard) whose "Add it" opens the same sheet
 // with its name. Shared with the Mac.
 
-/// "/secrets add NAME" or "/secrets add NAME value": what the reply box hands to the sheet instead of
-/// posting. A value typed inline leaves the box at once.
+/// "/secrets add NAME" or "/secrets add NAME value": what the reply box takes instead of posting. A value
+/// typed inline leaves the box at once, and is sealed and stored; with none, the form opens for it. Either way
+/// what's posted is `/secrets add NAME pointman://secret/NAME` (SecretPointers), which this leaves alone.
 enum SecretCommand {
     static func parse(_ text: String) -> (name: String, value: String?)? {
         guard let m = text.wholeMatch(of: /\/secrets?\s+add\s+([A-Za-z_][A-Za-z0-9_.\-]*)(?:\s+([\s\S]*))?/) else { return nil }
         let value = m.2.map { String($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+        if let value, value.wholeMatch(of: /pointman:\/\/secret\/[A-Za-z_][A-Za-z0-9_.\-]*/) != nil { return nil }  // the pointer: a post
         return (String(m.1), value?.isEmpty == true ? nil : value)
+    }
+
+    /// Holds a value: what's never kept in a draft (Drafts.save).
+    static func holdsValue(_ text: String) -> Bool {
+        text.contains("add") && parse(text.trimmingCharacters(in: .whitespacesAndNewlines))?.value != nil
     }
 
     /// The command as you type it: the box hands over once the name is finished (a space after it),
@@ -76,6 +83,12 @@ struct SecretDraft: Identifiable {
     /// and a label, and the value must fit its pattern
     var form: ExtensionForm? = nil
     var label = ""
+    /// why storing it at once didn't work: the form then opens with it, the value still there
+    var problem: String? = nil
+
+    /// The form's needed: an extension's, no value yet, or storing it at once failed. A reply box's
+    /// `/secrets add NAME value` is stored without it (SecretCompose).
+    var needsForm: Bool { form != nil || value.isEmpty || problem != nil || request != nil }
 
     init(name: String, value: String = "", request: Int? = nil, access: [String] = []) {
         self.name = name
@@ -102,16 +115,16 @@ enum VaultWrite {
         enum CodingKeys: String, CodingKey { case id, item, version, sealTo = "seal_to" }
     }
 
-    static func store(_ draft: SecretDraft, api: API, ws: String) async throws -> Made {
+    static func store(_ draft: SecretDraft, api: API, ws: String, wire: Wire = .shared) async throws -> Made {
         var body: [String: Any] = ["name": draft.name]
         if !draft.access.isEmpty { body["access"] = draft.access }
         if let request = draft.request { body["request"] = "post_\(request)" }
         if let thread = draft.thread { body["thread"] = "thr_\(thread)" }
-        let made: Made = try await send("POST", "v1/workspaces/\(ws)/secrets", body, api: api)
+        let made: Made = try await send("POST", "v1/workspaces/\(ws)/secrets", body, api: api, wire: wire)
         guard let number = Int(made.id.split(separator: "_").last ?? "") else { throw Problem("Core's answer had no secret number.") }
         let payload = try VaultSeal.payload(name: draft.name, value: draft.value)
         let seals = try made.sealTo.map { ["machine": $0.machine, "sealed": try VaultSeal.seal(payload, to: $0.key, secret: number)] }
-        let _: Empty = try await send("PUT", "v1/workspaces/\(ws)/secrets/\(made.id)/seals", ["seals": seals], api: api)
+        let _: Empty = try await send("PUT", "v1/workspaces/\(ws)/secrets/\(made.id)/seals", ["seals": seals], api: api, wire: wire)
         return made
     }
 
@@ -120,14 +133,20 @@ enum VaultWrite {
 
     struct Problem: LocalizedError {
         let message: String
-        init(_ message: String) { self.message = message }
+        /// core's status, when it answered
+        var status: Int? = nil
+        init(_ message: String, status: Int? = nil) {
+            self.message = message
+            self.status = status
+        }
         var errorDescription: String? { message }
     }
 
     /// One call to core with the app's token, core's {"error": {message}} as the error's words; a GET
     /// has no body. `missing`: what a board without the route says.
     static func send<T: Decodable>(_ method: String, _ path: String, _ body: [String: Any]?, api: API,
-                                   missing: String = "This board can't take secrets from the app yet.") async throws -> T {
+                                   missing: String = "This board can't take secrets from the app yet.",
+                                   wire: Wire = .shared) async throws -> T {
         var req = URLRequest(url: api.baseURL.appending(path: path))
         req.httpMethod = method
         req.setValue("Bearer \(api.token)", forHTTPHeaderField: "Authorization")
@@ -136,12 +155,12 @@ enum VaultWrite {
             req.setValue(UUID().uuidString, forHTTPHeaderField: "Idempotency-Key")
             req.httpBody = try JSONSerialization.data(withJSONObject: body)
         }
-        let (data, response) = try await Wire.shared.data(for: req)
+        let (data, response) = try await wire.data(for: req)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200..<300).contains(status) else {
             let said = (try? JSONDecoder().decode(Envelope.self, from: data))?.error.message
-            if status == 405 || (status == 404 && (said == nil || said == "Not Found")) { throw Problem(missing) }   // no such route
-            throw Problem(said ?? "Core answered \(status).")
+            if status == 405 || (status == 404 && (said == nil || said == "Not Found")) { throw Problem(missing, status: status) }   // no such route
+            throw Problem(said ?? "Core answered \(status).", status: status)
         }
         if T.self == Empty.self, data.isEmpty { return Empty() as! T }
         return try JSONDecoder().decode(T.self, from: data.isEmpty ? Data("{}".utf8) : data)
@@ -186,6 +205,8 @@ struct SecretSheet: View {
     var onStored: () -> Void = {}
     /// closes it where it was opened in place (the Mac); a sheet dismisses itself
     var close: (() -> Void)? = nil
+    /// a reply box's: once it's in, posts `/secrets add NAME pointman://secret/NAME` there (SecretPointers)
+    var onPointer: ((String) -> Void)? = nil
     @State private var others = ""
     #if os(macOS)
     @State private var picker = MentionPicker()
@@ -237,6 +258,7 @@ struct SecretSheet: View {
         }
         .onAppear {
             others = draft.access.map { "@" + $0 + " " }.joined()
+            if problem == nil { problem = draft.problem }     // storing it at once didn't work
             if draft.form?.form.asksLabel == true {
                 labelFocused = true
             } else if draft.value.isEmpty && draft.form?.form.signIn != true {
@@ -440,6 +462,7 @@ struct SecretSheet: View {
             draft.value = ""
             model.notice = "Stored \(made.item ?? d.name)\(made.version.map { " v\($0)" } ?? "") in the vault"
             onStored()
+            if d.form == nil, let onPointer { onPointer(made.item ?? d.name) }
             finish()
         } catch {
             problem = LoadFailure(error).message
@@ -677,10 +700,12 @@ struct SecretRequestCard: View {
 }
 
 extension View {
-    /// The reply box's side of /secrets and an extension's `/rota add`: once the name's typed, the
-    /// box empties and the sheet opens (a value typed inline goes with it, and never into a post).
-    func secretCommands(_ text: Binding<String>, draft: Binding<SecretDraft?>, thread: Int?) -> some View {
-        modifier(SecretCommands(text: text, draft: draft, thread: thread))
+    /// The reply box's side of /secrets and an extension's `/rota add`: once the name's typed, the box
+    /// empties and the form opens; a value typed with it (pasted whole) is sealed and stored at once, never
+    /// posted. Once a secret's in, `post` sends `/secrets add NAME pointman://secret/NAME` from the box.
+    func secretCommands(_ text: Binding<String>, draft: Binding<SecretDraft?>, thread: Int?,
+                        post: @escaping (String) -> Void) -> some View {
+        modifier(SecretCommands(text: text, draft: draft, thread: thread, post: post))
     }
 }
 
@@ -689,6 +714,7 @@ private struct SecretCommands: ViewModifier {
     @Binding var text: String
     @Binding var draft: SecretDraft?
     let thread: Int?
+    let post: (String) -> Void
 
     func body(content: Content) -> some View {
         content
@@ -696,7 +722,6 @@ private struct SecretCommands: ViewModifier {
                 if let found = SecretCommand.ready(now) {
                     text = ""
                     draft = SecretDraft(name: found.name, value: found.value ?? "")
-                    draft?.thread = thread
                 } else if let form = ExtensionForms.ready(now, forms: model.extensionForms, commands: model.boardCommands) {
                     text = ""
                     draft = SecretDraft(form: form)
@@ -704,7 +729,42 @@ private struct SecretCommands: ViewModifier {
                     draft?.thread = thread
                 }
             }
-            .secretForm($draft, above: true)
+            .onChange(of: draft?.id) { _, _ in
+                if let d = draft, !d.needsForm {               // the value came with it: no form
+                    draft = nil
+                    store(d)
+                }
+            }
+            .modifier(SecretFormPlace(draft: Binding(get: { draft?.needsForm == true ? draft : nil }, set: { draft = $0 }),
+                                      above: true, onStored: {}, onPointer: post))
+    }
+
+    /// Sealed and stored at once; if that fails, the form opens with it and why.
+    private func store(_ d: SecretDraft) {
+        model.notice = "Storing \(d.name) in the vault…"
+        Task {
+            do {
+                guard let api = model.api, let ws = try await model.workspaceID(BoardV1(api)) else { return }
+                let made = try await SecretCompose.store(d, api: api, ws: ws)
+                model.notice = "Stored \(made.item ?? d.name)\(made.version.map { " v\($0)" } ?? "") in the vault"
+                post(SecretPointers.command(made.item ?? d.name))
+            } catch {
+                var again = d
+                again.problem = LoadFailure(error).message
+                draft = again
+            }
+        }
+    }
+}
+
+/// A reply box's `/secrets add NAME value`: the value sealed on this device to each machine core names and
+/// stored, as the form stores it, with no thread (the box posts the pointer there itself, so core announces
+/// nothing). Only sealed copies leave the device.
+enum SecretCompose {
+    static func store(_ draft: SecretDraft, api: API, ws: String, wire: Wire = .shared) async throws -> VaultWrite.Made {
+        var d = draft
+        d.thread = nil
+        return try await VaultWrite.store(d, api: api, ws: ws, wire: wire)
     }
 }
 
@@ -721,6 +781,8 @@ private struct SecretFormPlace: ViewModifier {
     @Binding var draft: SecretDraft?
     let above: Bool
     let onStored: () -> Void
+    /// a reply box's (SecretCommands): posts the pointer once it's in
+    var onPointer: ((String) -> Void)? = nil
 
     func body(content: Content) -> some View {
         #if os(macOS)
@@ -731,14 +793,14 @@ private struct SecretFormPlace: ViewModifier {
         }
         .animation(.easeOut(duration: 0.15), value: draft?.id)
         #else
-        content.sheet(item: $draft) { d in SecretSheet(draft: d, onStored: onStored) }
+        content.sheet(item: $draft) { d in SecretSheet(draft: d, onStored: onStored, onPointer: onPointer) }
         #endif
     }
 
     #if os(macOS)
     @ViewBuilder private var form: some View {
         if let d = draft {
-            SecretSheet(draft: d, onStored: onStored, close: { draft = nil })
+            SecretSheet(draft: d, onStored: onStored, close: { draft = nil }, onPointer: onPointer)
                 .id(d.id)
                 .padding(.horizontal, above ? 16 : 0)
                 .transition(.move(edge: above ? .bottom : .top).combined(with: .opacity))
@@ -749,14 +811,13 @@ private struct SecretFormPlace: ViewModifier {
 
 extension SecretDraft {
     /// What a reply box holds when it's sent, if it's /secrets or an extension's add: the sheet's draft.
+    /// A secret's has no thread: the box posts its pointer there (SecretCompose); an extension's form's
+    /// is announced by core.
     @MainActor static func taken(from text: String, model: AppModel, thread: Int?) -> SecretDraft? {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        var d: SecretDraft?
-        if let found = SecretCommand.parse(t) { d = SecretDraft(name: found.name, value: found.value ?? "") }
-        else {
-            d = ExtensionForms.parse(t, forms: model.extensionForms, commands: model.boardCommands).map(SecretDraft.init(form:))
-            if let label = ExtensionForms.label(t, commands: model.boardCommands) { d?.label = label }
-        }
+        if let found = SecretCommand.parse(t) { return SecretDraft(name: found.name, value: found.value ?? "") }
+        var d = ExtensionForms.parse(t, forms: model.extensionForms, commands: model.boardCommands).map(SecretDraft.init(form:))
+        if let label = ExtensionForms.label(t, commands: model.boardCommands) { d?.label = label }
         d?.thread = thread
         return d
     }

@@ -744,7 +744,8 @@ struct Composer: View {
                         return
                     }
                     if let name = PrivateCommands.name(text, commands: model.boardCommands) {
-                        privateRun = PrivateRun(text: text.trimmingCharacters(in: .whitespacesAndNewlines), name: name)
+                        privateRun = PrivateRun(text: text.trimmingCharacters(in: .whitespacesAndNewlines), name: name,
+                                                thread: mentions.thread)
                         text = ""                         // never posted
                         return
                     }
@@ -767,7 +768,12 @@ struct Composer: View {
         }
         .padding(.top, 8).padding(.bottom, 4)
         .background(.bar)
-        .secretCommands($text, draft: $secret, thread: mentions.thread)
+        .secretCommands($text, draft: $secret, thread: mentions.thread) { line in
+            let typing = text                             // what you've started since: back once the pointer's sent
+            text = line
+            onSend()
+            text = typing
+        }
         .sheet(item: $privateRun) { PrivateCommandSheet(run: $0) }
         .onChange(of: picks) { _, items in
             guard !items.isEmpty, let api = model.api else { return }

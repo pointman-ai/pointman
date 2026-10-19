@@ -825,7 +825,12 @@ struct Composer: View {
         .onReceive(NotificationCenter.default.publisher(for: .threadCommand)) { note in   // ⌘U
             if note.object as? ThreadCommand == .attach, nav?.thread == mentions.thread { importing = true }
         }
-        .secretCommands($text, draft: $secret, thread: mentions.thread)
+        .secretCommands($text, draft: $secret, thread: mentions.thread) { line in
+            let typing = text                             // what you've started since: back once the pointer's sent
+            text = line
+            onSend()
+            text = typing
+        }
         .sheet(item: $privateRun) { PrivateCommandSheet(run: $0) }
     }
 
@@ -837,7 +842,7 @@ struct Composer: View {
     /// /member, /token, /machine, /pair (MB-224): run privately, the answer in a sheet, never posted.
     private func takePrivate() -> Bool {
         guard let name = PrivateCommands.name(text, commands: model.boardCommands) else { return false }
-        privateRun = PrivateRun(text: text.trimmingCharacters(in: .whitespacesAndNewlines), name: name)
+        privateRun = PrivateRun(text: text.trimmingCharacters(in: .whitespacesAndNewlines), name: name, thread: mentions.thread)
         text = ""
         return true
     }

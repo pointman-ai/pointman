@@ -608,10 +608,12 @@ extension BoardV1 {
         }
     }
 
-    /// A private command (MB-224: /member, /token, /machine, /pair), run as you and never posted:
-    /// its answer, in markdown, for you only (it can hold a new token or a pairing link).
-    func runCommand(_ text: String, in ws: String) async throws -> String {
-        switch try await client.runCommand(path: .init(ws: ws), body: .json(.init(text: text))) {
+    /// A private command (`private` in the "/" menu: /member, /token, /secrets…), run as you and never posted:
+    /// its answer, in markdown, for you only (it can hold a new token or a pairing link). `thread`: the one it's
+    /// typed in, where one that acts in a thread (/secrets allow) posts its note.
+    func runCommand(_ text: String, thread: Int? = nil, in ws: String) async throws -> String {
+        let body = Components.Schemas.CommandRun(text: text, thread: thread.map { .init(value2: "thr_\($0)") })
+        switch try await client.runCommand(path: .init(ws: ws), body: .json(body)) {
         case .ok(let ok): return try ok.body.json.reply
         case .unprocessableContent: throw Failure.invalid("That isn't a command.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)

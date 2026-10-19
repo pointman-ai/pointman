@@ -751,13 +751,16 @@ struct ThreadView: View {
         return .handled
     }
 
-    /// A selected post's keys that aren't keys.toml's: a card's answer.
+    /// A selected post's keys that aren't keys.toml's: a card's answer, a secret's reveal.
     private func cardKey(_ press: KeyPress, _ m: Message) -> KeyPress.Result {
         switch press.characters.lowercased() {
         case "a" where m.permission?.isOpen == true, "n" where m.permission?.isOpen == true:
             // a card's answer by keyboard (James, 5179 [5994]): A approves, N says not now
             let allow = press.characters.lowercased() == "a"
             NotificationCenter.default.post(name: .permissionCardKey, object: PermissionCardKey(message: m.id, allow: allow))
+        case "v" where SecretPointers.has(m.body), "c" where SecretPointers.has(m.body):
+            // its secrets (SecretChips.swift): V reveals or hides them, C copies the one shown
+            NotificationCenter.default.post(name: .secretKey, object: SecretKey(message: m.id, copy: press.characters.lowercased() == "c"))
         default:
             return .ignored
         }

@@ -15,10 +15,11 @@ enum Drafts {
         (all()[place]?["text"] as? String) ?? ""
     }
 
-    /// Keeps what's typed for a place; empty forgets it.
+    /// Keeps what's typed for a place; empty forgets it, and so does a secret's value (`/secrets add NAME value`
+    /// pasted whole), which the reply box seals at once and never keeps (James, thread 7431 [13773]).
     static func save(_ text: String, _ place: String) {
         var drafts = all()
-        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || SecretCommand.holdsValue(text) {
             guard drafts[place] != nil else { return }
             drafts[place] = nil
         } else {
