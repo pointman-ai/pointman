@@ -1577,8 +1577,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         conn.execute("""INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)
                         ON CONFLICT (sha256) DO UPDATE SET held_on = NULL""", (sha, size, mime, db.now()))
 
-    ctx.store_blob = store_blob
-
     @app.get("/api/blobs/{sha}")
     def blob_exists(sha: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
         row = conn.execute("SELECT * FROM blobs WHERE sha256 = ?", (sha,)).fetchone()

@@ -325,3 +325,37 @@ def test_a_second_delivery_at_the_same_path_is_version_2(core):
     dm = conn.execute("SELECT kind, dm_key FROM channels WHERE id = ?", (channels.pop(),)).fetchone()
     ids = sorted(conn.execute("SELECT id FROM members WHERE handle IN ('studio', 'editor')").fetchall())
     assert (dm["kind"], dm["dm_key"]) == ("dm", ",".join(str(r[0]) for r in ids))
+
+
+def test_a_delivery_to_a_machine_names_nobody_and_one_within_a_machine_is_local(core):
+    """`--to mac-m4` (no agent): its post in the thread mentions nobody, and with no thread or channel it's recorded
+    and posts nothing. S and D the same machine: job 2 is studio's too, reading its own offer (via local), and the
+    bytes are held there at both paths. A node on neither machine doesn't follow it."""
+    c, conn, studio, mac, james, tid = (core[k] for k in ("c", "conn", "studio", "mac", "james", "tid"))
+    other = make_token(core["data"], "other", "agent")
+    with node(c, studio, STUDIO), node(c, mac, MAC), node(c, other, {**MAC, "node": "o-rs", "machine": "other"}):
+        one = deliver(c, studio, to="mac-m4", thread_id=tid, text="for the machine").json()
+        assert (one["to_machine"], one["to_agent"]) == ("mac-m4", None)
+        finish(c, studio, one["id"], **offered())
+        finish(c, mac, jobs(conn)[-1]["id"], path=LANDED, sha256=SHA, via="direct", mb_s=5.5)
+        assert c.get(f"/v1/node/deliveries/{one['id']}", headers=other).status_code == 404
+        assert c.get(f"/v1/node/deliveries/{one['id']}", headers=mac).json()["status"] == "done"
+
+        quiet = deliver(c, studio, to="mac-m4").json()["id"]
+        finish(c, studio, quiet, **offered("e5" * 32, 10, "quiet.mov"))
+        finish(c, mac, jobs(conn)[-1]["id"], path="/Users/j/Pointman/Inbox/quiet.mov", sha256="e5" * 32, via="direct")
+
+        here = deliver(c, studio, to="studio", thread_id=tid).json()["id"]
+        finish(c, studio, here, **offered("d4" * 32, 10, "x.mov"))
+        local = jobs(conn)[-1]
+        assert (local["kind"], local["machine"], local["params"]["from"]) == ("file.fetch", "studio", "studio")
+        finish(c, studio, local["id"], path="/home/j/Pointman/Inbox/x.mov", sha256="d4" * 32, via="local", mb_s=900.0)
+
+    landed = {d: c.get(f"/api/deliveries/{d}", headers=james).json()["delivered"] for d in (one["id"], quiet, here)}
+    post = message(c, james, landed[one["id"]]["message_id"])
+    assert (post["body"], post["mentions"]) == (f"for the machine\n→ mac-m4:{LANDED} · 12.0 GB · direct, 5.5 MB/s", [])
+    assert landed[quiet]["message_id"] is None and landed[quiet]["asset_id"]
+    post = message(c, james, landed[here]["message_id"])
+    assert post["body"] == "→ studio:/home/j/Pointman/Inbox/x.mov · 10 bytes · local, 900 MB/s"
+    assert conn.execute("SELECT held_on FROM blobs WHERE sha256 = ?", ("d4" * 32,)).fetchone()[0] == [
+        {"machine": "studio", "path": "/home/j/Pointman/Inbox/x.mov"}, {"machine": "studio", "path": SENT}]
