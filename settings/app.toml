@@ -88,6 +88,13 @@ type = "bool"
 default = false
 doc = "Vim keys in the Mac's reply box: Esc goes to normal mode (motions, operators, counts, visual), i back to typing, Return sends in either."
 
+# James, thread 1018 [13711]: a Mac's node on by default, with a switch to turn it off for that Mac alone
+[[setting]]
+key = "app.mac.node"
+type = "bool"
+default = true
+doc = "Whether this Mac runs its node, so agents can work on it: on at launch, once you're signed in, unless a node is set up there already. Settings › Agents & Extensions › This Mac sets it for that Mac alone (app.<device>.toml). iPad and iPhone run none."
+
 # James, thread 7945 [7946]: Today built from sections you choose and order, extensions' among them (docs/dev/today.md)
 [[setting]]
 key = "app.today.sections"

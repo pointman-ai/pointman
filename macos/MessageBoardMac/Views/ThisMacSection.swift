@@ -2,13 +2,20 @@ import SwiftUI
 
 /// Settings › Agents & Extensions › This Mac: whether agents work on this Mac, through the node inside the app
 /// (ThisMacNode; James, thread 9927 [11581]). One switch: on, it sets the node up for this board (once) and adds it
-/// to Login Items; off, it takes it out. A build without the node (Xcode's, keys-smoke) draws nothing and reads
-/// nothing, so its page is as it was.
+/// to Login Items; off, it takes it out. Either way it's `app.mac.node` for this Mac alone, which launch reads (on by
+/// default: TurnsOnTheNode). A build without the node (Xcode's, keys-smoke) draws nothing and reads nothing, so its
+/// page is as it was.
 struct ThisMacSection: View {
     @Environment(AppModel.self) private var model
-    @State private var node = ThisMacNode.shared
+    @State private var node: ThisMacNode
     private let name = ThisMacNode.suggestedName()
     @State private var checking: NodePin?
+    /// the switch's setting on its way to core
+    @State private var saving = false
+
+    init(node: ThisMacNode = .shared) {
+        _node = State(initialValue: node)
+    }
 
     private var pin: NodePin { NodePin.of(model.myDevices) }
     /// the switch: on once set up and running, or while it waits for Login Items. A job running with no agent.toml
@@ -22,7 +29,7 @@ struct ThisMacSection: View {
     private var section: some View {
         Section {
             Toggle("Agents can work on this Mac", isOn: Binding(get: { on }, set: { switchTo($0) }))
-                .disabled(node.busy || model.api == nil || wrongBoard || (node.inTheDownload && !on))
+                .disabled(node.busy || saving || model.api == nil || wrongBoard || (node.inTheDownload && !on))
                 .settingStop(SettingsItem.thisMac.id, activate: { switchTo(!on) })
                 .accessibilityIdentifier("this-mac-node")
             if node.setUpFor == nil && node.status != .needsApproval {
@@ -81,6 +88,10 @@ struct ThisMacSection: View {
         if node.status == .off, node.setUpFor != nil {
             return "This Mac's node is set up already (`pointman init`). Turned on here, Pointman runs it instead: the same settings, under Login Items."
         }
+        if node.status == .off, node.setUpFor == nil, !(model.config ?? AppConfig()).macNode {
+            let own = model.config?.device.map { " (app.\($0).toml)" } ?? ""
+            return "Off for this Mac\(own), so Pointman doesn't turn it on at launch. Your other Macs keep theirs."
+        }
         if node.status == .off, case .none(let why) = pin {
             return "Agents run here as you, under Login Items. \(why)"
         }
@@ -93,9 +104,9 @@ struct ThisMacSection: View {
     }
 
     private func switchTo(_ wanted: Bool) {
-        guard wanted != on, !node.busy else { return }
+        guard wanted != on, !node.busy, !saving else { return }
         guard wanted else {
-            Task { await node.turnOff() }
+            Task { if await saved(false) { await node.turnOff() } }
             return
         }
         // a first device that isn't this Mac is checked by you, as `pointman init` asks at a terminal
@@ -110,44 +121,135 @@ struct ThisMacSection: View {
         let pin = checking ?? pin
         checking = nil
         guard let api = model.api else { return }
-        Task { await node.turnOn(api: api, name: name, pin: pin) }
+        Task { if await saved(true) { await node.turnOn(api: api, name: name, pin: pin) } }
+    }
+
+    /// `app.mac.node` for this Mac alone, as the switch is set, for launch to read. Not saved, nothing else happens,
+    /// and the switch says why.
+    private func saved(_ wanted: Bool) async -> Bool {
+        saving = true
+        defer { saving = false }
+        guard let said = await model.setMacNode(wanted) else { return true }
+        node.problem = "Couldn't save that for this Mac: \(said)"
+        return false
+    }
+}
+
+extension AppModel {
+    /// `app.mac.node` for this Mac alone (its own layer: AppConfig.ownLayer), unless it reads that already: nil once
+    /// saved, or why not. With no name for this device from core nothing is sent, since it would go to every device.
+    func setMacNode(_ on: Bool) async -> String? {
+        guard (config ?? AppConfig()).macNode != on else { return nil }
+        return await setConfig(quiet: true) { c in
+            guard c.device != nil else { throw ConfigRefused(message: "core hasn't said this Mac's name yet") }
+            return [AppConfig.macNodeKey: .bool(on)]
+        }
     }
 }
 
 extension View {
-    /// Once, signed in on a build that carries the node and with no node set up here: whether agents should work on
-    /// this Mac. Set Up opens Settings › Agents & Extensions, where This Mac's switch is.
-    func asksToRunTheNode() -> some View { modifier(AsksToRunTheNode()) }
+    /// This Mac's node, on by default (James, thread 1018 [13711]): once a launch, signed in, with your settings and
+    /// devices read, it's turned on as the switch does it, when ThisMacNode.atLaunch says so. Then Login Items is
+    /// asked for when macOS needs your OK there.
+    func turnsOnTheNode() -> some View { modifier(TurnsOnTheNode()) }
 }
 
-private struct AsksToRunTheNode: ViewModifier {
+private struct TurnsOnTheNode: ViewModifier {
     @Environment(AppModel.self) private var model
-    @Environment(\.openSettings) private var openSettings
-    @AppStorage("thisMacNodeAsked") private var asked = false
-    @State private var asking = false
+    @State private var node = ThisMacNode.shared
+    /// your first device is another, so its fingerprint is compared first, as the switch asks
+    @State private var checking = false
+    @State private var pin: NodePin = .none("")
+    @State private var moveFirst = false
+    @State private var loginItems = false
+
+    /// signed in, with app.mac.node and your devices (the pin) read
+    private var ready: Bool { model.isPaired && model.api != nil && model.config != nil && model.myDevices != nil }
 
     func body(content: Content) -> some View {
         content
-            .task(id: model.isPaired) {
-                guard model.isPaired, !asked else { return }
-                let node = ThisMacNode.shared
-                node.refresh()
-                asking = node.status == .off && node.setUpFor == nil
+            .task(id: ready) {
+                guard ready, node.carried, node.firstAtLaunch() else { return }
+                switch node.atLaunch(wanted: (model.config ?? AppConfig()).macNode) {
+                case .nothing:
+                    return
+                case .moveFirst:
+                    moveFirst = true
+                case .turnOn, .waitForLoginItems:
+                    pin = NodePin.of(model.myDevices)
+                    if case .other = pin { checking = true } else { await start() }
+                }
             }
-            .alert("Let agents work on this Mac?", isPresented: $asking) {
-                Button("Set Up…") {
-                    asked = true
-                    SettingsNav.shared.page = .agents
-                    SettingsNav.shared.target = SettingsItem.thisMac.id
-                    openSettings()
-                }
-                Button("Not Now", role: .cancel) { asked = true }
+            .alert("Let agents work on this Mac?", isPresented: $checking) {
+                Button("It Matches: Turn On") { Task { await start() } }
+                Button("Not Now", role: .cancel) {}
             } message: {
-                if ThisMacNode.shared.inTheDownload {
-                    Text("Pointman can run this Mac's node, so your agents work here, as you. First drag Pointman into Applications and open it from there: from its download, macOS won't let it.")
-                } else {
-                    Text("Pointman can run this Mac's node, so your agents work here, as you. It's one switch, under Settings › Agents & Extensions › This Mac.")
-                }
+                Text(checkText)
+            }
+            .alert("Let agents work on this Mac?", isPresented: $moveFirst) {
+                Button("OK", role: .cancel) {}
+            } message: {
+                Text("Pointman runs this Mac's node, so your agents work here, as you. First drag Pointman into Applications and open it from there: from its download, macOS won't let it.")
+            }
+            .sheet(isPresented: $loginItems) {
+                LoginItemsPrompt(node: node) { loginItems = false }
             }
     }
+
+    private var checkText: String {
+        guard case .other(let device, let fp) = pin else { return "" }
+        return "Pointman runs this Mac's node, so your agents work here, as you. It trusts your devices through \(device): "
+            + "does \(device) show \(fp) under Settings › This device?"
+    }
+
+    private func start() async {
+        guard let api = model.api else { return }
+        await node.startAtLaunch(api: api, name: ThisMacNode.suggestedName(), pin: pin,
+                                 wanted: (model.config ?? AppConfig()).macNode)
+        loginItems = node.asksForLoginItems
+    }
+}
+
+/// At launch, when this Mac's node needs your OK under System Settings › General › Login Items & Extensions (James,
+/// thread 1018 [13711]), or macOS refused to add it there. Return opens Login Items, Esc leaves it for later (Settings
+/// › Agents & Extensions › This Mac has the same button). It closes itself once the node's allowed.
+struct LoginItemsPrompt: View {
+    let node: ThisMacNode
+    let done: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(alignment: .top, spacing: 16) {
+                Image(nsImage: NSApp.applicationIconImage)
+                    .resizable()
+                    .frame(width: 56, height: 56)
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(node.problemIsLoginItems ? "macOS didn't add this Mac's node" : "Allow Pointman under Login Items")
+                        .font(.headline)
+                    Text(node.problemIsLoginItems ? node.problem ?? "" : Self.allow)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                Spacer()
+                Button("Later", action: done)
+                    .keyboardShortcut(.cancelAction)
+                Button("Open Login Items…") {
+                    node.openLoginItems()
+                    done()
+                }
+                .keyboardShortcut(.defaultAction)
+                .accessibilityIdentifier("node-open-login-items")
+            }
+        }
+        .padding(22)
+        .frame(width: 460)
+        .onChange(of: node.asksForLoginItems) { _, asks in
+            if !asks { done() }
+        }
+    }
+
+    static let allow = "Pointman runs this Mac's node, so your agents can work here, as you. macOS asks you once: turn "
+        + "Pointman on under System Settings › General › Login Items & Extensions, and Pointman finishes setting it up."
 }

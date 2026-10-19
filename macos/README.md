@@ -24,8 +24,8 @@ without pairing: `--args -DailiesServer http://127.0.0.1:8797 -DailiesToken mb_�
 ## The download: the app with this Mac's node inside
 
 `Pointman.dmg` is the whole of Pointman on a Mac (James, thread 9927 [11581]). Drag Pointman to Applications, open
-it, and sign in. Then Settings › Agents & Extensions › This Mac › **Agents can work on this Mac** runs the node,
-so agents work here. Nobody needs Terminal, brew or a checkout. Apple silicon only, macOS 15 or later: iroh's Mac
+it, and sign in. The node then turns on by itself, so agents work here, and macOS asks once to allow it under Login
+Items. Settings › Agents & Extensions › This Mac › **Agents can work on this Mac** is its switch. Nobody needs Terminal, brew or a checkout. Apple silicon only, macOS 15 or later: iroh's Mac
 slice is arm64, and so is the node.
 
 ```text
@@ -53,6 +53,20 @@ Pointman.app/Contents/
    folder, through a temporary exception, which is fine outside the Mac App Store. The rest of `~/.config` stays
    closed, and the node it runs for this is in the sandbox too. A setup that fails takes the job out again, so
    turning it on retries.
+
+**On by default** (James, thread 1018 [13711]; `Views/ThisMacSection.swift`'s `TurnsOnTheNode`): once a launch,
+signed in, with your settings and devices read, the app turns the node on as the switch does. It doesn't when:
+- the build doesn't carry the node;
+- it's on already;
+- a node is set up here already (agent.toml is there, as `pointman init` leaves it);
+- `app.mac.node` is off for this Mac.
+
+The switch writes `app.mac.node` to this Mac's own layer (app.<device>.toml), so turning it off on one Mac leaves the
+others on. From its download it says to move Pointman into Applications first. When your first device is another
+one, it asks you to compare that device's fingerprint first. A job already waiting for Login Items isn't registered
+again: the setup goes on once you allow it. The node is named after the Mac (its name under General › About,
+`jamess-macbook-air`, at most 32 characters). When core says another machine has that name (409 `machine_exists`),
+it tries `-2` to `-9`. When macOS needs your OK, a sheet over the main window offers **Open Login Items…**.
 
 **A Mac that already runs a node** from `pointman init` keeps its agent.toml, and only step 1 runs. The app's node
 starts with `run --from-app`, which does three things:

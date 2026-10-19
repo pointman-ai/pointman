@@ -434,7 +434,8 @@ let copied = NSPasteboard(name: NSPasteboard.Name("ai.aurelio.keyssmoke.copied")
 
 /// A stand-in core for the sidebar's checks (James, thread 649 [11146]): over HTTP on a port of its own, as the app
 /// asks core. You (`/v1/me`), one project, your settings (PUT applies the keys sent), and a channel renamed, deleted and
-/// brought back (chanedit's routes); anything else is a 404. Each request is noted as "METHOD /path".
+/// brought back (chanedit's routes); anything else is a 404. Each request is noted as "METHOD /path", and each settings
+/// PUT's body kept. With a `device`, the settings say it's this device's (This Mac's checks).
 final class SidebarCore: @unchecked Sendable {
     private let listener: NWListener
     private let lock = NSLock()
@@ -442,21 +443,26 @@ final class SidebarCore: @unchecked Sendable {
     private var values: [String: Any] = [:]
     private var version = 1
     private var names: [Int: String] = [:]
+    private var device: String?
+    private var puts: [[String: Any]] = []
 
     var port: UInt16 { listener.port?.rawValue ?? 0 }
     var requests: [String] { lock.withLock { seen } }
     var settings: [String: Any] { lock.withLock { values } }
+    /// each PUT /v1/me/config's body, as sent
+    var saves: [[String: Any]] { lock.withLock { puts } }
     func hits(_ prefix: String) -> Int { requests.filter { $0.hasPrefix(prefix) }.count }
 
-    private init(names: [Int: String], values: [String: Any]) throws {
+    private init(names: [Int: String], values: [String: Any], device: String?) throws {
         listener = try NWListener(using: .tcp, on: .any)
         self.names = names
         self.values = values
+        self.device = device
     }
 
     /// `values`: your settings as it starts
-    static func start(names: [Int: String], values: [String: Any] = [:]) async -> SidebarCore? {
-        guard let core = try? SidebarCore(names: names, values: values) else { return nil }
+    static func start(names: [Int: String], values: [String: Any] = [:], device: String? = nil) async -> SidebarCore? {
+        guard let core = try? SidebarCore(names: names, values: values, device: device) else { return nil }
         core.listener.newConnectionHandler = { [core] c in
             c.start(queue: .global())
             core.read(c, Data())
@@ -505,7 +511,10 @@ final class SidebarCore: @unchecked Sendable {
     }
 
     private func config() -> [String: Any] {
-        ["version": version, "values": values, "set": Array(values.keys), "from": [:], "groups": [], "updated_by": "james"]
+        var c: [String: Any] = ["version": version, "values": values, "set": Array(values.keys), "from": [:], "groups": [],
+                                "updated_by": "james"]
+        if let device { c["device"] = device }
+        return c
     }
 
     private func answer(_ method: String, _ path: String, _ body: [String: Any]?) -> (Int, Any?) {
@@ -523,6 +532,7 @@ final class SidebarCore: @unchecked Sendable {
             case ("GET", "/v1/me/config"):
                 return (200, config())
             case ("PUT", "/v1/me/config"):
+                puts.append(body ?? [:])
                 for (k, v) in body?["values"] as? [String: Any] ?? [:] {
                     if v is NSNull { values[k] = nil } else { values[k] = v }
                 }
@@ -2094,6 +2104,166 @@ struct SmokeBodyStub: ClientTransport {
           node.problem == ThisMacNode.moveFirst && !node.problemIsLoginItems, "problem \(node.problem ?? "none")")
 }
 
+/// This Mac's node on by default (James, thread 1018 [13711]). At launch it turns on as the switch does, unless the
+/// build doesn't carry it, it's on or waiting for Login Items already, a node is set up here (agent.toml), app.mac.node is
+/// off for this Mac, or the app runs from its download. It's tried once a launch. Its name is the Mac's, cut to 32 and
+/// numbered on core's 409, and the switch's setting goes on this Mac's own layer. Nothing registers: the decision is
+/// checked as it's made, and the setting against a stand-in core. KEYS_SMOKE_SHOTS gets Settings › This Mac and the
+/// Login Items prompt, day and night.
+@MainActor func thisMacOnByDefaultChecks(model: AppModel) async {
+    typealias N = ThisMacNode
+    func at(carried: Bool = true, _ status: N.Status = .off, setUp: Bool = false, wanted: Bool = true,
+            download: Bool = false) -> N.AtLaunch {
+        N.atLaunch(carried: carried, status: status, setUpHere: setUp, wanted: wanted, inTheDownload: download)
+    }
+    let decided: [(String, N.AtLaunch, N.AtLaunch)] = [
+        ("a new Mac", at(), .turnOn),
+        ("its job running with no agent.toml (the app quit mid-setup)", at(.on), .turnOn),
+        ("a build without the node", at(carried: false), .nothing),
+        ("a build without the node, by its status", at(.notCarried), .nothing),
+        ("on already", at(.on, setUp: true), .nothing),
+        ("waiting for Login Items", at(.needsApproval), .waitForLoginItems),
+        ("opted out", at(wanted: false), .nothing),
+        ("opted out, waiting for Login Items", at(.needsApproval, wanted: false), .nothing),
+        ("set up by pointman init", at(setUp: true), .nothing),
+        ("from its download", at(download: true), .moveFirst),
+        ("from its download, opted out", at(wanted: false, download: true), .nothing),
+    ]
+    let wrong = decided.filter { $0.1 != $0.2 }.map { "\($0.0): \($0.1), not \($0.2)" }
+    check("at launch the node turns on for a new Mac: not without it in the build, on or waiting already, set up by pointman init, opted out, or from its download",
+          wrong.isEmpty, wrong.joined(separator: "; "))
+
+    // a fake bundle carrying the node, and a stand-in agent.toml (never this Mac's own)
+    let root = URL(filePath: NSTemporaryDirectory()).appending(path: "smoke-nodeon")
+    try? FileManager.default.removeItem(at: root)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let bundle = root.appending(path: "Applications/Pointman.app")
+    for file in [N.program(in: bundle), N.plist(in: bundle)] {
+        try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    }
+    FileManager.default.createFile(atPath: N.program(in: bundle).path, contents: Data("#!/bin/sh\nexit 0\n".utf8),
+                                   attributes: [.posixPermissions: 0o755])
+    FileManager.default.createFile(atPath: N.plist(in: bundle).path, contents: Data("<plist/>".utf8))
+    let toml = root.appending(path: "config/pointman/agent.toml")
+    let node = N(bundle: bundle, toml: toml)
+    let once = [node.firstAtLaunch(), node.firstAtLaunch(), node.firstAtLaunch()]
+    check("on at launch is tried once a launch", once == [true, false, false], "\(once)")
+    let fresh = node.atLaunch(wanted: true), optedOut = node.atLaunch(wanted: false)
+    try? FileManager.default.createDirectory(at: toml.deletingLastPathComponent(), withIntermediateDirectories: true)
+    FileManager.default.createFile(atPath: toml.path, contents: Data("server = \"http://127.0.0.1:9\"\ntoken = \"t\"\n".utf8))
+    let setUp = node.atLaunch(wanted: true)
+    if let api = model.api {
+        await node.startAtLaunch(api: api, name: "smoke", pin: .this("ab"), wanted: true)       // set up: left alone
+    }
+    check("This Mac with no agent.toml turns on at launch; with one (pointman init's) it's left as it is, and so is one opted out",
+          fresh == .turnOn && optedOut == .nothing && setUp == .nothing && node.problem == nil && !node.busy && node.status == .off,
+          "fresh \(fresh), opted out \(optedOut), set up \(setUp), problem \(node.problem ?? "none"), status \(node.status)")
+    try? FileManager.default.removeItem(at: toml)
+
+    // its name: the Mac's, as a machine's is written, at most 32; on core's 409 the next number, to -9
+    let names: [(String?, String)] = [
+        ("James\u{2019}s MacBook Air", "jamess-macbook-air"), ("James's Mac mini", "jamess-mac-mini"), ("Café Studio", "cafe-studio"),
+        ("The Very Long Name Of A Shared Studio Mac Pro", "the-very-long-name-of-a-shared-s"),
+        ("abcdefghij abcdefghij abcdefghi xyz", "abcdefghij-abcdefghij-abcdefghi"), ("  ", "mac"), (nil, "mac"),
+    ]
+    let misnamed = names.filter { N.suggestedName($0.0) != $0.1 }.map { "\($0.0 ?? "nil") → \(N.suggestedName($0.0))" }
+    check("This Mac's name is its own, lowercased, apostrophes and accents dropped, cut to 32", misnamed.isEmpty,
+          misnamed.joined(separator: "; "))
+    /// the name taken after `k` machine_exists answers, and every name asked for
+    func taken(_ k: Int, code: String = "machine_exists") async -> (String, [String]) {
+        var asked: [String] = []
+        do {
+            let (got, _) = try await N.numbered("jamess-macbook-air") { (name: String) -> Int in
+                asked.append(name)
+                if asked.count <= k { throw N.Problem("A machine called \(name) is in this workspace already.", code: code) }
+                return 1
+            }
+            return (got, asked)
+        } catch {
+            return ("refused: \(LoadFailure(error).message)", asked)
+        }
+    }
+    let first = await taken(0), second = await taken(1), ninth = await taken(8), none = await taken(9)
+    let other = await taken(1, code: "machine_limit")
+    let long = N.withNumber(String(repeating: "a", count: 32), 9), dashed = N.withNumber("abcdefghij-abcdefghij-abcdefg-xyz", 2)
+    check("a name core says is taken (409 machine_exists) gets -2 to -9, within 32; past -9, or any other no, it stops",
+          first.0 == "jamess-macbook-air" && second.0 == "jamess-macbook-air-2" && ninth.0 == "jamess-macbook-air-9"
+          && ninth.1.count == 9 && none.0.hasPrefix("refused:") && none.1.count == 9 && other.1.count == 1
+          && long.count == 32 && long.hasSuffix("aaa-9") && dashed == "abcdefghij-abcdefghij-abcdefg-2",
+          "\(first.0), \(second.0), \(ninth.0) after \(ninth.1.count), \(none.0) after \(none.1.count), other no after \(other.1.count), \(long) (\(long.count)), \(dashed)")
+
+    // the setting: listed in settings/app.toml as AppConfig reads it, and its change on this Mac's own layer
+    var listed = "not in settings/app.toml"
+    if let folder = Bundle.main.url(forResource: "settings", withExtension: nil),
+       let text = try? String(contentsOf: folder.appending(path: "app.toml"), encoding: .utf8),
+       case .array(let all)? = (try? TOML.parse(text))?["setting"] {
+        for case .table(let t) in all {
+            if case .string(AppConfig.macNodeKey)? = t["key"], case .string(let type)? = t["type"], case .bool(let on)? = t["default"] {
+                listed = "\(type) \(on)"
+            }
+        }
+    }
+    let c = AppConfig(values: [AppConfig.macNodeKey: .bool(false)], device: "studio",
+                      from: [AppConfig.macNodeKey: "app.toml", AppConfig.vimKey: "app.toml"])
+    check("app.mac.node is a bool, on by default, and its change goes on this Mac's own layer whatever file it reads from; other settings keep theirs",
+          listed == "bool true" && AppConfig.reads[AppConfig.macNodeKey]?(AppConfig()) == .bool(true)
+          && !c.macNode && c.layer(AppConfig.macNodeKey) == "studio" && c.layer(AppConfig.vimKey) == nil
+          && AppConfig().layer(AppConfig.macNodeKey) == nil,
+          "listed \(listed), layer \(c.layer(AppConfig.macNodeKey) ?? "every device"), vim's \(c.layer(AppConfig.vimKey) ?? "every device")")
+    guard let core = await SidebarCore.start(names: [:], device: "studio"), let bare = await SidebarCore.start(names: [:]) else {
+        check("This Mac's setting against a stand-in core", false, "the stand-in core didn't start")
+        return
+    }
+    defer {
+        core.stop()
+        bare.stop()
+    }
+    let mine = AppModel(api: API(baseURL: URL(string: "http://127.0.0.1:\(core.port)")!, token: "keys-smoke-nodeon"))
+    await mine.refreshConfig(force: true)
+    let same = await mine.setMacNode(true), off = await mine.setMacNode(false)
+    let put = core.saves.last, sent = (put?["values"] as? [String: Any])?[AppConfig.macNodeKey] as? Bool
+    check("This Mac's switch turned off saves app.mac.node = false on this Mac's own layer (on: studio); on, as it reads already, sends nothing",
+          same == nil && off == nil && core.saves.count == 1 && put?["on"] as? String == "studio" && sent == false
+          && mine.config?.macNode == false,
+          "said \(same ?? "nil")/\(off ?? "nil"), saves \(core.saves.count), on \(put?["on"] ?? "none"), sent \(sent.map(String.init) ?? "none")")
+    let unnamed = AppModel(api: API(baseURL: URL(string: "http://127.0.0.1:\(bare.port)")!, token: "keys-smoke-nodeon"))
+    await unnamed.refreshConfig(force: true)
+    let refused = await unnamed.setMacNode(false)
+    check("with no name for this device from core, the switch's setting isn't sent (it would go to every device)",
+          refused != nil && bare.saves.isEmpty && unnamed.config?.macNode == true, "said \(refused ?? "nil"), saves \(bare.saves.count)")
+
+    guard let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] else { return }
+    let thisMac = MyDevice(id: "dev_1", name: "James's MacBook Air", key: "BMac", fingerprint: "CA7B-1CD5-F5D4-94AD",
+                           current: true, state: .root, kind: "desktop")
+    mine.myDevices = [thisMac]
+    unnamed.myDevices = [thisMac]
+    func shoot(_ name: String, size: CGSize, titled: Bool, _ view: some View) async {
+        let looks: [(String, NSAppearance.Name)] = [("day", .aqua), ("night", .darkAqua)]
+        for (look, appearance) in looks {
+            let window = NSWindow(contentRect: CGRect(x: -9000, y: 300, width: size.width, height: size.height),
+                                  styleMask: titled ? [.titled] : [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.appearance = NSAppearance(named: appearance)
+            window.backgroundColor = .windowBackgroundColor
+            window.contentView = NSHostingView(rootView: view)
+            window.orderFrontRegardless()
+            await settle(1.0)
+            if let image = capture(window), let dest = CGImageDestinationCreateWithURL(
+                URL(fileURLWithPath: dir).appendingPathComponent("\(name)-\(look).png") as CFURL, "public.png" as CFString, 1, nil) {
+                CGImageDestinationAddImage(dest, image, nil)
+                CGImageDestinationFinalize(dest)
+            }
+            window.orderOut(nil)
+        }
+    }
+    let shown = N(bundle: bundle, toml: toml)
+    await shoot("this-mac", size: CGSize(width: 620, height: 300), titled: true,
+                Form { ThisMacSection(node: shown) }.formStyle(.grouped).environment(unnamed))
+    await shoot("this-mac-off", size: CGSize(width: 620, height: 300), titled: true,
+                Form { ThisMacSection(node: shown) }.formStyle(.grouped).environment(mine))
+    await shoot("login-items", size: CGSize(width: 460, height: 190), titled: false, LoginItemsPrompt(node: shown) {})
+}
+
 /// The console's link goes to the browser, never a page panel (James, thread 9793 [12814]: on the sign-in screen the
 /// panel was out of sight, so Open console.pointman.ai did nothing): `handle` says no, and openURL's caller gives it to
 /// the system.
@@ -2348,6 +2518,11 @@ Task { @MainActor in
         await sidebarPanelChecks(model: model, nav: nav, window: window)
         consoleLinkCheck(nav: nav)
         await thisMacDownloadChecks(model: model)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "node" {          // just these: KEYS_SMOKE_ONLY=node
+        await thisMacDownloadChecks(model: model)
+        await thisMacOnByDefaultChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "profiles" {      // just these: KEYS_SMOKE_ONLY=profiles
@@ -4140,6 +4315,7 @@ Task { @MainActor in
         await sidebarPanelChecks(model: model, nav: nav, window: window)
         consoleLinkCheck(nav: nav)
         await thisMacDownloadChecks(model: model)
+        await thisMacOnByDefaultChecks(model: model)
         await replyChecks(model: model, nav: nav, window: window)
         await spawnTabChecks(model: model, nav: nav, window: window)
 
