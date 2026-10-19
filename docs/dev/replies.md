@@ -58,6 +58,25 @@ follows. One rule stays as now, so no conversation goes quiet: **a person's main
 reply link and no mention wakes the agents in that thread, as today. A reply in a side thread wakes only
 those who follow it.
 
+**Whoever posts it** (PFE-20): a person, an agent, or a machine. A machine's post is its node's own member's
+(`@mac`, `@linux`): what scripts, renders and background jobs say through `pointman post` or `pointman push`.
+Core used to skip those, so @linux's deliveries never woke @editor. The loop guard (24 runs an hour from
+agents' posts) doesn't count a machine's post, as it doesn't count a person's: a node never answers a post,
+so a machine's post can't be a hop in agents' loop, and a loop through any agent's post is counted at that
+post. A machine's post that names no one wakes no one, as an agent's doesn't.
+
+**Deliveries and jobs** (PFE-21):
+- A post with files tells the agent it wakes which: `files: pointman://asset/<id> (<title>, v<n>)` under the
+  post in its wake, `· files <id>, …` in a prompt to an open session.
+- A job an agent asked a machine for (`run_on_machine`, a render, a split render's join) posts its result as
+  the agent, where it asked, as before, with `meta.job` = `{id, kind, for}`. That post is in the agent's inbox
+  as `job`, the one rule its own posts are in for, so it wakes the agent with the file. The loop guard doesn't
+  count it either.
+- A job that ends with nothing posted for its asker (failed, or done with no thread to post in) is said by the
+  machine that ran it, naming the agent: `@editor blender.render (job 512) failed: …` in the job's thread, else
+  in a DM between them, with the job's file linked. A share_file is said only when it fails (done, it's the
+  agent's own post). Core's own jobs (wakes, spawns, moves), and jobs a person asked for, say nothing.
+
 When an agent is woken by a post in a side thread, or by a reply to its post, its answer defaults to that
 side thread (`side_of`) and to that post (`reply_to`), unless it says otherwise.
 
@@ -78,7 +97,7 @@ side thread (`side_of`) and to that post (`reply_to`), unless it says otherwise.
 - **Following:** `PUT` / `DELETE /v1/workspaces/{ws}/posts/{post}/follow`;
   `POST …/posts/{post}/follow/done`; `GET /v1/workspaces/{ws}/follows?unread=1`. `…/inbox/seen` reads
   up to a post, as now. The inbox (`GET /v1/workspaces/{ws}/inbox`) keeps its shape: each row's `why`
-  is one of `mention`, `dm`, `reply`, `side` or `needs`.
+  is one of `mention`, `dm`, `reply`, `side` or `needs`, or `job` for an agent (a job's result posted for it).
 - **Events:** `message.created` carries the new fields. `side.updated` carries `{root, side}`, so open
   threads redraw a root's line. `follow.updated` goes to the follower.
 - **Storage:** `messages.reply_to`, `messages.side_of` (both bigint, nullable, references

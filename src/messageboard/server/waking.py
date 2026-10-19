@@ -20,6 +20,7 @@ import json
 import logging
 import time
 import uuid
+from collections.abc import Callable
 
 from . import agent_moves, audit, board, db, dependencies, mcp_servers, otel, replies, settings, spawning
 from .sessions import end_leases
@@ -300,7 +301,9 @@ def _claim(conn, member_id: int, items: list[dict]) -> bool:
 def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
          recheck: list[float] | None = None) -> list[tuple[str, str, int]]:
     """One look: for each agent core wakes, what's new for it, and what to send its node. Returns what
-    it queued: (handle, kind, request id). `recheck` gets when a post held for a channel (held) can go."""
+    it queued: (handle, kind, request id). `recheck` gets when a post held for a channel (held) can go. `daemons`:
+    the machines' own members (@mac, @linux: a node token's), whose posts wake as anyone's do and aren't counted
+    by the loop guard. They were skipped: @editor never heard @linux's deliveries or @mac's job notices (PFE-20)."""
     from .wake_prompts import PROMPT_ITEMS, prompt_v4, resident_prompt
 
     done: list[tuple[str, str, int]] = []
@@ -334,7 +337,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
             seen = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages WHERE created_at < ?", (born,)).fetchone()[0]
             conn.execute("INSERT INTO core_wakes (handle, last_id) VALUES (?, ?)", (handle, seen))
             row = {"last_id": seen, "starts": None, "given_back": None, "ended_run": None}
-        new = [i for i in waiting if i["id"] > row["last_id"] and i["author"] not in daemons]
+        new = [i for i in waiting if i["id"] > row["last_id"]]
         items = [i for i in new if not i.get("thanks") and not i.get("skip")]
         if new and not items:
             conn.execute("UPDATE core_wakes SET last_id = ? WHERE handle = ?", (max(i["id"] for i in new), handle))
@@ -350,7 +353,7 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
             back = [i for r, why in board.inbox(conn, m["id"], since=row["given_back"] - 1, limit=200, wakes=True)
                     if r["id"] <= row["last_id"] and r["id"] not in offered   # a channel's has had it
                     and (i := board.wake_item(conn, r, why, handle))
-                    and i["author"] not in daemons and not i.get("thanks") and not i.get("skip")] if room > 0 else []
+                    and not i.get("thanks") and not i.get("skip")] if room > 0 else []
             items = back[len(back) - room:] + items if back else items
         # (not one its node said has ended, whose end hasn't reached core yet: wake_again)
         running = conn.execute("""SELECT id, status FROM agent_runs WHERE member_id = ?
@@ -376,10 +379,14 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
         starts = [t for t in json.loads(row["starts"] or "[]") if now - t < 3600]
         # the loop guard: agents waking each other in a loop wait, so it counts and holds only wakes agents'
         # posts make. A person's post always wakes, and doesn't count (James, thread 1018 [9446]: his own replies
-        # to an agent that runs one turn a post filled its 12, and his answer sat unheard)
-        by_person = any(i.get("author_kind") == "human" for i in items)
+        # to an agent that runs one turn a post filled its 12, and his answer sat unheard). Nor does a machine's
+        # (a script's, or a job's end, said through its node: `pointman post`), nor a job's result: a node never
+        # answers a post, so neither is a hop in a loop, and a loop through any agent's post is counted there. As an
+        # agent's, a night's deliveries would wait behind its 24 (PFE-20)
+        uncounted = any(i.get("author_kind") == "human" or i["author"] in daemons or i.get("why") == "job"
+                        for i in items)
         cap = int(a.get("max_runs_per_hour") or RUNS_PER_HOUR)
-        if not by_person and len(starts) >= cap:
+        if not uncounted and len(starts) >= cap:
             hold(conn, handle, woke, sorted(starts)[-cap])
             continue
         restarting = conn.execute("""SELECT 1 FROM resident_sessions WHERE machine = ? AND handle = ?
@@ -436,8 +443,8 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
                     # the same session
                     "resident": a.get("resident", True)}
             rid = _queue(conn, kind, params, a.get("machine"), m["id"], items[0]["id"])
-            # a person's wake doesn't count, nor end a hold the thread was told of; an agent's does
-            if by_person:
+            # a person's (or a machine's) wake doesn't count, nor end a hold the thread was told of; an agent's does
+            if uncounted:
                 conn.execute("UPDATE core_wakes SET last_id = ?, given_back = NULL WHERE handle = ?", (through, handle))
             else:
                 conn.execute("""UPDATE core_wakes SET last_id = ?, starts = ?, given_back = NULL, held_at = NULL
@@ -448,6 +455,74 @@ def tick(conn, agents: dict[str, dict], pending: dict, daemons: set[str],
         log.info("waking: @%s %s from thread %s (run %s, request %s)", handle, kind, root, run, rid)
         done.append((handle, kind, rid))
     return done
+
+
+# ---------------------------------------------------------------- jobs' ends (PFE-21)
+
+def _asker(conn, job) -> int | None:
+    """The agent that asked for a job (not a person, nor a machine's own member, nor one despawned), or None. An
+    extension's answer to a post (post_id: a slash command, a button) is that post's, not the asker's."""
+    if job["post_id"] or job["created_by"] == "core":
+        return None
+    row = conn.execute("""SELECT m.id FROM members m WHERE m.id = ? AND m.kind = 'agent' AND m.despawned_at IS NULL
+                          AND NOT EXISTS (SELECT 1 FROM tokens t WHERE t.member_id = m.id AND t.role = 'daemon')""",
+                       (job["member_id"],)).fetchone()
+    return row[0] if row else None
+
+
+def _job(conn, request):
+    """The job a request is part of: a split render's part or join is its render's (splits.py)."""
+    if request["parent_id"]:
+        return conn.execute("SELECT * FROM requests WHERE id = ?", (request["parent_id"],)).fetchone() or request
+    return request
+
+
+def job_for(conn, request) -> dict | None:
+    """What a job's result post carries (meta `job`) when an agent asked for the job: {id, kind, for}. That post is
+    the agent's own (posted as it, where it asked: announce_publish), and board.inbox's `job` rule makes it the
+    agent's to wake for. None for a file it shared itself (share_file's `publish`), or a job it didn't ask for."""
+    job = _job(conn, request)
+    who = _asker(conn, job) if job["kind"] != "publish" else None
+    return {"id": job["id"], "kind": job["kind"], "for": who} if who else None
+
+
+def job_ended(conn, request_id: int, machine_id: int | None, kinds: Callable[[], set[str]]) -> int | None:
+    """After a node's report on a request (PATCH …/requests/{id}, and splits.after_update): if the job it's part of
+    has ended, an agent asked for it, and nothing has told that agent (its result was posted for it: job_for), the
+    machine that ran it says so, naming the agent, which wakes it: in the job's thread, else in a DM with it, with
+    the job's file. A render that failed, or was done with no thread to post in, waited unheard (PFE-21). `kinds()`:
+    work an agent asks a machine for (core's request kinds and the extensions' commands), so core's own jobs
+    (wakes, spawns, moves) never say anything. A share_file only when it failed: done, it's the agent's own post.
+    Inside the caller's transaction. The post, if one was made."""
+    r = conn.execute("SELECT * FROM requests WHERE id = ?", (request_id,)).fetchone()
+    if r is None or machine_id is None:
+        return None
+    job = _job(conn, r)
+    if job["status"] not in ("done", "failed") or job["kind"] == "publish" and job["status"] == "done":
+        return None
+    asker = _asker(conn, job)
+    if asker is None or job["kind"] != "publish" and job["kind"] not in kinds() or conn.execute(
+            """SELECT 1 FROM messages WHERE (meta::jsonb #> '{job,for}') IS NOT NULL
+               AND (meta::jsonb -> 'job') @> jsonb_build_object('id', CAST(? AS BIGINT)) LIMIT 1""",
+            (job["id"],)).fetchone():
+        return None
+    handle = board.member(conn, asker)["handle"]
+    done = job["status"] == "done"
+    said = job["message"] if done else (job["message"] or "no reason given")
+    result = db.loads(job["result"], {}) or {}
+    text = f"@{handle} {job['kind']} (job {job['id']}) {'is done' if done else 'failed'}{f': {said}' if said else ''}"
+    if done and isinstance(result, dict) and isinstance(result.get("asset_id"), int):
+        text += f"\n\npointman://asset/{result['asset_id']}"        # (attached: board.linked_assets)
+    meta = {"job": {"id": job["id"], "kind": job["kind"], "for": asker, "status": job["status"]}}
+    thread = (db.loads(job["params"], {}) or {}).get("thread_id")
+    if thread:
+        try:
+            return board.post(conn, board.message(conn, thread)["channel_id"], machine_id, text, thread_id=thread,
+                              meta=meta)
+        except (board.BoardError, replies.Misplaced) as e:
+            log.warning("waking: job %s's end couldn't go in thread %s (%s): a DM instead", job["id"], thread, e)
+    return board.post(conn, board.dm(conn, [machine_id, asker]), machine_id, text, meta=meta,
+                      title=f"{job['kind']} (job {job['id']})")
 
 
 def renew(conn, member_id: int) -> int | None:
