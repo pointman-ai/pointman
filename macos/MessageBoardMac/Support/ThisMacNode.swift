@@ -8,16 +8,16 @@ import SystemConfiguration
 // download carries `pointman-node` in Contents/MacOS and its launchd job in Contents/Library/LaunchAgents
 // (macos/Node, put there by macos/Tools/release.sh). Turning on Settings › Agents & Extensions › This Mac:
 // 1. registers the job with SMAppService: one switch under Login Items (macOS may ask you to allow it there
-//    first). launchd runs the node from then on, outside the sandbox, at login and again if it stops. It takes
+//    first). launchd runs the node from then on, at login and again if it stops. The app has no App Sandbox for this:
+//    macOS refuses a sandboxed app registering a job that isn't sandboxed (James, thread 1018 [13712]). It takes
 //    over from a node `pointman init` set up here (`run --from-app`, node/src/cli/setup.rs), so two never run, and
 //    on a Mac not set up yet it makes ~/.config/pointman and waits there, needing no token;
 // 2. once the job runs, asks core for this Mac's node token, as a device of yours that's in (`POST /v1/me/nodes`,
 //    platformer 9927 [11657]): core makes the machine, yours, and binds the token to it. Asked only now, so an app
 //    quit while the job waits for Login Items leaves no token behind (loupe, [11845]);
 // 3. at once runs the node's own `init` (`--no-service`, the token on stdin, out of `ps`), which writes agent.toml
-//    there and pins your network's first device, as `pointman init` does from a terminal. The app's sandbox lets
-//    it into that folder alone (a temporary exception: Pointman isn't in the Mac App Store; platformer, [11833]),
-//    and the node it runs for this is in the sandbox too. The node waiting in step 1 then starts.
+//    there and pins your network's first device, as `pointman init` does from a terminal. The node waiting in step 1
+//    then starts.
 // A Mac whose node `pointman init` set up already keeps its agent.toml: only step 1 runs.
 
 /// This Mac's node, as the app runs it.
@@ -92,7 +92,7 @@ final class ThisMacNode {
 
     private var service: SMAppService { .agent(plistName: Self.label + ".plist") }
 
-    /// Your home folder: in the sandbox, HOME is the app's container.
+    /// Your home folder, from the user database rather than HOME (in the App Sandbox Pointman had, HOME was its container).
     nonisolated static var home: URL {
         guard let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir else { return URL(filePath: NSHomeDirectory()) }
         return URL(filePath: String(cString: dir), directoryHint: .isDirectory)
@@ -315,7 +315,7 @@ final class ThisMacNode {
         return args
     }
 
-    /// `pointman-node init`, in the app's sandbox, with your real HOME so it writes ~/.config/pointman. What it
+    /// `pointman-node init`, with your real HOME so it writes ~/.config/pointman. What it
     /// said when it fails.
     nonisolated static func initNode(program: URL, server: String, token: String, name: String,
                                      pin: String?) async throws {

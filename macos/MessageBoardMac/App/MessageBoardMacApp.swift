@@ -4,6 +4,8 @@ import UserNotifications
 
 @main
 struct MessageBoardMacApp: App {
+    /// first, before anything here reads a setting: the ones the App Sandbox's container kept, carried over once
+    private let carried = LeftTheSandbox.carryOver()
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var delegate
     @State private var model = AppModel()
     @State private var nav = Navigator()
