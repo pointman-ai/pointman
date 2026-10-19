@@ -51,6 +51,9 @@ pub const PATHS: &[(&str, &str)] = &[
     ("POST", "/v1/node/syncs"),
     ("DELETE", "/v1/node/syncs/{id}"),
     ("GET", "/v1/node/messages/{id}"),
+    // `push --to`: a file into another machine's inbox, and following it there (docs/dev/deliveries.md)
+    ("POST", "/v1/node/deliveries"),
+    ("GET", "/v1/node/deliveries/{id}"),
     ("POST", "/v1/node/uploads"),
     ("PUT", "/v1/node/uploads/{id}"),
     ("POST", "/v1/node/uploads/{id}/complete"),

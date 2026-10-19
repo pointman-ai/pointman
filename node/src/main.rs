@@ -14,9 +14,11 @@ mod clients;
 mod config;
 mod codex;
 mod connectors;
+mod deliveries;
 mod direct;
 mod docs_publish;
 mod extensions;
+mod fileoffer;
 mod files;
 mod footprint;
 mod gc;
@@ -109,6 +111,10 @@ enum Cmd {
     /// Time requests through the node's socket (or `pointman mcp`'s start-up, with --startup).
     #[command(hide = true)]
     Bench(BenchArgs),
+    /// A delivery's bytes between two machines with no core (docs/dev/deliveries.md): `offer <file>` here,
+    /// `fetch '<what offer printed>'` there, timed.
+    #[command(hide = true, name = "xfer-bench")]
+    XferBench(XferBenchArgs),
     /// Change the job kinds a running node takes, without reconnecting (core hears an `update`).
     #[command(hide = true)]
     Update(UpdateArgs),
@@ -675,6 +681,30 @@ struct BenchArgs {
     startup: bool,
 }
 
+#[derive(Args)]
+struct XferBenchArgs {
+    /// offer or fetch
+    #[arg(value_parser = ["offer", "fetch"])]
+    what: String,
+    /// offer: the file; fetch: the JSON line offer printed
+    given: String,
+    /// fetch: where it goes
+    #[arg(long, default_value = ".")]
+    into: PathBuf,
+    /// Only this address, no relay (127.0.0.1:0 for two on one machine) [default: n0's relays, as the node]
+    #[arg(long)]
+    local: Option<std::net::SocketAddr>,
+    /// fetch: connections at once
+    #[arg(long, default_value_t = deliveries::LANES)]
+    lanes: usize,
+    /// fetch: streams on each
+    #[arg(long, default_value_t = deliveries::EACH)]
+    each: usize,
+    /// fetch: the chunk, in MiB
+    #[arg(long, default_value_t = deliveries::CHUNK >> 20)]
+    chunk_mb: u64,
+}
+
 /// Logs go to stderr. The level is `$MB_NODE_LOG` (error, warn, info, debug, trace), else `default`.
 fn logging(default: LevelFilter) {
     let level = std::env::var("MB_NODE_LOG").ok().and_then(|l| l.parse().ok()).unwrap_or(default);
@@ -928,6 +958,17 @@ fn main() -> Result<()> {
             }
             std::process::exit(termkeep::keep(spec))
         }
+        Cmd::XferBench(a) => {
+            logging(LevelFilter::INFO);
+            let mode = a.local.map(irohpaths::Mode::Local).unwrap_or(irohpaths::Mode::N0);
+            let tuning = deliveries::Tuning {
+                lanes: a.lanes.max(1),
+                each: a.each.max(1),
+                chunk: (a.chunk_mb.max(1)) << 20,
+                ..Default::default()
+            };
+            runtime()?.block_on(deliveries::bench(&a.what, &a.given, &a.into, mode, tuning))
+        }
         Cmd::Bench(a) => {
             logging(LevelFilter::WARN);
             let socket = a.socket.map(|p| config::expand(&p)).unwrap_or_else(config::default_socket);
@@ -978,6 +1019,7 @@ async fn run(a: RunArgs) -> Result<()> {
         None => irohpaths::Mode::Off,
     };
     let agent_config = a.config.as_ref().map(|p| config::expand(p)).unwrap_or_else(config::default_config_path);
+    let deliveries_config = config::deliveries(a.config.as_deref());
     let cfg = config::load(&config::Overrides {
         config: a.config,
         server: a.server,
@@ -1266,7 +1308,12 @@ async fn run(a: RunArgs) -> Result<()> {
     // moves' conversations, offered on the iroh endpoint to the node each goes to (moveoffer.rs)
     let offers =
         moveoffer::Offers::new(moveoffer::dir(&socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home)));
-    terminals.set_also(offers.also());
+    terminals.add_also(offers.also());
+    // deliveries' files, offered on it to the node each goes to (fileoffer.rs)
+    let file_offers = fileoffer::Offers::new(fileoffer::Offers::file_in(
+        &socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home),
+    ));
+    terminals.add_also(file_offers.also());
     terminals.start();
     // video panes' frames go on terminals' direct paths (docs/dev/video.md)
     if let Some(x) = &extensions {
@@ -1320,6 +1367,15 @@ async fn run(a: RunArgs) -> Result<()> {
         machine: machine_name.clone(),
         claude_dir: moves::claude_dir(),
     });
+    // files sent node to node, and the relay when they can't be (docs/dev/deliveries.md)
+    let deliveries = deliveries::Deliveries::new(deliveries::Options {
+        stream: stream.clone(),
+        terminals: terminals.clone(),
+        offers: file_offers,
+        files: files::Files::new(stream.clone(), Some(token.clone()), server.clone()),
+        server: server.clone(),
+        config: deliveries_config,
+    });
     let ctx = jobs::Ctx {
         name: cfg.name.into(),
         stream: stream.clone(),
@@ -1334,6 +1390,7 @@ async fn run(a: RunArgs) -> Result<()> {
         register: Some(register::Register::new(machine_name.clone(), stream.clone())),
         moves: Some(moves.clone()),
         mcp_servers: Some(mcp_servers.clone()),
+        deliveries: Some(deliveries),
     };
     tokio::spawn(jobs::run(ctx, cmd_rx));
     if takes_secrets {

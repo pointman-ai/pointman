@@ -604,7 +604,7 @@ impl Part {
 }
 
 /// HTTPS on the node's TLS config (the system's roots, ring), HTTP/1.1.
-fn http_client(parallel: usize) -> reqwest::Client {
+pub(crate) fn http_client(parallel: usize) -> reqwest::Client {
     let tls = stream::tls_config().unwrap_or_else(|e| {
         warn!("files: {e:#}; uploads over HTTPS will fail");
         let provider = Arc::new(rustls::crypto::ring::default_provider());
@@ -625,7 +625,7 @@ fn http_client(parallel: usize) -> reqwest::Client {
 
 /// The file `given` names, if it's inside one of `roots` (each already canonical). Symlinks and
 /// `..` are followed first, so neither leads out.
-fn inside(given: &Path, roots: &[PathBuf]) -> Result<PathBuf> {
+pub(crate) fn inside(given: &Path, roots: &[PathBuf]) -> Result<PathBuf> {
     if !given.is_absolute() {
         bail!("{}: give the full path", given.display());
     }

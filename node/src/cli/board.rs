@@ -34,6 +34,10 @@ pub struct PushArgs {
     pub title: Option<String>,
     #[arg(long, help = "the file exactly as it is: no proxy, poster or thumbnail (a video's full-quality original, to fetch elsewhere)")]
     pub as_is: bool,
+    #[arg(long, value_name = "@AGENT|MACHINE", help = "deliver it, as it is, into that agent's machine's inbox (or that machine's): node to node when they can reach each other, else through the board; posted naming the agent once it's there")]
+    pub to: Option<String>,
+    #[arg(long, value_name = "FOLDER", requires = "to", help = "with --to: a folder in its inbox (renders/C0028)")]
+    pub into: Option<String>,
     #[arg(long, help = "keep publishing it into the thread whenever it changes")]
     pub watch: bool,
     #[arg(long, help = "with --watch: also post what's there now")]
@@ -278,6 +282,12 @@ pub fn push(a: PushArgs) -> Result<()> {
     if let Some(id) = &a.unwatch {
         return watch_remove(&setup()?, id);
     }
+    if a.to.is_some() {
+        if a.watch {
+            bail!("--to delivers once: not with --watch");
+        }
+        return deliver(&setup()?, &a);
+    }
     if a.watch {
         if a.as_is {
             bail!("--as-is publishes once: not with --watch");
@@ -341,6 +351,121 @@ pub fn push(a: PushArgs) -> Result<()> {
         println!("(published, not posted: add --thread <id>, or --channel '#…' --title '…', to post them)");
     }
     Ok(())
+}
+
+// ---------------------------------------------------------------- deliveries (push --to)
+
+/// `push --to`: each file into the inbox of the machine `--to` names (an agent's, or a machine), one after
+/// another, each followed until it's there (docs/dev/deliveries.md). A folder's files keep their folders under
+/// `--into`. Core chains the jobs; this only asks and watches.
+fn deliver(cfg: &Setup, a: &PushArgs) -> Result<()> {
+    if a.paths.is_empty() {
+        bail!("what to deliver: pointman push <file>… --to @agent");
+    }
+    let core = cfg.core()?;
+    let to = a.to.clone().unwrap_or_default();
+    let mut post = json!({"text": a.caption, "by": a.by});
+    if let Some(thread) = a.thread {
+        post["thread_id"] = thread.into();
+    } else if let Some(ch) = &a.channel {
+        let Some(title) = &a.title else {
+            bail!("--channel starts a new thread: give it a --title (or use --thread <id>)")
+        };
+        post["channel_id"] = super::post::channel_for(&core, ch)?["id"].clone();
+        post["title"] = json!(title);
+    }
+    let mut sends: Vec<(PathBuf, String, Option<String>)> = Vec::new();
+    for p in &a.paths {
+        let path = absolute(&config::expand(Path::new(p)));
+        if path.is_dir() {
+            let mut found = Vec::new();
+            walk(&path, &mut found);
+            found.sort();
+            let top = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            for f in found.into_iter().filter(|f| !cfg.ignored(&posix(f.strip_prefix(&path).unwrap_or(f)))) {
+                let sub = f.parent().and_then(|d| d.strip_prefix(&path).ok()).map(posix).unwrap_or_default();
+                let into = [a.into.as_deref().unwrap_or(""), &top, &sub]
+                    .into_iter()
+                    .filter(|s| !s.is_empty())
+                    .collect::<Vec<_>>()
+                    .join("/");
+                let shown = posix(f.strip_prefix(path.parent().unwrap_or(&path)).unwrap_or(&f));
+                sends.push((f, shown, Some(into)));
+            }
+        } else {
+            let shown = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| p.clone());
+            sends.push((path, shown, a.into.clone()));
+        }
+    }
+    let mut failed = 0;
+    for (path, shown, into) in sends {
+        let mut body = post.clone();
+        body["path"] = json!(path.to_string_lossy());
+        body["to"] = json!(to);
+        body["into"] = json!(into);
+        match deliver_one(&core, &body, &shown) {
+            Ok(landed) => {
+                // the rest go in the thread the first started
+                if let (false, Some(m)) = (post["channel_id"].is_null(), landed["message_id"].as_i64()) {
+                    let thread = core.get(&format!("/v1/node/messages/{m}"))?["thread_id"].as_i64().filter(|t| *t != 0);
+                    post = json!({"thread_id": thread.unwrap_or(m), "text": null, "by": a.by});
+                }
+            }
+            Err(e) => {
+                failed += 1;
+                println!("\r{shown}: {e:#}");
+            }
+        }
+    }
+    if failed > 0 {
+        bail!("{failed} not delivered");
+    }
+    Ok(())
+}
+
+/// One delivery: asked for, then followed, saying how it's going on one line, until it's there or it isn't.
+fn deliver_one(core: &Core, body: &Value, shown: &str) -> Result<Value> {
+    use std::io::Write;
+    let (status, started) = core.request("POST", "/v1/node/deliveries", Some(body), &[])?;
+    if status >= 400 {
+        bail!("{}", plain(&started["message"]));
+    }
+    let id = plain(&started["id"]);
+    let whom = started["to_agent"].as_str().map(|h| format!("@{h} on ")).unwrap_or_default();
+    let machine = plain(&started["to_machine"]);
+    let mut last = String::new();
+    loop {
+        let d = core.get(&format!("/v1/node/deliveries/{}", api::part(&id)))?;
+        let job = &d["job"];
+        let line = match job["message"].as_str().filter(|m| !m.is_empty()) {
+            Some(m) => m.to_string(),
+            None => format!("{} ({})", plain(&job["kind"]), plain(&job["status"])),
+        };
+        if line != last {
+            print!("\r{shown}: {line:<70.70}");
+            let _ = std::io::stdout().flush();
+            last = line;
+        }
+        match d["status"].as_str() {
+            Some("done") => {
+                let r = &d["delivered"];
+                let posted = r["message_id"].as_i64().map(|m| format!(", posted [{m}]")).unwrap_or_default();
+                println!(
+                    "\r{shown}: delivered to {whom}{machine}: {} ({}) -> asset {}{posted}{:20}",
+                    plain(&r["path"]),
+                    plain(&r["via"]),
+                    plain(&r["asset_id"]),
+                    ""
+                );
+                return Ok(r.clone());
+            }
+            Some("failed" | "cancelled") => {
+                println!();
+                bail!("not delivered: {}", plain(&job["message"]));
+            }
+            _ => std::thread::sleep(std::time::Duration::from_secs(1)),
+        }
+    }
 }
 
 /// Absolute, with symlinks and `..` resolved where the path exists (Python's `Path.resolve()`).
