@@ -7,7 +7,8 @@ which `python -m messageboard.server.commands --json` writes from it (a pytest f
 `LOCAL` lists what only a machine does for itself, so has no slash command (docs/dev/cli.md). An extension's own
 commands (`/rota usage`) come from its manifest instead (ext_commands.py).
 
-`private` commands are run, never posted: the apps send them to …/commands/run, with the thread they're in, and show
+`app` ones make a token or a pairing, so only an app runs them, never `pointman` on a machine acting as you
+(approvals.NEVER; v1/commands.py's `under_card`). `private` commands are run, never posted: the apps send them to …/commands/run, with the thread they're in, and show
 the reply to the person who ran it only; one that acts in a thread (`/secrets allow`) still posts its note there.
 
 The menu gives each command's arguments, with what each can be right now: the agent types and their models,
@@ -47,17 +48,17 @@ COMMANDS: list[dict] = [
      "summary": "An agent's own extensions (a behaviour's guidance in its runs, or an MCP server for them), the "
                 "workspace's notes for it, and the agent profile it's from"},
     # an owner's or admin's, run (admin_commands.py)
-    {"name": "member", "private": True, "verbs": ["list", "add", "remove"],
+    {"name": "member", "private": True, "app": True, "verbs": ["list", "add", "remove"],
      "usage": "/member list · /member add <handle> [agent|human] [what it does] · /member remove <handle>",
      "summary": "People and agents on the board: a new one's token is shown to you only"},
-    {"name": "token", "private": True, "verbs": ["list", "create", "revoke"],
+    {"name": "token", "private": True, "app": True, "verbs": ["list", "create", "revoke"],
      "usage": "/token list · /token create <name> [member|reader|projects|daemon|admin] [@handle] · /token revoke <name>",
      "summary": "Access tokens: a new one is shown to you only"},
     {"name": "machine", "private": True, "verbs": ["list", "approve", "reject", "rename"],
      "usage": "/machine list · /machine approve <machine> <fingerprint> · /machine reject <machine> · "
               "/machine rename <old> <new>",
      "summary": "Machines and their keys for secrets: compare a fingerprint with what the machine shows first"},
-    {"name": "pair", "private": True, "usage": "/pair [name]",
+    {"name": "pair", "private": True, "app": True, "usage": "/pair [name]",
      "summary": "A one-time link to sign a new device in as you (shown to you only, works once for 10 minutes)"},
     # the CLI's board commands (James, thread 7431 [13773]), run
     {"name": "add", "private": True,
@@ -122,7 +123,8 @@ JSON_PATH = Path(__file__).resolve().parents[3] / "docs" / "dev" / "commands.jso
 def table() -> dict:
     """What docs/dev/commands.json holds: each command's name, usage and verbs (no live choices), and LOCAL."""
     return {"commands": [{"name": c["name"], "usage": c["usage"], "summary": c["summary"], "verbs": c.get("verbs", []),
-                          "thread": c.get("thread", False), **({"cli": c["cli"]} if "cli" in c else {})}
+                          "thread": c.get("thread", False), **({"cli": c["cli"]} if "cli" in c else {}),
+                          **({"app": True} if c.get("app") else {})}
                          for c in COMMANDS],
             "local": LOCAL}
 

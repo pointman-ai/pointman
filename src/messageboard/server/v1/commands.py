@@ -109,7 +109,7 @@ def under_card(c: sqlite3.Connection, p, name: str) -> None:
         return
     a = approvals.get(c, int(p.name.removeprefix(approvals.TOKEN_PREFIX)))
     named = ((a or {}).get("summary") or "").split()
-    if name in ("token", "member", "pair") or named[:1] != ["Run"] or named[1:2] != [f"/{name}"]:
+    if table.BY_NAME.get(name, {}).get("app") or named[:1] != ["Run"] or named[1:2] != [f"/{name}"]:
         raise ApiError(403, "forbidden", f"this was approved as {(a or {}).get('summary')!r}: /{name or '…'} isn't "
                                          "what it named, so it needs a card of its own")
 
@@ -218,6 +218,7 @@ def lines(rows: list[str], none: str) -> str:
 
 # ---------------------------------------------------------------- extensions: /add /remove /upgrade /list /sign-in /ext
 
+REPO = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 SPEC = re.compile(r"^([a-z][a-z0-9_-]{0,63})(?:(==|@)([A-Za-z0-9.+_-]+)|([<>=!~][^@]*))?$")
 
 
@@ -253,11 +254,16 @@ def add(x: Call, given: list[str]) -> str:
     if opts.keys() & {"url", "command", "oauth", "no-oauth", "header", "env"} or program_args is not None:
         return add_mcp(x, pos[0], opts, program_args)
     person(x.p)
-    ext, want = spec(pos[0])
     registry = _registry(x.request)
-    if ext in (getattr(registry, "services", None) or {}):
-        return sign_in(x, [ext])        # one that runs in core (GitHub): adding it is signing it in, as the CLI's
     added = ""
+    if REPO.match(pos[0]):              # its repo, as the marketplace's install line names it
+        got = extensions.add_to_catalogue(extensions.ReleaseIn(repo=pos[0]), x.request, x.w, x.p, x.c)
+        (ext, want), added = (got.id, None), f"Brought {got.name} {got.version} into the workspace's catalogue.\n"
+    else:
+        ext, want = spec(pos[0])
+    if ext in (getattr(registry, "services", None) or {}):
+        # one that runs in core (GitHub): adding it is signing it in, as the CLI's
+        return sign_in(x, [ext, *(["--nodes", opts["nodes"]] if "nodes" in opts else [])])
     if ext not in ext_commands.manifests(registry, x.c, x.w.id):
         got = extensions.add_to_catalogue(extensions.ReleaseIn(repo=ext), x.request, x.w, x.p, x.c)
         added = f"Brought {got.name} {got.version} into the workspace's catalogue.\n"

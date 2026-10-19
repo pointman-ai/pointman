@@ -43,7 +43,9 @@ def test_commands_json_is_the_table():
     assert on_disk == commands.table(), "docs/dev/commands.json is stale: uv run python -m messageboard.server.commands --json"
     assert len({c["name"] for c in on_disk["commands"]}) == len(on_disk["commands"])
     for c in on_disk["commands"]:
-        assert set(c) <= {"name", "usage", "summary", "verbs", "thread", "cli"} and c["usage"].startswith("/" + c["name"])
+        assert set(c) <= {"name", "usage", "summary", "verbs", "thread", "cli", "app"} and \
+            c["usage"].startswith("/" + c["name"])
+    assert {c["name"] for c in on_disk["commands"] if c.get("app")} == {"member", "token", "pair"}
 
 
 def test_cli_md_says_both_forms_and_what_only_a_machine_does():
@@ -167,7 +169,7 @@ def test_secrets_list_allow_disallow_remove(core):  # noqa: F811
 # ---------------------------------------------------------------- extensions
 
 
-def test_add_list_upgrade_remove_and_the_catalogue(core):  # noqa: F811
+def test_add_list_upgrade_remove_and_the_catalogue(core, monkeypatch):  # noqa: F811
     c, mac = core["c"], core["mac"]
     assert c.post("/v1/node/agent/heartbeat", json={"info": {"hostname": "studio"}}, headers=mac).status_code == 200
     out = said(run(core, "/add blender --nodes studio"))
@@ -182,6 +184,20 @@ def test_add_list_upgrade_remove_and_the_catalogue(core):  # noqa: F811
     assert removed.startswith("Removing **blender** from studio") and "removing (job_" in removed
     assert "**blender** 0.1.1 · " in said(run(core, "/ext list"))
     assert "isn't one of its options" in refused(run(core, "/add blender --everywhere"))
+    # its repo, as the marketplace's install line names it: brought into the catalogue first, as `pointman add` does
+    from types import SimpleNamespace
+
+    from messageboard.server import extension_releases
+
+    asked, catalogue = [], extension_releases.manifests
+
+    def add(c, ws, repo, tag, p, taken, **kw):
+        asked.append(repo)
+        return SimpleNamespace(manifest=catalogue(None, c, workspace_id=ws)["blender"][0], source={})
+    monkeypatch.setattr(extension_releases, "add", add)
+    out = said(run(core, "/add someone/pointman-blender --nodes studio"))
+    assert asked == ["someone/pointman-blender"] and out.startswith("Brought Blender 0.1.1 into the workspace's "
+                                                                    "catalogue.\nAdding **Blender** 0.1.1 on studio.")
 
 
 def test_mcp_servers_take_secrets_never_values(core):  # noqa: F811

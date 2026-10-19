@@ -60,7 +60,8 @@
         "add",
         "remove"
       ],
-      "thread": false
+      "thread": false,
+      "app": true
     },
     {
       "name": "token",
@@ -71,7 +72,8 @@
         "create",
         "revoke"
       ],
-      "thread": false
+      "thread": false,
+      "app": true
     },
     {
       "name": "machine",
@@ -90,7 +92,8 @@
       "usage": "/pair [name]",
       "summary": "A one-time link to sign a new device in as you (shown to you only, works once for 10 minutes)",
       "verbs": [],
-      "thread": false
+      "thread": false,
+      "app": true
     },
     {
       "name": "add",
