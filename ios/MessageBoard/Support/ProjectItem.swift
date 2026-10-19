@@ -26,9 +26,15 @@ struct ProjectItemView: View {
     @Environment(\.underCards) private var underCards
     #else
     private let underCards = false
+    @Environment(Navigator.self) private var nav: Navigator?
+    /// opened by T on a post (Navigator.cardKeys): its Posts take the keys
+    @State private var postsKeys = false
     #endif
 
-    private var item: BoardV1.Item? { model.projects.items[id] }
+    /// `id` is its id, or its ref when a link opened it (`pointman://item/MB-12`, a post's task chip)
+    private var item: BoardV1.Item? { model.projects.item(id) }
+    /// its id, once it's loaded: what moves and undos name
+    private var key: String { item?.id ?? id }
 
     /// where the posts' avatars sit, so a move lines up with them (MessageRow, OutgoingRow)
     #if os(macOS)
@@ -61,6 +67,9 @@ struct ProjectItemView: View {
             }
         }
         .refreshable { await load() }
+        #if os(macOS)
+        .onAppear { if nav?.cardKeys == true { nav?.cardKeys = false; postsKeys = true } }
+        #endif
         .keepsDraft($text, place: "item-\(id)")             // the first comment, before its thread exists
         .keepsDraftFiles($pending, place: "item-\(id)")
         .engagement(id, onScreen: !underCards)          // a visit for the engagement log; its thread says where its end is
@@ -78,6 +87,13 @@ struct ProjectItemView: View {
             if let needs = item.needs, !needs.isEmpty { section("Needs") { list(needs) } }
             if !(item.links ?? []).isEmpty || Self.canOpenIssue(item) {
                 section("Links and PRs") { linkList(item.links ?? [], openIssue: Self.canOpenIssue(item)) }
+            }
+            if (item.postCount ?? 0) > 0 {               // posts about it in other threads (MB-526)
+                #if os(macOS)
+                TaskPostsSection(item: item, takesKeys: postsKeys)
+                #else
+                TaskPostsSection(item: item)
+                #endif
             }
             VStack(alignment: .leading, spacing: Space.s) {
                 Text("Activity").font(.footnote.weight(.semibold)).foregroundStyle(.secondary).textCase(.uppercase)
@@ -419,7 +435,7 @@ struct ProjectItemView: View {
         Task {
             guard let (api, ws) = await session() else { return }
             do {
-                try await model.projects.move(id, to: target, api: api, ws: ws)
+                try await model.projects.move(key, to: target, api: api, ws: ws)
                 failed = nil
                 await load()
             } catch { failed = LoadFailure(error).message }
@@ -475,12 +491,207 @@ struct ProjectItemView: View {
         Task {
             guard let (api, ws) = await session() else { return }
             do {
-                try await model.projects.undo(ShownMove(id: m.id, item: id, ref: item?.ref, from: m.fromState ?? "", to: m.toState), api: api, ws: ws)
+                try await model.projects.undo(ShownMove(id: m.id, item: key, ref: item?.ref, from: m.fromState ?? "", to: m.toState), api: api, ws: ws)
                 failed = nil
                 await load()
             } catch { failed = LoadFailure(error).message }
         }
     }
+}
+
+// MARK: its posts elsewhere
+
+/// A task's posts in other threads (MB-526: posts that name it with task_id), newest first, a page at a time. Its own
+/// thread's are left out (`elsewhere`): the card shows them below as its comments.
+@MainActor @Observable final class TaskPosts {
+    /// A post and where it is: its thread's title for the row, and its place for the jump (jumpto's PostJump).
+    struct Entry: Identifiable, Equatable {
+        let message: Message
+        let thread: Int
+        let threadTitle: String
+        var id: Int { message.id }
+        var jump: PostJump { PostJump(thread: thread, post: message.id, root: message.sideOf) }
+    }
+
+    private(set) var entries: [Entry] = []
+    /// the next page's cursor; nil at the end
+    private(set) var next: String?
+    private(set) var loading = false
+    private(set) var failed: String?
+    static let page = 10
+
+    /// The newest page, with what's newer than the pages already shown on top of them; `more`, the page after them.
+    func load(_ v1: BoardV1, item: String, ws: String, more: Bool = false) async {
+        guard !more || next != nil else { return }
+        loading = true
+        defer { loading = false }
+        do {
+            let got = try await v1.posts(of: item, in: ws, after: more ? next : nil, limit: Self.page)
+            let fresh = got.posts.compactMap(Self.entry)
+            if more {
+                let known = Set(entries.map(\.id))
+                entries += fresh.filter { !known.contains($0.id) }
+                next = got.next
+            } else if entries.count > fresh.count, let oldest = fresh.last {   // more pages shown: keep them below
+                entries = fresh + entries.filter { $0.id < oldest.id }
+            } else {
+                entries = fresh
+                next = got.next
+            }
+            failed = nil
+        } catch {
+            failed = LoadFailure(error).message
+        }
+    }
+
+    static func entry(_ p: BoardV1.PostInThread) -> Entry? {
+        guard let m = V1Models.message(p), let thread = BoardV1.number(p.thread.id) else { return nil }
+        return Entry(message: m, thread: thread, threadTitle: p.thread.title ?? "Thread \(thread)")
+    }
+
+    /// "Posts · 12"
+    static func title(_ count: Int) -> String { count > 0 ? "Posts · \(count)" : "Posts" }
+}
+
+/// The card's Posts: who said what about the task in other threads, each opening its post in its thread, marked, as a
+/// link to it does (Navigator.go on the Mac, AppModel.show on the iPhone and iPad). On the Mac it takes the keys (from T
+/// on a post, or Tab): ↑↓ or J/K pick one, Return or L opens it.
+struct TaskPostsSection: View {
+    @Environment(AppModel.self) private var model
+    let item: BoardV1.Item
+    #if os(macOS)
+    /// the card opened by T on a post: the posts take the keys once they're here
+    var takesKeys = false
+    @Environment(Navigator.self) private var nav: Navigator?
+    @FocusState private var keys: Bool
+    @State private var selected: Int?
+    #endif
+    @State private var posts = TaskPosts()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.s) {
+            Text(TaskPosts.title(item.postCount ?? 0)).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
+                .textCase(.uppercase)
+                .padding(.horizontal, Space.xs)
+                .accessibilityAddTraits(.isHeader)
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(posts.entries) { row($0) }
+                if posts.entries.isEmpty, posts.loading {
+                    MarkLoader().controlSize(.small).frame(maxWidth: .infinity, minHeight: 44)
+                }
+                if let failed = posts.failed {
+                    Text(failed).font(.caption).foregroundStyle(Tone.needsYou)
+                        .padding(.horizontal, Space.m).padding(.vertical, Space.s)
+                }
+                if posts.next != nil { more }
+            }
+            .card()
+            #if os(macOS)
+            .overlay {
+                if keys { RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(Tone.new.opacity(0.6)) }
+            }
+            .focusable()
+            .focusEffectDisabled()
+            .focused($keys)
+            .onKeyPress(phases: .down) { press in key(press) }
+            .accessibilityIdentifier("task-posts")
+            #endif
+        }
+        .task(id: item.postCount) { await load() }
+        #if os(macOS)
+        .onChange(of: posts.entries.first?.id) { _, first in
+            if takesKeys, first != nil, selected == nil { selected = first; keys = true }
+        }
+        #endif
+    }
+
+    private func row(_ e: TaskPosts.Entry) -> some View {
+        Button { open(e) } label: {
+            HStack(alignment: .top, spacing: Space.s) {
+                Avatar(member: e.message.author, size: 22)
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        Text(e.message.author?.name ?? "Someone").font(.subheadline.weight(.semibold)).lineLimit(1)
+                        Text("in \(e.threadTitle)").font(.caption).foregroundStyle(.secondary).lineLimit(1)
+                        Spacer(minLength: Space.xs)
+                        Text(Fmt.ago(e.message.createdAt)).font(.caption).foregroundStyle(.tertiary).fixedSize()
+                    }
+                    Text(Replies.quoteText(Replies.quote(of: e.message))).font(.subheadline).foregroundStyle(.secondary)
+                        .lineLimit(2).multilineTextAlignment(.leading)
+                }
+            }
+            .padding(.horizontal, Space.m).padding(.vertical, Space.s)
+            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+            .background(rowFill(e))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hoverTarget()
+        .overlay(alignment: .bottom) { if e.id != posts.entries.last?.id || posts.next != nil { Divider().padding(.leading, Space.m) } }
+        .accessibilityLabel("\(e.message.author?.name ?? "Someone") in \(e.threadTitle), \(Fmt.ago(e.message.createdAt)): \(Replies.quoteText(Replies.quote(of: e.message)))")
+        .accessibilityHint("Opens the post in its thread")
+        .accessibilityIdentifier("task-post-\(e.id)")
+    }
+
+    private func rowFill(_ e: TaskPosts.Entry) -> Color {
+        #if os(macOS)
+        keys && selected == e.id ? Tone.new.opacity(0.12) : .clear
+        #else
+        .clear
+        #endif
+    }
+
+    private var more: some View {
+        Button { Task { await load(more: true) } } label: {
+            HStack(spacing: Space.s) {
+                if posts.loading { MarkLoader().controlSize(.small) }
+                Text("Show more").font(.subheadline.weight(.semibold)).foregroundStyle(Tone.new)
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, Space.m).frame(minHeight: 40)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .hoverTarget()
+        .disabled(posts.loading)
+        .accessibilityIdentifier("task-posts-more")
+    }
+
+    /// Its post in its thread, marked, as a link to it opens it.
+    private func open(_ e: TaskPosts.Entry) {
+        model.engagements.note(.thread(e.thread), .list)
+        #if os(macOS)
+        nav?.go(fromCard: e.jump)
+        #else
+        model.show(e.jump)
+        #endif
+    }
+
+    private func load(more: Bool = false) async {
+        guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
+        await posts.load(BoardV1(api), item: item.id, ws: ws, more: more)
+    }
+
+    #if os(macOS)
+    /// ↑↓ or J/K pick a post, Return or L opens it; past the last, the next page comes in.
+    private func key(_ press: KeyPress) -> KeyPress.Result {
+        guard press.modifiers.isDisjoint(with: [.command, .option, .control, .shift]) else { return .ignored }
+        let ids = posts.entries.map(\.id)
+        switch press.key {
+        case .downArrow, "j":
+            if selected == ids.last, posts.next != nil { Task { await load(more: true) }; return .handled }
+            selected = PostKeys.step(ids, from: selected, by: 1)
+        case .upArrow, "k":
+            selected = selected == nil ? ids.first : PostKeys.step(ids, from: selected, by: -1)
+        case .return, "l":
+            guard let e = posts.entries.first(where: { $0.id == selected }) ?? posts.entries.first else { return .ignored }
+            open(e)
+        default:
+            return .ignored
+        }
+        return .handled
+    }
+    #endif
 }
 
 private extension View {

@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 136)
+        XCTAssertEqual(keys.actions.count, 138)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -39,7 +39,7 @@ final class KeysTests: XCTestCase {
             XCTAssertTrue(a.defaults.allSatisfy(a.takes), a.id)
         }
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
-                       ["New", "Thread", "View", "Today", "Terminal", "Go", "Focus", "In the Sidebar", "In the Thread List", "On a Selected Post",
+                       ["New", "Thread", "View", "Today", "Project", "Terminal", "Go", "Focus", "In the Sidebar", "In the Thread List", "On a Selected Post",
                         "A File Open Full Size", "In the Extensions Manager", "Panels"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
@@ -126,6 +126,8 @@ final class KeysTests: XCTestCase {
             "extensions.last": ["shift+g", "end"], "extensions.open": ["l", "enter"], "extensions.back": ["h", "left"],
             "extensions.install": ["i"], "extensions.machine": ["m"], "extensions.update": ["u"], "extensions.remove": ["d>d", "delete"],
             "extensions.tier": ["t"], "extensions.kind": ["c"], "extensions.sort": ["s"], "extensions.search": ["/"],
+            // a selected post's task card (MB-526, thread 14876): T, as ↩ already replies; a project's settings, ⌘I as Get Info
+            "post.task": ["t"], "project.settings": ["cmd+i"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }
@@ -714,7 +716,7 @@ final class KeysTests: XCTestCase {
         XCTAssertEqual(model.config?.from[AppConfig.terminalOpacityKey], "app.toml", "one at its default went to every device")
 
         // Settings › Keys, its clash check on this device's keys (app.iphone.toml's ⌘T is new.thread's here)
-        let split = await model.setKeys("panels.split_right", [try XCTUnwrap(KeyTrigger("cmd+i"))])
+        let split = await model.setKeys("panels.split_right", [try XCTUnwrap(KeyTrigger("cmd+e"))])   // ⌘I's project.settings
         XCTAssertNil(split)
         XCTAssertNil(core.sent.last?["on"], "app.toml's")
         let new = await model.setKeys("new.thread", [try XCTUnwrap(KeyTrigger("cmd+o"))])

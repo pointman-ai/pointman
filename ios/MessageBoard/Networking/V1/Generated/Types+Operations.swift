@@ -20268,6 +20268,226 @@ internal enum Operations {
             }
         }
     }
+    /// Item Posts
+    ///
+    /// The posts about an item (post_message's task_id, /v1's `item`, and its own thread's), newest first, each
+    /// with its thread: in channels, as its card lists them (a DM's post can carry it, but isn't listed). `next`, passed
+    /// as `after`, is the page before.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/items/{item}/posts`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/posts/get(itemPosts)`.
+    internal enum ItemPosts {
+        internal static let id: Swift.String = "itemPosts"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/items/{item}/posts/GET/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/items/{item}/posts/GET/path/item`.
+                internal var item: Swift.String
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/items/{item}/posts/GET/path/ws`.
+                internal var ws: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - item:
+                ///   - ws:
+                internal init(
+                    item: Swift.String,
+                    ws: Swift.String
+                ) {
+                    self.item = item
+                    self.ws = ws
+                }
+            }
+            internal var path: Operations.ItemPosts.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/items/{item}/posts/GET/query`.
+            internal struct Query: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/items/{item}/posts/GET/query/after`.
+                internal var after: Swift.String?
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/items/{item}/posts/GET/query/limit`.
+                internal var limit: Swift.Int?
+                /// only posts outside the item's own thread (its card shows that thread already): post_count counts these
+                ///
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/items/{item}/posts/GET/query/elsewhere`.
+                internal var elsewhere: Swift.Bool?
+                /// Creates a new `Query`.
+                ///
+                /// - Parameters:
+                ///   - after:
+                ///   - limit:
+                ///   - elsewhere: only posts outside the item's own thread (its card shows that thread already): post_count counts these
+                internal init(
+                    after: Swift.String? = nil,
+                    limit: Swift.Int? = nil,
+                    elsewhere: Swift.Bool? = nil
+                ) {
+                    self.after = after
+                    self.limit = limit
+                    self.elsewhere = elsewhere
+                }
+            }
+            internal var query: Operations.ItemPosts.Input.Query
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/items/{item}/posts/GET/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ItemPosts.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.ItemPosts.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.ItemPosts.Input.Headers
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - query:
+            ///   - headers:
+            internal init(
+                path: Operations.ItemPosts.Input.Path,
+                query: Operations.ItemPosts.Input.Query = .init(),
+                headers: Operations.ItemPosts.Input.Headers = .init()
+            ) {
+                self.path = path
+                self.query = query
+                self.headers = headers
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct Ok: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/items/{item}/posts/GET/responses/200/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/items/{item}/posts/GET/responses/200/content/application\/json`.
+                    case json(Components.Schemas.PagePostInThread)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.PagePostInThread {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ItemPosts.Output.Ok.Body
+                /// Creates a new `Ok`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ItemPosts.Output.Ok.Body) {
+                    self.body = body
+                }
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/posts/get(itemPosts)/responses/200`.
+            ///
+            /// HTTP response code: `200 ok`.
+            case ok(Operations.ItemPosts.Output.Ok)
+            /// The associated value of the enum case if `self` is `.ok`.
+            ///
+            /// - Throws: An error if `self` is not `.ok`.
+            /// - SeeAlso: `.ok`.
+            internal var ok: Operations.ItemPosts.Output.Ok {
+                get throws {
+                    switch self {
+                    case let .ok(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "ok",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/items/{item}/posts/GET/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/items/{item}/posts/GET/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.ItemPosts.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.ItemPosts.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/posts/get(itemPosts)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.ItemPosts.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.ItemPosts.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Rank Item
     ///
     /// Put an item just before or just after another, in the one manual order boards and backlogs use.

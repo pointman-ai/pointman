@@ -2518,6 +2518,166 @@ struct VimCell {
     model.adoptConfig(AppConfig(version: 9001, values: [AppConfig.vimKey: .bool(false)]))
 }
 
+/// Answers as ReplySmokeStub does, keeping each PATCH's body (keys sorted) too.
+struct TaskSmokeStub: ClientTransport {
+    let sent: Locked<[String]>
+    let bodies: Locked<[String]>
+    let answer: @Sendable (_ method: String, _ path: String) -> (Int, Data)
+
+    func send(_ request: HTTPRequest, body: HTTPBody?, baseURL: URL, operationID: String) async throws -> (HTTPResponse, HTTPBody?) {
+        let path = baseURL.path + (request.path ?? "")
+        sent.withLock { $0.append("\(request.method.rawValue) \(path)") }
+        if request.method == .patch, let body, let data = try? await Data(collecting: body, upTo: 1 << 16),
+           let value = try? JSONSerialization.jsonObject(with: data),
+           let sorted = try? JSONSerialization.data(withJSONObject: value, options: [.sortedKeys]) {
+            bodies.withLock { $0.append(String(decoding: sorted, as: UTF8.self)) }
+        }
+        let (status, data) = answer(request.method.rawValue, path)
+        return (HTTPResponse(status: .init(code: status), headerFields: [.contentType: "application/json"]), HTTPBody(data))
+    }
+}
+
+/// Posts linked to tasks by keys (MB-527, thread 14876; keyboard-only, 5179 [5994]): T on a post about a task opens its card
+/// over the thread with its Posts taking the keys, and Return there opens the newest at its place in its thread (another
+/// thread's); T on a post about none says so; ⌘I on a project's board opens its settings, Space turns Auto mode on (core's
+/// `auto`), Esc closes them. With KEYS_SMOKE_SHOTS set, the thread's chips, the card with its Posts and the settings, by day
+/// and by night.
+@MainActor func taskChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
+    guard let api = model.api else { check("tasks: an API", false); return }
+    model.adoptConfig(AppConfig(version: 950, values: [AppConfig.vimKey: .bool(false)]))
+    let sent = Locked<[String]>([]), bodies = Locked<[String]>([])
+    let james = #"{"id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "human"}"#
+    let agent = #"{"id": "mem_5", "handle": "configurate", "name": "Configurate", "kind": "agent"}"#
+    let pfe12 = #"{"id": "item_12", "ref": "PFE-12", "title": "Ship the Singapore relay", "state": "In progress", "category": "active"}"#
+    let pfe13 = #"{"id": "item_13", "ref": "PFE-13", "title": "Relay costs on the dashboard", "state": "Todo", "category": "todo"}"#
+    @Sendable func postOut(_ id: Int, thread: Int, _ text: String, by: String, task: String? = nil) -> String {
+        let at = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: 1_792_400_000 + Double(id % 1000) * 60))
+        return #"{"id": "post_\#(id)", "thread": "thr_\#(thread)", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "\#(at)"\#(task.map { #", "item": \#($0)"# } ?? "")}"#
+    }
+    let posts120 = [postOut(1200, thread: 120, "Relays for the editors' Macs: where are we?", by: james),
+                    postOut(1201, thread: 120, "The Singapore relay is up on the staging cell, 38 ms from Bali.", by: agent, task: pfe12),
+                    postOut(1202, thread: 120, "Next: the cost guard, so a stuck stream can't run up the bill.", by: agent, task: pfe13),
+                    postOut(1203, thread: 120, "Good. Ship it once the guard's in.", by: james)]
+    let head120 = #"{"id": "thr_120", "channel": "ch_3", "title": "Relays", "created_at": "2026-10-19T14:00:00Z", "replies": 3, "posts": [\#(posts120.joined(separator: ", "))]}"#
+    let post1301 = postOut(1301, thread: 130, "Terminals over the Singapore relay feel local from Bali.", by: agent, task: pfe12)
+    let head130 = #"{"id": "thr_130", "channel": "ch_3", "title": "Terminals away from home", "created_at": "2026-10-19T13:00:00Z", "replies": 1, "posts": [\#(postOut(1300, thread: 130, "Terminals from Bali feel slow.", by: james)), \#(post1301)]}"#
+    let card = #"{"id": "item_12", "ref": "PFE-12", "level": "task", "kind": "feature", "title": "Ship the Singapore relay", "state": "In progress", "category": "active", "owner": "configurate", "project": "PFE", "rank": "a", "ready": true, "revision": 4, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:20:00Z", "post_count": 2}"#
+    let thread120 = #"{"id": "thr_120", "channel": "ch_3", "title": "Relays", "created_at": "2026-10-19T14:00:00Z", "replies": 3}"#
+    let thread130 = #"{"id": "thr_130", "channel": "ch_3", "title": "Terminals away from home", "created_at": "2026-10-19T13:00:00Z", "replies": 1}"#
+    let linked = #"{"items": [{"post": \#(post1301), "thread": \#(thread130)}, {"post": \#(posts120[1]), "thread": \#(thread120)}]}"#
+    @Sendable func project(auto: Bool) -> String {
+        #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z", "auto": \#(auto)}"#
+    }
+    BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
+        if path.hasSuffix("/me") {
+            return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+        }
+        if method == "GET", path.contains("/threads/thr_120") { return (200, Data(head120.utf8)) }
+        if method == "GET", path.contains("/threads/thr_130") { return (200, Data(head130.utf8)) }
+        if method == "GET", path.contains("/items/item_12/posts") { return (200, Data(linked.utf8)) }
+        if method == "GET", path.contains("/evidence") { return (200, Data("[]".utf8)) }
+        if method == "GET", path.contains("/items/PFE-12") || path.contains("/items/item_12") { return (200, Data(card.utf8)) }
+        if method == "GET", path.contains("/items"), path.contains("level=project") { return (200, Data(#"{"items": [\#(project(auto: false))]}"#.utf8)) }
+        if method == "GET", path.contains("/items") { return (200, Data(#"{"items": [\#(card)]}"#.utf8)) }
+        if method == "PATCH", path.hasSuffix("/items/item_1") { return (200, Data(project(auto: true).utf8)) }
+        if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
+        if method == "GET", path.contains("/sprints") || path.contains("/milestones") { return (200, Data("[]".utf8)) }
+        if method == "POST", path.hasSuffix("/read") { return (204, Data()) }
+        return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+    })
+    _ = try? await model.workspaceID(BoardV1(api))
+    if let head = try? JSONDecoder().decode(BoardV1.Thread.self, from: Data(head120.utf8)) {
+        model.threadCache[120] = V1Models.detail(head, posts: head.posts ?? [], pins: [])
+    }
+    let shots = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"]
+    @MainActor func shoot(_ name: String, _ of: NSWindow) async {
+        guard let shots else { return }
+        let theme = UserDefaults.standard.string(forKey: Look.key), appearance = of.appearance
+        for (look, named) in [("day", NSAppearance.Name.aqua), ("night", .darkAqua)] {
+            UserDefaults.standard.set(look, forKey: Look.key)
+            ActiveLook.shared.reload()
+            of.appearance = NSAppearance(named: named)
+            await settle(0.9)
+            if let image = capture(of), let dest = CGImageDestinationCreateWithURL(
+                URL(fileURLWithPath: shots).appendingPathComponent("\(name)-\(look).png") as CFURL, "public.png" as CFString, 1, nil) {
+                CGImageDestinationAddImage(dest, image, nil)
+                CGImageDestinationFinalize(dest)
+            }
+        }
+        UserDefaults.standard.set(theme, forKey: Look.key)
+        ActiveLook.shared.reload()
+        of.appearance = appearance
+        await settle(0.4)
+    }
+    let sidebarBefore = nav.sidebar
+    nav.sidebar = .today
+    if nav.panels.zoomed != nil { nav.panels.toggleZoom() }
+    if let main = nav.panels.tree.leaves.first(where: { $0.content?.isMainThread == true }) { nav.panels.focus(main.id) }
+    nav.panels.show(thread: 120)
+    nav.show(thread: 120)
+    window.makeFirstResponder(nil)
+    await settle(1.5)
+    await shoot("task-chips", window)
+
+    // T on a post about a task: its card over the thread, its Posts with the keys; Return there opens the newest, in thread 130
+    nav.postsFocus = true
+    await settle(0.5)
+    await press("k", "k", window: window)                                    // from the newest (1203) up to 1201, about PFE-12
+    await press("t", window: window)
+    @MainActor func cardOpen() -> Bool { nav.detailPath.last == .item("PFE-12") }
+    for _ in 0..<20 where !cardOpen() { await settle(0.25) }
+    let asked = sent.withLock { $0 }.contains { $0.hasPrefix("GET") && $0.contains("/items/item_12/posts") && $0.contains("elsewhere=true") }
+    for _ in 0..<12 where !sent.withLock({ $0 }).contains(where: { $0.contains("/items/item_12/posts") }) { await settle(0.25) }
+    check("T on a post about a task opens its card over the thread, which asks core for its posts elsewhere",
+          cardOpen() && (asked || sent.withLock { $0 }.contains { $0.contains("/items/item_12/posts") && $0.contains("elsewhere=true") }),
+          "path \(nav.detailPath), asked \(sent.withLock { $0 }.filter { $0.contains("/items/") })")
+    await settle(1.2)
+    await shoot("task-card", window)
+    await press("enter", window: window)
+    for _ in 0..<20 where nav.thread != 130 { await settle(0.25) }
+    check("the card's Posts have the keys after T: Return opens the newest at its place in its thread",
+          nav.thread == 130 && nav.focus == 1301 && nav.detailPath.isEmpty,
+          "thread \(String(describing: nav.thread)), focus \(String(describing: nav.focus)), path \(nav.detailPath), first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+
+    // T on a post about no task says so, and opens nothing
+    nav.show(thread: 120)
+    window.makeFirstResponder(nil)
+    await settle(1.0)
+    model.notice = nil
+    nav.postsFocus = true
+    await settle(0.5)
+    await press("shift+g", "t", window: window)                              // the newest: James's, about no task
+    await settle(0.6)
+    check("T on a post about no task says so, and opens nothing",
+          model.notice == "That post isn't about a task" && nav.detailPath.isEmpty,
+          "notice \(model.notice ?? "none"), path \(nav.detailPath)")
+
+    // ⌘I on a project's board: its settings; Space turns Auto mode on in core; Esc closes them
+    nav.sidebar = .project("PFE")
+    window.makeFirstResponder(nil)
+    await settle(2.0)
+    await press("cmd+i", window: window)
+    for _ in 0..<20 where window.attachedSheet == nil { await settle(0.25) }
+    check("⌘I on a project's board opens its settings", window.attachedSheet != nil)
+    if let sheet = window.attachedSheet {
+        await settle(0.6)
+        await shoot("project-settings", sheet)
+        await press("space", window: sheet)
+        for _ in 0..<20 where bodies.withLock({ $0.isEmpty }) { await settle(0.25) }
+        let patched = sent.withLock { $0 }.contains { $0.hasPrefix("PATCH") && $0.hasSuffix("/items/item_1") }
+        await settle(0.5)
+        check("Space there turns Auto mode on: `auto` sent to the project, and the switch shows core's answer",
+              patched && bodies.withLock { $0 } == [#"{"auto":true}"#] && model.projects.projects.first { $0.ref == "PFE" }?.auto == true,
+              "patched \(patched), bodies \(bodies.withLock { $0 }), auto \(String(describing: model.projects.projects.first?.auto))")
+        await press("escape", window: sheet)
+        for _ in 0..<12 where window.attachedSheet != nil { await settle(0.25) }
+        check("Esc closes the project's settings", window.attachedSheet == nil)
+    }
+    nav.sidebar = sidebarBefore
+    nav.item = nil
+    await settle(0.6)
+}
+
 @MainActor func replyChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
     let now = Date().timeIntervalSince1970
     model.adoptConfig(AppConfig(version: 900, values: [AppConfig.vimKey: .bool(false)]))   // Return sends
@@ -2926,6 +3086,10 @@ Task { @MainActor in
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "replies" {       // just these: KEYS_SMOKE_ONLY=replies
         await replyChecks(model: model, nav: nav, window: window)
         await vimCursorShots(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "tasks" {         // just these: KEYS_SMOKE_ONLY=tasks
+        await taskChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "jumps" {         // just these: KEYS_SMOKE_ONLY=jumps
@@ -4725,6 +4889,7 @@ Task { @MainActor in
         await replyChecks(model: model, nav: nav, window: window)
         await spawnTabChecks(model: model, nav: nav, window: window)
         await jumpChecks(model: model, nav: nav, window: window)
+        await taskChecks(model: model, nav: nav, window: window)
         await vimCursorShots(model: model, nav: nav, window: window)        // last: it changes the theme
 
         let failed = results.filter { !$0.1 }

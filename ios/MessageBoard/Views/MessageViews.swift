@@ -176,6 +176,7 @@ enum TextMemo {
 struct MessageRow: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dynamicTypeSize) private var typeSize
+    @Environment(\.openURL) private var openURL
     let message: Message
     var showHeader = true
     var inThread = false
@@ -194,6 +195,8 @@ struct MessageRow: View {
     var onReact: (String) -> Void = { _ in }
     var onEdit: () -> Void = {}
     var onDelete: () -> Void = {}
+    /// the task its thread is about (ForumThread.task's id): a reply about it leaves its chip off (PostTask.chip)
+    var threadTask: String? = nil
 
     static let quickReactions = ["👍", "👀", "✅", "❤️", "😂", "🔥"]
 
@@ -215,6 +218,26 @@ struct MessageRow: View {
     /// the post's code blocks, which take sideways drags themselves
     @State private var codeFrames: [CGRect] = []
 
+    /// the task chip it shows (MB-526): none on a deleted post
+    private var chip: PostTask? { message.deleted ? nil : PostTask.chip(on: message, threadTask: threadTask) }
+
+    /// Name and time; the ✦ on the face says agent, the machine is in the long-press menu. At the largest text sizes the
+    /// time goes under the name: side by side in a narrow column (an iPad's tiles), each broke mid-word (iobugs, thread 7376)
+    @ViewBuilder private var header: some View {
+        let layout = typeSize.isAccessibilitySize
+            ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
+        layout {
+            profileLink { Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold)) }
+            HStack(alignment: .firstTextBaseline, spacing: 6) {
+                Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
+                if message.editedAt != nil && !message.isDailies {
+                    Text("edited").font(.caption2).foregroundStyle(.tertiary)
+                }
+            }
+        }
+    }
+
     var body: some View {
         HStack(alignment: .top, spacing: 10) {
             if showHeader {
@@ -223,22 +246,17 @@ struct MessageRow: View {
                 Color.clear.frame(width: 36, height: 1)
             }
             VStack(alignment: .leading, spacing: Space.xs) {
-                if showHeader {
-                    // name and time; the ✦ on the face says agent, the machine is in the long-press menu. At the
-                    // largest text sizes the time goes under the name: side by side in a narrow column (an iPad's
-                    // tiles), each broke mid-word (iobugs, thread 7376)
-                    let layout = typeSize.isAccessibilitySize
-                        ? AnyLayout(VStackLayout(alignment: .leading, spacing: 2))
-                        : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: 6))
-                    layout {
-                        profileLink { Text(message.author?.name ?? "Someone").font(.subheadline.weight(.semibold)) }
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
-                            if message.editedAt != nil && !message.isDailies {
-                                Text("edited").font(.caption2).foregroundStyle(.tertiary)
-                            }
-                        }
+                if showHeader, let chip {
+                    // its task beside the name and time where they fit, else under them: squeezed, the time broke
+                    // a letter to a line
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) { header; TaskChip(task: chip) }
+                        VStack(alignment: .leading, spacing: Space.xs) { header; TaskChip(task: chip) }
                     }
+                } else if showHeader {
+                    header
+                } else if let chip {
+                    TaskChip(task: chip)                       // under the one before it, by the same person
                 }
                 if let quote, !message.deleted {
                     ReplyQuoteLine(quote: quote) { onQuote(quote.id) }
@@ -364,6 +382,9 @@ struct MessageRow: View {
                     catch { model.notice = LoadFailure.line("Couldn't \(on ? "unfollow" : "follow")", error) }
                 }
             } label: { Label(on ? "Unfollow side thread" : "Follow side thread", systemImage: on ? "bell.slash" : "bell") }
+        }
+        if let task = message.task, let link = task.link, !message.deleted {
+            Button { openURL(link) } label: { Label("Open \(task.ref ?? "Task")", systemImage: "checklist") }
         }
         Button { copy(message.body, "Copied the post") } label: { Label("Copy text", systemImage: "doc.on.doc") }
         let tables = PostSegments.tables(message.body)

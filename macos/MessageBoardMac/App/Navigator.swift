@@ -70,6 +70,8 @@ final class Navigator {
     var panelListFocus = false
     /// The focused Extensions panel's search should take the keys (⇧⌘X); it sets it back.
     var extensionsSearch = false
+    /// The task card opening next should give its Posts the keys (T on a post, MB-526); the card sets it back.
+    var cardKeys = false
     /// The sidebar or the thread list while it has the keys; nil while neither has (a panel, or nothing).
     /// ⌥⌘← → go on from where they are (BoardSplitView).
     @ObservationIgnored private(set) var keysIn: WindowPart?
@@ -147,6 +149,14 @@ final class Navigator {
         if let root = jump.root {
             NotificationCenter.default.post(name: .openSideThread, object: SideRef(thread: jump.thread, root: root))
         }
+    }
+
+    /// A jump from a task card's Posts (MB-526): the card gives way to the thread, over a thread or beside a project's
+    /// board (which hides the panels; the card's still there when the board comes back).
+    func go(fromCard jump: PostJump) {
+        showPanels()
+        detailPath = []
+        go(jump)
     }
 
     /// The focused side thread's post, in its thread (its root's line, keys.toml's thread.side_root): a jump there.

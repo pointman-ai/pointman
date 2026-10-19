@@ -466,6 +466,8 @@ private struct ThreadPostRow: View, Equatable {
     /// the post a jump landed on (PostJump), and its flash as it lands
     let landed: Bool
     let pulse: Bool
+    /// the task the thread is about: its replies about it leave their chip off
+    let threadTask: String?
     let onQuote: (Int) -> Void
     let onSide: () -> Void
     let onReply: () -> Void
@@ -478,7 +480,8 @@ private struct ThreadPostRow: View, Equatable {
     static func == (a: Self, b: Self) -> Bool {
         a.row.message == b.row.message && a.row.newDay == b.row.newDay && a.row.firstUnread == b.row.firstUnread
             && a.row.showHeader == b.row.showHeader && a.newCount == b.newCount && a.highlighted == b.highlighted
-            && a.expanded == b.expanded && a.landed == b.landed && a.pulse == b.pulse && a.happened.map(\.id) == b.happened.map(\.id)
+            && a.expanded == b.expanded && a.landed == b.landed && a.pulse == b.pulse && a.threadTask == b.threadTask
+            && a.happened.map(\.id) == b.happened.map(\.id)
     }
 
     var body: some View {
@@ -490,7 +493,7 @@ private struct ThreadPostRow: View, Equatable {
             MessageRow(message: m, showHeader: row.showHeader, inThread: true, highlighted: highlighted, expanded: expanded,
                        quote: m.replyQuote, onQuote: onQuote, onSide: onSide, onReply: onReply,
                        onQuoteInThread: m.sideOf == nil ? onQuoteInThread : nil,
-                       onReact: onReact, onEdit: onEdit, onDelete: onDelete)
+                       onReact: onReact, onEdit: onEdit, onDelete: onDelete, threadTask: threadTask)
                 .landedMark(landed, pulse: pulse)
         }
     }
@@ -861,7 +864,7 @@ struct ThreadView: View {
         let m = row.message
         return ThreadPostRow(row: row, happened: happened, newCount: newCount,
                              highlighted: m.id == landed || arrived.contains(m.id), expanded: m.id == landed,
-                             landed: m.id == landed, pulse: pulse && m.id == landed,
+                             landed: m.id == landed, pulse: pulse && m.id == landed, threadTask: thread?.task?.id,
                              onQuote: { id in go(to: id) },
                              onSide: { openSide(m) },
                              onReply: { openSide(m) },

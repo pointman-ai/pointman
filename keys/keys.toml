@@ -214,6 +214,15 @@ keys = ["shift+cmd+y"]
 doc = "Your todos day by day: what you did, and what was left open"
 on = ["mac"]
 
+# A project's board
+
+[[action]]
+id = "project.settings"
+name = "Project Settings"
+keys = ["cmd+i"]
+doc = "Open the settings of the project whose board is open: Auto mode, which tells a task's agent when its blockers are done"
+on = ["mac"]
+
 # Go
 
 [[action]]
@@ -651,6 +660,13 @@ id = "post.copy_link"
 name = "Copy Its Link"
 keys = ["shift+y"]
 doc = "Copy the selected post's link"
+on = ["mac"]
+
+[[action]]
+id = "post.task"
+name = "Open Its Task"
+keys = ["t"]
+doc = "Open the selected post's task card, when it's about one (its chip says which)"
 on = ["mac"]
 
 [[action]]

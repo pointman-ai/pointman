@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 struct ThreadView: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav: Navigator?
+    @Environment(\.openURL) private var openURL
     @Environment(\.controlActiveState) private var active
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// one of several panels: the panel's strip has its title and menu, so the window's are left alone
@@ -144,6 +145,7 @@ struct ThreadView: View {
                                       highlighted: m.id == landed, landed: m.id == landed, pulse: pulse && m.id == landed,
                                       selected: postsFocused && m.id == selected,
                                       reacting: reacting && postsFocused && m.id == selected,
+                                      threadTask: thread?.task?.id,
                                       onQuote: { id in go(to: id) },
                                       onSide: { openSide(m) },
                                       onReply: { openSide(m) },
@@ -764,6 +766,13 @@ struct ThreadView: View {
         case "post.copy_text":
             Pasteboard.copy(m.body)
             model.notice = "Copied the post"
+        case "post.task":                               // its task's card, as its chip opens it (MB-526)
+            if let link = m.task?.link {
+                nav?.cardKeys = true                    // its Posts take the keys
+                openURL(link)
+            } else {
+                model.notice = "That post isn't about a task"
+            }
         case "post.to_reply":
             postsFocused = false
             nav?.replyFocus = true
@@ -1088,6 +1097,8 @@ private struct ThreadPostRow: View, Equatable {
     let pulse: Bool
     let selected: Bool
     let reacting: Bool
+    /// the task the thread is about: its replies about it leave their chip off
+    let threadTask: String?
     let onQuote: (Int) -> Void
     let onSide: () -> Void
     let onReply: () -> Void
@@ -1100,7 +1111,8 @@ private struct ThreadPostRow: View, Equatable {
     static func == (a: Self, b: Self) -> Bool {
         a.row.message == b.row.message && a.row.newDay == b.row.newDay && a.row.firstUnread == b.row.firstUnread
             && a.row.showHeader == b.row.showHeader && a.newCount == b.newCount && a.highlighted == b.highlighted
-            && a.landed == b.landed && a.pulse == b.pulse && a.selected == b.selected && a.reacting == b.reacting && a.happened.map(\.id) == b.happened.map(\.id)
+            && a.landed == b.landed && a.pulse == b.pulse && a.selected == b.selected && a.reacting == b.reacting
+            && a.threadTask == b.threadTask && a.happened.map(\.id) == b.happened.map(\.id)
     }
 
     var body: some View {
@@ -1112,7 +1124,7 @@ private struct ThreadPostRow: View, Equatable {
             MessageRow(message: m, showHeader: row.showHeader, highlighted: highlighted, selected: selected,
                        quote: m.replyQuote, onQuote: onQuote, onSide: onSide, onReply: onReply,
                        onQuoteInThread: m.sideOf == nil ? onQuoteInThread : nil,
-                       onReact: onReact, onEdit: onEdit, onDelete: onDelete)
+                       onReact: onReact, onEdit: onEdit, onDelete: onDelete, threadTask: threadTask)
                 .landedMark(landed && !selected, pulse: pulse)
                 .overlay(alignment: .bottomTrailing) {
                     if reacting { ReactKeysHint().padding(.trailing, 16) }

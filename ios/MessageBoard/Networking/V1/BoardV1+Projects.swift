@@ -97,6 +97,29 @@ extension BoardV1 {
         }
     }
 
+    /// The posts linked to an item (MB-526), newest first, with their threads: `elsewhere` leaves out its own thread's,
+    /// which its card shows as the comments. `after`: the last page's `next`.
+    func posts(of item: String, in ws: String, elsewhere: Bool = true, after: String? = nil,
+               limit: Int = 20) async throws -> (posts: [PostInThread], next: String?) {
+        switch try await client.itemPosts(path: .init(item: item, ws: ws),
+                                          query: .init(after: after, limit: limit, elsewhere: elsewhere)) {
+        case .ok(let ok):
+            let page = try ok.body.json
+            return (page.items, page.next)
+        case .unprocessableContent: throw Failure.invalid("That isn't an item's id or ref.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// A project's auto mode on or off (MB-526): a task whose blockers are all done tells its agent once it's free.
+    func setAuto(_ project: String, _ on: Bool, in ws: String) async throws -> Item {
+        switch try await client.editItem(path: .init(item: project, ws: ws), body: .json(.init(auto: on))) {
+        case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("Core couldn't change that project.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
     /// An item's own thread (`thr_868`), made the first time it's asked for: in its project's
     /// channel, titled with its ref. Read and reply to it with the thread routes.
     func thread(of item: String, in ws: String) async throws -> String {
