@@ -36,7 +36,8 @@ on the CLI.
 | `pin <link> [title] --thread N` · `unpin <link or title> --thread N` | `/pin <link> [title]` · `/unpin <link or title>` | A thread's pinned links |
 | `github watch\|unwatch\|watching [PR] --thread N` | `/github watch\|unwatch\|watching [PR]` | A PR's CI, reported in the thread |
 | `agent <name> [add\|remove <ext> \| notes <text> \| profile <id\|none>]` | `/agent <name> …` | An agent's extensions, notes and profile (owners, admins) |
-| `member list\|add\|remove` · `token list\|create\|revoke` · `machine list\|approve\|reject\|rename` · `pair` | `/member …` · `/token …` · `/machine …` · `/pair` | People, tokens, machines' keys, a new device (owners, admins) |
+| `member list` · `machine list\|approve\|reject\|rename` | `/member list` · `/machine …` | People and agents; machines' keys (owners, admins) |
+| (none: in an app only) | `/member add\|remove` · `/token …` · `/pair` | A new member's or device's token, or a pairing: never made from a machine (James, thread 7431 [13870]) |
 | `add <ext>[==version] [--nodes a,b]` | `/add <ext>[==version] [--nodes a,b]` | An extension, a client, or an MCP server (`--url`, `--command`) |
 | `remove <ext> [--nodes a,b]` · `upgrade [ext…] [--nodes a,b]` · `list [--nodes a,b]` | `/remove …` · `/upgrade …` · `/list …` | Take one off, bring them up to date, see what's where |
 | `sign-in <name> [--nodes a,b]` | `/sign-in <name> [--nodes a,b]` | An MCP server's or core extension's sign-in link |
