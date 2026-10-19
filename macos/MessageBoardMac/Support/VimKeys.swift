@@ -135,8 +135,8 @@ final class VimKeys {
 
     // MARK: - the box
 
-    /// The text as it is now, and a selection that shows the mode: a block on the cursor's letter in
-    /// normal mode, the selected letters or lines in visual, a caret in insert.
+    /// The text as it is now, and a selection that shows the mode: the cursor's letter in normal mode (which
+    /// VimCursor draws as a block), the selected letters or lines in visual, a caret in insert.
     private func done(_ buffer: inout VimBuffer) -> VimOutcome {
         buffer.text = s as String
         if mode != .insert { clamp() }
@@ -838,12 +838,16 @@ private struct VimField: ViewModifier {
     let send: () -> Void
     @State private var home = Home()
 
-    /// the box's window, whose field editor is the box's while it has the keys
-    final class Home { weak var window: NSWindow? }
+    /// the box's window, whose field editor is the box's while it has the keys, and normal mode's block in it
+    final class Home {
+        weak var window: NSWindow?
+        let cursor = VimCursor()
+    }
 
     func body(content: Content) -> some View {
         content.background(WindowProbe { home.window = $0 }).onKeyPress(phases: [.down, .repeat]) { press in
             guard on, let editor = home.window?.firstResponder as? NSTextView, editor.isFieldEditor else { return .ignored }
+            defer { home.cursor.show(vim.mode == .normal, in: editor) }
             var buffer = VimBuffer(editor.string, editor.selectedRange())
             if vim.mode == .insert {
                 guard press.key == .escape else {
@@ -870,6 +874,10 @@ private struct VimField: ViewModifier {
                 return .handled
             }
         }
+        // a line again for typing and visual mode, vim keys off, or the box gone (the box losing the keys: VimCursor)
+        .onChange(of: vim.mode) { _, mode in if mode != .normal { home.cursor.hide() } }
+        .onChange(of: on) { _, on in if !on { home.cursor.hide() } }
+        .onDisappear { home.cursor.hide() }
     }
 
     /// The text and selection into the field editor: only what changed, as typing would, so the field
@@ -892,6 +900,132 @@ private struct VimField: ViewModifier {
         let length = (editor.string as NSString).length
         let at = min(b.selection.location, length)
         editor.setSelectedRange(NSRange(location: at, length: min(b.selection.length, length - at)))
+    }
+}
+
+/// Normal mode's cursor in the box: a block on its letter, the letter over it in the box's colour, as Vim draws it
+/// (James, thread 649 [14590]: the letter's selection tint didn't read as a cursor). Only the look changes: the
+/// selection is still the letter (`done`), so the text, the draft and ⌘Z never see it. The window has one field
+/// editor, the box's only while the box has the keys, so what the block takes from it (the selection's tint and the
+/// caret) goes back with insert or visual mode, vim keys off, and the box losing the keys.
+final class VimCursor {
+    private weak var editor: NSTextView?
+    private var block: VimBlock?
+    /// the editor's own selection look and caret colour, while the block stands in for them
+    private var kept: (selected: [NSAttributedString.Key: Any], caret: NSColor)?
+    private var watching: [NSObjectProtocol] = []
+
+    /// The block in `editor` while `on` (normal mode in the box); off, the editor as it was.
+    @MainActor func show(_ on: Bool, in editor: NSTextView) {
+        if !on || editor !== self.editor { hide() }
+        guard on else { return }
+        if self.editor == nil {
+            self.editor = editor
+            let center = NotificationCenter.default
+            watching = [NSTextView.didChangeSelectionNotification, NSText.didChangeNotification, NSView.frameDidChangeNotification].map {
+                center.addObserver(forName: $0, object: editor, queue: .main) { [weak self] _ in MainActor.assumeIsolated { self?.place() } }
+            }
+            watching.append(center.addObserver(forName: NSText.didEndEditingNotification, object: editor, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.hide() }
+            })
+        }
+        place()
+    }
+
+    @MainActor func hide() {
+        for watch in watching { NotificationCenter.default.removeObserver(watch) }
+        watching = []
+        block?.removeFromSuperview()
+        look(own: true)
+        editor = nil
+    }
+
+    /// The editor's own look back, or its selection's tint and its caret hidden under the block.
+    @MainActor private func look(own: Bool) {
+        guard let editor else { return }
+        if own {
+            guard let kept else { return }
+            editor.selectedTextAttributes = kept.selected
+            editor.insertionPointColor = kept.caret
+            self.kept = nil
+        } else if kept == nil {
+            kept = (editor.selectedTextAttributes, editor.insertionPointColor)
+            editor.selectedTextAttributes = [.backgroundColor: NSColor.clear]
+            editor.insertionPointColor = .clear
+        }
+    }
+
+    /// The block where the cursor is: on the selected letter (normal mode's selection), on the letter after a click's
+    /// caret, or on the line's last letter for a caret past it (where the next key puts the cursor); one letter wide on
+    /// an empty line. A wider selection (a drag, visual mode at the next key) shows as it always has.
+    @MainActor private func place() {
+        guard let editor else { return }
+        let s = editor.string as NSString, n = s.length, selected = editor.selectedRange(), at = min(selected.location, n)
+        func letter(_ i: Int) -> NSRange? { i >= 0 && i < n && s.character(at: i) != 10 ? s.rangeOfComposedCharacterSequence(at: i) : nil }
+        let on = letter(at) ?? (selected.length == 0 ? letter(at - 1) : nil)
+        guard selected.length == 0 || selected == on else {
+            block?.removeFromSuperview()
+            look(own: true)
+            return
+        }
+        guard var rect = Self.frame(of: on ?? NSRange(location: at, length: 0), in: editor) else { return }
+        look(own: false)
+        if on == nil { rect.size.width = ("0" as NSString).size(withAttributes: [.font: editor.font ?? .systemFont(ofSize: 13)]).width }
+        let block = self.block ?? VimBlock()
+        self.block = block
+        block.frame = rect
+        block.letter = on.flatMap { editor.textStorage?.attributedSubstring(from: $0) }
+        if editor.subviews.last !== block { editor.addSubview(block, positioned: .above, relativeTo: nil) }
+        block.needsDisplay = true
+    }
+
+    /// Where a range is drawn in the editor (a caret's 0 wide), its whole line even when the box has scrolled part of
+    /// it out of sight: firstRect gives only the part in sight, and the letter would be drawn off its line.
+    @MainActor private static func frame(of r: NSRange, in editor: NSTextView) -> NSRect? {
+        guard let layout = editor.textLayoutManager, let content = layout.textContentManager else {   // TextKit 1
+            guard let window = editor.window else { return nil }
+            return editor.convert(window.convertFromScreen(editor.firstRect(forCharacterRange: r, actualRange: nil)), from: nil)
+        }
+        guard let start = content.location(content.documentRange.location, offsetBy: r.location),
+              let end = content.location(start, offsetBy: r.length), let range = NSTextRange(location: start, end: end) else { return nil }
+        layout.ensureLayout(for: range)
+        var found: NSRect?
+        layout.enumerateTextSegments(in: range, type: .standard, options: .rangeNotRequired) { _, frame, _, _ in
+            found = frame
+            return false
+        }
+        return found?.offsetBy(dx: editor.textContainerOrigin.x, dy: editor.textContainerOrigin.y)
+    }
+}
+
+/// The block itself: the text's colour, and the letter it's on drawn over it in the text's background colour (both
+/// as the appearance has them when it's drawn: the themes keep the system's text colours).
+private final class VimBlock: NSView {
+    var letter: NSAttributedString?
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.zPosition = 1                        // over the text, whatever order the editor adds its own layers in
+        setAccessibilityElement(false)
+    }
+
+    required init?(coder: NSCoder) { nil }
+
+    override var isFlipped: Bool { true }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }      // a click goes to the text under it
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        needsDisplay = true
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        NSColor.textColor.setFill()
+        bounds.fill()
+        guard let letter else { return }
+        let shown = NSMutableAttributedString(attributedString: letter)
+        shown.addAttribute(.foregroundColor, value: NSColor.textBackgroundColor, range: NSRange(location: 0, length: shown.length))
+        shown.draw(at: .zero)
     }
 }
 
