@@ -2132,6 +2132,19 @@ struct SmokeBodyStub: ClientTransport {
     let wrong = decided.filter { $0.1 != $0.2 }.map { "\($0.0): \($0.1), not \($0.2)" }
     check("at launch the node turns on for a new Mac: not without it in the build, on or waiting already, set up by pointman init, opted out, or from its download",
           wrong.isEmpty, wrong.joined(separator: "; "))
+    // a new Pointman over the old one: launchd's job still runs the old app's node until it's started again
+    let restarts: [(String, Bool, Bool)] = [
+        ("on, started for an older build", N.restartsAfterUpdate(status: .on, startedFor: "202610190213", build: "202610190752"), true),
+        ("on, started for this build", N.restartsAfterUpdate(status: .on, startedFor: "202610190752", build: "202610190752"), false),
+        ("on, never recorded (before this check)", N.restartsAfterUpdate(status: .on, startedFor: nil, build: "202610190752"), true),
+        ("off", N.restartsAfterUpdate(status: .off, startedFor: "202610190213", build: "202610190752"), false),
+        ("waiting for Login Items", N.restartsAfterUpdate(status: .needsApproval, startedFor: nil, build: "202610190752"), false),
+        ("a build without the node", N.restartsAfterUpdate(status: .notCarried, startedFor: nil, build: "202610190752"), false),
+        ("no build number", N.restartsAfterUpdate(status: .on, startedFor: "202610190213", build: nil), false),
+    ]
+    let wrongRestarts = restarts.filter { $0.1 != $0.2 }.map { "\($0.0): \($0.1)" }
+    check("after an update the node's job starts again, only when it's on and launchd was given another build's node",
+          wrongRestarts.isEmpty, wrongRestarts.joined(separator: "; "))
 
     // a fake bundle carrying the node, and a stand-in agent.toml (never this Mac's own)
     let root = URL(filePath: NSTemporaryDirectory()).appending(path: "smoke-nodeon")
