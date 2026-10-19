@@ -68,10 +68,10 @@ def finish(c, headers, job_id: int, status: str = "done", message: str | None = 
     assert r.status_code == 200, r.text
 
 
-def offered(sha=SHA, size=BIG, name="C0028.mov", rel=None, offer=OFFER) -> dict:
-    """file.offer's result: what S hashed, and where it offers it."""
+def offered(sha=SHA, size=BIG, name="C0028.mov", rel=None, offer=OFFER, path=SENT) -> dict:
+    """file.offer's result: what S hashed (and where it is there), and where it offers it."""
     return {"sha256": sha, "size": size, "name": name, "mime": "video/quicktime", "mtime": 1760000000.5, "rel": rel,
-            "offer": offer}
+            "path": path, "offer": offer}
 
 
 def deliver(c, headers, **body):
@@ -109,7 +109,7 @@ def test_a_direct_delivery_lands_held_on_both_machines_and_posts_naming_the_agen
         assert first["result"]["next"] == f"job_{second['id']}"
         assert (second["kind"], second["machine"], second["created_by"]) == ("file.fetch", "mac-m4", "studio")
         file = {"sha256": SHA, "size": BIG, "name": "C0028.mov", "mime": "video/quicktime", "mtime": 1760000000.5,
-                "rel": None}
+                "rel": None, "path": SENT}
         assert second["params"] == {"sha256": SHA, "size": BIG, "name": "C0028.mov", "into": "renders/C0028",
                                     "from": "studio", "offer": OFFER,
                                     "delivery": {**delivery, "id": one, "file": file}}
@@ -295,13 +295,15 @@ def test_share_file_to_an_agent_is_a_delivery_from_the_callers_machine(core):
         assert one["params"]["path"] == "~/renders/C0028.mov"
         assert one["params"]["delivery"]["post"] == {"thread_id": tid}
         assert conn.execute("SELECT COUNT(*) FROM requests WHERE kind = 'publish'").fetchone()[0] == 0
-        finish(c, studio, one["id"], **offered())
+        finish(c, studio, one["id"], **offered(path="/home/j/renders/C0028.mov"))   # ~ as studio's node found it
         finish(c, mac, jobs(conn)[-1]["id"], path="/Users/j/Pointman/Inbox/renders/C0028.mov", sha256=SHA,
                via="direct", mb_s=96.0)
     done = c.get(f"/api/deliveries/{one['id']}", headers=james).json()
     post = message(c, james, done["delivered"]["message_id"])
     assert (post["author"]["handle"], post["mentions"]) == ("scene", ["editor"])
     assert post["body"].startswith("@editor for the edit\n→ mac-m4:/Users/j/Pointman/Inbox/renders/C0028.mov")
+    assert conn.execute("SELECT held_on FROM blobs WHERE sha256 = ?", (SHA,)).fetchone()[0][1] == \
+        {"machine": "studio", "path": "/home/j/renders/C0028.mov"}
 
 
 def test_a_second_delivery_at_the_same_path_is_version_2(core):

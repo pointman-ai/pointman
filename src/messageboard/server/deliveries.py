@@ -158,7 +158,7 @@ def ended(conn, job_id: int, ctx) -> None:
         delivery = {**delivery, "id": job["id"], "file": file}
         if result.get("offer") is None:
             # iroh is off on S: no direct fetch can work, so straight to the relay
-            _queue(conn, job, UPLOAD, job["machine"], {"path": params.get("path"), "sha256": file["sha256"],
+            _queue(conn, job, UPLOAD, job["machine"], {"path": _sent(delivery), "sha256": file["sha256"],
                                                        "delivery": delivery}, result)
         else:
             nxt = {"sha256": file["sha256"], "size": file["size"], "name": file["name"],
@@ -173,7 +173,7 @@ def ended(conn, job_id: int, ctx) -> None:
         first = conn.execute("SELECT machine FROM requests WHERE id = ?", (delivery.get("id"),)).fetchone()
         if first is None:
             return _failed(conn, job, delivery, why)
-        nxt = {"path": delivery.get("path"), "sha256": params.get("sha256"), "delivery": delivery}
+        nxt = {"path": _sent(delivery), "sha256": params.get("sha256"), "delivery": delivery}
         _queue(conn, job, UPLOAD, first["machine"], nxt, result)
     elif job["kind"] == UPLOAD:
         if not done:
@@ -204,7 +204,7 @@ def _queue(conn, job, kind: str, machine: str | None, params: dict, result: dict
 
 
 def _offered(result: dict) -> tuple[dict | None, str | None]:
-    """Job 1's file (`{sha256, size, name, mime, mtime, rel}`), its offer checked (null: iroh is off on S); else why
+    """Job 1's file (`{sha256, size, name, mime, mtime, rel, path}`), its offer checked (null: iroh is off on S); else why
     it can't be fetched."""
     sha, size, name, offer = result.get("sha256"), result.get("size"), result.get("name"), result.get("offer")
     if not (isinstance(sha, str) and HEX64.fullmatch(sha)):
@@ -220,7 +220,9 @@ def _offered(result: dict) -> tuple[dict | None, str | None]:
     rel = text("rel")
     if rel and (rel.startswith("/") or ".." in PurePosixPath(rel).parts):
         rel = None
-    return {"sha256": sha, "size": size, "name": name, "mime": text("mime"), "mtime": mtime, "rel": rel}, None
+    path = text("path") if (text("path") or "").startswith("/") else None      # where it is on S, absolute
+    return {"sha256": sha, "size": size, "name": name, "mime": text("mime"), "mtime": mtime, "rel": rel,
+            "path": path}, None
 
 
 def _offer_ok(offer) -> bool:
@@ -231,6 +233,11 @@ def _offer_ok(offer) -> bool:
     return (isinstance(iroh, str) and HEX64.fullmatch(iroh) is not None and (relay is None or isinstance(relay, str))
             and isinstance(addrs, list) and all(isinstance(a, str) for a in addrs)
             and isinstance(key, str) and HEX64.fullmatch(key) is not None)
+
+
+def _sent(delivery: dict) -> str | None:
+    """The file's path on S: as file.offer found it (absolute), else as it was asked for (`~/…`, say)."""
+    return (delivery.get("file") or {}).get("path") or delivery.get("path")
 
 
 def _why(job) -> str:
@@ -298,7 +305,7 @@ def _landed(conn, job, params: dict, delivery: dict, result: dict, ctx) -> None:
     source = first["machine"] if first else None
     if not relayed:         # the board never had the bytes: they're on D, and still on S
         hold(conn, sha, size, file.get("mime"), [{"machine": dest, "path": path},
-                                                 {"machine": source, "path": delivery.get("path")}])
+                                                 {"machine": source, "path": _sent(delivery)}])
     name = file.get("name") or params.get("name") or "file"
     into = delivery.get("into")
     rel = file.get("rel") or "/".join(["deliveries", *([into] if into else []), name])
@@ -311,7 +318,7 @@ def _landed(conn, job, params: dict, delivery: dict, result: dict, ctx) -> None:
     body = {"project": {"slug": slug, "name": slug}, "asset": {"path": rel, "title": name, "kind": "other"},
             "caption": delivery.get("caption"),
             "files": [{"role": "file", "sha256": sha, "name": name, "size": size, "mime": file.get("mime")}],
-            "source": {"path": delivery.get("path"), "size": size, "mtime": file.get("mtime"), "host": source},
+            "source": {"path": _sent(delivery), "size": size, "mtime": file.get("mtime"), "host": source},
             "meta": {"delivered": delivered}}
     try:
         asset_id, version_id, _, _ = ctx.insert_version(conn, body, delivery.get("by") or job["created_by"])
