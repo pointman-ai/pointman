@@ -2264,6 +2264,29 @@ struct SmokeBodyStub: ClientTransport {
     await shoot("login-items", size: CGSize(width: 460, height: 190), titled: false, LoginItemsPrompt(node: shown) {})
 }
 
+/// The App Sandbox's settings carried over once (James, thread 1018 [13712]: out of the sandbox, UserDefaults reads
+/// ~/Library/Preferences): the container's keys this Mac hasn't got, not one set since, and only the first time. In a
+/// home and a defaults suite of its own, never the real container.
+func leftTheSandboxCheck() {
+    let home = FileManager.default.temporaryDirectory.appending(path: "left-sandbox-\(UUID().uuidString)")
+    defer { try? FileManager.default.removeItem(at: home) }
+    let bundle = "ai.aurelio.keyssmoke.left"
+    let file = LeftTheSandbox.containerSettings(home: home, bundle: bundle)
+    try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    let kept: [String: Any] = ["appZoom": 1.25, "look": "pulse", "machinesSeenAt": 5.0]
+    _ = try? PropertyListSerialization.data(fromPropertyList: kept, format: .binary, options: 0).write(to: file)
+    let suite = "ai.aurelio.keyssmoke.left.\(UUID().uuidString)"
+    guard let defaults = UserDefaults(suiteName: suite) else { check("the sandbox's settings carried over once", false, "no suite"); return }
+    defer { defaults.removePersistentDomain(forName: suite) }
+    defaults.set("blacklight", forKey: "look")                               // set since: it stays
+    let first = LeftTheSandbox.carryOver(into: defaults, home: home, bundle: bundle)
+    let second = LeftTheSandbox.carryOver(into: defaults, home: home, bundle: bundle)
+    check("the sandbox's settings carried over once: the keys this Mac hasn't got, not one set since",
+          first == ["appZoom", "machinesSeenAt"] && second.isEmpty && defaults.double(forKey: "appZoom") == 1.25
+          && defaults.string(forKey: "look") == "blacklight" && defaults.bool(forKey: LeftTheSandbox.doneKey),
+          "first \(first), second \(second), look \(defaults.string(forKey: "look") ?? "none")")
+}
+
 /// The console's link goes to the browser, never a page panel (James, thread 9793 [12814]: on the sign-in screen the
 /// panel was out of sight, so Open console.pointman.ai did nothing): `handle` says no, and openURL's caller gives it to
 /// the system.
@@ -2523,6 +2546,7 @@ Task { @MainActor in
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "node" {          // just these: KEYS_SMOKE_ONLY=node
         await thisMacDownloadChecks(model: model)
         await thisMacOnByDefaultChecks(model: model)
+        leftTheSandboxCheck()
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "profiles" {      // just these: KEYS_SMOKE_ONLY=profiles
@@ -4316,6 +4340,7 @@ Task { @MainActor in
         consoleLinkCheck(nav: nav)
         await thisMacDownloadChecks(model: model)
         await thisMacOnByDefaultChecks(model: model)
+        leftTheSandboxCheck()
         await replyChecks(model: model, nav: nav, window: window)
         await spawnTabChecks(model: model, nav: nav, window: window)
 
