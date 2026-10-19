@@ -18,6 +18,7 @@ mod deliveries;
 mod direct;
 mod docs_publish;
 mod extensions;
+mod fetch;
 mod fileoffer;
 mod files;
 mod footprint;
