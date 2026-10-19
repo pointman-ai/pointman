@@ -251,6 +251,8 @@ final class MarketplaceTests: XCTestCase {
          {"id": "linear", "name": "linear", "version": "1", "settings": {}, "kind": "mcp", "url": "https://mcp.linear.app/mcp", "scope": "all", "state": "ready"}]
         """)
         XCTAssertEqual(list.map(Marketplace.lowest), ["0.1.0", "0.6.1", "0.4.1", "0.1.2", "1"], "no node says: the catalogue's")
+        // the rows (here and Settings › Extensions) say the same, and nothing for core's own "1"
+        XCTAssertEqual(list.map(ExtensionList.version), ["0.1.0", "0.6.1", "0.4.1", "0.1.2", nil])
 
         let dailies = try card("dailies", version: "0.1.1")
         XCTAssertEqual(Marketplace.standing(dailies, in: list), .update(from: "0.1.0", to: "0.1.1"))
@@ -450,7 +452,7 @@ final class MarketplaceTests: XCTestCase {
         window.rootViewController = manager()
         try await waitFor({ asked(list) == 1 && asked(page) >= 1 && core() == 1 }, seconds: 5)
         let pageReads = asked(page)
-        NotificationCenter.default.post(name: GitHubSettingsView.becameActive, object: nil)     // back to the front
+        NotificationCenter.default.post(name: AppActivity.becameActive, object: nil)     // back to the front
         try await waitFor({ asked(list) == 2 && asked(page) == pageReads + 1 && core() == 2 }, seconds: 5)
 
         window.rootViewController = UIViewController()                  // closed, then shown again
@@ -461,7 +463,7 @@ final class MarketplaceTests: XCTestCase {
         window.rootViewController = UIViewController()
         try await Task.sleep(for: .milliseconds(300))
         let before = (asked(list), core())
-        NotificationCenter.default.post(name: GitHubSettingsView.becameActive, object: nil)
+        NotificationCenter.default.post(name: AppActivity.becameActive, object: nil)
         try await Task.sleep(for: .milliseconds(500))
         XCTAssertEqual(asked(list), before.0, "closed: the app coming back reads nothing")
         XCTAssertEqual(core(), before.1)

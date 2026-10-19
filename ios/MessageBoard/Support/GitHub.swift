@@ -303,7 +303,7 @@ struct GitHubSettingsView: View {
         #endif
         .task { await load() }
         // back from GitHub in the browser: see what was connected
-        .onReceive(NotificationCenter.default.publisher(for: GitHubSettingsView.becameActive)) { _ in
+        .onReceive(NotificationCenter.default.publisher(for: AppActivity.becameActive)) { _ in
             Task { await load() }
         }
         .confirmationDialog("Disconnect \(disconnecting?.account ?? "")?", isPresented: Binding(
@@ -315,12 +315,6 @@ struct GitHubSettingsView: View {
             Text("Its repos stop posting here, and channels can't follow them. The App stays installed on GitHub until you uninstall it there.")
         }
     }
-
-    #if os(iOS)
-    static let becameActive = UIApplication.didBecomeActiveNotification
-    #else
-    static let becameActive = NSApplication.didBecomeActiveNotification
-    #endif
 
     private var guest: Bool { model.workspaceRole == "guest" }
 

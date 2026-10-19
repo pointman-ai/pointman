@@ -104,6 +104,16 @@ extension SidebarLayout {
 }
 #endif
 
+/// The app coming back to the front (iOS and the Mac): what a page that shows things that change elsewhere reads
+/// again on (GitHub's accounts, the extensions manager).
+enum AppActivity {
+    #if os(iOS)
+    static let becameActive = UIApplication.didBecomeActiveNotification
+    #else
+    static let becameActive = NSApplication.didBecomeActiveNotification
+    #endif
+}
+
 @MainActor
 @Observable
 final class AppModel {

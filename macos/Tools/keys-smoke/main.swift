@@ -1938,7 +1938,7 @@ final class MarketSmoke: URLProtocol {
     let list = "/v1/marketplace/extensions", page = "/v1/marketplace/extensions/jdoe/pomodoro"
     await settle(1.0)
     let readsBefore = (coreReads(), indexReads(list), indexReads(page))
-    NotificationCenter.default.post(name: GitHubSettingsView.becameActive, object: NSApp)
+    NotificationCenter.default.post(name: AppActivity.becameActive, object: NSApp)
     for _ in 0..<20 where coreReads() == readsBefore.0 || indexReads(list) == readsBefore.1 || indexReads(page) == readsBefore.2 {
         await settle(0.25)
     }

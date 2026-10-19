@@ -398,6 +398,12 @@ enum ExtensionList {
         return at.isEmpty ? "Not on a machine yet" : "On " + list(at)
     }
 
+    /// The version its row shows: what its machines run (the oldest one's), else the catalogue's; none for core's own
+    /// "1" (James, thread 9921 [14478]: the catalogue's newest said GitHub 0.1.0 with the machines on 0.6.1).
+    static func version(_ e: BoardV1.Extension) -> String? {
+        Marketplace.lowest(e).flatMap { $0.contains(".") ? $0 : nil }
+    }
+
     /// What needs you, if anything: "Needs you to sign in", "Not working on studio".
     static func problem(_ e: BoardV1.Extension) -> String? {
         let failing = (e.nodes ?? []).filter { $0.state == "failed" }.compactMap { $0.machine ?? $0.node }
@@ -519,8 +525,8 @@ struct ExtensionRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(ext.name)
-                    if ext.version.contains(".") {          // a release ("0.6.0"), not core's own "1"
-                        Text(ext.version).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+                    if let version = ExtensionList.version(ext) {          // what its machines run
+                        Text(version).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
                     }
                 }
                 if let summary = ext.summary, !summary.isEmpty {
