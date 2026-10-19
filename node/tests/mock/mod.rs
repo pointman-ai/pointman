@@ -111,6 +111,10 @@ pub struct MockVault {
     /// Each device's chain of joins for `GET /v1/node/devices/{fingerprint}/chain`, by fingerprint; 404 for
     /// any other.
     pub chains: std::collections::BTreeMap<String, Value>,
+    /// What each store_secret call (an agent's, or the node's for an agent's `/secrets add`, thread 7431) had read:
+    /// `{name, payload, access, headers}`. Real core asks the machine to read and seal it (`secret_read`); the mock
+    /// reads the file itself, as that job would.
+    pub stored: Vec<Value>,
 }
 
 impl Default for Opts {
@@ -518,6 +522,24 @@ fn answer(
             }
             "tools/list" => json!({"tools": [{"name": "echo", "description": "Echo a test message",
                 "inputSchema": {"type": "object", "properties": {"text": {"type": "string"}}, "required": ["text"]}}], "headers": headers}),
+            "tools/call" if body["params"]["name"] == "store_secret" => {
+                let a = &body["params"]["arguments"];
+                let keys: Vec<String> =
+                    a["keys"].as_array().into_iter().flatten().filter_map(Value::as_str).map(str::to_string).collect();
+                let (name, path) = (a["name"].as_str().unwrap_or_default(), a["path"].as_str().unwrap_or_default());
+                match pointman_vault::read(Path::new(path), &keys, Path::new("/none")) {
+                    Ok((payload, _)) => {
+                        vault.lock().unwrap().stored.push(json!({"name": name, "access": a["access"],
+                            "payload": String::from_utf8_lossy(&payload), "headers": headers}));
+                        json!({"content": [{"type": "text", "text": format!("Stored {name} v1 in the vault, for @agent.")}],
+                               "isError": false})
+                    }
+                    Err(e) => {
+                        json!({"content": [{"type": "text", "text": format!("Your machine couldn't read it: {e}")}],
+                               "isError": true})
+                    }
+                }
+            }
             "tools/call" => {
                 json!({"content": [{"type": "text", "text": body["params"]["arguments"]["text"]}], "isError": false})
             }

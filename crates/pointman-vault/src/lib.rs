@@ -12,6 +12,8 @@
 //! - **A terminal's key** (MB-259) is sealed in a domain of its own ([`seal_terminal_key`]): v1's
 //!   layout, but its own HKDF info and the machine and kind as associated data, so no vault job can
 //!   open or reseal one (shipwright's review, B1).
+//! - **A reveal** (thread 7431 [13784]) is sealed in a domain of its own too ([`seal_reveal`]): to the one-time key
+//!   a person's device signed, for one secret and one nonce.
 //!
 //! No error here ever carries a secret's value.
 
@@ -40,6 +42,7 @@ use zeroize::Zeroizing;
 pub const MAX_BYTES: u64 = 64 * 1024;
 const INFO: &[u8] = b"messageboard secret v1";
 const TERMINAL_INFO: &[u8] = b"pointman terminal v1";
+const REVEAL_INFO: &[u8] = b"pointman secret reveal v1";
 const AGE_HEADER: &[u8] = b"age-encryption.org/v1\n";
 
 /// Why a secret couldn't be read or written. Its message never carries a value.
@@ -252,6 +255,28 @@ pub fn unseal_terminal_key(sealed: &str, key: &MachineKey, machine: &str, kind: 
     let mut out = Zeroizing::new([0u8; 32]);
     out.copy_from_slice(&opened);
     Ok(out)
+}
+
+fn reveal_aad(name: &str, nonce: &str) -> Vec<u8> {
+    format!("{name}\n{nonce}").into_bytes()
+}
+
+/// A secret's payload as it's shown to a person once (thread 7431 [13784]): sealed to `to`, the one-time X25519 key
+/// (base64) their device made and signed for this reveal, in v1's layout with HKDF info `pointman secret reveal v1`,
+/// and the secret's name and the signed nonce as associated data (`"{name}\n{nonce}"`, as signed). Only that device
+/// opens it, for that reveal; no vault job does.
+pub fn seal_reveal(payload: &[u8], to: &str, name: &str, nonce: &str) -> Result<String> {
+    let mut aead_nonce = [0u8; 12];
+    OsRng.fill_bytes(&mut aead_nonce);
+    let theirs = public_key_of(to)?;
+    seal_v1(payload, &theirs, REVEAL_INFO, &reveal_aad(name, nonce), StaticSecret::random_from_rng(OsRng), aead_nonce)
+}
+
+/// What [`seal_reveal`] sealed, opened with the device's one-time key, as the apps open it.
+pub fn open_reveal(sealed: &str, key: &MachineKey, name: &str, nonce: &str) -> Result<Vec<u8>> {
+    let cant = || SecretError("that key can't open it, for this secret and this reveal".into());
+    let raw = B64.decode(sealed.trim()).map_err(|_| cant())?;
+    open_v1(&raw, key, REVEAL_INFO, &reveal_aad(name, nonce)).ok_or_else(cant)
 }
 
 /// What `sealed` holds, if this machine's key can open it and it's the secret `secret_id`.
@@ -689,6 +714,35 @@ mod tests {
             assert!(unseal(&sealed, &key, 8).is_err()); // not another secret's seal
             assert!(unseal(&sealed, &other, 7).is_err()); // nor another machine's
         }
+    }
+
+    /// A reveal sealed with a fixed ephemeral key and nonce, as Python's `cryptography` seals it (X25519, HKDF-SHA256,
+    /// ChaCha20-Poly1305), for the apps' test of opening one (thread 7431 [13784]).
+    #[test]
+    fn a_reveal_opens_only_on_its_device_for_its_name_and_nonce() {
+        let device = MachineKey::from_bytes([3; 32]);
+        assert_eq!(device.public_key(), "Xf7dO2vUf2+ijuFdlp1bsOpTd01Ii9r53xxuASSz7yI=");
+        let payload = br#"{"kind":"env","vars":{"GRAFANA_API_KEY":"glc_x"}}"#;
+        let (name, nonce) = ("GRAFANA_API_KEY", "000102030405060708090a0b0c0d0e0f");
+        let to = public_key_of(&device.public_key()).unwrap();
+        let fixed =
+            seal_v1(payload, &to, REVEAL_INFO, &reveal_aad(name, nonce), StaticSecret::from([1; 32]), [2; 12]).unwrap();
+        assert_eq!(
+            fixed,
+            "pOCSkrZRwni5dyxWn1+puxPZBrRqtoyd+dwrRAn4ogkCAgICAgICAgICAgJqxmVfR2d4nya7kNfgZUCW0NzG+YVBJX4peQtL2jjFaWmwm\
+             SZ4CzTjVhynLKNXmBgBcgEhhO6NPs4i/WleE5OI3Q=="
+        );
+        assert_eq!(open_reveal(&fixed, &device, name, nonce).unwrap(), payload);
+        let sealed = seal_reveal(payload, &device.public_key(), name, nonce).unwrap();
+        assert_ne!(sealed, fixed, "a fresh ephemeral key and nonce each time");
+        assert_eq!(open_reveal(&sealed, &device, name, nonce).unwrap(), payload);
+        // not for another secret, another reveal or another key
+        assert!(open_reveal(&sealed, &device, "OTHER", nonce).is_err());
+        assert!(open_reveal(&sealed, &device, name, "ffffffffffffffffffffffffffffffff").is_err());
+        assert!(open_reveal(&sealed, &MachineKey::from_bytes([4; 32]), name, nonce).is_err());
+        // and no vault job opens it: its own domain
+        assert!(unseal(&sealed, &device, 1).is_err());
+        assert!(seal_reveal(payload, "not a key", name, nonce).is_err());
     }
 
     #[test]

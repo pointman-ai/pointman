@@ -143,6 +143,7 @@ fn add_seals_here_to_each_machine_and_core_never_has_the_value() {
         me(),
         (201, json!({"id": "sec_412", "item": "GRAFANA_API_KEY", "version": 3, "seal_to": seal_to})),
         (200, json!({"name": "GRAFANA_API_KEY", "version": 3})),
+        (200, json!({"reply": "GRAFANA_API_KEY is in the vault"})),
     ]);
     let (dir, node) = scratch(&core);
     let out = pointman(
@@ -168,7 +169,12 @@ fn add_seals_here_to_each_machine_and_core_never_has_the_value() {
     );
     assert_eq!(
         core.calls(),
-        ["GET /v1/me", "POST /v1/workspaces/ws_1/secrets", "PUT /v1/workspaces/ws_1/secrets/sec_412/seals"]
+        [
+            "GET /v1/me",
+            "POST /v1/workspaces/ws_1/secrets",
+            "PUT /v1/workspaces/ws_1/secrets/sec_412/seals",
+            "POST /v1/workspaces/ws_1/commands/run"
+        ]
     );
     let got = core.got();
     assert_eq!(got[0].auth, format!("Bearer {TOKEN}"), "the workspace, as the node");
@@ -180,13 +186,16 @@ fn add_seals_here_to_each_machine_and_core_never_has_the_value() {
         cards[0]["command"],
         "pointman secrets add GRAFANA_API_KEY … --access @scene --access editor --note dashboards"
     );
-    assert_eq!(cards[0]["summary"], "Store a new version of the secret GRAFANA_API_KEY, sealed here");
+    assert_eq!(cards[0]["summary"], "Run /secrets add GRAFANA_API_KEY: a new version of it, its value sealed here");
     assert_eq!(
         cards[0]["routes"],
         json!([{"method": "POST", "path": "/v1/workspaces/ws_1/secrets"},
-               {"method": "PUT", "path": "/v1/workspaces/ws_1/secrets/{secret}/seals"}])
+               {"method": "PUT", "path": "/v1/workspaces/ws_1/secrets/{secret}/seals"},
+               {"method": "POST", "path": "/v1/workspaces/ws_1/commands/run"}])
     );
-    assert_eq!((cards[0]["limit"].clone(), cards[0]["calls"].as_array().unwrap().len()), (json!(2), 2));
+    assert_eq!((cards[0]["limit"].clone(), cards[0]["calls"].as_array().unwrap().len()), (json!(3), 3));
+    // then said as /secrets add says it, by its pointer (thread 7431 [13774])
+    assert_eq!(got[3].body, json!({"text": "/secrets add GRAFANA_API_KEY pointman://secret/GRAFANA_API_KEY"}));
     assert!(!cards[0].to_string().contains(VALUE), "the value went on the card");
     assert_eq!(got[1].body, json!({"name": "GRAFANA_API_KEY", "access": ["scene", "editor"], "note": "dashboards"}));
     let seals = got[2].body["seals"].as_array().unwrap();
@@ -215,6 +224,7 @@ fn a_value_piped_in_less_one_newline_and_none_stores_nothing() {
             json!({"id": "sec_9", "item": "PIPED", "version": 1, "seal_to": [{"machine": "studio", "key": key.public_key()}]}),
         ),
         (200, json!({})),
+        (200, json!({"reply": ""})),
     ]);
     let (dir, _node) = scratch(&core);
     let out = pointman(&dir, &["secrets", "add", "PIPED"], "from-a-pipe\n\n");
@@ -232,6 +242,55 @@ fn a_value_piped_in_less_one_newline_and_none_stores_nothing() {
     let out = pointman(&dir, &["secrets", "add", "EMPTY", ""], "ignored");
     assert!(text(&out.stderr).contains("no value, so nothing stored"), "{}", text(&out.stderr));
     assert!(core.got().is_empty() && node.cards().is_empty(), "core was never asked, nor the person");
+    std::fs::remove_dir_all(keys_dir).unwrap();
+}
+
+/// `--thread`: once sealed, `/secrets add NAME pointman://secret/NAME` is said in the thread, the apps' hidden secret
+/// (thread 7431 [13774]); what core turns down then is said, the secret stored all the same.
+#[test]
+fn add_says_it_in_a_thread_by_its_pointer() {
+    let keys_dir = std::env::temp_dir().join(format!("pointman-p4-thread-{}", std::process::id()));
+    std::fs::create_dir_all(&keys_dir).unwrap();
+    let key = pointman_vault::MachineKey::load(&keys_dir.join("studio.key")).unwrap();
+    let made = || {
+        (
+            201,
+            json!({"id": "sec_5", "item": "K", "version": 1, "seal_to": [{"machine": "studio", "key": key.public_key()}]}),
+        )
+    };
+    let core = Core::start(vec![
+        me(),
+        made(),
+        (200, json!({})),
+        (200, json!({"reply": "🔑 **K** is in the vault", "post": "post_77"})),
+        me(),
+        made(),
+        (200, json!({})),
+        (400, json!({"error": {"code": "invalid_request", "message": "no thread 9"}})),
+    ]);
+    let (dir, _node) = scratch(&core);
+    let out = pointman(&dir, &["secrets", "add", "K", VALUE, "--thread", "812"], "");
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        "Stored K (version 1), sealed to studio. Core never had the value.\n🔑 K is in the vault\n"
+    );
+    assert_eq!(core.got()[3].body, json!({"text": "/secrets add K pointman://secret/K", "thread": "thr_812"}));
+    let out = pointman(&dir, &["secrets", "add", "K", VALUE, "--thread", "9"], "");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(
+        text(&out.stderr)
+            .contains("it's stored, but `/secrets add K pointman://secret/K` wasn't taken: server: no thread 9"),
+        "{}",
+        text(&out.stderr)
+    );
+    // a thread that isn't a number is said before anything's asked or stored
+    let out = pointman(&dir, &["secrets", "add", "K", VALUE, "--thread", "general"], "");
+    assert!(text(&out.stderr).contains("--thread: a thread's number"), "{}", text(&out.stderr));
+    assert_eq!(core.got().len(), 8);
+    for g in core.got() {
+        assert!(!g.raw.contains(VALUE), "the value went to core: {} {}", g.method, g.path);
+    }
     std::fs::remove_dir_all(keys_dir).unwrap();
 }
 

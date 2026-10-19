@@ -17,6 +17,7 @@ use tokio::sync::mpsc;
 use tracing::{debug, warn};
 
 use crate::proto::{allowed_headers, LocalReply, LocalRequest, Offer, OfferChange};
+use crate::secret_posts::Plan;
 use crate::secrets::{is_secret_kind, Vault};
 use crate::sessions::{self, Sessions};
 use crate::stream::{clean_kinds, Stream};
@@ -242,8 +243,33 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
         // a session calls as itself: without its own token, core would take the call as the node's
         return refused(&req);
     }
-    match stream.call("POST", "/mcp", &serde_json::Map::new(), &headers, req.body.as_deref()).await {
-        Ok(reply) => encode(req.id.as_deref(), reply.status, reply.body.as_deref(), None),
+    // an agent's `/secrets add NAME <value>`: the value into the vault from here, and the post with its pointer
+    // (secret_posts.rs)
+    let (body, stored) = match crate::secret_posts::plan(req.body.as_deref()) {
+        Plan::Untouched => (req.body, None),
+        Plan::Refuse(why) => {
+            let answer = crate::secret_posts::refused(req.body.as_deref(), &why);
+            return encode(req.id.as_deref(), 200, Some(&answer), None);
+        }
+        Plan::Store(found) => {
+            let dir = crate::secret_posts::default_dir();
+            match crate::secret_posts::store(stream, &headers, &found, &dir).await {
+                Ok(_) => (Some(found.without_value()), Some(found.name.clone())),
+                Err(why) => {
+                    let answer = crate::secret_posts::refused(req.body.as_deref(), &why);
+                    return encode(req.id.as_deref(), 200, Some(&answer), None);
+                }
+            }
+        }
+    };
+    match stream.call("POST", "/mcp", &serde_json::Map::new(), &headers, body.as_deref()).await {
+        Ok(reply) => {
+            let said = match &stored {
+                Some(name) => crate::secret_posts::told(reply.body, name),
+                None => reply.body,
+            };
+            encode(req.id.as_deref(), reply.status, said.as_deref(), None)
+        }
         Err(e) => encode(req.id.as_deref(), e.status(), None, Some(e.message().to_string())),
     }
 }

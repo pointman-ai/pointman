@@ -377,6 +377,67 @@ async fn a_card_is_asked_used_and_ended_on_its_own_connection() {
     assert_eq!(dones, 1);
 }
 
+/// An agent's `/secrets add NAME <value>` (James, thread 7431 [13773]): the value goes into the vault from this
+/// machine, by the agent's own store_secret, and the post goes on with `pointman://secret/NAME` in its place. No
+/// frame to core carries the value, and the file the vault read is gone. One whose value can't be told or stored is
+/// never sent.
+#[tokio::test]
+async fn an_agents_secret_in_a_post_goes_into_the_vault_from_here() {
+    const VALUE: &str = "glc_typed-in-a-post-0123";
+    let dir = Scratch::new("secpost");
+    let home = dir.path("home");
+    std::fs::create_dir_all(&home).unwrap();
+    let opts = Opts::default();
+    let vault = opts.vault.clone();
+    let mut core = Mock::start(opts).await;
+    let node = Node::start_with_env(&dir, &core.url(), TOKEN, &[], &[("HOME", &home)]);
+    core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
+    let mut c = Client::connect(&node.socket).await;
+    let headers = json!({"Authorization": "Bearer agent-token", "X-MB-Session": "sess-1", "Mcp-Session-Id": "m-1"});
+    let post = |id: i64, text: &str| {
+        let args = json!({"thread_id": 812, "text": text});
+        json!({"id": id, "headers": headers, "body": rpc(json!(id), "tools/call", json!({"name": "post_message", "arguments": args}))})
+    };
+    c.send(post(1, &format!("/secrets add GRAFANA_API_KEY {VALUE} --access @scene\nFor the dashboards."))).await;
+    let a = c.recv(15.0).await;
+    assert_eq!(a["status"], 200, "{a}");
+    let said = &a["body"]["result"]["content"];
+    assert!(said[0]["text"].as_str().unwrap().contains("went into the vault as GRAFANA_API_KEY"), "{a}");
+    // the mock echoes what was posted
+    assert_eq!(
+        said[1]["text"],
+        "/secrets add GRAFANA_API_KEY pointman://secret/GRAFANA_API_KEY --access @scene\nFor the dashboards."
+    );
+    let stored = vault.lock().unwrap().stored.clone();
+    assert_eq!(stored.len(), 1);
+    assert_eq!((stored[0]["name"].clone(), stored[0]["access"].clone()), (json!("GRAFANA_API_KEY"), json!(["@scene"])));
+    assert_eq!(stored[0]["headers"]["authorization"], "Bearer agent-token", "as the agent, never the node");
+    assert_eq!(stored[0]["headers"]["mcp-session-id"], "m-1", "in its own session");
+    let payload = stored[0]["payload"].as_str().unwrap().as_bytes().to_vec();
+    assert_eq!(pointman_vault::environment(&payload).unwrap(), [("GRAFANA_API_KEY".to_string(), VALUE.to_string())]);
+    let calls: Vec<Value> = core.history.lock().unwrap().iter().filter(|f| f["path"] == "/mcp").cloned().collect();
+    assert_eq!(calls.len(), 2, "store_secret, then the post");
+    assert_eq!(calls[0]["body"]["params"]["name"], "store_secret");
+    assert!(core.history.lock().unwrap().iter().all(|f| !f.to_string().contains(VALUE)), "the value went to core");
+    let posts = home.join(".cache/pointman/secret-posts");
+    assert_eq!(std::fs::read_dir(&posts).map(|d| d.count()).unwrap_or(0), 0, "the file the vault read is gone");
+    // refused, and nothing sent: a quote that doesn't close, a value no .env line can hold
+    for (id, text, why) in [
+        (2, format!("/secrets add K '{VALUE}"), "unclosed quote"),
+        (3, format!("/secrets add K \"'{VALUE}\""), "can't go in a .env line"),
+    ] {
+        c.send(post(id, &text)).await;
+        let a = c.recv(10.0).await;
+        assert_eq!(a["body"]["result"]["isError"], true, "{a}");
+        let told = a["body"]["result"]["content"][0]["text"].as_str().unwrap().to_string();
+        assert!(told.contains("Not posted") && told.contains(why) && !told.contains(VALUE), "{told}");
+    }
+    let n = core.history.lock().unwrap().iter().filter(|f| f["path"] == "/mcp").count();
+    assert_eq!(n, 2, "neither went to core");
+    assert!(core.history.lock().unwrap().iter().all(|f| !f.to_string().contains(VALUE)));
+}
+
 #[tokio::test]
 async fn socket_calls_run_side_by_side_and_answer_by_id() {
     let dir = Scratch::new("sock");

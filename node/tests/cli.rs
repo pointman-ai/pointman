@@ -355,9 +355,12 @@ fn old_names_and_cores_commands_never_reach_python() {
         &["token", "keep"],
         &["run", "--takeover"],
         &["post", "#general", "hi", "--thread", "5"],
-        // a token, a phone's too, is only made where core is (thread 10562 [11241])
+        // a token, a phone's too, is only made where core is (thread 10562 [11241]), or /pair in the apps
         &["pair", "--data", "/x"],
         &["pair"],
+        // `agent <handle> add|remove` took their place (thread 7431 [13773])
+        &["grant", "linear", "scene"],
+        &["revoke", "linear", "scene"],
     ] {
         let (ok, said) = run(old);
         assert!(!ok && !said.contains("PYTHON"), "{old:?}: {said}");

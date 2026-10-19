@@ -545,4 +545,7 @@ token, a workspace's owners and admins do from the composer, as themselves (`ser
 - A private command is never posted: the app sends `{text}` to `POST /v1/workspaces/{ws}/commands/run`
   and shows `reply` (markdown) to the person who ran it, once. It can hold a new token or a pairing link.
 - Owners and admins, from an app; anyone else gets 403. Each change is in the audit, as the person.
+- Since the CLI and slash commands mirror each other (James, thread 7431 [13755]), the run route runs every
+  command in the table (`server/commands.py`), as its caller, with the role its own route needs; one that acts in a
+  thread takes `thread` and posts there (docs/dev/cli.md, "The CLI and slash commands mirror each other").
 - Agents' sessions don't get these commands without a prompt (MB-219): they're people's.

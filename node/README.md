@@ -43,14 +43,16 @@ pointman node run | allow             the node (pointman-node's `run` and `allow
 pointman init [--node N] [--trust-device FP]   a new node here: agent.toml, your first device, its service, its key
 pointman node service install | remove   the Rust node's background service (launchd, systemd)
 pointman agents add | list | remove   the agents this node wakes (wake.toml)
-pointman grant | revoke <name> <agent…>   an extension or MCP server for agents (as you)
+pointman agent NAME [add|remove EXT | notes TEXT | profile ID]   /agent, as you
 pointman spawn | despawn NAME …       /spawn and /despawn, as you; an agent that runs here opens here
+pointman pin | unpin | github … --thread N   /pin, /unpin, /github, as you
+pointman <extension> <verb> … --thread N   an extension's own (/rota usage), from core's table, as you
 pointman status [--nodes N,…|all]     core and this node (or those named, or every one)
 pointman restart                      this machine's node services, Python's and Rust's
 pointman run                          the node (`node run`); with the Python node's flags, that one
 pointman nodes | integrations         the workspace's nodes and integrations, as you (your token)
 pointman machine list | rename | approve | reject | fingerprint   machines and their keys for secrets
-pointman member list | add | remove   people and agents on the board, as you (your token)
+pointman member list                  people and agents on the board (/member add|remove: the apps)
 pointman post '#channel' text…        a post, as this machine or --token's member; no text: stdin
 pointman health [show|check|fix]      every node's health, as you (your token)
 pointman vault run TICKET -- cmd …    a vault secret for one command (a ticket from use_secret)

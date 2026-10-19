@@ -285,8 +285,8 @@ impl<'a> Node<'a> {
     }
 }
 
-/// Core as you, for what only you may do (sign-ins, grants): the command's card, approved on your device, and the
-/// workspace. `what` is said if it couldn't be: "`pointman grant` acts as you, and …".
+/// Core as you, for what only you may do (sign-ins): the command's card, approved on your device, and the
+/// workspace. `what` is said if it couldn't be: "`pointman sign-in` acts as you, and …".
 fn as_you(board: &Board, card: Card, what: &str) -> Result<(Core, String)> {
     let core = board
         .as_person(card)
@@ -1672,18 +1672,6 @@ pub fn sign_in(name: &str, nodes_given: &[String]) -> Result<()> {
     let card = mcp_servers::sign_in_card(name, &nodes);
     let (core, ws) = as_you(&board, card, "`pointman sign-in`").unwrap_or_else(|e| exit(e));
     mcp_servers::sign_in(&core, &ws, name, nodes).or_else(|e| exit(format!("pointman sign-in: {e:#}")))
-}
-
-/// `pointman grant <name> <handle…>` (`on`), or `revoke` (thread 10562 [10781]): each agent given an extension, an
-/// MCP server or a claude.ai connector, or no longer, as you; a line each, and exit 1 if any didn't take.
-pub fn grant(name: &str, handles: &[String], on: bool) -> Result<()> {
-    let board = super::board()?;
-    let what = if on { "`pointman grant`" } else { "`pointman revoke`" };
-    let (core, ws) = as_you(&board, mcp_servers::grant_card(name, handles, on), what).unwrap_or_else(|e| exit(e));
-    if mcp_servers::grant(&core, &ws, name, handles, on).unwrap_or_else(|e| exit(format!("{e:#}"))) > 0 {
-        std::process::exit(1);
-    }
-    Ok(())
 }
 
 // ------------------------------------------------------------------------------- pointman upgrade

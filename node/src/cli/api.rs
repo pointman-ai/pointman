@@ -106,10 +106,10 @@ pub const PATHS: &[(&str, &str)] = &[
     ("PUT", "/v1/me/config"),
     ("GET", "/v1/node/config"),
     ("PUT", "/v1/node/config"),
-    // thread 10562 [10785]: MCP servers are extensions of kind `mcp`, and grants are per extension, as you
+    // thread 10562 [10785]: MCP servers are extensions of kind `mcp` (an agent gets one with `pointman agent`)
     ("PUT", "/v1/workspaces/{ws}/extensions/{ext}"),
-    ("PUT", "/v1/workspaces/{ws}/extensions/{ext}/agents/{handle}"),
-    ("DELETE", "/v1/workspaces/{ws}/extensions/{ext}/agents/{handle}"),
+    // thread 7431 [13755]: an extension's own slash commands, from core's table (`pointman rota usage`)
+    ("GET", "/v1/workspaces/{ws}/commands"),
     // thread 10562 [11221]: what the node calls over its stream for a command that acts as you (approvals.rs), here
     // so core's test checks it serves them
     ("POST", "/v1/node/approvals"),

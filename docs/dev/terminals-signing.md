@@ -40,6 +40,7 @@ Each signature is over a canonical byte string: JSON with sorted keys and no spa
 |---|---|
 | Open a terminal | `op: "terminal.open"`, `kind` (shell or session), `target` (the agent's pane, for a session), `sealed_key_sha256`, `open_id` (a random id the app picks; core passes it on and binds its terminal id to it) |
 | Answer a question | `op: "session.answer"`, `question` (its id), `pane`, `key` (the option) |
+| Show a secret (thread 7431 [13773]) | `op: "secret.reveal"`, `name`, `to` (a one-time X25519 key, base64, that only this device holds). `machine` may be left out: core picks a machine that holds the secret |
 
 **Keys on and off move inside the sealed channel.** Today `keys on` is a plaintext control message from
 core. Once the open is signed, the terminal key provably came from the device, so control frames sealed
@@ -53,6 +54,10 @@ For a terminal open and for an answer, the node refuses unless every one of thes
 2. `machine` is this node's own name, and `ws` is its workspace.
 3. `ts` is within 60 s of the node's clock, and the `nonce` hasn't been seen in the last 10 minutes.
 4. The rest matches the job exactly: `kind`, `target`, `sha256(sealed_key)`, `open_id`; or `question`, `pane`, `key`.
+   A `secret.reveal` (node/src/reveal.rs) is checked the same way, `name` against the job's. Its `machine`, when it's
+   there, must be this one. The node opens its seal of the secret and seals the payload to `to`: v1's layout, HKDF info
+   `pointman secret reveal v1`, `"{name}\n{nonce}"` as associated data (pointman-vault's `seal_reveal`). Core passes
+   `{sealed}` on, and can't open it. A payload replayed to another machine gets a seal only that device opens.
 5. The node takes the kind (both kinds open on every node since James, thread 649 [12181]).
 
 Refusals are logged with the reason and the device fingerprint (never content) and answered to core as an

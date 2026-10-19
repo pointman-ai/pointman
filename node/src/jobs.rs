@@ -98,6 +98,8 @@ pub struct Ctx {
     pub mcp_servers: Option<Arc<crate::mcp_records::McpServers>>,
     /// Files sent node to node (`file.offer`, `file.fetch`, `file.upload`).
     pub deliveries: Option<Arc<crate::deliveries::Deliveries>>,
+    /// A secret shown on a person's device, signed there (`secret.reveal`).
+    pub reveals: Option<Arc<crate::reveal::Reveals>>,
 }
 
 /// What a job ended as: PATCHed to core as is.
@@ -174,6 +176,12 @@ pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
     if crate::deliveries::is_delivery_kind(&cmd.kind) {
         return match &ctx.deliveries {
             Some(d) => d.perform(cmd).await,
+            None => missing(),
+        };
+    }
+    if crate::reveal::is_reveal_kind(&cmd.kind) {
+        return match &ctx.reveals {
+            Some(r) => r.perform(cmd).await,
             None => missing(),
         };
     }
@@ -383,6 +391,7 @@ mod tests {
             moves: None,
             mcp_servers: None,
             deliveries: None,
+            reveals: None,
         }
     }
 

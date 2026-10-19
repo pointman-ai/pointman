@@ -1,13 +1,13 @@
 //! MCP servers, as extensions of kind `mcp` (James, thread 10562 [10776]; the interface in [10785]): a server
 //! by its URL, or a program each node runs, kept in core's catalogue beside the other extensions. `pm add <name>
-//! --url …` adds one, or changes the one by that name; `pm list` shows them among the extensions; `pm remove`,
-//! `pm sign-in`, `pm grant` and `pm revoke` act on them as on any extension; and `pm import-mcp` brings in
-//! ~/.claude.json's once. A header's or a program's variable's value is a vault secret, named
-//! (`secret:LINEAR_KEY`), never the value: the node reads it from the vault as itself. `import-mcp` stores the
-//! values it finds as secrets, sealed here as `pointman secrets add` does, and prints none of them. Adding and
-//! removing one is this machine's node's, with nothing to approve, as every `pm add` is (James, thread 649
-//! [12177]); `sign-in`, `grant`, `revoke` and `import-mcp` act as you. (`pointman mcp` is something else: the
-//! board's own server, which Claude Code starts.)
+//! --url …` adds one, or changes the one by that name; `pm list` shows them among the extensions; `pm remove` and
+//! `pm sign-in` act on them as on any extension; `pm agent <handle> add|remove <name>` gives one to an agent or
+//! takes it away; and `pm import-mcp` brings in ~/.claude.json's once. A header's or a program's variable's value
+//! is a vault secret, named (`secret:LINEAR_KEY`), never the value: the node reads it from the vault as itself.
+//! `import-mcp` stores the values it finds as secrets, sealed here as `pointman secrets add` does, and prints none
+//! of them. Adding and removing one is this machine's node's, with nothing to approve, as every `pm add` is
+//! (James, thread 649 [12177]); `sign-in`, `agent` and `import-mcp` act as you. (`pointman mcp` is something else:
+//! the board's own server, which Claude Code starts.)
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -102,7 +102,7 @@ pub fn add(board: &super::Board, name: &str, s: &McpShape, nodes: Option<Value>)
     println!("{} {name}: {}.", if now.is_some() { "Changed" } else { "Added" }, describe(&shown));
     match now {
         Some(_) => println!("Each agent it's for restarts with it when it's next idle."),
-        None => println!("No agent has it yet: pm grant {name} <handle…>"),
+        None => println!("No agent has it yet: pm agent <handle> add {name}"),
     }
     if body["oauth"] == true && now.is_none_or(|v| v["oauth"] != true) {
         println!("Sign in once for every node it's on: pm sign-in {name}");
@@ -258,37 +258,6 @@ fn pair(flag: &str, g: &str) -> Result<(String, Option<String>)> {
     }
 }
 
-// ------------------------------------------------------------------------------- grants
-
-/// `grant`'s card: a call for each agent.
-pub fn grant_card(name: &str, handles: &[String], on: bool) -> Card {
-    let who: Vec<String> = handles.iter().map(|h| format!("@{}", h.trim().trim_start_matches('@'))).collect();
-    let summary =
-        if on { format!("Give {} {name}", who.join(", ")) } else { format!("Take {name} from {}", who.join(", ")) };
-    Card::new(summary, who.len() as u32)
-        .route(if on { "PUT" } else { "DELETE" }, "/v1/workspaces/{ws}/extensions/{ext}/agents/{handle}")
-}
-
-/// `pm grant <name> <handle…>` (`on`), or `pm revoke`: each agent given the extension, an MCP server or a claude.ai
-/// connector (`claude.ai Gmail`, which goes on the agent's own list), or no longer; a line each. How many failed.
-pub fn grant(core: &Core, ws: &str, name: &str, handles: &[String], on: bool) -> Result<usize> {
-    let mut failed = 0;
-    for h in handles.iter().map(|h| h.trim().trim_start_matches('@').to_lowercase()).filter(|h| !h.is_empty()) {
-        let at = format!("{}/agents/{}", path(ws, Some(name)), encode(&h));
-        let (status, answer) =
-            if on { core.request("PUT", &at, Some(&json!({})), &[])? } else { core.request("DELETE", &at, None, &[])? };
-        if status >= 400 {
-            println!("@{h}: {}", answer["message"].as_str().unwrap_or("refused"));
-            failed += 1;
-        } else if on {
-            println!("@{h} has {name} now: its session restarts with it when it's next idle");
-        } else {
-            println!("@{h} no longer has {name}: its session restarts without it when it's next idle");
-        }
-    }
-    Ok(failed)
-}
-
 // ------------------------------------------------------------------------------- list
 
 /// The catalogue's MCP servers, as `pm list` shows them among the extensions: name, `mcp`, and whether it's
@@ -440,7 +409,7 @@ struct Plan {
 }
 
 /// `pm import-mcp`: reads `file`'s own `mcpServers` and adds each to core's catalogue, for every node and, until
-/// `pm grant`, no agent; the number that failed. The catalogue is read with this machine's token; the vault's
+/// `pm agent <handle> add`, no agent; the number that failed. The catalogue is read with this machine's token; the vault's
 /// names and the changes are yours, approved on your device.
 pub fn import(board: &super::Board, file: &Path, dry_run: bool) -> Result<usize> {
     let shown = file.display().to_string().replacen(&crate::config::home().display().to_string(), "~", 1);
@@ -496,7 +465,7 @@ pub fn import(board: &super::Board, file: &Path, dry_run: bool) -> Result<usize>
                         println!("  {l}");
                     }
                     if made["agents"].as_array().is_none_or(Vec::is_empty) {
-                        println!("  No agent has it yet: pm grant {} <handle…>", p.name);
+                        println!("  No agent has it yet: pm agent <handle> add {}", p.name);
                     }
                 }
                 Err(e) => {
