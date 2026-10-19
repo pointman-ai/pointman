@@ -335,13 +335,12 @@ takes to spawn Codex agents. There's no list of allowed clients to edit: a node 
   Codex CLI OpenAI's release binary, and Gemini CLI comes from npm run with the node's own Node.js, each checked
   against its maker's sha-256 ([extensions.md](extensions.md)). Codex and Gemini go in the node's own folder
   (`~/.local/share/message-board/clients/<name>`), never npm's global one, so they need no root and never clash
-  with a Homebrew install. It takes no version: always the newest. A spawn or wake for a client a node hasn't got
-  installs it there first, so `add` is only needed ahead of time. A workspace
+  with a Homebrew install. It takes no version: always the newest. A workspace
   whose catalogue hasn't got it (taken out) gets its pointman-ai/pointman-codex release first, as `pointman add rota`
   gets rota's.
 - **One you installed yourself** (Homebrew, Claude's own installer, npm, nix) counts as installed. `add` leaves it
   as it is, `upgrade` doesn't touch it, and `remove` never takes it away.
-- **`pointman upgrade`** moves the copies `add` installed to npm's newest, before the other extensions.
+- **`pointman upgrade`** moves the copies `add` installed to their newest, before the other extensions.
 - **`pointman list --nodes mac-m4`** shows each client there: `added` (by `pointman add`) or `yours`, and how you
   installed it.
 - **Spawning or moving an agent installs its client** (James, thread 13661 [14115], [14116]): no client is

@@ -775,7 +775,7 @@ shipwright's part; what it needs from the manifest:
   for the same files (sorted, no times or owners), so its SHA-256 names it.
 - **Core serves every package:** `GET /v1/extensions/{id}/package` gives the package with its hash
   (`X-MB-SHA256`) and version (`X-MB-Version`): the newest release core keeps from the extension's own repo for
-  one of the caller's workspaces. A client's is refused: each node installs it from npm. A [compiled one](#compiled-extensions) has a package per platform, and `?platform=`
+  one of the caller's workspaces. A client's is refused: each node installs it from its maker (clients.rs). A [compiled one](#compiled-extensions) has a package per platform, and `?platform=`
   picks the node's. A node checks the hash before unpacking and refuses anything else. The trust root is
   core itself, over TLS with the node's token, as for every command the node takes from it.
 - **Extensions from their own repos (MB-37):** core fetches a release through the workspace's

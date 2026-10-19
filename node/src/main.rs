@@ -1267,7 +1267,7 @@ async fn run(a: RunArgs) -> Result<()> {
         );
         x.set_files(files::Files::new(stream.clone(), Some(token.clone()), server.clone()));
         x.set_core(server.clone(), token.clone()); // the apps' installs fetch core's packages over HTTPS
-        x.set_clients(client_search.clone()); // and install clients from npm (pm add codex)
+        x.set_clients(client_search.clone()); // and install clients from their makers (pm add codex)
         x.set_core_url(&server);
         x.start();
         // rota picks each woken run's account (the waker's session hooks)
