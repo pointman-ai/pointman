@@ -2356,6 +2356,139 @@ struct ReplySmokeStub: ClientTransport {
     model.extensions = keptList
 }
 
+/// The vim cursor's cell in the reply box, as the window server draws it: normal mode's block if there is one (its frame
+/// in the field editor), the cell (`range`'s rect, a caret's 6 points wide), its lightness (mean, darkest, lightest, 0 to
+/// 1), and whether the box's caret is hidden. AppKit draws no caret in a window that isn't key, as the smoke's never is,
+/// so a line's render shows only that there's no block. With KEYS_SMOKE_SHOTS set, the box is kept as `<shot>.png`.
+struct VimCell {
+    var block: NSRect?
+    var cell: NSRect
+    var caretHidden: Bool
+    var mean = 0.0, darkest = 1.0, lightest = 0.0
+}
+
+@discardableResult
+@MainActor func vimCell(_ window: NSWindow, _ range: NSRange, shot: String? = nil) async -> VimCell? {
+    guard let editor = window.firstResponder as? NSTextView, editor.isFieldEditor, let root = window.contentView?.superview else { return nil }
+    await settle(0.3)
+    var cell = editor.convert(window.convertFromScreen(editor.firstRect(forCharacterRange: range, actualRange: nil)), from: nil)
+    if cell.width < 1 { cell.size.width = 6 }
+    var found = VimCell(block: editor.subviews.first { String(describing: type(of: $0)) == "VimBlock" }?.frame, cell: cell,
+                        caretHidden: (editor.insertionPointColor.usingColorSpace(.sRGB)?.alphaComponent ?? 1) == 0)
+    guard let image = capture(window) else { return found }
+    let rep = NSBitmapImageRep(cgImage: image), scale = Double(image.width) / root.bounds.width
+    let inWindow = editor.convert(cell, to: nil).insetBy(dx: 1, dy: 1)        // window points, from the bottom
+    var sum = 0.0, count = 0.0
+    for y in stride(from: inWindow.minY, to: inWindow.maxY, by: 0.5) {
+        for x in stride(from: inWindow.minX, to: inWindow.maxX, by: 0.5) {
+            guard let c = rep.colorAt(x: Int(x * scale), y: Int((root.bounds.height - y) * scale))?.usingColorSpace(.sRGB) else { continue }
+            let l = 0.2126 * c.redComponent + 0.7152 * c.greenComponent + 0.0722 * c.blueComponent
+            sum += l
+            count += 1
+            found.darkest = min(found.darkest, l)
+            found.lightest = max(found.lightest, l)
+        }
+    }
+    found.mean = count > 0 ? sum / count : 0
+    if let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let shot {
+        let field = (editor.delegate as? NSView) ?? editor
+        var box = field.convert(field.bounds, to: nil).insetBy(dx: -14, dy: -10)
+        box.size.width = min(box.width, 220)                                   // the words, not the box's empty rest
+        let crop = CGRect(x: box.minX * scale, y: (root.bounds.height - box.maxY) * scale, width: box.width * scale, height: box.height * scale)
+        if let part = image.cropping(to: crop), let dest = CGImageDestinationCreateWithURL(
+            URL(fileURLWithPath: dir).appendingPathComponent("\(shot).png") as CFURL, "public.png" as CFString, 1, nil) {
+            CGImageDestinationAddImage(dest, part, nil)
+            CGImageDestinationFinalize(dest)
+        }
+    }
+    return found
+}
+
+/// 1b's cursor shapes (James, thread 649 [14590]), on the run's own theme (Pulse, dark): in normal mode a block on the
+/// cursor's letter with the letter showing over it, at a line's end on its last letter, on an empty line one letter wide;
+/// a line again in insert mode, and visual mode's selection as before. The box holds "hello world" in normal mode with
+/// the cursor on the d, and is left so.
+@MainActor func vimCursorChecks(_ window: NSWindow) async {
+    @MainActor func box() -> NSTextView? { textView(window).flatMap { $0.isFieldEditor ? $0 : nil } }
+    func said(_ c: VimCell?) -> String {
+        guard let c else { return "no reply box" }
+        let lightness = String(format: "%.2f (%.2f to %.2f)", c.mean, c.darkest, c.lightest)
+        return "block \(c.block.map { NSStringFromRect($0) } ?? "none"), cell \(NSStringFromRect(c.cell)), lightness \(lightness), caret hidden \(c.caretHidden)"
+    }
+    /// a block over the cell, with the caret hidden
+    func blocked(_ c: VimCell?) -> Bool {
+        guard let c, let b = c.block else { return false }
+        return abs(b.minX - c.cell.minX) < 1 && abs(b.minY - c.cell.minY) < 1 && abs(b.height - c.cell.height) < 1 && b.width > 3 && c.caretHidden
+    }
+    let d = NSRange(location: 10, length: 1)
+    let first = await vimCell(window, d)
+    check("vim: Esc at the line's end makes the cursor a block on its last letter, the d showing over it",
+          blocked(first) && abs((first?.block?.width ?? 0) - (first?.cell.width ?? -9)) < 1 && box()?.selectedRange() == d
+          && (first?.mean ?? 0) > 0.5 && (first?.darkest ?? 1) < 0.3,
+          "\(said(first)); TextKit \(box()?.textLayoutManager == nil ? 1 : 2), the editor's views \(box()?.subviews.map { String(describing: type(of: $0)) } ?? [])")
+
+    await press("v", "h", window: window)
+    let visual = await vimCell(window, NSRange(location: 9, length: 2))
+    let tint = (box()?.selectedTextAttributes[.backgroundColor] as? NSColor).map { $0.usingColorSpace(.sRGB)?.alphaComponent ?? 0 }
+    check("v h: visual mode's selection as before (its tint back), no block",
+          visual?.block == nil && box()?.selectedRange() == NSRange(location: 9, length: 2) && tint != 0,
+          "\(said(visual)), selection \(String(describing: box()?.selectedRange())), tint alpha \(tint.map { "\($0)" } ?? "the editor's own")")
+    await press("escape", "shift+4", window: window)
+
+    await press("shift+a", window: window)
+    let end = NSRange(location: 11, length: 0)
+    let line = await vimCell(window, end)
+    check("A: typing at the line's end, the cursor a line again (no block, the caret back)",
+          line?.block == nil && line?.caretHidden == false && box()?.selectedRange() == end && (line?.mean ?? 1) < 0.4, said(line))
+    await press("escape", window: window)
+    let back = await vimCell(window, d)
+    check("Esc after A: the block back on the last letter, not past it", blocked(back) && box()?.selectedRange() == d,
+          "\(said(back)), selection \(String(describing: box()?.selectedRange()))")
+
+    await press("o", "escape", window: window)
+    let empty = await vimCell(window, NSRange(location: 12, length: 0))
+    check("o then Esc: on the empty line a block one letter wide, under the first line",
+          blocked(empty) && (empty?.cell.minY ?? 0) > (first?.cell.minY ?? .infinity) && (empty?.mean ?? 0) > 0.5
+          && box()?.string == "hello world\n", "\(said(empty)); text \(String(describing: box()?.string.debugDescription))")
+    await press("u", window: window)
+    check("u: the empty line goes, the block on the d", box()?.string == "hello world" && box()?.selectedRange() == d,
+          "\(String(describing: box()?.string.debugDescription)) \(String(describing: box()?.selectedRange()))")
+}
+
+/// With KEYS_SMOKE_SHOTS set, renders of the vim cursor's shapes in the reply box by day and by night (James, thread
+/// 649 [14590]): vim-block-, vim-line- and vim-empty-line-day/-night.png. Last in the run, as the Day and Night themes
+/// stand in for its own: Pulse is dark either way, and a theme changed mid-run changed a later section (1c's heights).
+@MainActor func vimCursorShots(model: AppModel, nav: Navigator, window: NSWindow) async {
+    guard ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] != nil else { return }
+    let theme = UserDefaults.standard.string(forKey: Look.key), appearance = window.appearance
+    model.adoptConfig(AppConfig(version: 9000, values: [AppConfig.vimKey: .bool(true)]))
+    for (look, name) in [("day", NSAppearance.Name.aqua), ("night", .darkAqua)] {
+        UserDefaults.standard.set(look, forKey: Look.key)
+        ActiveLook.shared.reload()
+        window.appearance = NSAppearance(named: name)
+        nav.replyFocus = true
+        await settle(0.8)
+        guard let box = textView(window), box.isFieldEditor else {
+            print("vim shots: no reply box by \(look)")
+            break
+        }
+        box.selectAll(nil)
+        box.insertText("hello world", replacementRange: box.selectedRange())
+        await press("escape", window: window)
+        await vimCell(window, NSRange(location: 10, length: 1), shot: "vim-block-\(look)")
+        await press("shift+a", window: window)
+        await vimCell(window, NSRange(location: 11, length: 0), shot: "vim-line-\(look)")
+        await press("escape", "o", "escape", window: window)
+        await vimCell(window, NSRange(location: 12, length: 0), shot: "vim-empty-line-\(look)")
+        await press("u", "escape", window: window)                           // normal mode's Esc leaves the box
+        await settle(0.6)
+    }
+    UserDefaults.standard.set(theme, forKey: Look.key)
+    ActiveLook.shared.reload()
+    window.appearance = appearance
+    model.adoptConfig(AppConfig(version: 9001, values: [AppConfig.vimKey: .bool(false)]))
+}
+
 @MainActor func replyChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
     let now = Date().timeIntervalSince1970
     model.adoptConfig(AppConfig(version: 900, values: [AppConfig.vimKey: .bool(false)]))   // Return sends
@@ -2555,6 +2688,7 @@ Task { @MainActor in
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "replies" {       // just these: KEYS_SMOKE_ONLY=replies
         await replyChecks(model: model, nav: nav, window: window)
+        await vimCursorShots(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "sidebar" {       // just these: KEYS_SMOKE_ONLY=sidebar
@@ -2705,6 +2839,7 @@ Task { @MainActor in
         check("vim on: Esc goes to normal mode, the cursor a block on the last letter",
               replyBox()?.string == "hello world" && replyBox()?.selectedRange() == NSRange(location: 10, length: 1),
               "\(String(describing: replyBox()?.string.debugDescription)) \(String(describing: replyBox()?.selectedRange()))")
+        await vimCursorChecks(window)                       // its shapes: a block, a line (James, thread 649 [14590])
         await press("b", "d", "w", window: window)
         check("bdw deletes the last word", replyBox()?.string == "hello ", String(describing: replyBox()?.string.debugDescription))
         await press("u", window: window)
@@ -2732,10 +2867,15 @@ Task { @MainActor in
               String(describing: replyBox()?.string.debugDescription))
         await press("escape", window: window)
         check("Esc: still in the box", replyBox() != nil)
+        @MainActor func blocked(_ editor: NSTextView?) -> Bool { editor?.subviews.contains { String(describing: type(of: $0)) == "VimBlock" } == true }
+        let editor = replyBox(), hadBlock = blocked(editor)            // the window's one field editor, the box's for now
         await press("escape", window: window)
         await settle(1)
         check("then Esc in normal mode leaves it", replyBox() == nil,
               "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+        let caret = editor?.insertionPointColor.usingColorSpace(.sRGB)?.alphaComponent ?? 0
+        check("…and the window's field editor is as it was, for the next field it edits: no block, its caret's colour back",
+              hadBlock && !blocked(editor) && caret > 0, "block before \(hadBlock), after \(blocked(editor)), caret alpha \(caret)")
         nav.replyFocus = true
         await settle(0.6)
         await typeText("j")
@@ -4343,6 +4483,7 @@ Task { @MainActor in
         leftTheSandboxCheck()
         await replyChecks(model: model, nav: nav, window: window)
         await spawnTabChecks(model: model, nav: nav, window: window)
+        await vimCursorShots(model: model, nav: nav, window: window)        // last: it changes the theme
 
         let failed = results.filter { !$0.1 }
         print("\(results.count - failed.count) of \(results.count) passed")
