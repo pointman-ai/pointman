@@ -96,6 +96,8 @@ pub struct Ctx {
     pub moves: Option<Arc<crate::moves::Moves>>,
     /// The workspace's MCP servers changing (`mcp.changed`).
     pub mcp_servers: Option<Arc<crate::mcp_records::McpServers>>,
+    /// Files sent node to node (`file.offer`, `file.fetch`, `file.upload`).
+    pub deliveries: Option<Arc<crate::deliveries::Deliveries>>,
 }
 
 /// What a job ended as: PATCHed to core as is.
@@ -166,6 +168,12 @@ pub async fn perform(ctx: &Ctx, cmd: &Command) -> Outcome {
     if crate::mcp_records::is_mcp_kind(&cmd.kind) {
         return match &ctx.mcp_servers {
             Some(m) => m.perform(cmd).await,
+            None => missing(),
+        };
+    }
+    if crate::deliveries::is_delivery_kind(&cmd.kind) {
+        return match &ctx.deliveries {
+            Some(d) => d.perform(cmd).await,
             None => missing(),
         };
     }
@@ -374,6 +382,7 @@ mod tests {
             register: None,
             moves: None,
             mcp_servers: None,
+            deliveries: None,
         }
     }
 

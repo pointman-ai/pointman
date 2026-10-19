@@ -227,7 +227,7 @@ def status(request: Request, w: Workspace = Depends(workspace), c: sqlite3.Conne
                              (SELECT COUNT(*) FROM requests WHERE workspace_id = ? AND status IN ('queued', 'running')
                                  AND substr(kind, 1, 6) != 'agent.' AND substr(kind, 1, 7) != 'secret_'
                                  AND substr(kind, 1, 6) != 'oauth_') AS open_jobs,
-                             (SELECT COALESCE(SUM(b.size), 0) FROM blobs b WHERE b.sha256 IN (
+                             (SELECT COALESCE(SUM(b.size), 0) FROM blobs b WHERE b.held_on IS NULL AND b.sha256 IN (
                                  SELECT f.sha256 FROM files f JOIN versions v ON v.id = f.version_id
                                  WHERE v.asset_id IN ({files}))) AS bytes""",
                   (w.id, w.id, w.id, w.id, w.id)).fetchone()

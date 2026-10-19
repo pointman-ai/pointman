@@ -29,6 +29,7 @@ and `push` (this machine's files).
 | Post from a script or a terminal | `pointman post '#general' 'Nightly render done'` |
 | Put a file in a thread | `pointman push render.png -m "Too blue?" --thread 812` |
 | Keep a folder published into a thread | `pointman push renders/ --thread 812 --watch` |
+| Deliver a render into an agent's inbox, node to node | `pointman push C0028.mov --to @editor --into renders --thread 812` |
 | Add an extension | `pointman add rota` |
 | Let agents run on Codex CLI (or Claude Code, Gemini CLI) | `pointman add codex` |
 | Bring everything up to date | `pointman upgrade` |
@@ -574,7 +575,7 @@ something that should, pass a member's token with `--token`.
 
 ### `pointman push`
 
-`pointman push PATH… [-m CAPTION] [--by WHO] [--thread ID | --channel '#x' --title T] [--as-is | --watch [--existing]]`
+`pointman push PATH… [-m CAPTION] [--by WHO] [--thread ID | --channel '#x' --title T] [--as-is | --watch [--existing] | --to @AGENT|MACHINE [--into FOLDER]]`
 
 Publishes files now. Paths must be inside the folder this machine publishes (agent.toml's `root`); a
 folder means every file in it that Pointman knows how to show.
@@ -592,6 +593,12 @@ pointman push automation/out/cut.mp4 --by editor        # stored, not posted
 - **`--watch`** keeps a folder or file published into the thread: whenever something in it changes, the
   node publishes it. `--existing` also posts what's there now. `pointman push --watching` lists what's
   watched, and `pointman push --unwatch ID` stops one.
+- **`--to`** delivers each file as it is into another machine's inbox: an agent's (`--to @editor`, the
+  machine it's registered on) or a machine's (`--to mac-m4`). It goes node to node over iroh when the two can
+  reach each other, else through the board, and resumes after a drop. `--into renders/C0028` puts it in a
+  folder of that inbox; a folder given keeps its own folders under that. Once it's there the post names the
+  agent (`@editor`), which wakes it. The command follows each delivery and prints where it landed
+  ([deliveries.md](deliveries.md)). Files go from under `root` or `[deliveries] send`.
 
 ### `pointman tasks search`
 

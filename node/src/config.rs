@@ -258,6 +258,54 @@ pub fn iroh(config: Option<&Path>) -> bool {
     }
 }
 
+/// agent.toml's `[deliveries]` and what they go by (docs/dev/deliveries.md): the inbox files sent here go
+/// into, the folders files may be sent from (`root`, and `[deliveries] send`), and the room to leave on the
+/// disk (`min_free_gb`, as push).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Deliveries {
+    pub inbox: PathBuf,
+    pub send: Vec<PathBuf>,
+    pub root: Option<PathBuf>,
+    pub min_free_gb: f64,
+}
+
+/// Where deliveries go when agent.toml doesn't say: outside `root`, which dailies publishes from.
+pub const INBOX: &str = "~/Pointman/Inbox";
+
+/// agent.toml's `[deliveries]`, from the config named by `--config` (else the default one). A file that
+/// isn't TOML, or a table that isn't one, is the defaults, said so.
+pub fn deliveries(config: Option<&Path>) -> Deliveries {
+    #[derive(Deserialize, Default)]
+    struct Table {
+        inbox: Option<String>,
+        #[serde(default)]
+        send: Vec<String>,
+    }
+    #[derive(Deserialize, Default)]
+    struct Top {
+        root: Option<String>,
+        min_free_gb: Option<f64>,
+        deliveries: Option<Table>,
+    }
+    let path = config.map(expand).unwrap_or_else(default_config_path);
+    let top = match std::fs::read_to_string(&path) {
+        Err(_) => Top::default(),
+        Ok(text) => toml::from_str::<Top>(&text).unwrap_or_else(|e| {
+            tracing::warn!("{}: {e}; deliveries go by the defaults", path.display());
+            Top::default()
+        }),
+    };
+    let table = top.deliveries.unwrap_or_default();
+    let root = top.root.filter(|r| !r.trim().is_empty()).map(|r| expand(Path::new(&r)));
+    let send = root.iter().cloned().chain(table.send.iter().map(|s| expand(Path::new(s)))).collect();
+    Deliveries {
+        inbox: expand(Path::new(table.inbox.as_deref().filter(|i| !i.trim().is_empty()).unwrap_or(INBOX))),
+        send,
+        root,
+        min_free_gb: top.min_free_gb.unwrap_or(10.0),
+    }
+}
+
 /// `https://core` -> `wss://core/v1/stream` (and http -> ws).
 pub fn stream_url(server: &str) -> Result<String> {
     let s = server.trim().trim_end_matches('/');

@@ -251,7 +251,7 @@ mod tests {
     use pointman_vault::MachineKey;
     use std::time::Instant;
 
-    async fn endpoint(also: Option<irohpaths::Also>) -> Iroh {
+    async fn endpoint(also: Vec<irohpaths::Also>) -> Iroh {
         let local = Mode::Local(SocketAddr::from(([127, 0, 0, 1], 0)));
         let on: Arc<dyn Fn(crate::direct::Wire, String, Conn, crate::direct::Proto) + Send + Sync> =
             Arc::new(|_, _, _, _| {});
@@ -282,7 +282,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pointman-moveoffer-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let offers = Offers::new(dir.clone());
-        let (s, d) = (endpoint(Some(offers.also())).await, endpoint(None).await);
+        let (s, d) = (endpoint(vec![offers.also()]).await, endpoint(vec![]).await);
         let key = MachineKey::from_bytes([9u8; 32]);
         let text = transcript(12 << 20);
 

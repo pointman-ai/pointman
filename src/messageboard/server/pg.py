@@ -1193,6 +1193,9 @@ CREATE TABLE IF NOT EXISTS extension_holds (
 -- columns added after a table was first made, for databases made before them (a column goes in its
 -- table above, in SQLite's order, and here)
 ALTER TABLE uploads ADD COLUMN IF NOT EXISTS workspace_id bigint;
+-- where a blob's bytes are when the board hasn't got them (deliveries.py: a file sent node to node), [{machine, path}],
+-- newest first; NULL once they're stored (an upload of the same bytes clears it)
+ALTER TABLE blobs ADD COLUMN IF NOT EXISTS held_on jsonb;
 ALTER TABLE members ADD COLUMN IF NOT EXISTS unlock_all integer NOT NULL DEFAULT 0;
 ALTER TABLE vault_items ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;
 ALTER TABLE requests ADD COLUMN IF NOT EXISTS workspace_id bigint NOT NULL DEFAULT 1;

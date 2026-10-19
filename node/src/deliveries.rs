@@ -1,0 +1,1481 @@
+//! Deliveries (docs/dev/deliveries.md): an `as_is` file from the machine it's on into another's inbox, node to
+//! node over iroh when the two can reach each other (fileoffer.rs) and through core when they can't, as jobs core
+//! chains: `file.offer` → `file.fetch`, else `file.upload` → `file.fetch` (PFE-18, thread 13661).
+//!
+//! - **`file.offer`** (the sender's node): the file, under `root` or a `[deliveries] send` folder, hashed while it
+//!   holds still and offered on the node's iroh endpoint. Its result says where: `{sha256, size, name, mime, rel,
+//!   path, offer: {iroh, relay, addrs, key}}`, `offer` null when iroh is off here.
+//! - **`file.fetch`** (the receiver's): the file in [`CHUNK`]s, [`LANES`] connections of [`EACH`] streams at once
+//!   from the sender's node (or [`HTTP_RANGES`] range requests on core's link, `url`), each written where it goes
+//!   in `<inbox>/.pointman/<sha256>.part`. The chunks that have landed are listed beside it (`<sha256>.json`, once
+//!   their bytes are synced), so a drop, a restarted node, or the relay after a direct try, carries on from there.
+//!   It's hashed in order as it comes, checked against the sha256 once it's all in, and put in
+//!   `<inbox>/<into>/<name>`, never over another file.
+//! - **`file.upload`** (the sender's, the relay): the file up to core as push sends it (files.rs).
+//!
+//! A failed fetch says whether the relay could still bring it: `result.relay` is false when it's this node that
+//! can't take it (no room, a name or folder it won't write), and core sends it no other way.
+
+use std::collections::{BTreeSet, HashMap, VecDeque};
+use std::os::unix::fs::FileExt;
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use tokio::task::JoinSet;
+use tracing::{info, warn};
+
+use crate::config;
+use crate::fileoffer::{self, Offered, Offers, RangeError, IDLE};
+use crate::files::{self, Files};
+use crate::jobs::Outcome;
+use crate::proto::Command;
+use crate::stream::Stream;
+use crate::terminals::Terminals;
+
+pub const OFFER: &str = "file.offer";
+pub const FETCH: &str = "file.fetch";
+pub const UPLOAD: &str = "file.upload";
+pub const KINDS: [&str; 3] = [OFFER, FETCH, UPLOAD];
+
+pub fn is_delivery_kind(kind: &str) -> bool {
+    KINDS.contains(&kind)
+}
+
+/// A fetch's unit: a range asked for, written, listed and hashed whole.
+pub const CHUNK: u64 = 8 << 20;
+/// Connections to the sender's node at once, and streams (a chunk each) on each.
+pub const LANES: usize = 4;
+pub const EACH: usize = 4;
+/// Range requests on core's link at once (the relay): 16 filled mac-m4's line from the bucket (26 MiB/s, 19 Oct).
+pub const HTTP_RANGES: usize = 16;
+/// How long a fetch over iroh waits for a direct path. Through n0's relay alone, nixos → mac-m4 on two networks
+/// went at 0.2–1 MB/s, against 26 MiB/s down from the board (PFE-18): with no direct path it goes by the board.
+pub const DIRECT_WITHIN: Duration = Duration::from_secs(10);
+/// Rounds in a row that bring nothing before a fetch gives up; each waits 1, 2, 4 … 30 s first.
+pub const TRIES: u32 = 8;
+/// The landed chunks are synced and listed every this many bytes.
+const SAVE_EVERY: u64 = 128 << 20;
+/// `into`'s folders, at most.
+const INTO_MOST: usize = 8;
+/// What a job says while it runs, at most this often.
+const SAID_EVERY: Duration = Duration::from_secs(2);
+/// The work folder in the inbox: partial files and their lists.
+const WORK: &str = ".pointman";
+
+/// How a fetch goes: the module's constants, smaller in tests.
+#[derive(Debug, Clone, Copy)]
+pub struct Tuning {
+    pub chunk: u64,
+    pub lanes: usize,
+    pub each: usize,
+    pub http: usize,
+    pub save_every: u64,
+    pub say_every: Duration,
+    /// The first wait before another round; it doubles, to at most 30 s.
+    pub retry: Duration,
+    /// How long a round waits for a direct path over iroh before it gives up on it (None: any path will do).
+    pub direct_within: Option<Duration>,
+}
+
+impl Default for Tuning {
+    fn default() -> Self {
+        Tuning {
+            chunk: CHUNK,
+            lanes: LANES,
+            each: EACH,
+            http: HTTP_RANGES,
+            save_every: SAVE_EVERY,
+            say_every: SAID_EVERY,
+            retry: Duration::from_secs(1),
+            direct_within: Some(DIRECT_WITHIN),
+        }
+    }
+}
+
+/// Why a job failed, and whether the relay could still bring the file.
+#[derive(Debug, PartialEq)]
+pub struct Failure {
+    pub message: String,
+    pub relay: bool,
+}
+
+/// This node can't take it: no other way will help.
+fn here(message: impl Into<String>) -> Failure {
+    Failure { message: message.into(), relay: false }
+}
+
+/// The way it came failed: the relay may bring it.
+fn there(message: impl Into<String>) -> Failure {
+    Failure { message: message.into(), relay: true }
+}
+
+pub struct Options {
+    pub stream: Arc<Stream>,
+    pub terminals: Arc<Terminals>,
+    pub offers: Arc<Offers>,
+    pub files: Arc<Files>,
+    /// Core's base URL, for its signed links.
+    pub server: String,
+    pub config: config::Deliveries,
+}
+
+pub struct Deliveries {
+    opts: Options,
+    http: reqwest::Client,
+    /// One fetch of a sha256 at a time: they'd share its partial file.
+    fetching: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl Deliveries {
+    pub fn new(opts: Options) -> Arc<Deliveries> {
+        Arc::new(Deliveries { opts, http: files::http_client(HTTP_RANGES), fetching: Mutex::default() })
+    }
+
+    pub async fn perform(&self, cmd: &Command) -> Outcome {
+        let saying = Saying::new(self.opts.stream.clone(), cmd.id);
+        let out = match cmd.kind.as_str() {
+            OFFER => self.offer(&cmd.params, &saying).await,
+            FETCH => self.fetch(&cmd.params, &saying).await,
+            UPLOAD => self.upload(&cmd.params, &saying).await,
+            other => Err(here(format!("not a delivery's job: {other}"))),
+        };
+        match out {
+            Ok((message, result)) => Outcome { status: "done", message, result: Some(result) },
+            Err(f) => {
+                warn!("{}: {}", cmd.kind, f.message);
+                Outcome { status: "failed", message: f.message, result: (!f.relay).then(|| json!({"relay": false})) }
+            }
+        }
+    }
+
+    /// The file `path` names, if it's under a folder this node sends from.
+    fn sendable(&self, params: &Value) -> Result<PathBuf, Failure> {
+        let given = params["path"].as_str().filter(|p| !p.trim().is_empty()).ok_or_else(|| here("no path"))?;
+        let roots: Vec<PathBuf> = self.opts.config.send.iter().filter_map(|r| r.canonicalize().ok()).collect();
+        if roots.is_empty() {
+            return Err(here("this machine sends from no folder: agent.toml has no `root` (or [deliveries] send)"));
+        }
+        files::inside(&config::expand(Path::new(given)), &roots).map_err(|e| here(format!("{e:#}")))
+    }
+
+    async fn offer(&self, params: &Value, saying: &Saying) -> Result<(String, Value), Failure> {
+        let real = self.sendable(params)?;
+        let name = name_of(&real);
+        let before = std::fs::metadata(&real).map_err(|e| here(format!("{}: {e}", real.display())))?;
+        let size = before.len();
+        let sha = hash(&real, size, |done| {
+            saying.say(Some(pct(done, size)), format!("hashing {name}: {} of {}", gb(done), gb(size)))
+        })
+        .await
+        .map_err(|e| here(format!("hashing {}: {e}", real.display())))?;
+        let after = std::fs::metadata(&real).map_err(|e| here(format!("{}: {e}", real.display())))?;
+        if after.len() != size || fileoffer::mtime_of(&after) != fileoffer::mtime_of(&before) {
+            return Err(here(format!("{name} changed while it was hashed: send it once it's finished")));
+        }
+        let key = self.opts.offers.offer(&sha, &real, &after);
+        let mtime = fileoffer::mtime_of(&after);
+        let offer = match self.opts.terminals.iroh_endpoint().await {
+            Some(endpoint) => fileoffer::offer_of(&endpoint, &key),
+            None => Value::Null,
+        };
+        let rel = self
+            .opts
+            .config
+            .root
+            .as_ref()
+            .and_then(|r| r.canonicalize().ok())
+            .and_then(|r| real.strip_prefix(&r).ok().map(posix));
+        let message = if offer.is_null() {
+            format!("{name} ({}) hashed; iroh is off here, so it goes by the board", gb(size))
+        } else {
+            format!("{name} ({}) on offer over iroh", gb(size))
+        };
+        info!("files: {message}");
+        Ok((
+            message,
+            json!({"sha256": sha, "size": size, "name": name, "mime": crate::media::mime_of(&real), "rel": rel,
+                   "path": real.to_string_lossy(), "mtime": mtime.0 as f64 + mtime.1 as f64 / 1e9, "offer": offer}),
+        ))
+    }
+
+    async fn upload(&self, params: &Value, saying: &Saying) -> Result<(String, Value), Failure> {
+        let real = self.sendable(params)?;
+        let name = name_of(&real);
+        let size = std::fs::metadata(&real).map(|m| m.len()).map_err(|e| here(format!("{}: {e}", real.display())))?;
+        let started = Instant::now();
+        let progress = |f: f64| saying.say(Some(f * 100.0), format!("uploading {name} to the board: {:.0}%", f * 100.0));
+        let sha = self
+            .opts
+            .files
+            .upload(&real, Some(&crate::media::mime_of(&real)), &progress)
+            .await
+            .map_err(|e| here(format!("uploading {name}: {e:#}")))?;
+        let secs = started.elapsed().as_secs_f64();
+        Ok((
+            format!("{name} ({}) up to the board in {secs:.0} s, {:.1} MB/s", gb(size), mb_s(size, secs)),
+            json!({"sha256": sha, "size": size, "seconds": secs}),
+        ))
+    }
+
+    async fn fetch(&self, params: &Value, saying: &Saying) -> Result<(String, Value), Failure> {
+        let sha = params["sha256"]
+            .as_str()
+            .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()))
+            .ok_or_else(|| here("no sha256"))?
+            .to_string();
+        let size = params["size"].as_u64().ok_or_else(|| here("no size"))?;
+        let name = clean_name(params["name"].as_str().unwrap_or_default())?;
+        let into = clean_into(params["into"].as_str())?;
+        let (inbox, folder) = folder_in(&self.opts.config.inbox, &into)?;
+
+        let lock = self.fetching.lock().unwrap().entry(sha.clone()).or_default().clone();
+        let _one = lock.lock().await;
+        if let Some(there) = already(&folder, &name, size, &sha).await {
+            let shown = there.to_string_lossy().into_owned();
+            return Ok((
+                format!("{name} is in {shown} already"),
+                json!({"path": shown, "size": size, "sha256": sha, "via": "already", "seconds": 0.0}),
+            ));
+        }
+        let from = params["from"].as_str().unwrap_or("its machine");
+        let (source, via) = match params["url"].as_str().filter(|u| !u.is_empty()) {
+            Some(url) => {
+                let url = if url.starts_with('/') { format!("{}{url}", self.opts.server) } else { url.to_string() };
+                (Source::Http { client: self.http.clone(), url }, "relay")
+            }
+            None => {
+                let offer = &params["offer"];
+                let key = offer["key"].as_str().filter(|k| !k.is_empty());
+                let (Some(key), Some(id)) = (key, offer["iroh"].as_str()) else {
+                    return Err(there(format!("{from} offers it over no iroh")));
+                };
+                let Some(endpoint) = self.opts.terminals.iroh_endpoint().await else {
+                    return Err(there("iroh is off here (agent.toml's [terminals] iroh)"));
+                };
+                if id == endpoint.id().to_string() {
+                    // from one agent to another on this machine: its own offer
+                    let o = self.opts.offers.get(&sha, key).ok_or_else(|| there("it's not on offer here"))?;
+                    (Source::Local(o), "local")
+                } else {
+                    (Source::Iroh { endpoint, offer: offer.clone(), key: key.to_string() }, "direct")
+                }
+            }
+        };
+        let work = inbox.join(WORK);
+        std::fs::create_dir_all(&work).map_err(|e| here(format!("{}: {e}", work.display())))?;
+        let source = Arc::new(source);
+        let started = Instant::now();
+        let tuning = Tuning::default();
+        let fetched = fetch(source.clone(), &sha, size, &work, self.opts.config.min_free_gb, tuning, |have, rate| {
+            saying.say(Some(pct(have, size)), format!("{name}: {} of {}, {rate:.0} MB/s", gb(have), gb(size)))
+        })
+        .await?;
+        let landed = land(&fetched.part, &folder, &name)?;
+        let _ = std::fs::remove_file(record_of(&work, &sha));
+        if let Source::Iroh { endpoint, offer, key } = &*source {
+            // it's here: offered no more
+            match fileoffer::dial(endpoint, offer).await {
+                Ok(conn) => {
+                    let _ = fileoffer::done(&conn, &sha, key).await;
+                    conn.close(iroh::endpoint::VarInt::from_u32(0), b"");
+                }
+                Err(e) => warn!("files: telling {from} {name} is here: {e}"),
+            }
+        }
+        let secs = started.elapsed().as_secs_f64();
+        let rate = mb_s(fetched.fetched, secs);
+        let shown = landed.to_string_lossy().into_owned();
+        let resumed = if fetched.fetched < size { format!(", {} of it here before", gb(size - fetched.fetched)) } else { String::new() };
+        info!("files: {name} into {shown}: {} in {secs:.1} s, {rate:.1} MB/s ({via}{resumed})", gb(size));
+        Ok((
+            format!("{name} into {shown}: {} in {secs:.0} s, {rate:.0} MB/s ({via}{resumed})", gb(size)),
+            json!({"path": shown, "size": size, "sha256": sha, "via": via, "seconds": secs, "mb_s": rate,
+                   "fetched": fetched.fetched, "ranges": fetched.ranges, "drops": fetched.drops, "way": fetched.way}),
+        ))
+    }
+}
+
+/// What a job says while it runs: PATCHed to core at most every [`SAID_EVERY`].
+pub struct Saying {
+    stream: Arc<Stream>,
+    path: String,
+    last: Mutex<Option<Instant>>,
+}
+
+impl Saying {
+    fn new(stream: Arc<Stream>, id: i64) -> Saying {
+        Saying { stream, path: format!("/v1/node/requests/{id}"), last: Mutex::default() }
+    }
+
+    fn say(&self, progress: Option<f64>, message: String) {
+        {
+            let mut last = self.last.lock().unwrap();
+            if last.is_some_and(|t| t.elapsed() < SAID_EVERY) {
+                return;
+            }
+            *last = Some(Instant::now());
+        }
+        let mut body = json!({"message": message});
+        if let Some(p) = progress {
+            body["progress"] = json!(((p * 10.0).round() / 10.0).clamp(0.0, 100.0));
+        }
+        let (stream, path) = (self.stream.clone(), self.path.clone());
+        tokio::spawn(async move {
+            let body = serde_json::value::to_raw_value(&body).expect("encodes");
+            if let Err(e) = stream.call("PATCH", &path, &Map::new(), &Default::default(), Some(&body)).await {
+                tracing::debug!("PATCH {path}: {e:?}");
+            }
+        });
+    }
+}
+
+// ---------------------------------------------------------------- the fetch
+
+/// Where a fetch's ranges come from.
+pub enum Source {
+    /// The sender's node over iroh: its offer, `{iroh, relay, addrs, key}`.
+    Iroh { endpoint: iroh::Endpoint, offer: Value, key: String },
+    /// This node's own offer: a delivery from one agent to another on this machine.
+    Local(Offered),
+    /// Core's signed link (the relay).
+    Http { client: reqwest::Client, url: String },
+}
+
+/// What a round's workers share a way through: one connection, the open file, or the client.
+enum Lane {
+    Iroh(iroh::endpoint::Connection),
+    Local(Arc<std::fs::File>),
+    Http,
+}
+
+/// A fetch done: its partial file, whole and checked.
+#[derive(Debug)]
+pub struct Fetched {
+    pub part: PathBuf,
+    /// Bytes fetched this time (less than the size when it carried on from before).
+    pub fetched: u64,
+    pub ranges: u64,
+    /// Rounds that ended in a drop.
+    pub drops: u32,
+    /// The path the last round's bytes took over iroh (`ip 192.168.1.20:52011`, `relay …`), if they did.
+    pub way: Option<String>,
+}
+
+/// The chunks that have landed, as `<sha256>.json` lists them: runs of chunk numbers, `[first, past]`.
+#[derive(Serialize, Deserialize, Default)]
+struct Record {
+    sha256: String,
+    size: u64,
+    chunk: u64,
+    done: Vec<(u64, u64)>,
+}
+
+fn record_of(work: &Path, sha: &str) -> PathBuf {
+    work.join(format!("{sha}.json"))
+}
+
+fn part_of(work: &Path, sha: &str) -> PathBuf {
+    work.join(format!("{sha}.part"))
+}
+
+fn runs(set: &BTreeSet<u64>) -> Vec<(u64, u64)> {
+    let mut out: Vec<(u64, u64)> = Vec::new();
+    for &i in set {
+        match out.last_mut() {
+            Some((_, past)) if *past == i => *past = i + 1,
+            _ => out.push((i, i + 1)),
+        }
+    }
+    out
+}
+
+/// One fetch's state, shared by its workers.
+struct Run {
+    sha256: String,
+    size: u64,
+    chunks: u64,
+    tuning: Tuning,
+    part: Arc<std::fs::File>,
+    record: PathBuf,
+    todo: Mutex<VecDeque<u64>>,
+    /// Landed chunks, and bytes landed since they were last listed.
+    done: Mutex<(BTreeSet<u64>, u64)>,
+    /// The hasher hears of each chunk as it lands.
+    hashing: Mutex<std::sync::mpsc::Sender<u64>>,
+    fetched: AtomicU64,
+    ranges: AtomicU64,
+    saving: tokio::sync::Mutex<()>,
+    way: Mutex<Option<String>>,
+}
+
+impl Run {
+    fn span(&self, i: u64) -> (u64, u64) {
+        let offset = i * self.tuning.chunk;
+        (offset, self.tuning.chunk.min(self.size - offset))
+    }
+
+    fn have(&self) -> u64 {
+        let done = self.done.lock().unwrap();
+        done.0.iter().map(|&i| self.span(i).1).sum()
+    }
+
+    /// A block written where it goes.
+    async fn write(&self, at: u64, block: Vec<u8>) -> Result<(), String> {
+        let part = self.part.clone();
+        tokio::task::spawn_blocking(move || part.write_all_at(&block, at))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("writing it here: {e}"))
+    }
+
+    /// Chunk `i` is all here: listed (every [`Tuning::save_every`]), and hashed in its turn.
+    async fn landed(&self, i: u64) -> Result<(), RangeError> {
+        let length = self.span(i).1;
+        let save = {
+            let mut done = self.done.lock().unwrap();
+            done.0.insert(i);
+            done.1 += length;
+            let due = done.1 >= self.tuning.save_every;
+            if due {
+                done.1 = 0;
+            }
+            due
+        };
+        let _ = self.hashing.lock().unwrap().send(i);
+        self.fetched.fetch_add(length, Ordering::Relaxed);
+        self.ranges.fetch_add(1, Ordering::Relaxed);
+        if save {
+            self.save().await.map_err(RangeError::Here)?;
+        }
+        Ok(())
+    }
+
+    /// The landed chunks listed, once their bytes are on the disk.
+    async fn save(&self) -> Result<(), String> {
+        let _one = self.saving.lock().await;
+        let done = runs(&self.done.lock().unwrap().0);
+        let (part, record) = (self.part.clone(), self.record.clone());
+        let r = Record { sha256: self.sha256.clone(), size: self.size, chunk: self.tuning.chunk, done };
+        tokio::task::spawn_blocking(move || -> std::io::Result<()> {
+            part.sync_data()?;
+            let tmp = record.with_extension("json.new");
+            std::fs::write(&tmp, serde_json::to_vec(&r).unwrap_or_default())?;
+            std::fs::rename(&tmp, &record)
+        })
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| format!("keeping what's here: {e}"))
+    }
+}
+
+/// The chunks of `run`'s file that haven't landed, fetched from `source` until there are none: rounds of
+/// workers, each round's ways made again after a drop, until one brings nothing [`TRIES`] times in a row.
+/// Hashed in order as they land, then checked.
+pub async fn fetch(
+    source: Arc<Source>,
+    sha256: &str,
+    size: u64,
+    work: &Path,
+    min_free_gb: f64,
+    tuning: Tuning,
+    progress: impl Fn(u64, f64) + Send + Sync,
+) -> Result<Fetched, Failure> {
+    let (part_path, record) = (part_of(work, sha256), record_of(work, sha256));
+    let chunk = tuning.chunk;
+    let chunks = size.div_ceil(chunk);
+    let kept: Option<Record> = std::fs::read(&record).ok().and_then(|b| serde_json::from_slice(&b).ok());
+    let kept = kept.filter(|r| r.sha256 == sha256 && r.size == size && r.chunk == chunk && part_path.exists());
+    let done: BTreeSet<u64> = kept
+        .iter()
+        .flat_map(|r| r.done.iter().flat_map(|&(a, b)| a..b.min(chunks)))
+        .collect();
+    let part = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(kept.is_none())
+        .open(&part_path)
+        .map_err(|e| here(format!("{}: {e}", part_path.display())))?;
+    part.set_len(size).map_err(|e| here(format!("{}: {e}", part_path.display())))?;
+    let have: u64 = done.iter().map(|&i| chunk.min(size - i * chunk)).sum();
+    room(work, size - have, min_free_gb)?;
+
+    let part = Arc::new(part);
+    let (tx, rx) = std::sync::mpsc::channel();
+    for &i in &done {
+        let _ = tx.send(i);
+    }
+    let hasher = {
+        let part = part.clone();
+        tokio::task::spawn_blocking(move || hash_in_order(&part, size, chunk, rx))
+    };
+    let todo: VecDeque<u64> = (0..chunks).filter(|i| !done.contains(i)).collect();
+    let run = Arc::new(Run {
+        sha256: sha256.to_string(),
+        size,
+        chunks,
+        tuning,
+        part,
+        record,
+        todo: Mutex::new(todo),
+        done: Mutex::new((done, 0)),
+        hashing: Mutex::new(tx),
+        fetched: AtomicU64::new(0),
+        ranges: AtomicU64::new(0),
+        saving: tokio::sync::Mutex::new(()),
+        way: Mutex::default(),
+    });
+    if have > 0 {
+        info!("files: {} of {} here already; carrying on", gb(have), gb(size));
+    }
+
+    // what's said while it comes: what's here, and how fast it's coming
+    let started = Instant::now();
+    let said = {
+        let run = run.clone();
+        let progress = &progress;
+        async move {
+            loop {
+                tokio::time::sleep(tuning.say_every).await;
+                let rate = mb_s(run.fetched.load(Ordering::Relaxed), started.elapsed().as_secs_f64());
+                progress(run.have(), rate);
+            }
+        }
+    };
+    let rounds = rounds(&run, &source);
+    let ended = tokio::select! {
+        r = rounds => r,
+        _ = said => unreachable!("it says until the rounds end"),
+    };
+    let drops = match ended {
+        Ok(drops) => drops,
+        Err(f) => {
+            let _ = run.save().await;
+            return Err(f);
+        }
+    };
+    let _ = run.save().await;
+    // every chunk's landed: the hasher has them all
+    let tx = std::mem::replace(&mut *run.hashing.lock().unwrap(), std::sync::mpsc::channel().0);
+    drop(tx);
+    let got = hasher.await.map_err(|e| here(e.to_string()))?.map_err(|e| here(format!("hashing it here: {e}")))?;
+    if got != sha256 {
+        let _ = std::fs::remove_file(&part_path);
+        let _ = std::fs::remove_file(&run.record);
+        return Err(there(format!("its sha256 is {}…, not {}…", &got[..12], &sha256[..12])));
+    }
+    let way = run.way.lock().unwrap().clone();
+    Ok(Fetched {
+        part: part_path,
+        fetched: run.fetched.load(Ordering::Relaxed),
+        ranges: run.ranges.load(Ordering::Relaxed),
+        drops,
+        way,
+    })
+}
+
+/// Rounds until every chunk's landed: how many ended in a drop.
+async fn rounds(run: &Arc<Run>, source: &Arc<Source>) -> Result<u32, Failure> {
+    let (mut tries, mut drops) = (0u32, 0u32);
+    loop {
+        if run.todo.lock().unwrap().is_empty() {
+            return Ok(drops);
+        }
+        let before = run.fetched.load(Ordering::Relaxed);
+        match round(run, source).await {
+            Ok(()) => continue,
+            Err(RangeError::Refused(e)) => return Err(there(format!("it didn't come: it says {e}"))),
+            Err(RangeError::Here(e)) => return Err(here(e)),
+            Err(RangeError::Indirect(e)) => return Err(there(e)),
+            Err(RangeError::Lost(e)) => {
+                drops += 1;
+                if run.fetched.load(Ordering::Relaxed) > before {
+                    tries = 0;
+                }
+                tries += 1;
+                if tries >= TRIES {
+                    return Err(there(format!("it stopped coming: {e} ({TRIES} tries)")));
+                }
+                let wait = (run.tuning.retry * (1u32 << (tries - 1).min(5))).min(Duration::from_secs(30));
+                let here = run.done.lock().unwrap().0.len();
+                info!("files: {e}; again in {:.0?} ({here} of {} chunks here)", wait, run.chunks);
+                tokio::time::sleep(wait).await;
+            }
+        }
+    }
+}
+
+/// One round: its ways made, and workers on each taking chunks until there are none or their way fails.
+async fn round(run: &Arc<Run>, source: &Arc<Source>) -> Result<(), RangeError> {
+    let (lanes, each) = match &**source {
+        Source::Iroh { endpoint, offer, .. } => {
+            let dials = (0..run.tuning.lanes).map(|_| fileoffer::dial(endpoint, offer));
+            let mut lanes = Vec::new();
+            let mut why = None;
+            for d in futures_util::future::join_all(dials).await {
+                match d {
+                    Ok(c) => lanes.push(Lane::Iroh(c)),
+                    Err(e) => why = Some(e),
+                }
+            }
+            if lanes.is_empty() {
+                return Err(why.unwrap_or(RangeError::Lost("no way to it".into())));
+            }
+            if let (Some(within), Lane::Iroh(first)) = (run.tuning.direct_within, &lanes[0]) {
+                if !direct_soon(first, within).await {
+                    for lane in &lanes {
+                        if let Lane::Iroh(c) = lane {
+                            c.close(iroh::endpoint::VarInt::from_u32(0), b"no direct path");
+                        }
+                    }
+                    let secs = within.as_secs_f64();
+                    return Err(RangeError::Indirect(format!(
+                        "no direct path to it in {secs:.0} s, only n0's relay (slower than the board's)"
+                    )));
+                }
+            }
+            (lanes, run.tuning.each)
+        }
+        Source::Local(o) => {
+            if !o.unchanged() {
+                return Err(RangeError::Refused("it's changed since it was offered".into()));
+            }
+            let f = std::fs::File::open(&o.path).map_err(|e| RangeError::Refused(format!("{}: {e}", o.path.display())))?;
+            (vec![Lane::Local(Arc::new(f))], 2)
+        }
+        Source::Http { .. } => (vec![Lane::Http], run.tuning.http),
+    };
+    let lanes: Vec<Arc<Lane>> = lanes.into_iter().map(Arc::new).collect();
+    let mut workers = JoinSet::new();
+    for lane in &lanes {
+        for _ in 0..each {
+            workers.spawn(work(run.clone(), source.clone(), lane.clone()));
+        }
+    }
+    let mut first = None;
+    while let Some(ended) = workers.join_next().await {
+        match ended {
+            Ok(Ok(())) => {}
+            Ok(Err(e @ (RangeError::Refused(_) | RangeError::Here(_) | RangeError::Indirect(_)))) => {
+                workers.abort_all();
+                first = Some(e);
+                break;
+            }
+            Ok(Err(e)) => {
+                first.get_or_insert(e);
+            }
+            Err(e) if e.is_cancelled() => {}
+            Err(e) => {
+                first.get_or_insert(RangeError::Lost(e.to_string()));
+            }
+        }
+    }
+    while workers.join_next().await.is_some() {}
+    for lane in &lanes {
+        if let Lane::Iroh(c) = &**lane {
+            let paths = c.paths();
+            if let Some(p) = paths.iter().find(|p| p.is_selected()) {
+                let kind = if p.is_relay() { "relay" } else { "ip" };
+                *run.way.lock().unwrap() = Some(format!("{kind} {:?}", p.remote_addr()));
+            }
+            c.close(iroh::endpoint::VarInt::from_u32(0), b"");
+        }
+    }
+    match first {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
+}
+
+/// Whether the connection's bytes go a direct way (an IP path, not n0's relay) within `within`: iroh finds one by
+/// the addresses it was given, or punches through, in a second or two when it can.
+async fn direct_soon(conn: &iroh::endpoint::Connection, within: Duration) -> bool {
+    let until = Instant::now() + within;
+    loop {
+        if conn.paths().iter().any(|p| p.is_selected() && p.is_ip()) {
+            return true;
+        }
+        if Instant::now() >= until {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+}
+
+/// A worker: chunks one after another on its way, until there are none, or its way fails (the chunk it had
+/// goes back for another).
+async fn work(run: Arc<Run>, source: Arc<Source>, lane: Arc<Lane>) -> Result<(), RangeError> {
+    loop {
+        let Some(i) = run.todo.lock().unwrap().pop_front() else { return Ok(()) };
+        let (offset, length) = run.span(i);
+        let got = match (&*lane, &*source) {
+            (Lane::Iroh(conn), Source::Iroh { key, .. }) => {
+                fileoffer::range(conn, &run.sha256, key, offset, length, |at, block| run.write(at, block)).await
+            }
+            (Lane::Local(file), _) => local_range(&run, file, offset, length).await,
+            (Lane::Http, Source::Http { client, url }) => http_range(&run, client, url, offset, length).await,
+            _ => Err(RangeError::Here("a way that isn't its source's".into())),
+        };
+        match got {
+            Ok(()) => run.landed(i).await?,
+            Err(e) => {
+                run.todo.lock().unwrap().push_front(i);
+                return Err(e);
+            }
+        }
+    }
+}
+
+/// A range of this node's own offered file.
+async fn local_range(run: &Run, file: &Arc<std::fs::File>, offset: u64, length: u64) -> Result<(), RangeError> {
+    let f = file.clone();
+    let block = tokio::task::spawn_blocking(move || -> std::io::Result<Vec<u8>> {
+        let mut buf = vec![0u8; length as usize];
+        f.read_exact_at(&mut buf, offset)?;
+        Ok(buf)
+    })
+    .await
+    .map_err(|e| RangeError::Here(e.to_string()))?
+    .map_err(|e| RangeError::Refused(format!("reading it: {e}")))?;
+    run.write(offset, block).await.map_err(RangeError::Here)
+}
+
+/// A range from core's link: a 206 with those bytes (a 200 only when the range is the whole file).
+async fn http_range(run: &Run, client: &reqwest::Client, url: &str, offset: u64, length: u64) -> Result<(), RangeError> {
+    let lost = |e: String| RangeError::Lost(e);
+    let end = offset + length - 1;
+    let r = tokio::time::timeout(IDLE, client.get(url).header("Range", format!("bytes={offset}-{end}")).send())
+        .await
+        .map_err(|_| lost(format!("the board didn't answer within {} s", IDLE.as_secs())))?
+        .map_err(|e| lost(format!("the board: {}", e.without_url())))?;
+    match r.status().as_u16() {
+        206 => {}
+        200 if offset == 0 && length == run.size => {}
+        s @ (400..=499) => return Err(RangeError::Refused(format!("the board answered {s}"))),
+        s => return Err(lost(format!("the board answered {s}"))),
+    }
+    let mut r = r;
+    let (mut got, mut block) = (0u64, Vec::with_capacity(length.min(4 << 20) as usize));
+    loop {
+        let piece = tokio::time::timeout(IDLE, r.chunk())
+            .await
+            .map_err(|_| lost(format!("nothing came from the board for {} s", IDLE.as_secs())))?
+            .map_err(|e| lost(format!("the board: {}", e.without_url())))?;
+        let Some(piece) = piece else { break };
+        if got + (block.len() + piece.len()) as u64 > length {
+            return Err(lost(format!("more than the {length} bytes asked for")));
+        }
+        block.extend_from_slice(&piece);
+        if block.len() >= 4 << 20 {
+            let full = std::mem::take(&mut block);
+            let n = full.len() as u64;
+            run.write(offset + got, full).await.map_err(RangeError::Here)?;
+            got += n;
+        }
+    }
+    if !block.is_empty() {
+        let n = block.len() as u64;
+        run.write(offset + got, block).await.map_err(RangeError::Here)?;
+        got += n;
+    }
+    if got != length {
+        return Err(lost(format!("{got} bytes of {length}")));
+    }
+    Ok(())
+}
+
+/// The part's sha256, chunk by chunk in order as each lands (each chunk's number comes on `landed`, in any
+/// order, the ones here from before first): an error if a chunk can't be read back, `Err` too when `landed`
+/// closes before they're all in.
+fn hash_in_order(
+    part: &std::fs::File,
+    size: u64,
+    chunk: u64,
+    landed: std::sync::mpsc::Receiver<u64>,
+) -> std::io::Result<String> {
+    let chunks = size.div_ceil(chunk);
+    let (mut h, mut next, mut waiting) = (Sha256::new(), 0u64, BTreeSet::new());
+    let mut buf = vec![0u8; chunk as usize];
+    while next < chunks {
+        while !waiting.remove(&next) {
+            match landed.recv() {
+                Ok(i) => {
+                    waiting.insert(i);
+                }
+                Err(_) => return Err(std::io::Error::other("it didn't all come")),
+            }
+        }
+        let offset = next * chunk;
+        let n = chunk.min(size - offset) as usize;
+        part.read_exact_at(&mut buf[..n], offset)?;
+        h.update(&buf[..n]);
+        next += 1;
+    }
+    Ok(format!("{:x}", h.finalize()))
+}
+
+// ---------------------------------------------------------------- the inbox
+
+/// A file's name as given, if it's one name: not a path, not `.` or `..`, nothing hidden for the work folder.
+pub fn clean_name(name: &str) -> Result<String, Failure> {
+    let ok = !name.is_empty()
+        && name != "."
+        && name != ".."
+        && !name.contains('/')
+        && !name.contains('\0')
+        && name != WORK
+        && name.len() <= 255;
+    if ok {
+        Ok(name.to_string())
+    } else {
+        Err(here(format!("{name:?} isn't a file's name")))
+    }
+}
+
+/// `into` as given: folders under the inbox, at most [`INTO_MOST`], none `..` or the work folder.
+pub fn clean_into(into: Option<&str>) -> Result<PathBuf, Failure> {
+    let into = into.unwrap_or_default().trim().trim_matches('/');
+    if into.is_empty() {
+        return Ok(PathBuf::new());
+    }
+    let bad = || here(format!("{into:?} isn't a folder in the inbox (relative, no '..', at most {INTO_MOST} folders)"));
+    let p = Path::new(into);
+    let parts: Vec<_> = p.components().collect();
+    if parts.len() > INTO_MOST || into.contains('\0') {
+        return Err(bad());
+    }
+    for c in &parts {
+        match c {
+            Component::Normal(n) if n.to_str() != Some(WORK) => {}
+            _ => return Err(bad()),
+        }
+    }
+    Ok(p.to_path_buf())
+}
+
+/// The inbox (made if it isn't there), and the folder in it a file goes in: never outside it, a link in it
+/// that leads out included.
+fn folder_in(inbox: &Path, into: &Path) -> Result<(PathBuf, PathBuf), Failure> {
+    std::fs::create_dir_all(inbox).map_err(|e| here(format!("the inbox {}: {e}", inbox.display())))?;
+    let inbox = inbox.canonicalize().map_err(|e| here(format!("the inbox {}: {e}", inbox.display())))?;
+    let folder = inbox.join(into);
+    std::fs::create_dir_all(&folder).map_err(|e| here(format!("{}: {e}", folder.display())))?;
+    let folder = folder.canonicalize().map_err(|e| here(format!("{}: {e}", folder.display())))?;
+    if !folder.starts_with(&inbox) {
+        return Err(here(format!("{} leads out of the inbox", into.display())));
+    }
+    Ok((inbox, folder))
+}
+
+/// The file in `folder` called `name` if it's these bytes already.
+async fn already(folder: &Path, name: &str, size: u64, sha: &str) -> Option<PathBuf> {
+    let there = folder.join(name);
+    let meta = std::fs::metadata(&there).ok()?;
+    if !meta.is_file() || meta.len() != size {
+        return None;
+    }
+    let got = hash(&there, size, |_| {}).await.ok()?;
+    (got == sha).then_some(there)
+}
+
+/// The fetched file put in `folder` as `name`, or `<stem> (2).<ext>` … when another file has that name: linked
+/// there (which never replaces a file), then its partial name gone.
+fn land(part: &Path, folder: &Path, name: &str) -> Result<PathBuf, Failure> {
+    let (stem, ext) = match name.rsplit_once('.') {
+        Some((s, e)) if !s.is_empty() => (s.to_string(), format!(".{e}")),
+        _ => (name.to_string(), String::new()),
+    };
+    for n in 1..1000 {
+        let to = if n == 1 { folder.join(name) } else { folder.join(format!("{stem} ({n}){ext}")) };
+        match std::fs::hard_link(part, &to) {
+            Ok(()) => {
+                let _ = std::fs::remove_file(part);
+                return Ok(to);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            // a folder that takes no links: renamed, once nothing has the name
+            Err(_) if !to.exists() => {
+                return std::fs::rename(part, &to).map(|_| to).map_err(|e| here(format!("putting it in place: {e}")))
+            }
+            Err(e) => return Err(here(format!("putting it in place: {e}"))),
+        }
+    }
+    Err(here(format!("{name}: 999 files of that name in {} already", folder.display())))
+}
+
+/// Room for `more` bytes in `dir`, leaving `min_free_gb`.
+fn room(dir: &Path, more: u64, min_free_gb: f64) -> Result<(), Failure> {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(c) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return Ok(()) };
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY: a NUL-terminated path and a statvfs to fill
+    if unsafe { libc::statvfs(c.as_ptr(), &mut s) } != 0 {
+        return Ok(());
+    }
+    let free = s.f_bavail as u64 * s.f_frsize as u64;
+    let keep = (min_free_gb * 1e9) as u64;
+    if free < more.saturating_add(keep) {
+        return Err(here(format!(
+            "no room here: it needs {} and {} GB left free (min_free_gb), and {} is free",
+            gb(more),
+            min_free_gb,
+            gb(free)
+        )));
+    }
+    Ok(())
+}
+
+// ---------------------------------------------------------------- small things
+
+/// A file's sha256, read off the async threads, saying how far it's got.
+async fn hash(path: &Path, size: u64, progress: impl Fn(u64)) -> std::io::Result<String> {
+    let path = path.to_path_buf();
+    let done = Arc::new(AtomicU64::new(0));
+    let reading = {
+        let done = done.clone();
+        tokio::task::spawn_blocking(move || -> std::io::Result<String> {
+            use std::io::Read;
+            let mut f = std::fs::File::open(&path)?;
+            let (mut h, mut buf) = (Sha256::new(), vec![0u8; 4 << 20]);
+            loop {
+                let n = f.read(&mut buf)?;
+                if n == 0 {
+                    break;
+                }
+                h.update(&buf[..n]);
+                done.fetch_add(n as u64, Ordering::Relaxed);
+            }
+            Ok(format!("{:x}", h.finalize()))
+        })
+    };
+    tokio::pin!(reading);
+    loop {
+        tokio::select! {
+            r = &mut reading => return r.map_err(std::io::Error::other)?,
+            _ = tokio::time::sleep(SAID_EVERY) => progress(done.load(Ordering::Relaxed).min(size)),
+        }
+    }
+}
+
+fn name_of(p: &Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+fn posix(p: &Path) -> String {
+    p.components().map(|c| c.as_os_str().to_string_lossy().into_owned()).collect::<Vec<_>>().join("/")
+}
+
+fn pct(done: u64, of: u64) -> f64 {
+    if of == 0 {
+        100.0
+    } else {
+        100.0 * done as f64 / of as f64
+    }
+}
+
+/// Bytes as people read a file's size: GB, else MB.
+pub fn gb(bytes: u64) -> String {
+    if bytes >= 1_000_000_000 {
+        format!("{:.1} GB", bytes as f64 / 1e9)
+    } else {
+        format!("{:.0} MB", bytes as f64 / 1e6)
+    }
+}
+
+/// MB a second.
+pub fn mb_s(bytes: u64, secs: f64) -> f64 {
+    if secs <= 0.0 {
+        0.0
+    } else {
+        bytes as f64 / 1e6 / secs
+    }
+}
+
+// ---------------------------------------------------------------- xfer-bench
+
+/// `pointman xfer-bench`: a delivery's bytes between two machines with no core, through the same offer and
+/// fetch as the jobs. `offer <file>` hashes it, offers it on an endpoint of its own (a fresh key) and prints
+/// one JSON line, then serves until the fetch says it has it; `fetch '<that line>' --into <dir>` fetches it
+/// there, checks it and says how fast.
+pub async fn bench(what: &str, given: &str, into: &Path, mode: crate::irohpaths::Mode, tuning: Tuning) -> anyhow::Result<()> {
+    use anyhow::{bail, Context};
+    let on: Arc<dyn Fn(crate::direct::Wire, String, crate::direct::Conn, crate::direct::Proto) + Send + Sync> =
+        Arc::new(|_, _, _, _| {});
+    let state = std::env::temp_dir().join(format!("pointman-xfer-bench-{}", std::process::id()));
+    let offers = Offers::new(Offers::file_in(&state));
+    let also = if what == "offer" { vec![offers.also()] } else { vec![] };
+    let iroh = crate::irohpaths::Iroh::start(&mode, iroh::SecretKey::generate(), Arc::default(), on, Arc::new(|| {}), also)
+        .await
+        .map_err(anyhow::Error::msg)?;
+    if what == "offer" {
+        let path = config::expand(Path::new(given)).canonicalize().with_context(|| format!("{given}: no such file"))?;
+        let meta = std::fs::metadata(&path)?;
+        let t = Instant::now();
+        let sha = hash(&path, meta.len(), |d| eprint!("\rhashing: {} of {}", gb(d), gb(meta.len()))).await?;
+        eprintln!("\rhashed {} in {:.1} s", gb(meta.len()), t.elapsed().as_secs_f64());
+        let key = offers.offer(&sha, &path, &meta);
+        let line = json!({"sha256": sha, "size": meta.len(), "name": name_of(&path), "offer": fileoffer::offer_of(&iroh.endpoint, &key)});
+        println!("{line}");
+        while offers.get(&sha, &key).is_some() {
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        eprintln!("fetched: offered no more");
+        iroh.close().await;
+        let _ = std::fs::remove_dir_all(state);
+        return Ok(());
+    }
+    let v: Value = serde_json::from_str(given).context("fetch takes the JSON line offer printed")?;
+    let (Some(sha), Some(size)) = (v["sha256"].as_str(), v["size"].as_u64()) else { bail!("no sha256 and size in it") };
+    let key = v["offer"]["key"].as_str().unwrap_or_default().to_string();
+    let source = Arc::new(Source::Iroh { endpoint: iroh.endpoint.clone(), offer: v["offer"].clone(), key: key.clone() });
+    std::fs::create_dir_all(into)?;
+    let work = into.join(WORK);
+    std::fs::create_dir_all(&work)?;
+    let t = Instant::now();
+    let got = fetch(source, sha, size, &work, 0.0, tuning, |have, rate| {
+        eprint!("\r{} of {}, {rate:.0} MB/s   ", gb(have), gb(size));
+    })
+    .await
+    .map_err(|f| anyhow::anyhow!(f.message))?;
+    let secs = t.elapsed().as_secs_f64();
+    let name = clean_name(v["name"].as_str().unwrap_or("fetched")).map_err(|f| anyhow::anyhow!(f.message))?;
+    let landed = land(&got.part, &into.canonicalize()?, &name).map_err(|f| anyhow::anyhow!(f.message))?;
+    let _ = std::fs::remove_file(record_of(&work, sha));
+    if let Ok(conn) = fileoffer::dial(&iroh.endpoint, &v["offer"]).await {
+        let _ = fileoffer::done(&conn, sha, &key).await;
+    }
+    eprintln!();
+    println!(
+        "{}",
+        json!({"path": landed, "size": size, "seconds": secs, "mb_s": mb_s(got.fetched, secs), "fetched": got.fetched,
+               "ranges": got.ranges, "drops": got.drops, "way": got.way, "lanes": tuning.lanes, "each": tuning.each,
+               "chunk_mb": tuning.chunk >> 20, "sha256": "checked"})
+    );
+    iroh.close().await;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::irohpaths::{Iroh, Mode};
+    use std::net::SocketAddr;
+
+    /// A folder of its own under the system's temp folder, gone when dropped.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(what: &str) -> Scratch {
+            let p = std::env::temp_dir().join(format!(
+                "pointman-deliveries-{what}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()
+            ));
+            std::fs::create_dir_all(&p).unwrap();
+            Scratch(p)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    async fn endpoint(at: SocketAddr, key: iroh::SecretKey, also: Vec<crate::irohpaths::Also>) -> Iroh {
+        let on: Arc<dyn Fn(crate::direct::Wire, String, crate::direct::Conn, crate::direct::Proto) + Send + Sync> =
+            Arc::new(|_, _, _, _| {});
+        Iroh::start(&Mode::Local(at), key, Arc::default(), on, Arc::new(|| {}), also).await.unwrap()
+    }
+
+    fn localhost() -> SocketAddr {
+        SocketAddr::from(([127, 0, 0, 1], 0))
+    }
+
+    /// Bytes nothing compresses, the same each time.
+    fn noise(size: usize) -> Vec<u8> {
+        let mut out = Vec::with_capacity(size + 8);
+        let mut n: u64 = 0x9e3779b97f4a7c15;
+        while out.len() < size {
+            n ^= n << 13;
+            n ^= n >> 7;
+            n ^= n << 17;
+            out.extend_from_slice(&n.to_le_bytes());
+        }
+        out.truncate(size);
+        out
+    }
+
+    fn sha_of(bytes: &[u8]) -> String {
+        format!("{:x}", Sha256::digest(bytes))
+    }
+
+    fn tuning() -> Tuning {
+        Tuning {
+            chunk: 1 << 20,
+            lanes: 2,
+            each: 4,
+            http: 4,
+            save_every: 4 << 20,
+            say_every: Duration::from_millis(10),
+            retry: Duration::from_millis(100),
+            direct_within: Some(Duration::from_secs(2)),
+        }
+    }
+
+    /// The sender's side: a file offered, on an endpoint of its own.
+    struct Sender {
+        dir: Scratch,
+        offers: Arc<Offers>,
+        iroh: Iroh,
+        key: iroh::SecretKey,
+        file: PathBuf,
+        bytes: Vec<u8>,
+    }
+
+    impl Sender {
+        async fn new(size: usize) -> Sender {
+            let dir = Scratch::new("s");
+            let file = dir.0.join("C0028 window.mov");
+            let bytes = noise(size);
+            std::fs::write(&file, &bytes).unwrap();
+            let offers = Offers::new(Offers::file_in(&dir.0));
+            let key = iroh::SecretKey::generate();
+            let iroh = endpoint(localhost(), key.clone(), vec![offers.also()]).await;
+            Sender { dir, offers, iroh, key, file, bytes }
+        }
+
+        /// It on offer, as `file.offer` does it: its result's `offer`, and the key.
+        fn offered(&self, sha: &str) -> (Value, String) {
+            let meta = std::fs::metadata(&self.file).unwrap();
+            let key = self.offers.offer(sha, &self.file, &meta);
+            (fileoffer::offer_of(&self.iroh.endpoint, &key), key)
+        }
+    }
+
+    /// Where the receiver fetches to, with an endpoint of its own to fetch with.
+    async fn receiver() -> (Scratch, Iroh) {
+        (Scratch::new("d"), endpoint(localhost(), iroh::SecretKey::generate(), vec![]).await)
+    }
+
+    /// The source a `file.fetch` makes of an offer, on the receiver's endpoint.
+    fn via(offered: &(Value, String), d: &Iroh) -> Arc<Source> {
+        Arc::new(Source::Iroh { endpoint: d.endpoint.clone(), offer: offered.0.clone(), key: offered.1.clone() })
+    }
+
+    /// thread 13661: a file from one node to another on this machine, its chunks on 2 connections × 4 streams
+    /// at once, written where each goes, hashed and checked; told it's here, the sender offers it no more.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_goes_node_to_node_in_parallel_ranges() {
+        let s = Sender::new(48 << 20).await;
+        let sha = sha_of(&s.bytes);
+        let offered = s.offered(&sha);
+        let key = offered.1.clone();
+        let (d, de) = receiver().await;
+        let source = via(&offered, &de);
+        let t = Instant::now();
+        let got = fetch(source.clone(), &sha, s.bytes.len() as u64, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap();
+        let secs = t.elapsed().as_secs_f64();
+        eprintln!("48 MiB over local iroh: {secs:.2} s, {:.0} MB/s, {} ranges", mb_s(got.fetched, secs), got.ranges);
+        assert_eq!((got.fetched, got.ranges, got.drops), (48 << 20, 48, 0));
+        assert!(std::fs::read(&got.part).unwrap() == s.bytes, "the same bytes");
+
+        // landed in the inbox, never over another file
+        let inbox = d.0.join("inbox");
+        let (_, folder) = folder_in(&inbox, &clean_into(Some("renders/C0028")).unwrap()).unwrap();
+        std::fs::write(folder.join("C0028 window.mov"), b"another").unwrap();
+        let landed = land(&got.part, &folder, "C0028 window.mov").unwrap();
+        assert_eq!(landed, folder.join("C0028 window (2).mov"));
+        assert_eq!(std::fs::read(folder.join("C0028 window.mov")).unwrap(), b"another");
+        assert!(!got.part.exists());
+        // the same bytes at that name already: nothing to fetch
+        assert_eq!(already(&folder, "C0028 window (2).mov", s.bytes.len() as u64, &sha).await, Some(landed));
+        assert_eq!(already(&folder, "C0028 window.mov", 7, &sha).await, None);
+
+        // told it's all here: offered no more
+        let conn = fileoffer::dial(&de.endpoint, &offered.0).await.unwrap();
+        fileoffer::done(&conn, &sha, &key).await.unwrap();
+        assert!(s.offers.get(&sha, &key).is_none());
+        let again = fetch(source, &sha, s.bytes.len() as u64, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap_err();
+        assert!(again.relay && again.message.contains("not on offer"), "{again:?}");
+        s.iroh.close().await;
+        de.close().await;
+    }
+
+    /// A drop mid-transfer: the sender's node goes (its endpoint closed) with half the chunks here and others
+    /// in flight, and comes back at the same address with the offers it kept. The fetch tries again, after
+    /// 100 ms, 200 ms …, and carries on with what's missing: the same bytes, checked.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_drop_mid_transfer_carries_on_when_the_sender_is_back() {
+        let s = Sender::new(48 << 20).await;
+        let sha = sha_of(&s.bytes);
+        let offered = s.offered(&sha);
+        s.offers.pace.store(40, Ordering::Relaxed);
+        let at = s.iroh.endpoint.bound_sockets()[0];
+        let (d, de) = receiver().await;
+        let source = via(&offered, &de);
+        let have = Arc::new(AtomicU64::new(0));
+        let fetching = {
+            let (have, work, size) = (have.clone(), d.0.clone(), s.bytes.len() as u64);
+            let sha = sha.clone();
+            tokio::spawn(async move {
+                fetch(source, &sha, size, &work, 0.0, tuning(), move |h, _| have.store(h, Ordering::Relaxed)).await
+            })
+        };
+        let t = Instant::now();
+        while have.load(Ordering::Relaxed) < 12 << 20 {
+            assert!(t.elapsed() < Duration::from_secs(20), "it never got going");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        s.iroh.close().await;
+        drop(s.iroh);
+        let gone_at = have.load(Ordering::Relaxed);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        // back, with the same key at the same address, and its offers from before
+        let offers = Offers::new(Offers::file_in(&s.dir.0));
+        let on: Arc<dyn Fn(crate::direct::Wire, String, crate::direct::Conn, crate::direct::Proto) + Send + Sync> =
+            Arc::new(|_, _, _, _| {});
+        let back = Iroh::start(&Mode::Local(at), s.key.clone(), Arc::default(), on, Arc::new(|| {}), vec![offers.also()])
+            .await
+            .unwrap_or_else(|e| panic!("the sender back at {at}: {e}"));
+        let got = tokio::time::timeout(Duration::from_secs(60), fetching).await.unwrap().unwrap().unwrap();
+        eprintln!("dropped at {} MiB; {} drops", gone_at >> 20, got.drops);
+        assert!(gone_at < 48 << 20, "the drop came before the end");
+        assert!(got.drops >= 1, "{got:?}");
+        assert!(std::fs::read(&got.part).unwrap() == s.bytes, "the same bytes after the drop");
+        back.close().await;
+        de.close().await;
+    }
+
+    /// A fetch stopped halfway (its node stopped, the job cancelled) leaves its partial file and the list of
+    /// chunks synced to it; the next fetch of the same sha256 carries on from there, fetching only the rest.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_fetch_stopped_halfway_carries_on_from_its_list() {
+        let s = Sender::new(48 << 20).await;
+        let sha = sha_of(&s.bytes);
+        let offered = s.offered(&sha);
+        s.offers.pace.store(40, Ordering::Relaxed);
+        let (d, de) = receiver().await;
+        let source = via(&offered, &de);
+        let size = s.bytes.len() as u64;
+        let first = {
+            let (work, source, sha) = (d.0.clone(), source.clone(), sha.clone());
+            tokio::spawn(async move { fetch(source, &sha, size, &work, 0.0, tuning(), |_, _| {}).await })
+        };
+        // stopped once its list says 16 chunks (of 48) are on the disk
+        let listed = |d: &Path| -> u64 {
+            std::fs::read(record_of(d, &sha))
+                .ok()
+                .and_then(|b| serde_json::from_slice::<Record>(&b).ok())
+                .map(|r| r.done.iter().map(|(a, b)| b - a).sum())
+                .unwrap_or(0)
+        };
+        let t = Instant::now();
+        while listed(&d.0) < 16 {
+            assert!(t.elapsed() < Duration::from_secs(20), "it never got going");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        first.abort();
+        let _ = first.await;
+        let listed = listed(&d.0);
+        assert!((16..48).contains(&listed), "stopped halfway, the chunks synced listed: {listed}");
+
+        s.offers.pace.store(0, Ordering::Relaxed);
+        let got = fetch(source, &sha, size, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap();
+        assert!(got.fetched <= size - (listed << 20), "only the rest fetched: {} of {size}", got.fetched);
+        assert!(std::fs::read(&got.part).unwrap() == s.bytes, "the same bytes, carried on");
+        s.iroh.close().await;
+        de.close().await;
+    }
+
+    /// Bytes that aren't the sha256 asked for (offered under another's, as a file changed underneath would be):
+    /// the partial goes, and the failure is one the relay may still mend.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_bad_checksum_throws_the_partial_away() {
+        let s = Sender::new(6 << 20).await;
+        let wrong = sha_of(b"some other file");
+        let offered = s.offered(&wrong);
+        let (d, de) = receiver().await;
+        let e = fetch(via(&offered, &de), &wrong, s.bytes.len() as u64, &d.0, 0.0, tuning(), |_, _| {})
+            .await
+            .unwrap_err();
+        assert!(e.relay && e.message.starts_with("its sha256 is "), "{e:?}");
+        assert!(e.message.contains(&sha_of(&s.bytes)[..12]), "{e:?}");
+        assert!(!part_of(&d.0, &wrong).exists() && !record_of(&d.0, &wrong).exists(), "nothing of it kept");
+        s.iroh.close().await;
+        de.close().await;
+    }
+
+    /// Only what's on offer is sent: another key, and a file changed since it was hashed, are refused at once
+    /// (no tries again); a receiver with no room says so, as one the relay can't mend.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn what_isnt_on_offer_isnt_sent() {
+        let s = Sender::new(4 << 20).await;
+        let sha = sha_of(&s.bytes);
+        let offered = s.offered(&sha);
+        let key = offered.1.clone();
+        let (d, de) = receiver().await;
+        let size = s.bytes.len() as u64;
+        let mut other = offered.0.clone();
+        other["key"] = json!("00".repeat(32));
+        let wrong = Arc::new(Source::Iroh { endpoint: de.endpoint.clone(), offer: other, key: "00".repeat(32) });
+        let t = Instant::now();
+        let e = fetch(wrong, &sha, size, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap_err();
+        assert!(e.relay && e.message.contains("not on offer"), "{e:?}");
+        assert!(t.elapsed() < Duration::from_secs(5), "refused at once, not tried again");
+
+        let e = fetch(via(&offered, &de), &sha, size, &d.0, 1e9, tuning(), |_, _| {}).await.unwrap_err();
+        assert!(!e.relay && e.message.starts_with("no room here"), "{e:?}");
+
+        std::fs::write(&s.file, noise(4 << 20).iter().map(|b| b ^ 1).collect::<Vec<u8>>()).unwrap();
+        let later = std::time::SystemTime::now() + Duration::from_secs(5);
+        std::fs::File::options().write(true).open(&s.file).unwrap().set_modified(later).unwrap();
+        let e = fetch(via(&offered, &de), &sha, size, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap_err();
+        assert!(e.relay && e.message.contains("changed since it was offered"), "{e:?}");
+        assert!(s.offers.get(&sha, &key).is_some(), "still offered: its file may be put back");
+        s.iroh.close().await;
+        de.close().await;
+    }
+
+    /// The relay: ranges on core's link, 206s, 4 at once, as from the sender's node.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn ranges_come_from_core_over_http() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let bytes = Arc::new(noise((5 << 20) + 123));
+        let sha = sha_of(&bytes);
+        let listener = tokio::net::TcpListener::bind(localhost()).await.unwrap();
+        let at = listener.local_addr().unwrap();
+        let asked = Arc::new(AtomicU64::new(0));
+        {
+            let (bytes, asked) = (bytes.clone(), asked.clone());
+            tokio::spawn(async move {
+                while let Ok((mut c, _)) = listener.accept().await {
+                    let (bytes, asked) = (bytes.clone(), asked.clone());
+                    tokio::spawn(async move {
+                        loop {
+                            let mut head = Vec::new();
+                            let mut b = [0u8; 1];
+                            while !head.ends_with(b"\r\n\r\n") {
+                                if c.read(&mut b).await.unwrap_or(0) == 0 {
+                                    return;
+                                }
+                                head.push(b[0]);
+                            }
+                            let head = String::from_utf8_lossy(&head).to_lowercase();
+                            let range = head.lines().find_map(|l| l.strip_prefix("range: bytes=")).unwrap().to_string();
+                            let (a, b) = range.trim().split_once('-').unwrap();
+                            let (a, b): (usize, usize) = (a.parse().unwrap(), b.parse().unwrap());
+                            asked.fetch_add(1, Ordering::Relaxed);
+                            let body = &bytes[a..=b];
+                            let out = format!(
+                                "HTTP/1.1 206 Partial Content\r\ncontent-length: {}\r\ncontent-range: bytes {a}-{b}/{}\r\n\r\n",
+                                body.len(),
+                                bytes.len()
+                            );
+                            c.write_all(out.as_bytes()).await.unwrap();
+                            c.write_all(body).await.unwrap();
+                        }
+                    });
+                }
+            });
+        }
+        let d = Scratch::new("http");
+        let source = Arc::new(Source::Http { client: files::http_client(4), url: format!("http://{at}/media/x") });
+        let got = fetch(source, &sha, bytes.len() as u64, &d.0, 0.0, tuning(), |_, _| {}).await.unwrap();
+        assert_eq!(asked.load(Ordering::Relaxed), 6, "a range a chunk");
+        assert!(std::fs::read(&got.part).unwrap() == *bytes);
+    }
+
+    /// An endpoint that can only go through `relay` (no IP transport at all), serving `also` if it's given.
+    async fn relay_only(map: iroh::RelayMap, also: Option<crate::irohpaths::Also>) -> iroh::Endpoint {
+        use iroh::endpoint::{presets, PortmapperConfig};
+        let alpns = also.iter().map(|(a, _)| a.to_vec()).collect();
+        let ep = iroh::Endpoint::builder(presets::Minimal)
+            .relay_mode(iroh::RelayMode::Custom(map))
+            .ca_tls_config(iroh::tls::CaTlsConfig::insecure_skip_verify())
+            .portmapper_config(PortmapperConfig::Disabled)
+            .clear_ip_transports()
+            .alpns(alpns)
+            .bind()
+            .await
+            .unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(10), ep.online()).await;
+        if let Some((_, serve)) = also {
+            let e = ep.clone();
+            tokio::spawn(async move {
+                while let Some(incoming) = e.accept().await {
+                    if let Ok(conn) = incoming.await {
+                        tokio::spawn(serve(conn));
+                    }
+                }
+            });
+        }
+        ep
+    }
+
+    /// thread 13661: nixos → mac-m4, on two networks, found no direct path, and n0's relay alone went at 0.2–1
+    /// MB/s against 26 MiB/s down from the board. A fetch with only a relay to go through gives up on it within
+    /// `direct_within`, as a failure the board may mend; with any path allowed (xfer-bench --any-path) it comes.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_relay_alone_isnt_a_direct_path() {
+        let (map, _url, _relay) = iroh::test_utils::run_relay_server().await.unwrap();
+        let dir = Scratch::new("relayed");
+        let file = dir.0.join("C0029 floor.mov");
+        let bytes = noise(3 << 20);
+        std::fs::write(&file, &bytes).unwrap();
+        let sha = sha_of(&bytes);
+        let offers = Offers::new(Offers::file_in(&dir.0));
+        let s = relay_only(map.clone(), Some(offers.also())).await;
+        let key = offers.offer(&sha, &file, &std::fs::metadata(&file).unwrap());
+        let offer = fileoffer::offer_of(&s, &key);
+        assert!(offer["relay"].is_string() && offer["addrs"].as_array().unwrap().is_empty(), "{offer}");
+        let d = relay_only(map, None).await;
+        let source = Arc::new(Source::Iroh { endpoint: d.clone(), offer, key });
+        let size = bytes.len() as u64;
+
+        let work = dir.0.join("in");
+        std::fs::create_dir_all(&work).unwrap();
+        let quick = Tuning { direct_within: Some(Duration::from_millis(500)), ..tuning() };
+        let e = fetch(source.clone(), &sha, size, &work, 0.0, quick, |_, _| {}).await.unwrap_err();
+        assert!(e.relay && e.message.starts_with("no direct path to it"), "{e:?}");
+
+        let any = Tuning { direct_within: None, ..tuning() };
+        let got = fetch(source, &sha, size, &work, 0.0, any, |_, _| {}).await.unwrap();
+        assert!(std::fs::read(&got.part).unwrap() == bytes, "through the relay, the same bytes");
+        assert!(got.way.as_deref().is_some_and(|w| w.starts_with("relay")), "{:?}", got.way);
+        s.close().await;
+        d.close().await;
+    }
+
+    #[test]
+    fn names_and_folders_stay_in_the_inbox() {
+        assert_eq!(clean_name("C0028 window.mov").unwrap(), "C0028 window.mov");
+        for bad in ["", ".", "..", "a/b", ".pointman", "x\0y"] {
+            assert!(clean_name(bad).is_err(), "{bad:?}");
+        }
+        assert_eq!(clean_into(None).unwrap(), PathBuf::new());
+        assert_eq!(clean_into(Some("/renders/C0028/")).unwrap(), PathBuf::from("renders/C0028"));
+        for bad in ["../x", "a/../../b", "a/.pointman", "1/2/3/4/5/6/7/8/9"] {
+            assert!(clean_into(Some(bad)).is_err(), "{bad:?}");
+        }
+        let d = Scratch::new("inbox");
+        let (inbox, folder) = folder_in(&d.0.join("Inbox"), Path::new("renders")).unwrap();
+        assert!(folder.starts_with(&inbox) && folder.is_dir());
+        // a link in the inbox that leads out of it
+        std::os::unix::fs::symlink(&d.0, inbox.join("out")).unwrap();
+        assert!(folder_in(&inbox, Path::new("out/x")).unwrap_err().message.contains("leads out"));
+        // names taken: (2), (3) …, and one with no extension
+        for (name, want) in [("a.mov", "a.mov"), ("a.mov", "a (2).mov"), ("a.mov", "a (3).mov"), ("notes", "notes"), ("notes", "notes (2)")] {
+            let part = folder.join(".p");
+            std::fs::write(&part, name).unwrap();
+            assert_eq!(land(&part, &folder, name).unwrap(), folder.join(want));
+        }
+        assert_eq!(gb(12_000_000_000), "12.0 GB");
+        assert_eq!(gb(48 << 20), "50 MB");
+    }
+}

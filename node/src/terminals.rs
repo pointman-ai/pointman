@@ -1151,8 +1151,9 @@ pub struct Terminals {
     stopping: AtomicBool,
     /// Where programs' statuses become records (none until the node has a registry).
     needs: std::sync::OnceLock<Arc<dyn crate::needlink::NeedSink>>,
-    /// Another protocol on the iroh endpoint: moves' offered conversations (moveoffer.rs).
-    also: std::sync::OnceLock<irohpaths::Also>,
+    /// Other protocols on the iroh endpoint: moves' offered conversations (moveoffer.rs), deliveries' files
+    /// (fileoffer.rs).
+    also: std::sync::Mutex<Vec<irohpaths::Also>>,
     /// Video panes open here (video.rs): their frames take the same listener and iroh endpoint.
     videos: Arc<crate::video::Videos>,
 }
@@ -1185,7 +1186,7 @@ impl Terminals {
             iroh_live: Arc::default(),
             stopping: AtomicBool::new(false),
             needs: std::sync::OnceLock::new(),
-            also: std::sync::OnceLock::new(),
+            also: std::sync::Mutex::default(),
             videos: Arc::default(),
         })
     }
@@ -1195,9 +1196,9 @@ impl Terminals {
         let _ = self.needs.set(sink);
     }
 
-    /// Another protocol the iroh endpoint serves, set before it starts.
-    pub fn set_also(&self, also: irohpaths::Also) {
-        let _ = self.also.set(also);
+    /// Another protocol the iroh endpoint serves, added before it starts.
+    pub fn add_also(&self, also: irohpaths::Also) {
+        self.also.lock().unwrap().push(also);
     }
 
     /// The iroh endpoint, started if it isn't yet; none when it's off or couldn't start (moves carry a
@@ -2529,7 +2530,7 @@ impl Terminals {
                         tokio::spawn(async move { me.reach_moved().await });
                     }
                 });
-                let also = self.also.get().cloned();
+                let also = self.also.lock().unwrap().clone();
                 irohpaths::try_start(&self.opts.iroh, &self.opts.iroh_key, self.iroh_live.clone(), on, moved, also).await
             })
             .await

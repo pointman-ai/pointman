@@ -37,7 +37,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from .. import __version__
 from ..env import env
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, routing, schema, search, sessions, settings, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -167,6 +167,18 @@ class NotePatch(BaseModel):
 
 class NoteSynced(BaseModel):
     info: dict[str, Any] | None = None
+
+
+class DeliveryIn(BaseModel):
+    """A file node to node (deliveries.py): `pointman push <file> --to @editor` on the sending machine."""
+    path: str = Field(min_length=1, max_length=4096)
+    to: str = Field(min_length=1, max_length=64)
+    into: str | None = Field(None, max_length=1024)
+    thread_id: int | None = None
+    channel_id: int | None = None
+    title: str | None = Field(None, max_length=200)
+    text: str | None = Field(None, max_length=4000)
+    by: str | None = Field(None, max_length=64)
 
 
 class RequestIn(BaseModel):
@@ -1106,9 +1118,10 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
     SHOWN_AGENT_PARAMS = ("run_id", "handle", "thread")
 
-    def request_out(r: sqlite3.Row, p: Principal | None = None) -> dict:
+    def request_out(r: sqlite3.Row, p: Principal | None = None, conn=None) -> dict:
         """A request as the caller may see it: a node gets its params whole; anyone else, not what's
-        only the node's (a wake's prompt, a sign-in's state)."""
+        only the node's (a wake's prompt, a sign-in's state). A delivery's offer key is only for its job's own
+        node (`conn` to know the caller's machine): S's for job 1's result, D's for its fetch."""
         params = db.loads(r["params"], {}) or {}
         if p is not None and (p.role == "daemon" or p.token_kind == "node"):
             params = board.for_nodes(params)
@@ -1118,10 +1131,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             params = {k: v for k, v in params.items() if k in SHOWN_AGENT_PARAMS}
         elif r["kind"] == "oauth_code":
             params = {k: v for k, v in params.items() if k != "state"}     # a sign-in's state: the node's alone
+        result = db.loads(r["result"])
+        if r["kind"] in deliveries.KINDS and not (
+                conn is not None and node_binding.is_node(p) and r["machine"] is not None
+                and node_binding.machine_of(conn, p.token_id) == r["machine"]):
+            # an offer's key: its job's node's alone, never another machine's node listing jobs (shipwright, 13661)
+            params, result = deliveries.unkeyed(r["kind"], params, result)
         return {
             "id": r["id"], "kind": r["kind"], "params": params,
             "status": r["status"], "progress": r["progress"], "message": r["message"],
-            "result": db.loads(r["result"]), "created_by": r["created_by"],
+            "result": result, "created_by": r["created_by"],
             "claimed_by": r["claimed_by"], "created_at": r["created_at"], "updated_at": r["updated_at"],
         }
 
@@ -1209,7 +1228,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             SELECT (SELECT COUNT(*) FROM assets) assets, (SELECT COUNT(*) FROM versions) versions,
                    (SELECT COUNT(*) FROM notes WHERE deleted = 0 AND resolved = 0) open_notes,
                    (SELECT COUNT(*) FROM requests WHERE status IN ('queued', 'running')) open_requests,
-                   (SELECT COALESCE(SUM(size), 0) FROM blobs) stored_bytes
+                   (SELECT COALESCE(SUM(size), 0) FROM blobs WHERE held_on IS NULL) stored_bytes
         """).fetchone()
         return {"server": {"version": __version__, "storage": storage.kind, "time": db.now()},
                 "agents": agents, "counts": dict(counts)}
@@ -1524,8 +1543,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.api_route("/media/{sha}/{name}", methods=["GET", "HEAD"])
     def media(sha: str, name: str, e: int, s: str, w: int | None = Query(None, ge=1, le=10000),
               conn=Depends(get_db), range: str | None = Header(None)):
-        """A file by its signed link. w=<pixels>: an image resized to fit that (WebP), for screens."""
+        """A file by its signed link. w=<pixels>: an image resized to fit that (WebP), for screens. 404, saying where
+        they are, for bytes a direct delivery left on machines and never sent the board (deliveries.py)."""
         check_sig(f"m:{sha}", e, s)
+        if held := deliveries.held_on(conn, sha):
+            return JSONResponse({"detail": f"not on the board: delivered node to node, it's on "
+                                           f"{deliveries.where_held(held)}", "held_on": held}, status_code=404)
         if w:
             try:
                 small = rendition(conn, sha, w)
@@ -1552,6 +1575,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         return serve_blob(conn, f["sha256"], f["name"], f["mime"], range)
 
     # ------------------------------------------------------------ uploads (agent)
+
+    def store_blob(conn, sha: str, size: int, mime: str | None) -> None:
+        """Bytes now in storage: their row, and no longer held elsewhere (a direct delivery's, deliveries.py)."""
+        conn.execute("""INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)
+                        ON CONFLICT (sha256) DO UPDATE SET held_on = NULL""", (sha, size, mime, db.now()))
 
     @app.get("/api/blobs/{sha}")
     def blob_exists(sha: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
@@ -1583,21 +1611,17 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 raise HTTPException(400, "the bytes don't match that sha256")
             if not await asyncio.to_thread(storage.has, sha):      # a bucket request: off the event loop
                 await asyncio.to_thread(storage.put_file, sha, tmp, mime)
-            conn.execute("INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?) "
-                         "ON CONFLICT DO NOTHING",
-                         (sha, size, mime, db.now()))
+            store_blob(conn, sha, size, mime)
             return {"sha256": sha, "size": size}
         finally:
             tmp.unlink(missing_ok=True)
 
     @app.post("/api/uploads")
     def start_upload(body: UploadIn, p: Principal = Depends(viewer), conn=Depends(get_db)):
-        row = conn.execute("SELECT 1 FROM blobs WHERE sha256 = ?", (body.sha256,)).fetchone()
+        row = conn.execute("SELECT held_on FROM blobs WHERE sha256 = ?", (body.sha256,)).fetchone()
         if storage.has(body.sha256):
-            if row is None:   # stored (e.g. by mb storage push-s3) but not recorded yet
-                conn.execute("INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?) "
-                             "ON CONFLICT DO NOTHING",
-                             (body.sha256, body.size, body.mime, db.now()))
+            if row is None or row["held_on"] is not None:   # stored (by mb storage push-s3, say) but not recorded
+                store_blob(conn, body.sha256, body.size, body.mime)
             return {"exists": True}
         if body.direct and storage.kind == "s3" and body.size > 0:
             return start_direct_upload(conn, body)
@@ -1683,9 +1707,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             storage.delete(up["sha256"])
             conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
             raise HTTPException(400, "upload doesn't match its sha256; start again")
-        conn.execute("INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?) "
-                     "ON CONFLICT DO NOTHING",
-                     (up["sha256"], up["size"], up["mime"], db.now()))
+        store_blob(conn, up["sha256"], up["size"], up["mime"])
         conn.execute("DELETE FROM uploads WHERE id = ?", (up["id"],))
         return {"sha256": up["sha256"]}
 
@@ -1747,9 +1769,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             conn.execute("DELETE FROM uploads WHERE id = ?", (uid,))
             raise HTTPException(400, "upload doesn't match its sha256; start again")
         storage.put_file(up["sha256"], part, up["mime"])
-        conn.execute("INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?) "
-                     "ON CONFLICT DO NOTHING",
-                     (up["sha256"], up["size"], up["mime"], db.now()))
+        store_blob(conn, up["sha256"], up["size"], up["mime"])
         conn.execute("DELETE FROM uploads WHERE id = ?", (uid,))
         return {"sha256": up["sha256"]}
 
@@ -1836,6 +1856,12 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                               caption=caption, files=[FileIn(**f) for f in files]), p)
 
     ctx.add_version, ctx.warm_renditions, ctx.upload_dir = add_version, warm_renditions, upload_dir
+
+    def delivered_version(conn, body: dict, by: str) -> tuple[int, int, int, bool]:
+        """insert_version for a delivery's record (deliveries.py), published by `by`: a PublishIn's fields."""
+        return insert_version(conn, PublishIn(**body, by=by), SimpleNamespace(handle=by))
+
+    ctx.insert_version = delivered_version
 
     def announce_publish(conn, asset_id: int, version_id: int, p: Principal, body: PublishIn,
                          deduped: bool) -> int | None:
@@ -1963,7 +1989,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         rid = conn.execute("""INSERT INTO requests (kind, params, created_by, member_id, created_at, updated_at)
                               VALUES (?, ?, ?, ?, ?, ?) RETURNING id""",
                            (body.kind, db.dumps(body.params), p.handle, p.member_id, t, t)).fetchone()[0]
-        return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone(), p)
+        return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (rid,)).fetchone(), p, conn)
 
     @app.get("/api/requests")
     def list_requests(status: str | None = None, limit: int = Query(50, le=500),
@@ -1980,7 +2006,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                 (status, limit))
         else:
             rows = conn.execute(f"SELECT * FROM requests WHERE 1 = 1{whole} ORDER BY id DESC LIMIT ?", (limit,))
-        return [request_out(r, p) for r in rows]
+        return [request_out(r, p, conn) for r in rows]
 
     @app.post("/api/requests/claim")
     def claim_request(body: ClaimIn, p: Principal = Depends(agent), conn=Depends(get_db)):
@@ -2005,7 +2031,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 return None
             conn.execute("UPDATE requests SET status = 'running', claimed_by = ?, updated_at = ? WHERE id = ?",
                          (p.name, db.now(), row["id"]))
-        return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (row["id"],)).fetchone(), p)
+        return request_out(conn.execute("SELECT * FROM requests WHERE id = ?", (row["id"],)).fetchone(), p, conn)
 
     def job_kinds(conn, r) -> set[str]:
         """Work an agent asks a machine for (waking.job_ended): core's request kinds but a ping, the extensions'
@@ -2027,11 +2053,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             # a percentage, as the node sends it and splits.py counts it: the apps draw it as a bar
             raise HTTPException(400, f"progress: {numbers.shown(body.progress)} isn't a percentage (0 to 100)")
         if r["status"] == "cancelled" and body.status not in (None, "cancelled"):
-            return request_out(r, p)  # the phone cancelled it; the agent should stop
+            return request_out(r, p, conn)  # the phone cancelled it; the agent should stop
         # a move's end: its next job (or its tokens) in the transaction that takes its result, so the CLI never
         # sees a move's first job done without `next` (agent_moves.py)
         move_ended = r["kind"] == agent_moves.KIND and body.status in agent_moves.ENDED and r["status"] in agent_moves.OPEN
-        with db.transaction(conn) if move_ended else nullcontext():
+        # and a delivery's: its next job, its record or the line saying it failed, as it ends (deliveries.py)
+        delivery_ended = r["kind"] in deliveries.KINDS and body.status in deliveries.ENDED \
+            and r["status"] in deliveries.OPEN
+        with db.transaction(conn) if move_ended or delivery_ended else nullcontext():
             conn.execute("""UPDATE requests SET status = ?, progress = ?, message = ?, result = ?, updated_at = ?
                             WHERE id = ?""",
                          (body.status or r["status"],
@@ -2040,6 +2069,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                           db.dumps(body.result) if body.result is not None else r["result"], db.now(), rid))
             if move_ended:
                 agent_moves.ended(conn, rid)
+            if delivery_ended:
+                deliveries.ended(conn, rid, ctx)
         if r["kind"].startswith("agent.") and body.status in ("done", "failed", "cancelled"):
             # a finished wake keeps no prompt (it can quote posts and DMs): only what it was for
             kept = {k: v for k, v in (db.loads(r["params"], {}) or {}).items() if k in ("run_id", "handle", "thread")}
@@ -2097,13 +2128,55 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 with db.transaction(conn):          # a reseal can queue jobs (mcp_servers.sealed)
                     vault.on_request_done(conn, row, body.result)
         elif body.status in ("done", "failed") and r["status"] != body.status \
-                and not r["kind"].startswith(terminals.CORE_KINDS):     # a terminal's end isn't news
+                and not r["kind"].startswith(terminals.CORE_KINDS) \
+                and r["kind"] not in deliveries.KINDS:     # a terminal's end isn't news; a delivery's is its post
             notifier.send_async(conn_factory=lambda: db.connect(db_path),
                                 title="Mac: " + ("done" if body.status == "done" else "failed"),
                                 body=body.message or r["kind"].replace("_", " "),
                                 data={"request_id": rid, **({"asset_id": (body.result or {}).get("asset_id")}
                                                            if body.result else {})})
-        return request_out(row, p)
+        return request_out(row, p, conn)
+
+    # ------------------------------------------------------------ deliveries (deliveries.py)
+
+    @app.post("/api/deliveries")
+    def start_delivery(body: DeliveryIn, p: Principal = Depends(node_only), conn=Depends(get_db)):
+        """A file from this node's machine (S) to an agent's inbox (`@editor`: its registered machine) or a machine's
+        (docs/dev/deliveries.md): job 1, `file.offer` on S, which core follows with the rest. The post goes in
+        thread_id, or a new thread in channel_id titled `title`; with neither, the agent's DM with the sender. 409
+        when either node isn't on the stream taking its kind. Follow it with GET /api/deliveries/{id}."""
+        machine = node_binding.machine_of(conn, p.token_id)
+        if not machine:
+            raise HTTPException(409, "this node's token doesn't speak for a machine yet: connect its node first")
+        workspace_id = audit.workspace_of(conn, p.member_id)
+        try:
+            with db.transaction(conn):
+                return deliveries.start(conn, streams, member_id=p.member_id, handle=p.handle, machine=machine,
+                                        workspace_id=workspace_id, path=body.path, to=body.to, into=body.into,
+                                        thread_id=body.thread_id, channel_id=body.channel_id, title=body.title,
+                                        text=body.text, by=body.by)
+        except deliveries.Refused as e:
+            raise HTTPException(e.status, str(e)) from None
+
+    @app.get("/api/deliveries/{did}")
+    def get_delivery(did: str, p: Principal = Depends(viewer), conn=Depends(get_db)):
+        """Where a delivery is (id: job 1's, `123` or `job_123`): its newest job's kind, status, message and
+        progress, and once landed `delivered: {asset_id, version_id, message_id, path, via}`. Its nodes', or its
+        workspace's members'."""
+        number = did.removeprefix("job_")
+        first = conn.execute("SELECT * FROM requests WHERE id = ? AND kind = ?",
+                             (int(number), deliveries.OFFER)).fetchone() \
+            if number.isascii() and number.isdigit() and len(number) <= 18 else None
+        if first is not None:
+            delivery = (db.loads(first["params"], {}) or {}).get("delivery") or {}
+            if node_binding.is_node(p):
+                bound = node_binding.machine_of(conn, p.token_id)
+                mine = bound is not None and bound in (first["machine"], delivery.get("to_machine"))
+            else:
+                mine = audit.workspace_of(conn, p.member_id) == first["workspace_id"]
+            if mine:
+                return deliveries.out(conn, first)
+        raise HTTPException(404, "no such delivery")
 
     # ------------------------------------------------------------ agent status + file index
 
@@ -3601,7 +3674,7 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                  ("DELETE", "/api/assets/{asset_id}"), ("POST", "/api/channels/{cid}/messages"),
                  ("GET", "/api/channel/next"), ("DELETE", "/api/channel/{session_id}"), ("POST", "/api/uploads"),
                  ("PUT", "/api/uploads/{uid}"), ("POST", "/api/uploads/{uid}/complete"), ("GET", "/api/blobs/{sha}"),
-                 ("PUT", "/api/blobs/{sha}"),
+                 ("PUT", "/api/blobs/{sha}"), ("GET", "/api/deliveries/{did}"),
                  # mb on a node's machine posts and syncs as that machine (`mb post`, `mb sync`, `mb push`)
                  ("GET", "/api/channels"), ("POST", "/api/dms"), ("GET", "/api/messages/{mid}"), ("POST", "/api/syncs"),
                  ("DELETE", "/api/syncs/{sid}")}
