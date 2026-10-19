@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import time
 import uuid
 from collections.abc import Callable
@@ -486,13 +487,39 @@ def job_for(conn, request) -> dict | None:
     return {"id": job["id"], "kind": job["kind"], "for": who} if who else None
 
 
+# a job's result as its end's notice quotes it (PFE-31: "is done: rota.status" said only its kind, so the agent had to
+# look the result up): this many characters, then where the rest is
+JOB_QUOTE = 400
+# what a publish answers (a job's result once its node posted a file): the file's link says it already
+PUBLISHED = ("asset_id", "version_id", "number", "deduped", "message_id")
+
+
+def job_quote(job_id: int, result) -> str | None:
+    """A short form of a job's result, for its end's notice: its own words when it has them (`text` or `summary`,
+    as an extension's answer has), else its JSON, compact. Cut at JOB_QUOTE, saying request_status has the rest. In
+    a code block longer than any run of backticks in it, so nothing in it @mentions anyone
+    (board.mentioned_handles). None when there's nothing to say."""
+    if isinstance(result, dict):
+        result = {k: v for k, v in result.items() if k not in PUBLISHED}
+        result = next((v for k in ("text", "summary") if isinstance(v := result.get(k), str) and v.strip()), result)
+    shown = (result if isinstance(result, str) else
+             json.dumps(result, separators=(",", ":"), ensure_ascii=False) if result else "").strip()
+    if not shown:
+        return None
+    cut = len(shown) > JOB_QUOTE
+    shown = shown[:JOB_QUOTE] + ("…" if cut else "")
+    fence = "`" * max(3, max((len(run) for run in re.findall(r"`+", shown)), default=0) + 1)
+    return f"{fence}\n{shown}\n{fence}" + (f"\n(cut short: request_status({job_id}) has all of it)" if cut else "")
+
+
 def job_ended(conn, request_id: int, machine_id: int | None, kinds: Callable[[], set[str]]) -> int | None:
     """After a node's report on a request (PATCH …/requests/{id}, and splits.after_update): if the job it's part of
     has ended, an agent asked for it, and nothing has told that agent (its result was posted for it: job_for), the
     machine that ran it says so, naming the agent, which wakes it: in the job's thread, else in a DM with it, with
-    the job's file. A render that failed, or was done with no thread to post in, waited unheard (PFE-21). `kinds()`:
-    work an agent asks a machine for (core's request kinds and the extensions' commands), so core's own jobs
-    (wakes, spawns, moves) never say anything. A share_file only when it failed: done, it's the agent's own post.
+    a short form of its result (job_quote) and its file. A render that failed, or was done with no thread to post in,
+    waited unheard (PFE-21). `kinds()`: work an agent asks a machine for (core's request kinds and the extensions'
+    commands), so core's own jobs (wakes, spawns, moves) never say anything. A share_file only when it failed: done,
+    it's the agent's own post.
     Inside the caller's transaction. The post, if one was made."""
     r = conn.execute("SELECT * FROM requests WHERE id = ?", (request_id,)).fetchone()
     if r is None or machine_id is None:
@@ -508,10 +535,14 @@ def job_ended(conn, request_id: int, machine_id: int | None, kinds: Callable[[],
         return None
     handle = board.member(conn, asker)["handle"]
     done = job["status"] == "done"
-    said = job["message"] if done else (job["message"] or "no reason given")
+    # its node's word on it, unless that's only its kind (a command with no summary of its own: rota.status)
+    said = job["message"] if job["message"] != job["kind"] else None
+    said = said if done else (said or "no reason given")
     result = db.loads(job["result"], {}) or {}
     text = f"@{handle} {job['kind']} (job {job['id']}) {'is done' if done else 'failed'}{f': {said}' if said else ''}"
-    if done and isinstance(result, dict) and isinstance(result.get("asset_id"), int):
+    if quote := job_quote(job["id"], result):
+        text += f"\n\n{quote}"
+    if isinstance(result, dict) and isinstance(result.get("asset_id"), int):
         text += f"\n\npointman://asset/{result['asset_id']}"        # (attached: board.linked_assets)
     meta = {"job": {"id": job["id"], "kind": job["kind"], "for": asker, "status": job["status"]}}
     thread = (db.loads(job["params"], {}) or {}).get("thread_id")

@@ -117,6 +117,7 @@ MAX_SEND = 4096           # characters terminal_send types at once
 MAX_WAIT = 50             # seconds terminal_wait waits at most (a tool call's own limit is about a minute)
 OPEN_WAIT = 8.0           # seconds a terminal tool waits for a shell just put on their screen to open
 DRIVE_GRACE = 5.0         # seconds beyond a drive's own wait for its node to answer
+REQUEST_RESULT = 20_000   # characters of a job's result request_status shows (its end's notice quotes 400: waking.py)
 NOT_RUST_REGEX = re.compile(r"\(\?<?[=!]|\\[1-9]")
 DRIVE_KEY = re.compile(r"(?:[CMS]-)*[A-Za-z0-9]{1,12}|F[0-9]{1,2}")   # herdr's key names: Enter, Tab, C-c, Up…
 REFRESH_EVERY = 10.0     # seconds: the MCP instructions' directory is rebuilt at most this often
@@ -2287,7 +2288,11 @@ def build(ctx) -> MCPServer:
             if isinstance(result, dict) and result.get("asset_id"):
                 out.append(f"published: pointman://asset/{result['asset_id']} (get_asset({result['asset_id']}))")
             elif result:
-                out.append(f"result: {json.dumps(result)[:800]}")
+                # all of it, as a job's end says it has (waking.job_quote, PFE-31): it was cut at 800 characters
+                whole = json.dumps(result)
+                cut = (f" … (cut at {REQUEST_RESULT:,} of {len(whole):,} characters)"
+                       if len(whole) > REQUEST_RESULT else "")
+                out.append(f"result: {whole[:REQUEST_RESULT]}{cut}")
             return "\n".join(out)
 
     # ------------------------------------------------------------ Needs you records (docs/dev/needs-you.md)

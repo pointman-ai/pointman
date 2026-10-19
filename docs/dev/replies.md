@@ -74,7 +74,10 @@ post. A machine's post that names no one wakes no one, as an agent's doesn't.
   count it either.
 - A job that ends with nothing posted for its asker (failed, or done with no thread to post in) is said by the
   machine that ran it, naming the agent: `@editor blender.render (job 512) failed: …` in the job's thread, else
-  in a DM between them, with the job's file linked. A share_file is said only when it fails (done, it's the
+  in a DM between them, with the job's file linked. It quotes a short form of the job's result in a code block
+  (so nothing in it @mentions anyone): the result's own words (`text` or `summary`), else its JSON, compact,
+  cut at 400 characters with `request_status(<job>)` named for the rest (PFE-31). `request_status` shows up to
+  20,000 characters of a result (it was 800). The node's message is left out when it's only the job's kind. A share_file is said only when it fails (done, it's the
   agent's own post). Core's own jobs (wakes, spawns, moves), and jobs a person asked for, say nothing.
 
 When an agent is woken by a post in a side thread, or by a reply to its post, its answer defaults to that
