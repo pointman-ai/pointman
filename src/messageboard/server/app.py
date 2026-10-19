@@ -889,15 +889,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
         async def relay_watch():
             """Our iroh relays (relays.py, PFE-32): each one's /healthz every minute, and a Needs you record for whoever
-            runs core when one is down, cleared when it answers again. Nothing to watch without RELAYS."""
-            if not relays.listed():
+            runs core when one is down, cleared when it answers again. Only with RELAY_WATCH (ours, not a cell's)."""
+            if not settings.on("RELAY_WATCH"):
                 return
             watch = relays.Watch()
 
             def once():
+                listed = relays.current()
                 conn = db.connect(db_path)
                 try:
-                    return watch.once(conn)
+                    return watch.once(conn, listed)
                 finally:
                     conn.close()
             while not changes.closing:
@@ -2170,15 +2171,16 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
     @app.post("/api/relays")
     def node_relays(body: RelayIn, p: Principal = Depends(node_only), conn=Depends(get_db)):
         """The relays this node's iroh endpoint uses, `{relays: [{url, quic_port}]}`, and its endpoint registered for
-        its machine, so they let it through (relays.py). The node asks at its start and every 6 h."""
+        its machine here and with the cloud's registry, so they let it through (relays.py). The node asks at its start
+        and every 6 h."""
         machine = node_binding.machine_of(conn, p.token_id)
         if not machine:
             raise HTTPException(409, "this node's token doesn't speak for a machine yet: connect its node first")
         try:
             relays.register(conn, body.endpoint_id, audit.workspace_of(conn, p.member_id), machine=machine)
+            return {"relays": relays.passed_up(body.endpoint_id, machine=machine)}
         except relays.Refused as e:
             raise HTTPException(e.status, str(e)) from None
-        return {"relays": relays.listed()}
 
     @app.post("/api/deliveries")
     def start_delivery(body: DeliveryIn, p: Principal = Depends(node_only), conn=Depends(get_db)):
