@@ -501,6 +501,11 @@ struct ProjectItemView: View {
 
 // MARK: its posts elsewhere
 
+extension EnvironmentValues {
+    /// A card shown in a sheet (CardSheet): what puts the sheet away, before a post opened from its Posts shows.
+    @Entry var closeCardSheet: (() -> Void)? = nil
+}
+
 /// A task's posts in other threads (MB-526: posts that name it with task_id), newest first, a page at a time. Its own
 /// thread's are left out (`elsewhere`): the card shows them below as its comments.
 @MainActor @Observable final class TaskPosts {
@@ -518,6 +523,8 @@ struct ProjectItemView: View {
     private(set) var next: String?
     private(set) var loading = false
     private(set) var failed: String?
+    /// core has no task posts (a core without MB-528 answers their route 404): the card leaves Posts out, with no error
+    private(set) var missing = false
     static let page = 10
 
     /// The newest page, with what's newer than the pages already shown on top of them; `more`, the page after them.
@@ -538,6 +545,9 @@ struct ProjectItemView: View {
                 entries = fresh
                 next = got.next
             }
+            failed = nil
+        } catch let failure as BoardV1.Failure where failure.status == 404 {
+            missing = true
             failed = nil
         } catch {
             failed = LoadFailure(error).message
@@ -565,10 +575,20 @@ struct TaskPostsSection: View {
     @Environment(Navigator.self) private var nav: Navigator?
     @FocusState private var keys: Bool
     @State private var selected: Int?
+    #else
+    /// the sheet the card is in, if it's in one (CardSheet): it goes before the post shows
+    @Environment(\.closeCardSheet) private var closeSheet
     #endif
     @State private var posts = TaskPosts()
 
     var body: some View {
+        Group {
+            if !posts.missing { list }
+        }
+        .task(id: item.postCount) { await load() }
+    }
+
+    private var list: some View {
         VStack(alignment: .leading, spacing: Space.s) {
             Text(TaskPosts.title(item.postCount ?? 0)).font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
                 .textCase(.uppercase)
@@ -597,7 +617,6 @@ struct TaskPostsSection: View {
             .accessibilityIdentifier("task-posts")
             #endif
         }
-        .task(id: item.postCount) { await load() }
         #if os(macOS)
         .onChange(of: posts.entries.first?.id) { _, first in
             if takesKeys, first != nil, selected == nil { selected = first; keys = true }
@@ -663,6 +682,7 @@ struct TaskPostsSection: View {
         #if os(macOS)
         nav?.go(fromCard: e.jump)
         #else
+        closeSheet?()
         model.show(e.jump)
         #endif
     }

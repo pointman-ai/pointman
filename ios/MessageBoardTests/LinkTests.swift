@@ -403,6 +403,103 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertEqual(TaskPosts.title(0), "Posts")
     }
 
+    /// A core without MB-528 (a cell not upgraded yet) answers the posts' route 404: the card leaves its Posts out, with no
+    /// error line; and its projects don't say `auto`, so the switch is off and disabled, saying why (loupe, 14876 [15015]).
+    func testAnOlderCoreHidesPostsAndAutoMode() async throws {
+        let api = API(baseURL: URL(string: "https://tasks-\(UUID().uuidString).example")!, token: "mb_test")
+        BoardV1.answer(api, with: StubTransport { _, _, _ in (404, Data(#"{"detail": "Not Found"}"#.utf8)) })
+        let posts = TaskPosts()
+        await posts.load(BoardV1(api), item: "item_12", ws: "ws_1")
+        XCTAssertTrue(posts.missing)
+        XCTAssertNil(posts.failed)
+        XCTAssertTrue(posts.entries.isEmpty)
+        let older = try decoded(BoardV1.Item.self, #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#)
+        XCTAssertFalse(ProjectSettingsView.hasAutoMode(older))
+        var newer = older
+        newer.auto = false
+        XCTAssertTrue(ProjectSettingsView.hasAutoMode(newer), "off, but core has it")
+        XCTAssertFalse(ProjectSettingsView.hasAutoMode(nil))
+        XCTAssertEqual(ProjectSettingsView.olderCore, "This board's core doesn't have auto mode yet")
+    }
+
+    /// A card in a sheet (a Project panel's on the iPhone and iPad): a post opened from its Posts puts the sheet away, then
+    /// shows the post at its place, never behind the sheet (loupe, 14876 [15015]). The card's own sheet (CardSheet), its row
+    /// activated as VoiceOver would.
+    func testAPostFromACardInASheetPutsTheSheetAway() async throws {
+        let api = API(baseURL: URL(string: "https://tasks-\(UUID().uuidString).example")!, token: "mb_test")
+        let model = AppModel(api: api)
+        model.columns = false
+        let me = #"{"id": "mem_1", "handle": "james", "name": "James Briggs", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "james", "name": "James", "role": "owner"}]}"#
+        let card = #"{"id": "item_12", "ref": "PFE-12", "level": "task", "kind": "task", "title": "Ship the relay", "state": "In progress", "category": "active", "rank": "a", "ready": true, "revision": 3, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z", "post_count": 1}"#
+        let thread = #"{"id": "thr_700", "channel": "ch_3", "title": "Relay work", "created_at": "2026-10-19T14:00:00Z", "replies": 9}"#
+        let page = #"{"items": [{"post": \#(post(705, extra: #", "item": \#(task)"#)), "thread": \#(thread)}]}"#
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
+            if method == "GET", path.contains("/items/item_12/posts") { return (200, Data(page.utf8)) }
+            if method == "GET", path.contains("/evidence") { return (200, Data("[]".utf8)) }
+            if method == "GET", path.contains("/items/PFE-12") { return (200, Data(card.utf8)) }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        struct Host: View {
+            @State var card: String? = "PFE-12"
+            var body: some View { Color.clear.modifier(CardSheet(card: $card)) }
+        }
+        // SwiftUI makes its accessibility elements only while something reads them: automation on, as XCUITest and
+        // Cash App's AccessibilitySnapshot turn it on (the simulator's libAccessibility), off again after
+        typealias SetFlag = @convention(c) (Int32) -> Void
+        typealias GetFlag = @convention(c) () -> Int32
+        let ax = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
+        let setAutomation = dlsym(ax, "_AXSSetAutomationEnabled").map { unsafeBitCast($0, to: SetFlag.self) }
+        let was = dlsym(ax, "_AXSAutomationEnabled").map { unsafeBitCast($0, to: GetFlag.self)() } ?? 0
+        setAutomation?(1)
+        defer { setAutomation?(was) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: Host().environment(model))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        /// its accessibility identifier: SwiftUI's elements have one without saying they're UIAccessibilityIdentification
+        func identifier(_ o: NSObject) -> String? {
+            (o as? UIAccessibilityIdentification)?.accessibilityIdentifier
+                ?? (o.responds(to: NSSelectorFromString("accessibilityIdentifier")) ? o.value(forKey: "accessibilityIdentifier") as? String : nil)
+        }
+        /// a view or accessibility element by its identifier, SwiftUI's included
+        func element(_ id: String, in root: NSObject, depth: Int = 0) -> NSObject? {
+            guard depth < 80 else { return nil }
+            if identifier(root) == id { return root }
+            var children = (root as? UIView)?.subviews ?? []
+            var more: [NSObject] = (root.accessibilityElements as? [NSObject]) ?? []
+            if more.isEmpty {
+                let n = root.accessibilityElementCount()
+                if n != NSNotFound, n > 0 { more = (0..<n).compactMap { root.accessibilityElement(at: $0) as? NSObject } }
+            }
+            children += more.compactMap { $0 as? UIView }
+            for c in children as [NSObject] + more.filter({ !($0 is UIView) }) {
+                if let found = element(id, in: c, depth: depth + 1) { return found }
+            }
+            return nil
+        }
+        var row: NSObject?
+        for _ in 0..<40 where row == nil {
+            try await Task.sleep(for: .milliseconds(250))
+            if let sheet = host.presentedViewController { row = element("task-post-705", in: sheet.view) }
+        }
+        func ids(_ root: NSObject, depth: Int = 0) -> [String] {
+            guard depth < 80 else { return [] }
+            let own = identifier(root).map { [$0] } ?? []
+            let kids: [NSObject] = ((root as? UIView)?.subviews ?? []) + ((root.accessibilityElements as? [NSObject]) ?? [])
+            return own.filter { !$0.isEmpty } + kids.flatMap { ids($0, depth: depth + 1) }
+        }
+        let shown = try XCTUnwrap(row, "the card's Posts row, in the sheet: sheet \(String(describing: host.presentedViewController)), "
+                                  + "ids \(host.presentedViewController.map { ids($0.view) } ?? [])")
+        XCTAssertTrue(shown.accessibilityActivate())
+        for _ in 0..<20 where host.presentedViewController != nil { try await Task.sleep(for: .milliseconds(250)) }
+        XCTAssertNil(host.presentedViewController, "the sheet is put away")
+        XCTAssertEqual(model.paths[model.tab]?.last, .thread(700, focus: 705), "the post, at its place in its thread")
+        XCTAssertEqual(PostJumps.shared.latest?.post, 705)
+    }
+
     /// Auto mode: the switch sends `{"auto": …}` to the project and shows core's answer; if core says no, it goes back.
     func testTheAutoSwitchSetsTheProjectAndGoesBackIfRefused() async throws {
         let api = API(baseURL: URL(string: "https://tasks-\(UUID().uuidString).example")!, token: "mb_test")

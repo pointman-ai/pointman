@@ -194,7 +194,7 @@ final class TaskRenderTests: XCTestCase {
         return #"{"id": "post_\#(id)", "thread": "thr_\#(thread)", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "2026-10-19T14:\#(String(format: "%02d", minute)):00Z"\#(linked)}"#
     }
 
-    private func model() async throws -> AppModel {
+    private func model(auto: Bool? = true) async throws -> AppModel {
         let api = API(baseURL: URL(string: "https://task-render-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
         let james = author("james", "James", kind: "person"), loupe = author("loupe", "Loupe"), autoproj = author("autoproj", "Autoproj")
@@ -218,7 +218,7 @@ final class TaskRenderTests: XCTestCase {
             (post(842, autoproj, "Relay registry has the Singapore entry; the nodes pick it by latency.", minute: 0, task: pfe12, thread: 840),
              #"{"id": "thr_840", "channel": "ch_3", "title": "Relay registry", "created_at": "2026-10-19T12:00:00Z", "replies": 5}"#),
         ].map { #"{"post": \#($0.0), "thread": \#($0.1)}"# }
-        let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z", "auto": true}"#
+        let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"\#(auto.map { #", "auto": \#($0)"# } ?? "")}"#
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
             if method == "GET", path.contains("/threads/thr_880") { return (200, Data(thread.utf8)) }
@@ -286,6 +286,10 @@ final class TaskRenderTests: XCTestCase {
         }
         try await shoot("project-settings", in: dir) {
             let model = try await self.model()
+            return AnyView(ProjectSettingsView(key: "PFE").environment(model).lookScheme())
+        }
+        try await shoot("project-settings-older-core", in: dir) {      // a core without MB-528: no `auto` on its projects
+            let model = try await self.model(auto: nil)
             return AnyView(ProjectSettingsView(key: "PFE").environment(model).lookScheme())
         }
     }

@@ -2565,8 +2565,10 @@ struct TaskSmokeStub: ClientTransport {
     let thread120 = #"{"id": "thr_120", "channel": "ch_3", "title": "Relays", "created_at": "2026-10-19T14:00:00Z", "replies": 3}"#
     let thread130 = #"{"id": "thr_130", "channel": "ch_3", "title": "Terminals away from home", "created_at": "2026-10-19T13:00:00Z", "replies": 1}"#
     let linked = #"{"items": [{"post": \#(post1301), "thread": \#(thread130)}, {"post": \#(posts120[1]), "thread": \#(thread120)}]}"#
+    let older = Locked(false)                                                   // a core without MB-528: no `auto`
     @Sendable func project(auto: Bool) -> String {
-        #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z", "auto": \#(auto)}"#
+        let said = older.withLock { $0 } ? "" : #", "auto": \#(auto)"#
+        return #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"\#(said)}"#
     }
     BoardV1.answer(api, with: TaskSmokeStub(sent: sent, bodies: bodies) { method, path in
         if path.hasSuffix("/me") {
@@ -2672,6 +2674,25 @@ struct TaskSmokeStub: ClientTransport {
         await press("escape", window: sheet)
         for _ in 0..<12 where window.attachedSheet != nil { await settle(0.25) }
         check("Esc closes the project's settings", window.attachedSheet == nil)
+    }
+    // a core without auto mode (loupe, 14876 [15015]): the switch is off and disabled, and Space sends nothing
+    older.withLock { $0 = true }
+    await model.projects.loadProjects(api, ws: "ws_1")
+    await settle(0.4)
+    await press("cmd+i", window: window)
+    for _ in 0..<20 where window.attachedSheet == nil { await settle(0.25) }
+    if let sheet = window.attachedSheet {
+        let patches = bodies.withLock { $0.count }
+        await press("space", window: sheet)
+        await settle(1.0)
+        check("on a core without auto mode, the switch is disabled: Space sends nothing",
+              bodies.withLock { $0.count } == patches && model.projects.projects.first { $0.ref == "PFE" }?.auto == nil,
+              "bodies \(bodies.withLock { $0 }), auto \(String(describing: model.projects.projects.first?.auto))")
+        await shoot("project-settings-older-core", sheet)
+        await press("escape", window: sheet)
+        for _ in 0..<12 where window.attachedSheet != nil { await settle(0.25) }
+    } else {
+        check("on a core without auto mode, ⌘I still opens the project's settings", false)
     }
     nav.sidebar = sidebarBefore
     nav.item = nil

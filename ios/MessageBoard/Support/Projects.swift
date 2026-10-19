@@ -216,6 +216,11 @@ struct ProjectSettingsView: View {
 
     /// what Auto mode does, under its switch
     static let autoLine = "When all of a task's blockers are done, its agent is told to start it as soon as it has nothing else in progress here."
+    /// under it, disabled, where core has no auto mode
+    static let olderCore = "This board's core doesn't have auto mode yet"
+
+    /// Whether core has auto mode (MB-528): its projects then always say `auto`, and a core without it leaves it out.
+    static func hasAutoMode(_ project: BoardV1.Item?) -> Bool { project?.auto != nil }
 
     private var project: BoardV1.Item? { model.projects.projects.first { ($0.ref ?? $0.id) == key } }
 
@@ -264,14 +269,15 @@ struct ProjectSettingsView: View {
         Toggle(isOn: Binding(get: { project?.auto ?? false }, set: { set($0) })) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Auto mode")
-                Text(Self.autoLine).font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text(Self.hasAutoMode(project) || project == nil ? Self.autoLine : Self.olderCore)
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .disabled(project == nil)
+        .disabled(!Self.hasAutoMode(project))
         .accessibilityIdentifier("project-auto")
     }
 
-    private func flip() { set(!(project?.auto ?? false)) }
+    private func flip() { if Self.hasAutoMode(project) { set(!(project?.auto ?? false)) } }
 
     private func set(_ on: Bool) {
         Task {
