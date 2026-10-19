@@ -300,22 +300,12 @@ targets:
           - UTTypeIdentifier: ai.aurelio.messageboard.thread
             UTTypeDescription: Pointman thread
             UTTypeConformsTo: [public.data]
+    # no App Sandbox (James, thread 1018 [13712], [13731]): macOS refuses a sandboxed app's SMAppService register of
+    # a job that isn't sandboxed ("Operation not permitted"), and This Mac's node can't be: it runs agents and
+    # terminals with your access. Pointman is a Developer ID download, not the Mac App Store's, so it needs none. The
+    # file is an empty one, kept by hand (no `properties`); LeftTheSandbox carries the old container's settings over
     entitlements:
       path: MessageBoardMac/MessageBoardMac.entitlements
-      properties:
-        com.apple.security.app-sandbox: true
-        com.apple.security.network.client: true
-        # iroh binds a UDP socket for terminals' path away from home (thread 6653 [6874]); its endpoint takes no ALPN
-        com.apple.security.network.server: true
-        com.apple.security.files.user-selected.read-write: true
-        com.apple.security.files.downloads.read-write: true
-        # this Mac's node's config folder (agent.toml, node-allow.toml): the app sets the node up there after you
-        # sign in, with the node inside it (macos/Node). Outside the Mac App Store, as Pointman is, a temporary
-        # exception is allowed; the sandbox stays, so the app's container (and its settings) stay where they are.
-        # That folder alone (platformer, 9927 [11833]): on a new Mac the node, run by launchd outside the sandbox,
-        # makes it before the app's init writes there
-        com.apple.security.temporary-exception.files.home-relative-path.read-write:
-          - /.config/pointman/
   MessageBoardMacTests:
     # talks to a running board: TEST_RUNNER_MB_SERVER / TEST_RUNNER_MB_TOKEN (skipped otherwise)
     type: bundle.unit-test

@@ -65,8 +65,14 @@ struct AppConfig: Codable, Equatable {
     }
 
     /// The layer a change to `key` goes on, so it changes what this device sees: the one its value comes
-    /// from ("mobile" for app.mobile.toml), or nil (every device) for app.toml's and one at its default.
-    func layer(_ key: String) -> String? { from[key].flatMap(Self.layer(of:)) }
+    /// from ("mobile" for app.mobile.toml), or nil (every device) for app.toml's and one at its default. A
+    /// setting each device keeps for itself (`ownLayer`) goes on this device's own, whatever it reads now.
+    func layer(_ key: String) -> String? {
+        Self.ownLayer.contains(key) ? device : from[key].flatMap(Self.layer(of:))
+    }
+
+    /// Settings a change to goes on this device's own layer (app.<device>.toml), so the others keep theirs.
+    static let ownLayer: Set<String> = [macNodeKey]
 
     /// "work" for app.work.toml; nil for app.toml or a name that isn't a file's
     static func layer(of file: String) -> String? {
@@ -146,6 +152,11 @@ struct AppConfig: Codable, Equatable {
     static let vimKey = "app.compose.vim"
     var composeVim: Bool { values[Self.vimKey]?.bool ?? false }
 
+    /// This Mac's node (James, thread 1018 [13711]): on unless set off, and turned off for one Mac on its own
+    /// layer (`ownLayer`). The Mac turns it on at launch; iPad and iPhone run none.
+    static let macNodeKey = "app.mac.node"
+    var macNode: Bool { values[Self.macNodeKey]?.bool ?? true }
+
     private static func opacity(_ value: JSONValue?) -> Double {
         guard let v = value?.double, v.isFinite else { return 1 }
         return min(1, max(leastOpacity, v))
@@ -183,6 +194,7 @@ struct AppConfig: Codable, Equatable {
         terminalThemeKey: { .string($0.terminalTheme) },
         vignetteKey: { .number($0.vignette) },
         vimKey: { .bool($0.composeVim) },
+        macNodeKey: { .bool($0.macNode) },
         todayKey: { .array($0.todaySections.map(JSONValue.string)) },
         SidebarLayout.itemsKey: { .array($0.sidebar.itemsList) },
         SidebarLayout.foldedKey: { .array($0.sidebar.foldedList) },

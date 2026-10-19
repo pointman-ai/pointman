@@ -105,10 +105,13 @@ struct PermissionCard: View {
             if p.isFailed, let result = p.result, !result.isEmpty {
                 Text(result).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
             }
-            if let late {
-                Text(late).font(.caption).foregroundStyle(.secondary)
-            }
             if canDecide { buttons }
+            if let late {               // by the buttons, where the tap was: a grey caption read as nothing happening
+                Label(late, systemImage: "exclamationmark.circle")    // (James, thread 1018 [13727], [13732])
+                    .font(.callout).foregroundStyle(Tone.warm)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("permission-late")
+            }
         }
         .padding(10)
         .frame(maxWidth: 520, alignment: .leading)
@@ -132,6 +135,9 @@ struct PermissionCard: View {
             if p.isAdded {
                 Label("\(who) approved it: added on \(p.machine)", systemImage: "checkmark.circle.fill")
                     .foregroundStyle(Tone.done)
+            } else if p.isAdding, !machineOnline {   // kept by core till its node is back (1018 [13734])
+                Label("\(who) approved it: it's added when \(p.machine) is back", systemImage: "clock")
+                    .foregroundStyle(Tone.warm)
             } else if p.isAdding {
                 HStack(spacing: 6) {
                     MarkLoader().controlSize(.small)
@@ -159,6 +165,9 @@ struct PermissionCard: View {
     }
 
     private var asker: String { (p.askedBy ?? message.author?.handle).map { "@\($0)" } ?? "An agent" }
+
+    /// whether the rule's machine has a node on now, as Machines has it (one this app doesn't know of: as if on)
+    private var machineOnline: Bool { model.machines.first { $0.machine == p.machine }?.online ?? true }
 
     /// Approve (signed by this device) and Not now. A device with no key can't sign, so it
     /// says where to approve instead of offering a button that can't work.

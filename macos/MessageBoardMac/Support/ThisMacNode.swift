@@ -8,17 +8,19 @@ import SystemConfiguration
 // download carries `pointman-node` in Contents/MacOS and its launchd job in Contents/Library/LaunchAgents
 // (macos/Node, put there by macos/Tools/release.sh). Turning on Settings › Agents & Extensions › This Mac:
 // 1. registers the job with SMAppService: one switch under Login Items (macOS may ask you to allow it there
-//    first). launchd runs the node from then on, outside the sandbox, at login and again if it stops. It takes
+//    first). launchd runs the node from then on, at login and again if it stops. The app has no App Sandbox for this:
+//    macOS refuses a sandboxed app registering a job that isn't sandboxed (James, thread 1018 [13712]). It takes
 //    over from a node `pointman init` set up here (`run --from-app`, node/src/cli/setup.rs), so two never run, and
 //    on a Mac not set up yet it makes ~/.config/pointman and waits there, needing no token;
 // 2. once the job runs, asks core for this Mac's node token, as a device of yours that's in (`POST /v1/me/nodes`,
 //    platformer 9927 [11657]): core makes the machine, yours, and binds the token to it. Asked only now, so an app
 //    quit while the job waits for Login Items leaves no token behind (loupe, [11845]);
 // 3. at once runs the node's own `init` (`--no-service`, the token on stdin, out of `ps`), which writes agent.toml
-//    there and pins your network's first device, as `pointman init` does from a terminal. The app's sandbox lets
-//    it into that folder alone (a temporary exception: Pointman isn't in the Mac App Store; platformer, [11833]),
-//    and the node it runs for this is in the sandbox too. The node waiting in step 1 then starts.
+//    there and pins your network's first device, as `pointman init` does from a terminal. The node waiting in step 1
+//    then starts.
 // A Mac whose node `pointman init` set up already keeps its agent.toml: only step 1 runs.
+// On by default (James, thread 1018 [13711]): at launch, signed in, a Mac with no node here yet turns it on as the
+// switch does, unless `app.mac.node` is off for it (its own layer, app.<device>.toml). See atLaunch.
 
 /// This Mac's node, as the app runs it.
 @MainActor @Observable
@@ -45,9 +47,12 @@ final class ThisMacNode {
     private(set) var problemIsLoginItems = false
 
     let bundle: URL
+    /// where it's set up: ~/.config/pointman/agent.toml (a stand-in one for keys-smoke's checks and renders)
+    let toml: URL
 
-    init(bundle: URL = Bundle.main.bundleURL) {
+    init(bundle: URL = Bundle.main.bundleURL, toml: URL = ThisMacNode.agentToml) {
         self.bundle = bundle
+        self.toml = toml
         // back from System Settings › Login Items, say: what's changed shows, and a setup waiting on it goes on
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
                                                queue: .main) { [weak self] _ in
@@ -92,13 +97,70 @@ final class ThisMacNode {
 
     private var service: SMAppService { .agent(plistName: Self.label + ".plist") }
 
-    /// Your home folder: in the sandbox, HOME is the app's container.
+    /// Your home folder, from the user database rather than HOME (in the App Sandbox Pointman had, HOME was its container).
     nonisolated static var home: URL {
         guard let pw = getpwuid(getuid()), let dir = pw.pointee.pw_dir else { return URL(filePath: NSHomeDirectory()) }
         return URL(filePath: String(cString: dir), directoryHint: .isDirectory)
     }
 
     nonisolated static var agentToml: URL { home.appending(path: ".config/pointman/agent.toml") }
+
+    /// Whether a node is set up here already, by the app or by `pointman init` (mac-m4's): agent.toml is there.
+    var setUpHere: Bool { FileManager.default.fileExists(atPath: toml.path) }
+
+    /// What the app does with this Mac's node at launch (James, thread 1018 [13711]: on by default).
+    enum AtLaunch: Equatable {
+        case nothing
+        /// turn it on, as the switch does
+        case turnOn
+        /// registered at an earlier launch and waiting for its switch under Login Items: set up once it's allowed
+        case waitForLoginItems
+        /// it would turn on, but the app runs from its download, where macOS won't let it
+        case moveFirst
+    }
+
+    /// At launch: on, unless this build doesn't carry the node, `app.mac.node` is off for this Mac (`wanted`), a node
+    /// is set up here already (left as it is, as one `pointman init` set up), or it's on already. A job waiting for its
+    /// switch under Login Items isn't registered again: the setup waits for it.
+    nonisolated static func atLaunch(carried: Bool, status: Status, setUpHere: Bool, wanted: Bool,
+                                     inTheDownload: Bool) -> AtLaunch {
+        guard carried, wanted, !setUpHere else { return .nothing }
+        switch status {
+        case .notCarried: return .nothing
+        case .needsApproval: return .waitForLoginItems
+        case .off, .on: return inTheDownload ? .moveFirst : .turnOn      // on with no agent.toml: the app quit mid-setup
+        }
+    }
+
+    func atLaunch(wanted: Bool) -> AtLaunch {
+        refresh()
+        return Self.atLaunch(carried: carried, status: status, setUpHere: setUpHere, wanted: wanted, inTheDownload: inTheDownload)
+    }
+
+    /// Whether this is the launch's first go at it: on at launch is tried once, never again until the next launch.
+    func firstAtLaunch() -> Bool {
+        defer { launched = true }
+        return !launched
+    }
+
+    @ObservationIgnored private var launched = false
+
+    /// What atLaunch says, done: turned on as by the switch, or the setup armed for when Login Items allows its job.
+    func startAtLaunch(api: API, name: String, pin: NodePin, wanted: Bool) async {
+        switch atLaunch(wanted: wanted) {
+        case .turnOn:
+            Self.log.notice("NODE on at launch, as \(name, privacy: .public)")
+            await turnOn(api: api, name: name, pin: pin)
+        case .waitForLoginItems:
+            Self.log.notice("NODE at launch waits for Login Items, as \(name, privacy: .public)")
+            waiting = (api, name, pin.fingerprint)
+        case .nothing, .moveFirst:
+            break
+        }
+    }
+
+    /// The launch's prompt for Login Items: its job waits for its switch there, or macOS refused to add it.
+    var asksForLoginItems: Bool { status == .needsApproval || problemIsLoginItems }
 
     func refresh() {
         guard carried else {
@@ -111,7 +173,7 @@ final class ThisMacNode {
         case .requiresApproval: .needsApproval
         default: .off
         }
-        setUpFor = (try? String(contentsOf: Self.agentToml, encoding: .utf8)).flatMap(Self.server(in:))
+        setUpFor = (try? String(contentsOf: toml, encoding: .utf8)).flatMap(Self.server(in:))
         if status == .on, setUpFor == nil, !busy, let w = waiting {      // allowed under Login Items since: once
             waiting = nil
             busy = true
@@ -135,13 +197,16 @@ final class ThisMacNode {
         return a.scheme == url.scheme && a.host() == url.host() && (a.port ?? 0) == (url.port ?? 0)
     }
 
-    /// What this Mac is called among your machines: its local name (System Settings › Sharing), as a node's
-    /// name is written: lowercase letters, digits, - and _, at most 32 (macnodes, 9927 [11802]).
-    nonisolated static func suggestedName(_ local: String? = SCDynamicStoreCopyLocalHostName(nil) as String?) -> String {
+    /// What this Mac is called among your machines: its name (System Settings › General › About, "James's MacBook
+    /// Air"), as a node's name is written: lowercase letters, digits, - and _, at most 32 (macnodes, 9927 [11802];
+    /// James, 1018 [13711]). "James's MacBook Air" is jamess-macbook-air.
+    nonisolated static func suggestedName(_ computer: String? = SCDynamicStoreCopyComputerName(nil, nil) as String?) -> String {
         var out = ""
-        for c in (local ?? "").lowercased() {
+        for c in (computer ?? "").folding(options: .diacriticInsensitive, locale: nil).lowercased() {
             if c.isASCII && (c.isLetter || c.isNumber || c == "_") {
                 out.append(c)
+            } else if c == "'" || c == "\u{2019}" {
+                continue                                                    // James's: jamess, as macOS's own host name has it
             } else if !out.isEmpty && out.last != "-" {
                 out.append("-")
             }
@@ -293,18 +358,32 @@ final class ThisMacNode {
         return made.token
     }
 
-    /// The token for this Mac under its name, or the name with -2, -3 … while another machine in the workspace has
-    /// it (core's `machine_exists`): the name it got, and the token.
+    /// The token for this Mac under its name, or the name with -2, -3 … -9 while another machine in the workspace
+    /// has it (core's `machine_exists`): the name it got, and the token.
     nonisolated static func newNode(named name: String, api: API) async throws -> (String, String) {
-        for n in 1...5 {
-            let tried = n == 1 ? name : "\(name.prefix(30))-\(n)"
+        try await numbered(name) { try await newNode(name: $0, api: api) }
+    }
+
+    /// `make` with `name`, then with `name`-2 to -9 while core answers `machine_exists`: the name it took, and what
+    /// it made. Any other no stops at once.
+    nonisolated static func numbered<T>(_ name: String, _ make: (String) async throws -> T) async throws -> (String, T) {
+        for n in 1...9 {
+            let tried = n == 1 ? name : withNumber(name, n)
             do {
-                return (tried, try await newNode(name: tried, api: api))
-            } catch let p as Problem where p.code == "machine_exists" && n < 5 {
+                return (tried, try await make(tried))
+            } catch let p as Problem where p.code == "machine_exists" {
                 continue
             }
         }
-        throw Problem("Five names for this Mac were taken in this workspace.")
+        throw Problem("\(name) and \(withNumber(name, 2)) to -9 are all taken among your machines in this workspace.",
+                      code: "machine_exists")
+    }
+
+    /// `name`-`n`, within core's 32 characters.
+    nonisolated static func withNumber(_ name: String, _ n: Int) -> String {
+        var cut = String(name.prefix(32 - 1 - String(n).count))
+        while cut.hasSuffix("-") { cut.removeLast() }
+        return "\(cut)-\(n)"
     }
 
     /// The arguments the node's `init` is run with: no service (the app's job is the service), the home folder
@@ -315,7 +394,7 @@ final class ThisMacNode {
         return args
     }
 
-    /// `pointman-node init`, in the app's sandbox, with your real HOME so it writes ~/.config/pointman. What it
+    /// `pointman-node init`, with your real HOME so it writes ~/.config/pointman. What it
     /// said when it fails.
     nonisolated static func initNode(program: URL, server: String, token: String, name: String,
                                      pin: String?) async throws {

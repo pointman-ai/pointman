@@ -117,6 +117,7 @@
 		70A153279B901BEE044BDF76 /* KeyPickerRenderTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CE8DF62818F06742EDAD29B6 /* KeyPickerRenderTests.swift */; };
 		712F2ECA37BAB1E832E0FFB8 /* SecretHandlesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F372BEB2963203414F3EAAE /* SecretHandlesTests.swift */; };
 		727450DF0ACBA370FF23E92B /* ThemeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A6A900ECF1111FE064DABD6B /* ThemeTests.swift */; };
+		7299085CE00804E5CCDDF715 /* LeftTheSandbox.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3ECB0D5CE0B71CDF76894407 /* LeftTheSandbox.swift */; };
 		72A6137DE3E25FFAACE32F9C /* Sheets.swift in Sources */ = {isa = PBXBuildFile; fileRef = A850E9C2236D26398BD83CBC /* Sheets.swift */; };
 		736EB9F78AA792D8C36011DA /* TerminalDirect.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC9DCA68AEA039490169EF07 /* TerminalDirect.swift */; };
 		73A2223EE1255423645A6958 /* QuestionCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD7AC50C372D44DE5759A093 /* QuestionCard.swift */; };
@@ -339,6 +340,7 @@
 		3B866A9789247A8F9ECAA12D /* PaneCardRenderTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneCardRenderTests.swift; sourceTree = "<group>"; };
 		3DA1C680E8980815A9165D98 /* TodayBlocks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayBlocks.swift; sourceTree = "<group>"; };
 		3EC0AA6A2ACE58F46C6AD95C /* PaneBlocksView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneBlocksView.swift; sourceTree = "<group>"; };
+		3ECB0D5CE0B71CDF76894407 /* LeftTheSandbox.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LeftTheSandbox.swift; sourceTree = "<group>"; };
 		3F372BEB2963203414F3EAAE /* SecretHandlesTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SecretHandlesTests.swift; sourceTree = "<group>"; };
 		40AA7A12F7CC8B32321B9F2D /* Gantt.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Gantt.swift; path = ../ios/MessageBoard/Support/Gantt.swift; sourceTree = "<group>"; };
 		40F2A9D4BB2104DEB540333E /* TodayLookTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TodayLookTests.swift; sourceTree = "<group>"; };
@@ -806,6 +808,7 @@
 			children = (
 				1D8A92D945EE30888C39A7E6 /* AppZoom.swift */,
 				49C8C2A11B3940148A25F91B /* DebugSnapshot.swift */,
+				3ECB0D5CE0B71CDF76894407 /* LeftTheSandbox.swift */,
 				70C51A3CB15AEAE6F948D8D4 /* MacActions.swift */,
 				7DA77E03DC6C0FF88F256588 /* MessageBoardMacApp.swift */,
 				D9DEF5FC1A44144FDCE8244B /* Navigator.swift */,
@@ -1257,6 +1260,7 @@
 				6AFC8E757AD099DD30762C38 /* Keychain.swift in Sources */,
 				EDE81D852A5F0150A5B03871 /* Keys.swift in Sources */,
 				791D3735ACC8653F79D7B0C1 /* LayoutSync.swift in Sources */,
+				7299085CE00804E5CCDDF715 /* LeftTheSandbox.swift in Sources */,
 				7C7B79CFEDC28A2588A715C8 /* LinkPanes.swift in Sources */,
 				28CB2B55C3D5239B361F0E1F /* LivePosts.swift in Sources */,
 				C5E16AA5AD778298725DA50F /* LoadStates.swift in Sources */,

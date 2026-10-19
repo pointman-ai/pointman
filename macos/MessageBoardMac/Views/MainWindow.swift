@@ -26,7 +26,7 @@ struct MainWindow: View {
             nav.terminalLink = { [weak model, weak nav] id in if let model { nav?.show(terminal: id, in: model) } }
         }
         .sheet(item: $pairing) { request in ConfirmPairingView(request: request) }
-        .asksToRunTheNode()                               // the download's node, once signed in (ThisMacSection)
+        .turnsOnTheNode()                                 // the download's node, on at launch (ThisMacSection)
         .switchesWorkspaceFromLinks()                     // pointman://workspace/<name>, once signed in
         .sheet(item: Binding(get: { model.letInAsked }, set: { model.letInAsked = $0 })) {
             LetInSheet(id: $0.id).frame(minWidth: 420, minHeight: 260)
