@@ -13,7 +13,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, Header, Query, Request
 
 from .. import db as core_db
-from .. import agent_moves, ext_commands, node_binding, splits, terminals
+from .. import agent_moves, deliveries, ext_commands, node_binding, splits, terminals
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, once
 from .models import JobOut, NewJob, Page
@@ -27,9 +27,10 @@ OPEN = ("queued", "running")
 
 
 def job_out(r: sqlite3.Row) -> JobOut:
-    result = core_db.loads(r["result"])
+    # a delivery's offer key is D's node's alone (deliveries.py): never in a listing
+    params, result = deliveries.unkeyed(r["kind"], core_db.loads(r["params"], {}) or {}, core_db.loads(r["result"]))
     asset = result.get("asset_id") if isinstance(result, dict) else None
-    return JobOut(id=encode("job", r["id"]), kind=r["kind"], params=core_db.loads(r["params"], {}) or {},
+    return JobOut(id=encode("job", r["id"]), kind=r["kind"], params=params,
                   status=r["status"], progress=r["progress"], message=r["message"], result=result,
                   file=encode("file", asset) if isinstance(asset, int) else None, machine=r["machine"],
                   requested_by=r["created_by"], taken_by=r["claimed_by"], created_at=iso(r["created_at"]),

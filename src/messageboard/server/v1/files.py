@@ -169,8 +169,9 @@ def get_file(file: str, request: Request, w: Workspace = Depends(workspace), p=D
 
 
 def has_bytes(c: sqlite3.Connection, workspace_id: int, sha: str) -> bool:
-    """The workspace has sent these bytes, or one of its files already uses them (and they're stored)."""
-    return c.execute("""SELECT 1 FROM blobs WHERE sha256 = ? AND (
+    """The workspace has sent these bytes, or one of its files already uses them (and they're stored: not held on
+    the machines a direct delivery left them on, deliveries.py)."""
+    return c.execute("""SELECT 1 FROM blobs WHERE sha256 = ? AND held_on IS NULL AND (
                             EXISTS (SELECT 1 FROM workspace_blobs WHERE workspace_id = ? AND sha256 = ?)
                             OR EXISTS (SELECT 1 FROM files f JOIN versions v ON v.id = f.version_id
                                        JOIN assets a ON a.id = v.asset_id JOIN projects p ON p.id = a.project_id
@@ -275,7 +276,8 @@ def done(sha: str, size: int) -> UploadOut:
 
 
 def grant(c: sqlite3.Connection, w: Workspace, up: sqlite3.Row) -> None:
-    c.execute("INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?) ON CONFLICT DO NOTHING",
+    c.execute("""INSERT INTO blobs (sha256, size, mime, created_at) VALUES (?, ?, ?, ?)
+                 ON CONFLICT (sha256) DO UPDATE SET held_on = NULL""",      # stored now: held nowhere else
               (up["sha256"], up["size"], up["mime"], core_db.now()))
     c.execute("INSERT INTO workspace_blobs (workspace_id, sha256, created_at) VALUES (?, ?, ?) ON CONFLICT DO NOTHING",
               (w.id, up["sha256"], core_db.now()))

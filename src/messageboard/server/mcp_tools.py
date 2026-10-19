@@ -22,7 +22,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, memory, needs, node_binding, pane_agents, panes, permissions, pins, replies, secret_requests, sessions, spawning, splits, terminals, thread_status, unheard, vault
+from . import audit, avatars, board, charts, db, decisions, deliveries, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, memory, needs, node_binding, pane_agents, panes, permissions, pins, replies, secret_requests, sessions, spawning, splits, terminals, thread_status, unheard, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -1157,7 +1157,8 @@ def build(ctx) -> MCPServer:
     @mcp.tool()
     async def share_file(path: str, context: Context, text: str = "", thread_id: int | None = None,
                          channel: str | None = None, title: str | None = None, wait_seconds: int = 60,
-                         as_is: bool = False, link: str | None = None) -> str:
+                         as_is: bool = False, link: str | None = None, to: str | None = None,
+                         into: str | None = None) -> str:
         """Share a file from the Mac (a render, image, video, .blend, HTML page, PDF...) in a thread:
         thread_id=<id> to post it in one, or channel='#…' and a title to start one.
 
@@ -1168,7 +1169,13 @@ def build(ctx) -> MCPServer:
         get_asset then gives a direct link that takes parallel range requests (aria2c -x16).
         link: where it opens elsewhere (https), a button on its card (a Figma file, say). Share each
         revision at the same path: it's a new version of the same card, and notes pinned on it
-        (get_asset) are what to change."""
+        (get_asset) are what to change.
+        to="@editor" (or a machine, "mac-m4"): send the file as it is from your machine straight into that
+        agent's (or machine's) inbox, node to node, and post it there @mentioning them, which wakes them. path is
+        then on your machine (absolute or ~/…); into="renders/C0028" is a folder under their inbox. With no
+        thread_id or channel it's posted in your DM with them."""
+        if to is not None:
+            return await deliver(context, path, to, into, text, thread_id, channel, title, wait_seconds)
         async with session(context) as (conn, p, url):
             if thread_id is not None:
                 ch = seen_channel(conn, board.message(conn, thread_id)["channel_id"], p)
@@ -1222,6 +1229,69 @@ def build(ctx) -> MCPServer:
         if not mac_online:
             return f"Queued (request {rid}), but the Mac agent is offline: it'll be posted in {label} when it's back."
         return f"Still processing on the Mac (request {rid}); it'll appear in {label} when ready."
+
+    async def deliver(context: Context, path: str, to: str, into: str | None, text: str, thread_id: int | None,
+                      channel: str | None, title: str | None, wait_seconds: int) -> str:
+        """share_file(to=…): a delivery from the caller's machine (deliveries.py), followed up to wait_seconds."""
+        async with session(context) as (conn, p, url):
+            machine = caller_machine(conn, p, context)
+            if not machine:
+                raise ToolError("The board can't tell which machine you're on (no session on a node, and you're not "
+                                "registered on one), so there's nowhere to send from.")
+            if not path.strip().startswith(("/", "~/")):
+                raise ToolError(f"path: {path!r} is a file on {machine}: give it absolute or as ~/…")
+            channel_id = None
+            if thread_id is None and channel:
+                try:
+                    channel_id = board.resolve_channel(conn, channel, p.member_id)["id"]
+                except board.BoardError as e:
+                    raise ToolError(str(e)) from None
+                if not (title or "").strip():
+                    raise ToolError("A new thread needs a short title (or pass thread_id to post in one).")
+            try:
+                with db.transaction(conn):
+                    started = deliveries.start(conn, ctx.streams, member_id=p.member_id, handle=p.handle,
+                                               machine=machine, workspace_id=audit.workspace_of(conn, p.member_id),
+                                               path=path, to=to, into=into, thread_id=thread_id,
+                                               channel_id=channel_id, title=title, text=text)
+            except deliveries.Refused as e:
+                raise ToolError(str(e)) from None
+        whom = f"@{started['to_agent']} on {started['to_machine']}" if started["to_agent"] else started["to_machine"]
+        name = PurePosixPath(path.strip()).name
+        deadline = time.monotonic() + max(0, min(wait_seconds, 300))
+        changes = getattr(ctx, "changes", None)
+        while True:
+            seen = changes.jobs if changes else None
+            async with session(context) as (conn, p, url):
+                d = deliveries.out(conn, conn.execute("SELECT * FROM requests WHERE id = ?",
+                                                      (started["id"],)).fetchone())
+                if d["status"] == "done":
+                    got = d["delivered"]
+                    out = f"Delivered {name} to {whom} ({got['via']}): {got['path']}"
+                    if got.get("message_id"):
+                        return out + "\n" + render(conn, [board.message(conn, got["message_id"])], p, url)
+                    return out
+            if d["status"] == "failed":
+                raise ToolError(f"Couldn't deliver {name} to {whom}: {d['job']['message'] or 'it failed'}")
+            left = deadline - time.monotonic()
+            if left <= 0 or (changes and changes.closing):
+                job = d["job"]
+                now = f"{job['kind']} {job['status']}" + (f": {job['message']}" if job["message"] else "")
+                return (f"Sending {name} from {machine} to {whom} (delivery {started['id']}; now {now}). It's posted "
+                        "when it lands, and a failure is posted too.")
+            if changes:
+                await changes.until(lambda: changes.jobs > seen, min(left, 5))   # the job list alone (pg.JOBS)
+            else:
+                await anyio.sleep(min(left, 1))
+
+    def caller_machine(conn, p, context: Context) -> str | None:
+        """The machine a call comes from, as the board can be sure of it: its session's (secret_origin), else the
+        one the agent is registered on."""
+        try:
+            return secret_origin(conn, p, context)[0]
+        except ToolError:
+            row = conn.execute("SELECT machine FROM agent_settings WHERE member_id = ?", (p.member_id,)).fetchone()
+            return row["machine"] if row else None
 
     def secret_origin(conn, p, context: Context) -> tuple[str, str | None]:
         """The computer (and folder) a secrets call comes from, when the board can be sure of it: a
@@ -2158,7 +2228,11 @@ def build(ctx) -> MCPServer:
                 if (v.get("meta") or {}).get("link"):
                     lines.append(f"    {v['meta']['link'].get('label') or 'open'}: {v['meta']['link'].get('url')}")
                 for f in v["files"]:
-                    lines.append(f"    {f['role']}: {url}{f['url']}")
+                    if held := deliveries.held_on(conn, f["sha256"]):   # sent node to node: not on the board
+                        lines.append(f"    {f['role']}: not on the board, delivered node to node: it's on "
+                                     f"{deliveries.where_held(held)}")
+                    else:
+                        lines.append(f"    {f['role']}: {url}{f['url']}")
             if len(versions) > 5:
                 lines.append(f"  … {len(versions) - 5} older versions")
             notes = conn.execute(ctx.note_select + " WHERE n.asset_id = ? AND n.deleted = 0 ORDER BY n.created_at",

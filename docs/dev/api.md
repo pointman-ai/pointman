@@ -228,7 +228,7 @@ POST /api/assets/1/notes
 | POST | `/api/uploads` | member | `{sha256, size, mime?, direct?, part_size?}` | `{exists: true}`, or `{exists: false, id, received}`, or (direct, S3) `{exists: false, id, mode: "s3", part_size, part_count, received, parts[{number, url}]}` |
 | PUT | `/api/uploads/{id}` | member | `?offset=` (must equal `received`). The raw chunk. | `{received}`. `409 {received, error: "offset mismatch"}`. `409` for a direct upload. |
 | POST | `/api/uploads/{id}/complete` | member | | `{sha256}`. Direct: `409 {error: "parts missing", missing}`. `400` on a hash mismatch (the upload is dropped). |
-| GET, HEAD | `/media/{sha}/{name}` | signed | `e`, `s`, `w?` (1–10000: a resized WebP for images) | The bytes, a `307` to the bucket, or a WebP rendition. `403 link expired or invalid`. |
+| GET, HEAD | `/media/{sha}/{name}` | signed | `e`, `s`, `w?` (1–10000: a resized WebP for images) | The bytes, a `307` to the bucket, or a WebP rendition. `403 link expired or invalid`. `404 {detail, held_on: [{machine, path}]}` for bytes a direct delivery left on machines and never sent the board ([deliveries.md](deliveries.md)). |
 | GET, HEAD | `/p/{version_id}/{e}/{s}/{path}` | signed | | A published page's files. HTML is sandboxed. |
 
 ```http
@@ -249,6 +249,14 @@ POST /api/uploads/dead4391…/complete
 | GET | `/api/requests` | member | `status` (`open` = queued or running, or one status), `limit` ≤500 (50) | `[Request]`, newest first |
 | POST | `/api/requests/claim` | daemon | `{kinds?, machine?}` | The oldest claimable Request, now `running`, or `null` |
 | PATCH | `/api/requests/{id}` | member (cancel only), daemon | `{status?, progress?, message?, result?}` | Request |
+| POST | `/api/deliveries` (`/v1/node/deliveries`) | node | `{path, to, into?, thread_id? \| channel_id? + title?, text?, by?}`. A file from the token's machine (S) to `to`: `@agent` (the machine it's registered on) or a machine. `into` is a folder under the receiver's inbox: relative, no `..`, ≤ 8 parts. | `{id, from, to_machine, to_agent}`: `id` is job 1's (`file.offer` on S). `400` bad `into` or `to`, `404` no such agent or thread, `409` an agent on no machine, or a node not on the stream taking `file.offer` (S) or `file.fetch` (the receiver) |
+| GET | `/api/deliveries/{id}` (`/v1/node/deliveries/{id}`) | member, node | `id`: job 1's, `123` or `job_123` | `{id, status: queued \| running \| done \| failed, from, to_machine, to_agent, path, into, job{id, kind, status, message, progress}, jobs, delivered}`: `job` is the chain's newest; `delivered` is `{asset_id, version_id, message_id, path, via}` once it's landed, else null. Its workspace's members, or the sending or receiving machine's node |
+
+A delivery ([deliveries.md](deliveries.md)) is a chain of jobs core makes as each ends (deliveries.py): `file.offer`
+on S, then `file.fetch` on the receiver; that failing (unless its result says `relay: false`), or the offer null (iroh
+off on S), `file.upload` on S and `file.fetch` from core's signed link. Each job's result gets `next: "job_<id>"`. The
+last fetch done makes an asset version and the post; a failure posts one line, with no mention. Listings never show an
+offer's `key`: only the receiving node gets it, in its job's command.
 
 ```http
 POST /api/publish
