@@ -892,8 +892,14 @@ def thread(conn, message_id: int) -> tuple[sqlite3.Row, list[sqlite3.Row]]:
 # [13026]): not every post in every thread they've posted in any more. Each rule finds its posts past :cursor by an
 # index of its own (an OR of the rules over every post, newest first, would read the whole table now that few posts
 # are any one member's), and a post is there for the first rule that has it: `why`, in this order.
+# job: the result of a job they asked for (meta `job`, waking.job_for), posted as them where they asked: the one rule
+# their own posts are in for, so it comes first, or a DM's or a followed side thread's rule has the post first and its
+# author drops it (shipwright, 13661 [13754]). Only their own: a machine's word on a job (job_ended) is a mention
 # needs: a post that names them in `needs`, or a decision put to them (each by its partial index)
 INBOX_RULES = {
+    "job": """SELECT j.id FROM messages j WHERE j.id > :cursor AND j.author_id = :me
+                  AND (j.meta::jsonb #> '{job,for}') IS NOT NULL
+                  AND (j.meta::jsonb -> 'job') @> jsonb_build_object('for', CAST(:me AS BIGINT))""",
     "needs": """SELECT n.id FROM messages n WHERE n.id > :cursor AND (n.meta::jsonb #>> '{needs}') IS NOT NULL
                     AND (n.meta::jsonb -> 'needs') @> jsonb_build_array(CAST(:me AS BIGINT))
                 UNION SELECT n.id FROM messages n WHERE n.id > :cursor AND (n.meta::jsonb #> '{decision,for}') IS NOT NULL
@@ -905,10 +911,6 @@ INBOX_RULES = {
                 WHERE mine.author_id = :me""",
     "side": """SELECT s.id FROM side_follows f JOIN messages s ON s.side_of = f.root_id AND s.id > :cursor
                AND s.created_at >= f.followed_at WHERE f.member_id = :me""",
-    # a job's result, posted for the agent that asked for it (meta `job`, waking.job_for): as that agent, where it
-    # asked, so this is the one rule its own posts are in for (PFE-21; by its partial index, as `needs`)
-    "job": """SELECT j.id FROM messages j WHERE j.id > :cursor AND (j.meta::jsonb #> '{job,for}') IS NOT NULL
-                  AND (j.meta::jsonb -> 'job') @> jsonb_build_object('for', CAST(:me AS BIGINT))""",
 }
 # and what wakes an agent besides (docs/dev/replies.md, "Waking agents"): a person's main-stream post, with no reply
 # link and no mention, in a thread it has posted in, from when it joined (the joined CTE)
@@ -941,7 +943,7 @@ def inbox(conn, member_id: int, *, since: int | None = None, limit: int = 50, ne
           posted_since: float | None = None, wakes: bool = False) -> list[tuple[sqlite3.Row, str]]:
     """What's for this member (INBOX_RULES): posts that need them or put a decision to them, @mentions, DMs, replies
     to their posts, posts in side threads they follow, and the results of jobs they asked for. Each row comes with
-    why it's here (`needs`, `mention`, `dm`, `reply`, `side` or `job`, the first that holds). wakes: what wakes an
+    why it's here (`job`, `needs`, `mention`, `dm`, `reply` or `side`, the first that holds). wakes: what wakes an
     agent, which is those and a person's main-stream post in a thread it's in (`thread`). before: only older than
     that post (a page back); workspace_id: only that workspace's; posted_since: only those posted since then
     (seconds)."""
@@ -1295,7 +1297,7 @@ def _maybe_inbox(conn, only: set[str] | None = None, after: dict[str, int] | Non
         SELECT w.id FROM w JOIN new r ON r.side_of IS NOT NULL AND r.id > w.cur AND r.author_id != w.id
             JOIN side_follows f ON f.member_id = w.id AND f.root_id = r.side_of AND f.followed_at <= r.created_at
         UNION
-        SELECT w.id FROM w JOIN messages r ON r.id > w.cur AND r.deleted = 0
+        SELECT w.id FROM w JOIN messages r ON r.id > w.cur AND r.deleted = 0 AND r.author_id = w.id
             AND (r.meta::jsonb #> '{job,for}') IS NOT NULL
             AND (r.meta::jsonb -> 'job') @> jsonb_build_object('for', w.id)
         UNION

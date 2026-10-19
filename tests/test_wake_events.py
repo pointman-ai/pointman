@@ -225,6 +225,49 @@ def test_a_finished_job_wakes_the_agent_that_asked(core):
         assert len(posts(core, root)) == n and len(wakes(core)) == 3, queue(core, None)
 
 
+def test_a_jobs_result_wakes_its_agent_in_a_dm_and_a_side_thread_too(core):
+    """shipwright, 13661 [13754]: the result is the agent's own post, which only the `job` rule lets through, and a
+    post is in the inbox for the first rule that has it. In a DM, or a side thread the agent follows, `dm` or `side`
+    had it first, and its author dropped it: an agent that asked for a render while talking with James in a DM never
+    heard the result. `job` comes first, and only for the agent's own posts."""
+    from messageboard.server import board
+
+    c, mac, james, scene = core["c"], core["mac"], core["james"], core["scene"]
+    ch = general(c, james)
+    online(c, mac)
+    with node(c, mac) as ws:
+        warm(c, james, ch)
+        dm = c.post("/api/dms", headers=james, json={"handle": "scene"}).json()["id"]
+        root = c.post(f"/api/channels/{dm}/messages", headers=james, json={"body": "@scene render the loft?",
+                                                                           "title": "Loft"}).json()["id"]
+        done(c, mac, woken(core, ws))
+        text, err = call(c, scene, "run_on_machine", command="blender.render", thread_id=root,
+                         params={"file": "pointman://asset/5", "frames": "1-10"})
+        assert not err, text
+        rid = int(text.split("Request ")[1].split(":")[0])
+        sha = upload(c, mac, b"the loft, for the DM")
+        out = publish(c, mac, "blender/loft/dm.mp4", [{"role": "video", "sha256": sha, "name": "dm.mp4"}],
+                      kind="video", post={"request_id": rid}, by="scene", caption="Rendered 10 frames")
+        wake = woken(core, ws)
+        assert wake["kind"] == "agent.wake", queue(core, wake)
+        assert f"[{out['message_id']}] job {rid} (blender.render) done: its result, posted as you in DM with @scene" \
+            in said(wake)
+        done(c, mac, wake)
+        # a side thread it follows: its own post there, carrying a job's result (as a node's could, by hand)
+        top = thread(c, james, ch, "Barn", "the barn")["id"]
+        under = c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "the roof", "thread_id": top}).json()
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            me = conn.execute("SELECT id FROM members WHERE handle = 'scene'").fetchone()[0]
+            side = board.post(conn, ch, me, "Rendered the roof", thread_id=top, side_of=under["id"],
+                              meta={"job": {"id": 999, "kind": "blender.render", "for": me}})
+        finally:
+            conn.close()
+        wake = woken(core, ws)
+        assert wake["kind"] == "agent.wake", queue(core, wake)
+        assert f"[{side}] job 999 (blender.render) done" in said(wake)
+
+
 def test_a_failed_split_render_is_said_to_the_agent_that_asked(farm):
     """A render split across machines (splits.py) ends when a part fails: its asker hears, from the machine whose
     part failed, in the render's thread; its parts, done one by one, say nothing."""
