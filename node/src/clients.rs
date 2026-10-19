@@ -4,52 +4,88 @@
 //! - **A node runs any client it has.** Its program is found where a person's own install puts it (PATH, Homebrew,
 //!   ~/.local/bin, Claude's own installer), else in the node's own copy. node-allow.toml has no say: its old
 //!   `clients = [...]` does nothing now, and the node says so when it starts.
-//! - **The node's own copy** is what `pm add codex` installs where there's none: npm's package, with `npm install -g
-//!   --prefix` into `~/.local/share/message-board/clients/<name>`, beside the node's extensions. Never npm's global
-//!   folder: a Homebrew cask's link is there already on a Mac, it can need root, and NixOS's is the read-only store.
-//!   The package is this table's, never core's word. `pm upgrade` moves that copy to npm's newest; `pm remove` takes
-//!   that folder away and nothing else. A client the person installed themselves shows as installed, and is never
-//!   updated or removed from here (health's update does it the way it was installed, when someone asks).
+//! - **The node installs one with nothing else on the machine** (James, thread 13661 [14112]: "everything should be
+//!   fully installable without needing prerequisites"), each from its vendor and checked against the sha-256 they
+//!   publish ([`Source`]): Claude Code is Anthropic's native build, set up by its own `claude install`; Codex CLI is
+//!   OpenAI's release binary; Gemini CLI, only on npm, installs with the node's own Node.js (pinned here), never the
+//!   machine's npm. The node's copies live in `~/.local/share/message-board/clients/<name>`, beside its extensions
+//!   (Claude's in ~/.local/bin, where it updates itself, with a mark there that the node put it). `pm upgrade` moves
+//!   one to its newest; `pm remove` takes away what the node put there and nothing else. A client the person installed
+//!   themselves shows as installed, and is never updated or removed from here (health's update does it the way it was
+//!   installed, when someone asks).
+//! - **On demand:** a spawn or wake for a client the machine hasn't got installs it first ([`ensure`]), and the node
+//!   says it does in its hello ([`INSTALL_KIND`]), so core lets those through rather than refusing them.
 //! - **Core hears which** in the stream's hello and update (`clients`, each `{id, version, how}`), looked at again
-//!   every [`EVERY`] and after an install or removal, so core refuses a spawn or wake for one the node doesn't have,
-//!   saying `pm add <client> --nodes <machine>`. A wake or spawn that reaches the node anyway says the same.
+//!   every [`EVERY`] and at once after an install or removal here, and node health reports again.
 
 use std::io::Read;
 use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
+use serde_json::Value;
 use tracing::{info, warn};
 
 use crate::config;
+use crate::fetch;
 use crate::proto::OfferChange;
 use crate::stream::Stream;
 
-/// A coding client: its name (the agent type, and its program's), npm's package for it, and what it's called.
+/// Where a client comes from when the node installs it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// Anthropic's native build, its sha-256 from their manifest, set up by its own `claude install`: linked from
+    /// ~/.local/bin/claude, and updating itself
+    Native,
+    /// the vendor's release binary on GitHub, checked against the sha-256 GitHub gives it, as the node's own copy
+    Release,
+    /// npm's package, installed with the node's own Node.js, as the node's own copy
+    Npm,
+}
+
+/// A coding client: its name (the agent type, and its program's), npm's package for it (its version's source for
+/// health and the catalogue), what it's called and where the node gets it.
 pub struct Client {
     pub name: &'static str,
     pub npm: &'static str,
     pub label: &'static str,
+    pub source: Source,
 }
 
 /// Every client a node can have (each workspace's catalogue has one entry each, from pointman-ai/pointman-<name>;
 /// tests/fixtures/extensions has a copy).
 pub const CLIENTS: [Client; 3] = [
-    Client { name: "claude", npm: "@anthropic-ai/claude-code", label: "Claude Code" },
-    Client { name: "codex", npm: "@openai/codex", label: "Codex CLI" },
-    Client { name: "gemini", npm: "@google/gemini-cli", label: "Gemini CLI" },
+    Client { name: "claude", npm: "@anthropic-ai/claude-code", label: "Claude Code", source: Source::Native },
+    Client { name: "codex", npm: "@openai/codex", label: "Codex CLI", source: Source::Release },
+    Client { name: "gemini", npm: "@google/gemini-cli", label: "Gemini CLI", source: Source::Npm },
 ];
 
 /// The clients a node runs agents on (wakes.rs, codex.rs): Gemini CLI's agents don't run on nodes yet.
 pub const RUNS: [&str; 2] = ["claude", "codex"];
 
+/// The kind in the node's hello that says a spawn or wake for a client it hasn't got installs it first ([`ensure`]):
+/// no job of its own (as `agent.profile`).
+pub const INSTALL_KIND: &str = "client.install";
+
 /// How often what's installed is looked at again, for a client installed or removed by hand (or by `pm add` here).
 pub const EVERY: Duration = Duration::from_secs(10);
 
-/// How long npm may take to install or update one.
+/// How long npm, or Claude's own installer, may take to install or update one.
 const NPM_WAIT: Duration = Duration::from_secs(900);
+
+/// How long a vendor has to say what its newest is.
+const ASK: Duration = Duration::from_secs(60);
+
+/// Node.js for clients only on npm (Gemini CLI): this version's official build, each sha-256 from its SHASUMS256.txt.
+const NODE_JS: &str = "v24.22.0";
+
+/// The file in the node's copy that says the version of a release binary, and the mark in `clients/claude` that the
+/// node ran Claude's own installer (its version).
+const VERSION: &str = "version";
+const NATIVE: &str = "native";
 
 pub fn named(name: &str) -> Option<&'static Client> {
     CLIENTS.iter().find(|c| c.name == name)
@@ -70,7 +106,89 @@ pub fn dir_in(home: &Path) -> PathBuf {
     home.join(".local/share/message-board/clients")
 }
 
-/// Where a client's program is looked for here.
+/// This machine as Node.js names its builds: `darwin-arm64`.
+fn node_platform() -> Option<&'static str> {
+    Some(match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "darwin-arm64",
+        ("macos", "x86_64") => "darwin-x64",
+        ("linux", "aarch64") => "linux-arm64",
+        ("linux", "x86_64") => "linux-x64",
+        _ => return None,
+    })
+}
+
+/// [`NODE_JS`]'s .tar.gz for this machine, and its sha-256.
+fn node_js() -> Option<(String, &'static str)> {
+    let platform = node_platform()?;
+    let sha = match platform {
+        "darwin-arm64" => "6a9724d9b50a5f22b4816cded441b5a8d9ddae546191a5e5b7efa5a5e2ee26d5",
+        "darwin-x64" => "495e3f273c645f3c4677d438304cdfc701729ea5dec5728f5c8e76a2dece4b91",
+        "linux-arm64" => "b7e7991d5407815adfa74a2a9cd4db683552c8ce32ff4a295c22e972849c3f5d",
+        _ => "28ea0a438de9a13bd7891fd758eee6c7819ee8af5442dfd8d45bd65e56d4228c",
+    };
+    Some((format!("node-{NODE_JS}-{platform}.tar.gz"), sha))
+}
+
+/// This machine as Claude Code's native builds name it (`darwin-arm64`, `linux-x64-musl`), as its install.sh does.
+pub fn claude_platform() -> Option<String> {
+    let base = node_platform()?;
+    let musl = Path::new("/lib/libc.musl-x86_64.so.1").exists() || Path::new("/lib/libc.musl-aarch64.so.1").exists();
+    Some(if base.starts_with("linux") && musl { format!("{base}-musl") } else { base.to_string() })
+}
+
+/// This machine as release binaries on GitHub name it: musl's on Linux, which NixOS runs too.
+pub fn release_triple() -> Option<&'static str> {
+    Some(match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => "aarch64-apple-darwin",
+        ("macos", "x86_64") => "x86_64-apple-darwin",
+        ("linux", "aarch64") => "aarch64-unknown-linux-musl",
+        ("linux", "x86_64") => "x86_64-unknown-linux-musl",
+        _ => return None,
+    })
+}
+
+/// Where the node downloads clients from: each vendor's own, or stand-ins in a folder (tests).
+#[derive(Clone, Debug, Default)]
+pub struct Sources {
+    /// Anthropic's releases of Claude Code's native build: `<claude>/latest`, `<claude>/<v>/manifest.json` and
+    /// `<claude>/<v>/<platform>/claude`
+    pub claude: String,
+    /// OpenAI's latest Codex CLI release, as GitHub's API gives it: its assets, each with its sha-256
+    pub codex: String,
+    /// The node's own Node.js: its .tar.gz and the sha-256 it must have
+    pub node: Option<(String, String)>,
+}
+
+impl Sources {
+    /// The vendors'.
+    pub fn vendors() -> Sources {
+        Sources {
+            claude: "https://downloads.claude.ai/claude-code-releases".into(),
+            codex: "https://api.github.com/repos/openai/codex/releases/latest".into(),
+            node: node_js().map(|(file, sha)| (format!("https://nodejs.org/dist/{NODE_JS}/{file}"), sha.into())),
+        }
+    }
+
+    /// Stand-ins in `dir` (tests): `claude/` laid out as Anthropic's, `codex.json` as GitHub's answer, and
+    /// `node.tar.gz` with its sha-256 in `node.tar.gz.sha256`.
+    pub fn stand_ins(dir: &Path) -> Sources {
+        let url = |p: &str| format!("file://{}", dir.join(p).display());
+        let sha = std::fs::read_to_string(dir.join("node.tar.gz.sha256")).ok().map(|s| s.trim().to_string());
+        Sources { claude: url("claude"), codex: url("codex.json"), node: sha.map(|s| (url("node.tar.gz"), s)) }
+    }
+
+    /// This node's: `$POINTMAN_CLIENT_SOURCES`'s stand-ins when it's set, else the vendors' unless `tests` (where
+    /// clients are looked for only in a test's folder, and nothing is downloaded).
+    fn here(tests: bool) -> Sources {
+        match config::env("CLIENT_SOURCES") {
+            Some(dir) => Sources::stand_ins(&config::expand(Path::new(&dir))),
+            None if tests => Sources::default(),
+            None => Sources::vendors(),
+        }
+    }
+}
+
+/// Where a client's program is looked for here, and where it's installed from.
 #[derive(Clone, Debug)]
 pub struct Search {
     /// PATH's folders, first.
@@ -82,6 +200,8 @@ pub struct Search {
     pub claude: Option<PathBuf>,
     /// The node's own copies (`<dir>/<name>/bin/<name>`), after the person's own.
     pub dir: PathBuf,
+    /// Where the node downloads a client it installs.
+    pub sources: Sources,
 }
 
 impl Search {
@@ -99,24 +219,47 @@ impl Search {
             dir: dir_in(&home),
             home,
             claude,
+            sources: Sources::here(false),
         }
     }
 
     /// The clients the node has its own copy of, by name.
     pub fn ours_here(&self) -> Vec<&'static str> {
-        CLIENTS.iter().filter(|c| self.ours(c.name).is_file()).map(|c| c.name).collect()
+        let has = |c: &Client| self.ours(c.name).is_file() || (c.source == Source::Native && self.native_ours());
+        CLIENTS.iter().filter(|c| has(c)).map(|c| c.name).collect()
     }
 
     /// Only programs in `dir` (`--health-tools`, tests): no PATH, no usual places, and the node's copies in
-    /// `home`'s folder. The claude the node was given still counts.
+    /// `home`'s folder. The claude the node was given still counts. Nothing is downloaded but from
+    /// `$POINTMAN_CLIENT_SOURCES`'s stand-ins.
     pub fn only(dir: PathBuf, claude: Option<PathBuf>) -> Search {
         let home = config::home();
-        Search { path: vec![dir], usual: vec![], dir: dir_in(&home), home, claude }
+        Search { path: vec![dir], usual: vec![], dir: dir_in(&home), home, claude, sources: Sources::here(true) }
     }
 
     /// The node's own copy of a client's program, whether or not it's there.
     pub fn ours(&self, name: &str) -> PathBuf {
         self.dir.join(name).join("bin").join(name)
+    }
+
+    /// Where Claude's own installer links its native build.
+    pub fn native_link(&self) -> PathBuf {
+        self.home.join(".local/bin/claude")
+    }
+
+    /// Where Claude's own installer keeps its native builds.
+    fn native_builds(&self) -> PathBuf {
+        self.home.join(".local/share/claude")
+    }
+
+    /// The node's own Node.js and other runtimes: `runtimes/` beside its clients.
+    pub fn runtimes(&self) -> PathBuf {
+        self.dir.parent().unwrap_or(&self.dir).join("runtimes")
+    }
+
+    /// Whether the node ran Claude's own installer here (its mark), and its native build is still there.
+    fn native_ours(&self) -> bool {
+        self.dir.join("claude").join(NATIVE).is_file() && self.native_link().is_file()
     }
 
     /// A client's program here: the one the node was given, the person's own, else the node's copy.
@@ -125,25 +268,23 @@ impl Search {
         let mut places: Vec<PathBuf> = given.into_iter().collect();
         places.extend(self.path.iter().chain(&self.usual).map(|d| d.join(name)));
         if name == "claude" {
+            if self.native_ours() {
+                places.push(self.native_link()); // the native build the node installed, whatever PATH is
+            }
             places.push(self.home.join(".claude/local/claude")); // Claude's own installer, before it moved
         }
         places.push(self.ours(name));
         places.into_iter().find(|p| p.is_file())
     }
 
-    /// Whether a program found is the node's own copy.
+    /// Whether a program found is the node's own copy: in its folder, or the native build of Claude's that it
+    /// installed.
     pub fn is_ours(&self, path: &Path) -> bool {
-        path.starts_with(&self.dir)
-    }
-
-    /// npm, on PATH or in the usual places, or (with those) NixOS's profiles, as sessions' PATH has them.
-    fn npm(&self) -> Option<PathBuf> {
-        let nix: Vec<PathBuf> = if self.usual.is_empty() {
-            vec![]
-        } else {
-            crate::wakes::session_path().split(':').map(PathBuf::from).collect()
-        };
-        self.path.iter().chain(&self.usual).chain(&nix).map(|d| d.join("npm")).find(|p| p.is_file())
+        let real = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        if path.starts_with(&self.dir) || real(path).starts_with(real(&self.dir)) {
+            return true;
+        }
+        self.native_ours() && real(path).starts_with(real(&self.native_builds()))
     }
 }
 
@@ -151,7 +292,8 @@ impl Search {
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Installed {
     pub id: String,
-    /// npm's version, read from its package.json without starting it; "" when it wasn't from npm.
+    /// Its version: the node's copy's, else npm's read from its package.json without starting it; "" when it can't
+    /// be told that way.
     pub version: String,
     /// `pointman` for the node's own copy; else how the person installed it: npm, cask, formula, native, nix, other.
     pub how: String,
@@ -163,9 +305,12 @@ pub fn installed(search: &Search) -> Vec<Installed> {
         .iter()
         .filter_map(|c| {
             let path = search.find(c.name)?;
-            let how = if search.is_ours(&path) { "pointman" } else { crate::health::clients::installed_how(&path).0 };
-            let version = crate::health::clients::npm_version(&path, c.npm).unwrap_or_default();
-            Some(Installed { id: c.name.into(), version, how: how.into() })
+            let (how, version) = if search.is_ours(&path) {
+                ("pointman", our_version(search, c))
+            } else {
+                (crate::health::clients::installed_how(&path).0, crate::health::clients::npm_version(&path, c.npm))
+            };
+            Some(Installed { id: c.name.into(), version: version.unwrap_or_default(), how: how.into() })
         })
         .collect()
 }
@@ -179,6 +324,15 @@ pub fn how_said(how: &str) -> &'static str {
         "native" => "Claude's own installer",
         "nix" => "nix",
         _ => "installed by hand",
+    }
+}
+
+/// Where the node's own copy of a client came from, said: health shows it beside its version.
+pub fn source_said(c: &Client) -> &'static str {
+    match c.source {
+        Source::Native => "Anthropic's native build, installed by the node",
+        Source::Release => "OpenAI's release build, installed by the node",
+        Source::Npm => "npm on the node's own Node.js, installed by the node",
     }
 }
 
@@ -198,6 +352,26 @@ pub fn check(search: &Search, name: &str, machine: &str) -> Result<PathBuf, Stri
     search
         .find(name)
         .ok_or_else(|| format!("{} isn't installed on {machine}: {}", label(name), add_hint(name, machine)))
+}
+
+/// A wake's or spawn's client, installed first when the machine hasn't got it (James, thread 13661 [14112]; loupe's
+/// [14113]: on demand, so nothing is downloaded that isn't used): its program, and what installing it said, if it
+/// was. One at a time with any other install of it; one that came in the meantime is used.
+pub fn ensure(search: &Search, name: &str, machine: &str) -> Result<(PathBuf, Option<String>), String> {
+    match check(search, name, machine) {
+        Ok(p) => return Ok((p, None)),
+        Err(e) if !RUNS.contains(&name) => return Err(e),
+        Err(_) => {}
+    }
+    let c = named(name).ok_or_else(|| format!("no client {name:?}: claude, codex or gemini"))?;
+    let _one = Lock::take(&search.dir, name)?;
+    if let Some(p) = search.find(name) {
+        return Ok((p, None));
+    }
+    let said = install_locked(search, c, machine)?;
+    let p = search.find(name).ok_or_else(|| format!("{said}, but the node doesn't find it"))?;
+    info!("{said}: installed for an agent that runs on it");
+    Ok((p, Some(said)))
 }
 
 /// One install or removal at a time per client, the CLI's and the node's job alike: an exclusive lock on
@@ -229,18 +403,54 @@ impl Drop for Lock {
     }
 }
 
-/// npm's version of the node's own copy, if there is one.
+/// The version of the node's own copy, if there is one: a native build's from where its link goes
+/// (`~/.local/share/claude/versions/2.1.303`), a release binary's from the file beside it, npm's from its package.json
+/// (a copy from npm before the node had its own Node.js too).
 fn our_version(search: &Search, c: &Client) -> Option<String> {
+    if c.source == Source::Native && search.native_ours() {
+        let real = std::fs::canonicalize(search.native_link()).ok()?;
+        return real.file_name().map(|v| v.to_string_lossy().into_owned());
+    }
     let ours = search.ours(c.name);
-    ours.is_file().then(|| crate::health::clients::npm_version(&ours, c.npm)).flatten()
+    if !ours.is_file() {
+        return None;
+    }
+    let written = std::fs::read_to_string(search.dir.join(c.name).join(VERSION)).ok();
+    written.map(|v| v.trim().to_string()).or_else(|| crate::health::clients::npm_version(&ours, c.npm))
 }
 
-/// `pm add <client>` on this machine, or core's `extension.install` of one: the node's own copy from npm (the newest),
-/// unless the person has one of their own, which is left as it is. Installed again, it's updated. What to say.
+/// Whether a vendor's word for its newest is a version: `2.1.303`.
+fn is_version(v: &str) -> bool {
+    let mut parts = v.split('.');
+    let num = |p: Option<&str>| p.is_some_and(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit()));
+    num(parts.next())
+        && num(parts.next())
+        && parts.next().is_some_and(|p| p.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        && v.len() <= 64
+        && v.chars().all(|c| c.is_ascii_alphanumeric() || ".-+".contains(c))
+}
+
+/// What an install says: installed, up to date, or from one version to another.
+fn said(c: &Client, machine: &str, before: Option<String>, after: Option<String>, from: &str) -> String {
+    let v = |v: &Option<String>| v.clone().unwrap_or_else(|| "?".into());
+    match before {
+        None => format!("{} {} installed on {machine}, {from}", c.label, v(&after)),
+        Some(_) if before == after => format!("{} {} on {machine}: up to date", c.label, v(&after)),
+        Some(_) => format!("{} {} → {} on {machine}", c.label, v(&before), v(&after)),
+    }
+}
+
+/// `pm add <client>` on this machine, or core's `extension.install` of one: the node's own copy, the newest from its
+/// vendor, unless the person has one of their own, which is left as it is. Installed again, it's updated. What to say.
 pub fn install(search: &Search, name: &str, machine: &str) -> Result<String, String> {
     let c = named(name).ok_or_else(|| format!("no client {name:?}: claude, codex or gemini"))?;
     let _one = Lock::take(&search.dir, name)?;
-    if let Some(theirs) = search.find(name).filter(|p| !search.is_ours(p)) {
+    install_locked(search, c, machine)
+}
+
+/// [`install`], its lock held.
+fn install_locked(search: &Search, c: &Client, machine: &str) -> Result<String, String> {
+    if let Some(theirs) = search.find(c.name).filter(|p| !search.is_ours(p)) {
         let how = crate::health::clients::installed_how(&theirs).0;
         return Ok(format!(
             "{} is on {machine} already ({}, {}): it's yours, so it's left as it is",
@@ -249,27 +459,148 @@ pub fn install(search: &Search, name: &str, machine: &str) -> Result<String, Str
             tilde(&theirs, &search.home)
         ));
     }
-    let npm = search.npm().ok_or_else(|| {
-        format!(
-            "{} installs with npm, and {machine} has no npm: install Node.js there, or {} yourself",
-            c.label, c.label
-        )
-    })?;
+    let said = match c.source {
+        Source::Native => native(search, c, machine),
+        Source::Release => release(search, c, machine),
+        Source::Npm => npm(search, c, machine),
+    }?;
+    changed();
+    Ok(said)
+}
+
+/// Claude Code's native build, as Anthropic's install.sh gets it: the newest version, its sha-256 from that version's
+/// manifest, the build checked against it, then its own `claude install latest`, which puts it in
+/// ~/.local/share/claude and links ~/.local/bin/claude (and keeps it up to date from then on).
+fn native(search: &Search, c: &Client, machine: &str) -> Result<String, String> {
+    let cant = |e: String| format!("{} couldn't be downloaded on {machine}: {e}", c.label);
+    let platform =
+        claude_platform().ok_or_else(|| cant("Anthropic has no build of it for this kind of machine".into()))?;
+    let base = search.sources.claude.trim_end_matches('/');
+    if base.is_empty() {
+        return Err(cant("this node has nowhere to download it from".into()));
+    }
+    let latest = fetch::get(&format!("{base}/latest"), ASK).map_err(cant)?;
+    let latest = String::from_utf8_lossy(&latest).trim().to_string();
+    if !is_version(&latest) {
+        return Err(cant(format!("{base}/latest didn't say a version")));
+    }
     let before = our_version(search, c);
-    let prefix = search.dir.join(name);
-    let mut argv = vec![npm.to_string_lossy().into_owned()];
+    let link = search.native_link();
+    if before.as_deref() == Some(latest.as_str()) {
+        return Ok(said(c, machine, before.clone(), before, ""));
+    }
+    let manifest = fetch::get(&format!("{base}/{latest}/manifest.json"), ASK).map_err(cant)?;
+    let manifest: Value = serde_json::from_slice(&manifest).map_err(|e| cant(format!("its manifest: {e}")))?;
+    let sha = manifest["platforms"][&platform]["checksum"]
+        .as_str()
+        .filter(|s| s.len() == 64 && s.chars().all(|c| c.is_ascii_hexdigit()))
+        .ok_or_else(|| cant(format!("its manifest has no sha-256 for {platform}")))?;
+    let folder = search.dir.join(c.name);
+    let build = folder.join(format!("claude-{latest}-{platform}"));
+    fetch::save_checked(&format!("{base}/{latest}/{platform}/claude"), sha, &build, fetch::WAIT).map_err(cant)?;
+    let argv = [build.to_string_lossy().into_owned(), "install".into(), "latest".into()];
+    let ran = run(&argv, &run_path(None), search, NPM_WAIT);
+    let _ = std::fs::remove_file(&build);
+    ran.map_err(|e| format!("Claude Code's installer (`claude install`) failed on {machine}: {e}"))?;
+    if !link.is_file() {
+        return Err(format!(
+            "Claude Code's installer ran on {machine}, but there's no {} to run",
+            tilde(&link, &search.home)
+        ));
+    }
+    std::fs::write(folder.join(NATIVE), &latest).map_err(|e| format!("marking it as the node's: {e}"))?;
+    let after = our_version(search, c);
+    Ok(said(c, machine, before, after, &format!("Anthropic's native build, in {}", tilde(&link, &search.home))))
+}
+
+/// A release binary from GitHub (Codex CLI's): the latest release's `<name>-<triple>.tar.gz`, checked against the
+/// sha-256 GitHub gives it, its program as the node's copy and its version beside it.
+fn release(search: &Search, c: &Client, machine: &str) -> Result<String, String> {
+    let cant = |e: String| format!("{} couldn't be downloaded on {machine}: {e}", c.label);
+    let triple =
+        release_triple().ok_or_else(|| cant("its vendor has no build of it for this kind of machine".into()))?;
+    if search.sources.codex.is_empty() {
+        return Err(cant("this node has nowhere to download it from".into()));
+    }
+    let answer = fetch::get(&search.sources.codex, ASK).map_err(cant)?;
+    let answer: Value = serde_json::from_slice(&answer).map_err(|e| cant(format!("GitHub's answer: {e}")))?;
+    let tag = answer["tag_name"].as_str().unwrap_or_default();
+    let version = tag.rsplit_once('v').map_or(tag, |(_, v)| v); // rust-v0.163.0
+    if !is_version(version) {
+        return Err(cant(format!("its latest release ({tag:?}) doesn't name a version")));
+    }
+    let before = our_version(search, c);
+    let ours = search.ours(c.name);
+    if before.as_deref() == Some(version) && ours.is_file() {
+        return Ok(said(c, machine, before.clone(), before, ""));
+    }
+    let file = format!("{}-{triple}.tar.gz", c.name);
+    let asset = answer["assets"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .find(|a| a["name"] == file.as_str())
+        .ok_or_else(|| cant(format!("its release {tag} has no {file}")))?;
+    let url = asset["browser_download_url"].as_str().ok_or_else(|| cant(format!("GitHub gives no link to {file}")))?;
+    let sha = asset["digest"]
+        .as_str()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .ok_or_else(|| cant(format!("GitHub gives no sha-256 for {file}, so it isn't used")))?;
+    let tgz = fetch::get_checked(url, sha, fetch::WAIT).map_err(cant)?;
+    fetch::unpack_file(&tgz, &format!("{}-{triple}", c.name), &ours).map_err(cant)?;
+    std::fs::write(search.dir.join(c.name).join(VERSION), version).map_err(|e| format!("its version: {e}"))?;
+    let after = our_version(search, c);
+    let at = tilde(&search.dir.join(c.name), &search.home);
+    Ok(said(c, machine, before, after, &format!("OpenAI's release build, in {at}")))
+}
+
+/// The node's own Node.js ([`NODE_JS`]), for clients only on npm: downloaded and checked the first time one needs
+/// it, into `runtimes/`. Its folder.
+pub fn own_node(search: &Search) -> Result<PathBuf, String> {
+    let (url, sha) = search.sources.node.clone().ok_or("this node has nowhere to download Node.js from")?;
+    let name = url.rsplit('/').next().unwrap_or("node").trim_end_matches(".tar.gz").to_string();
+    let (runtimes, at) = (search.runtimes(), search.runtimes().join(&name));
+    if at.join("bin/node").is_file() && at.join("bin/npm").exists() {
+        return Ok(at);
+    }
+    let tgz = fetch::get_checked(&url, &sha, fetch::WAIT)?;
+    let new = runtimes.join(format!(".{name}.new-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&new);
+    let unpacked = fetch::unpack_all(&tgz, &new, 1).and_then(|()| {
+        if new.join("bin/node").is_file() && new.join("bin/npm").exists() {
+            Ok(())
+        } else {
+            Err(format!("{name}.tar.gz has no bin/node and bin/npm"))
+        }
+    });
+    if let Err(e) = unpacked {
+        let _ = std::fs::remove_dir_all(&new);
+        return Err(e);
+    }
+    let _ = std::fs::remove_dir_all(&at);
+    std::fs::rename(&new, &at).map_err(|e| format!("moving it to {}: {e}", at.display()))?;
+    info!("Node.js {NODE_JS} is the node's own now, in {}", at.display());
+    Ok(at)
+}
+
+/// npm's package (Gemini CLI's), the newest, with the node's own Node.js: `npm install -g --prefix` into the
+/// node's folder, never npm's global one (a Homebrew cask's link is there already on a Mac, it can need root, and
+/// NixOS's is the read-only store), and never the machine's own npm.
+fn npm(search: &Search, c: &Client, machine: &str) -> Result<String, String> {
+    let node = own_node(search)
+        .map_err(|e| format!("{} needs Node.js, which the node brings, and it couldn't on {machine}: {e}", c.label))?;
+    let bin = node.join("bin");
+    let before = our_version(search, c);
+    let prefix = search.dir.join(c.name);
+    let mut argv = vec![bin.join("npm").to_string_lossy().into_owned()];
     argv.extend(["install", "--global", "--prefix"].map(String::from));
     argv.push(prefix.to_string_lossy().into_owned());
     argv.extend(["--no-fund", "--no-audit", "--loglevel=error"].map(String::from));
     argv.push(format!("{}@latest", c.npm));
-    // npm's own folder first, so its `#!/usr/bin/env node` finds the node beside it
-    let path = std::iter::once(npm.parent().unwrap_or(Path::new("/")).display().to_string())
-        .chain(std::env::var("PATH").ok())
-        .chain([crate::wakes::session_path()])
-        .collect::<Vec<_>>()
-        .join(":");
-    run(&argv, &path, NPM_WAIT).map_err(|e| format!("`npm install {}` failed on {machine}: {e}", c.npm))?;
-    let ours = search.ours(name);
+    // its own Node.js first, so npm's `#!/usr/bin/env node` and packages' scripts find it and no other
+    run(&argv, &run_path(Some(&bin)), search, NPM_WAIT)
+        .map_err(|e| format!("`npm install {}` failed on {machine}: {e}", c.npm))?;
+    let ours = search.ours(c.name);
     if !ours.is_file() {
         return Err(format!(
             "npm installed {} on {machine}, but there's no {} to run",
@@ -277,41 +608,50 @@ pub fn install(search: &Search, name: &str, machine: &str) -> Result<String, Str
             tilde(&ours, &search.home)
         ));
     }
-    let v = |v: &Option<String>| v.clone().unwrap_or_else(|| "?".into());
+    let _ = std::fs::remove_file(prefix.join(VERSION)); // npm's package.json says it
     let after = our_version(search, c);
-    Ok(match before {
-        None => format!("{} {} installed on {machine}, in {}", c.label, v(&after), tilde(&prefix, &search.home)),
-        Some(_) if before == after => format!("{} {} on {machine}: up to date", c.label, v(&after)),
-        Some(_) => format!("{} {} → {} on {machine}", c.label, v(&before), v(&after)),
-    })
+    let at = tilde(&prefix, &search.home);
+    Ok(said(c, machine, before, after, &format!("from npm with the node's own Node.js, in {at}")))
 }
 
-/// `pm upgrade` of the node's own copy: npm's newest. One the person installed is theirs to update. What to say.
+/// `pm upgrade` of the node's own copy: its vendor's newest. One the person installed is theirs to update. What to
+/// say.
 pub fn upgrade(search: &Search, name: &str, machine: &str) -> Result<String, String> {
     let c = named(name).ok_or_else(|| format!("no client {name:?}: claude, codex or gemini"))?;
-    if !search.ours(name).is_file() {
-        return match search.find(name) {
-            Some(theirs) => Ok(format!(
-                "{} on {machine} is yours ({}, {}): left as it is",
-                c.label,
-                how_said(crate::health::clients::installed_how(&theirs).0),
-                tilde(&theirs, &search.home)
-            )),
-            None => Err(format!("{} isn't installed on {machine}: {}", c.label, add_hint(name, machine))),
-        };
+    match search.find(name) {
+        Some(p) if search.is_ours(&p) => install(search, name, machine),
+        Some(theirs) => Ok(format!(
+            "{} on {machine} is yours ({}, {}): left as it is",
+            c.label,
+            how_said(crate::health::clients::installed_how(&theirs).0),
+            tilde(&theirs, &search.home)
+        )),
+        None => Err(format!("{} isn't installed on {machine}: {}", c.label, add_hint(name, machine))),
     }
-    install(search, name, machine)
 }
 
-/// `pm remove <client>`, or core's `extension.remove` of one: the node's own copy taken away, its whole folder. One
-/// the person installed stays. What to say.
+/// `pm remove <client>`, or core's `extension.remove` of one: what the node put there taken away (its folder; for
+/// Claude Code, the native build its installer linked, but never ~/.claude, its settings and sign-in). One the person
+/// installed stays. What to say.
 pub fn remove(search: &Search, name: &str, machine: &str) -> Result<String, String> {
     let c = named(name).ok_or_else(|| format!("no client {name:?}: claude, codex or gemini"))?;
     let _one = Lock::take(&search.dir, name)?;
     let folder = search.dir.join(name);
-    let had = folder.exists();
-    if had {
+    let mut had = folder.exists();
+    if c.source == Source::Native && search.native_ours() {
+        let link = search.native_link();
+        std::fs::remove_file(&link).map_err(|e| format!("removing {}: {e}", link.display()))?;
+        let builds = search.native_builds().join("versions");
+        if builds.exists() {
+            std::fs::remove_dir_all(&builds).map_err(|e| format!("removing {}: {e}", builds.display()))?;
+        }
+        had = true;
+    }
+    if folder.exists() {
         std::fs::remove_dir_all(&folder).map_err(|e| format!("removing {}: {e}", folder.display()))?;
+    }
+    if had {
+        changed();
     }
     let theirs = search.find(name).map(|p| {
         let how = how_said(crate::health::clients::installed_how(&p).0);
@@ -323,6 +663,22 @@ pub fn remove(search: &Search, name: &str, machine: &str) -> Result<String, Stri
         (false, Some(t)) => format!("{} on {machine} is yours ({t}): `pm add` didn't install it, so it stays", c.label),
         (false, None) => format!("{} isn't on {machine}", c.label),
     })
+}
+
+/// Each install or removal here, counted: what's installed is looked at again at once ([`follow`]), and node health
+/// reports again (health/report.rs).
+fn installs() -> &'static tokio::sync::watch::Sender<u64> {
+    static SENDER: OnceLock<tokio::sync::watch::Sender<u64>> = OnceLock::new();
+    SENDER.get_or_init(|| tokio::sync::watch::channel(0).0)
+}
+
+fn changed() {
+    installs().send_modify(|n| *n += 1);
+}
+
+/// What hears of each install or removal here.
+pub fn watch_installs() -> tokio::sync::watch::Receiver<u64> {
+    installs().subscribe()
 }
 
 /// Tells core what's installed now, when that's changed since it last heard (looked at off the runtime's threads).
@@ -345,22 +701,42 @@ pub async fn refresh(stream: &Stream, search: &Search) -> bool {
     true
 }
 
-/// Looks again every [`EVERY`] for as long as the node runs, for a client installed or removed by hand.
+/// Looks again every [`EVERY`] for as long as the node runs, for a client installed or removed by hand, and at once
+/// after one installed or removed here (a spawn's or wake's, [`ensure`]).
 pub fn follow(stream: std::sync::Arc<Stream>, search: Search) {
+    let mut installs = watch_installs();
     tokio::spawn(async move {
         loop {
-            tokio::time::sleep(EVERY).await;
+            tokio::select! {
+                _ = tokio::time::sleep(EVERY) => {}
+                _ = installs.changed() => {}
+            }
             refresh(&stream, &search).await;
         }
     });
 }
 
-/// A program run with `path` as its PATH, its output kept, for at most `timeout`. Its last lines when it fails.
-fn run(argv: &[String], path: &str, timeout: Duration) -> Result<(), String> {
+/// The PATH an installer runs with: `first`, then the node's, then sessions'.
+fn run_path(first: Option<&Path>) -> String {
+    first
+        .map(|p| p.display().to_string())
+        .into_iter()
+        .chain(std::env::var("PATH").ok())
+        .chain([crate::wakes::session_path()])
+        .collect::<Vec<_>>()
+        .join(":")
+}
+
+/// An installer run with `path` as its PATH and `search`'s home as its HOME, in the node's own clients folder (never
+/// the node's working folder, whose `.npmrc` npm would read, and which may be gone), its output kept, for at most
+/// `timeout`. Its last lines when it fails.
+fn run(argv: &[String], path: &str, search: &Search, timeout: Duration) -> Result<(), String> {
     let (program, args) = argv.split_first().ok_or("nothing to run")?;
     let mut child = Command::new(program)
         .args(args)
         .env("PATH", path)
+        .env("HOME", &search.home)
+        .current_dir(&search.dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -403,40 +779,99 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     use super::*;
+    use crate::fetch::tests::tar_gz;
 
-    /// A scratch home with nothing on PATH, and a fake npm that installs a package as npm would: its package.json
-    /// (with the version in `<home>/npm-version`) and its program linked into `<prefix>/bin`.
-    fn scratch(tag: &str) -> Search {
-        let home = std::env::temp_dir().join(format!("mbn-clients-{}-{tag}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        std::fs::create_dir_all(home.join("npmbin")).unwrap();
-        let npm = home.join("npmbin/npm");
-        std::fs::write(
-            &npm,
-            r#"#!/bin/sh
-# install --global --prefix <prefix> ... <pkg>@latest
-echo "$@" >> "$(dirname "$0")/calls"
+    /// npm as the node uses it, in the node's own Node.js: `install --global --prefix <prefix> ... <pkg>@latest` puts
+    /// the package's package.json (with the version in `~/npm/version`) and its program linked into `<prefix>/bin`.
+    /// Its calls, and which `node` it found, go in `~/npm/`.
+    const NPM: &str = r#"#!/bin/sh
+echo "$@" >> "$HOME/npm/calls"
+command -v node >> "$HOME/npm/which-node"
 prefix="$4"; for a in "$@"; do pkg="$a"; done; pkg="${pkg%@latest}"
-[ -f "$(dirname "$0")/fail" ] && { echo "npm ERR! 404 Not Found - $pkg" >&2; exit 1; }
-name=$(cat "$(dirname "$0")/bin-name")
+[ -f "$HOME/npm/fail" ] && { echo "npm ERR! 404 Not Found - $pkg" >&2; exit 1; }
+name=$(cat "$HOME/npm/bin-name")
 mkdir -p "$prefix/lib/node_modules/$pkg" "$prefix/bin"
-printf '{"version": "%s"}' "$(cat "$(dirname "$0")/version")" > "$prefix/lib/node_modules/$pkg/package.json"
+printf '{"version": "%s"}' "$(cat "$HOME/npm/version")" > "$prefix/lib/node_modules/$pkg/package.json"
 printf '#!/bin/sh\necho fake\n' > "$prefix/lib/node_modules/$pkg/cli.js"
 chmod +x "$prefix/lib/node_modules/$pkg/cli.js"
 ln -sf "../lib/node_modules/$pkg/cli.js" "$prefix/bin/$name"
-"#,
+"#;
+
+    /// Claude Code's native build as far as the node uses it: `install latest` puts it in
+    /// `~/.local/share/claude/versions/<v>` and links `~/.local/bin/claude`, as its own installer does. Its calls go in
+    /// `~/claude-calls`; with `~/claude-fails` it fails as an installer would.
+    fn claude_build(version: &str) -> String {
+        format!(
+            r#"#!/bin/sh
+echo "$@" >> "$HOME/claude-calls"
+[ -f "$HOME/claude-fails" ] && {{ echo "Setting up Claude Code..."; echo "error: no space left on device" >&2; exit 1; }}
+mkdir -p "$HOME/.local/share/claude/versions" "$HOME/.local/bin"
+cp "$0" "$HOME/.local/share/claude/versions/{version}"
+ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
+"#
         )
-        .unwrap();
-        std::fs::set_permissions(&npm, std::fs::Permissions::from_mode(0o755)).unwrap();
-        std::fs::write(home.join("npmbin/version"), "0.150.0").unwrap();
-        std::fs::write(home.join("npmbin/bin-name"), "codex").unwrap();
-        Search {
+    }
+
+    fn executable(path: &Path, body: &str) {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, body).unwrap();
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// A scratch home with nothing on PATH, and the vendors' downloads as stand-ins in `<home>/sources`: Codex CLI's
+    /// release 0.150.0, Claude Code's native 2.1.300, and a Node.js whose npm is [`NPM`].
+    fn scratch(tag: &str) -> Search {
+        let home = std::env::temp_dir().join(format!("mbn-clients-{}-{tag}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(home.join("npm")).unwrap();
+        std::fs::write(home.join("npm/version"), "0.62.0").unwrap();
+        std::fs::write(home.join("npm/bin-name"), "gemini").unwrap();
+        let sources = home.join("sources");
+        std::fs::create_dir_all(&sources).unwrap();
+        let node =
+            tar_gz(&[("node-v24/bin/node", b"#!/bin/sh\n", 0o755), ("node-v24/bin/npm", NPM.as_bytes(), 0o755)], &[]);
+        std::fs::write(sources.join("node.tar.gz"), &node).unwrap();
+        std::fs::write(sources.join("node.tar.gz.sha256"), fetch::sha256_hex(&node)).unwrap();
+        let s = Search {
             path: vec![home.join("bin")],
-            usual: vec![home.join("npmbin")],
+            usual: vec![],
             dir: dir_in(&home),
+            sources: Sources::stand_ins(&sources),
             home,
             claude: None,
-        }
+        };
+        codex_release(&s, "0.150.0");
+        claude_release(&s, "2.1.300");
+        s
+    }
+
+    /// Codex CLI's latest release on GitHub: `version`, its build for this machine, and GitHub's sha-256 of it.
+    fn codex_release(s: &Search, version: &str) {
+        let triple = release_triple().unwrap();
+        let tgz = tar_gz(
+            &[(&format!("codex-{triple}"), format!("#!/bin/sh\necho codex {version}\n").as_bytes(), 0o755)],
+            &[],
+        );
+        let file = s.home.join(format!("sources/codex-{version}.tar.gz"));
+        std::fs::write(&file, &tgz).unwrap();
+        let answer = json!({"tag_name": format!("rust-v{version}"), "assets": [
+            {"name": "codex-other.tar.gz", "browser_download_url": "file:///nowhere", "digest": "sha256:00"},
+            {"name": format!("codex-{triple}.tar.gz"), "browser_download_url": format!("file://{}", file.display()),
+             "digest": format!("sha256:{}", fetch::sha256_hex(&tgz))}]});
+        std::fs::write(s.home.join("sources/codex.json"), answer.to_string()).unwrap();
+    }
+
+    /// Claude Code's newest native build, as Anthropic's releases folder has it: `latest`, its manifest with the
+    /// sha-256s, and the build for this machine.
+    fn claude_release(s: &Search, version: &str) {
+        let platform = claude_platform().unwrap();
+        let base = s.home.join("sources/claude");
+        let build = claude_build(version);
+        executable(&base.join(version).join(&platform).join("claude"), &build);
+        let manifest = json!({"version": version, "platforms": {
+            "win32-x64": {"checksum": "0".repeat(64)}, platform: {"checksum": fetch::sha256_hex(build.as_bytes())}}});
+        std::fs::write(base.join(version).join("manifest.json"), manifest.to_string()).unwrap();
+        std::fs::write(base.join("latest"), format!("{version}\n")).unwrap();
     }
 
     /// A person's own install: `bin/<name>` linked to a Homebrew cask's program.
@@ -450,12 +885,14 @@ ln -sf "../lib/node_modules/$pkg/cli.js" "$prefix/bin/$name"
         at
     }
 
-    fn calls(s: &Search) -> String {
-        std::fs::read_to_string(s.home.join("npmbin/calls")).unwrap_or_default()
+    fn read(s: &Search, file: &str) -> String {
+        std::fs::read_to_string(s.home.join(file)).unwrap_or_default()
     }
 
+    use serde_json::json;
+
     #[test]
-    fn the_node_installs_its_own_copy_from_npm_and_reports_it() {
+    fn the_node_installs_codex_from_openai_s_release_and_reports_it() {
         let s = scratch("install");
         assert_eq!(installed(&s), [], "nothing here yet");
         assert_eq!(
@@ -463,31 +900,118 @@ ln -sf "../lib/node_modules/$pkg/cli.js" "$prefix/bin/$name"
             "Codex CLI isn't installed on nixos: `pm add codex --nodes nixos` installs it"
         );
         let said = install(&s, "codex", "nixos").unwrap();
-        assert_eq!(said, "Codex CLI 0.150.0 installed on nixos, in ~/.local/share/message-board/clients/codex");
-        let prefix = s.dir.join("codex");
         assert_eq!(
-            calls(&s).trim(),
-            format!(
-                "install --global --prefix {} --no-fund --no-audit --loglevel=error @openai/codex@latest",
-                prefix.display()
-            )
+            said,
+            "Codex CLI 0.150.0 installed on nixos, OpenAI's release build, in ~/.local/share/message-board/clients/codex"
         );
-        // found, and core hears it's the node's own, with npm's version
+        // the release's program, as the node's own copy
+        assert_eq!(std::fs::read_to_string(s.ours("codex")).unwrap(), "#!/bin/sh\necho codex 0.150.0\n");
         assert_eq!(check(&s, "codex", "nixos").unwrap(), s.ours("codex"));
         assert_eq!(
             installed(&s),
             [Installed { id: "codex".into(), version: "0.150.0".into(), how: "pointman".into() }]
         );
-        // again: npm's newest, said as a move
-        std::fs::write(s.home.join("npmbin/version"), "0.154.0").unwrap();
+        assert_eq!(s.ours_here(), ["codex"]);
+        // again: the newest release, said as a move
+        codex_release(&s, "0.154.0");
         assert_eq!(upgrade(&s, "codex", "nixos").unwrap(), "Codex CLI 0.150.0 → 0.154.0 on nixos");
+        // up to date: nothing downloaded (its build is gone, and isn't asked for)
+        std::fs::remove_file(s.home.join("sources/codex-0.154.0.tar.gz")).unwrap();
         assert_eq!(install(&s, "codex", "nixos").unwrap(), "Codex CLI 0.154.0 on nixos: up to date");
         // removed: its whole folder, and nothing else
         assert_eq!(remove(&s, "codex", "nixos").unwrap(), "Codex CLI is gone from nixos");
-        assert!(!prefix.exists());
+        assert!(!s.dir.join("codex").exists());
         assert!(s.dir.is_dir(), "the clients folder stays");
         assert_eq!(remove(&s, "codex", "nixos").unwrap(), "Codex CLI isn't on nixos");
         assert_eq!(installed(&s), []);
+    }
+
+    #[test]
+    fn claude_is_anthropic_s_native_build_set_up_by_its_own_installer() {
+        let s = scratch("native");
+        let said = install(&s, "claude", "air").unwrap();
+        assert_eq!(said, "Claude Code 2.1.300 installed on air, Anthropic's native build, in ~/.local/bin/claude");
+        // its own installer ran, in this home, and the build it was given is gone
+        assert_eq!(read(&s, "claude-calls"), "install latest\n");
+        let link = s.home.join(".local/bin/claude");
+        assert_eq!(s.find("claude").unwrap(), link, "found where it put it, though PATH hasn't it");
+        assert!(s.is_ours(&link));
+        assert_eq!(
+            installed(&s),
+            [Installed { id: "claude".into(), version: "2.1.300".into(), how: "pointman".into() }]
+        );
+        assert_eq!(s.ours_here(), ["claude"]);
+        assert_eq!(std::fs::read_dir(s.dir.join("claude")).unwrap().count(), 1, "only its mark: {:?}", s.dir);
+        // up to date: nothing downloaded or run
+        assert_eq!(upgrade(&s, "claude", "air").unwrap(), "Claude Code 2.1.300 on air: up to date");
+        assert_eq!(read(&s, "claude-calls"), "install latest\n");
+        claude_release(&s, "2.1.303");
+        assert_eq!(upgrade(&s, "claude", "air").unwrap(), "Claude Code 2.1.300 → 2.1.303 on air");
+        // removed: its link and builds, never ~/.claude (its settings and sign-in)
+        std::fs::create_dir_all(s.home.join(".claude")).unwrap();
+        std::fs::write(s.home.join(".claude/.credentials.json"), "{}").unwrap();
+        assert_eq!(remove(&s, "claude", "air").unwrap(), "Claude Code is gone from air");
+        assert!(std::fs::symlink_metadata(&link).is_err());
+        assert!(!s.home.join(".local/share/claude/versions").exists());
+        assert!(s.home.join(".claude/.credentials.json").is_file());
+        assert_eq!(installed(&s), []);
+    }
+
+    #[test]
+    fn a_native_claude_the_person_installed_is_theirs() {
+        let mut s = scratch("native-theirs");
+        s.usual = vec![s.home.join(".local/bin")];
+        let real = s.home.join(".local/share/claude/versions/2.1.290");
+        executable(&real, "#!/bin/sh\n");
+        std::fs::create_dir_all(s.home.join(".local/bin")).unwrap();
+        std::os::unix::fs::symlink(&real, s.home.join(".local/bin/claude")).unwrap();
+        assert_eq!(installed(&s)[0].how, "native");
+        assert_eq!(
+            install(&s, "claude", "studio").unwrap(),
+            "Claude Code is on studio already (Claude's own installer, ~/.local/bin/claude): it's yours, so it's left as it is"
+        );
+        assert_eq!(
+            remove(&s, "claude", "studio").unwrap(),
+            "Claude Code on studio is yours (Claude's own installer, ~/.local/bin/claude): `pm add` didn't install it, so it stays"
+        );
+        assert!(real.is_file());
+        assert_eq!(read(&s, "claude-calls"), "", "its installer never ran");
+    }
+
+    #[test]
+    fn gemini_installs_from_npm_with_the_node_s_own_node_js_never_the_machine_s() {
+        let s = scratch("npm");
+        // the machine's own npm, on PATH: never used
+        executable(&s.home.join("bin/npm"), "#!/bin/sh\necho mine >> \"$HOME/machine-npm\"\nexit 1\n");
+        let said = install(&s, "gemini", "nixos").unwrap();
+        assert_eq!(
+            said,
+            "Gemini CLI 0.62.0 installed on nixos, from npm with the node's own Node.js, in ~/.local/share/message-board/clients/gemini"
+        );
+        let node = s.runtimes().join("node");
+        let prefix = s.dir.join("gemini");
+        assert_eq!(
+            read(&s, "npm/calls").trim(),
+            format!(
+                "install --global --prefix {} --no-fund --no-audit --loglevel=error @google/gemini-cli@latest",
+                prefix.display()
+            )
+        );
+        assert_eq!(
+            read(&s, "npm/which-node").trim(),
+            node.join("bin/node").display().to_string(),
+            "its own node first"
+        );
+        assert_eq!(read(&s, "machine-npm"), "");
+        assert_eq!(
+            installed(&s),
+            [Installed { id: "gemini".into(), version: "0.62.0".into(), how: "pointman".into() }]
+        );
+        // its Node.js is kept: not downloaded again
+        std::fs::remove_file(s.home.join("sources/node.tar.gz")).unwrap();
+        std::fs::write(s.home.join("npm/version"), "0.63.0").unwrap();
+        assert_eq!(upgrade(&s, "gemini", "nixos").unwrap(), "Gemini CLI 0.62.0 → 0.63.0 on nixos");
+        assert_eq!(std::fs::read_dir(s.runtimes()).unwrap().count(), 1, "nothing half-unpacked beside it");
     }
 
     #[test]
@@ -510,7 +1034,7 @@ ln -sf "../lib/node_modules/$pkg/cli.js" "$prefix/bin/$name"
             "Codex CLI on mac-m4 is yours (a Homebrew cask, ~/bin/codex): `pm add` didn't install it, so it stays"
         );
         assert!(at.is_file());
-        assert_eq!(calls(&s), "", "npm never ran");
+        assert!(!s.dir.join("codex").exists(), "nothing downloaded");
     }
 
     #[test]
@@ -528,31 +1052,123 @@ ln -sf "../lib/node_modules/$pkg/cli.js" "$prefix/bin/$name"
     }
 
     #[test]
+    fn a_copy_from_npm_before_is_still_the_node_s_and_its_upgrade_is_the_release() {
+        // `pm add codex` from before: npm's package in the node's folder
+        let s = scratch("old-npm");
+        let pkg = s.dir.join("codex/lib/node_modules/@openai/codex");
+        executable(&pkg.join("bin/codex.js"), "#!/usr/bin/env node\n");
+        std::fs::write(pkg.join("package.json"), r#"{"version": "0.140.0"}"#).unwrap();
+        std::fs::create_dir_all(s.dir.join("codex/bin")).unwrap();
+        std::os::unix::fs::symlink("../lib/node_modules/@openai/codex/bin/codex.js", s.ours("codex")).unwrap();
+        assert_eq!(
+            installed(&s),
+            [Installed { id: "codex".into(), version: "0.140.0".into(), how: "pointman".into() }]
+        );
+        assert_eq!(upgrade(&s, "codex", "nixos").unwrap(), "Codex CLI 0.140.0 → 0.150.0 on nixos");
+        assert!(
+            !std::fs::symlink_metadata(s.ours("codex")).unwrap().file_type().is_symlink(),
+            "the binary, not npm's link"
+        );
+    }
+
+    #[test]
     fn what_can_t_be_installed_or_run_says_why() {
         let s = scratch("errors");
-        std::fs::write(s.home.join("npmbin/fail"), "").unwrap();
+        let triple = release_triple().unwrap();
+        // GitHub's sha-256 isn't the download's
+        let mut answer: Value = serde_json::from_str(&read(&s, "sources/codex.json")).unwrap();
+        answer["assets"][1]["digest"] = json!(format!("sha256:{}", "0".repeat(64)));
+        std::fs::write(s.home.join("sources/codex.json"), answer.to_string()).unwrap();
+        let err = install(&s, "codex", "nixos").unwrap_err();
+        assert!(err.starts_with("Codex CLI couldn't be downloaded on nixos: file://"), "{err}");
+        assert!(err.ends_with(&format!("not {}: not used", "0".repeat(64))), "{err}");
+        assert!(installed(&s).is_empty(), "a failed install isn't a client");
+        // none for this machine, or no sha-256 at all
+        answer["assets"][1]["name"] = json!("codex-elsewhere.tar.gz");
+        std::fs::write(s.home.join("sources/codex.json"), answer.to_string()).unwrap();
         assert_eq!(
             install(&s, "codex", "nixos").unwrap_err(),
-            "`npm install @openai/codex` failed on nixos: npm ERR! 404 Not Found - @openai/codex"
+            format!(
+                "Codex CLI couldn't be downloaded on nixos: its release rust-v0.150.0 has no codex-{triple}.tar.gz"
+            )
         );
-        assert!(installed(&s).is_empty(), "a failed install isn't a client");
+        codex_release(&s, "0.150.0");
+        let mut answer: Value = serde_json::from_str(&read(&s, "sources/codex.json")).unwrap();
+        answer["assets"][1].as_object_mut().unwrap().remove("digest");
+        std::fs::write(s.home.join("sources/codex.json"), answer.to_string()).unwrap();
+        assert_eq!(
+            install(&s, "codex", "nixos").unwrap_err(),
+            format!("Codex CLI couldn't be downloaded on nixos: GitHub gives no sha-256 for codex-{triple}.tar.gz, so it isn't used")
+        );
+        // Claude's installer failing: its own last words
+        std::fs::write(s.home.join("claude-fails"), "").unwrap();
+        assert_eq!(
+            install(&s, "claude", "air").unwrap_err(),
+            "Claude Code's installer (`claude install`) failed on air: error: no space left on device"
+        );
+        assert!(installed(&s).is_empty());
+        assert!(!s.dir.join("claude").join(NATIVE).exists());
+        assert_eq!(std::fs::read_dir(s.dir.join("claude")).unwrap().count(), 0, "its download is gone");
+        // npm failing; and Node.js that isn't what was pinned
+        std::fs::write(s.home.join("npm/fail"), "").unwrap();
+        assert_eq!(
+            install(&s, "gemini", "nixos").unwrap_err(),
+            "`npm install @google/gemini-cli` failed on nixos: npm ERR! 404 Not Found - @google/gemini-cli"
+        );
+        let mut s2 = scratch("errors-node");
+        s2.sources.node.as_mut().unwrap().1 = "1".repeat(64);
+        let err = install(&s2, "gemini", "nixos").unwrap_err();
+        assert!(
+            err.starts_with("Gemini CLI needs Node.js, which the node brings, and it couldn't on nixos: "),
+            "{err}"
+        );
+        assert!(err.ends_with("not used"), "{err}");
+        assert!(!s2.runtimes().join("node").exists());
+        // nowhere to download from (a test's node with no stand-ins)
+        s2.sources = Sources::default();
+        assert_eq!(
+            install(&s2, "codex", "nixos").unwrap_err(),
+            "Codex CLI couldn't be downloaded on nixos: this node has nowhere to download it from"
+        );
         assert_eq!(install(&s, "aider", "nixos").unwrap_err(), "no client \"aider\": claude, codex or gemini");
         assert_eq!(
             upgrade(&s, "codex", "nixos").unwrap_err(),
             "Codex CLI isn't installed on nixos: `pm add codex --nodes nixos` installs it"
         );
-        // npm that installs no program
-        std::fs::remove_file(s.home.join("npmbin/fail")).unwrap();
-        std::fs::write(s.home.join("npmbin/bin-name"), "elsewhere").unwrap();
-        assert!(install(&s, "codex", "nixos")
-            .unwrap_err()
-            .starts_with("npm installed @openai/codex on nixos, but there's no"));
         // gemini installs, but its agents don't run on nodes
         theirs(&s, "gemini");
         assert_eq!(
             check(&s, "gemini", "nixos").unwrap_err(),
             "Gemini CLI agents don't run on nodes yet: they run claude, codex"
         );
+    }
+
+    #[test]
+    fn a_spawn_or_wake_installs_its_client_first_once() {
+        let s = scratch("ensure");
+        let mut heard = watch_installs();
+        heard.borrow_and_update();
+        // two at once: one installs, the other uses it
+        let (a, b) = std::thread::scope(|t| {
+            let one = t.spawn(|| ensure(&s, "codex", "air"));
+            let two = t.spawn(|| ensure(&s, "codex", "air"));
+            (one.join().unwrap().unwrap(), two.join().unwrap().unwrap())
+        });
+        assert_eq!((a.0.clone(), b.0.clone()), (s.ours("codex"), s.ours("codex")));
+        let installs: Vec<String> = [a.1, b.1].into_iter().flatten().collect();
+        assert_eq!(
+            installs,
+            ["Codex CLI 0.150.0 installed on air, OpenAI's release build, in ~/.local/share/message-board/clients/codex"]
+        );
+        assert!(heard.has_changed().unwrap(), "what's installed is looked at again, and health reports");
+        // there now: nothing downloaded
+        std::fs::remove_file(s.home.join("sources/codex.json")).unwrap();
+        assert_eq!(ensure(&s, "codex", "air").unwrap(), (s.ours("codex"), None));
+        // one that can't be installed says why, and one agents don't run on isn't installed
+        assert!(ensure(&s, "claude", "air").is_ok());
+        let err = ensure(&s, "gemini", "air").unwrap_err();
+        assert_eq!(err, "Gemini CLI agents don't run on nodes yet: they run claude, codex");
+        assert!(!s.dir.join("gemini").exists());
     }
 
     #[test]
@@ -567,6 +1183,75 @@ ln -sf "../lib/node_modules/$pkg/cli.js" "$prefix/bin/$name"
         s.claude = Some(given.clone());
         assert_eq!(s.find("claude").unwrap(), given);
         assert_eq!(s.find("codex"), None, "the node's claude is only claude");
+    }
+
+    #[test]
+    fn vendors_name_this_machine_s_builds() {
+        assert!(is_version("2.1.303") && is_version("0.163.0") && is_version("1.2.3-beta.1"));
+        assert!(!is_version("<html>") && !is_version("2.1") && !is_version("") && !is_version("2.1.3; rm -rf /"));
+        let v = Sources::vendors();
+        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+            assert_eq!(claude_platform().as_deref(), Some("darwin-arm64"));
+            assert_eq!(release_triple(), Some("aarch64-apple-darwin"));
+            let (url, sha) = v.node.unwrap();
+            assert_eq!(url, "https://nodejs.org/dist/v24.22.0/node-v24.22.0-darwin-arm64.tar.gz");
+            assert_eq!(sha, "6a9724d9b50a5f22b4816cded441b5a8d9ddae546191a5e5b7efa5a5e2ee26d5");
+        }
+        if cfg!(target_os = "linux") {
+            assert!(release_triple().unwrap().ends_with("-unknown-linux-musl"), "musl's, which NixOS runs");
+        }
+        assert_eq!(v.claude, "https://downloads.claude.ai/claude-code-releases");
+        assert_eq!(v.codex, "https://api.github.com/repos/openai/codex/releases/latest");
+    }
+
+    /// The vendors' real downloads (~400 MB), into a scratch home: their answers' shapes and sha-256s as this file reads
+    /// them, Claude's own installer under another HOME, and Gemini CLI on the node's own Node.js. Run by hand:
+    /// `cargo test --bin pointman clients::tests::the_vendors_real_builds -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "downloads from Anthropic, GitHub, nodejs.org and npm"]
+    fn the_vendors_real_builds_install_into_a_scratch_home() {
+        let home = std::env::temp_dir().join(format!("mbn-clients-real-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let s = Search {
+            path: vec![],
+            usual: vec![],
+            dir: dir_in(&home),
+            sources: Sources::vendors(),
+            home: home.clone(),
+            claude: None,
+        };
+        for name in ["codex", "claude", "gemini"] {
+            let started = Instant::now();
+            let said = install(&s, name, "scratch").unwrap_or_else(|e| panic!("{name}: {e}"));
+            eprintln!("{said} ({:.0} s)", started.elapsed().as_secs_f64());
+            let program = s.find(name).unwrap();
+            assert!(s.is_ours(&program), "{name}: {}", program.display());
+            let mut cmd = Command::new(&program);
+            cmd.arg("--version").env("HOME", &home);
+            if name == "gemini" {
+                // its `#!/usr/bin/env node`: the node's own Node.js
+                cmd.env(
+                    "PATH",
+                    format!(
+                        "{}:/usr/bin:/bin",
+                        s.runtimes().join(format!("node-{NODE_JS}-{}", node_platform().unwrap())).join("bin").display()
+                    ),
+                );
+            }
+            let out = cmd.output().unwrap();
+            eprintln!("  {} --version: {}", name, String::from_utf8_lossy(&out.stdout).trim());
+            assert!(out.status.success(), "{name} --version: {}", String::from_utf8_lossy(&out.stderr));
+        }
+        let got = installed(&s);
+        eprintln!("{got:?}");
+        assert_eq!(got.len(), 3);
+        assert!(got.iter().all(|c| c.how == "pointman" && is_version(&c.version)), "{got:?}");
+        for name in ["codex", "claude", "gemini"] {
+            eprintln!("{}", remove(&s, name, "scratch").unwrap());
+        }
+        assert_eq!(installed(&s), []);
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

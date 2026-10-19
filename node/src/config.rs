@@ -40,16 +40,11 @@ pub fn expand(p: &Path) -> PathBuf {
     }
 }
 
-/// Where installers put uv, for a node whose PATH hasn't it (launchd's is short).
-const UV: &[&str] = &["~/.local/bin/uv", "/opt/homebrew/bin/uv", "/usr/local/bin/uv", "/run/current-system/sw/bin/uv"];
-
-/// uv: on the PATH, else where installers put it. The docs' publisher builds with it, and Python
-/// extensions get their Python from it.
+/// The node's uv (uv.rs): the one beside this program in the Pointman app's bundle, else the node's own
+/// (`~/.local/share/message-board/bin/uv`); never one on PATH, which is the person's. The docs' publisher builds
+/// with it, and Python extensions get their Python from it.
 pub fn find_uv() -> Option<PathBuf> {
-    let on_path = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).map(|d| d.join("uv")).find(|u| u.is_file()))
-        .unwrap_or_default();
-    on_path.or_else(|| UV.iter().map(|p| expand(Path::new(p))).find(|p| p.is_file()))
+    crate::uv::find(std::env::current_exe().ok().as_deref(), &home())
 }
 
 /// `$XDG_CONFIG_HOME/pointman`, else `~/.config/pointman`: every file of this machine's that you edit

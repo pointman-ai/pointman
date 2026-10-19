@@ -144,7 +144,7 @@ impl Core {
 }
 
 /// A machine of the test's own: agent.toml (node "studio"), the node's state, a home and a PATH with only fakes
-/// on it, each of which writes down how it was run.
+/// on it, each of which writes down how it was run, and a stand-in for uv's archive.
 struct Machine {
     dir: PathBuf,
     /// Its node, approving each card as the person (`james`), when the test has one.
@@ -180,6 +180,15 @@ impl Machine {
                 .unwrap();
             std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
         }
+        // uv's archive, as Astral's has it, for the node's own uv (upgrade fetches it, never Astral's here)
+        let mut tgz = tar::Builder::new(flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast()));
+        let body = b"#!/bin/sh\necho uv 0.13.1\n";
+        let mut h = tar::Header::new_gnu();
+        h.set_size(body.len() as u64);
+        h.set_mode(0o755);
+        h.set_entry_type(tar::EntryType::Regular);
+        tgz.append_data(&mut h, "uv-aarch64-apple-darwin/uv", &body[..]).unwrap();
+        std::fs::write(dir.join("uv.tar.gz"), tgz.into_inner().unwrap().finish().unwrap()).unwrap();
         Machine { dir, node }
     }
 
@@ -198,10 +207,17 @@ impl Machine {
             .env("POINTMAN_AGENT_STATE", self.dir.join("state"))
             // clients only from bin/, never this computer's own Homebrew ones
             .env("POINTMAN_CLIENTS_IN", self.dir.join("bin"))
+            .env("POINTMAN_UV_FROM", self.uv_from())
             .output()
             .unwrap();
         let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
         (out.status.code().unwrap_or(-1), text(&out.stdout), text(&out.stderr))
+    }
+
+    /// The stand-in for uv's archive, as `$POINTMAN_UV_FROM` names it: `<url> <sha-256>`.
+    fn uv_from(&self) -> String {
+        let file = self.dir.join("uv.tar.gz");
+        format!("file://{} {:x}", file.display(), Sha256::digest(std::fs::read(&file).unwrap()))
     }
 
     fn ok(&self, args: &[&str]) -> String {
@@ -1008,9 +1024,17 @@ fn upgrade_does_extensions_then_the_node() {
     let args =
         |fake: &str| std::fs::read_to_string(m.dir.join("home").join(format!("{fake}-args"))).unwrap_or_default();
     let none = "No extensions here yet: pointman add <name>\n";
+    let uv = m.dir.join("home/.local/share/message-board/bin/uv");
+    let level = "uv 0.13.1: up to date\n";
 
-    // core's build goes in, and `pointman` is it from then on; no node service here: nothing to restart
-    assert_eq!(m.ok(&["upgrade"]), format!("{none}node → ddddddd\n  `pointman` is the Rust build now\n"));
+    // core's build goes in, and `pointman` is it from then on, with the node's own uv beside it; no node service here:
+    // nothing to restart
+    assert_eq!(
+        m.ok(&["upgrade"]),
+        format!("{none}uv 0.13.1 → {}\nnode → ddddddd\n  `pointman` is the Rust build now\n", uv.display())
+    );
+    assert_eq!(std::fs::read(&uv).unwrap(), b"#!/bin/sh\necho uv 0.13.1\n");
+    assert_eq!(std::fs::metadata(&uv).unwrap().permissions().mode() & 0o777, 0o755);
     let bin = m.dir.join("home/.local/bin");
     let binary = bin.join("pointman-node");
     assert_eq!(std::fs::read(&binary).unwrap(), b"rust build");
@@ -1021,10 +1045,13 @@ fn upgrade_does_extensions_then_the_node() {
     // level with core: nothing fetched; something else written over `pointman` goes back, said once
     std::fs::remove_file(bin.join("pointman")).unwrap();
     std::fs::write(bin.join("pointman"), "#!python").unwrap();
-    assert_eq!(m.ok(&["upgrade"]), format!("{none}node ddddddd: up to date\n  `pointman` is the Rust build now\n"));
-    assert_eq!(m.ok(&["upgrade"]), format!("{none}node ddddddd: up to date\n"));
+    assert_eq!(
+        m.ok(&["upgrade"]),
+        format!("{none}{level}node ddddddd: up to date\n  `pointman` is the Rust build now\n")
+    );
+    assert_eq!(m.ok(&["upgrade"]), format!("{none}{level}node ddddddd: up to date\n"));
     // no node running here: no sessions of its to restart, so nothing's said of them, asked to or not
-    assert_eq!(m.ok(&["upgrade", "--keep-sessions"]), format!("{none}node ddddddd: up to date\n"));
+    assert_eq!(m.ok(&["upgrade", "--keep-sessions"]), format!("{none}{level}node ddddddd: up to date\n"));
     assert_eq!(std::fs::read_link(bin.join("pointman")).unwrap(), Path::new("pointman-node"));
 
     // the node's service restarts when core's build changes
@@ -1041,11 +1068,11 @@ fn upgrade_does_extensions_then_the_node() {
     };
     std::fs::create_dir_all(service.0.parent().unwrap()).unwrap();
     std::fs::write(&service.0, &service.1).unwrap();
-    assert_eq!(m.ok(&["upgrade"]), format!("{none}node ddddddd: up to date\n"));
+    assert_eq!(m.ok(&["upgrade"]), format!("{none}{level}node ddddddd: up to date\n"));
     assert_eq!(args("launchctl") + &args("systemctl"), "");
     core.set(&route, bytes(b"rust build 2".to_vec(), &"f".repeat(40), "pointman"));
     let restarting = "  The node is restarting: it's back in about 10 s, and woken runs carry on.\n";
-    assert_eq!(m.ok(&["upgrade"]), format!("{none}node → fffffff\n{restarting}"));
+    assert_eq!(m.ok(&["upgrade"]), format!("{none}{level}node → fffffff\n{restarting}"));
     if cfg!(target_os = "macos") {
         let uid = String::from_utf8(Command::new("/usr/bin/id").arg("-u").output().unwrap().stdout).unwrap();
         assert_eq!(args("launchctl"), format!("kickstart\n-k\ngui/{}/ai.aurelio.messageboard.node\n", uid.trim()));
@@ -1056,7 +1083,15 @@ fn upgrade_does_extensions_then_the_node() {
 
     // core has none for this kind of machine: nothing to do
     core.set(&route, answer(404, json!({})));
-    assert_eq!(m.ok(&["upgrade"]), format!("{none}node: core has no build of pointman-node for this machine\n"));
+    assert_eq!(m.ok(&["upgrade"]), format!("{none}{level}node: core has no build of pointman-node for this machine\n"));
+
+    // a uv that can't be had: said, the node's line after it, and it fails
+    std::fs::remove_file(&uv).unwrap();
+    std::fs::write(m.dir.join("uv.tar.gz"), b"not uv's").unwrap();
+    let (code, out, _) = m.pointman(&["upgrade"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.starts_with(&format!("{none}uv 0.13.1: couldn't fetch it: reading the .tar.gz: ")), "{out}");
+    assert!(out.ends_with("node: core has no build of pointman-node for this machine\n") && !uv.exists(), "{out}");
 
     // core says no: the extensions' lines, then why, and it fails
     core.set(&route, answer(502, json!({})));
@@ -1087,4 +1122,5 @@ fn upgrade_leaves_the_apps_node_to_the_app() {
          the app\n"
     );
     assert!(!m.dir.join("home/.local/bin/pointman-node").exists());
+    assert!(!m.dir.join("home/.local/share/message-board/bin/uv").exists(), "the app has its own uv");
 }

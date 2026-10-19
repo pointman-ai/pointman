@@ -2088,7 +2088,7 @@ mod tests {
             env: vec![],
             python: None,
             sdk: None,
-            uv: None,
+            uv: crate::uv::Uv::none("none in tests"),
         };
         let host = Host::new(root, manifest, &dir.join("state"), launch, Arc::new(NoMethods), None);
         let stream = Stream::new(crate::proto::Offer::default());
@@ -2228,7 +2228,7 @@ mod tests {
             env: vec![],
             python: None,
             sdk: None,
-            uv: None,
+            uv: crate::uv::Uv::none("none in tests"),
         };
         let host = Host::new(dir.clone(), manifest, &dir.join("state"), launch, Arc::new(NoMethods), None);
         // "." is the package, not the node's working folder (`/` under launchd)

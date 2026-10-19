@@ -164,7 +164,7 @@ impl Publisher {
         std::fs::write(&urls_file, Value::Object(urls.clone()).to_string()).map_err(|e| format!("urls.json: {e}"))?;
         let prefix = prefix(&urls);
         let out = work.join("out");
-        let uv = self.uv.as_ref().ok_or("uv isn't installed on this machine, so the docs can't be built")?;
+        let uv = self.uv.as_ref().ok_or("this node hasn't its uv, so the docs can't be built")?;
         let (uv, urls_s, out_s) = (
             uv.to_string_lossy().into_owned(),
             urls_file.to_string_lossy().into_owned(),

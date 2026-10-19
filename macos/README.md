@@ -32,6 +32,7 @@ slice is arm64, and so is the node.
 Pointman.app/Contents/
   MacOS/Pointman                                  the app (sandboxed)
   MacOS/pointman-node                             the node (node/, release, arm64; not sandboxed)
+  MacOS/uv                                        the node's uv (node/src/uv.rs pins it), for Python extensions
   Library/LaunchAgents/ai.aurelio.pointman.node.plist   its launchd job (macos/Node)
 ```
 

@@ -53,8 +53,8 @@ it, rides on it.
   each running extension's command kinds. An extension with sections for Today has `today: [{id, title,
   pane, target}]` too, from its manifest's `[[today]]` ([today.md](today.md#extensions-sections)).
 - `clients`: the coding clients installed there, which its agents can run on (James, thread 10399 [10869]:
-  no allow list; `node/src/clients.rs`). `version` is npm's, when it came from npm; `how` is `pointman`
-  for the copy `pm add` installed, else how its person did (npm, cask, formula, native, nix, other).
+  no allow list; `node/src/clients.rs`). `version` is the node's copy's, else npm's when it came from npm; `how` is
+  `pointman` for the copy the node installed, else how its person did (npm, cask, formula, native, nix, other).
   Core refuses a spawn or wake for a client that isn't there, saying `pm add <client> --nodes <machine>`,
   unless the node takes `client.install`: then it installs the client itself before the spawn or wake goes on, so
   core lets both through (spawning.missing_client). A node that leaves `clients` out (one from before) decides

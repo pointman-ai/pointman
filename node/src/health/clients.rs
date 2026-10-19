@@ -128,6 +128,21 @@ fn claude_login(env: &Env, path: &Path) -> Option<Login> {
     Login::parse(&r.stdout)
 }
 
+/// Where it came from (loupe, thread 1018 [14114]: health says which runtime each came from): the node's own copy's
+/// vendor, or how the person installed theirs.
+fn from(env: &Env, name: &str, path: &Path) -> String {
+    let how = installed_how(path).0;
+    match crate::clients::named(name) {
+        // a copy `pm add` made with npm before the node had its own Node.js
+        Some(c) if env.clients.is_ours(path) && how == "npm" && c.source != crate::clients::Source::Npm => {
+            "from npm, installed by the node".into()
+        }
+        Some(c) if env.clients.is_ours(path) => format!("from {}", crate::clients::source_said(c)),
+        _ if how == "other" => "installed by hand".into(),
+        _ => format!("from {}", crate::clients::how_said(how)),
+    }
+}
+
 /// None when it can't say (and gemini never can).
 fn signed_in(env: &Env, name: &str, path: &Path, login: &mut Option<Login>) -> Option<bool> {
     match name {
@@ -151,6 +166,7 @@ fn part(env: &Env, name: &str, login: &mut Option<Login>) -> Option<Part> {
         needs.push("auth");
         why.push(format!("not signed in: run `{}` on {}", sign_in(name), env.machine));
     }
+    why.push(from(env, name, &path));
     Some(
         Part::new(format!("client/{name}"), "client")
             .name(name)
@@ -205,21 +221,22 @@ pub fn fix(env: &Env, name: &str, action: &str, renew: &dyn Fn() -> usize) -> Fi
     }
 }
 
-/// The way it was installed: brew, npm or Claude's own `claude update`.
+/// The way it was installed: brew, npm or Claude's own `claude update`; the node's own copy as the node installed it.
 fn update(env: &Env, name: &str, path: &Path, renew: &dyn Fn() -> usize) -> Fixed {
     let m = &env.machine;
     let (how, pkg) = installed_how(path);
     let pkg = pkg.unwrap_or_default();
     let before = look(env, name).ok_or_else(|| format!("{name} isn't installed on {m}"))?;
+    // the node's own copy (`pm add`, clients.rs) from its vendor again, where it is: never with the machine's npm or
+    // brew, nor into npm's global folder
+    if Path::new(&real(path)).starts_with(real(&env.clients.dir)) {
+        let mine = crate::clients::Search { path: vec![], usual: vec![], claude: None, ..env.clients.clone() };
+        crate::clients::upgrade(&mine, name, m)?;
+        return updated(env, name, before.version, renew);
+    }
     let cmd = match how {
         "cask" => env.find("brew").map(|b| argv(&b, &["upgrade", "--cask", &pkg])),
         "formula" => env.find("brew").map(|b| argv(&b, &["upgrade", &pkg])),
-        // the node's own copy (`pm add`, clients.rs) is updated where it is, never into npm's global folder
-        "npm" if Path::new(&real(path)).starts_with(real(&crate::clients::dir_in(&env.home))) => {
-            let prefix = crate::clients::dir_in(&env.home).join(name).to_string_lossy().into_owned();
-            let to = format!("{pkg}@{}", before.latest.as_deref().unwrap_or("latest"));
-            env.find("npm").map(|n| argv(&n, &["install", "-g", "--prefix", &prefix, &to]))
-        }
         "npm" => env
             .find("npm")
             .map(|n| argv(&n, &["install", "-g", &format!("{pkg}@{}", before.latest.as_deref().unwrap_or("latest"))])),
@@ -235,12 +252,18 @@ fn update(env: &Env, name: &str, path: &Path, renew: &dyn Fn() -> usize) -> Fixe
     if !r.ok() {
         return Err(format!("`{words}` failed: {}", r.tail(300)));
     }
+    updated(env, name, before.version, renew)
+}
+
+/// What an update did: the version it's at now against `before`, and idle resident sessions of claude's put away.
+fn updated(env: &Env, name: &str, before: Option<String>, renew: &dyn Fn() -> usize) -> Fixed {
+    let m = &env.machine;
     let after = look(env, name).and_then(|s| s.version);
     let v = |v: &Option<String>| v.clone().unwrap_or_else(|| "?".into());
-    if after == before.version {
+    if after == before {
         return Ok((format!("{name} stays at {}: nothing newer could be installed yet", v(&after)), None));
     }
-    let mut said = format!("{name} {} → {} on {m}", v(&before.version), v(&after));
+    let mut said = format!("{name} {} → {} on {m}", v(&before), v(&after));
     // resident sessions keep the Claude Code they started with: idle ones go, to resume on this one
     let n = if name == "claude" { renew() } else { 0 };
     if n > 0 {
@@ -330,12 +353,12 @@ mod tests {
             got["client/claude"].value(),
             json!({"id": "client/claude", "kind": "client", "name": "claude", "parent": null,
                    "version": "2.1.284", "latest": "2.1.289", "state": "ok", "needs": ["update"],
-                   "why": "2.1.289 is out", "for": null})
+                   "why": "2.1.289 is out; from a Homebrew cask", "for": null})
         );
         // a cask's version, without its build suffix
         let codex = &got["client/codex"];
         assert_eq!((codex.version.as_deref(), codex.latest.as_deref()), (Some("0.154.0"), Some("0.154.0")));
-        assert_eq!((codex.needs.len(), codex.why.as_deref()), (0, None));
+        assert_eq!((codex.needs.len(), codex.why.as_deref()), (0, Some("from a Homebrew cask")));
         let gemini = &got["client/gemini"];
         assert_eq!((gemini.version.as_deref(), gemini.latest.as_deref()), (Some("0.3.2"), Some("0.62.0")));
         assert_eq!(gemini.needs, ["update"]);
@@ -369,9 +392,15 @@ mod tests {
         let got = by_id(parts(&env));
         let claude = &got["client/claude"];
         assert_eq!(claude.needs, ["update", "auth"]);
-        assert_eq!(claude.why.as_deref(), Some("2.1.289 is out; not signed in: run `claude auth login` on studio"));
+        assert_eq!(
+            claude.why.as_deref(),
+            Some("2.1.289 is out; not signed in: run `claude auth login` on studio; from a Homebrew cask")
+        );
         assert_eq!(got["client/codex"].needs, ["auth"]);
-        assert_eq!(got["client/codex"].why.as_deref(), Some("not signed in: run `codex login` on studio"));
+        assert_eq!(
+            got["client/codex"].why.as_deref(),
+            Some("not signed in: run `codex login` on studio; from a Homebrew cask")
+        );
         assert_eq!(got["client/gemini"].needs, ["update"], "gemini can't say");
 
         let (msg, result) = fix(&env, "client/claude", "auth", &|| 0).unwrap();
@@ -390,11 +419,14 @@ mod tests {
         // no version, so nothing to compare; and it can't tell whether it's signed in
         let claude = &got["client/claude"];
         assert_eq!((claude.state.as_str(), claude.version.as_deref()), ("unknown", None));
-        assert_eq!((claude.needs.len(), claude.why.as_deref()), (0, Some("didn't say its version in 30 s")));
+        assert_eq!(
+            (claude.needs.len(), claude.why.as_deref()),
+            (0, Some("didn't say its version in 30 s; from a Homebrew cask"))
+        );
         let codex = &got["client/codex"];
         assert_eq!(
             (codex.state.as_str(), codex.why.as_deref()),
-            ("failing", Some("can't run ~/bin/codex: Permission denied"))
+            ("failing", Some("can't run ~/bin/codex: Permission denied; from a Homebrew cask"))
         );
     }
 
@@ -477,21 +509,30 @@ mod tests {
     }
 
     #[test]
-    fn the_node_s_own_copy_is_updated_where_it_is() {
-        // `pm add codex` put it in the node's folder (clients.rs): npm updates it there, not in its global folder
-        let mut answers = SIGNED_IN.to_vec();
-        answers.push(("npm install -g --prefix", 0, "changed 1 package"));
-        let fake = Arc::new(Fake::new(&answers));
+    fn the_node_s_own_copy_is_updated_from_its_vendor_never_with_the_machine_s_npm() {
+        // `pm add gemini` put it in the node's folder (clients.rs): the node updates it there with its own Node.js
+        // (here with nowhere to download that from), never with npm on this machine
+        let fake = Arc::new(Fake::new(&SIGNED_IN));
         let env = test_env("clients-ours", fake.clone(), &["npm"], latest());
         let prefix = crate::clients::dir_in(&env.home).join("gemini");
         let pkg = prefix.join("lib/node_modules/@google/gemini-cli");
         std::fs::create_dir_all(&pkg).unwrap();
         std::fs::write(pkg.join("package.json"), r#"{"version": "0.3.2"}"#).unwrap();
         std::fs::write(pkg.join("index.js"), "").unwrap();
-        std::os::unix::fs::symlink(pkg.join("index.js"), env.home.join("bin/gemini")).unwrap();
-        fix(&env, "gemini", "update", &|| 0).unwrap();
-        let prefix = prefix.display();
-        assert_eq!(fake.calls(), [format!("npm install -g --prefix {prefix} @google/gemini-cli@0.62.0")]);
+        std::fs::create_dir_all(prefix.join("bin")).unwrap();
+        std::os::unix::fs::symlink(pkg.join("index.js"), prefix.join("bin/gemini")).unwrap();
+        std::os::unix::fs::symlink(prefix.join("bin/gemini"), env.home.join("bin/gemini")).unwrap();
+        let gemini = by_id(parts(&env)).remove("client/gemini").unwrap();
+        assert_eq!(
+            gemini.why.as_deref(),
+            Some("0.62.0 is out; from npm on the node's own Node.js, installed by the node")
+        );
+        assert_eq!(
+            fix(&env, "gemini", "update", &|| 0).unwrap_err(),
+            "Gemini CLI needs Node.js, which the node brings, and it couldn't on studio: this node has nowhere to \
+             download Node.js from"
+        );
+        assert!(fake.calls().iter().all(|c| !c.starts_with("npm")), "{:?}", fake.calls());
     }
 
     #[test]

@@ -18,6 +18,7 @@ mod deliveries;
 mod direct;
 mod docs_publish;
 mod extensions;
+mod fetch;
 mod fileoffer;
 mod files;
 mod footprint;
@@ -61,6 +62,7 @@ mod terminals;
 mod termkeep;
 mod themes;
 mod usage;
+mod uv;
 mod video;
 mod wakes;
 
@@ -267,12 +269,12 @@ enum Cmd {
     // end P3
     // P1 (MB-330): extensions, cli/extensions.rs
     /// Add an extension, on every node or each --nodes names: `pointman add codex` is all agents need to run on
-    /// Codex CLI (claude, codex and gemini are clients, from npm). One that runs in core (GitHub) signs in. Not in
+    /// Codex CLI (claude, codex and gemini are clients, from their makers). One that runs in core (GitHub) signs in. Not in
     /// the workspace's catalogue yet: an owner's add brings it in. With --url or --command, an MCP server (added
     /// again: changed)
     Add(cli::extensions::AddArgs),
     /// Move extensions to the newest version within their range (the old one runs until the new one has
-    /// started), and clients `pointman add` installed to npm's newest, then the node to the build core runs, and
+    /// started), and clients `pointman add` installed to their newest, then the node to the build core runs, and
     /// restart agents' sessions an earlier build of it started, each when it's next idle
     Upgrade(cli::extensions::UpgradeArgs),
     /// Stop an extension, or remove a client `pointman add` installed, on every node or each --nodes names (the
@@ -1080,7 +1082,9 @@ fn allow(a: AllowArgs) -> Result<()> {
 async fn run(a: RunArgs) -> Result<()> {
     // MB-117: ~/.config/message-board into ~/.config/pointman, once; only for the node that runs from its
     // own agent.toml, so a test's node (its own config, server or token) never moves the real folder
-    if a.config.is_none() && a.server.is_none() && a.token_file.is_none() && config::env("AGENT_CONFIG").is_none() {
+    let own_config =
+        a.config.is_none() && a.server.is_none() && a.token_file.is_none() && config::env("AGENT_CONFIG").is_none();
+    if own_config {
         for line in config::move_old_config(&config::home(), &config::config_dir()) {
             info!("config: {line}");
         }
@@ -1114,6 +1118,11 @@ async fn run(a: RunArgs) -> Result<()> {
     if kinds.iter().any(|k| k.trim() == "spawn") {
         // it runs agent profiles (AP1, MB-399), and says so: core spawns from one only on a node that does
         kinds.push(profiles::KIND.into());
+    }
+    if kinds.iter().any(|k| matches!(k.trim(), "spawn" | "agent.wake")) {
+        // and installs the client a spawn or wake needs first, where the machine hasn't got it (clients.rs): core
+        // lets those through to it
+        kinds.push(clients::INSTALL_KIND.into());
     }
     let base_kinds = stream::clean_kinds(kinds.into_iter().chain(added_kinds.clone()));
     // the coding clients installed here, in the hello: core refuses a spawn or wake for one that isn't (clients.rs);
@@ -1235,6 +1244,10 @@ async fn run(a: RunArgs) -> Result<()> {
         Some(waker.clone()),
     );
     let extensions = a.extensions.then(|| {
+        // the node's own uv for Python extensions, fetched in the background when it's missing or another pin's
+        // (uv.rs); never by a test's node
+        let exe = std::env::current_exe().ok();
+        let uv = uv::at_start(&config::home(), exe.as_deref(), own_config, uv::Source::here());
         let (python, sdk) = extensions::python_runtime(&extensions::default_state_dir());
         let x = extensions::Extensions::new(
             extensions::Options {
@@ -1247,14 +1260,14 @@ async fn run(a: RunArgs) -> Result<()> {
                 base_kinds: base_kinds.clone(),
                 python,
                 sdk,
-                uv: config::find_uv(),
+                uv,
             },
             stream.clone(),
             vault.clone(),
         );
         x.set_files(files::Files::new(stream.clone(), Some(token.clone()), server.clone()));
         x.set_core(server.clone(), token.clone()); // the apps' installs fetch core's packages over HTTPS
-        x.set_clients(client_search.clone()); // and install clients from npm (pm add codex)
+        x.set_clients(client_search.clone()); // and install clients from their makers (pm add codex)
         x.set_core_url(&server);
         x.start();
         // rota picks each woken run's account (the waker's session hooks)
