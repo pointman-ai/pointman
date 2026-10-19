@@ -100,6 +100,15 @@ struct BoardV1 {
     /// how long a long poll waits for its answer: core's wait and 5 s
     static let longPollWait = maxWait + 5
 
+    /// POSTs core never takes twice, so sent again after a lost connection as a read is (Wire.repeatable):
+    /// a decision's answer or settling (once per decision; a second says it's decided), an approval or
+    /// a refusal, a permission's approve or decline, marking read or seen, a side thread's follow
+    /// done, Needs you's done. A new post or thread isn't on it: its Idempotency-Key covers it, and
+    /// unsent it stays in the outbox with Retry.
+    static let repeatable: Set<String> = ["answerDecision", "settleDecision", "approve", "deny", "approvePermission",
+                                          "declinePermission", "readThread", "readChannel", "inboxSeen", "recordSeen",
+                                          "followDone", "doneNeedsYou"]
+
     // MARK: you
 
     /// Who this app is signed in as, their workspaces, and this app.
@@ -584,7 +593,7 @@ struct H3Transport: ClientTransport {
         for field in request.headerFields { req.addValue(field.value, forHTTPHeaderField: field.name.canonicalName) }
         req.assumesHTTP3Capable = true
         if let body { req.httpBody = try await Data(collecting: body, upTo: 64 * 1024 * 1024) }
-        let (data, answer) = try await wire.data(for: req, wait: wait)
+        let (data, answer) = try await wire.data(for: req, wait: wait, safe: BoardV1.repeatable.contains(operationID))
         guard let http = answer as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         var fields = HTTPFields()
         for (key, value) in http.allHeaderFields {

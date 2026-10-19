@@ -46,7 +46,7 @@ struct ArtifactPanel: View {
             if a.latest?.id != version?.id { version = a.latest }
             failure = nil
         } catch {
-            if version == nil { failure = error.localizedDescription }
+            if version == nil { failure = LoadFailure(error).message }
         }
     }
 }

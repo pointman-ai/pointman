@@ -71,6 +71,8 @@ struct PermissionCard: View {
     /// the card as core answered the tap, before the event or the thread's reload has it
     @State private var answered: PermissionRequest?
     @State private var sending: Bool = false
+    /// sent again after a lost connection, and that's taken a while (TryingAgain)
+    @State private var tryingAgain = false
     @State private var late: String?
 
     /// the newest of what came with the post and what the tap's answer said: a card only moves on
@@ -106,6 +108,7 @@ struct PermissionCard: View {
                 Text(result).font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
             }
             if canDecide { buttons }
+            if canDecide, sending, tryingAgain { TryingAgainLine() }
             if let late {               // by the buttons, where the tap was: a grey caption read as nothing happening
                 Label(late, systemImage: "exclamationmark.circle")    // (James, thread 1018 [13727], [13732])
                     .font(.callout).foregroundStyle(Tone.warm)
@@ -207,13 +210,13 @@ struct PermissionCard: View {
     private func approve() async {
         guard let api = model.api, !sending else { return }
         sending = true
-        defer { sending = false }
+        defer { sending = false; tryingAgain = false }
         let v1 = BoardV1(api)
         do {
             guard let ws = try await model.workspaceID(v1) else { return }
             // signed by this device (as a terminal's open), so the node writes it for a device that's in
             let signed = try TerminalSigning.sign(try PermissionSigning.addPayload(p, ws: ws))
-            answered = try await v1.approvePermission(p.id, signed: signed, in: ws)
+            answered = try await TryingAgain.watch({ tryingAgain = $0 }) { try await v1.approvePermission(p.id, signed: signed, in: ws) }
             late = nil
         } catch is CancellationError {
             return
@@ -227,11 +230,11 @@ struct PermissionCard: View {
     private func decline() async {
         guard let api = model.api, !sending else { return }
         sending = true
-        defer { sending = false }
+        defer { sending = false; tryingAgain = false }
         let v1 = BoardV1(api)
         do {
             guard let ws = try await model.workspaceID(v1) else { return }
-            answered = try await v1.declinePermission(p.id, in: ws)
+            answered = try await TryingAgain.watch({ tryingAgain = $0 }) { try await v1.declinePermission(p.id, in: ws) }
             late = nil
         } catch let e as BoardV1.Failure where e.status == 409 {
             await settled(v1)

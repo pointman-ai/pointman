@@ -287,7 +287,7 @@ struct MessageRow: View {
                 Button(on ? "Unfollow Side Thread" : "Follow Side Thread") {
                     Task {
                         do { try await model.setFollowing(Replies.root(of: message), !on) }
-                        catch { model.notice = "Couldn't \(on ? "unfollow" : "follow"): \(error.localizedDescription)" }
+                        catch { model.notice = LoadFailure.line("Couldn't \(on ? "unfollow" : "follow")", error) }
                     }
                 }
             }

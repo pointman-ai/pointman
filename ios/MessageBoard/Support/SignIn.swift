@@ -244,7 +244,7 @@ struct Accounts {
         let q = Dictionary((URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? [])
             .map { ($0.name, $0.value ?? "") }, uniquingKeysWith: { first, _ in first })
         if let error = q["error"] {
-            throw BoardV1.Failure(status: 0, code: error, message: q["error_description"] ?? "The sign-in page said: \(error).")
+            throw BoardV1.Failure(status: 0, code: error, message: q["error_description"] ?? "The sign-in page said: \(error).")   // error-words: the page's code, a string
         }
         guard q["state"] == state else {
             throw BoardV1.Failure(status: 0, code: "state", message: "That sign-in was for another request. Try again.")
@@ -544,7 +544,7 @@ final class SignInFlow {
         case "email_unverified": problem = .unverified(email: user?.email)
         case "grant_expired": problem = .expired
         case "not_ready": problem = .failed("That workspace is still being set up. Try again in a minute.")
-        default: problem = .failed(failure?.message ?? error.localizedDescription)
+        default: problem = .failed(failure?.message ?? LoadFailure(error).message)
         }
         step = workspaces.count > 1 && access != nil ? .picking(workspaces) : .start
     }

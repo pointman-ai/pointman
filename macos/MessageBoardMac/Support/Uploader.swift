@@ -57,7 +57,7 @@ enum Uploader {
                     default: upload.result = try await file(url, kind: kind, type: type, api: api, upload: upload)
                     }
                 } catch {
-                    upload.error = error.localizedDescription
+                    upload.error = LoadFailure(error).message
                 }
             }
         }

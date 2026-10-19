@@ -227,7 +227,7 @@ extension AppModel {
             relay.start({ [weak session] in session?.fromOutside($0) }, ended: { [weak session] in session?.outsideGone() })
             session.link(relay)
         } catch {
-            notice = "Couldn't open it in \(app.name): \(error.localizedDescription)"
+            notice = LoadFailure.line("Couldn't open it in \(app.name)", error)
             session.close()
         }
     }

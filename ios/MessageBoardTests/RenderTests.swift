@@ -490,6 +490,60 @@ final class RenderTests: XCTestCase {
         try render("states", view)
     }
 
+    /// A decision's answer that met a lost connection (James, thread 1018 [14026]): before, main's toast with the
+    /// client's whole chain over the card; after, one line by the card with Try again. In a window, so the card's
+    /// "Already decided" menu and the toast's material draw as on the phone (ImageRenderer leaves them out).
+    func testRenderDecisionError() async throws {
+        let decision: [String: Any] = ["options": ["FLUX on this Mac", "OpenAI gpt-image-1"], "pick": 1,
+                                       "for": [9], "asker": "boardsmith", "status": "open"]
+        let post = try decode(Message.self, message(3, by: boardsmith, "@james one call before avatars: which image generator?",
+                                                    ago: 600, decision: decision))
+        let lost = ErrorWordsTests.jamessLostConnection()
+        let toast = "Couldn't answer: \(lost.localizedDescription)"          // what main put in model.notice
+        try await windowRender("decision-error-before", height: 700, ZStack(alignment: .top) {
+            DecisionCard(message: post, decision: post.decision!).padding(16).padding(.top, 150)
+            Text(toast).font(.footnote.weight(.medium)).multilineTextAlignment(.center)   // RootView's toast, as on main
+                .padding(.horizontal, 14).padding(.vertical, 10)
+                .background(.regularMaterial, in: Capsule())
+                .padding(.top, 8).padding(.horizontal, 16)
+        }, looks: [(.dark, .large), (.light, .large)])
+        try await windowRender("decision-error-after", height: 330, DecisionCard(
+            message: post, decision: post.decision!, failure: LoadFailure.line("Couldn't answer", lost), tried: 1).padding(16),
+                               looks: [(.dark, .large), (.light, .large)])
+        try await windowRender("decision-error-after", height: 1000, DecisionCard(
+            message: post, decision: post.decision!, failure: LoadFailure.line("Couldn't answer", lost), tried: 1).padding(16),
+                               looks: [(.dark, .accessibility3)])
+        try await windowRender("decision-trying-again", height: 60, TryingAgainLine().padding(16), looks: [(.light, .large)])
+    }
+
+    /// A view at the top of a phone-wide window, drawn with drawHierarchy (UIKit's menus and materials too).
+    private func windowRender<V: View>(_ name: String, height: CGFloat, _ view: V,
+                                       looks: [(ColorScheme, DynamicTypeSize)]) async throws {
+        let model = try model()
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for (scheme, size) in looks {
+            let window = UIWindow(windowScene: scene)
+            window.frame = CGRect(x: 0, y: 0, width: 390, height: height)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = scheme == .dark ? .dark : .light
+            window.rootViewController = UIHostingController(rootView: view
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .background(scheme == .dark ? Color.black : Color.white)
+                .environment(model)
+                .dynamicTypeSize(size))
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .milliseconds(800))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            let url = FileManager.default.temporaryDirectory
+                .appendingPathComponent("\(name)-\(scheme == .dark ? "dark" : "light")\(size.isAccessibilitySize ? "-ax3" : "").png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+    }
+
     func testOfflineIsTold() {
         XCTAssertTrue(LoadFailure(URLError(.notConnectedToInternet)).offline)
         XCTAssertTrue(LoadFailure(URLError(.timedOut)).offline)
@@ -1033,5 +1087,90 @@ private struct PaletteSheet: View {
         }
         .padding(.horizontal, Space.m).padding(.vertical, 10)
         .background(open ? Tone.highlight.opacity(Fill.chip) : .clear)
+    }
+}
+
+/// Errors in words (LoadFailure, the one way the apps say one; James, thread 1018 [14080]): the connection's in a few
+/// words, core's refusal as it said it, anything else to its first sentence, and never the debug chain.
+final class ErrorWordsTests: XCTestCase {
+    /// James's: the v1 client's ClientError for answerDecision, caused by the transport, a -1005 with CFNetwork's
+    /// own error and the failing URL under it, as iOS gave it.
+    static func jamessLostConnection() -> Error {
+        let cf = NSError(domain: "kCFErrorDomainCFNetwork", code: -1005, userInfo: ["_kCFStreamErrorCodeKey": -4])
+        let lost = NSError(domain: NSURLErrorDomain, code: -1005, userInfo: [
+            NSLocalizedDescriptionKey: "The network connection was lost.", NSUnderlyingErrorKey: cf,
+            NSURLErrorFailingURLStringErrorKey: "https://james.pointman.network/v1/workspaces/ws_1/posts/post_13986/answer",
+            "_kCFStreamErrorCodeKey": -4, "_kCFStreamErrorDomainKey": 4])
+        #if canImport(OpenAPIRuntime)
+        return ClientError(operationID: "answerDecision", operationInput: (), causeDescription: "Transport threw an error.",
+                           underlyingError: lost)
+        #else
+        return lost
+        #endif
+    }
+
+    func testJamessLostConnection() {
+        let error = Self.jamessLostConnection()
+        XCTAssertTrue(error.localizedDescription.contains("Error Domain=NSURLErrorDomain"), "what the toast showed")
+        XCTAssertEqual(LoadFailure.line("Couldn't answer", error), "Couldn't answer: Lost the connection.")
+        XCTAssertTrue(LoadFailure(error).offline)
+    }
+
+    func testEachConnectionError() {
+        let words: [(URLError.Code, String)] = [
+            (.networkConnectionLost, "Lost the connection."),
+            (.notConnectedToInternet, "This device is offline."), (.dataNotAllowed, "This device is offline."),
+            (.internationalRoamingOff, "This device is offline."),
+            (.timedOut, "The board isn't answering."), (.cannotConnectToHost, "The board isn't answering."),
+            (.cannotFindHost, "The board isn't answering."), (.dnsLookupFailed, "The board isn't answering."),
+        ]
+        for (code, said) in words {
+            XCTAssertEqual(LoadFailure(URLError(code)), LoadFailure(message: said, offline: true), "\(code.rawValue)")
+            // as URLSession throws them: NSErrors in NSURLErrorDomain, and under another error
+            XCTAssertEqual(LoadFailure(NSError(domain: NSURLErrorDomain, code: code.rawValue)).message, said)
+            let wrapped = NSError(domain: "Transport", code: 1, userInfo: [NSUnderlyingErrorKey: URLError(code)])
+            XCTAssertEqual(LoadFailure(wrapped).message, said)
+        }
+        // not the connection: a bare URLError's description says nothing, so it's said plainly
+        XCTAssertEqual(LoadFailure(URLError(.badServerResponse)), LoadFailure(message: "Something went wrong.", offline: false))
+    }
+
+    func testCoresRefusalAsItSaidIt() {
+        let refusal = BoardV1.Failure(status: 409, code: "conflict", message: "That decision is settled. Its answer is in the thread.")
+        XCTAssertEqual(LoadFailure(refusal).message, "That decision is settled. Its answer is in the thread.", "every sentence of it")
+        XCTAssertEqual(LoadFailure(APIError.http(422, "machine: a video pane's key is sealed to one machine: name it")).message,
+                       "machine: a video pane's key is sealed to one machine: name it")
+        XCTAssertEqual(LoadFailure(APIError.http(502, "<html><body>Bad gateway</body></html>")).message, "The board answered 502.")
+        XCTAssertEqual(LoadFailure(APIError.http(500, "")).message, "The board answered 500.")
+        XCTAssertEqual(LoadFailure(APIError.http(401, "")).message,
+                       "The server doesn't recognise this phone's token. Pair again from Settings.")
+        #if canImport(OpenAPIRuntime)
+        // core's 422 as a middleware throws it (CoreReasons), under the client's wrapping
+        let wrapped = ClientError(operationID: "reply", operationInput: (), causeDescription: "Middleware threw an error.",
+                                  underlyingError: BoardV1.Failure(status: 422, code: "invalid_request", message: "Text: a post needs text or files"))
+        XCTAssertEqual(LoadFailure.line("Couldn't send", wrapped), "Couldn't send: Text: a post needs text or files")
+        #endif
+    }
+
+    func testAnyOtherErrorToItsFirstSentence() {
+        let file = NSError(domain: NSCocoaErrorDomain, code: 259, userInfo: [
+            NSLocalizedDescriptionKey: "The file couldn’t be opened because it isn’t in the correct format. It may be damaged."])
+        XCTAssertEqual(LoadFailure(file).message, "The file couldn’t be opened because it isn’t in the correct format.")
+        XCTAssertEqual(LoadFailure(NSError(domain: "X", code: 1)).message, "Something went wrong.")
+        XCTAssertEqual(LoadFailure(POSIXError(.ECONNRESET)).message, "Connection reset by peer.")
+        XCTAssertEqual(LoadFailure(CancellationError()).message, "Something went wrong.")
+        let chained = NSError(domain: "Y", code: 2, userInfo: [
+            NSLocalizedDescriptionKey: "upload failed Error Domain=NSPOSIXErrorDomain Code=54 \"Connection reset\" UserInfo={}"])
+        XCTAssertEqual(LoadFailure(chained).message, "Upload failed.")
+        XCTAssertEqual(LoadFailure(NSError(domain: "Z", code: 3, userInfo: [NSLocalizedDescriptionKey: "two lines\nof it"])).message,
+                       "Two lines.")
+        let bad = DecodingError.dataCorrupted(.init(codingPath: [], debugDescription: "not JSON"))
+        XCTAssertFalse(LoadFailure(bad).message.contains("not JSON"), LoadFailure(bad).message)
+        XCTAssertFalse(LoadFailure(bad).message.contains("dataCorrupted"), LoadFailure(bad).message)
+        let all: [Error] = [file, chained, bad, POSIXError(.ECONNRESET), Self.jamessLostConnection(), URLError(.cancelled)]
+        for e in all {
+            XCTAssertFalse(LoadFailure(e).message.contains("Error Domain="), "\(e)")
+            XCTAssertFalse(LoadFailure(e).message.contains("UserInfo="), "\(e)")
+        }
     }
 }

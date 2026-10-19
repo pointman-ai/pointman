@@ -1,4 +1,6 @@
+import HTTPTypes
 import Observation
+import OpenAPIRuntime
 import UIKit
 import XCTest
 @testable import MessageBoard
@@ -106,7 +108,122 @@ final class WireTests: XCTestCase {
         override func stopLoading() {}
     }
 
-    override func setUp() { Silent.lock.withLock { Silent.seen = [] } }
+    override func setUp() {
+        Silent.lock.withLock { Silent.seen = [] }
+        Lost.lock.withLock { Lost.seen = [] }
+    }
+
+    /// A network where the first request to each path finds its connection gone (-1005: iOS sent it on a reused
+    /// connection that had gone, James's answer in thread 1018 [14026]) and later ones are answered, a second
+    /// later on /slow paths. /always-lost paths never get through.
+    final class Lost: URLProtocol, @unchecked Sendable {
+        nonisolated(unsafe) static var seen: [String] = []
+        static let lock = NSLock()
+
+        override class func canInit(with request: URLRequest) -> Bool { request.url?.host == "lost.test" }
+        override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+        override func startLoading() {
+            let path = request.url?.path ?? ""
+            let first: Bool = Self.lock.withLock {
+                defer { Self.seen.append(path) }
+                return !Self.seen.contains(path)
+            }
+            if first || path.hasPrefix("/always-lost") {
+                client?.urlProtocol(self, didFailWithError: URLError(.networkConnectionLost))
+                return
+            }
+            DispatchQueue.global().asyncAfter(deadline: .now() + (path.hasPrefix("/slow") ? 1 : 0)) { [self] in
+                let answer = HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: "HTTP/2", headerFields: nil)!
+                client?.urlProtocol(self, didReceive: answer, cacheStoragePolicy: .notAllowed)
+                client?.urlProtocol(self, didLoad: Data("ok".utf8))
+                client?.urlProtocolDidFinishLoading(self)
+            }
+        }
+
+        override func stopLoading() {}
+    }
+
+    private func lostWire() -> Wire {
+        Wire(timeout: 3, reads: 3) { $0.protocolClasses = [Lost.self] }
+    }
+
+    private func sends(_ path: String) -> Int { Lost.lock.withLock { Lost.seen.filter { $0 == path }.count } }
+
+    /// Sent again after a lost connection only where a second send can't do anything twice (thread 1018 [14080]):
+    /// reads, PUT and DELETE, a write with a key, and the POSTs core never takes twice; never a new post unkeyed.
+    func testWhichRequestsAreSentAgain() {
+        func req(_ method: String, key: Bool = false) -> URLRequest {
+            var r = URLRequest(url: URL(string: "https://lost.test/x")!)
+            r.httpMethod = method
+            if key { r.setValue("k-1", forHTTPHeaderField: "Idempotency-Key") }
+            return r
+        }
+        for method in ["GET", "HEAD", "PUT", "DELETE"] { XCTAssertTrue(Wire.repeatable(req(method)), method) }
+        XCTAssertFalse(Wire.repeatable(req("POST")))
+        XCTAssertFalse(Wire.repeatable(req("PATCH")))
+        XCTAssertTrue(Wire.repeatable(req("POST", key: true)), "core answers a key's repeat with its first answer")
+        XCTAssertTrue(Wire.repeatable(req("POST"), safe: true))
+        for op in ["answerDecision", "settleDecision", "approve", "deny", "approvePermission", "declinePermission",
+                   "readThread", "readChannel", "inboxSeen", "followDone", "doneNeedsYou"] {
+            XCTAssertTrue(BoardV1.repeatable.contains(op), op)
+        }
+        for op in ["reply", "newThread", "newJob", "newFile", "newChannel", "runCommand", "tapAction", "openPane", "openTerminal",
+                   "addFollow", "editPost", "makeSecret", "pair"] {
+            XCTAssertFalse(BoardV1.repeatable.contains(op), op)
+        }
+    }
+
+    /// Through the v1 client's transport: a decision's answer that lost its connection is sent once more and
+    /// gets its answer; an unkeyed post isn't sent again; and an answer that loses it twice fails, sent twice only.
+    func testALostAnswerIsSentAgainOnce() async throws {
+        let transport = H3Transport(wire: lostWire())
+        let base = URL(string: "https://lost.test")!
+        func send(_ path: String, _ operation: String) async throws -> HTTPResponse {
+            try await transport.send(HTTPRequest(method: .post, scheme: nil, authority: nil, path: path),
+                                     body: HTTPBody("{\"choice\": 1}"), baseURL: base, operationID: operation).0
+        }
+        let answered = try await send("/answer", "answerDecision")
+        XCTAssertEqual(answered.status.code, 200)
+        XCTAssertEqual(sends("/answer"), 2, "lost once, then sent again")
+
+        do {
+            _ = try await send("/reply", "reply")
+            XCTFail("an unkeyed post isn't sent again")
+        } catch {
+            XCTAssertEqual((error as? URLError)?.code, .networkConnectionLost)
+        }
+        XCTAssertEqual(sends("/reply"), 1)
+
+        do {
+            _ = try await send("/always-lost-answer", "answerDecision")
+            XCTFail("lost twice: it fails")
+        } catch {
+            XCTAssertEqual(LoadFailure.line("Couldn't answer", error), "Couldn't answer: Lost the connection.")
+        }
+        XCTAssertEqual(sends("/always-lost-answer"), 2, "once more, never more")
+    }
+
+    /// "Trying again…" only if the second send is still going after 400 ms: a quick one goes unseen.
+    @MainActor func testTryingAgainShowsOnlyWhenItTakesAWhile() async throws {
+        let wire = lostWire()
+        var shown: [Bool] = []
+        _ = try await TryingAgain.watch({ shown.append($0) }) {
+            try await wire.data(for: URLRequest(url: URL(string: "https://lost.test/quick")!))
+        }
+        try await Task.sleep(for: .milliseconds(600))
+        XCTAssertEqual(shown, [], "answered at once the second time: nothing said")
+        XCTAssertEqual(sends("/quick"), 2)
+
+        let started = Date()
+        _ = try await TryingAgain.watch({ shown.append($0) }) {
+            try await wire.data(for: URLRequest(url: URL(string: "https://lost.test/slow")!))
+        }
+        XCTAssertEqual(shown, [true, false], "the second send took a second: said, then gone")
+        XCTAssertGreaterThan(Date().timeIntervalSince(started), 0.9)
+        _ = try await wire.data(for: URLRequest(url: URL(string: "https://lost.test/slow-unwatched")!))   // no one told
+        XCTAssertEqual(shown, [true, false])
+    }
 
     private func wire() -> Wire {
         Wire(timeout: 1, reads: 0.5) { $0.protocolClasses = [Silent.self] }

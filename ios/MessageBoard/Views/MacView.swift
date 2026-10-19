@@ -299,7 +299,7 @@ struct MacView: View {
             _ = try await api.createRequest(kind, params: params)
             flash(model.macOnline ? message : message + ": runs when the Mac is back")
             await refresh()
-        } catch { flash(error.localizedDescription) }
+        } catch { flash(LoadFailure(error).message) }
     }
 
     private func flash(_ message: String) {
@@ -496,7 +496,7 @@ struct FileBrowserView: View {
         do {
             listing = try await api.files(path: path)
             error = nil
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = LoadFailure(error).message }
     }
 
     private func stopSync(_ sync: SyncRef) async {

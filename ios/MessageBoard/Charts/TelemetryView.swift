@@ -158,7 +158,7 @@ struct TelemetryView: View {
             try await api.setTelemetryLayout(layout)
             await load()
         } catch {
-            self.error = "Couldn't change the board: \(error.localizedDescription)"
+            self.error = LoadFailure.line("Couldn't change the board", error)
         }
     }
 
@@ -181,7 +181,7 @@ struct TelemetryView: View {
             panels = got.panels
             error = nil
         } catch {
-            self.error = "Couldn't load telemetry: \(error.localizedDescription)"
+            self.error = LoadFailure.line("Couldn't load telemetry", error)
         }
     }
 }

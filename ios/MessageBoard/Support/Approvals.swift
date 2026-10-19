@@ -506,6 +506,8 @@ struct ApprovalCard: View {
     var approveNow = false
     @State private var sending = false
     @State private var problem: String?
+    /// sent again after a lost connection, and that's taken a while (TryingAgain)
+    @State private var tryingAgain = false
     /// its routes listed: folded to a line in a list, open in the push's sheet
     @State private var routesShown: Bool
 
@@ -564,7 +566,9 @@ struct ApprovalCard: View {
             } else {
                 outcome(now: now)
             }
-            if let problem {
+            if sending, tryingAgain {
+                TryingAgainLine()
+            } else if let problem {
                 Text(problem).font(.caption).foregroundStyle(Tone.needsYou)
                     .fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("approval-problem")
@@ -776,9 +780,9 @@ struct ApprovalCard: View {
     func approve() async {
         guard !sending else { return }
         sending = true
-        defer { sending = false }
+        defer { sending = false; tryingAgain = false }
         do {
-            try await model.approve(a)
+            try await TryingAgain.watch({ tryingAgain = $0 }) { try await model.approve(a) }
             problem = nil
             Task { await model.followApproval(a.id) }
         } catch is CancellationError {
@@ -791,9 +795,9 @@ struct ApprovalCard: View {
     func deny() async {
         guard !sending else { return }
         sending = true
-        defer { sending = false }
+        defer { sending = false; tryingAgain = false }
         do {
-            try await model.deny(a)
+            try await TryingAgain.watch({ tryingAgain = $0 }) { try await model.deny(a) }
             problem = nil
         } catch {
             problem = "Couldn't deny it: \(LoadFailure(error).message)"

@@ -113,7 +113,7 @@ struct AgentSettingsSection: View {
         } catch let e as BoardV1.Failure where e.status == 404 {
             missing = true                          // not in the registry, or a core without it
         } catch {
-            failure = "Can't load its settings: \(error.localizedDescription)"
+            failure = LoadFailure.line("Can't load its settings", error)
         }
     }
 
@@ -581,7 +581,7 @@ struct AgentSettingsEditor: View {
             try await save(changes)
             dismiss()
         } catch {
-            failure = "Not saved: \(error.localizedDescription)"
+            failure = LoadFailure.line("Not saved", error)
         }
     }
 }

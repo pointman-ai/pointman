@@ -682,7 +682,7 @@ struct ThreadView: View {
                 earliest = posts.first?.id                     // drawn at once: you scrolled up to them
                 Perf.mark("thread \(threadId) loads \(page.posts.count) earlier posts")
             } catch {
-                model.notice = "Couldn't load earlier posts: \(error.localizedDescription)"
+                model.notice = LoadFailure.line("Couldn't load earlier posts", error)
                 return
             }
             guard await ThreadScroll.wait(until: { scroll.prepending == nil }, while: { shown }) else { return }
@@ -831,7 +831,7 @@ struct ThreadView: View {
         do {
             try await model.setFollowing(root, !on)
             model.notice = on ? "Stopped following its side thread" : "Following its side thread: replies come to your inbox"
-        } catch { model.notice = "Couldn't \(on ? "unfollow" : "follow"): \(error.localizedDescription)" }
+        } catch { model.notice = LoadFailure.line("Couldn't \(on ? "unfollow" : "follow")", error) }
     }
 
     private func deliver(_ id: UUID) async {
@@ -858,7 +858,7 @@ struct ThreadView: View {
     /// Runs one of your actions on the board; if it fails, says so (nothing you do fails quietly).
     private func attempt(_ what: String, _ action: (API) async throws -> Void) async {
         guard let api = model.api else { return }
-        do { try await action(api) } catch { model.notice = "\(what): \(error.localizedDescription)" }
+        do { try await action(api) } catch { model.notice = LoadFailure.line(what, error) }
     }
 
     private func react(_ m: Message, _ emoji: String) async {

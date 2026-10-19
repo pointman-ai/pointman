@@ -216,14 +216,13 @@ final class MarketplaceStore {
         if let f = error as? Marketplace.Failure { return f.message }
         if let u = error as? URLError {
             switch u.code {
-            case .notConnectedToInternet, .networkConnectionLost: return "You're offline."
             case .cannotFindHost, .cannotConnectToHost, .dnsLookupFailed: return "The marketplace isn't reachable."
             case .timedOut: return "The marketplace took too long to answer."
-            default: return u.localizedDescription
+            default: break
             }
         }
         if error is DecodingError { return "The marketplace sent something this app can't read." }
-        return error.localizedDescription
+        return LoadFailure(error).message
     }
 }
 

@@ -124,7 +124,7 @@ struct PairingView: View {
             error = nil
             await model.refreshBoard()
         } catch {
-            self.error = "Couldn't connect: \(error.localizedDescription)"
+            self.error = LoadFailure.line("Couldn't connect", error)
         }
     }
 
@@ -137,7 +137,7 @@ struct PairingView: View {
             error = nil
             await model.refreshBoard()
         } catch {
-            self.error = "Couldn't connect: \(error.localizedDescription)"
+            self.error = LoadFailure.line("Couldn't connect", error)
         }
     }
 }
@@ -169,7 +169,7 @@ struct ConfirmPairingView: View {
                             try await model.pair(request)
                             await model.refreshBoard()
                             dismiss()
-                        } catch { self.error = error.localizedDescription }
+                        } catch { self.error = LoadFailure(error).message }
                     }
                 }
                 .keyboardShortcut(.defaultAction)

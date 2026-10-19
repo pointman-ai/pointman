@@ -62,7 +62,7 @@ struct ChartWindowView: View {
             let m = try await api.message(ref.message)
             if m != message { message = m }
             error = nil
-        } catch { self.error = error.localizedDescription }
+        } catch { self.error = LoadFailure(error).message }
     }
 }
 

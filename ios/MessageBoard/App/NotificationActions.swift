@@ -141,7 +141,7 @@ enum NotificationActions {
             case .open, .approve:
                 return
             }
-            if content.title != "Already decided" { content.subtitle = error.localizedDescription }
+            if content.title != "Already decided" { content.subtitle = LoadFailure(error).message }
             content.sound = .default
             try? await UNUserNotificationCenter.current().add(
                 UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))

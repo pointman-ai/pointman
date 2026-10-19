@@ -41,7 +41,7 @@ enum Uploader {
                         upload.result = try await image(data, api: api, upload: upload)
                     }
                 } catch {
-                    upload.error = error.localizedDescription
+                    upload.error = LoadFailure(error).message
                 }
             }
         }
@@ -57,7 +57,7 @@ enum Uploader {
                 do {
                     upload.result = try await image(data, api: api, upload: upload)
                 } catch {
-                    upload.error = error.localizedDescription
+                    upload.error = LoadFailure(error).message
                 }
             }
         }

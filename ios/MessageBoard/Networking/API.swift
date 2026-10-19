@@ -17,7 +17,10 @@ enum APIError: LocalizedError {
         switch self {
         case .http(let code, let message):
             if code == 401 { return "The server doesn't recognise this phone's token. Pair again from Settings." }
-            return "Server error \(code): \(message)"
+            // core's own words as they are; nothing, or a page that isn't words (a proxy's HTML, a bucket's XML): its status
+            let said = message.trimmingCharacters(in: .whitespacesAndNewlines)
+            if said.isEmpty || said.hasPrefix("<") || said.hasPrefix("{") { return "The board answered \(code)." }
+            return said
         case .notPaired: return "Not connected to a server yet."
         case .moved(let url): return "The board moved to \(url.host ?? url.absoluteString)."
         }
@@ -944,7 +947,7 @@ struct API {
         guard (200..<300).contains(code) else {
             // core's errors on /v1: {"error": {"code", "message"}}
             let error = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["error"] as? [String: Any]
-            throw APIError.http(code, error?["message"] as? String ?? String(data: data, encoding: .utf8) ?? "")
+            throw APIError.http(code, error?["message"] as? String ?? "")
         }
         return data
     }
@@ -955,9 +958,10 @@ struct API {
 /// app's requests waited on it for the full 20 s, many together, since HTTP/2 and HTTP/3 carry them
 /// all on one connection. So:
 /// - a read gives up after 5 s of silence (writes keep 20 s: core can take longer to answer them);
-/// - a read, or a write with an Idempotency-Key (core answers a repeat with its first answer), is
-///   asked again once, on a new session, since the old one could hand back the same dead
-///   connection, and over HTTP/2, since twice it was the HTTP/3 flow that died;
+/// - a request a second send can't harm (`repeatable`) is asked again once, on a new session, since
+///   the old one could hand back the same dead connection, and over HTTP/2, since twice it was the
+///   HTTP/3 flow that died; the view that sent it says "Trying again…" if that takes over 400 ms
+///   (TryingAgain);
 /// - the session that held the dead connection is retired, so the requests after it don't queue
 ///   on it too.
 /// Long polls go on the same Wire with a wait of their own, core's plus 5 s (BoardV1.following).
@@ -1043,14 +1047,22 @@ final class Wire: @unchecked Sendable {
         return [.timedOut, .networkConnectionLost, .secureConnectionFailed].contains(e.code)
     }
 
-    /// May this request be asked again: a read, or a write core answers once per key.
-    static func repeatable(_ req: URLRequest) -> Bool {
-        ["GET", "HEAD"].contains(req.httpMethod ?? "GET") || req.value(forHTTPHeaderField: "Idempotency-Key") != nil
+    /// May this request be sent again after its connection died, without core doing anything twice: a
+    /// read, a PUT or DELETE (the same again changes nothing more), a write core answers once per key
+    /// (a new post: its Idempotency-Key), or one core never takes twice (`safe`: BoardV1.repeatable's,
+    /// a decision's answer, an approval; James's answer hit a lost connection, thread 1018 [14026]).
+    static func repeatable(_ req: URLRequest, safe: Bool = false) -> Bool {
+        safe || ["GET", "HEAD", "PUT", "DELETE"].contains(req.httpMethod ?? "GET")
+            || req.value(forHTTPHeaderField: "Idempotency-Key") != nil
     }
 
+    /// Told when a request in its task is sent again (`data`), so the view that sent it can say so.
+    @TaskLocal static var tryingAgain: TryingAgain?
+
     /// The request's answer; if its connection died, asked again once on a new connection over HTTP/2.
-    /// `wait`: how long this one may wait for a word instead of the Wire's (a long poll's).
-    func data(for request: URLRequest, wait: TimeInterval? = nil) async throws -> (Data, URLResponse) {
+    /// `wait`: how long this one may wait for a word instead of the Wire's (a long poll's). `safe`: a
+    /// write core never takes twice, so it may be asked again too (`repeatable`).
+    func data(for request: URLRequest, wait: TimeInterval? = nil, safe: Bool = false) async throws -> (Data, URLResponse) {
         let began = DispatchTime.now().uptimeNanoseconds
         var status = 0
         var core: CoreTiming?                     // what core says it spent (its Server-Timing, MB-198)
@@ -1074,14 +1086,58 @@ final class Wire: @unchecked Sendable {
             return answer
         } catch where Wire.deadConnection(error) {
             let fresh = retire(first)
-            guard Wire.repeatable(req) else { throw error }
+            guard Wire.repeatable(req, safe: safe) else { throw error }
             var again = req
             again.assumesHTTP3Capable = false
-            let answer = try await fresh.data(for: again)
-            status = (answer.1 as? HTTPURLResponse)?.statusCode ?? 0
-            core = CoreTiming(answer.1)
-            return answer
+            let told = Wire.tryingAgain
+            let round = await told?.began()
+            do {
+                let answer = try await fresh.data(for: again)
+                await told?.ended(round)
+                status = (answer.1 as? HTTPURLResponse)?.statusCode ?? 0
+                core = CoreTiming(answer.1)
+                return answer
+            } catch {
+                await told?.ended(round)
+                throw error
+            }
         }
+    }
+}
+
+/// "Trying again…" by what's being sent, while its request is asked again after a lost connection
+/// (Wire.data) and only once that's taken over 400 ms: a quick second try goes unseen.
+@MainActor final class TryingAgain {
+    static var after: Duration = .milliseconds(400)
+    private let show: @MainActor (Bool) -> Void
+    private var going: Set<Int> = []
+    private var rounds = 0
+    private var shown = false
+
+    private init(_ show: @escaping @MainActor (Bool) -> Void) { self.show = show }
+
+    /// `work`, telling `show` true while a request in it is being asked again past 400 ms, then false.
+    static func watch<T>(_ show: @escaping @MainActor (Bool) -> Void, _ work: () async throws -> T) async rethrows -> T {
+        try await Wire.$tryingAgain.withValue(TryingAgain(show), operation: work)
+    }
+
+    func began() -> Int {
+        rounds += 1
+        let round = rounds
+        going.insert(round)
+        Task { @MainActor in
+            try? await Task.sleep(for: Self.after)
+            guard going.contains(round), !shown else { return }
+            shown = true
+            show(true)
+        }
+        return round
+    }
+
+    func ended(_ round: Int?) {
+        guard let round, going.remove(round) != nil, going.isEmpty, shown else { return }
+        shown = false
+        show(false)
     }
 }
 

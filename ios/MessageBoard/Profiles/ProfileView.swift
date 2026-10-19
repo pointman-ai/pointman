@@ -134,7 +134,7 @@ struct ProfileView: View {
             posts = p.posts
             error = nil
         } catch {
-            self.error = error.localizedDescription
+            self.error = LoadFailure(error).message
         }
     }
 
@@ -156,7 +156,7 @@ struct ProfileView: View {
             editing = false
             await load()
         } catch {
-            self.error = error.localizedDescription
+            self.error = LoadFailure(error).message
         }
     }
 }

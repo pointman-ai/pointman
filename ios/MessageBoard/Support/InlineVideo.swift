@@ -198,7 +198,7 @@ struct FileCard: View {
         do {
             opening = try await MediaCache.shared.download(file, from: api.media(file))
             failed = nil
-        } catch { failed = error.localizedDescription }
+        } catch { failed = LoadFailure(error).message }
     }
 
     private nonisolated static func type(_ file: FileRef) -> UTType? {
@@ -207,7 +207,7 @@ struct FileCard: View {
 
     /// "ZIP archive"
     nonisolated static func sort(_ file: FileRef) -> String {
-        type(file)?.localizedDescription ?? (file.fileExtension.isEmpty ? "File" : file.fileExtension.uppercased())
+        type(file)?.localizedDescription ?? (file.fileExtension.isEmpty ? "File" : file.fileExtension.uppercased())   // error-words: a file type's name
     }
 
     /// "ZIP archive · 4.2 MB"

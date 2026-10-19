@@ -53,7 +53,7 @@ struct SignedInAppsSection: View {
             apps.removeAll { $0.id == app.id }
             failure = nil
         } catch {
-            failure = "\(app.name) wasn't signed out: \(error.localizedDescription)"
+            failure = LoadFailure.line("\(app.name) wasn't signed out", error)
         }
     }
 }

@@ -1478,7 +1478,7 @@ final class AppModel {
         } catch let failure as BoardV1.Failure where failure.status == 404 {
             notice = "Couldn't find post \(id)"
         } catch {
-            notice = "Couldn't open post \(id): \(error.localizedDescription)"
+            notice = LoadFailure.line("Couldn't open post \(id)", error)
         }
         return nil
     }

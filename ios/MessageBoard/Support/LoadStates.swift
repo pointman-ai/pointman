@@ -8,24 +8,78 @@ import OpenAPIRuntime
 // nothing to show, and a slim banner with Retry when what's on screen is older than the board.
 // Shared with the Mac (SwiftUI only).
 
-/// Why a load failed, in words for a person, and whether it's the connection.
+/// Why something failed, in words for a person, and whether it's the connection. The apps' one way to
+/// say an error (James, thread 1018 [14080]): every error a person sees goes through it, `message` alone
+/// or `line("Couldn't answer", error)`, never `error.localizedDescription` or `"\(error)"`, which put an
+/// OpenAPI client's whole chain in a toast (tests/test_app_errors.py). Logs may keep the full error.
 struct LoadFailure: Equatable {
     let message: String
     let offline: Bool
 
     init(_ error: Error) {
-        let offlineCodes: Set<URLError.Code> = [.notConnectedToInternet, .networkConnectionLost, .timedOut,
-                                                .cannotConnectToHost, .cannotFindHost, .dnsLookupFailed,
-                                                .internationalRoamingOff, .dataNotAllowed]
         let error = Self.cause(of: error)
-        if let e = Self.urlError(in: error), offlineCodes.contains(e.code) {
+        if let e = Self.urlError(in: error), let words = Self.connection[e.code] {
             offline = true
-            message = e.code == .notConnectedToInternet || e.code == .dataNotAllowed
-                ? "This device is offline." : "The board isn't answering."
+            message = words
         } else {
             offline = false
-            message = error.localizedDescription
+            message = Self.words(error)
         }
+    }
+
+    /// What failed, then why: "Couldn't answer: Lost the connection."
+    static func line(_ failed: String, _ error: Error) -> String {
+        "\(failed): \(LoadFailure(error).message)"
+    }
+
+    /// The connection's errors: this device offline, a connection that went (iOS sent on one that had
+    /// gone, -1005), or a board that doesn't answer.
+    static let connection: [URLError.Code: String] = [
+        .networkConnectionLost: "Lost the connection.",
+        .notConnectedToInternet: "This device is offline.", .dataNotAllowed: "This device is offline.",
+        .internationalRoamingOff: "This device is offline.",
+        .timedOut: "The board isn't answering.", .cannotConnectToHost: "The board isn't answering.",
+        .cannotFindHost: "The board isn't answering.", .dnsLookupFailed: "The board isn't answering.",
+    ]
+
+    /// Anything but the connection: an error made to be read (core's refusal as BoardV1.Failure or
+    /// APIError, the app's own) in its own words; any other error's description to its first sentence.
+    /// Never a debug chain (`Error Domain=… UserInfo=…`).
+    static func words(_ error: Error) -> String {
+        if let said = (error as? LocalizedError)?.errorDescription { return plain(said) }
+        return firstSentence(error.localizedDescription)
+    }
+
+    /// Words without the debug chain a description can carry, and never nothing.
+    static func plain(_ text: String) -> String {
+        var text = text
+        if let chain = text.range(of: "Error Domain=") { text = String(text[..<chain.lowerBound]) }
+        text = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return text.isEmpty ? "Something went wrong." : text
+    }
+
+    /// A description to its first sentence: "The network connection was lost." Foundation's "The
+    /// operation couldn't be completed. (X error 1.)" says nothing, so that's "Something went wrong."
+    static func firstSentence(_ text: String) -> String {
+        var text = plain(text)
+        if let end = text.firstIndex(where: \.isNewline) { text = String(text[..<end]) }
+        for vague in ["The operation couldn’t be completed.", "The operation couldn't be completed."] where text.hasPrefix(vague) {
+            let rest = text.dropFirst(vague.count).trimmingCharacters(in: .whitespaces)
+            text = rest.isEmpty || rest.hasPrefix("(") ? "Something went wrong." : rest
+        }
+        var i = text.startIndex
+        while i < text.endIndex {
+            let next = text.index(after: i)
+            if ".?!".contains(text[i]), next == text.endIndex || text[next] == " " {
+                text = String(text[..<next])
+                break
+            }
+            i = next
+        }
+        text = text.trimmingCharacters(in: CharacterSet(charactersIn: " ,:;"))
+        guard let first = text.first, let last = text.last else { return "Something went wrong." }
+        text = first.uppercased() + text.dropFirst()
+        return ".?!…".contains(last) ? text : text + "."
     }
 
     /// The error under API v1's wrapping: its client reports "Client encountered an error invoking
@@ -54,6 +108,51 @@ struct LoadFailure: Equatable {
 
     var title: String { offline ? "You're offline" : "Can't load" }
     var icon: String { offline ? "wifi.slash" : "exclamationmark.triangle" }
+}
+
+/// Something you did didn't go through: one short line by it, what failed and why
+/// (`LoadFailure.line`), with Try again where it can be tried again (James, thread 1018 [14080]).
+struct FailedLine: View {
+    let text: String
+    var retry: (() async -> Void)?
+    @State private var trying = false
+    @Environment(\.dynamicTypeSize) private var typeSize
+
+    var body: some View {
+        // the largest sizes: Try again under the words, which get the width
+        let big = typeSize.isAccessibilitySize
+        let layout = big ? AnyLayout(VStackLayout(alignment: .leading, spacing: 0))
+            : AnyLayout(HStackLayout(alignment: .firstTextBaseline, spacing: Space.s))
+        layout {
+            Label { Text(text).foregroundStyle(.secondary).lineLimit(big ? 4 : 2) } icon: {
+                Image(systemName: "exclamationmark.triangle").foregroundStyle(Tone.needsYou)
+            }
+            if !big { Spacer(minLength: Space.s) }
+            if let retry {
+                Button {
+                    Task { trying = true; await retry(); trying = false }
+                } label: {
+                    if trying { MarkLoader().controlSize(.small) } else { Text("Try again").fontWeight(.semibold) }
+                }
+                .buttonStyle(.borderless).foregroundStyle(.tint).clickable()
+                #if os(iOS)
+                .frame(minHeight: 44)
+                #endif
+                .disabled(trying)
+            }
+        }
+        .font(.caption)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("failed-line")
+    }
+}
+
+/// What you sent is being sent again by itself, after a lost connection that took a while (TryingAgain).
+struct TryingAgainLine: View {
+    var body: some View {
+        Text("Trying again…").font(.caption).foregroundStyle(.secondary)
+            .accessibilityIdentifier("trying-again")
+    }
 }
 
 /// Loading for the first time: the mark lighting (brand v1), and what it's doing.

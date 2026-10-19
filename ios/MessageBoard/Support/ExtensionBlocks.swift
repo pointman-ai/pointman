@@ -200,7 +200,7 @@ struct ExtensionPostBody: View {
                 let running = try await api.tapAction(message: message.id, n: n)
                 model.showEdited(running)
             } catch {
-                failure = "Couldn't run that: \(error.localizedDescription)"
+                failure = LoadFailure.line("Couldn't run that", error)
             }
             tapping = nil
         }

@@ -84,7 +84,7 @@ final class ConnectedProjects {
         } catch is CancellationError {
             return
         } catch {
-            failure = error.localizedDescription
+            failure = LoadFailure(error).message
         }
         loaded = true
     }
@@ -507,7 +507,7 @@ struct AddProjectSheet: View {
                         let answer = try await api.runCommand(offer.command, machine: offer.machines.first)
                         return (offer.id, .got(ProjectTarget.list(answer)))
                     } catch {
-                        return (offer.id, .failed(error.localizedDescription))
+                        return (offer.id, .failed(LoadFailure(error).message))
                     }
                 }
             }
@@ -524,10 +524,8 @@ struct AddProjectSheet: View {
             connected.adopt(made)
             problem = nil
             added(made.key)
-        } catch APIError.http(let status, let message) where status == 409 || status == 403 || status == 400 {
-            problem = message
         } catch {
-            problem = error.localizedDescription
+            problem = LoadFailure(error).message          // core's own words for a 400, 403 or 409
         }
     }
 }

@@ -236,7 +236,7 @@ struct GanttChart: View {
             do {
                 try await projects.replan(id, end, to: GanttDay.ymd(day), api: api, ws: ws)
             } catch {
-                failed(error.localizedDescription)
+                failed(LoadFailure(error).message)
             }
         }
     }

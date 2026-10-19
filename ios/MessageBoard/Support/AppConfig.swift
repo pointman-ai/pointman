@@ -239,7 +239,7 @@ extension AppModel {
             let values: [String: JSONValue]
             do { values = try change(base) } catch {
                 // nothing shown or sent: the settings stay as they are (theirs, after a 409)
-                let said = (error as? ConfigRefused)?.message ?? "\(error)"
+                let said = (error as? ConfigRefused)?.message ?? LoadFailure(error).message
                 if !quiet { notice = "Couldn't save that: \(said)" }
                 return said
             }
