@@ -164,6 +164,40 @@ def test_an_agent_whose_client_isnt_there_is_held_and_the_thread_is_told(monkeyp
                      "and it hears this then.")
 
 
+def test_a_node_that_installs_clients_itself_gets_the_spawn(studio):
+    """A node that takes client.install installs a client it lacks before the spawn goes on (James, thread 13661
+    [14115], [14116]: spawning or moving an agent installs its client; none is preinstalled), so core lets the spawn
+    through to it; one that doesn't is refused as before."""
+    from tests.fake_waker import KINDS as NODE_KINDS
+
+    c, james, mac, tid, data = studio["c"], studio["james"], studio["mac"], studio["tid"], studio["data"]
+    with FakeNode(c, mac, data, kinds=[*NODE_KINDS, spawning.CLIENT_INSTALL], clients=[]) as node:
+        assert spawning.missing_client("studio", "codex") is None
+        post = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex studio"}, headers=james)
+        assert post.status_code < 300 and post.json()["body"].startswith("⏳ Spawning **thumbs**: Codex CLI on studio")
+        assert node.take("spawn")["params"]["type"] == "codex"
+    with FakeNode(c, mac, data, clients=[]):
+        r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn scout codex studio"}, headers=james)
+        assert r.status_code == 400 and r.json()["detail"].startswith("studio doesn't have Codex CLI")
+
+
+def test_an_agent_whose_node_installs_its_client_is_woken_and_no_note_says_otherwise(monkeypatch):
+    """Woken, so its node installs the client and runs it; a mention that isn't heard for another reason says that
+    reason, never "no client". A node that doesn't take client.install still holds it."""
+    agents = [{"handle": "render", "machine": "nixos", "client": "codex", "resident": True}]
+    kinds = lambda m: {"agent.wake", waking.RUNS}  # noqa: E731
+    monkeypatch.setattr(spawning, "stream_clients", lambda m: {"claude"})
+    monkeypatch.setattr(spawning, "stream_kinds", lambda m: {"agent.wake", spawning.CLIENT_INSTALL})
+    assert sorted(waking.core_woken(agents, kinds)) == ["render"]
+    registered = {a["handle"]: a for a in agents}
+    render = {"handle": "render", "despawned_at": None, "channel_until": None, "machine": "nixos", "last_seen": 1}
+    assert unheard.reason(render, registered, {"render"}, time.time()) is None
+    assert unheard.reason(render, registered, set(), time.time())[0] == "offline"
+    monkeypatch.setattr(spawning, "stream_kinds", lambda m: {"agent.wake"})
+    assert waking.core_woken(agents, kinds) == {}
+    assert unheard.reason(render, registered, set(), time.time())[0] == "no_client"
+
+
 def test_a_node_that_says_none_has_none(tmp_path, monkeypatch):
     """An empty list is a node that has no client (refused), not one from before them (which decides)."""
     from fastapi.testclient import TestClient
