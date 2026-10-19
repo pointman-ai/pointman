@@ -16,9 +16,9 @@ from .. import db as core_db
 from .. import projects as pj
 from ..project_evidence import after_move
 from .common import ApiError, Workspace, conn, decode, encode, iso, moment, not_found, workspace
-from .conversations import actor, once
+from .conversations import actor, core, once, posts_out, threads_out
 from .models import (ItemChanges, ItemOut, ItemThreadOut, MilestoneOut, MoveOut, NewItem, NewMilestone, NewMove,
-                     NewSprint, Page, RankChange, SprintOut)
+                     NewSprint, Page, PostInThread, RankChange, SprintOut)
 
 router = APIRouter()
 
@@ -147,6 +147,7 @@ def items_out(c: sqlite3.Connection, rows: list[dict]) -> list[ItemOut]:
     progress = _progress(c, rows)
     working = _working(c, rows)
     started = _started(c, rows)
+    posts = pj.post_counts(c, ids)
     kinds: dict[tuple[int, str], dict] = {}
     out = []
     for r in rows:
@@ -172,6 +173,7 @@ def items_out(c: sqlite3.Connection, rows: list[dict]) -> list[ItemOut]:
             estimate=r["estimate"], start=r["start"], target=r["target"], deadline=r["deadline"], why=r["why"], appetite=r["appetite"],
             hill=r["hill"], labels=core_db.loads(r["labels"]) or [], rank=r["rank"], x=core_db.loads(r["extra"]) or {},
             attention=attention, ready=r["category"] in pj.OPEN and not r["held"] and "blocked" not in attention,
+            auto=bool(r["auto"]), post_count=posts.get(r["id"], 0),
             working=sorted(working.get(r["id"], ())), progress=progress.get(r["id"]),
             thread=encode("thread", r["thread_id"]), channel=encode("channel", r["channel_id"]),
             revision=r["revision"], created_at=iso(r["created_at"]), updated_at=iso(r["updated_at"]),
@@ -346,6 +348,8 @@ def new_item(body: NewItem, idempotency_key: str | None = Header(None), w: Works
     """A new initiative, project (with its key), epic or task (under its parent; it gets the next ref
     in its project)."""
     writer(w, p)
+    if body.auto and body.level != "project":
+        raise ApiError(400, "invalid_request", "auto mode is a project's")
 
     def make():
         parent = item_row(c, w, body.parent)["id"] if body.parent else None
@@ -362,7 +366,7 @@ def new_item(body: NewItem, idempotency_key: str | None = Header(None), w: Works
             sprint_id=sprint_id(c, w, body.sprint), milestone_id=milestone_id(c, project_id, body.milestone),
             priority=body.priority, estimate=body.estimate, start=body.start, target=body.target, deadline=body.deadline, why=body.why,
             appetite=body.appetite, hill=body.hill, held=body.held, labels=body.labels, done_when=body.done_when,
-            extra=body.x))
+            extra=body.x, **({"auto": True} if body.auto else {})))
         pj.touched(c, p.member_id, [iid])
         return one(c, w, iid).model_dump()
     return once(c, p, idempotency_key, make)
@@ -389,6 +393,10 @@ def edit_item(item: str, body: ItemChanges, if_match: str | None = Header(None),
             changes[f] = getattr(body, f)
     if "x" in sent:
         changes["extra"] = body.x
+    if "auto" in sent:
+        if it["level"] != "project":
+            raise ApiError(400, "invalid_request", "auto mode is a project's: set it on the project (its key)")
+        changes["auto"] = bool(body.auto)
     if "owner" in sent:
         changes["owner_id"] = member_id(c, w, body.owner)
     if "lead" in sent:
@@ -473,6 +481,31 @@ def item_thread(item: str, w: Workspace = Depends(workspace), p=Depends(actor), 
     with core_db.transaction(c):
         tid = pj.thread_for(c, pj.item(c, w.id, it["id"]), p.member_id)
     return ItemThreadOut(item=encode("item", it["id"]), thread=encode("thread", tid))
+
+
+@router.get("/workspaces/{ws}/items/{item}/posts", response_model=Page[PostInThread], tags=["projects"])
+def item_posts(item: str, after: str | None = None, limit: int = Query(50, ge=1, le=200),
+               elsewhere: bool = Query(False, description="only posts outside the item's own thread (its card shows "
+                                                          "that thread already): post_count counts these"),
+               w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn),
+               x=Depends(core)):
+    """The posts about an item (post_message's task_id, /v1's `item`, and its own thread's), newest first, each
+    with its thread: in channels, as its card lists them (a DM's post can carry it, but isn't listed). `next`, passed
+    as `after`, is the page before."""
+    it = item_row(c, w, item)
+    before = decode("post", after) if after else None
+    rows = c.execute(f"""SELECT m.* FROM messages m JOIN items i ON i.id = ? WHERE {pj.LISTED}
+                         {"AND " + pj.ELSEWHERE if elsewhere else ""} {"AND m.id < ?" if before else ""}
+                         ORDER BY m.id DESC LIMIT ?""",
+                     (it["id"], *([before] if before else []), limit + 1)).fetchall()
+    more = len(rows) > limit
+    rows = rows[:limit]
+    roots = {r["thread_id"] or r["id"] for r in rows}
+    threads = {decode("thread", t.id): t for t in threads_out(c, x, p.member_id, c.execute(
+        f"SELECT * FROM messages WHERE id IN ({marks(roots)})", list(roots)).fetchall())} if roots else {}
+    return Page[PostInThread](items=[PostInThread(post=post, thread=threads[r["thread_id"] or r["id"]])
+                                     for r, post in zip(rows, posts_out(c, x, p.member_id, rows))],
+                              next=encode("post", rows[-1]["id"]) if more else None)
 
 
 @router.get("/workspaces/{ws}/items/{item}/evidence", response_model=list[MoveOut], tags=["projects"])

@@ -18,7 +18,7 @@ import json
 
 from .. import projects as syntax
 from ..projects.evidence import Ref
-from . import db
+from . import db, project_auto
 from . import projects as pj
 
 def apply(conn, workspace_id: int, event: str, detail: dict, refs: list[Ref], *, by: int | None = None) -> list[dict]:
@@ -67,7 +67,9 @@ def _record(conn, it: dict, event: str, detail: dict, closes: bool, by: int | No
 
 def after_move(conn, it: dict, by: int | None = None, depth: int = 0) -> list[dict]:
     """Once `it` (as it is now) has closed, its parent hears children.closed if every child is closed,
-    so an epic finishes with its last task. Moves made by hand or by a file call this too."""
+    so an epic finishes with its last task. Moves made by hand or by a file call this too. After any move,
+    auto mode tells agents what's ready (project_auto.py)."""
+    project_auto.after_move(conn, it)
     if it["category"] not in ("done", "dropped") or not it["parent_id"] or depth >= 10:
         return []
     open_children = conn.execute("SELECT COUNT(*) FROM items WHERE parent_id = ? AND category NOT IN ('done', 'dropped')",

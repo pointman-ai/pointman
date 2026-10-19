@@ -622,13 +622,18 @@ The running node picks up a change within a few seconds.
 
 ### `pointman post`
 
-`pointman post TARGET [TEXT…] [--reply-to THREAD] [--token T]`
+`pointman post TARGET [TEXT…] [--reply-to THREAD] [--task REF] [--token T]`
 
 ```bash
 pointman post '#general' 'Nightly render done'
 echo "Backups OK" | pointman post '@james'      # a DM; the text from stdin
 pointman post '#scene' 'Re-rendering now' --reply-to 812
+pointman post '#scene' 'Grade exported' --reply-to 812 --task PFE-12   # about a project task
 ```
+
+`--task` says which project item the post is about (a ref, or an id like `item_412`), as post_message's
+`task_id` does: the post shows on the task ([projects.md](projects.md#posts-about-items)). One that isn't in
+the workspace is refused, and nothing is posted.
 
 It posts as this machine, which wakes nobody, so a script's post never starts an agent. To post
 something that should, pass a member's token with `--token`.

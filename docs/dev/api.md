@@ -46,7 +46,9 @@ These shapes come back from many routes. The tables below refer to them by name.
  "kind": "message", "meta": {}, "created_at": 1790834667.18, "edited_at": null, "deleted": false,
  "reply_count": 0, "last_reply_at": null, "title": null,
  "attachments": [{"asset": Asset, "version": Version}], "attachment_count": 0,
- "reactions": [{"emoji": "👍", "count": 1, "handles": ["james"], "mine": true}], "mentions": ["scene"]}
+ "reactions": [{"emoji": "👍", "count": 1, "handles": ["james"], "mine": true}], "mentions": ["scene"],
+ "item": {"id": "item_412", "ref": "PFE-12", "title": "Grade it", "state": "In progress", "category": "active"}}
+ // item: the project item it's about (task_id), or null
 
 // Thread (thread_out): a thread as a list shows it
 {"id": 1, "channel_id": 2, "title": "Lighting pass", "author": Member, "created_at": 1790834667.13,
@@ -159,7 +161,7 @@ GET /api/mention-candidates?thread_id=1
 | GET | `/api/channels/{cid}/threads` | member | `before` (a `last_post_id`), `limit` ≤200 (40) | `{threads: [Thread], has_more}`, most recently active first |
 | POST | `/api/channels/{cid}/threads` | member | `{title, body?, attachments?[{asset_id, version_id?}]}` | Thread. `400` without a title. |
 | GET | `/api/channels/{cid}/messages` | member | `before`, `after` (message ids), `limit` ≤200 (50) | `{messages: [Message], has_more}`: thread roots only, oldest first (the pre-forum view) |
-| POST | `/api/channels/{cid}/messages` | member | `{body, thread_id?, title?, attachments?}`. No `thread_id` starts a thread. A `/spawn` or `/despawn` body runs that instead. | Message (or the spawn card) |
+| POST | `/api/channels/{cid}/messages` | member | `{body, thread_id?, title?, attachments?, item?}`. No `thread_id` starts a thread. A `/spawn` or `/despawn` body runs that instead. `item`: the project item it's about, a ref (`PFE-12`) or an id (`pointman post --task`, as `/v1/node/…`); one that isn't in the channel's workspace is `400 no task … in this workspace`. A post in an item's own thread is about that item without it. | Message (or the spawn card) |
 | POST | `/api/channels/{cid}/read` | member | `{message_id}` | `{ok}`. Marks every thread started up to that id as read. |
 
 ```http

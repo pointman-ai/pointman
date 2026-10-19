@@ -137,6 +137,27 @@ fn post_to_a_channel_and_a_dm() {
 }
 
 #[test]
+fn post_about_a_task() {
+    // `--task` says which project item it's about (post_message's task_id); core says so when there's none
+    let core = Core::start(vec![
+        (200, json!([{"id": 4, "name": "scene", "title": "#scene"}])),
+        (201, json!({"id": 43, "item": {"id": "item_12", "ref": "PFE-12"}})),
+        (200, json!([{"id": 4, "name": "scene", "title": "#scene"}])),
+        (400, json!({"detail": "no task PFE-999 in this workspace: give a ref like MB-12"})),
+    ]);
+    let dir = scratch("post-task", &core);
+    let out = pointman(&dir, &["post", "#scene", "render queued", "--reply-to", "7", "--task", "PFE-12"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout).trim(), "posted [43] in #scene");
+    let out = pointman(&dir, &["post", "#scene", "hi", "--task", "PFE-999"]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("no task PFE-999 in this workspace"), "{}", text(&out.stderr));
+    let got = core.got();
+    assert_eq!(got[1].body, json!({"body": "render queued", "thread_id": 7, "item": "PFE-12"}));
+    assert_eq!(got[3].body, json!({"body": "hi", "thread_id": null, "item": "PFE-999"}));
+}
+
+#[test]
 fn says_what_core_refused() {
     let core = Core::start(vec![
         (200, json!([{"id": 3, "name": "general", "title": "#general"}])),

@@ -31,7 +31,7 @@ EVENTS = (
 )
 
 # An item's fields in a project file, in the order the board writes them, with their types:
-# str, member (an @handle), members, refs (slugs or refs), strs, date, number, duration, table.
+# str, member (an @handle), members, refs (slugs or refs), strs, date, number, duration, bool, table.
 ITEM_FIELDS: dict[str, str] = {
     "title": "str",
     "kind": "str",
@@ -72,6 +72,7 @@ PROJECT_FIELDS: dict[str, str] = {
     "team": "str",
     "initiative": "str",
     "goal": "str",                     # what the project is for; `outcome` is only how something closed
+    "auto": "bool",                    # auto mode: finished blockers tell the next task's agent (project_auto.py)
     "outcome": "str",
     "start": "date",
     "target": "date",
@@ -109,6 +110,9 @@ FIELD_DOCS: dict[str, dict[str, str]] = {
         "team": "The workspace file's team it belongs to; that team's sprints name the project's.",
         "initiative": "The workspace file's initiative it's part of.",
         "goal": "What the project is for, in a line.",
+        "auto": "Auto mode, `true` or `false` (left out: off). When a task's last open need closes, its agents (its "
+                "doers, else its owner) are told in its thread that it's ready, each once they have nothing else in "
+                "progress here.",
         "outcome": "How it closed: `completed`, `not_planned` or `duplicate`. Needs a done or dropped state.",
         **_DATES,
         "appetite": "Its time budget, like `6w`.",

@@ -1,5 +1,6 @@
 //! `pointman post '#channel' text…`: a post from a script or a hook, as this machine (or `--token`'s
-//! member), as `mb post` does. With no text, it's what's on stdin.
+//! member), as `mb post` does. With no text, it's what's on stdin. `--task PFE-12` says which project item
+//! it's about, as post_message's task_id does.
 
 use std::io::Read;
 
@@ -8,7 +9,7 @@ use serde_json::{json, Value};
 
 use super::api::Core;
 
-pub fn run(core: &Core, channel: &str, text: &[String], reply_to: Option<i64>) -> Result<()> {
+pub fn run(core: &Core, channel: &str, text: &[String], reply_to: Option<i64>, task: Option<&str>) -> Result<()> {
     let ch = channel_for(core, channel)?;
     let body = if text.is_empty() {
         let mut s = String::new();
@@ -21,7 +22,11 @@ pub fn run(core: &Core, channel: &str, text: &[String], reply_to: Option<i64>) -
         bail!("nothing to post: give the text, or pipe it in");
     }
     let id = ch["id"].as_i64().unwrap_or_default();
-    let m = core.post(&format!("/v1/node/channels/{id}/messages"), &json!({"body": body, "thread_id": reply_to}))?;
+    let mut post = json!({"body": body, "thread_id": reply_to});
+    if let Some(task) = task {
+        post["item"] = json!(task);
+    }
+    let m = core.post(&format!("/v1/node/channels/{id}/messages"), &post)?;
     println!("posted [{}] in {}", m["id"], ch["title"].as_str().unwrap_or(channel));
     Ok(())
 }

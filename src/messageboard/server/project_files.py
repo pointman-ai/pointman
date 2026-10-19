@@ -103,6 +103,7 @@ def export(conn, project: dict, *, dropped: bool = False) -> tuple[dict, dict[st
     _put(proj, "team", project["team"])
     if "goal" in syntax.model.PROJECT_FIELDS:
         _put(proj, "goal", project["goal"])
+    _put(proj, "auto", True if project["auto"] else None)     # only when it's on: `auto = false` is the same
     if project["parent_id"]:
         ini = conn.execute("SELECT slug FROM items WHERE id = ?", (project["parent_id"],)).fetchone()
         _put(proj, "initiative", ini["slug"] if ini else None)
@@ -322,6 +323,8 @@ class _Apply:
             elif f in ("title", "kind", "slug", "held", "team", "goal", "priority", "estimate", "start", "target", "deadline",
                        "why", "appetite", "hill", "labels", "done_when", "body"):
                 cols[f] = v
+            elif f == "auto":
+                cols["auto"] = bool(v)
         return cols, people, rels
 
     def create(self, op: dict) -> str:
@@ -396,6 +399,8 @@ def apply(conn, workspace_id: int, key: str, text: str, by: int | None, revision
     except syntax.ProjectFileError as e:
         raise FileProblems([p.as_dict() for p in e.problems]) from None
     pf.project.setdefault("kind", "project")   # left out, a project is a plain one
+    if pf.project.get("auto") is False:
+        del pf.project["auto"]                  # off, as when it's left out (export writes it only when on)
     if pf.project.get("key") != key.upper():
         raise FileProblems([{"line": 0, "column": 0,
                              "message": f"this file is for {pf.project.get('key')}, not {key.upper()}"}])

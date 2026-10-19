@@ -919,6 +919,15 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `POST /workspaces/{ws}/items/{item}/moves`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/moves/post(moveItem)`.
     func moveItem(_ input: Operations.MoveItem.Input) async throws -> Operations.MoveItem.Output
+    /// Item Posts
+    ///
+    /// The posts about an item (post_message's task_id, /v1's `item`, and its own thread's), newest first, each
+    /// with its thread: in channels, as its card lists them (a DM's post can carry it, but isn't listed). `next`, passed
+    /// as `after`, is the page before.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/items/{item}/posts`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/posts/get(itemPosts)`.
+    func itemPosts(_ input: Operations.ItemPosts.Input) async throws -> Operations.ItemPosts.Output
     /// Rank Item
     ///
     /// Put an item just before or just after another, in the one manual order boards and backlogs use.
@@ -3469,6 +3478,25 @@ extension APIProtocol {
             path: path,
             headers: headers,
             body: body
+        ))
+    }
+    /// Item Posts
+    ///
+    /// The posts about an item (post_message's task_id, /v1's `item`, and its own thread's), newest first, each
+    /// with its thread: in channels, as its card lists them (a DM's post can carry it, but isn't listed). `next`, passed
+    /// as `after`, is the page before.
+    ///
+    /// - Remark: HTTP `GET /workspaces/{ws}/items/{item}/posts`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/items/{item}/posts/get(itemPosts)`.
+    internal func itemPosts(
+        path: Operations.ItemPosts.Input.Path,
+        query: Operations.ItemPosts.Input.Query = .init(),
+        headers: Operations.ItemPosts.Input.Headers = .init()
+    ) async throws -> Operations.ItemPosts.Output {
+        try await itemPosts(Operations.ItemPosts.Input(
+            path: path,
+            query: query,
+            headers: headers
         ))
     }
     /// Rank Item

@@ -170,7 +170,7 @@ def rank_near(conn, item: dict, *, before: dict | None = None, after: dict | Non
 
 FIELDS = ("title", "body", "held", "owner_id", "priority", "estimate", "start", "target", "deadline", "why", "appetite",
           "hill", "labels", "done_when", "extra", "sprint_id", "milestone_id", "parent_id", "kind", "slug",
-          "lead_id", "team", "goal", "channel_id")
+          "lead_id", "team", "goal", "channel_id", "auto")
 DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -359,6 +359,10 @@ def update(conn, it: dict, by: int | None, changes: dict, *, revision: int | Non
         _relations(conn, it["workspace_id"], it["id"], **relations)
     if cols or people or relations:
         conn.execute("UPDATE items SET revision = revision + 1, updated_at = ? WHERE id = ?", (db.now(), it["id"]))
+    if cols.get("auto") and not it["auto"]:
+        from . import project_auto     # (it imports this module) what's ready already hears now
+
+        project_auto.switched_on(conn, it["id"])
 
 
 def move(conn, it: dict, to: str, by: int | None, *, reason: str | None = None, evidence: dict | None = None,
@@ -442,9 +446,10 @@ def _projects_channel(conn, workspace_id: int, by: int) -> int:
     return cid
 
 
-def thread_for(conn, it: dict, by: int) -> int:
+def thread_for(conn, it: dict, by: int, *, first: str | None = None, meta: dict | None = None) -> int:
     """The item's own thread, made the first time it's asked for: in its project's channel (else
-    #projects), titled with its ref. Inside the caller's transaction."""
+    #projects), titled with its ref, its body the first post (or `first`, with `meta`: auto mode's alert, so
+    the body's @mentions don't wake anyone). Inside the caller's transaction."""
     if it["thread_id"] and conn.execute("SELECT 1 FROM messages WHERE id = ? AND deleted = 0",
                                         (it["thread_id"],)).fetchone():
         return it["thread_id"]
@@ -453,11 +458,53 @@ def thread_for(conn, it: dict, by: int) -> int:
     channel = project["channel_id"] if project and project["channel_id"] else \
         _projects_channel(conn, it["workspace_id"], by)
     title = f"{it['ref']} · {it['title']}" if it["ref"] else it["title"]
-    body = (it["body"] or "").strip()[:4000] or f"Talk about {it['ref'] or 'this item'} here."
-    tid = board.post(conn, channel, by, body, title=title, meta={"item": f"item_{it['id']}"})
+    body = first or (it["body"] or "").strip()[:4000] or f"Talk about {it['ref'] or 'this item'} here."
+    tid = board.post(conn, channel, by, body, title=title, meta={"item": f"item_{it['id']}", **(meta or {})},
+                     item_id=it["id"])
     conn.execute("UPDATE items SET thread_id = ?, revision = revision + 1, updated_at = ? WHERE id = ?",
                  (tid, db.now(), it["id"]))
     return tid
+
+
+# ---------------------------------------------------------------- posts about items (MB-526)
+
+
+def task_id(conn, workspace_id: int, key: str | int) -> int:
+    """The item a post says it's about (post_message's task_id, /v1's `item`, `pointman post --task`): a ref
+    (PFE-12) or an id (item_412, 412), in this workspace; else ProjectError, in a sentence to show as it is."""
+    raw = str(key).strip()
+    try:
+        return item(conn, workspace_id, int(raw) if raw.isdigit() else raw)["id"]
+    except LookupError:
+        raise ProjectError(f"no task {raw} in this workspace: give a ref like MB-12 (find_items finds one by its "
+                           "words or number)") from None
+
+
+def linked(conn, item_ids) -> dict[int, dict]:
+    """What a post shows of the items it's about: {id: {id, ref, title, state, category}}, in one query."""
+    ids = sorted({i for i in item_ids if i})
+    if not ids:
+        return {}
+    rows = conn.execute(f"SELECT id, ref, title, state, category FROM items WHERE id IN ({','.join('?' * len(ids))})",
+                        ids)
+    return {r["id"]: {"id": f"item_{r['id']}", "ref": r["ref"], "title": r["title"], "state": r["state"],
+                      "category": r["category"]} for r in rows}
+
+
+# a task's posts, as its card lists and counts them: in channels (a DM's can carry it, but the card is the
+# workspace's) and, `elsewhere`, outside its own thread. `m` is messages, `i` the item
+LISTED = """m.item_id = i.id AND m.deleted = 0
+            AND m.channel_id IN (SELECT id FROM channels WHERE kind = 'channel' AND deleted_at IS NULL)"""
+ELSEWHERE = "COALESCE(m.thread_id, m.id) IS DISTINCT FROM i.thread_id"
+
+
+def post_counts(conn, item_ids) -> dict[int, int]:
+    """How many posts outside its own thread each item has (ItemOut.post_count), in one query."""
+    ids = sorted({i for i in item_ids if i})
+    if not ids:
+        return {}
+    return dict(conn.execute(f"""SELECT i.id, COUNT(*) FROM items i JOIN messages m ON {LISTED} AND {ELSEWHERE}
+                                 WHERE i.id IN ({','.join('?' * len(ids))}) GROUP BY i.id""", ids).fetchall())
 
 
 # ---------------------------------------------------------------- what the board works out
