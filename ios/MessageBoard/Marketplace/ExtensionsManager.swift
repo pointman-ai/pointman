@@ -79,10 +79,10 @@ struct ExtensionsManager: View {
                 Text(Marketplace.warning(ask.card))
             }
         }
-        .task {
-            shop.refreshIfNeeded()
-            if model.extensions == nil { await model.refreshExtensions() }
-        }
+        // as they are now, each time it shows and when the app comes back to the front with it open: a release out
+        // since it last asked (James, thread 9921 [14478]: resolve 0.3.0 here, 0.4.1 in core and on the machine)
+        .task { await reload() }
+        .onReceive(NotificationCenter.default.publisher(for: GitHubSettingsView.becameActive)) { _ in Task { await reload() } }
         .task(id: start) {
             guard let start, Marketplace.validPath(start) else { return }
             guard open != start else { return }             // its own page, kept by its panel
@@ -249,6 +249,12 @@ struct ExtensionsManager: View {
     private var machines: [String] { Marketplace.machines(model) }
 
     // MARK: doing
+
+    /// The marketplace's list and the page showing, and the workspace's extensions, read again.
+    private func reload() async {
+        shop.refresh()
+        await model.refreshExtensions()
+    }
 
     /// Its page, which takes the keys once it's drawn.
     private func show(_ path: String) {
@@ -545,7 +551,8 @@ struct MarketplaceCardRow: View {
     }
 }
 
-/// An installed extension, in the manager's Installed section: as its row in Settings › Extensions says it.
+/// An installed extension, in the manager's Installed section: as its row in Settings › Extensions says it, at the
+/// version its machines run (the oldest one's), not the catalogue's newest.
 struct InstalledExtensionRow: View {
     let ext: BoardV1.Extension
     /// against the marketplace's card for it, if Browse has one
@@ -561,8 +568,8 @@ struct InstalledExtensionRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
                     Text(ext.name).font(.body.weight(.semibold)).lineLimit(1)
-                    if ext.version.contains(".") {
-                        Text(ext.version).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
+                    if let have = Marketplace.lowest(ext), have.contains(".") {
+                        Text(have).font(.caption.monospacedDigit()).foregroundStyle(.tertiary)
                     }
                     Spacer(minLength: Space.xs)
                     if let standing, case .update = standing { StandingTag(standing: standing) }

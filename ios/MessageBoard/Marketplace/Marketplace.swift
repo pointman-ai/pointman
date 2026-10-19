@@ -406,6 +406,16 @@ enum Marketplace {
         return older(have, than: card.version) ? .update(from: have, to: card.version) : .installed(have)
     }
 
+    /// A page's versions, as its header says them: the index's newest, or what's installed ("0.4.1 installed") and the
+    /// newer release beside it ("0.4.2 available"); never a newest older than what the machines run.
+    static func versions(_ card: Card, _ standing: Standing) -> [String] {
+        switch standing {
+        case .available: [card.version].filter { !$0.isEmpty }
+        case .installed(let have): have.isEmpty ? [] : ["\(have) installed"]
+        case .update(let from, let to): ["\(from) installed", "\(to) available"]
+        }
+    }
+
     /// Whether version `a` comes before `b`, part by part as numbers ("0.9.0" before "0.10.0"); a prerelease
     /// ("1.0.0-rc1") before its release. Something that isn't a version comes before nothing.
     static func older(_ a: String, than b: String) -> Bool {

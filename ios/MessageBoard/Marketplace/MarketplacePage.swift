@@ -67,7 +67,7 @@ struct MarketplacePage: View {
             }
             .onChange(of: section) { _, s in withAnimation(.snappy(duration: 0.2)) { proxy.scrollTo(s, anchor: .top) } }
         }
-        .task(id: path) { await store.detail(path) }
+        .task(id: "\(path) \(store.round)") { await store.detail(path) }     // again after each refresh
         .modifier(PageKeys(focus: focus, key: key))
         .accessibilityIdentifier("market-page")
     }
@@ -95,7 +95,7 @@ struct MarketplacePage: View {
     }
 
     private func meta(_ card: Marketplace.Card) -> String {
-        var parts = [card.version]
+        var parts = Marketplace.versions(card, Marketplace.standing(card, in: model.extensions))
         if card.stars > 0 { parts.append("★ \(card.stars)") }
         if let d = card.updated { parts.append("Updated \(d.formatted(date: .abbreviated, time: .omitted))") }
         if let license = detail?.license { parts.append(license) }
