@@ -322,3 +322,57 @@ def test_a_mention_of_a_machine_says_it_reads_nothing(core):
     c.post(f"/api/channels/{ch}/messages", headers=james, json={"body": "@mac are you there?", "thread_id": root})
     time.sleep(1.0)
     assert len([a for a, _ in posts(core, root) if a == "board"]) == 1
+
+
+def test_a_jobs_end_quotes_its_result(core):
+    """PFE-31 (cairn, 13661 [14070]): job 6461's end said "rota.status (job 6461) is done: rota.status", its kind
+    and nothing else, so the agent had to look the result up. The machine's word quotes a short form of the result
+    (its own words, else its JSON), in a code block nothing in it can @mention anyone from; a long one is cut, and
+    says request_status has all of it, which it does."""
+    from messageboard.server import waking
+
+    c, mac, james, scene = core["c"], core["mac"], core["james"], core["scene"]
+    make_token(core["data"], "editor", "member", "agent")
+    ch = general(c, james)
+    online(c, mac)
+
+    def render() -> int:
+        text, err = call(c, scene, "run_on_machine", command="blender.render", thread_id=root,
+                         params={"file": "pointman://asset/5", "frames": "1-10"})
+        assert not err, text
+        return int(text.split("Request ")[1].split(":")[0])
+
+    with node(c, mac) as ws:
+        warm(c, james, ch)
+        root = thread(c, james, ch, "Loft", "the whole shot")["id"]
+        time.sleep(0.5)
+        # a short result, all of it: its JSON, compact; the node's message only its kind, so not said again
+        rid = render()
+        c.patch(f"/api/requests/{rid}", headers=mac, json={
+            "status": "done", "message": "blender.render",
+            "result": {"rendered": 10, "folder": "/renders/studio", "note": "for @editor"}})
+        assert posts(core, root)[-1] == ("mac", f"@scene blender.render (job {rid}) is done\n\n```\n"
+                                                '{"rendered":10,"folder":"/renders/studio","note":"for @editor"}\n```')
+        conn = db.connect(core["data"] / "board.db")
+        try:
+            named = [r[0] for r in conn.execute("""SELECT m.handle FROM mentions x JOIN members m ON m.id = x.member_id
+                                                   WHERE x.message_id = (SELECT MAX(id) FROM messages)""")]
+        finally:
+            conn.close()
+        assert named == ["scene"]                   # the quote's @editor is code: nobody else wakes
+        wake = woken(core, ws)
+        assert wake["kind"] == "agent.wake" and '"rendered":10' in said(wake), queue(core, wake)
+        done(c, mac, wake)
+        # a long one, in its own words (an extension's answer's `text`), with backticks of its own: cut, and where
+        # the rest is
+        long = "accounts: " + "aurelio-max 5h 26% · " * 40 + "```end```"
+        rid = render()
+        c.patch(f"/api/requests/{rid}", headers=mac, json={"status": "done", "message": "blender.render",
+                                                          "result": {"text": long, "accounts": [1, 2, 3]}})
+        body = posts(core, root)[-1][1]
+        assert body.startswith(f"@scene blender.render (job {rid}) is done\n\n```\naccounts: aurelio-max 5h 26%")
+        assert body.endswith(f"…\n```\n(cut short: request_status({rid}) has all of it)")
+        assert len(body.split("```\n")[1]) == waking.JOB_QUOTE + len("…\n")
+        text, err = call(c, scene, "request_status", request_id=rid)
+        assert not err and json.dumps(long)[1:-1] in text          # all of it, not 800 characters
+    assert waking.job_quote(1, {"text": "a ``` b"}) == "````\na ``` b\n````"
