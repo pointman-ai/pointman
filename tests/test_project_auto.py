@@ -2,10 +2,12 @@
 it's ready once its blockers are done and the agent has nothing else in progress there, and posts say which task
 they're about (post_message's task_id, /v1's `item`, `pointman post --task`), listed on the task."""
 
+import threading
 import time
 
 from messageboard.projects import Ref
-from messageboard.server import db
+from messageboard.server import db, project_auto, project_evidence
+from messageboard.server import projects as pj
 from messageboard.server.project_evidence import apply
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_core_wakes import general, node, queue, thread  # noqa: F401
@@ -142,6 +144,26 @@ def test_each_item_is_announced_once(env):
     assert [r for r, _, _, _ in alerts(env)] == [b]
 
 
+def test_a_blocker_reopened_while_its_agent_was_busy_still_tells_it(env):
+    """B closes while D's agent is busy, so D waits; B reopens; the agent frees up (D isn't ready then); B closes
+    again: the agent hears now, once (shipwright, thread 14876 [14989])."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    project(c, james)
+    busy = task(c, james, "Busy with it", doers=["scene"])
+    b = task(c, james, "Blocker", doers=["james"])
+    d = task(c, james, "Waits on it", doers=["scene"], needs=[b])
+    move(c, scene, busy, "In progress")
+    move(c, james, b, "Done")
+    move(c, james, b, "Todo")
+    move(c, scene, busy, "Done")
+    assert alerts(env) == []
+    move(c, james, b, "Done")
+    assert [(x, w) for x, w, _, _ in alerts(env)] == [(d, ["scene"])]
+    move(c, james, b, "Todo")
+    move(c, james, b, "Done")
+    assert [(x, w) for x, w, _, _ in alerts(env)] == [(d, ["scene"])]
+
+
 def test_held_items_and_dropped_blockers(env):
     """A held item isn't ready, so nobody's told; a dropped blocker counts as closed, as a done one does."""
     c, james = env["client"], env["james"]
@@ -181,6 +203,102 @@ def test_auto_off_changes_nothing(env):
     assert alerts(env) == []
     assert sql(env["data"], "SELECT COUNT(*) FROM items WHERE ready_at IS NOT NULL")[0][0] == 0
     assert c.get(f"{BASE}/items/{b}", headers=james).json()["ready"] is True       # (as it was before)
+
+
+def test_switching_auto_on_tells_what_is_ready_already(env):
+    """James switches it on in a project half done (cairn, thread 14876 [14986]): each free agent hears about its
+    oldest ready task (by when its last need closed), a busy one waits, and switching off and on says nothing
+    twice. A task with no needs isn't a chain's, and isn't announced."""
+    c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
+    project(c, james, auto=False)
+    a1 = task(c, james, "Closed first", doers=["james"])
+    a2 = task(c, james, "Closed second", doers=["james"])
+    later = task(c, james, "Ready second", doers=["scene"], needs=[a2])          # ranks first, ready later
+    first = task(c, james, "Ready first", doers=["scene"], needs=[a1])
+    task(c, james, "Still blocked", doers=["scene"], needs=[task(c, james, "Open", doers=["james"])])
+    task(c, james, "Held", doers=["scene"], needs=[a1], held="not yet")
+    task(c, james, "No needs", doers=["scene"])
+    busy = task(c, james, "Busy with it", doers=["editor"])
+    waits = task(c, james, "Editor's", doers=["editor"], needs=[a1])
+    move(c, james, a1, "Done")
+    time.sleep(0.01)
+    move(c, james, a2, "Done")
+    move(c, editor, busy, "In progress")
+    assert alerts(env) == []
+    r = c.patch(f"{BASE}/items/PFE", headers=james, json={"auto": True})
+    assert r.status_code == 200, r.text
+    assert [(x, w) for x, w, _, _ in alerts(env)] == [(first, ["scene"])]
+    c.patch(f"{BASE}/items/PFE", headers=james, json={"auto": False})
+    c.patch(f"{BASE}/items/PFE", headers=james, json={"auto": True})
+    assert [(x, w) for x, w, _, _ in alerts(env)] == [(first, ["scene"])]
+    move(c, editor, busy, "Done")                    # free now: its own ready task
+    move(c, scene, first, "In progress")
+    move(c, scene, first, "Done")                    # and scene's next
+    assert [(x, w) for x, w, _, _ in alerts(env)] == [(first, ["scene"]), (waits, ["editor"]), (later, ["scene"])]
+
+    # a file that turns it on does the same
+    project(c, james, key="SR", auto=False)
+    blocker = task(c, james, "Blocker", key="SR", doers=["james"])
+    ready = task(c, james, "Ready", key="SR", doers=["scene"], needs=[blocker])
+    move(c, james, blocker, "Done")
+    text, _ = call(c, scene, "read_project", key="SR")
+    revision = int(text.split("\n", 1)[0].rsplit(" ", 1)[1])
+    text, err = call(c, scene, "edit_project", key="SR", revision=revision,
+                     text=text.replace('title = "Projects first"', 'title = "Projects first"\nauto = true'))
+    assert not err, text
+    assert alerts(env)[-1][:2] == (ready, ["scene"])
+
+
+def test_two_blockers_closing_at_once_still_tell_its_agent(env, monkeypatch):
+    """Each closes in its own transaction at the same moment (cairn, thread 14876 [14986]). If both checked before
+    either committed, each would find the other blocker open and nobody would hear. They can't: a write transaction
+    holds the board's one writer lock (and the event log's), so the second checks once the first has committed.
+    Here each waits for the other after its move and after its check, which only a transaction running alongside
+    can meet: without those locks both would check together and the alert would be lost."""
+    c, james = env["client"], env["james"]
+    project(c, james)
+    real = project_auto.after_move
+    meet = threading.Barrier(2, timeout=1)
+
+    def together():
+        try:
+            meet.wait()
+        except threading.BrokenBarrierError:
+            pass                                     # the other is waiting for this one to commit
+
+    def side_by_side(conn, it):
+        together()                                   # both moved
+        out = real(conn, it)
+        together()                                   # both checked
+        return out
+
+    monkeypatch.setattr(project_auto, "after_move", side_by_side)
+    a1 = task(c, james, "Blocker one", doers=["editor"])
+    a2 = task(c, james, "Blocker two", doers=["james"])
+    b = task(c, james, "Waits on both", doers=["scene"], needs=[a1, a2])
+    start = threading.Barrier(2)
+    failed = []
+
+    def close(ref):
+        conn = db.connect(env["data"] / "board.db")
+        try:
+            start.wait(5)
+            with db.transaction(conn):
+                it = pj.item(conn, 1, ref)
+                pj.move(conn, it, "Done", None)
+                project_evidence.after_move(conn, pj.item(conn, 1, it["id"]))
+        except Exception as e:           # noqa: BLE001 - said below
+            failed.append(e)
+        finally:
+            conn.close()
+
+    threads = [threading.Thread(target=close, args=(ref,)) for ref in (a1, a2)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert not failed, failed
+    assert [(x, w) for x, w, _, _ in alerts(env)] == [(b, ["scene"])]
 
 
 def test_auto_mode_is_set_on_the_project_in_the_api_and_its_file(env):

@@ -359,6 +359,10 @@ def update(conn, it: dict, by: int | None, changes: dict, *, revision: int | Non
         _relations(conn, it["workspace_id"], it["id"], **relations)
     if cols or people or relations:
         conn.execute("UPDATE items SET revision = revision + 1, updated_at = ? WHERE id = ?", (db.now(), it["id"]))
+    if cols.get("auto") and not it["auto"]:
+        from . import project_auto     # (it imports this module) what's ready already hears now
+
+        project_auto.switched_on(conn, it["id"])
 
 
 def move(conn, it: dict, to: str, by: int | None, *, reason: str | None = None, evidence: dict | None = None,

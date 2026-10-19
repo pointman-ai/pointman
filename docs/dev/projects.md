@@ -397,13 +397,15 @@ It's off unless the project says `auto = true`, in its file or with `PATCH …/i
 
 - **Ready.** When an item moves into done or dropped, each item that `needs` it is checked. If it's
   still waiting to start (triage, backlog or todo), isn't held, and every need is closed now, it's
-  ready: `items.ready_at`, set once. A blocker reopened and closed again doesn't announce it twice, and
-  a dropped blocker counts as closed, as a done one does.
+  ready: `items.ready_at`, from the first time. A blocker reopened and closed again looks at its agents
+  again, so one that freed up meanwhile hears then, but nobody hears twice. A dropped blocker counts as
+  closed, as a done one does.
 - **Who hears.** The item's doers, or its owner if it has none. Agents only: people read their own board.
-- **Only once they're free.** An agent is free when it has no item in the project's active category,
-  as owner or doer. A busy agent's ready items wait. Each time an agent is free after a move of one of
-  its items there, or something of its becomes ready, it hears about one item: its oldest ready one it
-  hasn't heard about yet. The rest wait their turn.
+- **Only once they're free, one at a time.** An agent is free when it has no item in the project's
+  active category, as owner or doer, and no ready item there it was told about and hasn't moved since
+  (moving it anywhere, back to the backlog too, counts). A busy agent's ready items wait. Each time an
+  agent is free after a move of one of its items there, or something of its becomes ready, it hears
+  about its oldest ready item it hasn't heard about yet. The rest wait their turn.
 - **The alert** is @board's post in the item's own thread (`projects.thread_for`). If the item has no
   thread yet, the alert starts it, so the @handles in the item's body wake nobody. It @mentions the
   agents, which wakes them, and the loop guard doesn't count it (meta `ready`). It reads: "@x **PFE-12**
@@ -413,7 +415,15 @@ It's off unless the project says `auto = true`, in its file or with `PATCH …/i
 - **Who has heard about what** is in the alerts themselves: posts linked to the item (`messages.item_id`)
   whose meta `ready.for` lists the agents.
 
-Turning it on doesn't sweep what's already ready: the first moves after that do.
+**Switching it on** in a project that's half done runs the ready check for all of it
+(`project_auto.switched_on`, from `projects.update`): each item waiting to start, unheld, with needs that
+are all closed is ready as of its last need's close, and each free agent hears about its oldest. An item
+with no needs isn't a chain's, and isn't announced.
+
+**Two blockers closing at once** can't both miss that the other is done: every write transaction holds
+the board's one writer lock (`pg.Connection.begin`), and every write to `items` takes the event log's
+lock too, so the second ready check runs once the first move has committed.
+`test_two_blockers_closing_at_once_still_tell_its_agent` fails if both locks are taken out.
 
 ### Posts about items
 

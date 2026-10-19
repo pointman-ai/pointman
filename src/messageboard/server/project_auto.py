@@ -2,18 +2,23 @@
 
 With a project's `auto` on:
 - **Ready:** when an item moves into done or dropped, each open item that needs it, isn't held, and now has every
-  need closed is ready: `items.ready_at`, set once, so a blocker reopened and closed again doesn't say it twice.
+  need closed is ready: `items.ready_at`, from the first time. A blocker reopened and closed again looks at its
+  agents again, and the alerts themselves keep anyone from hearing twice.
 - **Who hears:** its doers, else its owner. Agents only: a person reads their own board.
-- **Once they're free:** an agent is free with no item in the project's active category (as its owner or a doer).
-  Each time it's free after a move of one of its items there, or something of its becomes ready, it hears about
-  one: its oldest ready item it hasn't heard about yet. The rest wait their turn.
+- **Once they're free:** an agent is free with no item in the project's active category (as its owner or a doer),
+  and no ready item there it was told about and hasn't moved since: it hears about one at a time. Each time it's
+  free after a move of one of its items there, or something of its becomes ready, it hears about its oldest ready
+  item it hasn't heard about yet. The rest wait their turn.
 - **The alert** is @board's post in the item's own thread (projects.thread_for; when it has none yet, the alert
   starts it, so the body's @mentions wake nobody), @mentioning them, which wakes them. The loop guard doesn't
   count it (waking.tick, meta `ready`): a chain of tasks isn't agents waking each other, and each item is
   announced once.
 Who has heard about what is in the alerts themselves: the posts linked to the item with meta {"ready": {"for": […]}}.
 
-`after_move` runs after every move, wherever project_evidence.after_move does, inside the caller's transaction.
+`after_move` runs after every move, wherever project_evidence.after_move does, and `switched_on` when a project's
+auto turns on (projects.update), inside the caller's transaction. That's a write transaction, which holds the board's
+one writer lock (pg.Connection.begin), so two moves never check the same item at once: two blockers closing
+together are seen one after the other, and the second finds the item ready.
 """
 
 from __future__ import annotations
@@ -42,12 +47,14 @@ def after_move(conn, it: dict) -> list[int]:
     free now, each told of their next ready item in an auto-mode project. Returns the alerts posted."""
     who: set[tuple[int, int]] = set()        # (agent, project) to look at
     if it["category"] in CLOSED:
+        # ready before too, if a need reopened and closed again: its agents are looked at again, or one freed
+        # meanwhile (when it wasn't ready) would wait for some other move (shipwright, thread 14876 [14989])
         for x in conn.execute(f"""SELECT i.* FROM item_links l JOIN items i ON i.id = l.item_id
                                   JOIN items p ON p.id = i.project_id AND p.auto <> 0
                                   WHERE l.kind = 'needs' AND l.target_id = ? AND i.level IN ('epic', 'task')
                                   AND i.category IN ({','.join('?' * len(WAITING))}) AND i.held IS NULL
-                                  AND i.ready_at IS NULL AND {NEEDS_CLOSED}""", (it["id"], *WAITING)).fetchall():
-            conn.execute("UPDATE items SET ready_at = ? WHERE id = ?", (db.now(), x["id"]))
+                                  AND {NEEDS_CLOSED}""", (it["id"], *WAITING)).fetchall():
+            conn.execute("UPDATE items SET ready_at = COALESCE(ready_at, ?) WHERE id = ?", (db.now(), x["id"]))
             who |= {(m, x["project_id"]) for m in assignees(conn, x["id"])}
     auto = conn.execute("SELECT 1 FROM items WHERE id = ? AND auto <> 0", (it["project_id"],)).fetchone() \
         if it["project_id"] else None
@@ -57,6 +64,30 @@ def after_move(conn, it: dict) -> list[int]:
                                          SELECT member_id FROM item_people WHERE item_id = ? AND role = 'doer'))""",
                                  (it["owner_id"] or 0, it["id"])):
             who.add((m, it["project_id"]))
+    return tell(conn, who)
+
+
+def switched_on(conn, project_id: int) -> list[int]:
+    """Auto mode just turned on, maybe in a project half done (cairn, thread 14876 [14986]): the ready check for
+    the whole of it. Each item waiting to start, unheld, with needs that are all closed is ready, as of its last
+    need's close, and each free agent with something ready hears about its oldest. Returns the alerts posted."""
+    conn.execute(f"""UPDATE items i SET ready_at = COALESCE((SELECT MAX(t.closed_at) FROM item_links l
+                                                             JOIN items t ON t.id = l.target_id
+                                                             WHERE l.item_id = i.id AND l.kind = 'needs'), ?)
+                     WHERE i.project_id = ? AND i.level IN ('epic', 'task') AND i.held IS NULL AND i.ready_at IS NULL
+                     AND i.category IN ({','.join('?' * len(WAITING))}) AND {NEEDS_CLOSED}
+                     AND EXISTS (SELECT 1 FROM item_links l WHERE l.item_id = i.id AND l.kind = 'needs')""",
+                 (db.now(), project_id, *WAITING))
+    who = {(m, project_id) for (m,) in conn.execute(
+        f"""SELECT DISTINCT m.id FROM members m, items i WHERE i.project_id = ? AND i.ready_at IS NOT NULL
+            AND i.category IN ({','.join('?' * len(WAITING))}) AND {IS_AGENT} AND {ASSIGNED}""",
+        (project_id, *WAITING))}
+    return tell(conn, who)
+
+
+def tell(conn, who: set[tuple[int, int]]) -> list[int]:
+    """Each (agent, project) that's free there hears about its next ready item: one post per item, naming all
+    its agents that hear about it now."""
     told: dict[int, list[int]] = {}
     for m, project in sorted(who):
         if (x := next_for(conn, m, project)) is not None:
@@ -71,11 +102,18 @@ def assignees(conn, item_id: int) -> list[int]:
 
 
 def busy(conn, member_id: int, project_id: int) -> bool:
-    """Something of the agent's is in progress in the project: an item in its active category it owns or does."""
-    return conn.execute("""SELECT 1 FROM items i WHERE i.project_id = ? AND i.category = 'active'
-                           AND (i.owner_id = ? OR i.id IN (SELECT item_id FROM item_people WHERE role = 'doer'
-                                                           AND member_id = ?)) LIMIT 1""",
-                        (project_id, member_id, member_id)).fetchone() is not None
+    """Something of the agent's is in progress in the project (an item in its active category it owns or does), or
+    it was told an item there is ready and hasn't moved it since: it hears about one at a time."""
+    if conn.execute("""SELECT 1 FROM items i WHERE i.project_id = ? AND i.category = 'active'
+                       AND (i.owner_id = ? OR i.id IN (SELECT item_id FROM item_people WHERE role = 'doer'
+                                                       AND member_id = ?)) LIMIT 1""",
+                    (project_id, member_id, member_id)).fetchone():
+        return True
+    return conn.execute(f"""SELECT 1 FROM items i JOIN messages a ON a.item_id = i.id
+                            WHERE i.project_id = ? AND i.category IN ({','.join('?' * len(WAITING))})
+                            AND (a.meta::jsonb #> '{{ready,for}}') @> jsonb_build_array(CAST(? AS BIGINT))
+                            AND NOT EXISTS (SELECT 1 FROM item_moves v WHERE v.item_id = i.id AND v.at > a.created_at)
+                            LIMIT 1""", (project_id, *WAITING, member_id)).fetchone() is not None
 
 
 def next_for(conn, member_id: int, project_id: int) -> int | None:
