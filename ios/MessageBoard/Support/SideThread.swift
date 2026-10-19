@@ -34,6 +34,7 @@ struct SideThreadView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(macOS)
     @Environment(Navigator.self) private var nav: Navigator?
+    @Environment(\.openURL) private var openURL
     #else
     @Environment(\.dismiss) private var dismiss
     #endif
@@ -299,16 +300,18 @@ struct SideThreadView: View {
         // in a side thread every reply answers its root: only a reply to another reply shows its quote
         let quote = m.replyTo != nil && m.replyTo != root ? m.replyQuote : nil
         let on = m.id == landed
+        let task = m.id == root ? nil : rootPost?.task?.id      // the root's task: its replies about it leave their chip off
         Group {
             #if os(macOS)
             MessageRow(message: m, highlighted: on, selected: postsFocused && m.id == selected, quote: quote,
                        onQuote: { id in jump(to: id, proxy) }, onReply: { answerPost(m) },
-                       onReact: { e in Task { await react(m, e) } }, onEdit: { editing = m }, onDelete: { deleting = m })
+                       onReact: { e in Task { await react(m, e) } }, onEdit: { editing = m }, onDelete: { deleting = m },
+                       threadTask: task)
                 .landedMark(on && !(postsFocused && m.id == selected), pulse: pulse && on)
             #else
             MessageRow(message: m, inThread: true, highlighted: on, quote: quote, onQuote: { id in jump(to: id, proxy) },
                        onReply: { answerPost(m) }, onReact: { e in Task { await react(m, e) } },
-                       onEdit: { editText = m.body; editing = m }, onDelete: { deleting = m })
+                       onEdit: { editText = m.body; editing = m }, onDelete: { deleting = m }, threadTask: task)
                 .landedMark(on, pulse: pulse && on)
             #endif
         }
@@ -500,6 +503,13 @@ struct SideThreadView: View {
         case "post.copy_text":
             Pasteboard.copy(m.body)
             model.notice = "Copied the post"
+        case "post.task":
+            if let link = m.task?.link {
+                nav?.cardKeys = true                    // its Posts take the keys
+                openURL(link)
+            } else {
+                model.notice = "That post isn't about a task"
+            }
         case "post.to_reply":
             postsFocused = false
             nav?.replyFocus = true

@@ -49,13 +49,19 @@ enum V1Models {
     }
 
     /// What a post answers and where it is (docs/dev/replies.md): its quote, its side thread, and on a
-    /// root, that side thread's replies. Posts drawn from events take them too (LivePosts).
+    /// root, that side thread's replies; and the task it's about (MB-526). Posts drawn from events take them too (LivePosts).
     static func answers(_ p: BoardV1.Post, into m: inout Message) {
         m.replyTo = BoardV1.number(p.replyTo)
         m.replyQuote = p.replyQuote.flatMap(quote)
         m.sideOf = BoardV1.number(p.sideOf)
         m.alsoInThread = p.alsoInThread == true ? true : nil
         m.side = p.side.flatMap(side)
+        m.task = p.item.map(task)
+    }
+
+    /// The task a post or a thread is about (MB-526).
+    static func task(_ i: Components.Schemas.PostItemOut) -> PostTask {
+        PostTask(id: i.id, ref: i.ref, title: i.title, state: i.state, category: i.category)
     }
 
     static func quote(_ q: Components.Schemas.ReplyQuoteOut) -> ReplyQuote? {
@@ -212,7 +218,8 @@ enum V1Models {
                            unread: t.unread ?? 0, mentions: t.mentions ?? 0, preview: t.preview ?? "", lastPost: last,
                            attachments: t.firstFile.flatMap { attachment($0, at: created) }.map { [$0] } ?? [],
                            attachmentCount: t.fileCount ?? 0,
-                           sync: t.sync.map { SyncRef(id: BoardV1.number($0.id) ?? 0, path: $0.path, paused: $0.paused, threadId: id) })
+                           sync: t.sync.map { SyncRef(id: BoardV1.number($0.id) ?? 0, path: $0.path, paused: $0.paused, threadId: id) },
+                           task: t.item.map(task))
     }
 
     /// A thread and its posts, as the thread screen shows them, with the links pinned to it.

@@ -176,6 +176,8 @@ struct ForumThread: Codable, Hashable, Identifiable {
     let sync: SyncRef?
     /// Links pinned to the thread's title bar (/pin); only on a single thread (ThreadDetail).
     var pins: [ThreadPin]? = nil
+    /// its first post's task (MB-526): its replies about that task leave their chip off
+    var task: PostTask? = nil
 }
 
 /// A link pinned to a thread (a post that's `/pin <link> [title]`; `/unpin` takes it off).
@@ -400,6 +402,8 @@ struct Message: Codable, Hashable, Identifiable {
     var alsoInThread: Bool? = nil
     /// a side thread's root: its replies (none until it has one)
     var side: SideInfo? = nil
+    /// the task it's about (its task_id, or the task whose own thread it's in; MB-526): its chip opens the task
+    var task: PostTask? = nil
 
     var date: Date { Date(timeIntervalSince1970: createdAt) }
     var isDailies: Bool { kind == "dailies" }
@@ -754,6 +758,26 @@ struct ReplyQuote: Codable, Hashable {
     let handle: String
     let name: String
     let text: String
+}
+
+/// The task a post is about, as core gives it (`item`, MB-526): what its chip says and opens.
+struct PostTask: Codable, Hashable {
+    let id: String
+    let ref: String?
+    let title: String
+    let state: String
+    let category: String
+
+    /// what opens its card: `pointman://item/MB-12`, as a ref typed in a post does
+    var link: URL? { URL(string: "pointman://item/\(ref ?? id)") }
+
+    /// Whether a post's chip shows: on any post about a task, but not on a reply about the task its thread is about (a
+    /// task's own thread, a thread started about one), which only its first post says.
+    static func chip(on m: Message, threadTask: String?) -> PostTask? {
+        guard let task = m.task else { return nil }
+        if m.threadId != nil, task.id == threadTask { return nil }
+        return task
+    }
 }
 
 /// A side thread's replies, on its root: how many, the newest, who replied (at most 5 handles) and how

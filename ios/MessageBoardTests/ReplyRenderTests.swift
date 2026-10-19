@@ -174,3 +174,123 @@ final class ReplyRenderTests: XCTestCase {
         }
     }
 }
+
+/// Renders of posts linked to tasks (MB-527, thread 14876): a thread whose posts carry task chips (one in its header, one
+/// under a post by the same person), a task's card with its Posts from other threads, and a project's settings with Auto
+/// mode, light and dark, from a stand-in core in autoproj/core's shape. PNGs go to TASK_RENDER_DIR
+/// (TEST_RUNNER_TASK_RENDER_DIR); without it, skipped.
+@MainActor
+final class TaskRenderTests: XCTestCase {
+    nonisolated private func author(_ handle: String, _ name: String, kind: String = "agent") -> String {
+        #"{"id": "mem_\#(handle.count)", "handle": "\#(handle)", "name": "\#(name)", "kind": "\#(kind)"}"#
+    }
+
+    nonisolated private func item(_ ref: String, _ title: String, _ state: String, _ category: String) -> String {
+        #"{"id": "item_\#(ref.split(separator: "-").last ?? "1")", "ref": "\#(ref)", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)"}"#
+    }
+
+    nonisolated private func post(_ id: Int, _ by: String, _ text: String, minute: Int, task: String? = nil, thread: Int = 880) -> String {
+        let linked = task.map { #", "item": \#($0)"# } ?? ""
+        return #"{"id": "post_\#(id)", "thread": "thr_\#(thread)", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "2026-10-19T14:\#(String(format: "%02d", minute)):00Z"\#(linked)}"#
+    }
+
+    private func model(auto: Bool? = true) async throws -> AppModel {
+        let api = API(baseURL: URL(string: "https://task-render-\(UUID().uuidString).example")!, token: "mb_test")
+        let model = AppModel(api: api)
+        let james = author("james", "James", kind: "person"), loupe = author("loupe", "Loupe"), autoproj = author("autoproj", "Autoproj")
+        let pfe12 = item("PFE-12", "Ship the Singapore relay", "In progress", "active")
+        let pfe13 = item("PFE-13", "Relay costs on the dashboard", "Todo", "todo")
+        let me = #"{"id": "mem_5", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
+        let stream = [
+            post(880, james, "Relays for the editors' Macs: where are we?", minute: 2),
+            post(881, autoproj, "The Singapore relay is up on the staging cell, latency 38 ms from Bali.", minute: 6, task: pfe12),
+            post(882, autoproj, "Next: the cost guard, so a stuck stream can't run up the bill.", minute: 7, task: pfe13),
+            post(883, loupe, "The apps show the relay a terminal is on, under its title.", minute: 12),
+            post(884, james, "Good. Ship it once the guard's in.", minute: 15),
+        ]
+        let threadOut = #"{"id": "thr_880", "channel": "ch_3", "title": "Relays", "created_at": "2026-10-19T14:02:00Z", "replies": 4, "last_post_at": "2026-10-19T14:15:00Z""#
+        let thread = threadOut + #", "posts": [\#(stream.joined(separator: ", "))]}"#
+        let card = #"{"id": "item_12", "ref": "PFE-12", "level": "task", "kind": "feature", "title": "Ship the Singapore relay", "body": "An iroh relay in Singapore, for the editors in Bali and Manila.", "state": "In progress", "category": "active", "owner": "autoproj", "doers": ["autoproj"], "rank": "a", "ready": true, "revision": 4, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:20:00Z", "post_count": 3}"#
+        let elsewhere = [
+            (post(881, autoproj, "The Singapore relay is up on the staging cell, latency 38 ms from Bali.", minute: 6, task: pfe12), threadOut + "}"),
+            (post(860, loupe, "Terminals over the Singapore relay feel local from Bali: typing echoes in under 50 ms.", minute: 1, task: pfe12, thread: 850),
+             #"{"id": "thr_850", "channel": "ch_3", "title": "Terminals away from home", "created_at": "2026-10-19T13:00:00Z", "replies": 12}"#),
+            (post(842, autoproj, "Relay registry has the Singapore entry; the nodes pick it by latency.", minute: 0, task: pfe12, thread: 840),
+             #"{"id": "thr_840", "channel": "ch_3", "title": "Relay registry", "created_at": "2026-10-19T12:00:00Z", "replies": 5}"#),
+        ].map { #"{"post": \#($0.0), "thread": \#($0.1)}"# }
+        let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"\#(auto.map { #", "auto": \#($0)"# } ?? "")}"#
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
+            if method == "GET", path.contains("/threads/thr_880") { return (200, Data(thread.utf8)) }
+            if method == "GET", path.contains("/items/item_12/posts") { return (200, Data(#"{"items": [\#(elsewhere.joined(separator: ", "))]}"#.utf8)) }
+            if method == "GET", path.contains("/items/PFE-12/evidence") || path.contains("/items/item_12/evidence") { return (200, Data("[]".utf8)) }
+            if method == "GET", path.contains("/items/PFE-12") || path.contains("/items/item_12") { return (200, Data(card.utf8)) }
+            if method == "GET", path.contains("/items") { return (200, Data(#"{"items": [\#(project)]}"#.utf8)) }
+            if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
+            if method == "POST" { return (204, Data()) }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        let people = [("james", "James", "person"), ("loupe", "Loupe", "agent"), ("autoproj", "Autoproj", "agent")]
+        model.members = try people.enumerated().map { i, p in
+            try API.decoder.decode(Member.self, from: JSONSerialization.data(withJSONObject: ["id": i + 1, "handle": p.0, "name": p.1, "kind": p.2]))
+        }
+        model.me = model.members.first
+        Directory.shared.learn(members: model.members)
+        let head = try JSONDecoder().decode(BoardV1.Thread.self, from: Data(thread.utf8))
+        model.threadCache[880] = V1Models.detail(head, posts: head.posts ?? [], pins: [])
+        model.channels = [try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
+            "id": 3, "name": "pfe", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "pfe"]))]
+        await model.projects.loadProjects(api, ws: "ws_1")
+        return model
+    }
+
+    private func shoot(_ name: String, in dir: URL, wait: Double = 2.5, _ screen: @escaping () async throws -> AnyView) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: try await screen())
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(wait))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            let url = dir.appendingPathComponent("\(device)-\(name)-\(style == .dark ? "dark" : "light").png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+    }
+
+    func testRenderTaskLinks() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["TASK_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("TASK_RENDER_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let tiles = { () throws -> TouchTiles in
+            let kept = try XCTUnwrap(UserDefaults(suiteName: "task-render"))
+            kept.removePersistentDomain(forName: "task-render")
+            return TouchTiles(defaults: kept, key: "tiles")
+        }
+        try await shoot("thread-chips", in: dir) {
+            let model = try await self.model()
+            model.columns = false
+            return AnyView(NavigationStack { ThreadView(threadId: 880) }.environment(model).environment(try tiles()).lookScheme())
+        }
+        try await shoot("card-posts", in: dir, wait: 3) {
+            let model = try await self.model()
+            model.columns = false
+            return AnyView(NavigationStack { ProjectItemView(id: "PFE-12") }.environment(model).environment(try tiles()).lookScheme())
+        }
+        try await shoot("project-settings", in: dir) {
+            let model = try await self.model()
+            return AnyView(ProjectSettingsView(key: "PFE").environment(model).lookScheme())
+        }
+        try await shoot("project-settings-older-core", in: dir) {      // a core without MB-528: no `auto` on its projects
+            let model = try await self.model(auto: nil)
+            return AnyView(ProjectSettingsView(key: "PFE").environment(model).lookScheme())
+        }
+    }
+}

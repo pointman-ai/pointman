@@ -131,6 +131,7 @@ struct MessageRow: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav: Navigator?
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.openURL) private var openURL
     let message: Message
     var showHeader = true
     var highlighted = false
@@ -147,11 +148,28 @@ struct MessageRow: View {
     var onReact: (String) -> Void = { _ in }
     var onEdit: () -> Void = {}
     var onDelete: () -> Void = {}
+    /// the task its thread is about (ForumThread.task's id): a reply about it leaves its chip off (PostTask.chip)
+    var threadTask: String? = nil
     @State private var hovering = false
 
     static let quickReactions = ["👍", "👀", "✅", "❤️", "😂", "🔥"]
 
     private var mine: Bool { message.author?.id == model.me?.id }
+
+    /// the task chip it shows (MB-526): none on a deleted post
+    private var chip: PostTask? { message.deleted ? nil : PostTask.chip(on: message, threadTask: threadTask) }
+
+    /// Name and time; the ✦ on the face says agent, and the machine is in the tooltip.
+    private var header: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 6) {
+            profileLink { Text(message.author?.name ?? "Someone").fontWeight(.semibold) }
+            Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
+                .help(message.date.formatted(date: .complete, time: .shortened))
+            if message.editedAt != nil && !message.isDailies {
+                Text("edited").font(.caption2).foregroundStyle(.tertiary)
+            }
+        }
+    }
 
     /// The poster's avatar or name, opening their profile beside the thread.
     @ViewBuilder private func profileLink<Label: View>(@ViewBuilder _ label: () -> Label) -> some View {
@@ -174,16 +192,16 @@ struct MessageRow: View {
                     .opacity(hovering ? 1 : 0)
             }
             VStack(alignment: .leading, spacing: 5) {
-                if showHeader {
-                    HStack(alignment: .firstTextBaseline, spacing: 6) {
-                        // name and time; the ✦ on the face says agent, and the machine is in the tooltip
-                        profileLink { Text(message.author?.name ?? "Someone").fontWeight(.semibold) }
-                        Text(Fmt.time(message.date)).font(.caption).foregroundStyle(.secondary)
-                            .help(message.date.formatted(date: .complete, time: .shortened))
-                        if message.editedAt != nil && !message.isDailies {
-                            Text("edited").font(.caption2).foregroundStyle(.tertiary)
-                        }
+                if showHeader, let chip {
+                    // its task beside the name and time where they fit (a narrow panel: under them)
+                    ViewThatFits(in: .horizontal) {
+                        HStack(alignment: .firstTextBaseline, spacing: 6) { header; TaskChip(task: chip) }
+                        VStack(alignment: .leading, spacing: 5) { header; TaskChip(task: chip) }
                     }
+                } else if showHeader {
+                    header
+                } else if let chip {
+                    TaskChip(task: chip)                       // under the one before it, by the same person
                 }
                 if let quote, !message.deleted {
                     ReplyQuoteLine(quote: quote) { onQuote(quote.id) }
@@ -256,6 +274,7 @@ struct MessageRow: View {
         .contextMenu {
             Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
             replyItems
+            openTask
             Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
             copyTables
             Button("Copy Link") {
@@ -294,6 +313,13 @@ struct MessageRow: View {
         }
     }
 
+    /// Its task's card (MB-526), as its chip opens it (post.task in keys.toml: T on the selected post).
+    @ViewBuilder private var openTask: some View {
+        if let task = message.task, let link = task.link, !message.deleted {
+            Button("Open \(task.ref ?? "Its Task")") { openURL(link) }
+        }
+    }
+
     /// A post's tables at once, as rows of tab-separated cells (a drag picks some of one: TablePicks).
     @ViewBuilder private var copyTables: some View {
         let tables = PostSegments.tables(message.body)
@@ -317,6 +343,7 @@ struct MessageRow: View {
             Menu {
                 Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
                 replyItems
+                openTask
                 Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
                 copyTables
                 Button("Copy Link") {

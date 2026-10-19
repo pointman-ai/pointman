@@ -258,24 +258,21 @@ struct ProjectScreen: View {
 }
 
 /// A native project in a panel: its board and timeline, as in Projects. A card opens beside the board
-/// on the Mac, in a sheet on the iPhone and iPad.
+/// on the Mac, in a sheet on the iPhone and iPad (CardSheet).
 private struct NativeProjectPane: View {
     let key: String
-    @State private var card: CardPick?
-
-    private struct CardPick: Identifiable, Equatable {
-        let id: String
-    }
+    /// the card open (its item's id)
+    @State private var card: String?
 
     var body: some View {
         #if os(macOS)
         HStack(spacing: 0) {
-            ProjectBoardView(key: key, open: { id in withAnimation(.snappy(duration: 0.25)) { card = CardPick(id: id) } }, inPane: true)
+            ProjectBoardView(key: key, open: { id in withAnimation(.snappy(duration: 0.25)) { card = id } }, inPane: true)
                 .id(key)
             if let card {
                 Divider()
-                ProjectItemView(id: card.id)
-                    .id(card.id)
+                ProjectItemView(id: card)
+                    .id(card)
                     .frame(minWidth: 320, idealWidth: 420, maxWidth: 520)
                     .overlay(alignment: .topTrailing) {
                         Button { withAnimation(.snappy(duration: 0.25)) { self.card = nil } } label: {
@@ -290,17 +287,32 @@ private struct NativeProjectPane: View {
             }
         }
         #else
-        ProjectBoardView(key: key, open: { card = CardPick(id: $0) }, inPane: true)
+        ProjectBoardView(key: key, open: { card = $0 }, inPane: true)
             .id(key)
-            .sheet(item: $card) { pick in
-                NavigationStack {
-                    ProjectItemView(id: pick.id)
-                        .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { card = nil } } }
-                }
-            }
+            .modifier(CardSheet(card: $card))
         #endif
     }
 }
+
+#if os(iOS)
+/// A task's card in a sheet, Done to put it away. A post opened from its Posts puts the sheet away first, as a link
+/// followed from a link's pane does, so the post never opens behind it (loupe, thread 14876 [15015]).
+struct CardSheet: ViewModifier {
+    @Binding var card: String?
+
+    private struct Pick: Identifiable { let id: String }
+
+    func body(content: Content) -> some View {
+        content.sheet(item: Binding(get: { card.map(Pick.init) }, set: { card = $0?.id })) { pick in
+            NavigationStack {
+                ProjectItemView(id: pick.id)
+                    .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { card = nil } } }
+            }
+            .environment(\.closeCardSheet) { card = nil }
+        }
+    }
+}
+#endif
 
 /// A Project panel with no project yet: the connected ones, then Add a project board, all by keyboard
 /// (KeyPicker; James, 5179 [5994]).

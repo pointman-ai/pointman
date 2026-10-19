@@ -266,3 +266,275 @@ enum JumpBoard {
         return model
     }
 }
+
+/// Posts linked to tasks (MB-526, MB-527): a post's task chip, what it opens, the card's Posts and a project's Auto mode,
+/// from a stand-in core answering autoproj/core's shape (thread 14876 [14903], [14908], [14916]).
+@MainActor
+final class TaskLinkTests: XCTestCase {
+    private let task = #"{"id": "item_12", "ref": "PFE-12", "title": "Ship the relay", "state": "In progress", "category": "active"}"#
+
+    nonisolated private func post(_ id: Int, thread: Int = 700, text: String = "On it", extra: String = "") -> String {
+        #"{"id": "post_\#(id)", "thread": "thr_\#(thread)", "channel": "ch_3", "author": {"id": "mem_2", "handle": "loupe", "name": "Loupe", "kind": "agent"}, "text": "\#(text)", "created_at": "2026-10-19T14:\#(String(format: "%02d", id % 60)):00Z"\#(extra)}"#
+    }
+
+    private func decoded<T: Decodable>(_ type: T.Type, _ json: String) throws -> T {
+        try JSONDecoder().decode(T.self, from: Data(json.utf8))
+    }
+
+    /// core's `item` on a post and on a thread becomes their task; a post without one has none
+    func testAPostsItemIsItsTask() throws {
+        let linked = try XCTUnwrap(V1Models.message(try decoded(BoardV1.Post.self, post(701, extra: #", "item": \#(task)"#))))
+        XCTAssertEqual(linked.task, PostTask(id: "item_12", ref: "PFE-12", title: "Ship the relay", state: "In progress", category: "active"))
+        XCTAssertNil(V1Models.message(try decoded(BoardV1.Post.self, post(702)))?.task)
+        let thread = try decoded(BoardV1.Thread.self, #"{"id": "thr_700", "channel": "ch_3", "title": "PFE-12 · Ship the relay", "created_at": "2026-10-19T14:00:00Z", "replies": 2, "item": \#(task)}"#)
+        XCTAssertEqual(V1Models.thread(thread)?.task?.ref, "PFE-12")
+        // drawn from an event too (LivePosts), with the rest of what a post answers
+        var live = try XCTUnwrap(V1Models.message(try decoded(BoardV1.Post.self, post(703))))
+        V1Models.answers(try decoded(BoardV1.Post.self, post(703, extra: #", "item": \#(task)"#)), into: &live)
+        XCTAssertEqual(live.task?.id, "item_12")
+    }
+
+    /// core's own answers (autoproj/core a7c53adc on a local core, 19 Oct: a post with `item` PFE-1 in thread Relays, one in
+    /// PFE-1's own thread, `auto` on): each decodes into what the apps draw.
+    func testCoresOwnAnswersDecode() throws {
+        let item = try decoded(BoardV1.Item.self, #"{"id":"item_2","ref":"PFE-1","slug":"ship-the-singapore-relay","level":"task","kind":"task","title":"Ship the Singapore relay","body":null,"state":"Backlog","category":"backlog","outcome":null,"held":null,"owner":null,"lead":null,"team":null,"goal":null,"doers":[],"reviewers":[],"parent":"item_1","project":"PFE","sprint":null,"milestone":null,"needs":[],"relates":[],"duplicates":[],"links":[],"done_when":["pr.merged"],"priority":null,"estimate":null,"start":null,"target":null,"deadline":null,"why":null,"appetite":null,"hill":null,"labels":[],"rank":"r","x":{},"attention":[],"working":[],"progress":null,"thread":"thr_5","channel":null,"ready":true,"auto":false,"post_count":1,"revision":2,"created_at":"2026-10-19T15:26:11.009Z","updated_at":"2026-10-19T15:26:11.055Z","started_at":null,"closed_at":null}"#)
+        XCTAssertEqual(item.ref, "PFE-1")
+        XCTAssertEqual(item.postCount, 1, "its own thread's post isn't counted")
+        let page = try decoded(Components.Schemas.PagePostInThread.self, #"{"items":[{"post":{"id":"post_2","thread":"thr_1","channel":"ch_2","author":{"id":"mem_1","handle":"james","name":"James Briggs","kind":"human","avatar_url":null},"text":"The Singapore relay is up.","created_at":"2026-10-19T15:26:11.034Z","edited_at":null,"kind":"message","files":[],"reactions":[],"mentions":[],"decision":null,"secret_request":null,"chart":null,"machine":null,"extension":null,"blocks":null,"blocks_version":null,"question":null,"permission":null,"spawn":null,"reply_to":null,"side_of":null,"also_in_thread":false,"reply_quote":null,"side":null,"item":{"id":"item_2","ref":"PFE-1","title":"Ship the Singapore relay","state":"Backlog","category":"backlog"}},"thread":{"id":"thr_1","channel":"ch_2","title":"Relays","created_at":"2026-10-19T15:26:11.024Z","last_post_at":"2026-10-19T15:26:11.047Z","replies":3,"started_by":{"id":"mem_1","handle":"james","name":"James Briggs","kind":"human","avatar_url":null},"preview":"Relays for the editors' Macs: where are we?","unread":0,"mentions":0,"read_through":"post_4","last_post":{"author":{"id":"mem_1","handle":"james","name":"James Briggs","kind":"human","avatar_url":null},"text":"Good.","at":"2026-10-19T15:26:11.047Z"},"file_count":0,"first_file":null,"sync":null,"item":null,"present":null,"status":null,"posts":null,"earlier":null,"pins":null,"runs":null,"available":null}}],"next":null}"#)
+        let entries = page.items.compactMap(TaskPosts.entry)
+        XCTAssertEqual(entries.map(\.id), [2])
+        XCTAssertEqual(entries.first?.threadTitle, "Relays")
+        XCTAssertEqual(entries.first?.message.task?.ref, "PFE-1")
+        XCTAssertEqual(entries.first?.jump, PostJump(thread: 1, post: 2))
+        XCTAssertNil(page.next)
+        let own = try XCTUnwrap(V1Models.thread(try decoded(BoardV1.Thread.self, #"{"id":"thr_5","channel":"ch_3","title":"PFE-1 \u00b7 Ship the Singapore relay","created_at":"2026-10-19T15:26:11.054Z","last_post_at":"2026-10-19T15:26:11.058Z","replies":1,"started_by":{"id":"mem_1","handle":"james","name":"James Briggs","kind":"human","avatar_url":null},"preview":"Talk about PFE-1 here.","unread":0,"mentions":0,"read_through":"post_6","last_post":{"author":{"id":"mem_1","handle":"james","name":"James Briggs","kind":"human","avatar_url":null},"text":"Comment on the task itself.","at":"2026-10-19T15:26:11.058Z"},"file_count":0,"first_file":null,"sync":null,"item":{"id":"item_2","ref":"PFE-1","title":"Ship the Singapore relay","state":"Backlog","category":"backlog"},"present":[],"status":[],"posts":null,"earlier":null,"pins":null,"runs":null,"available":null}"#)))
+        XCTAssertEqual(own.task, PostTask(id: "item_2", ref: "PFE-1", title: "Ship the Singapore relay", state: "Backlog", category: "backlog"))
+        let project = try decoded(BoardV1.Item.self, #"{"id":"item_1","ref":"PFE","slug":"pointman-for-editors","level":"project","kind":"project","title":"Pointman for Editors","body":null,"state":"Planned","category":"todo","outcome":null,"held":null,"owner":null,"lead":null,"team":null,"goal":null,"doers":[],"reviewers":[],"parent":null,"project":"PFE","sprint":null,"milestone":null,"needs":[],"relates":[],"duplicates":[],"links":[],"done_when":[],"priority":null,"estimate":null,"start":null,"target":null,"deadline":null,"why":null,"appetite":null,"hill":null,"labels":[],"rank":"i","x":{},"attention":[],"working":[],"progress":{"backlog":2},"thread":null,"channel":null,"ready":true,"auto":true,"post_count":0,"revision":2,"created_at":"2026-10-19T15:26:11.000Z","updated_at":"2026-10-19T15:26:11.088Z","started_at":null,"closed_at":null}"#)
+        XCTAssertEqual(project.level, "project")
+        XCTAssertEqual(project.auto, true)
+        let posts = try decoded(Components.Schemas.PagePostOut.self, #"{"items":[{"id":"post_4","thread":"thr_1","channel":"ch_2","author":{"id":"mem_1","handle":"james","name":"James Briggs","kind":"human","avatar_url":null},"text":"Good.","created_at":"2026-10-19T15:26:11.047Z","edited_at":null,"kind":"message","files":[],"reactions":[],"mentions":[],"decision":null,"secret_request":null,"chart":null,"machine":null,"extension":null,"blocks":null,"blocks_version":null,"question":null,"permission":null,"spawn":null,"reply_to":null,"side_of":null,"also_in_thread":false,"reply_quote":null,"side":null,"item":null},{"id":"post_3","thread":"thr_1","channel":"ch_2","author":{"id":"mem_1","handle":"james","name":"James Briggs","kind":"human","avatar_url":null},"text":"Next: the cost guard.","created_at":"2026-10-19T15:26:11.041Z","edited_at":null,"kind":"message","files":[],"reactions":[],"mentions":[],"decision":null,"secret_request":null,"chart":null,"machine":null,"extension":null,"blocks":null,"blocks_version":null,"question":null,"permission":null,"spawn":null,"reply_to":null,"side_of":null,"also_in_thread":false,"reply_quote":null,"side":null,"item":{"id":"item_3","ref":"PFE-2","title":"Relay costs on the dashboard","state":"Backlog","category":"backlog"}},{"id":"post_2","thread":"thr_1","channel":"ch_2","author":{"id":"mem_1","handle":"james","name":"James Briggs","kind":"human","avatar_url":null},"text":"The Singapore relay is up.","created_at":"2026-10-19T15:26:11.034Z","edited_at":null,"kind":"message","files":[],"reactions":[],"mentions":[],"decision":null,"secret_request":null,"chart":null,"machine":null,"extension":null,"blocks":null,"blocks_version":null,"question":null,"permission":null,"spawn":null,"reply_to":null,"side_of":null,"also_in_thread":false,"reply_quote":null,"side":null,"item":{"id":"item_2","ref":"PFE-1","title":"Ship the Singapore relay","state":"Backlog","category":"backlog"}},{"id":"post_1","thread":"thr_1","channel":"ch_2","author":{"id":"mem_1","handle":"james","name":"James Briggs","kind":"human","avatar_url":null},"text":"Relays for the editors' Macs: where are we?","created_at":"2026-10-19T15:26:11.024Z","edited_at":null,"kind":"message","files":[],"reactions":[],"mentions":[],"decision":null,"secret_request":null,"chart":null,"machine":null,"extension":null,"blocks":null,"blocks_version":null,"question":null,"permission":null,"spawn":null,"reply_to":null,"side_of":null,"also_in_thread":false,"reply_quote":null,"side":null,"item":null}],"next":null}"#)
+        XCTAssertEqual(posts.items.compactMap { V1Models.message($0) }.map { $0.task?.ref }, [nil, "PFE-2", "PFE-1", nil])
+    }
+
+    /// The chip: on any post about a task, and on a thread's first post, but not on a reply about the task the thread is
+    /// about (its own thread's posts all carry it).
+    func testTheChipLeavesRepliesAboutTheThreadsTaskAlone() throws {
+        let root = try XCTUnwrap(V1Models.message(try decoded(BoardV1.Post.self, post(700, extra: #", "item": \#(task)"#))))
+        let reply = try XCTUnwrap(V1Models.message(try decoded(BoardV1.Post.self, post(705, extra: #", "item": \#(task)"#))))
+        let other = #"{"id": "item_13", "ref": "PFE-13", "title": "Docs", "state": "Todo", "category": "todo"}"#
+        let elsewhere = try XCTUnwrap(V1Models.message(try decoded(BoardV1.Post.self, post(706, extra: #", "item": \#(other)"#))))
+        let none = try XCTUnwrap(V1Models.message(try decoded(BoardV1.Post.self, post(707))))
+        XCTAssertNil(root.threadId)
+        XCTAssertEqual(PostTask.chip(on: root, threadTask: "item_12")?.ref, "PFE-12", "a thread's first post says what it's about")
+        XCTAssertNil(PostTask.chip(on: reply, threadTask: "item_12"), "a reply about the thread's own task")
+        XCTAssertEqual(PostTask.chip(on: elsewhere, threadTask: "item_12")?.ref, "PFE-13", "a reply about another task")
+        XCTAssertEqual(PostTask.chip(on: reply, threadTask: nil)?.ref, "PFE-12", "a thread about no task")
+        XCTAssertNil(PostTask.chip(on: none, threadTask: "item_12"))
+    }
+
+    /// It opens the task as a ref typed in a post does: `pointman://item/PFE-12`, else by its id; and reads as a sentence.
+    func testTheChipOpensTheTaskAsARefDoes() throws {
+        let chip = PostTask(id: "item_12", ref: "PFE-12", title: "Ship the relay", state: "In progress", category: "active")
+        let link = try XCTUnwrap(chip.link)
+        XCTAssertEqual(link.absoluteString, "pointman://item/PFE-12")
+        XCTAssertEqual(AppModel.route(for: link), .item("PFE-12"))
+        XCTAssertEqual(PostTask(id: "item_9", ref: nil, title: "Loose", state: "Todo", category: "todo").link?.absoluteString,
+                       "pointman://item/item_9")
+        XCTAssertEqual(TaskChip.words(chip), "Task PFE-12, In progress: Ship the relay")
+        XCTAssertEqual(TaskChip.words(PostTask(id: "item_9", ref: nil, title: "Loose", state: "Todo", category: "todo")), "Task, Todo: Loose")
+    }
+
+    /// The card opened by a ref (a chip, a link) finds its item once it's loaded: the store keeps items by id.
+    func testACardOpenedByItsRefFindsItsItem() throws {
+        let model = AppModel(api: API(baseURL: URL(string: "https://tasks-\(UUID().uuidString).example")!, token: "mb_test"))
+        let item = try decoded(BoardV1.Item.self, #"{"id": "item_12", "ref": "PFE-12", "level": "task", "kind": "task", "title": "Ship the relay", "state": "In progress", "category": "active", "rank": "a", "ready": true, "revision": 3, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z", "post_count": 4}"#)
+        XCTAssertNil(model.projects.item("PFE-12"))
+        model.projects.took(item)
+        XCTAssertEqual(model.projects.item("PFE-12")?.id, "item_12")
+        XCTAssertEqual(model.projects.item("item_12")?.ref, "PFE-12")
+        XCTAssertEqual(model.projects.item("PFE-12")?.postCount, 4)
+        XCTAssertNil(model.projects.item("PFE-1"))
+    }
+
+    /// The card's Posts: newest first, the item's own thread left out, a page at a time (`next` back as `after`); each a
+    /// jump to its place (a side thread's at its root, beside it); a refresh puts new ones on top and keeps the pages shown.
+    func testTheCardsPostsComeAPageAtATime() async throws {
+        let api = API(baseURL: URL(string: "https://tasks-\(UUID().uuidString).example")!, token: "mb_test")
+        let asked = Locked<[String]>([])
+        let newest = Locked(820)
+        let thread = #"{"id": "thr_700", "channel": "ch_3", "title": "Relay work", "created_at": "2026-10-19T14:00:00Z", "replies": 9}"#
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            asked.withLock { $0.append("\(method) \(path)") }
+            let query = Dictionary((URLComponents(string: "https://core" + path)?.queryItems ?? []).map { ($0.name, $0.value ?? "") },
+                                   uniquingKeysWith: { a, _ in a })
+            guard path.contains("/items/item_12/posts") else { return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8)) }
+            let top = newest.withLock { $0 }
+            let ids = query["after"] == "post_811" ? [810, 809] : Array(stride(from: top, to: top - 10, by: -1))
+            let next = query["after"] == "post_811" ? "" : #", "next": "post_\#(top - 9)""#
+            let items = ids.map { id in
+                #"{"post": \#(self.post(id, extra: id == 815 ? #", "side_of": "post_814""# : "")), "thread": \#(thread)}"#
+            }
+            return (200, Data(#"{"items": [\#(items.joined(separator: ", "))]\#(next)}"#.utf8))
+        })
+        let posts = TaskPosts()
+        await posts.load(BoardV1(api), item: "item_12", ws: "ws_1")
+        XCTAssertEqual(posts.entries.map(\.id), Array(stride(from: 820, to: 810, by: -1)))
+        XCTAssertEqual(posts.next, "post_811")
+        let first = try XCTUnwrap(asked.withLock { $0.first })
+        XCTAssertTrue(first.hasPrefix("GET /v1/workspaces/ws_1/items/item_12/posts?"), first)
+        XCTAssertTrue(first.contains("elsewhere=true") && first.contains("limit=10") && !first.contains("after="), first)
+        XCTAssertEqual(posts.entries.first?.threadTitle, "Relay work")
+        XCTAssertEqual(posts.entries.first?.jump, PostJump(thread: 700, post: 820))
+        XCTAssertEqual(posts.entries.first { $0.id == 815 }?.jump, PostJump(thread: 700, post: 815, root: 814))
+
+        await posts.load(BoardV1(api), item: "item_12", ws: "ws_1", more: true)
+        XCTAssertTrue(asked.withLock { $0.last ?? "" }.contains("after=post_811"))
+        XCTAssertEqual(posts.entries.count, 12)
+        XCTAssertNil(posts.next)
+        let calls = asked.withLock { $0.count }
+        await posts.load(BoardV1(api), item: "item_12", ws: "ws_1", more: true)        // the end: nothing more to ask
+        XCTAssertEqual(asked.withLock { $0.count }, calls)
+
+        newest.withLock { $0 = 822 }                                                  // two new ones, then a refresh
+        await posts.load(BoardV1(api), item: "item_12", ws: "ws_1")
+        XCTAssertEqual(posts.entries.map(\.id), Array(stride(from: 822, to: 808, by: -1)), "new ones on top, the pages shown kept")
+        XCTAssertNil(posts.failed)
+        XCTAssertEqual(TaskPosts.title(12), "Posts · 12")
+        XCTAssertEqual(TaskPosts.title(0), "Posts")
+    }
+
+    /// A core without MB-528 (a cell not upgraded yet) answers the posts' route 404: the card leaves its Posts out, with no
+    /// error line; and its projects don't say `auto`, so the switch is off and disabled, saying why (loupe, 14876 [15015]).
+    func testAnOlderCoreHidesPostsAndAutoMode() async throws {
+        let api = API(baseURL: URL(string: "https://tasks-\(UUID().uuidString).example")!, token: "mb_test")
+        BoardV1.answer(api, with: StubTransport { _, _, _ in (404, Data(#"{"detail": "Not Found"}"#.utf8)) })
+        let posts = TaskPosts()
+        await posts.load(BoardV1(api), item: "item_12", ws: "ws_1")
+        XCTAssertTrue(posts.missing)
+        XCTAssertNil(posts.failed)
+        XCTAssertTrue(posts.entries.isEmpty)
+        let older = try decoded(BoardV1.Item.self, #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#)
+        XCTAssertFalse(ProjectSettingsView.hasAutoMode(older))
+        var newer = older
+        newer.auto = false
+        XCTAssertTrue(ProjectSettingsView.hasAutoMode(newer), "off, but core has it")
+        XCTAssertFalse(ProjectSettingsView.hasAutoMode(nil))
+        XCTAssertEqual(ProjectSettingsView.olderCore, "This board's core doesn't have auto mode yet")
+    }
+
+    /// A card in a sheet (a Project panel's on the iPhone and iPad): a post opened from its Posts puts the sheet away, then
+    /// shows the post at its place, never behind the sheet (loupe, 14876 [15015]). The card's own sheet (CardSheet), its row
+    /// activated as VoiceOver would.
+    func testAPostFromACardInASheetPutsTheSheetAway() async throws {
+        let api = API(baseURL: URL(string: "https://tasks-\(UUID().uuidString).example")!, token: "mb_test")
+        let model = AppModel(api: api)
+        model.columns = false
+        let me = #"{"id": "mem_1", "handle": "james", "name": "James Briggs", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "james", "name": "James", "role": "owner"}]}"#
+        let card = #"{"id": "item_12", "ref": "PFE-12", "level": "task", "kind": "task", "title": "Ship the relay", "state": "In progress", "category": "active", "rank": "a", "ready": true, "revision": 3, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z", "post_count": 1}"#
+        let thread = #"{"id": "thr_700", "channel": "ch_3", "title": "Relay work", "created_at": "2026-10-19T14:00:00Z", "replies": 9}"#
+        let page = #"{"items": [{"post": \#(post(705, extra: #", "item": \#(task)"#)), "thread": \#(thread)}]}"#
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
+            if method == "GET", path.contains("/items/item_12/posts") { return (200, Data(page.utf8)) }
+            if method == "GET", path.contains("/evidence") { return (200, Data("[]".utf8)) }
+            if method == "GET", path.contains("/items/PFE-12") { return (200, Data(card.utf8)) }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        struct Host: View {
+            @State var card: String? = "PFE-12"
+            var body: some View { Color.clear.modifier(CardSheet(card: $card)) }
+        }
+        // SwiftUI makes its accessibility elements only while something reads them: automation on, as XCUITest and
+        // Cash App's AccessibilitySnapshot turn it on (the simulator's libAccessibility), off again after
+        typealias SetFlag = @convention(c) (Int32) -> Void
+        typealias GetFlag = @convention(c) () -> Int32
+        let ax = dlopen("/usr/lib/libAccessibility.dylib", RTLD_NOW)
+        let setAutomation = dlsym(ax, "_AXSSetAutomationEnabled").map { unsafeBitCast($0, to: SetFlag.self) }
+        let was = dlsym(ax, "_AXSAutomationEnabled").map { unsafeBitCast($0, to: GetFlag.self)() } ?? 0
+        setAutomation?(1)
+        defer { setAutomation?(was) }
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        let host = UIHostingController(rootView: Host().environment(model))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        /// its accessibility identifier: SwiftUI's elements have one without saying they're UIAccessibilityIdentification
+        func identifier(_ o: NSObject) -> String? {
+            (o as? UIAccessibilityIdentification)?.accessibilityIdentifier
+                ?? (o.responds(to: NSSelectorFromString("accessibilityIdentifier")) ? o.value(forKey: "accessibilityIdentifier") as? String : nil)
+        }
+        /// a view or accessibility element by its identifier, SwiftUI's included
+        func element(_ id: String, in root: NSObject, depth: Int = 0) -> NSObject? {
+            guard depth < 80 else { return nil }
+            if identifier(root) == id { return root }
+            var children = (root as? UIView)?.subviews ?? []
+            var more: [NSObject] = (root.accessibilityElements as? [NSObject]) ?? []
+            if more.isEmpty {
+                let n = root.accessibilityElementCount()
+                if n != NSNotFound, n > 0 { more = (0..<n).compactMap { root.accessibilityElement(at: $0) as? NSObject } }
+            }
+            children += more.compactMap { $0 as? UIView }
+            for c in children as [NSObject] + more.filter({ !($0 is UIView) }) {
+                if let found = element(id, in: c, depth: depth + 1) { return found }
+            }
+            return nil
+        }
+        var row: NSObject?
+        for _ in 0..<40 where row == nil {
+            try await Task.sleep(for: .milliseconds(250))
+            if let sheet = host.presentedViewController { row = element("task-post-705", in: sheet.view) }
+        }
+        func ids(_ root: NSObject, depth: Int = 0) -> [String] {
+            guard depth < 80 else { return [] }
+            let own = identifier(root).map { [$0] } ?? []
+            let kids: [NSObject] = ((root as? UIView)?.subviews ?? []) + ((root.accessibilityElements as? [NSObject]) ?? [])
+            return own.filter { !$0.isEmpty } + kids.flatMap { ids($0, depth: depth + 1) }
+        }
+        let shown = try XCTUnwrap(row, "the card's Posts row, in the sheet: sheet \(String(describing: host.presentedViewController)), "
+                                  + "ids \(host.presentedViewController.map { ids($0.view) } ?? [])")
+        XCTAssertTrue(shown.accessibilityActivate())
+        for _ in 0..<20 where host.presentedViewController != nil { try await Task.sleep(for: .milliseconds(250)) }
+        XCTAssertNil(host.presentedViewController, "the sheet is put away")
+        XCTAssertEqual(model.paths[model.tab]?.last, .thread(700, focus: 705), "the post, at its place in its thread")
+        XCTAssertEqual(PostJumps.shared.latest?.post, 705)
+    }
+
+    /// Auto mode: the switch sends `{"auto": …}` to the project and shows core's answer; if core says no, it goes back.
+    func testTheAutoSwitchSetsTheProjectAndGoesBackIfRefused() async throws {
+        let api = API(baseURL: URL(string: "https://tasks-\(UUID().uuidString).example")!, token: "mb_test")
+        let model = AppModel(api: api)
+        let refuse = Locked(false)
+        let patches = Locked<[String]>([])
+        @Sendable func project(auto: Bool) -> String {
+            #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z", "auto": \#(auto)}"#
+        }
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            if method == "GET", path.contains("/items") { return (200, Data(#"{"items": [\#(project(auto: false))]}"#.utf8)) }
+            if method == "PATCH", path.hasSuffix("/items/item_1") {
+                patches.withLock { $0.append(path) }
+                if refuse.withLock({ $0 }) { return (403, Data(#"{"error": {"code": "forbidden", "message": "Only the project's owner can change that."}}"#.utf8)) }
+                return (200, Data(project(auto: true).utf8))
+            }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        await model.projects.loadProjects(api, ws: "ws_1")
+        XCTAssertEqual(model.projects.projects.first?.auto, false)
+        try await model.projects.setAuto("PFE", true, api: api, ws: "ws_1")
+        XCTAssertEqual(model.projects.projects.first?.auto, true)
+        XCTAssertEqual(patches.withLock { $0 }, ["/v1/workspaces/ws_1/items/item_1"])
+        // only `auto` is sent: nothing else of the project changes
+        let body = try JSONSerialization.jsonObject(with: JSONEncoder().encode(Components.Schemas.ItemChanges(auto: true))) as? [String: Bool]
+        XCTAssertEqual(body, ["auto": true])
+
+        refuse.withLock { $0 = true }
+        do {
+            try await model.projects.setAuto("PFE", false, api: api, ws: "ws_1")
+            XCTFail("core refused it")
+        } catch {
+            XCTAssertTrue(LoadFailure(error).message.contains("owner"), LoadFailure(error).message)
+        }
+        XCTAssertEqual(model.projects.projects.first?.auto, true, "back as it was")
+        XCTAssertFalse(ProjectSettingsView.autoLine.isEmpty)
+    }
+}

@@ -33,6 +33,8 @@ struct ProjectBoardView: View {
     @AppStorage("ganttDays") private var days = GanttStop.month.days
     /// what the Gantt view shows: this project, or (zoomed out) the Roadmap
     @State private var scope: GanttScope
+    /// its settings' sheet (the gear, ⌘I on the Mac): Auto mode (MB-526)
+    @State private var settings = false
 
     init(key: String, open: @escaping (String) -> Void, inPane: Bool = false) {
         home = key
@@ -109,6 +111,10 @@ struct ProjectBoardView: View {
         .toolbar { if !inPane { ToolbarItemGroup(placement: .primaryAction) { pickers } } }
         #endif
         .navigationTitle(title)
+        .sheet(isPresented: $settings) { ProjectSettingsView(key: key) }
+        #if os(macOS)
+        .onReceive(NotificationCenter.default.publisher(for: .projectSettings)) { _ in if !inPane, scope != .roadmap { settings = true } }
+        #endif
         .task { await load() }
         .task(id: scope == .roadmap && view == .timeline) { if scope == .roadmap && view == .timeline { await loadRoadmap() } }
         .onAppear(perform: settle)
@@ -188,6 +194,14 @@ struct ProjectBoardView: View {
                         zoom(by: (note.object as? Int ?? 0) > 0 ? 1 / GanttZoom.step : GanttZoom.step)
                     }
                 #endif
+            }
+            if scope != .roadmap {
+                Button { settings = true } label: { Label("Project Settings", systemImage: "gearshape") }
+                    .labelStyle(.iconOnly)
+                    .accessibilityIdentifier("project-settings")
+                    #if os(macOS)
+                    .help("Project settings: Auto mode (\(Keys.shared.menuKey("project.settings")?.symbol ?? "⌘I"))")
+                    #endif
             }
         }
     }
@@ -836,6 +850,43 @@ struct StateChip: View {
         .padding(.horizontal, 7).padding(.vertical, 4)
         .foregroundStyle(.secondary)
         .background(Color.secondary.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.chip))
+    }
+}
+
+/// The task a post is about (MB-526), on the post: `PFE-12 · In progress`, its state's dot before it. A tap opens the
+/// task's card as a tapped ref in a post does (`pointman://item/PFE-12`); its title is in the tooltip and the label.
+struct TaskChip: View {
+    @Environment(\.openURL) private var openURL
+    let task: PostTask
+
+    var body: some View {
+        Button { if let link = task.link { openURL(link) } } label: {
+            HStack(spacing: 5) {
+                if let column = ProjectColumn(rawValue: task.category) { ColumnDot(column: column, size: 9) }
+                Text(task.ref ?? "Task").fontWeight(.semibold).monospacedDigit().foregroundStyle(Tone.new)
+                Text("·").foregroundStyle(.tertiary)
+                Text(task.state).foregroundStyle(.secondary)
+            }
+            .lineLimit(1)
+            .font(.caption.weight(.medium))
+            .padding(.horizontal, 7).padding(.vertical, 3)
+            .background(Color.secondary.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.chip))
+            .contentShape(RoundedRectangle(cornerRadius: Radius.chip))
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        #if os(macOS)
+        .clickable()
+        .help("\(task.ref ?? "Task") · \(task.title): open its card (T on the selected post)")
+        #endif
+        .accessibilityLabel(Self.words(task))
+        .accessibilityHint("Opens the task")
+        .accessibilityIdentifier("task-chip")
+    }
+
+    /// "Task PFE-12, In progress: Ship the relay"
+    static func words(_ task: PostTask) -> String {
+        "Task\(task.ref.map { " \($0)" } ?? ""), \(task.state): \(task.title)"
     }
 }
 

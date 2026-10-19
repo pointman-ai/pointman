@@ -39,6 +39,9 @@ struct MacActions {
         case "terminal.let_agent": return focusedTerminal?.canHandOver == true
         case "panels.reopen": return panels.canReopen
         case "thread.side_root": return panels.focusedPanel?.content?.root != nil
+        case "project.settings":                        // a project's board on screen (not the Roadmap)
+            if case .project = nav.sidebar { return true }
+            return false
         default: return id.hasPrefix("thread.") ? nav.thread != nil : true
         }
     }
@@ -114,6 +117,7 @@ struct MacActions {
         case "today.add_todo", "today.history":
             nav.sidebar = .today
             model.todayStore.asked = id == "today.history" ? .history : .addTodo
+        case "project.settings": post(.projectSettings)     // the board's own sheet (ProjectBoardView)
         // the window's own parts do these (MainWindow, ThreadListView): the sidebar, where the focus is, and
         // the thread or channel next to the open one
         case "view.sidebar", "focus.sidebar", "focus.threads",
@@ -191,6 +195,8 @@ extension Notification.Name {
     static let letAgent = Notification.Name("mb.letAgent")
     /// object: 1 to zoom a project's timeline in, -1 out (TimelineZoom)
     static let timelineZoom = Notification.Name("mb.timelineZoom")
+    /// the project's board on screen opens its settings (MB-526: Auto mode)
+    static let projectSettings = Notification.Name("mb.projectSettings")
 }
 
 /// How many project timelines show now (ProjectBoard): while one does, Zoom In and Out are its.

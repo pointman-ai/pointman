@@ -132,6 +132,11 @@ final class ProjectsModel {
         items[id] = placed
     }
 
+    /// An item by its id, or by its ref (`MB-12`: a link to it, a post's task chip).
+    func item(_ idOrRef: String) -> BoardV1.Item? {
+        items[idOrRef] ?? items.values.first { $0.ref == idOrRef }
+    }
+
     /// An item changed on the board (an `item.*` event, or a fetch): keep the newest copy.
     func took(_ item: BoardV1.Item) {
         if let known = items[item.id], known.revision > item.revision { return }
@@ -179,6 +184,110 @@ final class ProjectsModel {
         } catch {
             items[id] = before
             throw error
+        }
+    }
+}
+
+// MARK: a project's own settings
+
+extension ProjectsModel {
+    /// A project's auto mode on or off (MB-526): it changes at once, and goes back if core says no.
+    func setAuto(_ key: String, _ on: Bool, api: API, ws: String) async throws {
+        guard let i = projects.firstIndex(where: { ($0.ref ?? $0.id) == key }) else { return }
+        let before = projects[i]
+        projects[i].auto = on
+        do {
+            let saved = try await BoardV1(api).setAuto(before.id, on, in: ws)
+            if let j = projects.firstIndex(where: { $0.id == saved.id }) { projects[j] = saved }
+        } catch {
+            if let j = projects.firstIndex(where: { $0.id == before.id }) { projects[j].auto = before.auto }
+            throw error
+        }
+    }
+}
+
+/// A project's settings (its board's gear, ⌘I on the Mac): Auto mode, core's `auto` (MB-526), with what it does
+/// under it. Space flips it on the Mac, Return or Esc closes.
+struct ProjectSettingsView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let key: String
+    @State private var failed: String?
+
+    /// what Auto mode does, under its switch
+    static let autoLine = "When all of a task's blockers are done, its agent is told to start it as soon as it has nothing else in progress here."
+    /// under it, disabled, where core has no auto mode
+    static let olderCore = "This board's core doesn't have auto mode yet"
+
+    /// Whether core has auto mode (MB-528): its projects then always say `auto`, and a core without it leaves it out.
+    static func hasAutoMode(_ project: BoardV1.Item?) -> Bool { project?.auto != nil }
+
+    private var project: BoardV1.Item? { model.projects.projects.first { ($0.ref ?? $0.id) == key } }
+
+    var body: some View {
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: Space.l) {
+            Text("\(project?.title ?? key) Settings").font(.title3.weight(.semibold))
+            form
+            HStack {
+                Spacer()
+                Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(Space.xl)
+        .frame(width: 440)
+        .background {                                   // Space flips it, wherever the keys are in the sheet
+            Button("") { flip() }.keyboardShortcut(.space, modifiers: []).opacity(0).accessibilityHidden(true)
+            Button("") { dismiss() }.keyboardShortcut(.cancelAction).opacity(0).accessibilityHidden(true)
+        }
+        #else
+        NavigationStack {
+            Form { form }
+                .navigationTitle(project?.title ?? key)
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { dismiss() } } }
+        }
+        #endif
+    }
+
+    @ViewBuilder private var form: some View {
+        #if os(macOS)
+        VStack(alignment: .leading, spacing: Space.s) {
+            toggle.toggleStyle(.switch).help("Auto mode (Space)")
+            if let failed { Text(failed).font(.footnote).foregroundStyle(Tone.needsYou) }
+        }
+        #else
+        Section {
+            toggle
+        } footer: {
+            if let failed { Text(failed).font(.footnote).foregroundStyle(Tone.needsYou) }
+        }
+        #endif
+    }
+
+    private var toggle: some View {
+        Toggle(isOn: Binding(get: { project?.auto ?? false }, set: { set($0) })) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text("Auto mode")
+                Text(Self.hasAutoMode(project) || project == nil ? Self.autoLine : Self.olderCore)
+                    .font(.footnote).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+        }
+        .disabled(!Self.hasAutoMode(project))
+        .accessibilityIdentifier("project-auto")
+    }
+
+    private func flip() { if Self.hasAutoMode(project) { set(!(project?.auto ?? false)) } }
+
+    private func set(_ on: Bool) {
+        Task {
+            guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
+            do {
+                try await model.projects.setAuto(key, on, api: api, ws: ws)
+                failed = nil
+            } catch {
+                failed = LoadFailure(error).message
+            }
         }
     }
 }
