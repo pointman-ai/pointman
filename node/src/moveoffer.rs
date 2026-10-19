@@ -23,7 +23,7 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use iroh::endpoint::{ConnectOptions, Connection, ConnectionError, QuicTransportConfig, VarInt};
+use iroh::endpoint::{ConnectOptions, Connection, ConnectionError, QuicTransportConfig, SendStream, VarInt};
 use iroh::{Endpoint, EndpointAddr, RelayUrl};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -108,7 +108,10 @@ impl Offers {
             debug!("{peer}: a move's fetch turned away, {CONNECTIONS} served");
             return conn.close(VarInt::from_u32(1), b"busy");
         };
-        match self.answer(&conn).await {
+        // the answer's stream stays until the connection's closed: dropped first, it would finish, and on a refusal
+        // the fetcher could read an empty answer before it heard why (one test run in three, thread 7945 [14183])
+        let mut held = None;
+        match self.answer(&conn, &mut held).await {
             Ok(sha) => {
                 info!("move: conversation {} fetched by {peer}", &sha[..12]);
                 self.withdraw(&sha);
@@ -121,10 +124,11 @@ impl Offers {
     }
 
     /// The ask, and the bytes if they're on offer, until the fetcher says it has them all: their sha256.
-    async fn answer(&self, conn: &Connection) -> Result<String, String> {
+    async fn answer(&self, conn: &Connection, held: &mut Option<SendStream>) -> Result<String, String> {
         let within = |what: &'static str| move |_| format!("{what} within {} s", IDLE.as_secs());
-        let (mut send, recv) =
+        let (send, recv) =
             tokio::time::timeout(IDLE, conn.accept_bi()).await.map_err(within("no ask"))?.map_err(|e| e.to_string())?;
+        let send = held.insert(send);
         let mut line = String::new();
         let mut ask = tokio::io::BufReader::new(tokio::io::AsyncReadExt::take(recv, ASK_MOST));
         tokio::time::timeout(IDLE, ask.read_line(&mut line))
@@ -200,7 +204,7 @@ async fn take(conn: &Connection, sha: &str, size: u64) -> Result<Vec<u8>, String
     };
     let (mut send, mut recv) = conn.open_bi().await.map_err(|e| said(e.to_string()))?;
     send.write_all(format!("{}\n", json!({"sha256": sha})).as_bytes()).await.map_err(|e| said(e.to_string()))?;
-    send.finish().map_err(|e| e.to_string())?;
+    send.finish().map_err(|e| said(e.to_string()))?;
     let mut bytes = Vec::with_capacity(size.min(64 << 20) as usize);
     let mut part = vec![0u8; PART];
     loop {
@@ -328,11 +332,13 @@ mod tests {
         offers.offer(&other_sha, offers.file(&other_sha), KEPT);
         let mut wrong = conversation.clone();
         wrong["sha256"] = json!("ab".repeat(32));
-        assert!(fetch(&d.endpoint, &wrong).await.unwrap_err().contains("not on offer"));
+        let e = fetch(&d.endpoint, &wrong).await.unwrap_err();
+        assert!(e.contains("not on offer"), "{e}");
         let mut short = conversation.clone();
         short["sha256"] = json!(other_sha);
         short["size"] = json!(3);
-        assert!(fetch(&d.endpoint, &short).await.unwrap_err().contains("more than the 3 bytes"));
+        let e = fetch(&d.endpoint, &short).await.unwrap_err();
+        assert!(e.contains("more than the 3 bytes"), "{e}");
         assert!(offers.file(&other_sha).exists(), "not taken whole, still offered");
 
         // past CONNECTIONS at once, one's turned away
@@ -345,7 +351,8 @@ mod tests {
         let mut ok = conversation.clone();
         ok["sha256"] = json!(other_sha);
         ok["size"] = json!(other.len());
-        assert!(fetch(&d.endpoint, &ok).await.unwrap_err().contains("busy"));
+        let e = fetch(&d.endpoint, &ok).await.unwrap_err();
+        assert!(e.contains("busy"), "{e}");
         drop(held);
 
         // withdrawn when its time's up
