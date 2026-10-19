@@ -13,7 +13,7 @@ struct ThisMacSection: View {
     /// the switch's setting on its way to core
     @State private var saving = false
 
-    init(node: ThisMacNode = .shared) {
+    @MainActor init(node: ThisMacNode = .shared) {
         _node = State(initialValue: node)
     }
 
