@@ -217,7 +217,7 @@ def edit(conn, member_id: int, workspace_id: int, editor_id: int, changes: dict)
         had = set(behaviors(old["mcp_servers"])) if old else set()
         if new := [s for s in behaviors(changes["mcp_servers"]) if not s.startswith(CONNECTOR) and s not in had]:
             raise Invalid(f"mcp_servers: {new[0]} isn't a claude.ai connector. The workspace's MCP servers are "
-                          f"granted to agents themselves: `pm grant {new[0]} <agent>`")
+                          f"granted to agents themselves: `pm agent <agent> add {new[0]}`")
     # notes alone aren't anything a node seeds (from_spawn), so they leave the row's source as it was
     core = bool(set(changes) - {"notes"})
     if old is None:

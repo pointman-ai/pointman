@@ -7,31 +7,56 @@ A post in a thread that's `/secrets allow <name> @who…` puts them on the list,
 @mentions who got it, which wakes an agent to use_secret or save_secret it. `PUT` and `DELETE
 …/secrets/{name}/access/{handle}` do the same without a post (`pointman secrets allow|disallow`).
 
-Only a person changes a list: whoever stored the item, or an owner or admin of its workspace. A posted
-`/secrets add` is refused, so a value is never posted: the apps open a sheet for it, and the CLI has
-`pointman secrets add`.
+Only a person changes a list: whoever stored the item, or an owner or admin of its workspace.
+
+A value is never posted (James, thread 7431 [13773]): it's sealed where it's typed (the apps' form, `pointman secrets
+add`), and `/secrets add NAME pointman://secret/NAME` is what's sent in its place, kept as the poster's post, a pointer
+to it in the thread. Any other value is refused, and never repeated back. `/secrets list` and `remove` are run, not
+posted (v1/commands.py).
 """
 
 from __future__ import annotations
 
 from . import audit, board, secret_requests, vault
 
-USAGE = "/secrets allow <name> @who… · /secrets disallow <name> @who…"
+USAGE = ("/secrets list · /secrets add <name> pointman://secret/<name> · /secrets remove <name> · "
+         "/secrets allow|disallow <name> @who…")
+POINTER = "pointman://secret/"
+# what a value typed into a /secrets add is told: nothing of what was typed is in it
+NOT_A_POST = ("a secret's value goes in the vault, not a post: the apps' form, or `pointman secrets add NAME` in a "
+              "terminal, seals it on your device and sends `/secrets add NAME pointman://secret/NAME` in its place")
 
 
-def parse(text: str) -> tuple[str, str, list[str]] | None:
-    """'/secrets allow DEER_API_KEY @spark-triage' -> ('allow', 'DEER_API_KEY', ['spark-triage']);
-    None if the post isn't /secrets."""
+def parse(text: str) -> tuple[str, str | None, list[str]] | None:
+    """'/secrets allow DEER_API_KEY @spark-triage' -> ('allow', 'DEER_API_KEY', ['spark-triage']); '/secrets add
+    KEY pointman://secret/KEY' -> ('add', 'KEY', []); '/secrets list' -> ('list', None, []); None if the post
+    isn't /secrets. A value where the pointer goes is refused (NOT_A_POST)."""
     parts = (text or "").strip().split()
     if not parts or parts[0].lower() != "/secrets":
         return None
     action = parts[1].lower() if len(parts) > 1 else ""
     if action == "add":
-        raise board.BoardError("/secrets add opens the app's sheet, so the value is never posted: pick it from "
-                               "the \"/\" menu, or run `pointman secrets add` in a terminal")
+        if len(parts) == 4 and parts[3] == POINTER + parts[2]:
+            return "add", parts[2], []
+        raise board.BoardError(NOT_A_POST)
+    if action == "list" and len(parts) == 2:
+        return "list", None, []
+    if action == "remove" and len(parts) == 3:
+        return "remove", parts[2], []
     if action not in ("allow", "disallow") or len(parts) < 4 or not all(h.startswith("@") for h in parts[3:]):
         raise board.BoardError(f"usage: {USAGE}")
     return action, parts[2], list(dict.fromkeys(h.lstrip("@").lower() for h in parts[3:]))
+
+
+def pointed(conn, workspace_id: int, name: str, member_id: int):
+    """The item a `pointman://secret/NAME` names, as `member_id` may use it: its newest ready version."""
+    it = vault.item(conn, name)
+    cur = vault.current(conn, name) if it is not None and it["workspace_id"] == workspace_id and \
+        it["revoked_at"] is None else None
+    if cur is None or not vault.may_use_item(conn, name, member_id):
+        raise board.BoardError(f"there's no {name} in the vault that you may use: seal its value first (the apps' "
+                               f"form, or `pointman secrets add {name}`), then send its pointer")
+    return cur
 
 
 def may_change(conn, name: str, member_id: int) -> None:
@@ -76,17 +101,25 @@ def disallow(conn, name: str, handle: str, p, how: str) -> None:
 
 
 def run(conn, p, text: str, *, thread_id: int | None) -> int | None:
-    """A post by principal `p` that's /secrets allow or disallow does that, and is posted as a note of
-    it: returns the note's id, or None if the text is an ordinary post. Inside the caller's transaction."""
+    """A post by principal `p` that's /secrets allow or disallow does that, and is posted as a note of it; /secrets
+    add with its pointer is posted as written, once NAME is in the vault for them. Returns the post's id, or None if
+    the text is an ordinary post. Inside the caller's transaction."""
     parsed = parse(text)
     if parsed is None:
         return None
+    action, name, handles = parsed
+    if action in ("list", "remove"):
+        raise board.BoardError(f"/secrets {action} is run, not posted: the apps' \"/\" menu runs it for you, as "
+                               f"`pointman secrets {action}` does")
     if thread_id is None:
         raise board.BoardError("/secrets goes in a thread: reply with it there, so whoever it's for sees it")
-    action, name, handles = parsed
-    may_change(conn, name, p.member_id)
     root = board.message(conn, thread_id)
     root_id = root["thread_id"] or root["id"]
+    if action == "add":
+        cur = pointed(conn, root_workspace(conn, root), name, p.member_id)
+        return board.post(conn, root["channel_id"], p.member_id, text.strip(), thread_id=root_id,
+                          meta={"secret_pointer": {"name": name, "version": cur["version"]}})
+    may_change(conn, name, p.member_id)
     if action == "allow":
         for h in handles:
             allow(conn, name, h, p, "/secrets allow")
@@ -99,3 +132,7 @@ def run(conn, p, text: str, *, thread_id: int | None) -> int | None:
         body = f"🔑 {', '.join(handles)} can't use **{name}** any more."
     return board.post(conn, root["channel_id"], p.member_id, body, thread_id=root_id,
                       meta={"secret_access_change": {"action": action, "name": name, "who": handles}})
+
+
+def root_workspace(conn, root) -> int:
+    return conn.execute("SELECT workspace_id FROM channels WHERE id = ?", (root["channel_id"],)).fetchone()[0]

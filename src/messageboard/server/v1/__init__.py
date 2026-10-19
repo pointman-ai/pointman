@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from ... import __version__
 from ...env import env
-from . import agents, approvals, config, conversations, docs, engage, events, extensions, files, github, health, integrations, items, jobs, launch, mcp_servers, memories, needs, panes, people, permissions, project_files, secrets, syncs, terminals, themes, today, usage
+from . import agents, approvals, commands, config, conversations, docs, engage, events, extensions, files, github, health, integrations, items, jobs, launch, mcp_servers, memories, needs, panes, people, permissions, project_files, secrets, syncs, terminals, themes, today, usage
 from . import common
 from .common import install_errors
 
@@ -39,6 +39,7 @@ def build(ctx) -> FastAPI:
     install_errors(app)
     app.include_router(people.router)
     app.include_router(conversations.router)
+    app.include_router(commands.router)
     app.include_router(files.router)
     app.include_router(events.router)
     app.include_router(agents.router)

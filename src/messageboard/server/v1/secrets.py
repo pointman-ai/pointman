@@ -14,19 +14,24 @@ patterns match its name.
 
 from __future__ import annotations
 
+import asyncio
+import base64
+import binascii
 import json
 import re
 import sqlite3
+import time
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Query, Request
 
-from .. import audit, board, node_binding, secret_access, secret_requests, sessions, sign_ins, vault
+from .. import (audit, board, devices, node_binding, secret_access, secret_requests, sessions, sign_ins, terminals,
+                vault)
 from .. import db as core_db
 from .common import ApiError, Workspace, conn, decode, encode, iso, not_found, workspace
 from .conversations import actor, thread_row
 from .health import node
-from .models import (NewSecret, NodeSecret, SealTarget, Seals, SecretLogOut, SecretMade, SecretOut,
-                     SecretVersionOut, ExtensionSignInCode, ExtensionSignInOut)
+from .models import (NewSecret, NodeSecret, SealTarget, Seals, SecretLogOut, SecretMade, SecretOut, SecretReveal,
+                     SecretRevealed, SecretVersionOut, ExtensionSignInCode, ExtensionSignInOut)
 
 router = APIRouter()
 
@@ -195,6 +200,106 @@ def remove_access(name: str, handle: str, w: Workspace = Depends(workspace), p=D
     except board.BoardError as e:
         raise ApiError(400, "invalid_request", str(e)) from None
     return secret_out(vault.item_out(c, name))
+
+
+# ---------------------------------------------------------------- shown in an app (thread 7431 [13773])
+
+REVEAL_KIND = "secret.reveal"     # core's own job (terminals.CORE_KINDS): only to a node bound to its machine
+REVEAL_WAIT = 15.0                # seconds core waits for the node to open it and seal it to the app
+
+
+def _own(db_path, fn):
+    c = core_db.connect(db_path)
+    try:
+        return fn(c)
+    finally:
+        c.close()
+
+
+def to_key(payload: dict) -> None:
+    """What a reveal is sealed to: the app's own X25519 key, base64 of 32 bytes."""
+    try:
+        ok = isinstance(payload.get("to"), str) and len(base64.b64decode(payload["to"], validate=True)) == 32
+    except (binascii.Error, ValueError):
+        ok = False
+    if not ok:
+        raise ApiError(400, "invalid_request", "signed.payload: to, base64 of the app's 32-byte key to seal it to")
+
+
+@router.post("/workspaces/{ws}/secrets/{name}/reveal", response_model=SecretRevealed, tags=["secrets"])
+async def reveal_secret(name: str, body: SecretReveal, request: Request, w: Workspace = Depends(workspace),
+                        p=Depends(actor)):
+    """The value, for you to see in the app that asks (thread 7431 [13773]), never core: `signed` is
+    `{op: "secret.reveal", ws, name, to, ts, nonce}` from one of your devices that's in, `to` the app's own
+    X25519 key. A machine holding the current version's seal, approved and with its node on the stream, opens
+    it and seals the value again to `to`, and core passes that on as it came. A person on the item's list,
+    through an app; each reveal is in its log, with the device that signed. 409 while no machine holding it
+    is online, 502 when its node couldn't, 504 without an answer in REVEAL_WAIT seconds."""
+    if p.token_kind != "app" or p.kind != "human":
+        raise ApiError(403, "forbidden", "a person reveals a secret, in an app; an agent uses use_secret")
+    ctx = request.app.state.ctx
+
+    def ask(c):
+        if c.execute("SELECT 1 FROM vault_items WHERE name = ? AND workspace_id = ? AND revoked_at IS NULL",
+                     (name, w.id)).fetchone() is None:
+            raise not_found("secret")
+        if not vault.may_use_item(c, name, p.member_id):
+            raise ApiError(403, "forbidden", f"you're not on {name}'s list: ask whoever stored it to add you")
+        with core_db.transaction(c):
+            try:
+                signer, payload = devices.signed_in(c, p.member_id, body.signed, {"op": REVEAL_KIND, "name": name},
+                                                    devices.roots_of(c, p.member_id), encode("workspace", w.id))
+                devices.once(c, payload["nonce"])
+            except devices.Refused as e:
+                raise ApiError(e.status, "forbidden" if e.status == 403 else "invalid_request", e.message) from None
+            to_key(payload)
+            cur = vault.current(c, name)
+            if cur is None or vault.expired(cur):
+                raise ApiError(409, "conflict", f"{name} has no version to reveal: it expired, or isn't sealed yet")
+            held = c.execute("""SELECT x.machine, x.sealed FROM secret_seals x
+                                JOIN machine_keys k ON k.machine = x.machine AND k.approved_key IS NOT NULL
+                                WHERE x.secret_id = ? ORDER BY x.machine""", (cur["id"],)).fetchall()
+            on = [h for h in held if ctx.streams.takes(h["machine"], REVEAL_KIND, w.id)]
+            if not on:
+                raise ApiError(409, "conflict", f"no machine holding {name} is online"
+                               + (f" ({', '.join(h['machine'] for h in held)})" if held else "") + ": try again "
+                               "when one is")
+            machine = on[0]["machine"]
+            rid = terminals.queue(c, REVEAL_KIND, {"name": name, "secret": cur["id"], "version": cur["version"],
+                                                   "sealed": on[0]["sealed"], "signed": body.signed.model_dump()},
+                                  machine, p, w.id)
+        return rid, dict(cur), machine, signer
+
+    rid, cur, machine, signer = await asyncio.to_thread(_own, ctx.db_path, ask)
+    deadline = time.monotonic() + REVEAL_WAIT
+    while True:
+        req = await asyncio.to_thread(_own, ctx.db_path, lambda c: c.execute(
+            "SELECT status, message, result FROM requests WHERE id = ?", (rid,)).fetchone())
+        if req["status"] in ("done", "failed", "cancelled") or time.monotonic() >= deadline:
+            break
+        await asyncio.sleep(0.2)
+    sealed = (core_db.loads(req["result"], {}) or {}).get("sealed") if req["status"] == "done" else None
+
+    def end(c):
+        with core_db.transaction(c):
+            if req["status"] in ("queued", "running"):
+                c.execute("""UPDATE requests SET status = 'cancelled', message = 'not answered in time', updated_at = ?
+                             WHERE id = ? AND status IN ('queued', 'running')""", (core_db.now(), rid))
+            # what passed through isn't kept: the job keeps what it was for, never a seal or a signature
+            c.execute("UPDATE requests SET params = ?, result = NULL WHERE id = ?",
+                      (core_db.dumps({"name": name, "version": cur["version"]}), rid))
+            if isinstance(sealed, str) and sealed:
+                vault.log(c, "revealed", secret=cur, member_id=p.member_id, machine=machine, detail=signer)
+                audit.by(c, p, "secret.reveal", name, {"machine": machine, "version": cur["version"], "device": signer},
+                         w.id)
+
+    await asyncio.to_thread(_own, ctx.db_path, end)
+    if req["status"] in ("queued", "running"):
+        raise ApiError(504, "timeout", f"{machine}'s node didn't answer within {REVEAL_WAIT:.0f} s")
+    if not isinstance(sealed, str) or not sealed:
+        why = req["message"] or ("it answered without a seal" if req["status"] == "done" else req["status"])
+        raise ApiError(502, "upstream", f"{machine}'s node couldn't reveal {name}: {why}")
+    return SecretRevealed(sealed=sealed, machine=machine)
 
 
 # ---------------------------------------------------------------- an extension's own items, for its node

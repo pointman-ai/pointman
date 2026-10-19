@@ -1280,7 +1280,7 @@ class SecretVersionOut(BaseModel):
 
 
 class SecretLogOut(BaseModel):
-    action: str = Field(description="stored | saved | run | resealed | granted | ungranted | revoked")
+    action: str = Field(description="stored | saved | run | resealed | granted | ungranted | revoked | revealed")
     version: int | None = None
     by: str | None = Field(None, description="handle")
     machine: str | None = None
@@ -1502,8 +1502,9 @@ class CommandOut(BaseModel):
     usage: str
     summary: str
     args: list[CommandArgOut] = []
-    private: bool = Field(False, description="never posted: send it to POST …/commands/run, and show the answer "
-                                              "to the person who ran it only (MB-224: /member, /token, /machine, /pair)")
+    private: bool = Field(False, description="never posted: send it to POST …/commands/run (with `thread`, the one "
+                                              "it's typed in), and show its `reply` to the person who ran it only; a "
+                                              "post it makes shows in the thread as any does")
     extension: str | None = Field(None, description="an extension's own commands (MB-276): its id. Posted like any "
                                                     "command; its machine answers in the thread")
     verbs: list[dict] | None = Field(None, description="an extension's: each verb (the first argument), what it does, "
@@ -1511,11 +1512,16 @@ class CommandOut(BaseModel):
 
 
 class CommandRun(BaseModel):
-    text: str = Field(min_length=2, max_length=2000, examples=["/member add scene agent the virtual set"])
+    text: str = Field(min_length=2, max_length=2000, examples=["/member add scene agent the virtual set",
+                                                               "/pin https://example.com/spec Spec"])
+    thread: int | str | None = Field(None, examples=["thr_868"],
+                                     description="the thread it's run in (thr_… or its number): needed by one that acts "
+                                                 "in a thread (/pin, /github, /secrets allow, an extension's verb)")
 
 
 class CommandResult(BaseModel):
     reply: str = Field(description="markdown, for the person who ran it only (it can hold a new token)")
+    post: str | None = Field(None, examples=["post_1803"], description="the post it made in the thread, if it did")
     setup: dict | None = Field(None, description="`pointman spawn` from a profile whose dependencies need setting up: "
                                                  "{approval: \"apr_12\", for: [\"@james\"]}, the setup card it waits "
                                                  "on and whose it is (approvals.py)")
@@ -2277,6 +2283,19 @@ class DeviceSigned(BaseModel):
     signed: Signed = Field(description='op "device.join", with ws, device (the fingerprint of the device to let '
                                        'in), key (its key) and name; or "device.leave", with ws and device. No '
                                        "machine: it holds on every machine. Signed by one of your devices that's in")
+
+
+class SecretReveal(BaseModel):
+    """Show a vault item's value in the app that asks (thread 7431 [13773]): a machine that holds its seal opens
+    it and seals it again to `to`, a key only this app has. Core never sees the value."""
+    signed: Signed = Field(description='op "secret.reveal", with ws, name (the item\'s) and to (base64 of the app\'s '
+                                       "32-byte X25519 key to seal it to); machine left out or null, since core "
+                                       "picks it. Signed by one of your devices that's in")
+
+
+class SecretRevealed(BaseModel):
+    sealed: str = Field(description="the value sealed to `to` by the node, as it sent it: only the app opens it")
+    machine: str = Field(description="the machine whose node opened it")
 
 
 class QuestionAnswer(BaseModel):

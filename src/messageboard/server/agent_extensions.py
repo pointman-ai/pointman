@@ -1,6 +1,6 @@
 """Each agent's extensions (James, thread 2484 [3458]; grants for every kind, thread 10562 [10785]): granted with
-PUT /v1/workspaces/{ws}/extensions/{name}/agents/{handle} (`pm grant`), taken away with its DELETE (`pm revoke`), or
-`/agent <name> add|remove <extension>` in a thread. `/agent <name>` alone says what it has. `/agent <name> notes <text>`
+PUT /v1/workspaces/{ws}/extensions/{name}/agents/{handle}, taken away with its DELETE, or `/agent <name> add|remove
+<extension>` (`pm agent <name> add|remove <extension>`, the same words: thread 7431 [13773]). `/agent <name>` alone says what it has. `/agent <name> notes <text>`
 sets the workspace's notes for it (agent_registry.py; AP6, MB-404), which its node adds after its persona; with no text
 it clears them. `/agent <name> profile <id>` sets the agent profile it's from (one in the workspace's catalogue), as
 PATCH …/agents/{handle} {"profile": …} does, and `none` clears it (loupe, thread 7431 [13647]): an agent that wasn't
@@ -29,7 +29,8 @@ def parse(text: str) -> tuple[str, str, str | None] | None:
     """'/agent cairn add karpathy' -> ('cairn', 'add', 'karpathy'); '/agent cairn' -> ('cairn', 'list',
     None); '/agent cairn notes Ship on Fridays.' -> ('cairn', 'notes', 'Ship on Fridays.'), the text as written,
     lines and all ('' clears them); '/agent cairn profile cairn' -> ('cairn', 'profile', 'cairn') ('none' clears
-    it); None if the post isn't /agent."""
+    it); '/agent scene add claude.ai Gmail' -> ('scene', 'add', 'claude.ai Gmail'), a connector's name as Claude Code
+    has it; None if the post isn't /agent."""
     parts = (text or "").strip().split()
     if not parts or parts[0].lower() != "/agent":
         return None
@@ -38,6 +39,9 @@ def parse(text: str) -> tuple[str, str, str | None] | None:
     if len(parts) >= 3 and parts[2].lower() == "notes":
         rest = (text or "").strip()[len(parts[0]):].lstrip()[len(parts[1]):].lstrip()[len(parts[2]):]
         return parts[1].lstrip("@").lower(), "notes", rest.strip()
+    name = " ".join(parts[3:])
+    if len(parts) > 3 and parts[2].lower() in ("add", "remove") and name.startswith(agent_registry.CONNECTOR):
+        return parts[1].lstrip("@").lower(), parts[2].lower(), name
     if len(parts) != 4 or parts[2].lower() not in ("add", "remove", "profile"):
         raise board.BoardError(f"usage: {USAGE}")
     return parts[1].lstrip("@").lower(), parts[2].lower(), parts[3].lower()
@@ -208,16 +212,13 @@ def run(conn, registry, p, text: str, *, thread_id: int | None, workspace_id: in
 def listing(conn, registry, workspace_id: int) -> dict:
     """/agent in the "/" menu, for owners and admins: its agents, then what each can add or remove, or the profiles
     it can be from."""
+    from .commands import menu
+
     names = agents(conn, workspace_id)
     exts = sorted(behaviours(registry, conn, workspace_id) + [s["name"] for s in mcp_servers.listing(conn, workspace_id)])
-    return {"name": "agent",
-            "usage": "/agent <name> add|remove <extension> · /agent <name> notes <text> · /agent <name> profile "
-                     "<id|none> · /agent <name>",
-            "summary": "An agent's own extensions (a behaviour's guidance in its runs, or an MCP server for them), "
-                       "the workspace's notes for it, and the agent profile it's from",
-            "args": [{"name": "name", "choices": names},
-                     {"name": "action", "optional": True, "choices": ["add", "remove", "notes", "profile"]},
-                     {"name": "extension", "optional": True, "choices": exts,
-                      "choices_by": {"arg": "action",
-                                     "values": {"profile": [*profiles(registry, conn, workspace_id), "none"]}},
-                      "hint": "a behaviour (like karpathy) or an MCP server (like linear); after profile, a profile"}]}
+    return menu("agent", [{"name": "name", "choices": names},
+                          {"name": "action", "optional": True, "choices": ["add", "remove", "notes", "profile"]},
+                          {"name": "extension", "optional": True, "choices": exts,
+                           "choices_by": {"arg": "action",
+                                          "values": {"profile": [*profiles(registry, conn, workspace_id), "none"]}},
+                           "hint": "a behaviour (like karpathy) or an MCP server (like linear); after profile, a profile"}])
