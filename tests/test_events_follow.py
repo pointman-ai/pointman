@@ -105,6 +105,13 @@ def test_a_node_coming_going_or_changing_what_it_runs_is_an_event(tmp_path, monk
             after = cursor(env)
             ws.send_json({"t": "update", "extensions": [{"id": "github", "version": "0.1.0", "state": "failed"}]})
             eventually(lambda: [e["state"] for n in nodes(after) for e in n["extensions"]] == ["failed"])
+            assert since(env, after, kinds={"extension.updated"}) == []      # its state isn't what the list says
+            # another version is, so the apps' Extensions page lists it again (James, thread 9921 [14478])
+            after = cursor(env)
+            ws.send_json({"t": "update", "extensions": [{"id": "github", "version": "0.2.0", "state": "running"},
+                                                         {"id": "rota", "version": "0.13.1", "state": "running"}]})
+            eventually(lambda: [e["extension"] for e in since(env, after, kinds={"extension.updated"})] ==
+                       [{"id": "github", "change": "changed"}, {"id": "rota", "change": "changed"}])
             after = cursor(env)
         eventually(lambda: nodes(after) and nodes(after)[-1]["online"] is False)          # it left
         # a heartbeat that says something new is one; the same again isn't

@@ -196,6 +196,27 @@ def test_a_release_joins_its_workspaces_catalogue_and_is_served_only_there(gh):
     assert c.get("/v1/extensions/rota/package", headers=james).headers["x-mb-version"] == "0.7.0"
 
 
+def test_a_release_coming_in_tells_the_apps(gh):
+    """An extension.updated for each release that joins the catalogue, so the apps' Extensions page lists it again (it
+    read 0.3.0 with 0.4.1 out: James, thread 9921 [14478]); the same release again is nothing new."""
+    c, james = gh["client"], gh["james"]
+
+    def changes(after):
+        items = c.get("/v1/workspaces/ws_1/events", params={"after": after, "limit": 500}, headers=james).json()["items"]
+        return [e["extension"] for e in items if e["type"] == "extension.updated"]
+
+    after = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
+    release(c, "pointman-ai/mb-rota", "v0.6.0")
+    until(lambda: catalogue(c, james).get("rota"))
+    assert until(lambda: changes(after)) == [{"id": "rota", "change": "changed"}]
+    after = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
+    release(c, "pointman-ai/mb-rota", "v0.6.0")                  # delivered twice: kept once, said once
+    gh["fake"].releases["pointman-ai/mb-rota"]["v0.7.0"] = rota_files("0.7.0")
+    release(c, "pointman-ai/mb-rota", "v0.7.0")
+    until(lambda: catalogue(c, james)["rota"]["version"] == "0.7.0")
+    assert until(lambda: changes(after)) == [{"id": "rota", "change": "changed"}]
+
+
 def test_only_released_releases_from_a_connected_installation_come_in(gh):
     c, james, fake = gh["client"], gh["james"], gh["fake"]
     fake.releases["pointman-ai/mb-rota"]["v0.7.0-rc1"] = rota_files("0.7.0-rc1")

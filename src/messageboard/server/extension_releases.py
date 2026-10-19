@@ -62,7 +62,7 @@ import httpx
 
 from ..env import env
 from ..extensions import manifest
-from . import audit, db, github_app
+from . import audit, db, ext_scope, github_app
 
 log = logging.getLogger("messageboard.extension_releases")
 
@@ -478,6 +478,8 @@ def keep(conn, workspace_id: int, rel: Release, member_id: int | None, via: str)
     from . import upgrades
 
     upgrades.landed(conn, workspace_id, rel)          # a profile's that asks for more waits for an OK
+    # the apps' Extensions page lists it again: it read 0.3.0 with 0.4.1 out (James, thread 9921 [14478])
+    ext_scope.changed(conn, workspace_id, rel.ext, "changed")
     return True
 
 
