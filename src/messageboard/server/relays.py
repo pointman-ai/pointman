@@ -1,22 +1,26 @@
-"""Our iroh relays (PFE-32, PFE-33, PFE-34; thread 13661 [14107]): the only relays nodes' and apps' iroh endpoints
-use, n0's gone. Each endpoint registers as it asks for the list, a node's for its machine (`POST /v1/node/relays`,
-at its start and every 6 h) and an app's for its device (`POST /v1/workspaces/{ws}/relays`). A relay lets through
-only endpoints registered in the last week: its access check (iroh-relay's `access.http`) asks core, which reads
-`iroh_endpoints` (`allowed`), with the relays' own token (`RELAY_ACCESS_TOKEN`).
+"""Our iroh relays (PFE-32, PFE-33, PFE-34, PFE-39; thread 13661 [14107], [14340]): the only relays nodes' and apps'
+iroh endpoints use, n0's gone, and one network of them for every workspace's core. Each endpoint registers as it asks
+for the list, a node's for its machine (`POST /v1/node/relays`, at its start and every 6 h) and an app's for its
+device (`POST /v1/workspaces/{ws}/relays`). Core records it (`iroh_endpoints`), passes it up to api.pointman.ai's
+registry with its own cloud token (`passed_up`: CLOUD_URL, CLOUD_TOKEN) and answers with the list the cloud gives
+back. The relays ask the cloud, not core, whom to let through: an endpoint any core passed up in the last week
+(src/messageboard/cloud/relays.py). So adding a region is the cloud's env alone, with no core, node or app release.
 
-The list is core's env, so adding a region needs no node or app release: `RELAYS`, comma-separated https URLs, and
-`RELAY_QUIC_PORT`, the UDP port of their QUIC address discovery (default 7842, iroh's; `none` for none).
+A core with no CLOUD_TOKEN isn't on our relays: its nodes and apps get none and go direct. When the cloud doesn't
+answer, the node or app is told so and asks again (a node in a minute); the relays go on letting through what they
+were.
 
-Core watches each relay (`Watch`): its `/healthz` every minute, and after DOWN_AFTER failed looks in a row, a Needs you
-record for the person who runs this core (db.owner_member), cleared when it answers again (PFE-32: "monitor it with
-an alert"). A relay down means nodes and apps that can't reach each other directly lose their path."""
+A core with RELAY_WATCH on (ours: whoever runs it is told) watches each relay (`Watch`): its `/healthz` every minute,
+and after DOWN_AFTER failed looks in a row, a Needs you record for the person who runs this core (db.owner_member),
+cleared when it answers again (PFE-32: "monitor it with an alert"). A relay down means nodes and apps that can't reach
+each other directly lose their path. A cell's core leaves it off: its owner can do nothing about our relays."""
 
 from __future__ import annotations
 
-import hmac
 import json
 import logging
 import re
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -28,29 +32,20 @@ from ..env import env
 log = logging.getLogger(__name__)
 
 ENDPOINT_ID = re.compile(r"[0-9a-f]{64}")
-QUIC_PORT = 7842
-# an endpoint seen in the last week may relay; nodes come back every 6 h, apps whenever they open
-FRESH = 7 * 86400
 # endpoints one machine or device may hold at once (the node's own, a test node's, an older app install's): past
-# these, the oldest goes, so one token can't sign strangers up to use the relays
+# these, the oldest goes (the cloud keeps to the same, and to a few hundred a core)
 MOST_EACH = 4
 WATCH_EVERY = 60            # seconds between looks at each relay
 DOWN_AFTER = 3              # failed looks in a row before the person who runs core is told (about 3 minutes)
 LOOK_TIMEOUT = 10           # seconds a look waits for a relay's /healthz
+CLOUD_WAIT = 10             # seconds core waits for the cloud's registry
+LIST_AGE = 3600             # seconds the watch goes on the list it has before asking the cloud for it again
 
 
 class Refused(ValueError):
     def __init__(self, status: int, message: str):
         super().__init__(message)
         self.status = status
-
-
-def listed() -> list[dict]:
-    """The relays, as nodes and apps get them: `[{url, quic_port}]`."""
-    urls = [u.strip().rstrip("/") + "/" for u in (env("RELAYS") or "").split(",") if u.strip()]
-    port = (env("RELAY_QUIC_PORT") or "").strip().lower()
-    quic = None if port == "none" else int(port) if port.isdigit() else QUIC_PORT
-    return [{"url": u, "quic_port": quic} for u in urls if u.startswith("https://")]
 
 
 def register(conn, endpoint_id: str, workspace_id: int, *, machine: str | None = None,
@@ -73,19 +68,61 @@ def register(conn, endpoint_id: str, workspace_id: int, *, machine: str | None =
                              ORDER BY seen_at DESC OFFSET ?)""", (workspace_id, value, MOST_EACH))
 
 
-def allowed(conn, endpoint_id: str) -> bool:
-    """Whether a relay may let `endpoint_id` through: registered, and seen within FRESH."""
-    if not ENDPOINT_ID.fullmatch(endpoint_id or ""):
-        return False
-    return conn.execute("SELECT 1 FROM iroh_endpoints WHERE endpoint_id = ? AND seen_at > ?",
-                        (endpoint_id, db.now() - FRESH)).fetchone() is not None
+def passed_up(endpoint_id: str, *, machine: str | None = None, device_id: int | None = None) -> list[dict]:
+    """`endpoint_id` passed up to the cloud's registry for this core's machine or device, so our relays let it
+    through; the relay list it answers, `[{url, quic_port}]`. No CLOUD_TOKEN: none. Refused (502) when the cloud
+    doesn't take it."""
+    if not env("CLOUD_TOKEN"):
+        return []
+    kind, owner = ("machine", machine) if machine is not None else ("device", str(device_id))
+    got = _relays(_cloud("POST", "/v1/relay/endpoints", {"endpoint_id": endpoint_id, "kind": kind, "owner": owner}))
+    _last.update(relays=got, at=time.monotonic())
+    return got
 
 
-def token_ok(given: str | None) -> bool:
-    """Whether `given` is the relays' token for the access check (RELAY_ACCESS_TOKEN). Unset, nothing is: then no
-    relay can ask, so none lets anyone through."""
-    want = env("RELAY_ACCESS_TOKEN") or ""
-    return bool(want) and bool(given) and hmac.compare_digest(given.encode(), want.encode())
+# the list the cloud last answered, and when: the watch's, between its own asks
+_last: dict = {"relays": None, "at": 0.0}
+_asking = threading.Lock()
+
+
+def current() -> list[dict]:
+    """The relay list as the cloud last gave it, asked again (`GET /v1/relay/list`) once it's LIST_AGE old; the one
+    there was while the cloud doesn't answer."""
+    with _asking:
+        if _last["relays"] is None or time.monotonic() - _last["at"] > LIST_AGE:
+            try:
+                _last.update(relays=_relays(_cloud("GET", "/v1/relay/list")), at=time.monotonic())
+            except Refused as e:
+                log.warning("relays: the list: %s", e)
+        return list(_last["relays"] or [])
+
+
+def _cloud(method: str, path: str, body: dict | None = None) -> dict:
+    """One call to api.pointman.ai with this core's cloud token: its JSON answer, else Refused (502) saying why."""
+    url = (env("CLOUD_URL") or "https://api.pointman.ai").rstrip("/") + path
+    req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                 headers={"Authorization": f"Bearer {env('CLOUD_TOKEN') or ''}",
+                                          "Content-Type": "application/json", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=CLOUD_WAIT) as r:
+            return json.loads(r.read(1 << 16) or b"{}")
+    except urllib.error.HTTPError as e:
+        why = "it doesn't take this core's token (MB_CLOUD_TOKEN)" if e.code == 401 else f"it answered {e.code}"
+        raise Refused(502, f"our relays' registry ({urlsplit(url).hostname}): {why}") from None
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        raise Refused(502, f"our relays' registry ({urlsplit(url).hostname}) didn't answer "
+                           f"({getattr(e, 'reason', e)})") from None
+
+
+def _relays(answer: dict) -> list[dict]:
+    """The cloud's list as core passes it on: https URLs, each with a port or none."""
+    out = []
+    listed = answer.get("relays") if isinstance(answer, dict) else None
+    for r in listed if isinstance(listed, list) else []:
+        url, port = (r.get("url"), r.get("quic_port")) if isinstance(r, dict) else (None, None)
+        if isinstance(url, str) and url.startswith("https://") and (port is None or isinstance(port, int)):
+            out.append({"url": url, "quic_port": port})
+    return out
 
 
 def look(url: str) -> str | None:
@@ -110,10 +147,10 @@ class Watch:
         self.failed: dict[str, int] = {}
         self.since: dict[str, float] = {}
 
-    def once(self, conn) -> list[str]:
-        """One look at every relay in the list; what changed, for the log."""
+    def once(self, conn, listed: list[dict]) -> list[str]:
+        """One look at every relay in `listed`; what changed, for the log."""
         said = []
-        for relay in listed():
+        for relay in listed:
             url = relay["url"]
             host = urlsplit(url).hostname or url
             why = self.look(url)
