@@ -225,6 +225,11 @@ impl Iroh {
             Mode::Relays(r) => Some(r.watch()),
             _ => None,
         };
+        if let Some(l) = list.as_mut().filter(|l| l.borrow().is_empty()) {
+            // core's first list: the node registers as it starts, and the endpoint often comes up a moment before
+            // the answer (shipwright's review, 13661 [14330]); with none by then, relays listed later are taken up
+            let _ = tokio::time::timeout(std::time::Duration::from_secs(3), l.changed()).await;
+        }
         let builder = match mode {
             Mode::Off => return Err("iroh is off".into()),
             Mode::Relays(_) => {
@@ -413,6 +418,27 @@ mod tests {
         }
         assert_eq!(Mode::Relays(list.clone()), Mode::Relays(list.clone()));
         assert_ne!(Mode::Relays(list), Mode::Relays(Relays::new(vec![])), "another list is another mode");
+        iroh.close().await;
+    }
+
+    /// shipwright's review (13661 [14330]): the endpoint usually comes up a moment before core's first answer, so it
+    /// waits for that list (at most 3 s) and starts with its relay, rather than with none.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn core_s_first_list_is_waited_for() {
+        let (_map, url, _relay) = iroh::test_utils::run_relay_server().await.unwrap();
+        let list = Relays::new(vec![]);
+        let (later, at) = (list.clone(), url.to_string());
+        tokio::spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+            later.set(vec![Relay { url: at, quic_port: None }]);
+        });
+        let on: Arc<dyn Fn(Wire, String, Conn, Proto) + Send + Sync> = Arc::new(|_, _, _, _| {});
+        let t = std::time::Instant::now();
+        let iroh = Iroh::start(&Mode::Relays(list), SecretKey::generate(), Arc::default(), on, Arc::new(|| {}), vec![])
+            .await
+            .unwrap();
+        assert_eq!(relay_of(&iroh.endpoint.addr()), Some(url.to_string()), "up with core's relay");
+        assert!(t.elapsed() < std::time::Duration::from_secs(5), "{:?}", t.elapsed());
         iroh.close().await;
     }
 

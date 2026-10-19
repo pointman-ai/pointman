@@ -54,8 +54,12 @@ pub const KEPT: Duration = Duration::from_secs(24 * 3600);
 pub const ASK_MOST: u64 = 512;
 /// A range, at most: a fetch asks for its chunks one at a time.
 pub const RANGE_MOST: u64 = 64 << 20;
-/// What's read from the file and written to a stream at once.
+/// What's read from the file at once.
 const BLOCK: usize = 2 << 20;
+/// What's written to a stream at once, each within [`IDLE`]: a stream sharing a slow path (16 of them through a
+/// relay at 1.7 MB/s) takes a 2 MiB block in about 20 s, so a block's whole write would be no measure of nothing
+/// happening (irohnix, 13661 [14324]: "not taken within 30 s" on ranges still moving).
+const PIECE: usize = 64 << 10;
 /// What a fetch may have in flight to it, a stream and a connection: room for a fast LAN, and for a path a
 /// long way round.
 const FETCH_STREAM_WINDOW: u32 = 16 << 20;
@@ -282,10 +286,12 @@ impl Offers {
             .await
             .map_err(|e| e.to_string())?
             .map_err(|e| format!("reading {}: {e}", o.path.display()))?;
-            tokio::time::timeout(IDLE, send.write_all(&block))
-                .await
-                .map_err(within("not taken"))?
-                .map_err(|e| e.to_string())?;
+            for piece in block.chunks(PIECE) {
+                tokio::time::timeout(IDLE, send.write_all(piece))
+                    .await
+                    .map_err(within("not taken"))?
+                    .map_err(|e| e.to_string())?;
+            }
             at += n as u64;
             #[cfg(test)]
             {
