@@ -499,7 +499,7 @@ fn native(search: &Search, c: &Client, machine: &str) -> Result<String, String> 
     let build = folder.join(format!("claude-{latest}-{platform}"));
     fetch::save_checked(&format!("{base}/{latest}/{platform}/claude"), sha, &build, fetch::WAIT).map_err(cant)?;
     let argv = [build.to_string_lossy().into_owned(), "install".into(), "latest".into()];
-    let ran = run(&argv, &run_path(None), &search.home, NPM_WAIT);
+    let ran = run(&argv, &run_path(None), search, NPM_WAIT);
     let _ = std::fs::remove_file(&build);
     ran.map_err(|e| format!("Claude Code's installer (`claude install`) failed on {machine}: {e}"))?;
     if !link.is_file() {
@@ -598,7 +598,7 @@ fn npm(search: &Search, c: &Client, machine: &str) -> Result<String, String> {
     argv.extend(["--no-fund", "--no-audit", "--loglevel=error"].map(String::from));
     argv.push(format!("{}@latest", c.npm));
     // its own Node.js first, so npm's `#!/usr/bin/env node` and packages' scripts find it and no other
-    run(&argv, &run_path(Some(&bin)), &search.home, NPM_WAIT)
+    run(&argv, &run_path(Some(&bin)), search, NPM_WAIT)
         .map_err(|e| format!("`npm install {}` failed on {machine}: {e}", c.npm))?;
     let ours = search.ours(c.name);
     if !ours.is_file() {
@@ -727,14 +727,16 @@ fn run_path(first: Option<&Path>) -> String {
         .join(":")
 }
 
-/// A program run with `path` as its PATH and `home` as its HOME, its output kept, for at most `timeout`. Its last
-/// lines when it fails.
-fn run(argv: &[String], path: &str, home: &Path, timeout: Duration) -> Result<(), String> {
+/// An installer run with `path` as its PATH and `search`'s home as its HOME, in the node's own clients folder (never
+/// the node's working folder, whose `.npmrc` npm would read, and which may be gone), its output kept, for at most
+/// `timeout`. Its last lines when it fails.
+fn run(argv: &[String], path: &str, search: &Search, timeout: Duration) -> Result<(), String> {
     let (program, args) = argv.split_first().ok_or("nothing to run")?;
     let mut child = Command::new(program)
         .args(args)
         .env("PATH", path)
-        .env("HOME", home)
+        .env("HOME", &search.home)
+        .current_dir(&search.dir)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
