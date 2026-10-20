@@ -22,11 +22,18 @@ final class GanttRenderTests: XCTestCase {
         defaults.set("2026-10-20", forKey: "GanttToday")
         defer { defaults.removeObject(forKey: "GanttToday") }
         let pad = UIDevice.current.userInterfaceIdiom == .pad
+        let owners = Set(((json["items"] as? [String: [[String: Any]]]) ?? [:]).values.flatMap { $0 }
+            .compactMap { ($0["owner"] as? String).map { $0.hasPrefix("@") ? String($0.dropFirst()) : $0 } }).sorted()
 
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         if pad {                                              // the iPad on its side, as a timeline's read
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { _ in }
-            try await Task.sleep(for: .seconds(2))
+            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { error in print("rotate:", error) }
+            try await Task.sleep(for: .seconds(1))
+            if scene.interfaceOrientation.isPortrait {
+                UIDevice.current.setValue(UIInterfaceOrientation.landscapeRight.rawValue, forKey: "orientation")
+                try await Task.sleep(for: .seconds(2))
+            }
+            print("orientation:", scene.interfaceOrientation.rawValue, scene.coordinateSpace.bounds.size)
         }
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1
@@ -36,7 +43,12 @@ final class GanttRenderTests: XCTestCase {
         func board() -> AppModel {
             let api = API(baseURL: URL(string: "https://board.invalid")!, token: "mb_gantt_\(UUID().uuidString.prefix(8))")
             BoardV1.answer(api, with: StubTransport { _, path, _ in Self.answer(path, from: json) })
-            return AppModel(api: api)
+            let model = AppModel(api: api)
+            model.members = owners.enumerated().map { i, handle in
+                Member(id: i + 1, handle: handle, name: handle.capitalized, kind: handle == "james" ? "human" : "agent",
+                       description: nil, lastSeen: nil, wake: nil)
+            }
+            return model
         }
         func show(_ view: some View, model: AppModel, dark: Bool) {
             defaults.removeObject(forKey: Look.key)

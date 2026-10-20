@@ -11,7 +11,7 @@ import SwiftUI
 // `target` (else its deadline); what happened runs from `started_at` (its first move into work) to
 // `closed_at`, or to today while it's open. Each row is drawn in one bar language (GanttMark, MB-533):
 // done a muted solid bar, at work the accent with how far along it is filled, planned an outline, late
-// in red (ui-rules.md); a day or less a dot; what has rows under it a thin line across them. A task
+// in red (ui-rules.md); a day or less a dot; an epic (and an open project) a thin line across what's under it. A task
 // with no dates and no work yet has no bar: it waits in the Timeline's Not scheduled list.
 
 /// Days as the chart counts them: midnights in the calendar here, the week starting on Monday.
@@ -368,13 +368,10 @@ enum GanttRows {
             let bar = bar(epic, projects, today, children: dated.compactMap(\.bar))
             var row = GanttRow(id: epic.id, kind: .epic, title: epic.title, ref: epic.ref, item: epic, bar: bar, lane: key,
                                milestone: aim(epic))
-            if !dated.isEmpty {
+            if !dated.isEmpty || epic.scheduled {
                 row.mark = .summary(of: bar, own: epic.scheduled, over: dated.compactMap(\.mark), share: epic.doneShare)
                 rows.append(row)
                 rows += dated
-            } else if epic.scheduled {
-                row.mark = bar.mark(today: today, share: epic.doneShare ?? 0)
-                rows.append(row)
             } else {
                 later.append(row)
             }
@@ -392,11 +389,12 @@ enum GanttRows {
         return rows
     }
 
-    /// B: projects under their initiatives, each one bar until it's opened (`unfolded`), then a line across
-    /// its epics, each a bar. Epics with no days and no scheduled tasks are left out.
+    /// B: the open projects under their initiatives, each one bar until it's opened (`unfolded`), then a line
+    /// across its epics, each a line across its tasks. Closed projects, and epics with no days and no scheduled
+    /// tasks, are left out.
     static func roadmap(_ projects: ProjectsModel, unfolded: Set<String>, today: Date) -> [GanttRow] {
         var rows: [GanttRow] = []
-        let groups = Dictionary(grouping: projects.projects) { $0.parent ?? "" }
+        let groups = Dictionary(grouping: projects.projects.filter { $0.category != "done" }) { $0.parent ?? "" }
         var order = projects.initiatives.map(\.id).filter { groups[$0] != nil }
         if groups[""] != nil { order.append("") }
         let rest = groups.keys.filter { !order.contains($0) }.sorted()
@@ -414,8 +412,8 @@ enum GanttRows {
                     guard epic.scheduled || !bars.isEmpty else { return nil }
                     let b = bar(epic, projects, today, children: bars)
                     return GanttRow(id: epic.id, kind: .epic, title: epic.title, ref: epic.ref, item: epic, bar: b,
-                                    mark: b.mark(today: today, share: epic.doneShare ?? 0), lane: key,
-                                    milestone: epic.milestone.flatMap { milestones[$0] })
+                                    mark: .summary(of: b, own: epic.scheduled, over: bars.map { $0.mark(today: today) }, share: epic.doneShare),
+                                    lane: key, milestone: epic.milestone.flatMap { milestones[$0] })
                 }
                 let projectBar = bar(p, projects, today, children: epicRows.compactMap(\.bar))
                 let open = unfolded.contains(key)

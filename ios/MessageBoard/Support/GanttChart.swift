@@ -2,8 +2,8 @@ import SwiftUI
 
 // A, a project's Timeline, and B, the Roadmap, as one chart (MB-81; design [2501]; James [2513]), made
 // clean, quiet and fast in MB-533 (James, thread 2141 [15129]):
-// - one label per row, in the names column (just the refs when the chart is narrow); a bar carries a
-//   title only inside it, and only when the whole title fits;
+// - one label per row, in the names column; only when that column is narrow (just the refs) does a bar carry
+//   its title, inside it, and only when the whole title fits;
 // - one bar language (GanttMark, drawn by GanttInk);
 // - the header has dates on the zoom's own unit only, the milestones as diamonds in one lane whose names
 //   never overlap (one that would is left out, and shows on hover, a tap, or with its row picked), and the
@@ -551,7 +551,7 @@ struct GanttCanvas: View, Animatable {
                 if let drag, drag.row == p.row.id, let bar = p.row.bar {
                     mark = bar.moved(drag.side, by: drag.days).mark(today: today, share: mark.share)
                 }
-                GanttInk.draw(mark, kind: p.row.kind, y: p.midY - area.minY, x: x, title: p.row.title,
+                GanttInk.draw(mark, kind: p.row.kind, y: p.midY - area.minY, x: x, title: layout.refsOnly ? p.row.title : nil,
                               visible: 0...size.width, in: context)
             }
             // what the picked or hovered row needs (from their ends to its start), and what needs it
@@ -748,8 +748,10 @@ struct GanttTarget: View {
         }
     }
 
+    /// a task's plan, or an epic's own (its `start` and `target`, not its tasks'), until it's done
     private var canReplan: Bool {
-        row.kind != .project && !mark.summary && row.item != nil && (row.bar.map { $0.tone != .done } ?? false)
+        guard let item = row.item, let bar = row.bar, bar.tone != .done else { return false }
+        return row.kind == .task || (row.kind == .epic && item.scheduled)
     }
 
     #if os(macOS)
