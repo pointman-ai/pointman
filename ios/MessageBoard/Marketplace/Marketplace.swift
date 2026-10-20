@@ -204,8 +204,12 @@ enum Marketplace {
             var folders: [String] = []
             var drivesApps: [String] = []
             var gpu = false
+            /// it may read its node's agents and their sessions (thread 6914 [15602])
+            var agents = false
+            /// it may post text in a thread as its machine
+            var post = false
 
-            enum CodingKeys: String, CodingKey { case network, secrets, rules, folders, gpu, drivesApps = "drives_apps" }
+            enum CodingKeys: String, CodingKey { case network, secrets, rules, folders, gpu, agents, post, drivesApps = "drives_apps" }
 
             init() {}
 
@@ -217,11 +221,13 @@ enum Marketplace {
                 folders = try c.decodeIfPresent([String].self, forKey: .folders) ?? []
                 drivesApps = try c.decodeIfPresent([String].self, forKey: .drivesApps) ?? []
                 gpu = try c.decodeIfPresent(Bool.self, forKey: .gpu) ?? false
+                agents = try c.decodeIfPresent(Bool.self, forKey: .agents) ?? false
+                post = try c.decodeIfPresent(Bool.self, forKey: .post) ?? false
             }
 
             /// Whether it asks for anything past its own folder.
             var asksForNothing: Bool {
-                !network && !gpu && secrets.isEmpty && rules.isEmpty && folders.isEmpty && drivesApps.isEmpty
+                !network && !gpu && !agents && !post && secrets.isEmpty && rules.isEmpty && folders.isEmpty && drivesApps.isEmpty
             }
         }
 

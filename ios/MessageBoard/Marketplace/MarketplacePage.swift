@@ -319,7 +319,8 @@ private struct PageKeys: ViewModifier {
 // MARK: - the trust card
 
 /// What an extension can do, from its manifest, before it's installed: who vouches for it, where it runs, what it
-/// asks for (the network, vault secrets, permission rules for its node's runs, folders, apps it drives, the GPU),
+/// asks for (its machine's agents, posting as its machine, the network, vault secrets, permission rules for its node's
+/// runs, folders, apps it drives, the GPU),
 /// its commands, panes, settings and accounts, the clients it's for and the links it draws as pills.
 struct TrustCard: View {
     let detail: Marketplace.Detail
@@ -373,6 +374,9 @@ struct TrustCard: View {
             if p.asksForNothing {
                 Text("Asks for nothing past its own folder").font(.callout).foregroundStyle(.secondary)
             }
+            // first: what it may do as your machine's agents and in your threads (thread 6914 [15602])
+            if p.agents { bullet("person.2", "Reads this machine's agents and their sessions") }
+            if p.post { bullet("text.bubble", "Posts in threads as this machine") }
             if p.network { bullet("network", "Uses the network") }
             ForEach(p.secrets, id: \.self) { s in bullet("key", TrustWords.secret(s)) }
             if !p.rules.isEmpty {
