@@ -187,9 +187,10 @@ enum Cmd {
     /// The node, in the foreground (its background service runs this)
     Run(Box<RunArgs>),
     /// Collect what agents left behind now, as the node does every 6 hours: a gone session's processes and
-    /// scratch folder, and builds untouched for a day (in scratch folders, /tmp and agents' worktrees)
+    /// scratch folder, builds untouched for a day (in scratch folders, /tmp, agents' worktrees and beside them),
+    /// despawned agents' worktrees, builds and simulators, and `uv cache prune`
     Gc {
-        /// Say what would be stopped and removed, and how big each is, changing nothing
+        /// Say what would be collected per kind, how big each is and why, and the worktrees kept, changing nothing
         #[arg(long)]
         dry_run: bool,
     },

@@ -192,8 +192,8 @@ pub async fn answer(line: &str, ctx: &Ctx) -> String {
                     let dry_run =
                         serde_json::from_str::<serde_json::Value>(line).ok().and_then(|v| v["dry_run"].as_bool())
                             == Some(true);
-                    let r = r.clone();
-                    tokio::task::spawn_blocking(move || r.gc(dry_run)).await.map_err(|e| e.to_string())
+                    let (r, said) = (r.clone(), r.roster().await);
+                    tokio::task::spawn_blocking(move || r.gc(dry_run, said)).await.map_err(|e| e.to_string())
                 }
                 None => Err("this node doesn't collect what agents leave (it runs without --reports)".into()),
             },
