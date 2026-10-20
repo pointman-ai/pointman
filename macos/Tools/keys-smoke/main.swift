@@ -3245,6 +3245,10 @@ Task { @MainActor in
         await jumpChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "clicks" {        // just these: KEYS_SMOKE_ONLY=clicks
+        await cardClickChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "sidebar" {       // just these: KEYS_SMOKE_ONLY=sidebar
         await sidebarChecks(model)
         await sidebarPanelChecks(model: model, nav: nav, window: window)
@@ -5040,6 +5044,7 @@ Task { @MainActor in
         await spawnTabChecks(model: model, nav: nav, window: window)
         await jumpChecks(model: model, nav: nav, window: window)
         await taskChecks(model: model, nav: nav, window: window)
+        await cardClickChecks(model: model, nav: nav, window: window)       // a click on a card's words (CardClicks.swift)
         await vimCursorShots(model: model, nav: nav, window: window)        // last: it changes the theme
 
         let failed = results.filter { !$0.1 }

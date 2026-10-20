@@ -267,8 +267,8 @@ extension Sidebar {
     /// where the keys are: a heading, a panel's row, or what's open
     var cursor: SidebarRow? { heading.map(SidebarRow.heading) ?? pointed.map(SidebarRow.panel) ?? nav.sidebar.map(SidebarRow.item) }
 
-    /// The list's selection: a row that opens opens; a panel's opens its panel when clicked (the keys only point at it:
-    /// `pick`); a heading only takes the keys, what's open stays.
+    /// The list's selection: a row that opens opens; a panel's is pointed at (the keys: `pick`, and a click opens it
+    /// without the list, panelRow); a heading only takes the keys, what's open stays.
     var selection: Binding<SidebarRow?> {
         Binding(get: { cursor }, set: { row in
             switch row {
@@ -277,7 +277,7 @@ extension Sidebar {
                 pointed = nil
             case .panel(let p)?:                       // ↑↓ (the list's own) point at it as J and K do
                 heading = nil
-                if NSApp.currentEvent?.type == .leftMouseDown { openPanel(p) } else { pointed = p }
+                pointed = p
             case .item(let item)?:
                 heading = nil
                 pointed = nil

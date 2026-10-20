@@ -426,7 +426,7 @@ extension UTType {
 }
 
 enum PanelDrag {
-    /// For `.onDrag`: the thread, as only a panel takes it.
+    /// For a list row's `.itemProvider`: the thread, as only a panel takes it.
     static func thread(_ id: Int) -> NSItemProvider {
         let provider = NSItemProvider()
         provider.registerDataRepresentation(forTypeIdentifier: UTType.pointmanThread.identifier, visibility: .ownProcess) { done in
