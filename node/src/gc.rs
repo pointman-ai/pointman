@@ -1132,17 +1132,22 @@ mod tests {
         std::fs::write(root.join("build/target/big"), vec![1u8; 1024 * 1024]).unwrap();
         std::fs::write(root.join("build/target/CACHEDIR.TAG"), TAG).unwrap();
         std::fs::create_dir_all(root.join("session")).unwrap();
+        let gone = d.join("scratch/-Users-x-repo").join(SID_GONE);
+        std::fs::create_dir_all(gone.join("notes")).unwrap();
         std::fs::create_dir_all(&outside).unwrap();
         std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
         let build = |p: PathBuf| Collect::Build { path: p, why: "test".into() };
         let bounds = Bounds { scratch: d.join("scratch"), builds: vec![root.clone()], ..Default::default() };
         let plan = [build(root.join("build/target")), build(root.join("link")), build(outside.clone()), build(root.clone()),
                     Collect::Scratch { path: root.join("session"), why: "outside the scratch root".into() },
+                    Collect::Scratch { path: gone.clone(), why: "a gone session's".into() },
                     Collect::Keep { path: root.join("build"), why: "listed only".into() }];
         let done = act(&plan, &[], &bounds, SystemTime::now());
-        assert_eq!(done.removed, 1, "{done:?}");
+        assert_eq!((done.removed, done.kinds.get("builds").map(|k| k.0), done.kinds.get("scratch").map(|k| k.0)),
+                   (2, Some(1), Some(1)), "{done:?}");
         assert!(done.removed_mb >= 1.0);
         assert!(!root.join("build/target").exists() && root.join("build").exists() && root.join("session").exists());
+        assert!(!gone.exists() && d.join("scratch/-Users-x-repo").exists());
         assert!(outside.exists() && root.join("link").exists() && root.exists(), "a link, a folder outside and the root stay");
         // never in ~/Library/Containers, said from the path alone (a look there can hang)
         let home = Path::new("/Users/j");

@@ -516,8 +516,8 @@ impl Reports {
     /// Core's word on who's live and who's despawned in this machine's workspace (`GET /v1/node/agents`, MB-408),
     /// for [`Reports::gc`]; None while it can't say, and then nothing goes for being a despawned agent's.
     pub async fn roster(&self) -> Option<Value> {
-        let query = Map::from_iter([("machine".to_string(), json!(self.machine))]);
-        let call = self.stream.call("GET", "/v1/node/agents", &query, &BTreeMap::new(), None);
+        let (query, headers) = (Map::from_iter([("machine".to_string(), json!(self.machine))]), BTreeMap::new());
+        let call = self.stream.call("GET", "/v1/node/agents", &query, &headers, None);
         match tokio::time::timeout(Duration::from_secs(30), call).await {
             Ok(Ok(r)) if r.status == 200 => r.body.and_then(|b| serde_json::from_str(b.get()).ok()),
             Ok(Ok(r)) => {
