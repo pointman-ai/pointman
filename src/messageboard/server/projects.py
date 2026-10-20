@@ -282,7 +282,10 @@ def create(conn, workspace_id: int, by: int | None, *, level: str, title: str, k
         fields["outcome"] = outcome or ("completed" if s["category"] == "done" else "not_planned")
         fields["closed_at"] = db.now()
     t = db.now()
-    cols = {k_: v for k_, v in fields.items() if (k_ in FIELDS or k_ in ("outcome", "closed_at")) and k_ != "kind"}
+    if s["category"] == "todo":
+        fields["todo_at"] = t        # made straight into Todo: auto mode's cooldown starts now (MB-534)
+    cols = {k_: v for k_, v in fields.items()
+            if (k_ in FIELDS or k_ in ("outcome", "closed_at", "todo_at")) and k_ != "kind"}
     iid = conn.execute(
         f"""INSERT INTO items (workspace_id, level, kind, ref, slug, project_id, title, state, category, rank,
                                created_by, created_at, updated_at{''.join(', ' + c for c in cols)})
@@ -359,6 +362,9 @@ def update(conn, it: dict, by: int | None, changes: dict, *, revision: int | Non
         _relations(conn, it["workspace_id"], it["id"], **relations)
     if cols or people or relations:
         conn.execute("UPDATE items SET revision = revision + 1, updated_at = ? WHERE id = ?", (db.now(), it["id"]))
+    if it["category"] == "todo" and (people or "owner_id" in cols or (relations and "needs" in relations)):
+        # who it's for, or what it waits on, changed in Todo: auto mode's cooldown starts again (MB-534)
+        conn.execute("UPDATE items SET todo_at = ? WHERE id = ?", (db.now(), it["id"]))
     if cols.get("auto") and not it["auto"]:
         from . import project_auto     # (it imports this module) what's ready already hears now
 
@@ -384,9 +390,11 @@ def move(conn, it: dict, to: str, by: int | None, *, reason: str | None = None, 
                        (it["workspace_id"], it["id"], it["state"], s["name"], it["category"], s["category"], by,
                         (reason or "")[:1000] or None, db.dumps(evidence) if evidence else None, undo_of,
                         t)).fetchone()[0]
+    # into Todo: auto mode's cooldown starts (MB-534); out of it, it's kept, as no query reads it there
+    todo_at = t if s["category"] == "todo" else it.get("todo_at")
     conn.execute("""UPDATE items SET state = ?, category = ?, outcome = ?, closed_at = ?, revision = revision + 1,
-                    updated_at = ? WHERE id = ?""",
-                 (s["name"], s["category"], outcome, t if closing else None, t, it["id"]))
+                    updated_at = ?, todo_at = ? WHERE id = ?""",
+                 (s["name"], s["category"], outcome, t if closing else None, t, todo_at, it["id"]))
     return mid
 
 

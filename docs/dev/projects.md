@@ -395,11 +395,16 @@ James asked for it in thread 14876 [14886] (MB-526): a project drives its agents
 It's off unless the project says `auto = true`, in its file or with `PATCH …/items/{key}` `{"auto": true}`
 (the apps' switch). With it on (`project_auto.py`, after every move, wherever `after_move` runs):
 
-- **Ready.** When an item moves into done or dropped, each item that `needs` it is checked. If it's
-  still waiting to start (triage, backlog or todo), isn't held, and every need is closed now, it's
-  ready: `items.ready_at`, from the first time. A blocker reopened and closed again looks at its agents
-  again, so one that freed up meanwhile hears then, but nobody hears twice. A dropped blocker counts as
-  closed, as a done one does.
+- **Ready means Todo** (MB-534; James, thread 14876 [15152]: "once they're moved to TODO the assumption
+  is that they're ready to go"). A task is ready when it's in the **Todo** category, isn't held, every
+  need is closed (or it has none), its start has come, and it's **cooled down**: 5 minutes
+  (`project_auto.COOLDOWN`) since it landed in Todo, or since its needs or assignees last changed there
+  (`items.todo_at`). **Backlog and triage are never announced:** that's where tasks are still being
+  edited. A blocker added in the cooldown makes it not ready; a change to who it's for starts the five
+  minutes again. When a need closes, its item gets `ready_at` (the first time), and a cooled-down Todo
+  task is announced at once. A blocker reopened and closed again looks at its agents again, so one that
+  freed up meanwhile hears then, but nobody hears twice. A dropped blocker counts as closed, as a done
+  one does.
 - **Who hears.** The item's doers, or its owner if it has none. Agents only: people read their own board.
 - **Only once they're free, one at a time.** An agent is free when it has no task in the project's
   active category that it's assigned to by the same rule as who hears (doers, else owner: an owner whose
@@ -411,9 +416,10 @@ It's off unless the project says `auto = true`, in its file or with `PATCH …/i
 - **Which is next** (MB-532): by priority (urgent, high, normal or none, low), then its milestone's
   target, then its own start or target (no date last), then the first ready and the manual order. So
   week-4 polish that's ready early doesn't jump ahead of this week's work.
-- **Not before its start.** A ready item whose `start` is still to come isn't announced. Core's hourly
-  janitor (`project_auto.due`) tells its free agent on the day (UTC), since no move marks a date
-  arriving.
+- **Not before its start.** A ready item whose `start` is still to come isn't announced.
+- **Core's clock, every 30 s** (`project_auto.due`), tells free agents what no move would: a cooldown
+  ending, a start arriving (UTC). It looks first without the writer lock (`candidates`), and takes it
+  only when a free agent has something new.
 - **The alert** is @board's post in the item's own thread (`projects.thread_for`). If the item has no
   thread yet, the alert starts it, so the @handles in the item's body wake nobody. It @mentions the
   agents, which wakes them, and the loop guard doesn't count it (meta `ready`). It reads: "@x **PFE-12**
@@ -424,9 +430,8 @@ It's off unless the project says `auto = true`, in its file or with `PATCH …/i
   whose meta `ready.for` lists the agents.
 
 **Switching it on** in a project that's half done runs the ready check for all of it
-(`project_auto.switched_on`, from `projects.update`): each item waiting to start, unheld, with needs that
-are all closed is ready as of its last need's close, and each free agent hears about its next. An item
-with no needs isn't a chain's, and isn't announced.
+(`project_auto.switched_on`, from `projects.update`): each free agent with a ready task (by the rule above:
+a cooled-down Todo task) hears about its next. Backlog tasks wait until they're moved to Todo.
 
 **Two blockers closing at once** can't both miss that the other is done: every write transaction holds
 the board's one writer lock (`pg.Connection.begin`), and every write to `items` takes the event log's

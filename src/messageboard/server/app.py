@@ -740,11 +740,6 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     await asyncio.to_thread(prune_impressions)
                 except Exception:
                     log.exception("search impressions pruning failed")
-                try:
-                    if n := await asyncio.to_thread(auto_starts):
-                        log.info("auto mode: %d task(s) whose start came announced", n)
-                except Exception:
-                    log.exception("auto mode's start check failed")
                 await asyncio.sleep(3600)
 
         async def public_releases():
@@ -873,6 +868,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                         await asyncio.to_thread(pending)     # the MCP directory's change left for later
                 except Exception:  # noqa: BLE001 - one bad pass mustn't stop the clock
                     log.exception("thread status failed")
+                try:
+                    if n := await asyncio.to_thread(auto_ready):
+                        log.info("auto mode: %d task(s) announced as their cooldown or start came", n)
+                except Exception:  # noqa: BLE001
+                    log.exception("auto mode's ready check failed")
                 await asyncio.sleep(30)
 
         async def needs_you_watch():
@@ -1788,10 +1788,14 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         finally:
             conn.close()
 
-    def auto_starts() -> int:
-        """Auto mode's ready tasks whose start has come (project_auto.due, MB-532): their free agents hear now."""
+    def auto_ready() -> int:
+        """Auto mode's tasks that just became ready with no move to say so (project_auto.due, MB-532, MB-534): a
+        cooldown in Todo ending, a start arriving. A read first, so the writer lock is taken only when a free agent
+        has something to hear."""
         conn = db.connect(db_path)
         try:
+            if not project_auto.candidates(conn):
+                return 0
             with db.transaction(conn):
                 return len(project_auto.due(conn))
         finally:

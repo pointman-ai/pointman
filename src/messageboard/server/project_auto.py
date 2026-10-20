@@ -10,8 +10,11 @@ With a project's `auto` on:
   moved since: it hears about one at a time. Each time it's free after a move of one of its items there, or
   something of its becomes ready, it hears about its next ready item it hasn't heard about yet: by priority, then
   its milestone's target, then its own start or target, then the first ready (MB-532). The rest wait their turn.
-- **Not before its start:** a ready task whose start is still to come isn't announced until that day (UTC);
-  `due`, from core's hourly janitor, tells its agent then.
+- **Not before its start:** a ready task whose start is still to come isn't announced until that day (UTC).
+- **Todo means ready** (MB-534; James, thread 14876 [15152]): a task in Todo whose needs are closed, or that has
+  none, is ready once it's cooled down: COOLDOWN after it landed there or its needs or assignees changed
+  (`items.todo_at`, projects.py). Backlog and triage are never announced: that's where tasks are edited. `due`,
+  from core's clock every 30 s, tells agents when a cooldown ends or a start arrives.
 - **The alert** is @board's post in the item's own thread (projects.thread_for; when it has none yet, the alert
   starts it, so the body's @mentions wake nobody), @mentioning them, which wakes them. The loop guard doesn't
   count it (waking.tick, meta `ready`): a chain of tasks isn't agents waking each other, and each item is
@@ -19,7 +22,7 @@ With a project's `auto` on:
 Who has heard about what is in the alerts themselves: the posts linked to the item with meta {"ready": {"for": […]}}.
 
 `after_move` runs after every move, wherever project_evidence.after_move does, `switched_on` when a project's
-auto turns on (projects.update), and `due` every hour, each inside the caller's transaction. That's a write
+auto turns on (projects.update), and `due` from the clock, each inside the caller's transaction. That's a write
 transaction, which holds the board's one writer lock (pg.Connection.begin), so two moves never check the same item
 at once: two blockers closing together are seen one after the other, and the second finds the item ready.
 """
@@ -46,11 +49,20 @@ NEEDS_CLOSED = f"""NOT EXISTS (SELECT 1 FROM item_links l JOIN items t ON t.id =
                               WHERE l.item_id = i.id AND l.kind = 'needs' AND t.category IN ({OPEN}))"""
 # started: no start, or one that's come (i: the item; the day as `?`, today())
 STARTED = "(i.start IS NULL OR i.start <= ?)"
+COOLDOWN = 300      # seconds a task sits in Todo, its needs and assignees unchanged, before it's announced (MB-534)
+# ready (MB-534; James, thread 14876 [15152]: "once they're moved to TODO the assumption is that they're ready to
+# go"): in Todo, never triage or backlog, where tasks are still being edited; unheld; every need closed, or none;
+# started; and cooled down. Its `?`s are ready_args()'s
+READY = f"""i.level IN ('epic', 'task') AND i.category = 'todo' AND i.held IS NULL AND {NEEDS_CLOSED}
+            AND {STARTED} AND COALESCE(i.todo_at, 0) <= ?"""
+# not yet announced to the agent (m)
+UNHEARD = """NOT EXISTS (SELECT 1 FROM messages a WHERE a.item_id = i.id
+                         AND (a.meta::jsonb #> '{ready,for}') @> jsonb_build_array(m.id))"""
 # the order an agent hears about its ready items in (MB-532): priority (none is normal), its milestone's target,
 # its own start or target (no date last), then the first ready and the manual order
 NEXT = """CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'low' THEN 3 ELSE 2 END,
           (SELECT ms.target FROM milestones ms WHERE ms.id = i.milestone_id) NULLS LAST,
-          COALESCE(i.start, i.target) NULLS LAST, i.ready_at, i.rank, i.id"""
+          COALESCE(i.start, i.target) NULLS LAST, COALESCE(i.ready_at, i.todo_at), i.rank, i.id"""
 
 
 def after_move(conn, it: dict) -> list[int]:
@@ -91,9 +103,8 @@ def switched_on(conn, project_id: int) -> list[int]:
                      AND EXISTS (SELECT 1 FROM item_links l WHERE l.item_id = i.id AND l.kind = 'needs')""",
                  (db.now(), project_id, *WAITING))
     who = {(m, project_id) for (m,) in conn.execute(
-        f"""SELECT DISTINCT m.id FROM members m, items i WHERE i.project_id = ? AND i.ready_at IS NOT NULL
-            AND i.category IN ({','.join('?' * len(WAITING))}) AND {IS_AGENT} AND {ASSIGNED}""",
-        (project_id, *WAITING))}
+        f"""SELECT DISTINCT m.id FROM members m, items i WHERE i.project_id = ? AND {IS_AGENT} AND {ASSIGNED}
+            AND {READY}""", (project_id, *ready_args()))}
     return tell(conn, who)
 
 
@@ -137,29 +148,29 @@ def next_for(conn, member_id: int, project_id: int) -> int | None:
     if busy(conn, member_id, project_id):
         return None
     row = conn.execute(f"""SELECT i.id FROM items i, members m WHERE m.id = ? AND {IS_AGENT} AND i.project_id = ?
-                           AND i.level IN ('epic', 'task') AND i.ready_at IS NOT NULL AND i.held IS NULL
-                           AND i.category IN ({','.join('?' * len(WAITING))}) AND {ASSIGNED} AND {NEEDS_CLOSED}
-                           AND {STARTED}
-                           AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.item_id = i.id
-                                           AND (a.meta::jsonb #> '{{ready,for}}') @> jsonb_build_array(m.id))
-                           ORDER BY {NEXT} LIMIT 1""",
-                       (member_id, project_id, *WAITING, today())).fetchone()
+                           AND {READY} AND {ASSIGNED} AND {UNHEARD} ORDER BY {NEXT} LIMIT 1""",
+                       (member_id, project_id, *ready_args())).fetchone()
     return row[0] if row else None
 
 
-def due(conn) -> list[int]:
-    """The hourly look (app's janitor, MB-532): a ready task whose start has come, in an auto-mode project, that its
-    agent hasn't heard about. No move tells them when a date arrives, so this does: each such agent that's free
-    there hears about its next one. Returns the alerts posted."""
-    who = {(m, p) for m, p in conn.execute(
+def candidates(conn) -> set[tuple[int, int]]:
+    """Each (agent, project) with a ready item in an auto-mode project it hasn't heard about, and free there. A read
+    alone, so core's clock takes the writer lock only when there's someone to tell."""
+    pairs = {(m, p) for m, p in conn.execute(
         f"""SELECT DISTINCT m.id, i.project_id FROM items i JOIN items p ON p.id = i.project_id AND p.auto <> 0,
-                   members m
-            WHERE i.level IN ('epic', 'task') AND i.ready_at IS NOT NULL AND i.held IS NULL AND i.start IS NOT NULL
-            AND i.start <= ? AND i.category IN ({','.join('?' * len(WAITING))}) AND {IS_AGENT} AND {ASSIGNED}
-            AND {NEEDS_CLOSED} AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.item_id = i.id
-                                               AND (a.meta::jsonb #> '{{ready,for}}') @> jsonb_build_array(m.id))""",
-        (today(), *WAITING))}
-    return tell(conn, who)
+                   members m WHERE {READY} AND {IS_AGENT} AND {ASSIGNED} AND {UNHEARD}""", ready_args())}
+    return {(m, p) for m, p in pairs if not busy(conn, m, p)}
+
+
+def due(conn) -> list[int]:
+    """Core's clock, every 30 s (MB-532, MB-534): no move marks a task's cooldown ending or its start arriving, so
+    this does. Each free agent with something newly ready hears about its next one. Returns the alerts posted."""
+    return tell(conn, candidates(conn))
+
+
+def ready_args() -> tuple[str, float]:
+    """READY's `?`s: the day it is, and when a task in Todo has cooled down by."""
+    return today(), db.now() - COOLDOWN
 
 
 def today() -> str:
@@ -189,7 +200,8 @@ def alert(conn, item_id: int, members: list[int]) -> int | None:
     finish = f"{first['review']} when it's finished (it has reviewers)" if reviewed else \
         f"{first.get('done', 'Done')} when it's finished"
     handles = " ".join("@" + board.member(conn, m)["handle"] for m in members)
-    text = (f"{handles} **{ref}** is ready: {closed_words(needs)}. Move it to {first.get('active', 'In progress')}, "
+    why = f": {closed_words(needs)}" if needs else ""        # a Todo task that waits on nothing (MB-534)
+    text = (f"{handles} **{ref}** is ready{why}. Move it to {first.get('active', 'In progress')}, "
             f"pass task_id=\"{ref}\" on your posts about it, and move it to {finish}.")
     meta = {"ready": {"item": f"item_{x['id']}", "for": members}}
     had = x["thread_id"]

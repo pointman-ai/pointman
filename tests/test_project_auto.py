@@ -5,6 +5,8 @@ they're about (post_message's task_id, /v1's `item`, `pointman post --task`), li
 import threading
 import time
 
+import pytest
+
 from messageboard.projects import Ref
 from messageboard.server import db, project_auto, project_evidence
 from messageboard.server import projects as pj
@@ -18,6 +20,12 @@ from tests.test_wake_events import done, said, wakes, warm, woken
 BASE = "/v1/workspaces/ws_1"
 
 
+@pytest.fixture(autouse=True)
+def no_cooldown(monkeypatch):
+    """A task in Todo is ready at once here; the cooldown's own tests set it back (MB-534)."""
+    monkeypatch.setattr(project_auto, "COOLDOWN", 0)
+
+
 def project(c, who, key="PFE", auto=True) -> dict:
     r = c.post(f"{BASE}/items", headers=who, json={"level": "project", "title": "Projects first", "key": key,
                                                    "auto": auto})
@@ -26,7 +34,9 @@ def project(c, who, key="PFE", auto=True) -> dict:
 
 
 def task(c, who, title, key="PFE", **fields) -> str:
-    r = c.post(f"{BASE}/items", headers=who, json={"level": "task", "title": title, "parent": key, **fields})
+    """A task, in Todo unless `state` says otherwise: Todo is what auto mode announces (MB-534)."""
+    r = c.post(f"{BASE}/items", headers=who, json={"level": "task", "title": title, "parent": key, "state": "Todo",
+                                                   **fields})
     assert r.status_code == 201, r.text
     return r.json()["ref"]
 
@@ -75,8 +85,8 @@ def test_a_three_task_chain_runs_by_itself_in_auto_mode(env):
     item = c.get(f"{BASE}/items/{b}", headers=james).json()
     posts = c.get(f"{BASE}/threads/{item['thread']}/posts", headers=james).json()["items"]
     assert len(posts) == 1 and posts[0]["author"]["handle"] == "board" and posts[0]["mentions"] == ["scene"]
-    assert posts[0]["item"] == {"id": item["id"], "ref": b, "title": "Grade it", "state": "Backlog",
-                                 "category": "backlog"}
+    assert posts[0]["item"] == {"id": item["id"], "ref": b, "title": "Grade it", "state": "Todo",
+                                 "category": "todo"}
     text, _ = call(c, scene, "check_inbox")
     assert f"**{b}** is ready" in text
 
@@ -112,9 +122,9 @@ def test_it_waits_while_its_agent_has_something_in_progress(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     project(c, james)
     d = task(c, james, "Something else", doers=["scene"])
-    a = task(c, james, "Blocker", doers=["editor"])
+    a = task(c, james, "Blocker", doers=["editor"], state="Backlog")        # (not announced itself)
     b1 = task(c, james, "First ready", doers=["scene"], needs=[a])
-    z = task(c, james, "Another blocker", doers=["editor"])
+    z = task(c, james, "Another blocker", doers=["editor"], state="Backlog")
     b2 = task(c, james, "Second ready", owner="scene", needs=[z])        # no doers: its owner hears
     move(c, scene, d, "In progress")
     move(c, james, a, "Done")
@@ -154,11 +164,11 @@ def test_each_item_is_announced_once(env):
     """A blocker reopened and closed again, or more moves while its agent is free, say nothing new."""
     c, james, scene = env["client"], env["james"], env["scene"]
     project(c, james)
-    a = task(c, james, "Blocker", doers=["editor"])
+    a = task(c, james, "Blocker", doers=["editor"], state="Backlog")
     b = task(c, james, "Ready", doers=["scene"], needs=[a])
-    other = task(c, james, "Unrelated", doers=["scene"])
+    other = task(c, james, "Unrelated", doers=["scene"], state="Backlog")
     move(c, james, a, "Done")
-    move(c, james, a, "Todo")
+    move(c, james, a, "In progress")                 # reopened (to Todo, it'd be ready itself: MB-534)
     move(c, james, a, "Done")
     move(c, scene, other, "Todo")
     move(c, scene, other, "Done")
@@ -189,10 +199,10 @@ def test_held_items_and_dropped_blockers(env):
     """A held item isn't ready, so nobody's told; a dropped blocker counts as closed, as a done one does."""
     c, james = env["client"], env["james"]
     project(c, james)
-    a = task(c, james, "Blocker", doers=["editor"])
+    a = task(c, james, "Blocker", doers=["editor"], state="Backlog")
     held = task(c, james, "Paused on purpose", doers=["scene"], needs=[a], held="waiting on the sponsor")
     two = task(c, james, "Two blockers", doers=["scene"], needs=[a, held])
-    x = task(c, james, "Dropped one", doers=["editor"])
+    x = task(c, james, "Dropped one", doers=["editor"], state="Backlog")
     y = task(c, james, "Waits on the dropped", doers=["scene"], needs=[x])
     move(c, james, a, "Done")
     assert alerts(env) == []                         # held isn't ready; two still needs held
@@ -229,7 +239,7 @@ def test_auto_off_changes_nothing(env):
 def test_switching_auto_on_tells_what_is_ready_already(env):
     """James switches it on in a project half done (cairn, thread 14876 [14986]): each free agent hears about its
     oldest ready task (by when its last need closed), a busy one waits, and switching off and on says nothing
-    twice. A task with no needs isn't a chain's, and isn't announced."""
+    twice. A task in Backlog isn't announced, needs or none (MB-534)."""
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
     project(c, james, auto=False)
     a1 = task(c, james, "Closed first", doers=["james"])
@@ -238,7 +248,7 @@ def test_switching_auto_on_tells_what_is_ready_already(env):
     first = task(c, james, "Ready first", doers=["scene"], needs=[a1])
     task(c, james, "Still blocked", doers=["scene"], needs=[task(c, james, "Open", doers=["james"])])
     task(c, james, "Held", doers=["scene"], needs=[a1], held="not yet")
-    task(c, james, "No needs", doers=["scene"])
+    task(c, james, "No needs, in Backlog", doers=["scene"], state="Backlog")
     busy = task(c, james, "Busy with it", doers=["editor"])
     waits = task(c, james, "Editor's", doers=["editor"], needs=[a1])
     move(c, james, a1, "Done")
@@ -386,7 +396,7 @@ def test_a_post_in_an_items_thread_links_itself_and_the_task_lists_its_posts(env
     t = task(c, james, "Grade it", doers=["scene"])
     own = c.post(f"{BASE}/items/{t}/thread", headers=james).json()["thread"]
     reply = c.post(f"{BASE}/threads/{own}/posts", headers=james, json={"text": "how's the grade?"}).json()
-    assert reply["item"]["ref"] == t and reply["item"]["category"] == "backlog"
+    assert reply["item"]["ref"] == t and reply["item"]["category"] == "todo"
     thread_out = c.get(f"{BASE}/threads/{own}", headers=james).json()
     assert thread_out["item"]["ref"] == t
     text, err = call(c, scene, "post_message", thread_id=int(own.split("_")[1]), text="halfway")
@@ -475,8 +485,8 @@ def test_the_next_ready_task_goes_by_priority_milestone_and_start(env, monkeypat
     milestone(c, james, "week-1", "2026-10-24")
     milestone(c, james, "week-4", "2026-11-14")
     d = task(c, james, "Something else", doers=["scene"])
-    a = task(c, james, "Blocker", doers=["editor"])
-    z = task(c, james, "Another blocker", doers=["editor"])
+    a = task(c, james, "Blocker", doers=["editor"], state="Backlog")
+    z = task(c, james, "Another blocker", doers=["editor"], state="Backlog")
     late = task(c, james, "Week-4 polish", doers=["scene"], needs=[a], milestone="week-4")
     soon = task(c, james, "This week's", doers=["scene"], needs=[z], milestone="week-1", priority="high")
     later = task(c, james, "Not yet", doers=["scene"], needs=[a], priority="urgent", start="2099-01-01")
@@ -512,7 +522,7 @@ def test_an_owner_whose_task_has_a_doer_isnt_busy_on_it(env):
     c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
     project(c, james)
     x = task(c, james, "Owned, done by another", owner="editor", doers=["scene"])
-    a = task(c, james, "Blocker", doers=["editor"])
+    a = task(c, james, "Blocker", doers=["editor"], state="Backlog")
     mine = task(c, james, "Editor's next", doers=["editor"], needs=[a])
     theirs = task(c, james, "Scene's next", doers=["scene"], needs=[a])
     move(c, scene, x, "In progress")
@@ -520,3 +530,101 @@ def test_an_owner_whose_task_has_a_doer_isnt_busy_on_it(env):
     assert [(r, w) for r, w, _, _ in alerts(env)] == [(mine, ["editor"])]    # scene's busy with X
     move(c, scene, x, "Done")
     assert [(r, w) for r, w, _, _ in alerts(env)] == [(mine, ["editor"]), (theirs, ["scene"])]
+
+
+def age(env, ref, seconds):
+    """Its time in Todo, `seconds` longer, as if they'd passed (the cooldown's tests)."""
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        with db.transaction(conn):
+            conn.execute("UPDATE items SET todo_at = todo_at - ? WHERE ref = ?", (seconds, ref))
+    finally:
+        conn.close()
+
+
+def tick(env) -> list[int]:
+    """Core's clock: what's newly ready, cooldowns ended or starts come, is announced (project_auto.due)."""
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        with db.transaction(conn):
+            return project_auto.due(conn)
+    finally:
+        conn.close()
+
+
+def test_a_todo_task_with_no_needs_is_announced_after_its_cooldown(env, monkeypatch):
+    """MB-534 (James, thread 14876 [15152]): Todo means ready, needs or none, five minutes after it lands there;
+    Backlog never is, however long it sits."""
+    monkeypatch.setattr(project_auto, "COOLDOWN", 300)
+    c, james = env["client"], env["james"]
+    project(c, james)
+    t = task(c, james, "Fresh, waits on nothing", doers=["scene"])
+    kept = task(c, james, "Still being written", doers=["editor"], state="Backlog")
+    assert tick(env) == [] and alerts(env) == []     # not cooled down yet
+    age(env, t, 299)
+    assert tick(env) == []
+    age(env, t, 2)
+    age(env, kept, 3600)
+    assert len(tick(env)) == 1
+    assert alerts(env) == [(t, ["scene"], "board", f"@scene {said_ready(t, '')}".replace("ready: .", "ready."))]
+    assert tick(env) == []                           # said once
+
+
+def test_backlog_to_todo_starts_the_cooldown(env, monkeypatch):
+    monkeypatch.setattr(project_auto, "COOLDOWN", 300)
+    c, james = env["client"], env["james"]
+    project(c, james)
+    t = task(c, james, "Written in Backlog", doers=["scene"], state="Backlog")
+    age(env, t, 3600)                                # (no todo_at yet: never in Todo)
+    assert tick(env) == []
+    move(c, james, t, "Todo")
+    assert tick(env) == []
+    age(env, t, 301)
+    assert [r for r, *_ in alerts(env)] == [] and len(tick(env)) == 1
+    assert [r for r, *_ in alerts(env)] == [t]
+
+
+def test_a_change_to_its_needs_or_assignees_in_the_cooldown_makes_it_wait(env, monkeypatch):
+    """A blocker added in the cooldown: not ready. Who it's for changed in it: the five minutes start again."""
+    monkeypatch.setattr(project_auto, "COOLDOWN", 300)
+    c, james = env["client"], env["james"]
+    project(c, james)
+    blocker = task(c, james, "Turns out it needs this", doers=["editor"], state="Backlog")
+    t = task(c, james, "Ready, or so it seemed", doers=["scene"])
+    age(env, t, 200)
+    assert c.patch(f"{BASE}/items/{t}", headers=james, json={"needs": [blocker]}).status_code == 200
+    age(env, t, 3600)
+    assert tick(env) == []                           # its need is open
+    u = task(c, james, "Someone else's after all", doers=["scene"])
+    age(env, u, 200)
+    assert c.patch(f"{BASE}/items/{u}", headers=james, json={"doers": ["editor"]}).status_code == 200
+    age(env, u, 200)                                 # 400 s in Todo, 200 since the change
+    assert tick(env) == []
+    age(env, u, 101)
+    assert len(tick(env)) == 1 and [(r, w) for r, w, *_ in alerts(env)] == [(u, ["editor"])]
+
+
+def test_a_cooled_down_todo_task_is_announced_when_its_blocker_closes(env, monkeypatch):
+    monkeypatch.setattr(project_auto, "COOLDOWN", 300)
+    c, james = env["client"], env["james"]
+    project(c, james)
+    blocker = task(c, james, "Blocker", doers=["editor"], state="Backlog")
+    t = task(c, james, "Waits on it", doers=["scene"], needs=[blocker])
+    age(env, t, 301)
+    move(c, james, blocker, "Done")                  # at once, from the move: no clock needed
+    assert [r for r, *_ in alerts(env)] == [t]
+
+
+def test_switching_auto_on_announces_the_cooled_down_todo_tasks(env, monkeypatch):
+    monkeypatch.setattr(project_auto, "COOLDOWN", 300)
+    c, james = env["client"], env["james"]
+    project(c, james, auto=False)
+    t = task(c, james, "Been in Todo a while", doers=["scene"])
+    fresh = task(c, james, "Just put in Todo", doers=["editor"])
+    task(c, james, "In Backlog", doers=["editor"], state="Backlog")
+    age(env, t, 3600)
+    assert c.patch(f"{BASE}/items/PFE", headers=james, json={"auto": True}).status_code == 200
+    assert [r for r, *_ in alerts(env)] == [t]
+    age(env, fresh, 301)
+    tick(env)
+    assert [r for r, *_ in alerts(env)] == [t, fresh]

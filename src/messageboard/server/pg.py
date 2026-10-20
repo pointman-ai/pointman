@@ -1874,6 +1874,9 @@ ALTER TABLE items ADD COLUMN IF NOT EXISTS start text;
 -- auto mode (project_auto.py, MB-526): a project's switch, and when an item in one first had all its needs closed
 ALTER TABLE items ADD COLUMN IF NOT EXISTS auto integer NOT NULL DEFAULT 0;
 ALTER TABLE items ADD COLUMN IF NOT EXISTS ready_at double precision;
+-- when a task last landed in Todo, or had its needs or assignees changed there: auto mode announces it once that's
+-- COOLDOWN old (project_auto.py, MB-534); none on one already in Todo before, which counts as long settled
+ALTER TABLE items ADD COLUMN IF NOT EXISTS todo_at double precision;
 CREATE INDEX IF NOT EXISTS items_thread ON items(thread_id) WHERE thread_id IS NOT NULL;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS why text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS body text;
