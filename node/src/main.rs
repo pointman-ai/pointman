@@ -1272,6 +1272,9 @@ async fn run(a: RunArgs) -> Result<()> {
         x.set_core(server.clone(), token.clone()); // the apps' installs fetch core's packages over HTTPS
         x.set_clients(client_search.clone()); // and install clients from their makers (pm add codex)
         x.set_core_url(&server);
+        // and agents.sessions the agents the waker woke (thread 6914)
+        let (woken, wake_toml) = (waker.clone(), cli::setup::wake_path());
+        x.set_agents(std::sync::Arc::new(move || woken.agent_sessions(&wake_toml)));
         x.start();
         // rota picks each woken run's account (the waker's session hooks)
         waker.runs.set_hooks(x.clone());
