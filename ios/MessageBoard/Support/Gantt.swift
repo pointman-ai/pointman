@@ -9,8 +9,10 @@ import SwiftUI
 //
 // Every view draws the same facts. The plan runs from `start` (else when the item was made) to
 // `target` (else its deadline); what happened runs from `started_at` (its first move into work) to
-// `closed_at`, or to today while it's open. Colours keep their meanings (ui-rules.md): red is late,
-// the accent is at work, green is done, and an outline is the plan not started yet.
+// `closed_at`, or to today while it's open. Each row is drawn in one bar language (GanttMark, MB-533):
+// done a muted solid bar, at work the accent with how far along it is filled, planned an outline, late
+// in red (ui-rules.md); a day or less a dot; what has rows under it a thin line across them. A task
+// with no dates and no work yet has no bar: it waits in the Timeline's Not scheduled list.
 
 /// Days as the chart counts them: midnights in the calendar here, the week starting on Monday.
 enum GanttDay {
@@ -119,6 +121,80 @@ struct GanttBar: Equatable {
     /// Which field each end of the plan is.
     var leftEnd: ShownReplan.End { swapped ? .target : .start }
     var rightEnd: ShownReplan.End { swapped ? .start : .target }
+
+    /// How it's drawn: what happened once it's done, else the plan, run on to today while it's at work.
+    /// `share`: an epic's or a project's done share fills it, rather than the days worked so far.
+    func mark(today: Date, share: Double? = nil) -> GanttMark {
+        let look: GanttMark.Look
+        var a = planStart, b = planEnd ?? planStart
+        switch tone {
+        case .done:
+            look = .done
+            a = started ?? finished ?? planStart
+            b = finished ?? planEnd ?? a
+        case .notStarted:
+            look = .planned
+        case .atWork, .late:
+            look = tone == .late ? .late : .atWork
+            a = firstDay
+            b = lastDay(today: today)
+        }
+        let span = min(a, b)...max(a, b)
+        var worked: ClosedRange<Date>?
+        if share == nil, look != .done, let started, started <= today {
+            worked = max(started, span.lowerBound)...min(max(today, started), span.upperBound)
+        }
+        return GanttMark(span: span, look: look, worked: worked, share: share)
+    }
+
+    /// The plan with one end dragged some days, as it's drawn while the drag lasts.
+    func moved(_ side: GanttSide, by days: Int) -> GanttBar {
+        var b = self
+        if side == .left { b.planStart = GanttDay.adding(days, to: planStart) } else { b.planEnd = GanttDay.adding(days, to: planEnd ?? planStart) }
+        if let end = b.planEnd, end < b.planStart { (b.planStart, b.planEnd) = (end, b.planStart) }
+        return b
+    }
+}
+
+/// A bar's left or right end, as dragged (which field each is: GanttBar.leftEnd, rightEnd).
+enum GanttSide { case left, right }
+
+/// How a row is drawn, in the chart's one bar language (MB-533; James, thread 2141 [15129]): done a muted
+/// solid bar, at work the accent with how far along it is filled, planned an outline, late in red; a day or
+/// less a dot; what has rows under it (an epic over its tasks, an open project over its epics) a thin line
+/// across them. The Timeline, the Roadmap and the iPhone's Schedule all draw it (GanttInk).
+struct GanttMark: Equatable {
+    enum Look: Equatable { case done, atWork, planned, late }
+
+    /// the days it covers, first to last
+    var span: ClosedRange<Date>
+    var look: Look
+    /// at work: the days worked so far, filled in
+    var worked: ClosedRange<Date>? = nil
+    /// an epic's or a project's done share, filled from its start: 0…1
+    var share: Double? = nil
+    /// a thin line across what's under it, not a bar
+    var summary = false
+
+    /// a day or less: a dot
+    var dot: Bool { span.lowerBound == span.upperBound && !summary }
+
+    /// A thin line across what's under it (an epic's tasks, a project's epics) and its own plan, if it has one.
+    static func summary(of bar: GanttBar, own: Bool, over marks: [GanttMark], share: Double?) -> GanttMark {
+        var a = marks.map(\.span.lowerBound).min() ?? bar.planStart
+        var b = marks.map(\.span.upperBound).max() ?? (bar.planEnd ?? bar.planStart)
+        if own {
+            a = min(a, bar.planStart)
+            b = max(b, bar.planEnd ?? bar.planStart)
+        }
+        let look: Look = switch bar.tone {
+        case .done: .done
+        case .atWork: .atWork
+        case .late: .late
+        case .notStarted: .planned
+        }
+        return GanttMark(span: a...b, look: look, share: share, summary: true)
+    }
 }
 
 extension BoardV1.Item {
@@ -156,6 +232,13 @@ extension BoardV1.Item {
                         finished: finished, tone: tone, progress: level == "task" ? nil : doneShare)
     }
 
+    /// Whether it has a place on the chart: days of its own (`start`, `target`, a deadline), or, for a task,
+    /// work begun or done. Else it waits in the Timeline's Not scheduled list.
+    var scheduled: Bool {
+        if GanttDay.day(start) != nil || GanttDay.day(target) != nil || GanttDay.day(deadline) != nil { return true }
+        return level == "task" && (GanttDay.of(startedAt) != nil || (category == "done" && GanttDay.of(closedAt) != nil))
+    }
+
     /// How much of an epic's or a project's tasks is done (core's `progress`), 0…1.
     var doneShare: Double? {
         guard let p = progress?.additionalProperties else { return nil }
@@ -176,19 +259,25 @@ enum GanttScope: Hashable {
 }
 
 /// How far out the chart is: the days that fit across it. Week, Month and Quarter are stops on one
-/// scale; past Quarter it's the Roadmap (epics), and further out still a bar per project.
+/// scale; past Quarter it's the Roadmap. It opens fitted to the work (`fitted`), between the stops.
 enum GanttZoom {
     static let nearest = 7.0
     static let farthest = 420.0
     /// past this the project's Timeline turns into the Roadmap
     static let roadmapFrom = 112.0
-    /// past this the Roadmap's epics fold into one bar per project
-    static let projectsFrom = 250.0
     /// one step of ⌘− or ⌘+
     static let step = 1.5
 
     static func clamp(_ days: Double, roadmap: Bool) -> Double {
         min(max(days, nearest), roadmap ? farthest : GanttStop.quarter.days * 1.15)
+    }
+
+    /// The zoom that shows some days whole, with a little room either side: the chart's first look. The
+    /// Roadmap's stays past Quarter (closer in, it's a project's Timeline).
+    static func fitted(_ days: ClosedRange<Date>, roadmap: Bool) -> Double {
+        let count = Double(GanttDay.between(days.lowerBound, days.upperBound) + 1)
+        let want = (count * 1.08).rounded(.up) + 2
+        return roadmap ? min(max(want, roadmapFrom), farthest) : clamp(want, roadmap: false)
     }
 }
 
@@ -208,17 +297,18 @@ enum GanttStop: String, CaseIterable, Identifiable {
         }
     }
 
-    /// The stop nearest a zoom (on a log scale, as a pinch feels).
-    static func nearest(_ days: Double, roadmap: Bool) -> GanttStop {
+    /// The stop a zoom is at (within a few percent, as a pinch lands), else none: the chart opened fitted to
+    /// the work, or pinched between stops. On the Roadmap, Roadmap.
+    static func at(_ days: Double, roadmap: Bool) -> GanttStop? {
         if roadmap && days >= GanttZoom.roadmapFrom { return .roadmap }
-        let stops: [GanttStop] = [.week, .month, .quarter]
-        return stops.min { abs(log($0.days / days)) < abs(log($1.days / days)) } ?? .month
+        return [GanttStop.week, .month, .quarter].first { abs(log($0.days / days)) < 0.06 }
     }
 }
 
-/// One row of the chart: an initiative's heading (B), a project's lane (B), an epic, or a task.
+/// One row of the chart: an initiative's heading (B), a project (B), an epic, a task, or the heading of
+/// A's Not scheduled list.
 struct GanttRow: Identifiable, Equatable {
-    enum Kind: Equatable { case initiative, project, epic, task }
+    enum Kind: Equatable { case initiative, project, epic, task, unscheduled }
 
     let id: String
     let kind: Kind
@@ -226,17 +316,26 @@ struct GanttRow: Identifiable, Equatable {
     var ref: String? = nil
     var item: BoardV1.Item? = nil
     var bar: GanttBar? = nil
-    /// the project it's in (its key), for B's lanes
+    /// how it's drawn (nil: nothing to draw: a heading, or a row not scheduled)
+    var mark: GanttMark? = nil
+    /// the project it's in (its key)
     var lane: String? = nil
-    /// the rows it needs, drawn as lines from their ends to its start (A)
+    /// the rows it needs, drawn as lines from their ends to its start while it's hovered or picked (A)
     var needs: [String] = []
+    /// the milestone it's aiming at (its own, else its epic's): its name shows while the row's picked
+    var milestone: String? = nil
+    /// Not scheduled's tasks, or a project's epics (B): how many are under it
+    var count = 0
+    /// those showing: a project's epics, or the Not scheduled list
+    var open = false
 
     var height: CGFloat {
         switch kind {
         case .initiative: 30
         case .project: 34
-        case .epic: 32
+        case .epic: 30
         case .task: 28
+        case .unscheduled: 36
         }
     }
 }
@@ -244,31 +343,58 @@ struct GanttRow: Identifiable, Equatable {
 /// The rows of A and B, from what ProjectsModel has loaded.
 @MainActor
 enum GanttRows {
-    /// A: a project's epics, each with its tasks under it, then the tasks with no epic.
-    static func timeline(_ key: String, in projects: ProjectsModel, today: Date) -> [GanttRow] {
+    /// A: a project's epics, each with its tasks under it, then the tasks with no epic; then, under the chart,
+    /// Not scheduled: what has no days and no work yet (shown when `unscheduled`).
+    static func timeline(_ key: String, in projects: ProjectsModel, today: Date, unscheduled open: Bool = false) -> [GanttRow] {
         let all = (projects.boards[key] ?? []).compactMap { projects.items[$0] }.sorted { $0.rank < $1.rank }
         let refs = Dictionary(all.compactMap { i in i.ref.map { ($0, i.id) } }, uniquingKeysWith: { a, _ in a })
+        let byID = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+        let milestones = Dictionary(projects.milestones.filter { $0.project == key }.map { ($0.slug, $0.id) }, uniquingKeysWith: { a, _ in a })
         let tasks = all.filter { $0.level == "task" }
-        var rows: [GanttRow] = []
+        var rows: [GanttRow] = [], later: [GanttRow] = []
+        func aim(_ it: BoardV1.Item) -> String? {
+            (it.milestone ?? it.parent.flatMap { byID[$0]?.milestone }).flatMap { milestones[$0] }
+        }
         func taskRow(_ t: BoardV1.Item) -> GanttRow {
-            GanttRow(id: t.id, kind: .task, title: t.title, ref: t.ref, item: t, bar: bar(t, projects, today), lane: key,
-                     needs: (t.needs ?? []).compactMap { refs[$0] ?? (projects.items[$0] != nil ? $0 : nil) })
+            let bar = bar(t, projects, today)
+            return GanttRow(id: t.id, kind: .task, title: t.title, ref: t.ref, item: t, bar: bar,
+                            mark: t.scheduled ? bar.mark(today: today) : nil, lane: key,
+                            needs: (t.needs ?? []).compactMap { refs[$0] ?? (projects.items[$0] != nil ? $0 : nil) },
+                            milestone: aim(t))
         }
         for epic in all where epic.level == "epic" {
-            let under = tasks.filter { $0.parent == epic.id }
-            let bars = under.map { bar($0, projects, today) }
-            rows.append(GanttRow(id: epic.id, kind: .epic, title: epic.title, ref: epic.ref, item: epic,
-                                 bar: bar(epic, projects, today, children: bars), lane: key))
-            rows += under.map(taskRow)
+            let under = tasks.filter { $0.parent == epic.id }.map(taskRow)
+            let dated = under.filter { $0.mark != nil }
+            let bar = bar(epic, projects, today, children: dated.compactMap(\.bar))
+            var row = GanttRow(id: epic.id, kind: .epic, title: epic.title, ref: epic.ref, item: epic, bar: bar, lane: key,
+                               milestone: aim(epic))
+            if !dated.isEmpty {
+                row.mark = .summary(of: bar, own: epic.scheduled, over: dated.compactMap(\.mark), share: epic.doneShare)
+                rows.append(row)
+                rows += dated
+            } else if epic.scheduled {
+                row.mark = bar.mark(today: today, share: epic.doneShare ?? 0)
+                rows.append(row)
+            } else {
+                later.append(row)
+            }
+            later += under.filter { $0.mark == nil }
         }
         let epics = Set(all.filter { $0.level == "epic" }.map(\.id))
-        rows += tasks.filter { !epics.contains($0.parent ?? "") }.map(taskRow)
+        for row in tasks.filter({ !epics.contains($0.parent ?? "") }).map(taskRow) {
+            if row.mark != nil { rows.append(row) } else { later.append(row) }
+        }
+        if !later.isEmpty {
+            rows.append(GanttRow(id: "unscheduled:\(key)", kind: .unscheduled, title: "Not scheduled", lane: key,
+                                 count: later.filter { $0.kind == .task }.count, open: open))
+            if open { rows += later }
+        }
         return rows
     }
 
-    /// B: projects under their initiatives, each a lane with its epics as bars, or (zoomed far out)
-    /// one bar per project.
-    static func roadmap(_ projects: ProjectsModel, epics showEpics: Bool, today: Date) -> [GanttRow] {
+    /// B: projects under their initiatives, each one bar until it's opened (`unfolded`), then a line across
+    /// its epics, each a bar. Epics with no days and no scheduled tasks are left out.
+    static func roadmap(_ projects: ProjectsModel, unfolded: Set<String>, today: Date) -> [GanttRow] {
         var rows: [GanttRow] = []
         let groups = Dictionary(grouping: projects.projects) { $0.parent ?? "" }
         var order = projects.initiatives.map(\.id).filter { groups[$0] != nil }
@@ -281,19 +407,33 @@ enum GanttRows {
             for p in groups[initiative] ?? [] {
                 let key = p.ref ?? p.id
                 let items = (projects.boards[key] ?? []).compactMap { projects.items[$0] }.sorted { $0.rank < $1.rank }
-                let epicRows = items.filter { $0.level == "epic" }.map { epic in
-                    let bars = items.filter { $0.level == "task" && $0.parent == epic.id }.map { bar($0, projects, today) }
-                    return GanttRow(id: epic.id, kind: .epic, title: epic.title, ref: epic.ref, item: epic,
-                                    bar: bar(epic, projects, today, children: bars), lane: key)
+                let milestones = Dictionary(projects.milestones.filter { $0.project == key }.map { ($0.slug, $0.id) },
+                                            uniquingKeysWith: { a, _ in a })
+                let epicRows: [GanttRow] = items.filter { $0.level == "epic" }.compactMap { epic in
+                    let bars = items.filter { $0.level == "task" && $0.parent == epic.id && $0.scheduled }.map { bar($0, projects, today) }
+                    guard epic.scheduled || !bars.isEmpty else { return nil }
+                    let b = bar(epic, projects, today, children: bars)
+                    return GanttRow(id: epic.id, kind: .epic, title: epic.title, ref: epic.ref, item: epic, bar: b,
+                                    mark: b.mark(today: today, share: epic.doneShare ?? 0), lane: key,
+                                    milestone: epic.milestone.flatMap { milestones[$0] })
                 }
                 let projectBar = bar(p, projects, today, children: epicRows.compactMap(\.bar))
-                rows.append(GanttRow(id: p.id, kind: .project, title: p.title, ref: key, item: p,
-                                     bar: showEpics ? nil : projectBar, lane: key))
-                if showEpics { rows += epicRows }
+                let open = unfolded.contains(key)
+                var row = GanttRow(id: p.id, kind: .project, title: p.title, ref: key, item: p, bar: projectBar, lane: key,
+                                   count: epicRows.count, open: open)
+                if !epicRows.isEmpty {
+                    row.mark = open ? .summary(of: projectBar, own: p.scheduled, over: epicRows.compactMap(\.mark), share: p.doneShare)
+                        : projectBar.mark(today: today, share: p.doneShare ?? 0)
+                } else if p.scheduled {
+                    row.mark = projectBar.mark(today: today, share: p.doneShare ?? 0)
+                }
+                rows.append(row)
+                if open { rows += epicRows }
             }
         }
         return rows
     }
+
 
     /// An item's bar, with its sprint's first day as the plan's stand-in start.
     static func bar(_ item: BoardV1.Item, _ projects: ProjectsModel, _ today: Date, children: [GanttBar] = []) -> GanttBar {

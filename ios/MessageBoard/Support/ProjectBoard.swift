@@ -174,7 +174,7 @@ struct ProjectBoardView: View {
             if view == .timeline && !upright {
                 Picker("Zoom", selection: stop) {
                     ForEach(phone ? [GanttStop.week, .month, .quarter] : GanttStop.allCases) { s in
-                        Text(s.title).tag(s)
+                        Text(s.title).tag(Optional(s))
                     }
                 }
                 .pickerStyle(.segmented)
@@ -213,9 +213,10 @@ struct ProjectBoardView: View {
         })
     }
 
-    private var stop: Binding<GanttStop> {
-        Binding(get: { GanttStop.nearest(days, roadmap: !phone && scope == .roadmap) },
-                set: { s in withAnimation(.smooth(duration: 0.45)) { days = s.days } })
+    /// The zoom's stop, or none while it's fitted to the work (as it opens) or pinched between stops.
+    private var stop: Binding<GanttStop?> {
+        Binding(get: { GanttStop.at(days, roadmap: !phone && scope == .roadmap) },
+                set: { s in if let s { withAnimation(.smooth(duration: 0.45)) { days = s.days } } })
     }
 
     private func zoom(by factor: Double) {
