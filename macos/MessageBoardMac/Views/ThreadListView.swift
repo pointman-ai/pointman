@@ -29,7 +29,7 @@ struct ThreadListView: View {
             }
             ForEach(threads) { t in
                 ThreadRow(thread: t).themedRow(t.id, selection: nav.thread)
-                    .onDrag { PanelDrag.thread(t.id) }        // onto a panel's edge: it opens beside (Tiles)
+                    .itemProvider { PanelDrag.thread(t.id) }  // onto a panel's edge: it opens beside (Tiles); the list's own drag
                     .onAppear { if t.id == threads.first?.id { Perf.end("channel", "channel \(channelId): \(threads.count) threads") } }
                     .contextMenu {
                         Button("Copy Link") {
@@ -338,7 +338,6 @@ struct InboxListView: View {
     /// the side threads you follow, in place of what's for you (docs/dev/replies.md): F, or the switch on top
     @State private var followed = false
     @FocusState private var listFocused: Bool
-    @State private var clicks = ClickAgain()
 
     private var follows: [SideFollow] { model.follows ?? [] }
 
@@ -351,7 +350,7 @@ struct InboxListView: View {
                 ForEach(follows) { f in
                     FollowRow(follow: f)
                         .themedRow(f.id, selection: selection)
-                        .onDrag { PanelDrag.thread(f.thread.id) }
+                        .itemProvider { PanelDrag.thread(f.thread.id) }
                 }
             } else {
                 if !model.shownApprovals().isEmpty {      // a command asking to act as you: its keys are in Needs you
@@ -359,10 +358,9 @@ struct InboxListView: View {
                 }
                 ForEach(items) { item in
                     InboxRow(item: item, channel: model.channels.first { $0.id == item.message.channelId }?.title ?? "")
-                        .themedRow(item.id, selection: selection)
-                        .simultaneousGesture(TapGesture().onEnded { if clicks.again(item.id, picked: selection) { open(item) } })
+                        .themedRow(item.id, selection: selection, again: { open(item) })
                         .onAppear { if item.id == items.first?.id { Perf.end("inbox", "\(items.count) items") } }
-                        .onDrag { PanelDrag.thread(item.threadId ?? item.message.threadId ?? item.message.id) }
+                        .itemProvider { PanelDrag.thread(item.threadId ?? item.message.threadId ?? item.message.id) }
                 }
             }
         }
@@ -450,7 +448,6 @@ struct InboxListView: View {
     private func open(_ item: InboxItem) {
         let thread = item.threadId ?? item.message.threadId ?? item.message.id
         model.engagements.note(.thread(thread), .mention)
-        clicks.opened(item.id)
         nav.go(PostJump(thread: thread, post: item.message.id, root: item.message.sideOf))
     }
 
@@ -567,16 +564,61 @@ struct MachinesListView: View {
 
 /// A list's row clicked again while it's the one picked (James, thread 649 [14218]: back to its post after you'd scrolled
 /// away): the pick doesn't change, so the list's onChange doesn't open it again, and this does. A first click opens it
-/// through the pick, and that click's own end a moment later isn't a second open.
-struct ClickAgain {
-    private var last: (id: AnyHashable, at: Date)?
+/// through the pick: it wasn't picked when the mouse went down.
+///
+/// Behind the row (themedRow's `again`), it watches the window's mouse-downs before the list gets them. It was a tap
+/// gesture on the row, and any gesture there (as `.onDrag` was) takes the mouse-down from the list wherever the row has
+/// words: a click on them picked nothing, only one on the padding did (James, 649 [15813]).
+struct ClickAgain: NSViewRepresentable {
+    let again: () -> Void
 
-    mutating func opened<ID: Hashable>(_ id: ID) { last = (AnyHashable(id), Date()) }
+    func makeNSView(context: Context) -> Probe { Probe(again) }
+    func updateNSView(_ probe: Probe, context: Context) { probe.again = again }
 
-    func again<ID: Hashable>(_ id: ID, picked: ID?) -> Bool {
-        guard picked == id else { return false }
-        guard let last, last.id == AnyHashable(id) else { return true }
-        return Date().timeIntervalSince(last.at) > 0.4
+    final class Probe: NSView {
+        var again: () -> Void
+        private static let all = NSHashTable<Probe>.weakObjects()
+        private static var watching = false
+
+        init(_ again: @escaping () -> Void) {
+            self.again = again
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { fatalError("not used") }
+
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }   // clicks go to the row
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if window == nil { Self.all.remove(self) } else { Self.all.add(self); Self.watch() }
+        }
+
+        /// One monitor for every list: a click on a picked row runs its `again` once the list has had the click.
+        private static func watch() {
+            guard !watching else { return }
+            watching = true
+            NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
+                MainActor.assumeIsolated {
+                    guard event.clickCount == 1, !event.modifierFlags.contains(.control),         // ⌃-click: its menu
+                          let probe = all.allObjects.first(where: { $0.window === event.window && $0.under(event) }), probe.picked
+                    else { return }
+                    DispatchQueue.main.async { probe.again() }
+                }
+                return event
+            }
+        }
+
+        private func under(_ event: NSEvent) -> Bool { visibleRect.contains(convert(event.locationInWindow, from: nil)) }
+
+        /// its row is the list's picked one
+        private var picked: Bool {
+            var view = superview
+            while let v = view, !(v is NSTableView) { view = v.superview }
+            guard let table = view as? NSTableView else { return false }
+            let row = table.row(for: self)
+            return row >= 0 && table.isRowSelected(row)
+        }
     }
 }
 
@@ -600,7 +642,6 @@ struct NeedsYouListView: View {
     @State private var failure: LoadFailure?
     @State private var loaded = false
     @FocusState private var listFocused: Bool
-    @State private var clicks = ClickAgain()
 
     /// the posts and core's records, newest first
     private var entries: [NeedsEntry] { NeedsEntry.merge(posts: items, records: model.needsRecords) }
@@ -638,8 +679,7 @@ struct NeedsYouListView: View {
                 Group {
                     switch entry {
                     case .post(let item):
-                        NeedsYouRow(item: item).themedRow(entry.id, selection: selection)
-                            .simultaneousGesture(TapGesture().onEnded { if clicks.again(entry.id, picked: selection) { open(item) } })
+                        NeedsYouRow(item: item).themedRow(entry.id, selection: selection, again: { open(item) })
                             .contextMenu { Button("Done") { Task { await done(item) } } }
                     case .record(let record):
                         NeedsRecordRow(record: record) { openURL($0) }.themedRow(entry.id, selection: selection)
@@ -745,7 +785,6 @@ struct NeedsYouListView: View {
     /// Its post (a jump, PostJump): in a side thread, the thread at its root and the side thread beside it at the post.
     private func open(_ item: NeedsYouItem) {
         model.engagements.note(.thread(item.thread.id), .mention)
-        clicks.opened(NeedsEntry.post(item).id)
         nav.go(PostJump(thread: item.thread.id, post: item.message.id, root: item.message.sideOf))
     }
 

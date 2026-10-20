@@ -44,9 +44,10 @@ extension View {
 // the theme's highlight with the sky showing through, as the iPad marks the open row.
 
 extension View {
-    /// A row of a list with a selection: tagged `tag`, and picked out while it's the one `selection` holds.
-    func themedRow<T: Hashable>(_ tag: T, selection: T?) -> some View {
-        self.tag(tag).listRowBackground(PickedRowBackground(picked: tag == selection))
+    /// A row of a list with a selection: tagged `tag`, and picked out while it's the one `selection` holds. With `again`,
+    /// a click on it while it's picked runs that (ClickAgain).
+    func themedRow<T: Hashable>(_ tag: T, selection: T?, again: (() -> Void)? = nil) -> some View {
+        self.tag(tag).listRowBackground(PickedRowBackground(picked: tag == selection, again: again))
     }
 }
 
@@ -57,6 +58,7 @@ extension EnvironmentValues {
 
 private struct PickedRowBackground: View {
     let picked: Bool
+    var again: (() -> Void)?
     @Environment(\.listHasKeys) private var keys
     @Environment(\.appearsActive) private var appearsActive
     @Environment(\.windowInFront) private var windowInFront
@@ -70,6 +72,7 @@ private struct PickedRowBackground: View {
             .fill(picked ? (keys && inFront ? Tone.new : Tone.highlight).opacity(inFront ? Fill.chip : Fill.chip / 2) : .clear)
             .padding(.horizontal, 10)            // where AppKit drew its own
             .background(SystemSelectionOff())
+            .background { if let again { ClickAgain(again: again) } }
     }
 }
 
