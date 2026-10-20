@@ -15,6 +15,7 @@ from tests.test_board import env  # noqa: F401  (env is a fixture)
 from tests.test_extensions import MINIMAL
 from tests.test_launch import general
 from tests.test_panes import NODE, core, stream  # noqa: F401  (core is a fixture)
+from tests.test_server import make_token
 
 BASE = "/v1/workspaces/ws_1"
 TZ = {"tz": "Europe/London"}
@@ -169,13 +170,13 @@ def test_todays_own_sections_are_built_as_today_draws_them(env):  # noqa: F811
 
     [stack] = blocks(out, "rings")
     assert stack["type"] == "stack" and stack["axis"] == "h"
-    need, working, machines = stack["children"]
+    need, working, nodes = stack["children"]
     assert need == {"type": "ring", "id": "ring.needs_you", "value": 1, "fill": pytest.approx(1 / 3), "tone": "bad",
                     "title": "Needs you", "detail": "1 decision", "link": "messageboard://inbox"}
     assert working == {"type": "ring", "id": "ring.working", "value": 1, "of": 1, "fill": 1, "tone": "info",
                        "title": "Agents at work", "detail": "1 busy", "link": "messageboard://working"}
-    assert machines == {"type": "ring", "id": "ring.machines", "value": 0, "of": 1, "fill": 0, "tone": "good",
-                        "title": "Machines", "detail": "0 of 1 online", "link": "messageboard://machines"}
+    assert nodes == {"type": "ring", "id": "ring.nodes", "value": 0, "of": 1, "fill": 0, "tone": "good",
+                     "title": "Nodes", "detail": "0 of 1 online", "link": "messageboard://machines"}
 
     [cards] = blocks(out, "needs_you")
     assert cards["type"] == "list" and cards["style"] == "cards"
@@ -199,6 +200,19 @@ def test_todays_own_sections_are_built_as_today_draws_them(env):  # noqa: F811
                       "link": f"messageboard://thread/{thread}?post={s['result']['id'][5:]}"}
     assert task["title"] == f"{s['task']['ref']} · Launch" and task["icon"] == "checkmark.circle.fill"
     assert task["link"] == f"messageboard://item/{s['task']['ref']}" and task["avatar"] == "james"
+
+
+def test_the_nodes_ring_counts_nodes_not_machines(core):  # noqa: F811
+    """The third ring is the workspace's nodes as GET …/nodes lists them (James, 649 [15908]: "rather than saying
+    machines this should say nodes"): two nodes on one machine are two."""
+    c, james = core["c"], core["james"]
+    second = make_token(core["data"], "mac-two", "agent")          # a second node on the same machine
+    with stream(c, core["mac"], NODE), stream(c, second, {**NODE, "node": "studio-two"}):
+        nodes = c.get(f"{BASE}/nodes", headers=james).json()
+        ring = blocks(today(c, james), "rings")[0]["children"][2]
+        assert {n["machine"] for n in nodes if n["online"]} == {NODE["machine"]}, "both on one machine"
+        assert (ring["id"], ring["title"], ring["value"], ring["of"], ring["detail"]) == \
+            ("ring.nodes", "Nodes", 2, len(nodes), f"2 of {len(nodes)} online")
 
 
 def test_nothing_waiting_is_one_empty_block(env):  # noqa: F811

@@ -44,8 +44,8 @@ enum TodayFake {
             ring("ring.working", s.busy, of: s.agentsToday > 0 ? s.agentsToday : nil,
                  s.agentsToday > 0 ? Double(s.busy) / Double(s.agentsToday) : 0, "info", "Agents at work",
                  s.busy == 0 ? "none right now" : "\(s.busy) busy", "messageboard://working"),
-            ring("ring.machines", s.machinesOnline, of: s.machines > 0 ? s.machines : nil,
-                 s.machines > 0 ? Double(s.machinesOnline) / Double(s.machines) : 0, "good", "Machines",
+            ring("ring.nodes", s.machinesOnline, of: s.machines > 0 ? s.machines : nil,
+                 s.machines > 0 ? Double(s.machinesOnline) / Double(s.machines) : 0, "good", "Nodes",
                  s.machines == 0 ? "none yet" : "\(s.machinesOnline) of \(s.machines) online", "messageboard://machines"),
         ])])])
     }
