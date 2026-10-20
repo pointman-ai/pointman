@@ -39,9 +39,8 @@ struct MacActions {
         case "terminal.let_agent": return focusedTerminal?.canHandOver == true
         case "panels.reopen": return panels.canReopen
         case "thread.side_root": return panels.focusedPanel?.content?.root != nil
-        case "project.settings":                        // a project's board in the focused panel, the panels on screen
-            guard nav.sidebar != .roadmap, let content = panels.focusedPanel?.content, content.kind == .project,
-                  let key = content.project else { return false }
+        case "project.settings":                        // a project's board in the focused panel (not the Roadmap)
+            guard let content = panels.focusedPanel?.content, content.kind == .project, let key = content.project else { return false }
             return model.connectedProjects.project(key)?.request == nil     // core's own board: an extension's has none
         default: return id.hasPrefix("thread.") ? nav.thread != nil : true
         }

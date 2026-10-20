@@ -140,9 +140,9 @@ final class AppModel {
     /// On the iPad, a list opened as a tile (Needs you, Inbox, Machines, Extensions), brought forward where one shows it
     /// (James, thread 5179 [12954]); TouchTiles.connect sets it
     @ObservationIgnored var openTile: ((Tab) -> Void)?
-    /// On the iPad, a project picked in Projects, in a tile as a thread goes (James, thread 2141 [15646]); TouchTiles.connect
-    /// sets it
-    @ObservationIgnored var showProject: ((String) -> Void)?
+    /// On the iPad, a project or the Roadmap picked in Projects, in a tile as a thread goes (James, thread 2141 [15646],
+    /// [16126]); TouchTiles.connect sets it
+    @ObservationIgnored var showBoard: ((PanelContent) -> Void)?
     /// your tabs (app.sidebar.items), in your order
     var tabs: [Tab] { sidebarLayout.tabs }
 
@@ -1390,7 +1390,7 @@ final class AppModel {
 
     #if os(iOS)
     /// Opens a route in the iPad's columns: a channel in the middle (and its focus on the right),
-    /// a thread or a project's board in the tiles on the right, and anything else on top of what's open there. `replace`:
+    /// a thread, a project's board or the Roadmap in the tiles on the right, and anything else on top of what's open there. `replace`:
     /// a row in the middle column (a folder from Machines) takes the right-hand column over instead.
     func show(_ route: Route, from tab: Tab? = nil, replace: Bool = false) {
         switch route {
@@ -1406,7 +1406,11 @@ final class AppModel {
         case .project(let key):                   // its tile, every time (the row stays picked while it's focused)
             detailRoot = route
             detailPath = []
-            showProject?(key)
+            showBoard?(.project(key))
+        case .roadmap:
+            detailRoot = route
+            detailPath = []
+            showBoard?(.roadmap)
         default:
             if replace || detailRoot == nil {
                 detailRoot = route

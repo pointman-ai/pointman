@@ -96,11 +96,10 @@ final class Panels: TileTree {
         persist()
     }
 
-    /// A project picked in the sidebar (James, thread 2141 [15646]), as a thread picked in the list goes: the panel
-    /// showing it focused, else in the focused panel's place while that holds a thread, a project or nothing yet, else
-    /// in the thread panel used last.
-    func show(project key: String) {
-        let content = PanelContent(kind: .project, project: key)
+    /// A project's board or the Roadmap, picked in the sidebar (James, thread 2141 [15646], [16126]), as a thread picked
+    /// in the list goes: the panel showing it focused, else in the focused panel's place while that holds a thread, a
+    /// project or nothing yet, else in the thread panel used last.
+    func show(board content: PanelContent) {
         if let there = tree.leaves.first(where: { $0.content == content }) {
             focus(there.id)
             return

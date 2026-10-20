@@ -301,8 +301,17 @@ final class TaskRenderTests: XCTestCase {
 /// PROJECT_RENDER_DIR (TEST_RUNNER_PROJECT_RENDER_DIR); without it, skipped.
 @MainActor
 final class ProjectTileRenderTests: XCTestCase {
-    nonisolated private static func item(_ n: Int, _ title: String, _ state: String, _ category: String, rank: String) -> String {
-        #"{"id": "item_\#(n)", "ref": "PFE-\#(n)", "level": "task", "kind": "feature", "project": "PFE", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)", "rank": "\#(rank)", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
+    /// A day `offset` days from today, so the Roadmap has bars to draw.
+    nonisolated private static func day(_ offset: Int) -> String {
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: Date(timeIntervalSinceNow: Double(offset) * 86_400))
+    }
+
+    nonisolated private static func item(_ n: Int, _ title: String, _ state: String, _ category: String, rank: String,
+                                         level: String = "task", parent: Int? = nil, from: Int = 0, to: Int = 14) -> String {
+        let under = parent.map { #""parent": "item_\#($0)", "# } ?? ""
+        return #"{"id": "item_\#(n)", "ref": "PFE-\#(n)", "level": "\#(level)", "kind": "feature", "project": "PFE", \#(under)"start": "\#(day(from))", "target": "\#(day(to))", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)", "rank": "\#(rank)", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
     }
 
     /// A model on a stand-in core: one project and its cards, the board held back while `hold` says so.
@@ -311,11 +320,13 @@ final class ProjectTileRenderTests: XCTestCase {
         let model = AppModel(api: api)
         let me = #"{"id": "mem_5", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
         let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
-        let cards = [Self.item(12, "Ship the Singapore relay", "In progress", "active", rank: "a"),
-                     Self.item(13, "Relay costs on the dashboard", "Todo", "todo", rank: "b"),
-                     Self.item(14, "Cost guard for stuck streams", "Todo", "todo", rank: "c"),
-                     Self.item(15, "Relay registry picks by latency", "In review", "review", rank: "d"),
-                     Self.item(11, "Relays for the editors' Macs", "Done", "done", rank: "e")]
+        let cards = [Self.item(12, "Ship the Singapore relay", "In progress", "active", rank: "a", parent: 21, from: -10, to: 6),
+                     Self.item(13, "Relay costs on the dashboard", "Todo", "todo", rank: "b", parent: 21, from: 4, to: 18),
+                     Self.item(14, "Cost guard for stuck streams", "Todo", "todo", rank: "c", parent: 22, from: 12, to: 30),
+                     Self.item(15, "Relay registry picks by latency", "In review", "review", rank: "d", parent: 21, from: -6, to: 2),
+                     Self.item(11, "Relays for the editors' Macs", "Done", "done", rank: "e", parent: 22, from: -24, to: -9),
+                     Self.item(21, "Relays near every editor", "In progress", "active", rank: "f", level: "epic", from: -14, to: 24),
+                     Self.item(22, "Costs we can see", "Todo", "todo", rank: "g", level: "epic", from: -24, to: 40)]
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
             if method == "GET", path.contains("/items"), path.contains("level=project") { return (200, Data(#"{"items": [\#(project)]}"#.utf8)) }
@@ -332,8 +343,9 @@ final class ProjectTileRenderTests: XCTestCase {
         return model
     }
 
-    /// The iPad's columns, Projects picked in the sidebar and PFE in its list: what the right-hand column shows.
-    private func picked(hold: Locked<Bool>) async throws -> AnyView {
+    /// The iPad's columns, Projects picked in the sidebar and PFE (or the Roadmap) in its list: what the right-hand column
+    /// shows.
+    private func picked(hold: Locked<Bool>, route: Route = .project("PFE")) async throws -> AnyView {
         let model = try await self.model(hold: hold)
         model.columns = true
         model.sidebarPick = .projects
@@ -341,7 +353,7 @@ final class ProjectTileRenderTests: XCTestCase {
         kept.removePersistentDomain(forName: "project-tiles")
         let tiles = TouchTiles(defaults: kept, key: "tiles")
         tiles.connect(model)
-        model.show(.project("PFE"), replace: true)
+        model.show(route, replace: true)
         return AnyView(SplitView().environment(model).environment(tiles).lookScheme())
     }
 
@@ -374,5 +386,6 @@ final class ProjectTileRenderTests: XCTestCase {
         try await shoot("project-loading", in: dir) { try await self.picked(hold: held) }
         held.withLock { $0 = false }
         try await shoot("project-loaded", in: dir) { try await self.picked(hold: held) }
+        try await shoot("roadmap-loaded", in: dir) { try await self.picked(hold: held, route: .roadmap) }   // 2141 [16126]
     }
 }

@@ -73,7 +73,7 @@ struct TileContent: View {
             PaneTile(panel: panel)
         case .project?:
             // a connected project's board: core's own, or an extension's board pane (MB-377)
-            ProjectPane(slot: panel.id, key: panel.content?.project,
+            ProjectPane(slot: panel.id, key: panel.content?.project, roadmap: panel.content?.roadmap == true,
                         isGone: { [tiles, id = panel.id, now = panel.content] in tiles.tree.panel(id)?.content != now },
                         pick: { [tiles, id = panel.id] key in
                             withAnimation(.snappy(duration: 0.2)) { tiles.set(id, content: PanelContent(kind: .project, project: key)) }
@@ -82,7 +82,7 @@ struct TileContent: View {
                             withAnimation(.snappy(duration: 0.2)) { tiles.set(id, content: nil) }
                         },
                         focusWhen: false)                // a tap, or ⌘F-less hardware keys: the field isn't forced open
-                .id(panel.content?.project)
+                .id(panel.content?.board)
                 .background { SkyBackground() }
         }
     }
@@ -101,7 +101,9 @@ enum TileTitles {
             guard case .object(let t)? = content.pane?.raw["terminal"] else { return content.kind.title }
             if let h = t["handle"]?.string { return "@\(h)'s session" }
             return t["machine"]?.string.map { "Shell on \($0)" } ?? content.kind.title
-        case .project: return content.project.map { model.connectedProjects.project($0)?.name ?? $0 } ?? content.kind.title
+        case .project:
+            if content.roadmap == true { return content.label }
+            return content.project.map { model.connectedProjects.project($0)?.name ?? $0 } ?? content.kind.title
         case .pane:
             let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
             return open?.title ?? content.pane?.raw["extension"]?.string?.capitalized ?? content.kind.title

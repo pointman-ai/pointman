@@ -33,9 +33,10 @@ struct ProjectBoardView: View {
     var inPane = false
     @State private var page: ProjectColumn? = .todo
     @State private var failed: String?
-    @AppStorage("projectView") private var view = ProjectView.board
-    /// the Gantt view's zoom: the days across it
-    @AppStorage("ganttDays") private var days = GanttStop.month.days
+    /// Board or the Timeline, and the Timeline's zoom (the days across it): each board's own, so two side by side (a
+    /// project's and the Roadmap, thread 2141 [16126]) don't change each other. One opens as a project's board was left.
+    @State private var view: ProjectView
+    @State private var days: Double
     /// what the Gantt view shows: this project, or (zoomed out) the Roadmap
     @State private var scope: GanttScope
     /// its settings' sheet (the gear, ⌘I on the Mac): Auto mode (MB-526)
@@ -46,14 +47,26 @@ struct ProjectBoardView: View {
         self.open = open
         self.inPane = inPane
         _scope = State(initialValue: .project(key))
+        _view = State(initialValue: Self.leftView)
+        _days = State(initialValue: Self.leftDays)
     }
 
-    /// The Roadmap across projects (the Mac's sidebar, the iPad's Projects): B, zoomed out.
-    init(roadmap open: @escaping (String) -> Void) {
+    /// The Roadmap across projects (a Project panel, the iPhone-sized iPad's Projects): B, zoomed out.
+    init(roadmap open: @escaping (String) -> Void, inPane: Bool = false) {
         home = nil
         self.open = open
+        self.inPane = inPane
         _scope = State(initialValue: .roadmap)
+        _view = State(initialValue: .timeline)
+        _days = State(initialValue: Self.leftDays)
     }
+
+    /// How a project's board was left (the Roadmap leaves nothing: it always opens on its Timeline, zoomed out).
+    private static let viewKey = "projectView", daysKey = "ganttDays"
+    private static var leftView: ProjectView {
+        UserDefaults.standard.string(forKey: viewKey).flatMap(ProjectView.init(rawValue:)) ?? .board
+    }
+    private static var leftDays: Double { UserDefaults.standard.object(forKey: daysKey) as? Double ?? GanttStop.month.days }
 
     private var projects: ProjectsModel { model.projects }
 
@@ -106,7 +119,12 @@ struct ProjectBoardView: View {
         }
         .background { SkyBackground() }
         #if os(iOS)
-        .safeAreaInset(edge: .top, spacing: 0) { pickers.padding(.horizontal, Space.l).padding(.vertical, Space.xs) }
+        .safeAreaInset(edge: .top, spacing: 0) {
+            // narrower than the Timeline's pickers (an upright iPad's tile): they run off the right, the board kept in place
+            pickers.padding(.horizontal, Space.l).padding(.vertical, Space.xs)
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .clipped()
+        }
         .toolbar(phone && !upright && view == .timeline ? .hidden : .automatic, for: .tabBar)   // sideways, the rows need the height
         #else
         .safeAreaInset(edge: .top, spacing: 0) {
@@ -119,7 +137,10 @@ struct ProjectBoardView: View {
                     }
                     pickers.labelsHidden()
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                // a panel narrower than the Timeline's pickers: they run off its right edge, the name and the board kept
+                // where they are (wider than its room, the header was centred, cut off on the left: 2141 [16126])
+                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                .clipped()
                 .padding(.horizontal, Space.l).padding(.vertical, Space.xs)
             }
         }
@@ -133,6 +154,8 @@ struct ProjectBoardView: View {
         .task { await load() }
         .task(id: scope == .roadmap && view == .timeline) { if scope == .roadmap && view == .timeline { await loadRoadmap() } }
         .onAppear(perform: settle)
+        .onChange(of: view) { _, now in if home != nil { UserDefaults.standard.set(now.rawValue, forKey: Self.viewKey) } }
+        .onChange(of: days) { _, now in if scope != .roadmap { UserDefaults.standard.set(now, forKey: Self.daysKey) } }
         .overlay(alignment: .bottom) { toast }
         .animation(.snappy(duration: 0.25), value: projects.lastMove)
         .animation(.snappy(duration: 0.25), value: projects.lastReplan)
@@ -197,9 +220,11 @@ struct ProjectBoardView: View {
                 .accessibilityIdentifier("gantt-zoom")
                 #if os(macOS)
                 Button { zoom(by: GanttZoom.step) } label: { Label("Zoom Out", systemImage: "minus.magnifyingglass") }
+                    .labelStyle(.iconOnly)                  // as in the window's toolbar: in a panel it showed its words
                     .keyboardShortcut("-", modifiers: .command)
                     .help("Zoom out (⌘−): past Quarter, the Roadmap")
                 Button { zoom(by: 1 / GanttZoom.step) } label: { Label("Zoom In", systemImage: "plus.magnifyingglass") }
+                    .labelStyle(.iconOnly)
                     .keyboardShortcut("=", modifiers: .command)
                     .help("Zoom in (⌘+)")
                     // the View menu's Zoom In and Out (⌘+ ⌘−) zoom the timeline while it shows (MacActions)
@@ -241,7 +266,6 @@ struct ProjectBoardView: View {
     /// A zoom kept from the Roadmap opens a project at Quarter; the Roadmap opens zoomed out.
     private func settle() {
         if home == nil {
-            view = .timeline
             if days < GanttZoom.roadmapFrom { days = GanttStop.roadmap.days }
         } else if days >= GanttZoom.roadmapFrom || (phone && days > GanttStop.quarter.days) {
             days = GanttStop.quarter.days

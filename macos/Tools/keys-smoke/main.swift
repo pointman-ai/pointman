@@ -2195,14 +2195,24 @@ final class MarketSmoke: URLProtocol {
 /// The stand-in core's answers for a project's panel (James, thread 2141 [15646]): you, the project PFE and its cards
 /// (held back while `hold` says so), a card's own, ERR's board failing, and nothing else.
 func projectAnswer(_ method: String, _ path: String, hold: Locked<Bool>) async -> (Int, Data) {
-    func card(_ n: Int, _ title: String, _ state: String, _ category: String, rank: String) -> String {
-        #"{"id": "item_\#(n)", "ref": "PFE-\#(n)", "level": "task", "kind": "feature", "project": "PFE", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)", "owner": "configurate", "rank": "\#(rank)", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
+    // days around today, so the Roadmap has bars to draw
+    let day = { (offset: Int) -> String in
+        let f = DateFormatter()
+        f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: Date(timeIntervalSinceNow: Double(offset) * 86_400))
     }
-    let cards = [card(12, "Ship the Singapore relay", "In progress", "active", rank: "a"),
-                 card(13, "Relay costs on the dashboard", "Todo", "todo", rank: "b"),
-                 card(14, "Cost guard for stuck streams", "Todo", "todo", rank: "c"),
-                 card(15, "Relay registry picks by latency", "In review", "review", rank: "d"),
-                 card(11, "Relays for the editors' Macs", "Done", "done", rank: "e")]
+    func card(_ n: Int, _ title: String, _ state: String, _ category: String, rank: String, level: String = "task", parent: Int? = nil,
+              from: Int, to: Int) -> String {
+        let under = parent.map { #""parent": "item_\#($0)", "# } ?? ""
+        return #"{"id": "item_\#(n)", "ref": "PFE-\#(n)", "level": "\#(level)", "kind": "feature", "project": "PFE", \#(under)"start": "\#(day(from))", "target": "\#(day(to))", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)", "owner": "configurate", "rank": "\#(rank)", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
+    }
+    let cards = [card(12, "Ship the Singapore relay", "In progress", "active", rank: "a", parent: 21, from: -10, to: 6),
+                 card(13, "Relay costs on the dashboard", "Todo", "todo", rank: "b", parent: 21, from: 4, to: 18),
+                 card(14, "Cost guard for stuck streams", "Todo", "todo", rank: "c", parent: 22, from: 12, to: 30),
+                 card(15, "Relay registry picks by latency", "In review", "review", rank: "d", parent: 21, from: -6, to: 2),
+                 card(11, "Relays for the editors' Macs", "Done", "done", rank: "e", parent: 22, from: -24, to: -9),
+                 card(21, "Relays near every editor", "In progress", "active", rank: "f", level: "epic", from: -14, to: 24),
+                 card(22, "Costs we can see", "Todo", "todo", rank: "g", level: "epic", from: -24, to: 40)]
     let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z", "auto": false}"#
     if path.hasSuffix("/me") {
         return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
@@ -2217,8 +2227,8 @@ func projectAnswer(_ method: String, _ path: String, hold: Locked<Bool>) async -
     }
     if method == "GET", path.contains("/posts") { return (200, Data(#"{"items": []}"#.utf8)) }
     if method == "GET", path.contains("/evidence") || path.contains("/sprints") || path.contains("/milestones") { return (200, Data("[]".utf8)) }
-    if method == "GET", let n = (11...15).first(where: { path.hasSuffix("/items/item_\($0)") || path.hasSuffix("/items/PFE-\($0)") }) {
-        return (200, Data(cards[[12, 13, 14, 15, 11].firstIndex(of: n) ?? 0].utf8))
+    if method == "GET", let n = [11, 12, 13, 14, 15, 21, 22].first(where: { path.hasSuffix("/items/item_\($0)") || path.hasSuffix("/items/PFE-\($0)") }) {
+        return (200, Data(cards[[12, 13, 14, 15, 11, 21, 22].firstIndex(of: n) ?? 0].utf8))
     }
     return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
 }
@@ -2256,8 +2266,18 @@ func projectAnswer(_ method: String, _ path: String, hold: Locked<Bool>) async -
         return "sidebar \(String(describing: nav.sidebar)), thread \(String(describing: nav.thread)), panels \(panels), focused \(focused), keys in \(String(describing: nav.keysIn)), first responder \(responder)"
     }
 
+    /// ⌥⌘1, then until the sidebar has the keys: a panel's list opened just before can take them a beat later (its ask,
+    /// answered once it's drawn), and K and Return then went to it
+    @MainActor func toSidebar() async {
+        for _ in 0..<3 {
+            await press("opt+cmd+1", window: window, gap: 0.6)
+            for _ in 0..<8 where nav.keysIn != .sidebar { await settle(0.25) }
+            if nav.keysIn == .sidebar { return }
+        }
+    }
+
     // K from c3: Board's heading, then PFE, opening nothing; Return: its board in the thread's place, the keys on its cards
-    await press("opt+cmd+1", window: window, gap: 0.6)
+    await toSidebar()
     await press("k", "k", window: window, gap: 0.4)
     let pointedOnly = nav.panels.count == 1 && nav.panels.focusedPanel?.content == .thread(100) && nav.sidebar == .channel(3)
     let pointedSaid = said()
@@ -2288,8 +2308,10 @@ func projectAnswer(_ method: String, _ path: String, hold: Locked<Bool>) async -
     // from another panel, Return on PFE again: its panel brought forward, no other
     nav.openList(.inbox)
     await settle(1.0)
+    for _ in 0..<12 where nav.panelListFocus { await settle(0.25) }       // its list's ask answered
+    await settle(0.5)
     let inboxFocused = nav.panels.focusedPanel?.content?.kind == .inbox
-    await press("opt+cmd+1", window: window, gap: 0.6)
+    await toSidebar()
     await press("k", "k", window: window, gap: 0.4)
     await press("enter", window: window, gap: 0.8)
     let projects = nav.panels.tree.leaves.filter { $0.content?.kind == .project }.count
@@ -2303,6 +2325,26 @@ func projectAnswer(_ method: String, _ path: String, hold: Locked<Bool>) async -
     check("a thread picked in the list next takes the board's place back",
           nav.panels.tree.panel(place)?.content == .thread(101) && nav.panels.count == 2
           && !nav.panels.tree.leaves.contains { $0.content?.kind == .project }, said())
+
+    // the Roadmap (2141 [16126]): K K K from c3 onto its row opens nothing; Return opens it in the thread's place, in the
+    // window as it was (no layout of its own), and it leaves a project's board on Board
+    await toSidebar()
+    await press("k", "k", "k", window: window, gap: 0.4)
+    let roadmapPointed = nav.panels.count == 2 && nav.panels.tree.panel(place)?.content == .thread(101)
+    await press("enter", window: window, gap: 1.0)
+    for _ in 0..<20 where model.projects.boards["PFE"] == nil { await settle(0.25) }
+    await settle(0.8)
+    check("K onto the Roadmap opens nothing; Return opens it as a panel in the thread's place, the middle column as it was",
+          roadmapPointed && nav.panels.focused == place && nav.panels.focusedPanel?.content == .roadmap && nav.panels.count == 2
+          && nav.sidebar == .channel(3) && nav.thread == nil, said())
+    if shots { await projectShoot("roadmap-flow-opened", window) }
+    nav.panels.open(board)                                                // a project's board beside it
+    await settle(1.5)
+    check("the Roadmap beside a project's board leaves that board on Board (each keeps its own view)",
+          nav.panels.tree.leaves.contains { $0.content == .roadmap } && nav.panels.tree.leaves.contains { $0.content == board }
+          && UserDefaults.standard.string(forKey: "projectView") == ProjectView.board.rawValue,
+          "\(said()), projectView \(UserDefaults.standard.string(forKey: "projectView") ?? "none")")
+    if shots { await projectShoot("roadmap-beside-board", window) }
 
     while nav.panels.count > 1, let other = nav.panels.tree.leaves.first(where: { $0.content?.kind != .thread }) { nav.panels.close(other.id) }
     nav.show(thread: 100)
@@ -2360,8 +2402,8 @@ final class SilentCore: @unchecked Sendable {
 }
 
 /// Renders of a project's board in its panel (James, thread 2141 [15646]: "the loading screen for projects always goes
-/// grey"), by day and by night into KEYS_SMOKE_SHOTS: core's list of projects loading, the board loading, loaded, its
-/// board failing, a project core hasn't got, and beside a thread. A window of its own on a core that never answers
+/// grey"), by day and by night into KEYS_SMOKE_SHOTS: the Roadmap loading, core's list of projects loading, the board
+/// loading, loaded, its board failing, a project core hasn't got, beside a thread, and the Roadmap beside it ([16126]). A window of its own on a core that never answers
 /// what isn't the generated client's, so the first loading stays.
 @MainActor func projectPanelShots(model base: AppModel) async {
     guard ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] != nil else { return }
@@ -2396,6 +2438,9 @@ final class SilentCore: @unchecked Sendable {
     await settle(1.5)
     func open(_ key: String) { nav.show(project: key) }
 
+    nav.showRoadmap()                                                // the Roadmap, its boards held back (2141 [16126])
+    await settle(1.5)
+    await projectShoot("roadmap-loading", window)
     open("PFE")
     await settle(1.5)
     await projectShoot("project-loading-list", window)               // core's list of projects not in yet
@@ -2416,6 +2461,9 @@ final class SilentCore: @unchecked Sendable {
     nav.panels.open(.thread(101))
     await settle(1.5)
     await projectShoot("project-beside-thread", window)
+    nav.showRoadmap()                                                // in the thread's place, beside the project's board
+    await settle(2.0)
+    await projectShoot("roadmap-loaded", window)
     window.orderOut(nil)
     window.contentView = nil
     silent.stop()
@@ -3049,7 +3097,6 @@ struct TaskSmokeStub: ClientTransport {
         check("on a core without auto mode, ⌘I still opens the project's settings", false)
     }
     nav.sidebar = sidebarBefore
-    nav.item = nil
     nav.show(thread: 120)                                             // the board's panel a thread's again
     await settle(0.6)
 }
@@ -4620,9 +4667,10 @@ Task { @MainActor in
 
         // zoomed in, a window narrower than its content needs grows to it and keeps it as its least, so nothing is cut
         // off and resizing moves the content (thread 649 [8228]: it held the content at its least, still and cut off).
-        // A window of its own, its content the window's as in the app, with a project's card open beside its board: an
-        // inspector, as the terminal's pane on the right was, which this had open until terminals became panels (5179 [10123]).
-        let roomy = SmokeWindow(contentRect: NSRect(x: -9000, y: 200, width: 1200, height: 800),
+        // A window of its own, its content the window's as in the app: the list and the thread, whose least at 150% (~990)
+        // is wider than the window (it was 1200 with the Roadmap's card open in an inspector, until the Roadmap became a
+        // panel: 2141 [16126]).
+        let roomy = SmokeWindow(contentRect: NSRect(x: -9000, y: 200, width: 900, height: 800),
                                 styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
         roomy.identifier = NSUserInterfaceItemIdentifier("resize-smoke")       // not "main": PanelKeys leaves it alone
         roomy.isReleasedWhenClosed = false
@@ -4630,25 +4678,20 @@ Task { @MainActor in
             MainWindow().environment(model).environment(nav).lookScheme()
         })
         roomy.orderFrontRegardless()
-        let sidebarBefore = nav.sidebar
-        nav.sidebar = .roadmap
-        nav.item = "MB-1"
         UserDefaults.standard.set(1.5, forKey: AppZoom.key)
         // the content's least size comes a layout later (ZoomLeast), and the window grows after it: under load that took
         // more than the 2 s this waited, and the check failed on a window that hadn't grown yet (1018 [10943])
         let growing = Date()
         await settle(2)
-        while Date().timeIntervalSince(growing) < 12, roomy.contentMinSize.width <= 1200
+        while Date().timeIntervalSince(growing) < 12, roomy.contentMinSize.width <= 900
                 || roomy.contentRect(forFrameRect: roomy.frame).width < roomy.contentMinSize.width - 1 {
             await settle(0.2)
         }
         let roomyBox = zoomBox(roomy.contentView!), held = roomy.contentMinSize.width
         let content = roomyBox.flatMap { splitItems($0).first }?.frame.width ?? .infinity
-        check("at 150% with a card open beside the board, the window grows to its content's least size and holds it there, nothing cut off",
-              held > 1200 && roomy.contentRect(forFrameRect: roomy.frame).width >= held - 1 && content <= (roomyBox?.bounds.width ?? 0) + 1,
+        check("at 150%, the window grows to its content's least size and holds it there, nothing cut off",
+              held > 900 && roomy.contentRect(forFrameRect: roomy.frame).width >= held - 1 && content <= (roomyBox?.bounds.width ?? 0) + 1,
               "least \(Int(held)), window \(Int(roomy.frame.width)), content \(Int(content)) in \(Int(roomyBox?.bounds.width ?? -1))")
-        nav.item = nil
-        nav.sidebar = sidebarBefore
         roomy.orderOut(nil)
         roomy.contentView = nil        // gone, not just hidden: its MainWindow drew the same panels, and a page's view went to it
         UserDefaults.standard.removeObject(forKey: AppZoom.key)

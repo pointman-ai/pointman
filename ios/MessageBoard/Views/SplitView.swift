@@ -39,13 +39,14 @@ struct SplitView: View {
             .onChange(of: model.terminalShown, initial: true) { _, shown in
                 if shown { withAnimation(TilesView.spring) { tiles.placeShownTerminal(model) } }
             }
-            .onChange(of: tiles.focused) { _, _ in           // the list marks the focused panel's thread, or project
-                if let t = tiles.focusedPanel?.content?.thread, tiles.focusedPanel?.content?.kind == .thread,
-                   model.detailRoot?.threadID != t {
+            .onChange(of: tiles.focused) { _, _ in           // the list marks the focused panel's thread, project or Roadmap
+                guard let content = tiles.focusedPanel?.content else { return }
+                if let t = content.thread, content.kind == .thread, model.detailRoot?.threadID != t {
                     model.detailRoot = .thread(t)
-                } else if let key = tiles.focusedPanel?.content?.project, tiles.focusedPanel?.content?.kind == .project,
-                          model.detailRoot != .project(key) {
-                    model.detailRoot = .project(key)
+                } else if content.kind == .project,
+                          let shown = content.roadmap == true ? Route.roadmap : content.project.map(Route.project),
+                          model.detailRoot != shown {
+                    model.detailRoot = shown
                 }
             }
         }
@@ -78,8 +79,8 @@ struct SplitView: View {
         switch root {
         case .thread(let id, _)?:
             withAnimation(TilesView.spring) { tiles.show(thread: id) }
-        case .project?:
-            break                                   // its tile, which AppModel.show asked for (showProject)
+        case .project?, .roadmap?:
+            break                                   // its tile, which AppModel.show asked for (showBoard)
         case let route?:
             if model.detailPath != [route] { model.detailPath = [route] }
         case nil:
