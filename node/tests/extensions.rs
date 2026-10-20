@@ -80,10 +80,12 @@ for line in sys.stdin:
             answer = json.loads(sys.stdin.readline())
             send({"jsonrpc": "2.0", "method": "done", "params": {"id": cid, "result": {"answer": answer}}})
         elif p["kind"] == "demo.posts":
-            # a post through files.publish (unless told not to), then core.call for each path the test names
+            # a post through files.publish (unless told not to), the node methods the test names, then core.call for
+            # each path it names
             asks = [("files.publish", {"body": {"project": {"slug": "demo"}, "asset": {"path": "a.txt"},
                                                 "files": [{"role": "main", "sha256": "ab" * 32}],
                                                 "post": {"thread_id": 5}}})][:1 if p["params"].get("post", True) else 0]
+            asks += [(m, prm) for m, prm in p["params"].get("asks", [])]
             asks += [("core.call", {"method": m, "path": path}) for m, path in p["params"]["calls"]]
             answers = []
             for n, (method, params) in enumerate(asks):
@@ -319,6 +321,120 @@ async fn an_extension_reads_back_its_own_posts_and_no_others() {
         posts_job(&mut core, &ctl, &node, 521, json!({"post": false, "calls": [["GET", "/v1/node/messages/4301"]]}))
             .await;
     assert_eq!(answers[0]["result"], own, "{answers}");
+}
+
+/// Thread 6914 [15581]: an extension whose permissions say `agents` lists the agents this node runs
+/// (`agents.sessions`: the session each resumes and its latest run's thread), and one whose permissions say `post` posts text in a thread as the machine (`board.post`), kept as its own post so
+/// it can read the post back. Without them, each is refused before core is asked.
+#[tokio::test]
+async fn agents_sessions_and_board_post_each_need_their_permission() {
+    let dir = Scratch::new("talk");
+    setup(&dir);
+    // what an earlier run of the node kept: scene and editor woken here; gone, since despawned (no token file, not in
+    // wake.toml); scout (a spawned agent's token file) woken by a node from before clients and threads were kept
+    let (scene, editor, gone, scout) = (
+        "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c",
+        "14ccd2b8-af5c-45ec-94fa-803e8a4f1f81",
+        "9d2c4a10-1b2c-4d3e-8f40-5a6b7c8d9e0f",
+        "c0ffee00-1234-4abc-9def-0123456789ab",
+    );
+    let kept = json!({"runs": [], "session_ids": {"scene": scene, "editor": editor, "gone": gone, "scout": scout},
+                      "latest": {"scene": {"client": "claude", "thread": 1229},
+                                 "editor": {"client": "codex", "thread": 0},
+                                 "gone": {"client": "claude", "thread": 7}}});
+    std::fs::write(dir.path("wakes.json"), kept.to_string()).unwrap();
+    std::fs::create_dir_all(dir.path("xdg/pointman/agents")).unwrap();
+    std::fs::write(dir.path("xdg/pointman/agents/scout.token"), "mba_scout\n").unwrap();
+    let wake_toml = dir.path("xdg/pointman/wake.toml");
+    std::fs::write(
+        &wake_toml,
+        "[[agents]]\nhandle = \"scene\"\ndir = \"/tmp/scene\"\n\n\
+         [[agents]]\nhandle = \"editor\"\ndir = \"/tmp/editor\"\n",
+    )
+    .unwrap();
+    let mut core = Mock::start(Opts::default()).await;
+    let start = |dir: &Scratch, core: &Mock| {
+        let (config, allow) = (dir.path("agent.toml"), dir.path("allow.toml"));
+        let (state, sdk) = (dir.path("state"), dir.path("sdk"));
+        Node::start_with_env(
+            dir,
+            &core.url(),
+            TOKEN,
+            &["--extensions", "--config", config.to_str().unwrap(), "--allow-file", allow.to_str().unwrap()],
+            &[
+                ("POINTMAN_AGENT_STATE", &state),
+                ("POINTMAN_EXTENSIONS_PYTHON", Path::new(python())),
+                ("POINTMAN_EXTENSIONS_SDK", &sdk),
+                ("POINTMAN_WAKE_CONFIG", &wake_toml),
+            ],
+        )
+    };
+    let post = |thread: Value, text: &str| json!(["board.post", {"thread_id": thread, "text": text}]);
+    let posted_in_core = |core: &Mock| -> Vec<Value> {
+        let history = core.history.lock().unwrap();
+        history
+            .iter()
+            .filter(|f| f["path"].as_str().is_some_and(|p| p.starts_with("/v1/node/channels/")))
+            .cloned()
+            .collect()
+    };
+
+    // demo's permissions say neither
+    let node = start(&dir, &core);
+    let (_, _hello, _, ctl) = core.hello(5.0).await.expect("hello");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran:\n{}", node.log_text()));
+    let asks = json!([["agents.sessions", {}], post(json!(5), "@scene hi")]);
+    let answers = posts_job(&mut core, &ctl, &node, 530, json!({"post": false, "asks": asks, "calls": []})).await;
+    let refused = |n: usize| answers[n]["error"]["message"].as_str().unwrap_or("").to_string();
+    assert_eq!(refused(0), "demo may not list this node's agents: its permissions have no agents = true", "{answers}");
+    assert_eq!(refused(1), "demo may not post on the board: its permissions have no post = true", "{answers}");
+    assert!(posted_in_core(&core).is_empty(), "core isn't asked");
+    assert!(!dir.path("state/extension-posts/demo.json").exists());
+
+    // and now they do
+    drop(node);
+    let manifest = dir.path("ext/demo/0.2.0/extension.toml");
+    let with = MANIFEST.replace("secrets = [\"demo.*\"]", "secrets = [\"demo.*\"]\nagents = true\npost = true");
+    assert_ne!(with, MANIFEST);
+    std::fs::write(&manifest, with).unwrap();
+    let node = start(&dir, &core);
+    let (_, _hello, _, ctl) = core.hello(10.0).await.expect("hello again");
+    let running = frame(&mut core, 30.0, |f| f["t"] == "update" && f["extensions"][0]["state"] == "running").await;
+    running.unwrap_or_else(|| panic!("demo never ran again:\n{}", node.log_text()));
+    let text = "@scene from a page you made: can you make the diagram bigger?";
+    let asks = json!([
+        ["agents.sessions", {}],
+        post(json!(5), text),
+        post(json!(5), " /spawn x claude"),
+        post(json!(404), "hello?"),
+        post(Value::Null, "hello?"),
+        post(json!(5), "  "),
+    ]);
+    let calls = json!([["GET", "/v1/node/messages/4401"]]);
+    let answers = posts_job(&mut core, &ctl, &node, 531, json!({"post": false, "asks": asks, "calls": calls})).await;
+    let agents = json!({"agents": [
+        {"handle": "editor", "client": "codex", "session_id": editor, "thread_id": null},
+        {"handle": "scene", "client": "claude", "session_id": scene, "thread_id": 1229},
+        {"handle": "scout", "client": null, "session_id": scout, "thread_id": null},
+    ]});
+    assert_eq!(answers[0]["result"], agents, "{answers}");
+    assert_eq!(answers[1]["result"], json!({"message_id": 4401}), "{answers}");
+    let refused = |n: usize| answers[n]["error"]["message"].as_str().unwrap_or("").to_string();
+    assert_eq!(refused(2), "board.post posts text, never a slash command");
+    assert_eq!(refused(3), "no thread 404: no such message");
+    assert_eq!(refused(4), "board.post needs the thread_id to post in");
+    assert_eq!(refused(5), "board.post needs the text to post");
+    // as the machine, through core's node route for posting in the thread's channel; once
+    let posted = posted_in_core(&core);
+    assert_eq!(posted.len(), 1, "{posted:?}");
+    assert_eq!(posted[0]["method"], "POST");
+    assert_eq!(posted[0]["path"], "/v1/node/channels/3/messages");
+    assert_eq!(posted[0]["body"], json!({"body": text, "thread_id": 5}));
+    // kept as its own post, which it reads back
+    assert_eq!(std::fs::read_to_string(dir.path("state/extension-posts/demo.json")).unwrap(), "[4401]");
+    assert_eq!(answers[6]["result"]["status"], 200, "{answers}");
+    assert_eq!(answers[6]["result"]["body"]["id"], 4401, "{answers}");
 }
 
 /// `pointman-node update --kinds` changes the node's own kinds: its extensions' stay, and their next offer

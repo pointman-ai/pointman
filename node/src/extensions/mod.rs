@@ -109,14 +109,17 @@ const CORE_CALLS: &[(&str, &str)] = &[
 ];
 
 /// And `GET /v1/node/messages/{id}`, for a post the extension made itself (its `files.publish` with a `post`,
-/// whose answer has the `message_id`): just its reactions, so a ✅ on a Resolve marker's post turns the marker
-/// green (James, thread 13661 [14154]). Any other id is a 404 without asking core.
+/// whose answer has the `message_id`, or its `board.post`): just its reactions, so a ✅ on a Resolve marker's post
+/// turns the marker green (James, thread 13661 [14154]). Any other id is a 404 without asking core.
 const OWN_POST: &str = "/v1/node/messages/";
 /// What of its own post an extension gets back.
 const OWN_POST_KEYS: &[&str] = &["id", "thread_id", "deleted", "reactions"];
 /// How many of each extension's posts the node keeps, newest, in `extension-posts/<id>.json` in its state folder
 /// (not the extension's own, which it can write).
 const OWN_POSTS_KEPT: usize = 5000;
+
+/// The agents this node runs, each `{handle, client, session_id, thread_id}`, for extensions' `agents.sessions`.
+pub type AgentSessions = Arc<dyn Fn() -> Vec<Value> + Send + Sync>;
 
 /// Uploads and publishing, for commands' outputs and extensions' `files.publish` (files.rs).
 pub trait Files: Send + Sync {
@@ -182,6 +185,8 @@ pub struct Extensions {
     stream: Arc<Stream>,
     vault: Arc<Vault>,
     files: Mutex<Option<Arc<dyn Files>>>,
+    /// the agents this node runs, for `agents.sessions` ([`Extensions::set_agents`])
+    agents: Mutex<Option<AgentSessions>>,
     hosts: Mutex<BTreeMap<String, Arc<Host>>>,
     /// the version folder each was last tried from, so a version that won't start is tried once
     tried: Mutex<HashMap<String, PathBuf>>,
@@ -429,6 +434,7 @@ impl Extensions {
             stream,
             vault,
             files: Mutex::new(None),
+            agents: Mutex::new(None),
             hosts: Mutex::new(BTreeMap::new()),
             tried: Mutex::new(HashMap::new()),
             have: Mutex::new(HashMap::new()),
@@ -480,6 +486,11 @@ impl Extensions {
         *self.files.lock().unwrap() = Some(files);
     }
 
+    /// What `agents.sessions` answers with: the waker's agents ([`crate::wakes::Waker::agent_sessions`]).
+    pub fn set_agents(&self, agents: AgentSessions) {
+        *self.agents.lock().unwrap() = Some(agents);
+    }
+
     fn ext_state(&self) -> PathBuf {
         self.opts.state_dir.join("extensions")
     }
@@ -488,7 +499,7 @@ impl Extensions {
         self.opts.state_dir.join("extension-posts").join(format!("{id}.json"))
     }
 
-    /// The posts `id` made with `files.publish`, oldest first ([`OWN_POST`]).
+    /// The posts `id` made with `files.publish` and `board.post`, oldest first ([`OWN_POST`]).
     fn own_posts(&self, id: &str) -> Vec<i64> {
         let kept = read_json(&self.own_posts_file(id));
         kept.as_array().map(|a| a.iter().filter_map(Value::as_i64).collect()).unwrap_or_default()
@@ -1583,6 +1594,30 @@ impl Extensions {
         }
     }
 
+    /// `board.post`: a text post as this machine in `thread`, through core's node route for posting in a channel (the
+    /// thread's, from its first post), as `pointman post` does. The post's id.
+    async fn post_in(&self, thread: i64, text: &str) -> Result<i64, String> {
+        let said = |status: u16, body: &Value| {
+            let why = body["detail"].as_str().or(body["error"]["message"].as_str());
+            why.map_or_else(|| format!("core answered {status}"), str::to_string)
+        };
+        let ok = |status: u16| (200..300).contains(&status);
+        let (status, root) = self.core("GET", &format!("/v1/node/messages/{thread}"), Map::new(), None).await?;
+        let channel = root
+            .get("channel_id")
+            .and_then(Value::as_i64)
+            .filter(|_| ok(status))
+            .ok_or_else(|| format!("no thread {thread}: {}", said(status, &root)))?;
+        let post = json!({"body": text, "thread_id": thread});
+        let path = format!("/v1/node/channels/{channel}/messages");
+        let (status, posted) = self.core("POST", &path, Map::new(), Some(post)).await?;
+        posted
+            .get("id")
+            .and_then(Value::as_i64)
+            .filter(|_| ok(status))
+            .ok_or_else(|| format!("core didn't take the post: {}", said(status, &posted)))
+    }
+
     async fn core(
         &self,
         method: &str,
@@ -1935,6 +1970,35 @@ impl NodeMethods for Extensions {
                         self.keep_own_post(id, message);
                     }
                     Ok(published)
+                }
+                "agents.sessions" => {
+                    if !manifest.permissions.agents {
+                        return Err(format!(
+                            "{id} may not list this node's agents: its permissions have no agents = true"
+                        ));
+                    }
+                    let agents = self.agents.lock().unwrap().clone().ok_or("this node runs no agents")?;
+                    Ok(json!({"agents": agents()}))
+                }
+                "board.post" => {
+                    if !manifest.permissions.post {
+                        return Err(format!("{id} may not post on the board: its permissions have no post = true"));
+                    }
+                    let thread = p
+                        .get("thread_id")
+                        .and_then(Value::as_i64)
+                        .filter(|t| *t > 0)
+                        .ok_or("board.post needs the thread_id to post in")?;
+                    let text = p.get("text").and_then(Value::as_str).filter(|t| !t.trim().is_empty());
+                    let text = text.ok_or("board.post needs the text to post")?;
+                    if text.trim_start().starts_with('/') {
+                        // core would run one (`/pin`, `/github watch`) as the machine
+                        return Err("board.post posts text, never a slash command".into());
+                    }
+                    let message = self.post_in(thread, text).await?;
+                    self.keep_own_post(id, message);
+                    info!("extension {id} posted [{message}] in thread {thread}");
+                    Ok(json!({"message_id": message}))
                 }
                 "core.call" => {
                     let m = p.get("method").and_then(Value::as_str).unwrap_or("GET").to_uppercase();

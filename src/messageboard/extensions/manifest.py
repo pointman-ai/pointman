@@ -132,6 +132,10 @@ class Permissions(_Strict):
     # a profile's (docs/dev/extensions.md, "Agent profiles"): parsed now, granted from the setup card later
     capabilities: list[Capability] = Field(default=[], description="a profile: what its agents may do beyond an "
                                                                    "agent's own (built-in and verified profiles only)")
+    # what it may ask its node for beyond files and secrets (thread 6914 [15581])
+    agents: bool = Field(default=False, description="it may list the node's agents and their sessions "
+                                                    "(agents.sessions)")
+    post: bool = Field(default=False, description="it may post text in a thread as its machine (board.post)")
 
     @field_validator("rules")
     @classmethod

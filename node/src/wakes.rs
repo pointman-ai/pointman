@@ -876,6 +876,18 @@ struct Kept {
     /// How each resident session was started, to start it again on another account.
     #[serde(default)]
     residents: Vec<Launched>,
+    /// Each agent's client and its latest run's thread, for extensions' `agents.sessions`.
+    #[serde(default)]
+    latest: BTreeMap<String, Latest>,
+}
+
+/// What the node last started an agent's session for ([`Waker::agent_sessions`]): its client, and the thread of the
+/// wake (0 for none: one moved in with no post waiting). A resident session's later posts come as `agent.prompt`,
+/// which names no thread, so its thread is the one that opened it.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+struct Latest {
+    client: String,
+    thread: u64,
 }
 
 /// How a resident session was started (James, thread 1018 [5621]: a `/rota swap` left every resident
@@ -1237,6 +1249,8 @@ pub struct Waker {
     live: Mutex<HashMap<i64, Run>>,
     /// The session id each agent was woken with.
     known: Mutex<HashMap<String, String>>,
+    /// Each agent's client and latest run's thread, by handle ([`Latest`]).
+    latest: Mutex<HashMap<String, Latest>>,
     /// The MCP servers this node serves sessions itself ([`Waker::set_served`]).
     served: Mutex<Option<Served>>,
     /// How each resident session was started ([`Launched`]), by handle.
@@ -1315,6 +1329,41 @@ impl Waker {
         self.known.lock().unwrap().iter().map(|(h, id)| (id.clone(), h.clone())).collect()
     }
 
+    /// Extensions' `agents.sessions` (docs/dev/extensions.md; thread 6914 [15581]): each agent this machine wakes
+    /// (wake.toml's and those with a token file here, as reports count them) that the node has woken, sorted. Its
+    /// client, the session id it resumes (in a Claude Code run, `$CLAUDE_CODE_SESSION_ID`) and its latest run's thread.
+    /// Client and thread are null for one not woken since the node began keeping them. Which of them an extension acts
+    /// for is its own setting, never the node's (patchbay, thread 6914 [15598]).
+    pub fn agent_sessions(&self, wake_toml: &Path) -> Vec<Value> {
+        let here = crate::reports::agents(wake_toml, &self.opts.board.agents_dir);
+        let known = self.known.lock().unwrap().clone();
+        let latest = self.latest.lock().unwrap().clone();
+        here.iter()
+            .filter_map(|handle| {
+                let session_id = known.get(handle)?;
+                let last = latest.get(handle);
+                Some(json!({
+                    "handle": handle,
+                    "client": last.map(|l| l.client.as_str()),
+                    "session_id": session_id,
+                    "thread_id": last.map(|l| l.thread).filter(|t| *t != 0),
+                }))
+            })
+            .collect()
+    }
+
+    /// An agent's session started here: the id it was woken with, its client, and the thread it was woken for (0:
+    /// none, which keeps the one before).
+    fn started(&self, handle: &str, session_id: &str, client: &str, thread: u64) {
+        self.known.lock().unwrap().insert(handle.into(), session_id.into());
+        let mut latest = self.latest.lock().unwrap();
+        let last = latest.entry(handle.into()).or_insert_with(|| Latest { client: client.into(), thread });
+        last.client = client.into();
+        if thread != 0 {
+            last.thread = thread;
+        }
+    }
+
     pub fn new(opts: Options, sessions: Arc<Sessions>, stream: Arc<Stream>) -> Arc<Self> {
         let logs = run_logs(&opts.state_dir);
         let print = crate::runs::Runs::new(stream.clone(), logs);
@@ -1328,6 +1377,7 @@ impl Waker {
             runs: print,
             live: Mutex::default(),
             known: Mutex::default(),
+            latest: Mutex::default(),
             served: Mutex::default(),
             starting: Arc::default(),
             waking: Mutex::default(),
@@ -1349,6 +1399,7 @@ impl Waker {
             }
             w.live.lock().unwrap().extend(kept.runs.into_iter().map(|r| (r.run_id, r)));
             w.known.lock().unwrap().extend(kept.session_ids);
+            w.latest.lock().unwrap().extend(kept.latest);
             w.launched.lock().unwrap().extend(kept.residents.into_iter().map(|l| (l.handle.clone(), l)));
         }
         Arc::new(w)
@@ -1390,6 +1441,7 @@ impl Waker {
             runs: self.live.lock().unwrap().values().cloned().collect(),
             session_ids: self.known.lock().unwrap().iter().map(|(h, id)| (h.clone(), id.clone())).collect(),
             residents: self.launched.lock().unwrap().values().cloned().collect(),
+            latest: self.latest.lock().unwrap().iter().map(|(h, l)| (h.clone(), l.clone())).collect(),
         };
         let tmp = self.kept_file().with_extension("json.tmp");
         let wrote = std::fs::create_dir_all(&self.opts.state_dir)
@@ -1575,7 +1627,7 @@ impl Waker {
                     prompt: &wake.prompt,
                 })
                 .await?;
-            self.known.lock().unwrap().insert(wake.handle.clone(), wake.session_id.clone());
+            self.started(&wake.handle, &wake.session_id, &wake.client, wake.thread);
             self.keep();
             let how = if wake.resume { "resumed" } else { "new" };
             info!(
@@ -1669,7 +1721,7 @@ impl Waker {
                 folder.display()
             ));
         }
-        self.known.lock().unwrap().insert(wake.handle.clone(), wake.session_id.clone());
+        self.started(&wake.handle, &wake.session_id, &wake.client, wake.thread);
         if launched.client == "claude" {
             self.launched.lock().unwrap().insert(wake.handle.clone(), launched);
         }
@@ -2139,7 +2191,7 @@ impl Waker {
                 .await;
             return Err(why);
         }
-        self.known.lock().unwrap().insert(spec.handle.clone(), spec.session_id.clone());
+        self.started(&spec.handle, &spec.session_id, &launched.client, first.map_or(0, |w| w.thread));
         self.launched.lock().unwrap().insert(spec.handle.clone(), launched);
         self.keep();
         info!("session @{} moved in: resumed in pane {pane} ({state})", spec.handle);

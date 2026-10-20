@@ -127,6 +127,17 @@ def test_mistakes(change, reason):
         parse(MINIMAL.replace(old, new, 1))
 
 
+def test_agents_and_post_are_asked_for():
+    """What it may ask its node for beyond files and secrets (thread 6914 [15581]): the node's agents
+    and their sessions (`agents.sessions`), and a text post as its machine (`board.post`). Neither unless it says."""
+    m = parse(MINIMAL)
+    assert (m.permissions.agents, m.permissions.post) == (False, False)
+    m = parse(MINIMAL + "\n[permissions]\nagents = true\npost = true\n")
+    assert (m.permissions.agents, m.permissions.post) == (True, True)
+    with pytest.raises(ManifestError, match="permissions.post"):
+        parse(MINIMAL + '\n[permissions]\npost = "yes please"\n')
+
+
 def test_settings_defaults_fit():
     bad = MINIMAL + '\n[settings]\ntype = "object"\n[settings.properties.h]\ntype = "integer"\nenum = [1, 2]\ndefault = 3\n'
     with pytest.raises(ManifestError, match="default doesn't fit"):

@@ -80,6 +80,12 @@ pub struct Permissions {
     pub secrets: Vec<String>,
     #[serde(default)]
     pub folders: Vec<String>,
+    /// It may ask for the agents this node runs and their sessions (`agents.sessions`; thread 6914).
+    #[serde(default)]
+    pub agents: bool,
+    /// It may post text in a thread as this machine (`board.post`).
+    #[serde(default)]
+    pub post: bool,
 }
 
 #[derive(Deserialize, Debug, Clone)]

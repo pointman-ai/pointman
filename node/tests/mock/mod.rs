@@ -590,10 +590,17 @@ fn answer(
         }
         return Some((Duration::ZERO, 200, out));
     }
-    // a message, as core's GET /v1/node/messages/{id} answers (with a ✅ on it): any id
+    // a post in a channel, as an extension's board.post makes it: in the thread it names
+    if method == "POST" && path.starts_with("/api/channels/") && path.ends_with("/messages") {
+        return Some((Duration::ZERO, 200, json!({"id": 4401, "thread_id": body["thread_id"], "body": body["body"]})));
+    }
+    // a message, as core's GET /v1/node/messages/{id} answers (with a ✅ on it): any id but 404, which there isn't
     if let Some(id) =
         path.strip_prefix("/api/messages/").and_then(|n| n.parse::<i64>().ok()).filter(|_| method == "GET")
     {
+        if id == 404 {
+            return Some((Duration::ZERO, 404, json!({"detail": "no such message"})));
+        }
         let reactions = json!([{"emoji": "✅", "count": 1, "handles": ["james"], "mine": false}]);
         return Some((
             Duration::ZERO,
