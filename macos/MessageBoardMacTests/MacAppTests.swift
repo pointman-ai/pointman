@@ -1013,7 +1013,7 @@ final class SidebarFoldTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1300, height: 800),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         let nav = Navigator()
-        nav.sidebar = .inbox
+        nav.openList(.inbox)                    // the Inbox is a panel's list now, not a sidebar place
         window.contentViewController = NSHostingController(rootView: BoardSplitView()
             .environment(AppModel()).environment(nav).lookScheme())
         window.setContentSize(NSSize(width: 1300, height: 800))
@@ -1030,7 +1030,7 @@ final class SidebarFoldTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 1300, height: 800),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         let nav = Navigator()
-        nav.sidebar = .inbox
+        nav.openList(.inbox)                    // the Inbox is a panel's list now, not a sidebar place
         nav.thread = 649
         window.contentViewController = NSHostingController(rootView: BoardSplitView()
             .environment(AppModel()).environment(nav).lookScheme())
@@ -1064,7 +1064,7 @@ final class SidebarFoldTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 1300, height: 900),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         let nav = Navigator()
-        nav.sidebar = .machines
+        nav.openList(.machines)
         window.contentViewController = NSHostingController(rootView: BoardSplitView()
             .environment(AppModel()).environment(nav).lookScheme())
         window.setContentSize(NSSize(width: 1300, height: 900))
