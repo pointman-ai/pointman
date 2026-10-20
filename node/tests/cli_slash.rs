@@ -138,6 +138,7 @@ fn each_slash_command_as_you_in_the_same_words() {
         (vec!["agent", "cairn", "notes", "Ship", "on", "Fridays."], "/agent cairn notes Ship on Fridays.", None),
         (vec!["agent", "cairn", "profile", "none"], "/agent cairn profile none", None),
         (vec!["machine", "rename", "James's Mac", "studio"], "/machine rename 'James'\\''s Mac' studio", None),
+        (vec!["secrets", "get", "DEER_API_KEY", "--thread", "812"], "/secrets get DEER_API_KEY", Some("thr_812")),
     ];
     let mut answers = vec![];
     for (i, _) in cases.iter().enumerate() {
@@ -188,6 +189,8 @@ fn what_core_or_the_words_turn_down() {
         (&["agent", "cairn", "add"], "add <extension>"),
         (&["agent", "cairn", "grant", "x"], "invalid value 'grant'"),
         (&["machine", "rename", "old"], "<NEW>"),
+        (&["secrets", "get", "DEER_API_KEY"], "--thread"),
+        (&["secrets", "get", "--thread", "812"], "<NAME>"),
     ] {
         let out = pointman(&dir, args);
         assert!(!out.status.success(), "{args:?}");

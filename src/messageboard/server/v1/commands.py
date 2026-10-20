@@ -434,11 +434,13 @@ def ext(x: Call, given: list[str]) -> str:
 
 
 def secrets(request: Request, c: sqlite3.Connection, w: Workspace, p, text: str, root) -> CommandResult:
-    """/secrets: allow, disallow and a sealed add post in a thread when there is one (secret_access.run), and the
-    rest answer you. A value is never taken (secret_access.parse refuses it)."""
+    """/secrets: allow, disallow, a sealed add and get post in a thread when there is one (secret_access.run), and the
+    rest answer you; get only goes in one. A value is never taken (secret_access.parse refuses it)."""
     action, name, rest = secret_access.parse(text)
-    if action in ("allow", "disallow", "add") and root is not None:
+    if action in ("allow", "disallow", "add", "get") and root is not None:
         return posted(request, c, w, p, text, root, "secrets")
+    if action == "get":
+        raise Usage(secret_access.IN_A_THREAD)
     if action == "list":
         rows = [f"- **{s.name}** v{s.version or '?'} · for {', '.join('@' + a for a in s.access) or 'nobody'}"
                 + (f" · on {', '.join(s.machines)}" if s.machines else "") + (" · expired" if s.expired else "")
