@@ -518,28 +518,137 @@ struct SwipeToDone: ViewModifier {
                 }
             }
             .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = max(1, $0) }
+            #if os(iOS)
+            // UIKit's pan, sideways only: a SwiftUI DragGesture here, even a simultaneous one, kept the page from
+            // scrolling under a finger on the card (James, 649 [15613])
+            .gesture(SidewaysPan(on: on) { e in
+                switch e.state {
+                case .began, .changed: dx = min(0, e.across)
+                case .ended: letGo(moved: e.across, flung: e.across + SidewaysDrag.glide(e.velocity))
+                default: withAnimation(.snappy(duration: 0.25)) { dx = 0 }
+                }
+            })
+            #else
             .simultaneousGesture(DragGesture(minimumDistance: 12)
                 .onChanged { v in
                     guard on else { return }
-                    if sideways == nil { sideways = abs(v.translation.width) > abs(v.translation.height) * 1.5 }
+                    if sideways == nil { sideways = SidewaysDrag.sideways(dx: v.translation.width, dy: v.translation.height) }
                     if sideways == true { dx = min(0, v.translation.width) }
                 }
                 .onEnded { v in
                     defer { sideways = nil }
                     guard on, sideways == true else { return }
-                    if Self.goes(moved: v.translation.width, flung: v.predictedEndTranslation.width, width: width) {
-                        withAnimation(.easeOut(duration: 0.18)) { dx = -width - 40 }
-                        Task {
-                            try? await Task.sleep(for: .milliseconds(180))
-                            done()
-                            dx = 0
-                        }
-                    } else {
-                        withAnimation(.snappy(duration: 0.25)) { dx = 0 }
-                    }
+                    letGo(moved: v.translation.width, flung: v.predictedEndTranslation.width)
                 })
+            #endif
+    }
+
+    /// Let go `moved` across, headed for `flung`: past `goes` it slides off and it's done, else it springs back.
+    private func letGo(moved: CGFloat, flung: CGFloat) {
+        if Self.goes(moved: moved, flung: flung, width: width) {
+            withAnimation(.easeOut(duration: 0.18)) { dx = -width - 40 }
+            Task {
+                try? await Task.sleep(for: .milliseconds(180))
+                done()
+                dx = 0
+            }
+        } else {
+            withAnimation(.snappy(duration: 0.25)) { dx = 0 }
+        }
     }
 }
+
+/// SwipeToDone's drag, on both: which way it goes and how far a fling carries it.
+enum SidewaysDrag {
+    /// Decided once a drag is 10 points long (nil before): sideways when it's half again as far across as up or down.
+    static func sideways(dx: CGFloat, dy: CGFloat) -> Bool? {
+        guard hypot(dx, dy) >= 10 else { return nil }
+        return abs(dx) > abs(dy) * 1.5
+    }
+
+    /// How much further a fling at `velocity` (points a second) carries past where it's let go, slowing as a scroll
+    /// view does (UIKit's normal rate, 0.998 a millisecond): what SwiftUI's predicted end adds.
+    static func glide(_ velocity: CGFloat) -> CGFloat {
+        let rate: CGFloat = 0.998
+        return velocity / 1000 * rate / (1 - rate)
+    }
+}
+
+#if os(iOS)
+/// UIKit's pan on a card in a scroll view, sideways only: it fails as soon as a drag heads up or down, so the
+/// page's own pan has every vertical drag, wherever it starts; a sideways one runs beside the page's, as the
+/// SwiftUI drag did.
+struct SidewaysPan: UIGestureRecognizerRepresentable {
+    struct Event {
+        var state: UIGestureRecognizer.State
+        /// across since the touch came down, and how fast (points a second), leftwards negative
+        var across: CGFloat
+        var velocity: CGFloat
+    }
+
+    let on: Bool
+    let changed: (Event) -> Void
+
+    /// The recognizer decides for itself, not through a delegate: SwiftUI keeps the delegate for its own.
+    final class Recognizer: UIPanGestureRecognizer {
+        var on = true
+        private(set) var start: CGPoint?
+
+        override func touchesBegan(_ touches: Set<UITouch>, with event: UIEvent) {
+            guard on else {
+                state = .failed                              // at once, so nothing waits on it
+                return
+            }
+            if start == nil { start = touches.first?.location(in: view) }
+            super.touchesBegan(touches, with: event)
+        }
+
+        override func touchesMoved(_ touches: Set<UITouch>, with event: UIEvent) {
+            if state == .possible, let start, let at = touches.first?.location(in: view) {
+                switch SidewaysDrag.sideways(dx: at.x - start.x, dy: at.y - start.y) {
+                case nil: return                             // too short to tell: not begun yet
+                case false?:
+                    state = .failed                          // up or down: the page's
+                    return
+                case true?: break
+                }
+            }
+            super.touchesMoved(touches, with: event)
+        }
+
+        override func reset() {
+            super.reset()
+            start = nil
+        }
+
+        /// A sideways drag goes on beside the page's own pan, as the SwiftUI drag did: neither stops the other.
+        override func canPrevent(_ other: UIGestureRecognizer) -> Bool {
+            other.view is UIScrollView ? false : super.canPrevent(other)
+        }
+
+        override func canBePrevented(by other: UIGestureRecognizer) -> Bool {
+            other.view is UIScrollView ? false : super.canBePrevented(by: other)
+        }
+    }
+
+    func makeUIGestureRecognizer(context: Context) -> Recognizer {
+        let recognizer = Recognizer()
+        recognizer.maximumNumberOfTouches = 1
+        recognizer.on = on
+        return recognizer
+    }
+
+    func updateUIGestureRecognizer(_ recognizer: Recognizer, context: Context) {
+        recognizer.on = on
+    }
+
+    func handleUIGestureRecognizerAction(_ recognizer: Recognizer, context: Context) {
+        let at = recognizer.location(in: recognizer.view)
+        changed(Event(state: recognizer.state, across: recognizer.start.map { at.x - $0.x } ?? 0,
+                      velocity: recognizer.velocity(in: recognizer.view).x))
+    }
+}
+#endif
 
 /// One result done today, on one line: the agent's face, what it did, and when. A `lines` list's item.
 struct TodayDoneRow: View {
