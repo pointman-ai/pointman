@@ -226,9 +226,19 @@ fn size(mb: f64) -> String {
     }
 }
 
+/// The kinds gc collects, in the order they're said: (kind, heading, what one is).
+const GC_KINDS: [(&str, &str, &str); 5] = [
+    ("builds", "Builds", "build folder(s)"),
+    ("worktrees", "Worktrees", "worktree(s)"),
+    ("simulators", "Simulators", "simulator(s)"),
+    ("scratch", "Sessions' scratch", "scratch folder(s)"),
+    ("processes", "Processes", "process(es)"),
+];
+
 /// `pointman gc [--dry-run]` (James, thread 4555 [10021]): the node's garbage collection now, as it runs every
-/// 6 hours (gc.rs): what agents left behind, and builds in their worktrees untouched for a day. With
-/// `dry_run`, what it would stop and remove, with sizes.
+/// 6 hours (gc.rs): what agents left behind, despawned agents' worktrees, builds and simulators (MB-408), and
+/// `uv cache prune`. With `dry_run`, what it would collect, per kind with how many and their size, then each with
+/// why, and the worktrees it keeps.
 pub fn gc(dry_run: bool, node: &dyn Node, out: &mut dyn Write) -> Result<()> {
     let v = node.ask(&json!({"op": "node.gc", "dry_run": dry_run})).map_err(|e| match e.to_string() {
         s if s.contains("no op \"node.gc") => {
@@ -237,22 +247,50 @@ pub fn gc(dry_run: bool, node: &dyn Node, out: &mut dyn Write) -> Result<()> {
         _ => e,
     })?;
     let plan = v["plan"].as_array().cloned().unwrap_or_default();
-    let (stops, removes): (Vec<&Value>, Vec<&Value>) = plan.iter().partition(|c| c.get("stop").is_some());
+    // (a node from before MB-408 says no kinds: its stops are processes, the rest builds)
+    let kind = |c: &Value| c["kind"].as_str().unwrap_or(if c.get("stop").is_some() { "processes" } else { "builds" }).to_string();
+    let kept = plan.iter().filter(|c| c.get("keep").is_some()).count();
+    if v["despawned_known"] == json!(false) {
+        writeln!(out, "Core didn't say who's despawned, so nothing goes for being a despawned agent's.")?;
+    }
     if dry_run {
         if plan.is_empty() {
             writeln!(out, "Nothing to collect.")?;
-            return Ok(());
+        } else {
+            let mb: f64 = plan.iter().filter(|c| c.get("keep").is_none()).filter_map(|c| c["mb"].as_f64()).sum();
+            writeln!(out, "Would collect {} in all:", size(mb))?;
+            for (k, _, what) in GC_KINDS {
+                let of: Vec<&Value> = plan.iter().filter(|c| kind(*c) == k).collect();
+                let going: Vec<&&Value> = of.iter().filter(|c| c.get("keep").is_none()).collect();
+                let kept = of.len() - going.len();
+                if of.is_empty() {
+                    continue;
+                }
+                let mb: f64 = going.iter().filter_map(|c| c["mb"].as_f64()).sum();
+                let kept = if kept > 0 { format!(", and {kept} kept") } else { String::new() };
+                writeln!(out, "  {} {what}, {}{kept}", going.len(), size(mb))?;
+            }
+            for (k, heading, _) in GC_KINDS {
+                let of: Vec<&Value> = plan.iter().filter(|c| kind(*c) == k).collect();
+                if !of.is_empty() {
+                    writeln!(out, "{heading}:")?;
+                }
+                for c in of {
+                    let (why, mb) = (field(c, "why"), size(c["mb"].as_f64().unwrap_or(0.0)));
+                    if let Some(name) = c["stop"].as_str() {
+                        writeln!(out, "  stop {name} ({}, {mb}): {why}", c["pid"].as_i64().unwrap_or(0))?;
+                    } else if let Some(path) = c["keep"].as_str() {
+                        writeln!(out, "  keep {path}: {why}")?;
+                    } else if let Some(name) = c["delete"].as_str() {
+                        writeln!(out, "  delete {name} ({}, {mb}): {why}", field(c, "udid"))?;
+                    } else {
+                        writeln!(out, "  remove {} ({mb}): {why}", c["remove"].as_str().unwrap_or("?"))?;
+                    }
+                }
+            }
         }
-        let mb: f64 = plan.iter().filter_map(|c| c["mb"].as_f64()).sum();
-        let (n, m) = (stops.len(), removes.len());
-        writeln!(out, "Would stop {n} process(es) and remove {m} folder(s), {} in all:", size(mb))?;
-        for c in &stops {
-            let (name, pid) = (c["stop"].as_str().unwrap_or("?"), c["pid"].as_i64().unwrap_or(0));
-            writeln!(out, "  stop {name} ({pid}, {}): {}", size(c["mb"].as_f64().unwrap_or(0.0)), field(c, "why"))?;
-        }
-        for c in &removes {
-            let path = c["remove"].as_str().unwrap_or("?");
-            writeln!(out, "  remove {path} ({}): {}", size(c["mb"].as_f64().unwrap_or(0.0)), field(c, "why"))?;
+        if v["uv"].is_string() {
+            writeln!(out, "Then `uv cache prune`.")?;
         }
         writeln!(out, "Dry run: nothing changed.")?;
         return Ok(());
@@ -260,17 +298,32 @@ pub fn gc(dry_run: bool, node: &dyn Node, out: &mut dyn Write) -> Result<()> {
     let (stopped, removed) = (v["stopped"].as_u64().unwrap_or(0), v["removed"].as_u64().unwrap_or(0));
     if plan.is_empty() {
         writeln!(out, "Nothing to collect.")?;
-        return Ok(());
+    } else if v["kinds"].is_object() {
+        let mut parts = vec![];
+        for (k, _, what) in GC_KINDS.iter().filter(|(k, ..)| *k != "processes") {
+            if let Some(n) = v["kinds"][k]["n"].as_u64() {
+                parts.push(format!("{n} {what} ({})", size(v["kinds"][k]["mb"].as_f64().unwrap_or(0.0))));
+            }
+        }
+        let removed = if parts.is_empty() { "nothing".to_string() } else { parts.join(", ") };
+        writeln!(out, "Removed {removed}; stopped {stopped} process(es) ({}).", size(v["stopped_mb"].as_f64().unwrap_or(0.0)))?;
+    } else {
+        writeln!(
+            out,
+            "Stopped {stopped} process(es) ({}) and removed {removed} folder(s) ({}).",
+            size(v["stopped_mb"].as_f64().unwrap_or(0.0)),
+            size(v["removed_mb"].as_f64().unwrap_or(0.0))
+        )?;
     }
-    writeln!(
-        out,
-        "Stopped {stopped} process(es) ({}) and removed {removed} folder(s) ({}).",
-        size(v["stopped_mb"].as_f64().unwrap_or(0.0)),
-        size(v["removed_mb"].as_f64().unwrap_or(0.0))
-    )?;
-    let left = plan.len() as u64 - stopped - removed;
+    if kept > 0 {
+        writeln!(out, "{kept} worktree(s) kept, with work in them or in use: `pointman gc --dry-run` says why.")?;
+    }
+    let left = ((plan.len() - kept) as u64).saturating_sub(stopped + removed);
     if left > 0 {
         writeln!(out, "{left} left: in use or changed since it looked. The node's log says why.")?;
+    }
+    if let Some(uv) = v["uv"].as_str() {
+        writeln!(out, "uv cache prune: {uv}")?;
     }
     Ok(())
 }
@@ -1324,32 +1377,54 @@ mod tests {
     #[test]
     fn gc_says_what_it_would_collect_and_what_it_did() {
         let plan = json!([
-            {"stop": "postgres", "pid": 50, "mb": 2.0, "why": "left running by a session that has gone"},
-            {"remove": "/Users/j/Documents/mb-x/node/target", "mb": 9216.0, "why": "build output untouched 1 day"},
-            {"remove": "/tmp/claude-501/p/aaaa", "mb": 3.0, "why": "a gone session's, untouched 3 days"},
+            {"kind": "processes", "stop": "postgres", "pid": 50, "mb": 2.0, "why": "left running by a session that has gone"},
+            {"kind": "worktrees", "remove": "/Users/j/Documents/mb-helper", "mb": 1024.0,
+             "why": "@helper's, despawned: committed and pushed, untouched 2 h"},
+            {"kind": "worktrees", "keep": "/Users/j/Documents/mb-dirty", "why": "@dirty's, despawned, but uncommitted work"},
+            {"kind": "builds", "remove": "/Users/j/Documents/mb-x/node/target", "mb": 9216.0, "why": "build output untouched 1 day"},
+            {"kind": "simulators", "delete": "helper iPhone 17 Pro", "udid": "U1", "mb": 2048.0,
+             "why": "@helper's, despawned, shut down"},
+            {"kind": "scratch", "remove": "/tmp/claude-501/p/aaaa", "mb": 3.0, "why": "a gone session's, untouched 3 days"},
         ]);
-        let n = Collector(json!({"ok": true, "plan": plan, "stopped": 1, "stopped_mb": 2.0, "removed": 1,
-                                 "removed_mb": 9216.0}));
+        let n = Collector(json!({"ok": true, "plan": plan, "despawned_known": true, "stopped": 1, "stopped_mb": 2.0,
+                                 "removed": 3, "removed_mb": 12288.0, "uv": "Removed 12 files (1.0MiB)",
+                                 "kinds": {"builds": {"n": 1, "mb": 9216.0}, "worktrees": {"n": 1, "mb": 1024.0},
+                                           "simulators": {"n": 1, "mb": 2048.0}, "processes": {"n": 1, "mb": 2.0}}}));
         let run = |dry: bool, n: &Collector| {
             let mut out = Vec::new();
             gc(dry, n, &mut out).unwrap();
             String::from_utf8(out).unwrap()
         };
+        let mut dry = n.0.clone();
+        dry["uv"] = json!("uv cache prune");
         assert_eq!(
-            run(true, &n),
-            "Would stop 1 process(es) and remove 2 folder(s), 9.0 GB in all:\n  stop postgres (50, 2 MB): left running by a \
-             session that has gone\n  remove /Users/j/Documents/mb-x/node/target (9.0 GB): build output untouched 1 day\n  \
-             remove /tmp/claude-501/p/aaaa (3 MB): a gone session's, untouched 3 days\nDry run: nothing changed.\n"
+            run(true, &Collector(dry)),
+            "Would collect 12.0 GB in all:\n  1 build folder(s), 9.0 GB\n  1 worktree(s), 1.0 GB, and 1 kept\n  \
+             1 simulator(s), 2.0 GB\n  1 scratch folder(s), 3 MB\n  1 process(es), 2 MB\nBuilds:\n  \
+             remove /Users/j/Documents/mb-x/node/target (9.0 GB): build output untouched 1 day\nWorktrees:\n  \
+             remove /Users/j/Documents/mb-helper (1.0 GB): @helper's, despawned: committed and pushed, untouched 2 h\n  \
+             keep /Users/j/Documents/mb-dirty: @dirty's, despawned, but uncommitted work\nSimulators:\n  \
+             delete helper iPhone 17 Pro (U1, 2.0 GB): @helper's, despawned, shut down\nSessions' scratch:\n  \
+             remove /tmp/claude-501/p/aaaa (3 MB): a gone session's, untouched 3 days\nProcesses:\n  \
+             stop postgres (50, 2 MB): left running by a session that has gone\nThen `uv cache prune`.\n\
+             Dry run: nothing changed.\n"
         );
-        // one of the three was in use by the time it was removed: said, with where to look
+        // the scratch folder was in use by the time it was removed: said, with where to look
         assert_eq!(
             run(false, &n),
-            "Stopped 1 process(es) (2 MB) and removed 1 folder(s) (9.0 GB).\n1 left: in use or changed since it looked. \
-             The node's log says why.\n"
+            "Removed 1 build folder(s) (9.0 GB), 1 worktree(s) (1.0 GB), 1 simulator(s) (2.0 GB); stopped 1 process(es) \
+             (2 MB).\n1 worktree(s) kept, with work in them or in use: `pointman gc --dry-run` says why.\n1 left: in use \
+             or changed since it looked. The node's log says why.\nuv cache prune: Removed 12 files (1.0MiB)\n"
         );
-        let none = Collector(json!({"ok": true, "plan": [], "stopped": 0, "removed": 0}));
-        assert_eq!(run(true, &none), "Nothing to collect.\n");
-        assert_eq!(run(false, &none), "Nothing to collect.\n");
+        let none = Collector(json!({"ok": true, "plan": [], "stopped": 0, "removed": 0, "despawned_known": false}));
+        let unknown = "Core didn't say who's despawned, so nothing goes for being a despawned agent's.\n";
+        assert_eq!(run(true, &none), format!("{unknown}Nothing to collect.\nDry run: nothing changed.\n"));
+        assert_eq!(run(false, &none), format!("{unknown}Nothing to collect.\n"));
+        // a node from before MB-408: no kinds, its stops processes and the rest builds
+        let old = Collector(json!({"ok": true, "stopped": 0, "removed": 1, "removed_mb": 9216.0, "plan": [
+            {"remove": "/Users/j/Documents/mb-x/node/target", "mb": 9216.0, "why": "build output untouched 1 day"}]}));
+        assert!(run(true, &old).starts_with("Would collect 9.0 GB in all:\n  1 build folder(s), 9.0 GB\nBuilds:\n"));
+        assert_eq!(run(false, &old), "Stopped 0 process(es) (0 MB) and removed 1 folder(s) (9.0 GB).\n");
     }
 
     // ------------------------------------------------------------ agents restart

@@ -507,19 +507,48 @@ impl Reports {
     async fn collect(self: Arc<Self>) {
         tokio::time::sleep(Duration::from_secs(300)).await;
         loop {
-            let me = self.clone();
-            let _ = tokio::task::spawn_blocking(move || me.gc(false)).await;
+            let (me, said) = (self.clone(), self.roster().await);
+            let _ = tokio::task::spawn_blocking(move || me.gc(false, said)).await;
             tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
         }
     }
 
+    /// Core's word on who's live and who's despawned in this machine's workspace (`GET /v1/node/agents`, MB-408),
+    /// for [`Reports::gc`]; None while it can't say, and then nothing goes for being a despawned agent's.
+    pub async fn roster(&self) -> Option<Value> {
+        let query = Map::from_iter([("machine".to_string(), json!(self.machine))]);
+        let call = self.stream.call("GET", "/v1/node/agents", &query, &BTreeMap::new(), None);
+        match tokio::time::timeout(Duration::from_secs(30), call).await {
+            Ok(Ok(r)) if r.status == 200 => r.body.and_then(|b| serde_json::from_str(b.get()).ok()),
+            Ok(Ok(r)) => {
+                warn!("gc: core answered {} when asked who's despawned", r.status);
+                None
+            }
+            Ok(Err(e)) => {
+                warn!("gc: core didn't say who's despawned: {e:?}");
+                None
+            }
+            Err(_) => {
+                warn!("gc: core didn't say who's despawned within 30 s");
+                None
+            }
+        }
+    }
+
     /// One garbage collection now, as the 6-hourly one (`pointman gc`): what it stopped and removed, or with
-    /// `dry_run` what it would, each with its size and why. Blocks: it reads the disk and the processes.
-    pub fn gc(&self, dry_run: bool) -> Value {
-        let mut keep: std::collections::HashSet<String> =
-            self.agents.as_ref().map(|a| a()).unwrap_or_default().into_keys().collect();
+    /// `dry_run` what it would, each with its kind, size and why, and the worktrees it keeps. `said` is core's
+    /// word on who's despawned ([`Reports::roster`]). Blocks: it reads the disk and the processes.
+    pub fn gc(&self, dry_run: bool, said: Option<Value>) -> Value {
+        use crate::gc::{Collect, Look};
+        let by_session = self.agents.as_ref().map(|a| a()).unwrap_or_default();
+        let mut keep: std::collections::HashSet<String> = by_session.keys().cloned().collect();
         let live = live_sessions(&self.registry, &self.claude_json, &self.skip);
         keep.extend(live.iter().filter_map(|s| s["session_id"].as_str().map(String::from)));
+        // this node's own agents are live whatever core says
+        let local = agents(&self.wake_toml, &self.agents_dir).into_iter().chain(by_session.into_values());
+        let roster = said.as_ref().and_then(|v| crate::gc::Roster::from_core(v, local));
+        let told = roster.is_some();
+        let roster = roster.unwrap_or_default();
         let tmp = PathBuf::from("/tmp").canonicalize().unwrap_or_else(|_| PathBuf::from("/tmp"));
         let scratch = crate::footprint::claude_tmp();
         // and agents' worktrees: in the repositories they run in (wake.toml's agents, the sessions open, ~/agents)
@@ -528,46 +557,67 @@ impl Reports {
             .unwrap_or_default();
         folders.extend(live.iter().filter_map(|s| s["cwd"].as_str()).map(PathBuf::from));
         folders.push(crate::config::expand(Path::new(crate::wakes::AGENTS_HOME)));
-        let worktrees = crate::gc::worktree_roots(&crate::gc::checkouts(&folders));
-        let plan = crate::gc::plan(
-            &crate::footprint::processes(),
-            &scratch,
-            std::slice::from_ref(&tmp),
-            &worktrees,
-            &keep,
-            SystemTime::now(),
-        );
-        let roots: Vec<PathBuf> = std::iter::once(tmp).chain(worktrees).collect();
+        let places = crate::gc::places(&crate::gc::checkouts(&folders));
+        let xcrun = PathBuf::from("/usr/bin/xcrun");
+        let sims = if cfg!(target_os = "macos") && !roster.despawned.is_empty() {
+            crate::gc::simulators(&xcrun)
+        } else {
+            vec![]
+        };
+        // build output may go from the scratch folders, /tmp, agents' worktrees, and the folders beside them
+        let mut builds: Vec<PathBuf> = vec![scratch.clone(), tmp.clone()];
+        builds.extend(places.roots.iter().cloned());
+        builds.extend(places.beside.iter().filter_map(|b| b.parent().map(Path::to_path_buf)));
+        builds.sort();
+        builds.dedup();
+        let bounds = crate::gc::Bounds { scratch: scratch.clone(), builds, xcrun };
+        let look = Look { procs: crate::footprint::processes(), scratch, tmp: vec![tmp], places, keep, roster, sims };
+        let plan = crate::gc::plan(&look, SystemTime::now());
+        // sizes when they're only said (removing measures them)
+        let mb = |p: &Path| if dry_run { crate::footprint::size_mb(p, crate::footprint::SIZE_CAP).0 } else { 0.0 };
         let items: Vec<Value> = plan
             .iter()
-            .map(|c| match c {
-                crate::gc::Collect::Stop { pid, name, mb, why } => {
-                    json!({"stop": name, "pid": pid, "mb": mb, "why": why})
-                }
-                crate::gc::Collect::Remove { path, why } => {
-                    // its size when it's only said (removing measures it)
-                    let mb = if dry_run { crate::footprint::size_mb(path, crate::footprint::SIZE_CAP).0 } else { 0.0 };
-                    json!({"remove": path, "mb": mb, "why": why})
-                }
+            .map(|c| {
+                let mut v = match c {
+                    Collect::Stop { pid, name, mb, why } => json!({"stop": name, "pid": pid, "mb": mb, "why": why}),
+                    Collect::Scratch { path, why } | Collect::Build { path, why } | Collect::Worktree { path, why, .. } => {
+                        json!({"remove": path, "mb": mb(path), "why": why})
+                    }
+                    Collect::Keep { path, why } => json!({"keep": path, "why": why}),
+                    Collect::Simulator { udid, name, mb, why } => {
+                        json!({"delete": name, "udid": udid, "mb": mb, "why": why})
+                    }
+                };
+                v["kind"] = json!(c.kind());
+                v
             })
             .collect();
+        let uv = crate::config::find_uv();
         if dry_run {
-            return json!({"ok": true, "dry_run": true, "plan": items});
+            return json!({"ok": true, "dry_run": true, "plan": items, "despawned_known": told,
+                          "uv": uv.map(|_| "uv cache prune")});
         }
-        let done = crate::gc::act(
-            &plan,
-            &crate::footprint::processes(),
-            &[std::iter::once(scratch).collect(), roots].concat(),
-        );
+        let done = crate::gc::act(&plan, &crate::footprint::processes(), &bounds, SystemTime::now());
+        let pruned = uv.map(|uv| match crate::gc::prune_uv(&uv) {
+            Ok(said) => said,
+            Err(e) => {
+                warn!("gc: uv cache prune: {e}");
+                format!("failed: {e}")
+            }
+        });
         info!(
-            "gc: stopped {} process(es) ({:.0} MB) and removed {} folder(s) ({:.1} GB)",
+            "gc: stopped {} process(es) ({:.0} MB) and removed {} folder(s) and simulator(s) ({:.1} GB); uv: {}",
             done.stopped,
             done.stopped_mb,
             done.removed,
-            done.removed_mb / 1024.0
+            done.removed_mb / 1024.0,
+            pruned.as_deref().unwrap_or("there's no uv here")
         );
-        json!({"ok": true, "dry_run": false, "plan": items, "stopped": done.stopped, "stopped_mb": done.stopped_mb,
-               "removed": done.removed, "removed_mb": done.removed_mb})
+        let kinds: Map<String, Value> =
+            done.kinds.iter().map(|(k, (n, mb))| (k.to_string(), json!({"n": n, "mb": mb}))).collect();
+        json!({"ok": true, "dry_run": false, "plan": items, "despawned_known": told, "stopped": done.stopped,
+               "stopped_mb": done.stopped_mb, "removed": done.removed, "removed_mb": done.removed_mb, "kinds": kinds,
+               "uv": pruned})
     }
 
     async fn metrics(self: Arc<Self>) {

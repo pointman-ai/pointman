@@ -615,6 +615,27 @@ def owners_job(c: sqlite3.Connection, job: sqlite3.Row, doing: str) -> Workspace
     return Workspace(ws["id"], ws["slug"], ws["name"], ws["role"])
 
 
+@router.get("/node/agents", include_in_schema=False)
+def node_agents(machine: str = Query(min_length=1, max_length=64), p=Depends(caller),
+                c: sqlite3.Connection = Depends(conn)) -> dict:
+    """The agents of the machine's workspace by handle, live and despawned (with when), for its node's garbage
+    collection (gc.rs, MB-408): what a despawned agent left on the machine (its worktrees, builds and simulators)
+    goes, and a live one's never does. Only with a node's token, for its own machine's workspace."""
+    if not node_binding.is_node(p):
+        raise ApiError(403, "forbidden", "this is a node's, with its node's token")
+    machine = sessions.clean_machine(machine)
+    try:
+        node_binding.check(c, p, machine)
+    except node_binding.Mismatch as e:
+        raise ApiError(403, "forbidden", str(e)) from None
+    rows = c.execute("""SELECT m.handle, m.despawned_at FROM members m JOIN workspace_members w ON w.member_id = m.id
+                        WHERE w.workspace_id = ? AND m.kind = 'agent' ORDER BY m.handle""",
+                     (node_binding.workspace_of_machine(c, machine),)).fetchall()
+    return {"live": [r["handle"] for r in rows if r["despawned_at"] is None],
+            "despawned": [{"handle": r["handle"], "at": iso(r["despawned_at"])} for r in rows
+                          if r["despawned_at"] is not None]}
+
+
 @router.get("/node/agents/{handle}", include_in_schema=False)
 def node_agent(handle: str, machine: str = Query(min_length=1, max_length=64), p=Depends(caller),
                c: sqlite3.Connection = Depends(conn)) -> dict:

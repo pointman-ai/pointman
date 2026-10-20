@@ -63,13 +63,56 @@ What it collects:
   on 14 October those held about 130 GB, and mac-m4's disk ran out). Agents' worktrees are the linked
   worktrees of the git repositories agents run in: wake.toml's agents' folders, the open sessions' and
   `~/agents` (there's no list of folders since James, thread 649 [12181]). A repository's own checkout is
-  never one, so its builds stay.
+  never one, so its builds stay;
+- build folders right beside those worktrees (a `CARGO_TARGET_DIR` such as `~/Documents/mb-nodemove-target2`,
+  or a `.noindex` folder that is Xcode's DerivedData itself): untouched for a day, or for 2 hours when the
+  folder's name has a despawned agent's handle in it as a whole word (MB-408: on 20 October these were 29 of
+  the 32 GB cleared by hand). A build's own folder is its worktree, not its target, so only how long it's been
+  untouched guards one in use;
+- **a despawned agent's worktree** (MB-408). Whose it is: its branch's first part (`relayguard/guards` is
+  @relayguard's), or else its folder's name (`mb-<handle>`). It goes only when all of these hold: that agent is
+  despawned, and neither name is a live agent's; `git status --porcelain` is empty (untracked files count as
+  work); its HEAD is on a remote branch (`git branch -r --contains HEAD`); it's untouched for 2 hours, its files
+  and its git folder (a commit, a checkout); it isn't locked; and no process works in it. It goes with `git
+  worktree remove`, never forced, then `git worktree prune`; its branch stays. Otherwise it stays and is listed
+  as kept, saying why (uncommitted work, unpushed commits, in use, touched lately);
+- **a despawned agent's simulators** (macOS): shut down, with its handle as a whole word in their name, and not
+  a live agent's too (`xcrun simctl delete <udid>`). A word of the device's own type doesn't count, so an agent
+  called `pro` isn't every iPhone 17 Pro;
+- **uv's cache:** `uv cache prune` once a run, with the node's own uv (uv.rs), waiting at most 10 minutes for
+  other uv processes to be done with it.
+
+Who's live and who's despawned is core's to say: `GET /v1/node/agents?machine=` (with the node's token, for its
+own machine's workspace) answers `{"live": [handles], "despawned": [{"handle", "at"}]}`. The node's own agents
+(wake.toml's, its token files, its sessions') count as live whatever it says. While core can't say, nothing goes
+for being a despawned agent's.
 
 A folder goes only while it's a real one (never a link) inside one of those places, and never one of them
-itself. Source, git folders and the worktrees themselves aren't touched: only the builds in them.
+itself; build output only while it's still build output. Each thing is checked again just before it goes: a
+worktree against everything that let it go, a simulator that it's still that one and shut down. Never
+anything in `~/Library/Containers` (said from the path alone: a look there can hang on macOS's privacy checks),
+a repository's own checkout, a live agent's worktree, or people's files: only build output, worktrees and
+scratch folders.
 
-**`pointman gc [--dry-run]`** runs it now, through the node's socket (`node.gc`): with `--dry-run` it lists
-what it would stop and remove, each with its size and why, and changes nothing.
+**`pointman gc [--dry-run]`** runs it now, through the node's socket (`node.gc`): with `--dry-run` it says
+what it would collect per kind (builds, worktrees, simulators, sessions' scratch, processes), how many and
+their size, then each with why, the worktrees it keeps among them, and changes nothing:
+
+```
+Would collect 12.0 GB in all:
+  1 build folder(s), 9.0 GB
+  1 worktree(s), 1.0 GB, and 1 kept
+  1 simulator(s), 2.0 GB
+Builds:
+  remove /Users/j/Documents/mb-nodemove-target2 (9.0 GB): build output of @nodemove's, despawned, untouched 2 h
+Worktrees:
+  remove /Users/j/Documents/mb-helper (1.0 GB): @helper's, despawned: committed and pushed, untouched 2 h
+  keep /Users/j/Documents/mb-dirty: @dirty's, despawned, but uncommitted work
+Simulators:
+  delete helper iPhone 17 Pro (651D…, 2.0 GB): @helper's, despawned, shut down
+Then `uv cache prune`.
+Dry run: nothing changed.
+```
 
 Still to come:
 
@@ -78,7 +121,6 @@ Still to come:
 - **A session's leftover processes:** a process attributed to a session that has gone, or one with no
   terminal whose parent is launchd or init and that has used no CPU for an hour, is stopped. An agent can
   keep one for longer (`pointman keep <pid> 2h`).
-- **A worktree itself** goes only with its agent.
 - **Simulators** not booted for a day are erased (they keep their names), and booted ones with no
   `xcodebuild` or `simctl` using them for 30 minutes are shut down.
 - **Disk low** (under 10% or 50 GB free): the oldest build output goes first, then caches untouched for a
