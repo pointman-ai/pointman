@@ -51,9 +51,11 @@ enum PanelKeys {
                 if let panels = navigator?()?.panels, panels.showingKeys { panels.showingKeys = false }
             }
         }
+        // not while a page is open over the panels (a file, a profile): its clicks are its own. Focusing the panel it covers
+        // there put that panel's thread in the Navigator, which closed the page (James, 1018 [15386]: Play on an audio file)
         NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]) { event in
-            guard let panels = nav()?.panels, !panels.isSingle, isMain(event.window) else { return event }
-            if let hit = panel(at: event.locationInWindow, in: event.window) { panels.focus(hit) }
+            guard let nav = nav(), nav.detailPath.isEmpty, !nav.panels.isSingle, isMain(event.window) else { return event }
+            if let hit = panel(at: event.locationInWindow, in: event.window) { nav.panels.focus(hit) }
             return event
         }
         HeaderPassThrough.install()
