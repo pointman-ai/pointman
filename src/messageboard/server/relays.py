@@ -13,7 +13,10 @@ were.
 A core with RELAY_WATCH on (ours: whoever runs it is told) watches each relay (`Watch`): its `/healthz` every minute,
 and after DOWN_AFTER failed looks in a row, a Needs you record for the person who runs this core (db.owner_member),
 cleared when it answers again (PFE-32: "monitor it with an alert"). A relay down means nodes and apps that can't reach
-each other directly lose their path. A cell's core leaves it off: its owner can do nothing about our relays."""
+each other directly lose their path. And the relays' bytes, hourly (`GET /v1/relay/usage`, which the relays report to
+the cloud): past RELAY_MONTH_ALERT_GB sent this month or RELAY_DAY_ALERT_GB today, across every relay, another
+record, cleared when they're back under (PFE-41: their traffic is billed per TB). A cell's core leaves it off: its
+owner can do nothing about our relays."""
 
 from __future__ import annotations
 
@@ -26,20 +29,23 @@ import urllib.error
 import urllib.request
 from urllib.parse import urlsplit
 
-from . import db, decisions, needs
+from . import db, decisions, needs, settings
 from ..env import env
 
 log = logging.getLogger(__name__)
 
 ENDPOINT_ID = re.compile(r"[0-9a-f]{64}")
 # endpoints one machine or device may hold at once (the node's own, a test node's, an older app install's): past
-# these, the oldest goes (the cloud keeps to the same, and to a few hundred a core)
+# these, the oldest goes (the cloud keeps to the same, and to 32 a core unless CLOUD_RELAY_CAPS gives it more)
 MOST_EACH = 4
 WATCH_EVERY = 60            # seconds between looks at each relay
 DOWN_AFTER = 3              # failed looks in a row before the person who runs core is told (about 3 minutes)
 LOOK_TIMEOUT = 10           # seconds a look waits for a relay's /healthz
 CLOUD_WAIT = 10             # seconds core waits for the cloud's registry
 LIST_AGE = 3600             # seconds the watch goes on the list it has before asking the cloud for it again
+USAGE_EVERY = 3600          # seconds between reads of the relays' bytes
+GB = 1000 ** 3
+BYTES_ID = "core/relays/bytes"
 
 
 class Refused(ValueError):
@@ -125,6 +131,38 @@ def _relays(answer: dict) -> list[dict]:
     return out
 
 
+def usage() -> list[dict]:
+    """Each relay's bytes today and this month (UTC), as the cloud counts them from the relays' own reports
+    (`GET /v1/relay/usage`): `[{relay, today: {sent, recv}, month: {sent, recv}, since}]`, `since` the first day this
+    month it counted. Refused (502) when the cloud doesn't answer."""
+    answer = _cloud("GET", "/v1/relay/usage")
+    listed = answer.get("relays") if isinstance(answer, dict) else None
+    out = []
+    for r in listed if isinstance(listed, list) else []:
+        try:
+            out.append({"relay": str(r["relay"]), "since": r.get("since"),
+                        **{k: {"sent": int(r[k]["sent"]), "recv": int(r[k]["recv"])} for k in ("today", "month")}})
+        except (KeyError, TypeError, ValueError, AttributeError):
+            continue
+    return out
+
+
+def thresholds() -> tuple[float, float]:
+    """RELAY_MONTH_ALERT_GB and RELAY_DAY_ALERT_GB: GB (10^9 bytes) sent across every relay this month, and today,
+    past which whoever runs core is told."""
+    out = []
+    for name, value in (("RELAY_MONTH_ALERT_GB", env("RELAY_MONTH_ALERT_GB", "1000")),
+                        ("RELAY_DAY_ALERT_GB", env("RELAY_DAY_ALERT_GB", "100"))):
+        try:
+            gb = float(value.strip())
+        except ValueError:
+            gb = 0.0
+        if not gb > 0:
+            raise settings.SettingError(f"{settings.given(name)}={value!r}: GB, more than 0")
+        out.append(gb)
+    return out[0], out[1]
+
+
 def look(url: str) -> str | None:
     """One look at a relay: None when its /healthz answers 200 with status ok, else what was wrong."""
     try:
@@ -139,13 +177,17 @@ def look(url: str) -> str | None:
 
 class Watch:
     """The relays as core last saw them: failed looks in a row each, and since when. Down for DOWN_AFTER looks, a
-    Needs you record `core/relays/<host>` for the person who runs this core; up again, it's cleared. In memory, as
-    core runs one; a record left from before a restart is cleared at the relay's first good look."""
+    Needs you record `core/relays/<host>` for the person who runs this core; up again, it's cleared. And their bytes:
+    what was past its alert at the last read, and since when (`bytes_once`). In memory, as core runs one; a record
+    left from before a restart is cleared at the relay's first good look, or the first read of the bytes."""
 
-    def __init__(self, looker=look, clock=time.time):
-        self.look, self.clock = looker, clock
+    def __init__(self, looker=look, clock=time.time, reader=usage):
+        self.look, self.clock, self.read = looker, clock, reader
         self.failed: dict[str, int] = {}
         self.since: dict[str, float] = {}
+        self.read_at: float | None = None          # the last read of the bytes
+        self.over: tuple[str, ...] | None = None    # past its alert then: "month", "today"; None before a read
+        self.over_since: dict[str, float] = {}
 
     def once(self, conn, listed: list[dict]) -> list[str]:
         """One look at every relay in `listed`; what changed, for the log."""
@@ -155,8 +197,9 @@ class Watch:
             host = urlsplit(url).hostname or url
             why = self.look(url)
             if why is None:
-                if self.failed.pop(url, 0) >= DOWN_AFTER or _raised(conn, host):
-                    _clear(conn, host)
+                if self.failed.pop(url, 0) >= DOWN_AFTER or _raised(conn, _rid(host)):
+                    _clear(conn, _rid(host))
+                    log.info("relays: %s answers again", host)
                     said.append(f"{host} is back")
                 self.since.pop(url, None)
                 continue
@@ -166,6 +209,35 @@ class Watch:
                 _raise(conn, host, url, why, self.since[url])
                 said.append(f"{host} is down: {why}")
         return said
+
+    def bytes_once(self, conn) -> list[str]:
+        """The relays' bytes, once USAGE_EVERY has passed since the last read: sent across every relay past
+        RELAY_MONTH_ALERT_GB this month or RELAY_DAY_ALERT_GB today (UTC), a Needs you record `core/relays/bytes` for
+        whoever runs core, put again only when what's past changes; nothing past (a new day, a new month), cleared.
+        What changed, for the log."""
+        now = self.clock()
+        if self.read_at is not None and now - self.read_at < USAGE_EVERY:
+            return []
+        month_gb, day_gb = thresholds()
+        try:
+            used = self.read()
+        except Refused as e:
+            log.warning("relays: their bytes: %s", e)
+            return []
+        self.read_at = now
+        sent = {"month": sum(r["month"]["sent"] for r in used), "today": sum(r["today"]["sent"] for r in used)}
+        over = tuple(k for k, gb in (("month", month_gb), ("today", day_gb)) if sent[k] > gb * GB)
+        self.over_since = {k: self.over_since.get(k, now) for k in over}
+        before, self.over = self.over, over
+        if not over:
+            if before or (before is None and _raised(conn, BYTES_ID)):
+                _clear(conn, BYTES_ID)
+                return ["their bytes are back under the alerts"]
+            return []
+        if over == before:
+            return []
+        title = _raise_bytes(conn, used, over, month_gb, day_gb, self.over_since)
+        return [title]
 
 
 def _operator(conn) -> tuple[int, str, int] | None:
@@ -180,31 +252,70 @@ def _rid(host: str) -> str:
     return "core/relays/" + re.sub(r"[^A-Za-z0-9_.+-]", "-", host)[:32]
 
 
-def _raised(conn, host: str) -> bool:
-    return conn.execute("SELECT 1 FROM needs_records WHERE id = ?", (_rid(host),)).fetchone() is not None
+def _raised(conn, rid: str) -> bool:
+    return conn.execute("SELECT 1 FROM needs_records WHERE id = ?", (rid,)).fetchone() is not None
+
+
+def _put(conn, raw: dict) -> str | None:
+    """`raw` on Needs you for whoever runs this core: their handle, or None when nobody does."""
+    who = _operator(conn)
+    if who is None:
+        return None
+    _, handle, ws = who
+    with db.transaction(conn):
+        touched = needs.put_one(conn, ws, "core", {**raw, "for": [handle]}, "core")
+        decisions.refresh(conn, sorted(touched))
+    return handle
 
 
 def _raise(conn, host: str, url: str, why: str, since: float) -> None:
-    who = _operator(conn)
-    if who is None:
-        log.warning("relays: %s is down (%s), and nobody runs this core to tell", host, why)
-        return
-    _, handle, ws = who
     at = time.strftime("%H:%M UTC", time.gmtime(since))
-    raw = {"id": _rid(host), "state": "error", "app": "pointman", "title": f"Relay {host} is down",
-           "msg": f"{why}, since {at}. Nodes and apps that can't reach each other directly have no path through it "
-                  "until it's back (docs/dev/relays.md).", "for": [handle],
-           "action": {"label": "Its health", "open": url + "healthz"}}
-    with db.transaction(conn):
-        touched = needs.put_one(conn, ws, "core", raw, "core")
-        decisions.refresh(conn, sorted(touched))
-    log.warning("relays: %s is down (%s): told @%s", host, why, handle)
+    handle = _put(conn, {"id": _rid(host), "state": "error", "app": "pointman", "title": f"Relay {host} is down",
+                         "msg": f"{why}, since {at}. Nodes and apps that can't reach each other directly have no path "
+                                "through it until it's back (docs/dev/relays.md).",
+                         "action": {"label": "Its health", "open": url + "healthz"}})
+    if handle is None:
+        log.warning("relays: %s is down (%s), and nobody runs this core to tell", host, why)
+    else:
+        log.warning("relays: %s is down (%s): told @%s", host, why, handle)
 
 
-def _clear(conn, host: str) -> None:
-    rows = conn.execute("SELECT workspace_id FROM needs_records WHERE id = ?", (_rid(host),)).fetchall()
+def _size(n: int) -> str:
+    """Bytes as people read them: GB or TB, 10^9 and 10^12."""
+    if n >= 1000 * GB:
+        return f"{n / GB / 1000:.2f} TB"
+    return f"{n / GB:.1f} GB" if n < 10 * GB else f"{n / GB:.0f} GB"
+
+
+def _when(t: float) -> str:
+    g = time.gmtime(t)
+    return f"{g.tm_mday} {time.strftime('%b %H:%M UTC', g)}"
+
+
+def _raise_bytes(conn, used: list[dict], over: tuple[str, ...], month_gb: float, day_gb: float,
+                 since: dict[str, float]) -> str:
+    """The record saying which of the month's and today's sent bytes are past their alerts: how much in all and
+    from each relay, the most first, and since when. Its title."""
+    words = {"month": "this month", "today": "today"}
+    total = {k: sum(r[k]["sent"] for r in used) for k in over}
+    title = "Our relays sent " + ", ".join(f"{_size(total[k])} {words[k]}" for k in over)
+    parts = []
+    for k in over:
+        each = sorted((r for r in used if r[k]["sent"]), key=lambda r: -r[k]["sent"])
+        counted = min((r["since"] for r in used if r["since"]), default=None) if k == "month" else None
+        name, gb = ("RELAY_MONTH_ALERT_GB", month_gb) if k == "month" else ("RELAY_DAY_ALERT_GB", day_gb)
+        parts.append(f"{_size(total[k])} sent {words[k]} (UTC{f', counted from {counted}' if counted else ''}), past "
+                     f"{name} ({gb:g} GB) since {_when(since[k])}: "
+                     + ", ".join(f"{r['relay']} {_size(r[k]['sent'])}" for r in each) + ".")
+    msg = " ".join(parts) + " Each relay's included traffic and its price past that: docs/dev/relays.md."
+    handle = _put(conn, {"id": BYTES_ID, "state": "error", "app": "pointman", "title": title, "msg": msg})
+    log.warning("relays: %s%s", title, f": told @{handle}" if handle else ", and nobody runs this core to tell")
+    return title
+
+
+def _clear(conn, rid: str) -> None:
+    rows = conn.execute("SELECT workspace_id FROM needs_records WHERE id = ?", (rid,)).fetchall()
     for r in rows:
         with db.transaction(conn):
-            touched = needs.clear(conn, r["workspace_id"], _rid(host), "core")
+            touched = needs.clear(conn, r["workspace_id"], rid, "core")
             decisions.refresh(conn, sorted(touched))
-    log.info("relays: %s answers again", host)

@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from messageboard.cloud.relays import core_token
-from messageboard.server import db, relays
+from messageboard.server import db, relays, settings
 from messageboard.server.app import create_app
 from messageboard.server.v1.common import decode
 from tests.test_cloud import cloud_db, make_cloud  # noqa: F401 (fixtures)
@@ -282,3 +282,96 @@ def test_a_look_says_what_was_wrong(monkeypatch):
         raise relays.urllib.error.URLError("connection refused")
     monkeypatch.setattr(relays.urllib.request, "urlopen", refused)
     assert relays.look("https://x.example/") == "/healthz didn't answer (connection refused)"
+
+
+def report(cloud, relay: str, sent: int):
+    """A relay's counters as usage.sh reports them (its bytes received aren't what's billed)."""
+    r = cloud.client.post("/v1/relay/usage", headers={"Authorization": f"Bearer {ACCESS}"},
+                          json={"relay": relay, "sent": sent, "recv": 0})
+    assert r.status_code == 200, r.text
+
+
+def test_the_relays_bytes_past_their_alerts_are_on_needs_you_until_back_under(core, monkeypatch):
+    """PFE-41: core reads the relays' bytes from the cloud hourly. Sent across every relay past RELAY_DAY_ALERT_GB today
+    or RELAY_MONTH_ALERT_GB this month, a Needs you record `core/relays/bytes` for whoever runs core, saying how much,
+    from which relay and since when; put again only when what's past changes, and cleared when nothing is (a new day,
+    a new month), a record left from before a restart too."""
+    conn, cloud = core["conn"], core["cloud"]
+    monkeypatch.delenv("MB_RELAY_MONTH_ALERT_GB", raising=False)
+    monkeypatch.delenv("MB_RELAY_DAY_ALERT_GB", raising=False)
+    sin, ash = "sin1.relay.pointman.network", "ash1.relay.pointman.network"
+    for relay in (sin, ash):
+        report(cloud, relay, 0)                                  # where each one's counting starts
+    report(cloud, sin, 60 * relays.GB)
+    report(cloud, ash, 30 * relays.GB)
+    clock = [1792370000.0]                                       # 19 Oct 2026 00:33 UTC
+    watch = relays.Watch(clock=lambda: clock[0])
+    records = lambda: [dict(r) for r in conn.execute(  # noqa: E731
+        "SELECT id, state, title, msg, members FROM needs_records WHERE id = 'core/relays/bytes'")]
+    assert watch.bytes_once(conn) == [] and records() == [], "90 GB today: under 100"
+    assert core["calls"][-1] == ("GET", "/v1/relay/usage")
+    # past 100 GB today; not read again within the hour
+    report(cloud, sin, 120 * relays.GB)
+    calls = len(core["calls"])
+    clock[0] += relays.USAGE_EVERY - 1
+    assert watch.bytes_once(conn) == [] and len(core["calls"]) == calls, "read hourly"
+    clock[0] += 1
+    assert watch.bytes_once(conn) == ["Our relays sent 150 GB today"]
+    [rec] = records()
+    james = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+    assert rec["state"] == "error" and json.loads(rec["members"]) == [james]
+    assert rec["msg"].startswith("150 GB sent today (UTC), past RELAY_DAY_ALERT_GB (100 GB) since 19 Oct 01:33 UTC: "
+                                 f"{sin} 120 GB, {ash} 30 GB."), rec["msg"]
+    assert "docs/dev/relays.md" in rec["msg"]
+    # more, still only today's: said once
+    report(cloud, ash, 50 * relays.GB)
+    clock[0] += relays.USAGE_EVERY
+    assert watch.bytes_once(conn) == [] and records() == [rec]
+    # the month's past too (its alert set lower here): put again, with both
+    monkeypatch.setenv("MB_RELAY_MONTH_ALERT_GB", "150")
+    clock[0] += relays.USAGE_EVERY
+    assert watch.bytes_once(conn) == ["Our relays sent 170 GB this month, 170 GB today"]
+    [rec] = records()
+    assert "170 GB sent this month (UTC, counted from " in rec["msg"] and "past RELAY_MONTH_ALERT_GB (150 GB) since " \
+        "19 Oct 03:33 UTC" in rec["msg"], rec["msg"]
+    assert "past RELAY_DAY_ALERT_GB (100 GB) since 19 Oct 01:33 UTC" in rec["msg"], "since it was first past"
+    # a new month: nothing past, cleared
+    with cloud.store.connect() as c:
+        c.execute("DELETE FROM relay_usage")
+    clock[0] += relays.USAGE_EVERY
+    assert watch.bytes_once(conn) == ["their bytes are back under the alerts"] and records() == []
+    clock[0] += relays.USAGE_EVERY
+    assert watch.bytes_once(conn) == []
+    # a record left from before a restart goes at a new watch's first read
+    monkeypatch.setenv("MB_RELAY_MONTH_ALERT_GB", "0.000001")
+    report(cloud, sin, 121 * relays.GB)
+    clock[0] += relays.USAGE_EVERY
+    assert watch.bytes_once(conn) == ["Our relays sent 1.0 GB this month"] and len(records()) == 1
+    monkeypatch.delenv("MB_RELAY_MONTH_ALERT_GB")
+    assert relays.Watch().bytes_once(conn) == ["their bytes are back under the alerts"] and records() == []
+
+
+def test_the_bytes_watch_waits_out_a_cloud_that_doesn_t_answer_and_a_bad_alert_is_said(core, monkeypatch):
+    conn = core["conn"]
+
+    def down(req, timeout):
+        raise urllib.error.URLError("timed out")
+    monkeypatch.setattr(relays.urllib.request, "urlopen", down)
+    watch = relays.Watch()
+    assert watch.bytes_once(conn) == [] and watch.read_at is None, "asked again at the next pass"
+    for name, bad in (("MB_RELAY_MONTH_ALERT_GB", "lots"), ("MB_RELAY_DAY_ALERT_GB", "0")):
+        monkeypatch.setenv(name, bad)
+        with pytest.raises(settings.SettingError, match=name):
+            watch.bytes_once(conn)
+        monkeypatch.delenv(name)
+
+
+def test_the_cloud_s_bytes_are_read_as_core_takes_them(monkeypatch):
+    monkeypatch.setenv("MB_CLOUD_TOKEN", "james.x")
+    answer = {"day": "2026-10-20", "relays": [
+        {"relay": "sin1", "today": {"sent": 5, "recv": 1}, "month": {"sent": 9, "recv": 2}, "since": "2026-10-01"},
+        {"relay": "bad", "today": {"sent": "x", "recv": 1}, "month": {"sent": 9, "recv": 2}},
+        {"relay": "half", "today": {"sent": 1, "recv": 1}}, "nope"]}
+    monkeypatch.setattr(relays.urllib.request, "urlopen", lambda req, timeout: Answer(json.dumps(answer).encode()))
+    assert relays.usage() == [{"relay": "sin1", "since": "2026-10-01", "today": {"sent": 5, "recv": 1},
+                               "month": {"sent": 9, "recv": 2}}]

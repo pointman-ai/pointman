@@ -896,7 +896,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
 
         async def relay_watch():
             """Our iroh relays (relays.py, PFE-32): each one's /healthz every minute, and a Needs you record for whoever
-            runs core when one is down, cleared when it answers again. Only with RELAY_WATCH (ours, not a cell's)."""
+            runs core when one is down, cleared when it answers again; and their bytes hourly, another record past the
+            month's or the day's alert (PFE-41). Only with RELAY_WATCH (ours, not a cell's)."""
             if not settings.on("RELAY_WATCH"):
                 return
             watch = relays.Watch()
@@ -905,7 +906,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 listed = relays.current()
                 conn = db.connect(db_path)
                 try:
-                    return watch.once(conn, listed)
+                    return watch.once(conn, listed) + watch.bytes_once(conn)
                 finally:
                     conn.close()
             while not changes.closing:

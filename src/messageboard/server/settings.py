@@ -201,8 +201,12 @@ SETTINGS: tuple[Setting, ...] = (
       "and a MAC of it, which the cells' provisioner writes (`<name>.<48 hex>`). Unset, this core isn't on our relays: "
       "its nodes and apps get none and go direct.", "integrations"),
     S("RELAY_WATCH", "bool", "", "Core watches each of our relays' /healthz every minute and tells whoever runs it "
-      "when one is down, on Needs you. Ours, not a cell's: its owner can do nothing about our relays.",
-      "integrations"),
+      "when one is down, on Needs you, and reads their bytes from api.pointman.ai hourly. Ours, not a cell's: its "
+      "owner can do nothing about our relays.", "integrations"),
+    S("RELAY_MONTH_ALERT_GB", "number", "1000", "With RELAY_WATCH: GB sent across our relays this month (UTC) past "
+      "which whoever runs core is told, on Needs you, until the month ends.", "integrations"),
+    S("RELAY_DAY_ALERT_GB", "number", "100", "With RELAY_WATCH: GB sent across our relays in a UTC day past which "
+      "whoever runs core is told, on Needs you, until the day ends.", "integrations"),
     # OpenTelemetry (the standard names)
     S("OTEL_EXPORTER_OTLP_ENDPOINT", "url", None, "Where traces, metrics and logs go (OTLP over HTTP). Setting it "
       "turns OpenTelemetry on.", "otel", raw=True),
