@@ -520,7 +520,8 @@ standard `OTEL_EXPORTER_OTLP_*` variables say where to send (operations.md, "Ser
   session a node starts has Claude Code's exporter on: OTLP/HTTP JSON, metrics every 60 s, to the node's
   relay on 127.0.0.1:14318. The relay takes only exports carrying the node's key (`otlp.key` in its
   state folder), and listens only while core passes telemetry on. Sessions are tagged `pointman.agent`
-  and `pointman.machine`. Prompt text and session ids stay off. The metrics are Claude Code's
+  and `pointman.machine`, with `service.instance.id` `<agent>@<machine>` (Grafana's `instance` label).
+  Metrics are cumulative, one series per session. Prompt text stays off. The metrics are Claude Code's
   `claude_code.*` (tokens, cost, sessions, active time, lines, commits), and the events are its
   `claude_code.api_request`, `tool_result` and the rest, in Loki.
 - **What's traced (James, thread 2318 [3212]):** every request but the long polls (`…/next`, `…/events`,

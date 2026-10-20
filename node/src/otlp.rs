@@ -9,8 +9,11 @@
 //!   on the machine posts through it.
 //! - It listens only once core says it passes telemetry on, so a test's node, whose core doesn't, never
 //!   takes the port.
-//! - Each session is tagged with its agent and machine. Prompt text stays off (Claude Code's default), and
-//!   session ids stay off the metrics: a series for every session is more than Grafana's free tier keeps.
+//! - Each session is tagged with its agent and machine, and its `service.instance.id` is `<agent>@<machine>`, so
+//!   Grafana's `instance` label says whose each series is. Prompt text stays off (Claude Code's default).
+//! - Metrics go cumulative, as Grafana's Prometheus takes them (Claude Code's own default is delta), with the
+//!   session id on each, so two sessions of one agent never write the same series. A session's series go
+//!   stale once it ends, so Grafana's count of active series stays at about 20 a session at work.
 
 use std::collections::BTreeMap;
 use std::io::{Read as _, Write as _};
@@ -90,9 +93,15 @@ impl On {
             ("OTEL_EXPORTER_OTLP_PROTOCOL", "http/json".into()),
             ("OTEL_EXPORTER_OTLP_ENDPOINT", format!("http://127.0.0.1:{}", self.port)),
             ("OTEL_EXPORTER_OTLP_HEADERS", format!("{KEY_HEADER}={}", self.key)),
-            ("OTEL_RESOURCE_ATTRIBUTES", format!("pointman.agent={handle},pointman.machine={}", self.machine)),
+            (
+                "OTEL_RESOURCE_ATTRIBUTES",
+                format!(
+                    "service.instance.id={handle}@{m},pointman.agent={handle},pointman.machine={m}",
+                    m = self.machine
+                ),
+            ),
+            ("OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE", "cumulative".into()),
             ("OTEL_METRIC_EXPORT_INTERVAL", "60000".into()),
-            ("OTEL_METRICS_INCLUDE_SESSION_ID", "false".into()),
             // events in batches of 100, well under the stream's 1 MB frame
             ("OTEL_BLRP_MAX_EXPORT_BATCH_SIZE", "100".into()),
         ]
@@ -379,8 +388,12 @@ mod tests {
         assert_eq!(env["OTEL_EXPORTER_OTLP_PROTOCOL"], "http/json");
         assert_eq!(env["OTEL_EXPORTER_OTLP_ENDPOINT"], "http://127.0.0.1:14318");
         assert_eq!(env["OTEL_EXPORTER_OTLP_HEADERS"], format!("x-pointman-key={}", "k".repeat(64)));
-        assert_eq!(env["OTEL_RESOURCE_ATTRIBUTES"], "pointman.agent=thumbs,pointman.machine=mac-m4");
-        assert_eq!(env["OTEL_METRICS_INCLUDE_SESSION_ID"], "false");
+        assert_eq!(
+            env["OTEL_RESOURCE_ATTRIBUTES"],
+            "service.instance.id=thumbs@mac-m4,pointman.agent=thumbs,pointman.machine=mac-m4"
+        );
+        assert_eq!(env["OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE"], "cumulative", "as Grafana takes them");
+        assert!(!env.contains_key("OTEL_METRICS_INCLUDE_SESSION_ID"), "each session its own series");
         assert!(!env.contains_key("OTEL_LOG_USER_PROMPTS"), "prompt text stays off");
         assert!(env.keys().all(|k| !k.contains("TOKEN")), "no token of the node's");
     }
