@@ -155,6 +155,10 @@ def test_nodes_send_their_telemetry_through_core(traced, monkeypatch):
     assert c.post("/v1/node/otlp/v1/traces", content=b"x", headers=james).status_code == 403   # nodes only
     assert c.post("/v1/node/otlp/v1/secrets", content=b"x", headers=mac).status_code == 404
     assert len(got) == 1
+    # the next export goes on the same client, kept open (thread 15619: one TLS handshake, not one each)
+    clients = list(otel._clients.values())
+    assert c.post("/v1/node/otlp/v1/traces", content=b"y", headers=mac).status_code == 200
+    assert len(got) == 2 and list(otel._clients.values()) == clients and not clients[-1].is_closed
 
 
 def test_long_polls_and_heartbeats_leave_no_trace(traced):

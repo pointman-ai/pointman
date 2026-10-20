@@ -45,6 +45,7 @@ LONG_POLLS = re.compile(r"^/(?:v1/node|api)/(?:channel|agent)/next(?:[/?]|$)"
 
 _on = False
 _transport = None                       # tests: where forward() sends, instead of the network
+_clients: dict = {}                     # forward()'s, one per event loop and transport, kept open (_client)
 _log_handler: logging.Handler | None = None
 meter = metrics.get_meter("pointman.core")
 # the board's own metrics: no-ops until start() installs a meter provider (the API's proxies follow it)
@@ -262,6 +263,21 @@ def destination(signal: str) -> tuple[str, dict[str, str]] | None:
     return url, headers
 
 
+def _client():
+    """forward()'s client for this event loop, kept open: every Claude Code session's events come through core
+    every few seconds (node/src/otlp.rs, thread 15619), and a new client for each was a TLS handshake each."""
+    import asyncio
+
+    import httpx
+
+    key = (id(asyncio.get_running_loop()), id(_transport))
+    if (http := _clients.get(key)) is None or http.is_closed:
+        while len(_clients) >= 8:         # old tests' loops: never used again
+            _clients.pop(next(iter(_clients)))
+        http = _clients[key] = httpx.AsyncClient(timeout=30, transport=_transport)
+    return http
+
+
 async def forward(signal: str, body: bytes, content_type: str | None, encoding: str | None) -> int:
     """A node's export, passed on as it is to where core sends its own. Returns the status to give it."""
     import httpx
@@ -275,8 +291,7 @@ async def forward(signal: str, body: bytes, content_type: str | None, encoding: 
                **({"Content-Encoding": encoding} if encoding else {})}
     try:
         with suppress_instrumentation():      # no span about passing spans on
-            async with httpx.AsyncClient(timeout=30, transport=_transport) as http:
-                r = await http.post(url, content=body, headers=headers)
+            r = await _client().post(url, content=body, headers=headers)
     except httpx.HTTPError as e:
         log.warning("otel: a node's %s weren't passed on: %s", signal, e)
         return 502
