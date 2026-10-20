@@ -55,6 +55,14 @@ enum Fill {
     static let chip = 0.15
     /// the post a jump landed on, as it lands: a flash of the highlight over it (LandedMark)
     static let pulse = 0.28
+    /// a chart's grid lines (the Timeline's days, weeks or months)
+    static let grid = 0.06
+    /// a row under the pointer, or picked out, in a chart
+    static let hover = 0.05
+    /// what's done, in a chart: a muted bar that steps back from the work still going
+    static let muted = 0.22
+    /// how far along it is, filled in a bar of its colour
+    static let progress = 0.4
 }
 
 /// Pointman's own light (brand v1: James, thread 7991 [8899]; tokens.css in the brand system), for the

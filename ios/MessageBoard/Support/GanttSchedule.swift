@@ -2,8 +2,8 @@ import SwiftUI
 
 // C, the Schedule (MB-81; design [2501], option C; James [2513]): an upright iPhone's Gantt view, the
 // timeline turned into a list by when things are due. This week (with anything late), next week,
-// later, then what has no date yet. Each row has a strip showing where it sits in the sprint (its plan
-// an outline, what happened a fill, today a tick) and a word for how it's going ("2 days late",
+// later, then what has no date yet. Each row has a small bar on one date scale shared by every row (the
+// Timeline's bar language, GanttInk; today a tick) and a word for how it's going ("2 days late",
 // "due Wed", "done Mon"). The sprint's burn-up is on top. Turning the phone sideways shows A.
 
 struct GanttSchedule: View {
@@ -18,6 +18,7 @@ struct GanttSchedule: View {
         let today = GanttDay.today
         let sprint = projects.sprint(for: key, on: today)
         let groups = ScheduleGroup.of(key, projects, today: today)
+        let window = ScheduleGroup.window(groups, today: today)
         ScrollView {
             LazyVStack(alignment: .leading, spacing: Space.s) {
                 if let sprint { BurnUpCard(key: key, sprint: sprint, today: today).padding(.bottom, Space.s) }
@@ -34,10 +35,10 @@ struct GanttSchedule: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint(undated ? "Hides them" : "Shows them")
-                        if undated { card(group, today: today, sprint: sprint) }
+                        if undated { card(group, today: today, window: window) }
                     } else {
                         header(group).padding(.top, Space.s)
-                        card(group, today: today, sprint: sprint)
+                        card(group, today: today, window: window)
                     }
                 }
                 if groups.isEmpty {
@@ -62,25 +63,18 @@ struct GanttSchedule: View {
         .accessibilityAddTraits(.isHeader)
     }
 
-    private func card(_ group: ScheduleGroup, today: Date, sprint: BoardV1.Sprint?) -> some View {
+    private func card(_ group: ScheduleGroup, today: Date, window: ClosedRange<Date>) -> some View {
         VStack(spacing: 0) {
             ForEach(Array(group.rows.enumerated()), id: \.element.item.id) { i, row in
                 if i > 0 { Divider().padding(.leading, Space.m) }
                 Button { open(row.item.id) } label: {
-                    ScheduleRow(item: row.item, bar: row.bar, window: window(sprint, today: today), today: today)
+                    ScheduleRow(item: row.item, bar: row.bar, window: window, today: today)
                 }
                 .buttonStyle(.plain)
             }
         }
         .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: Radius.card, style: .continuous).strokeBorder(LookEdge()))
-    }
-
-    /// The days a row's strip spans: the sprint, else this week and next.
-    private func window(_ sprint: BoardV1.Sprint?, today: Date) -> ClosedRange<Date> {
-        if let sprint, let a = GanttDay.day(sprint.start), let b = GanttDay.day(sprint.finish) { return a...b }
-        let monday = GanttDay.week(of: today)
-        return monday...GanttDay.adding(13, to: monday)
     }
 }
 
@@ -121,9 +115,19 @@ struct ScheduleGroup: Identifiable {
             return ScheduleGroup(id: id, title: title, rows: rows.sorted { (when($0), $0.item.rank) < (when($1), $1.item.rank) })
         }
     }
+
+    /// The one date scale every row's bar is drawn on: the days the rows' bars cover, with today, kept
+    /// between two weeks and eight (from two weeks back), so a bar is never a sliver.
+    static func window(_ groups: [ScheduleGroup], today: Date) -> ClosedRange<Date> {
+        let marks = groups.flatMap(\.rows).filter { $0.item.scheduled }.map { $0.bar.mark(today: today).span }
+        var a = marks.map(\.lowerBound).min() ?? today, b = marks.map(\.upperBound).max() ?? today
+        a = max(min(a, today), GanttDay.adding(-14, to: today))
+        b = min(max(b, today, GanttDay.adding(13, to: a)), GanttDay.adding(55, to: a))
+        return a...b
+    }
 }
 
-/// A task in C: its title, ref and owner, where it sits in the sprint, and how it's going.
+/// A task in C: its title, ref and owner, its bar on the schedule's scale, and how it's going.
 struct ScheduleRow: View {
     let item: BoardV1.Item
     let bar: GanttBar
@@ -140,8 +144,8 @@ struct ScheduleRow: View {
                     .font(.caption).monospacedDigit().foregroundStyle(.secondary).lineLimit(1)
             }
             Spacer(minLength: Space.s)
-            SprintStrip(bar: bar, window: window, today: today)
-                .frame(width: 64, height: 12)
+            ScheduleStrip(mark: item.scheduled ? bar.mark(today: today) : nil, window: window, today: today)
+                .frame(width: 72, height: 12)
             Text(words)
                 .font(.caption.weight(.medium)).monospacedDigit()
                 .lineLimit(1)
@@ -169,32 +173,24 @@ struct ScheduleRow: View {
     }
 }
 
-/// Where a task sits in the sprint: the sprint is the track, the plan an outline, what happened a
-/// fill, and today a tick in the accent.
-struct SprintStrip: View {
-    let bar: GanttBar
+/// Where a task sits on the Schedule's one date scale, the same for every row: its bar in the Timeline's
+/// language (GanttInk) on a faint track, and today a tick in the accent. No dates yet: just the track.
+struct ScheduleStrip: View {
+    let mark: GanttMark?
     let window: ClosedRange<Date>
     let today: Date
 
     var body: some View {
         Canvas { context, size in
             let total = CGFloat(GanttDay.between(window.lowerBound, window.upperBound) + 1)
-            func x(_ d: Date) -> CGFloat {
-                min(max(CGFloat(GanttDay.between(window.lowerBound, d)) / total * size.width, 0), size.width)
-            }
+            func x(_ d: Date) -> CGFloat { CGFloat(GanttDay.between(window.lowerBound, d)) / total * size.width }
             let mid = size.height / 2
-            context.fill(Path(roundedRect: CGRect(x: 0, y: mid - 3, width: size.width, height: 6), cornerRadius: 3),
+            context.fill(Path(roundedRect: CGRect(x: 0, y: mid - 1, width: size.width, height: 2), cornerRadius: 1),
                          with: .style(LookTrack()))
-            let a = x(bar.planStart), b = x(GanttDay.adding(1, to: bar.planEnd ?? bar.planStart))
-            let plan = Path(roundedRect: CGRect(x: a, y: mid - 4, width: max(b - a, 3), height: 8), cornerRadius: 3)
-            let edge: Color = bar.tone == .late ? Tone.needsYou : bar.tone == .atWork ? Tone.working : .secondary
-            if bar.tone != .done {
-                context.stroke(plan, with: .color(edge), style: StrokeStyle(lineWidth: 1, dash: bar.started == nil ? [2, 1.5] : []))
-            }
-            if let span = bar.actual(today: today) {
-                let fill: Color = bar.tone == .done ? Tone.done : bar.tone == .late ? Tone.needsYou : Tone.working
-                let rect = CGRect(x: x(span.0), y: mid - 4, width: max(x(GanttDay.adding(1, to: span.1)) - x(span.0), 3), height: 8)
-                context.fill(Path(roundedRect: rect, cornerRadius: 3), with: .color(fill.opacity(bar.tone == .done ? 0.7 : 0.35)))
+            if let mark {
+                var inside = context
+                inside.clip(to: Path(CGRect(origin: .zero, size: size)))
+                GanttInk.draw(mark, y: mid, height: 8, x: x, in: inside)
             }
             if window.contains(today) {
                 let t = x(today) + size.width / total / 2
