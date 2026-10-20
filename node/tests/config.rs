@@ -183,11 +183,17 @@ fn extension_settings_from_the_command_line() {
     assert_eq!(ok(&["list", "node"]), ok(&["list", "node.extensions"]));
     let (code, out, err) = pointman(&["list", "node.extensions.demo.mo"], None);
     assert!(code != 0 && out.is_empty() && err.contains("no setting under node.extensions.demo.mo"), "{out}{err}");
-    let one = ok(&["list", "--defaults", "node.extensions.demo.mode"]);
+    let one = ok(&["list", "--default", "node.extensions.demo.mode"]);
     assert!(one.contains("node.extensions.demo.mode = \"fast\"") && !one.contains("count"), "{one}");
-    let every = ok(&["list", "--defaults", "node.extensions.demo"]);
-    assert!(every.contains("# How many\n# a whole number, at least 1\nnode.extensions.demo.count = 3\n"), "{every}");
-    assert!(every.contains("# fast | slow\nnode.extensions.demo.mode = \"fast\"\n"), "{every}");
+    let every = ok(&["list", "--default", "--docs", "node.extensions.demo"]);
+    assert!(every.contains("# How many\n#\n#   takes:   a whole number, at least 1\nnode.extensions.demo.count = 3\n"), "{every}");
+    assert!(every.contains("\n#   takes:   fast | slow\nnode.extensions.demo.mode = \"fast\"\n"), "{every}");
+    // --default alone: the defaults, no notes; --docs alone: the notes above your values (thread 5827 [15122])
+    let bare = ok(&["list", "--default", "node.extensions.demo"]);
+    assert!(bare.contains("node.extensions.demo.count = 3\n") && !bare.contains('#'), "{bare}");
+    let documented = ok(&["list", "--docs", "node.extensions.demo"]);
+    assert!(documented.contains("\n#   takes:   fast | slow\nnode.extensions.demo.mode = \"fast\"  (default)\n"), "{documented}");
+    assert_eq!(ok(&["get", "--docs", "node.extensions.demo.mode"]), "#   takes:   fast | slow\nfast\n");
 
     // checked: a value it doesn't take, a key it hasn't got, an extension that isn't here
     let (code, _, err) = pointman(&["set", "node.extensions.demo.count", "0"], None);
@@ -221,15 +227,16 @@ fn extension_settings_from_the_command_line() {
     assert_eq!(code, 0, "{out}{err}");
     assert_eq!(ok(&["get", "node.extensions.demo.count"]), "7\n");
 
-    // `list --defaults`: the list built in (no core needed), then the keys of the extensions installed here
-    let every = ok(&["list", "--defaults"]);
+    // `list --default`: the list built in (no core needed), then the keys of the extensions installed here
+    let every = ok(&["list", "--default", "--docs"]);
+    assert!(every.contains("#   takes:   close | retry\napp.panes.terminal.on_exit = \"close\"\n"), "{every}");
     let (app, demo) =
         (every.find("app.panes.agents = true").unwrap(), every.find("node.extensions.demo.count = 3").unwrap());
     assert!(app < demo, "{every}");
-    let (apps, node) = (ok(&["list", "--defaults", "app"]), ok(&["list", "--defaults", "node"]));
+    let (apps, node) = (ok(&["list", "--default", "app"]), ok(&["list", "--default", "node"]));
     assert!(apps.contains("app.panes.agents") && !apps.contains("node.extensions"), "{apps}");
     assert!(node.contains("node.extensions.demo.count") && !node.contains("app.panes"), "{node}");
-    let (code, _, err) = pointman(&["list", "--defaults", "app.pan"], None);
+    let (code, _, err) = pointman(&["list", "--default", "app.pan"], None);
     assert!(code != 0 && err.contains("no setting under app.pan: `pointman config list` lists them all"), "{err}");
 }
 
@@ -497,7 +504,7 @@ fn config_on_a_device_or_a_group() {
     assert!(code != 0 && err.contains("there's no group or device called nope (yours: mobile, desktop, work, iphone, macbook-pro-3)"), "{err}");
     let (code, _, err) = pointman(&["get", "--on", "nope", "app.panes.bar"]);
     assert!(code != 0 && err.contains("no group or device called nope"), "{err}");
-    let (code, _, err) = pointman(&["list", "--defaults", "--on", "mobile"]);
+    let (code, _, err) = pointman(&["list", "--default", "--on", "mobile"]);
     assert!(code != 0 && err.contains("takes no --on"), "{err}");
     assert_eq!(puts().len(), before + 1, "only the desktop one: {:?}", puts());
 

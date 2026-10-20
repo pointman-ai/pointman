@@ -1,7 +1,8 @@
 //! `pointman config list | get | set | unset | edit` (MB-366, epic MB-364; James, thread 4841 [5626]): your
 //! app settings, which core keeps and every app follows, and `~/.config/pointman/app.toml`, the copy kept
-//! in step (appconfig.rs). Like Ghostty's: `list --defaults` lists every key with its default and what it
-//! does, `set` checks the key and value, and an unknown key is an error. The list is built in (settings/
+//! in step (appconfig.rs). Like Ghostty's `+show-config --default --docs`: `--docs` puts what each key does
+//! and the values it takes above it (James, thread 5827 [15122]), `--default` shows the defaults instead of
+//! your values, `set` checks the key and value, and an unknown key is an error. The list is built in (settings/
 //! app.toml, keys/keys.toml) and everything is checked here: core keeps what it's sent (thread 649 [7053]).
 //!
 //! `--on <device|group>` (thread 7945; config.md, "Per device and per group"): `set` and `unset` change that
@@ -44,19 +45,28 @@ pub struct ConfigArgs {
 
 #[derive(Subcommand)]
 pub enum ConfigCmd {
-    /// Every setting and its value (bare `pointman config` too); --defaults: what each does and its default
+    /// Every setting and its value (bare `pointman config` too); --docs: what each does and the values it takes;
+    /// --default: the defaults instead of yours
     List {
         /// Only those under a path: app, app.panes, node, node.extensions.dailies, or one key
         key: Option<String>,
-        /// Every key with what it does, the values it takes and its default
+        /// Each key with what it does and the values it takes above it (Ghostty's --docs)
         #[arg(long)]
-        defaults: bool,
+        docs: bool,
+        /// Each key's default instead of your value (Ghostty's --default)
+        #[arg(long)]
+        default: bool,
         /// As core has it, in JSON
-        #[arg(long, conflicts_with = "defaults")]
+        #[arg(long, conflicts_with_all = ["default", "docs"])]
         json: bool,
     },
     /// One setting's value (with --on, and the file it comes from)
-    Get { key: String },
+    Get {
+        key: String,
+        /// What it does and the values it takes, above it
+        #[arg(long)]
+        docs: bool,
+    },
     /// Set one: the key and its value are checked
     Set { key: String, value: String },
     /// Put one back to its default (with --on, to what's under that layer)
@@ -175,12 +185,12 @@ fn view(me: &Me, layers: &Layers, on: Option<&str>) -> Result<Value> {
 }
 
 pub fn run(a: ConfigArgs) -> Result<()> {
-    let cmd = a.cmd.unwrap_or(ConfigCmd::List { key: None, defaults: false, json: false });
+    let cmd = a.cmd.unwrap_or(ConfigCmd::List { key: None, docs: false, default: false, json: false });
     let on = a.on.as_deref().map(str::trim).filter(|o| !o.is_empty());
     // this machine's extensions' keys: their files, not core
     let typed = match &cmd {
         ConfigCmd::List { key, .. } | ConfigCmd::Edit { key } => key.as_deref(),
-        ConfigCmd::Get { key } | ConfigCmd::Set { key, .. } | ConfigCmd::Unset { key } => Some(key.as_str()),
+        ConfigCmd::Get { key, .. } | ConfigCmd::Set { key, .. } | ConfigCmd::Unset { key } => Some(key.as_str()),
     };
     // `node` is this machine's settings: so far, its extensions' (node.extensions)
     let typed = typed.map(|t| if t.trim().trim_end_matches('.') == "node" { "node.extensions" } else { t });
@@ -191,13 +201,13 @@ pub fn run(a: ConfigArgs) -> Result<()> {
         return local(&cmd, id, key);
     }
     // every key and its default: the list built in, no core
-    if let ConfigCmd::List { defaults: true, key, .. } = &cmd {
+    if let ConfigCmd::List { default: true, docs, key, .. } = &cmd {
         if on.is_some() {
-            bail!("a key's default is the same on every device: list --defaults takes no --on");
+            bail!("a key's default is the same on every device: list --default takes no --on");
         }
         let mut all = appconfig::all().to_vec();
         all.extend(installed().iter().flat_map(ext::keys));
-        print!("{}", found(describe(&only(all, key.as_deref())), key.as_deref())?);
+        print!("{}", found(defaults(&only(all, key.as_deref()), *docs), key.as_deref())?);
         return Ok(());
     }
     let me = connect(a.token.as_deref())?;
@@ -206,19 +216,23 @@ pub fn run(a: ConfigArgs) -> Result<()> {
             let (layers, _) = sync(&me, false)?;
             println!("{}", serde_json::to_string_pretty(&view(&me, &layers, on)?)?);
         }
-        ConfigCmd::List { key, .. } => {
+        ConfigCmd::List { key, docs, .. } => {
             let (layers, _) = sync(&me, false)?;
             let cfg = view(&me, &layers, on)?;
-            let app = values(&only(appconfig::all().to_vec(), key.as_deref()), &cfg, on.is_some());
-            print!("{}", found(app, key.as_deref())?);
+            let keys = only(appconfig::all().to_vec(), key.as_deref());
+            let app = values(&keys, &cfg, on.is_some());
+            print!("{}", found(if docs { with_notes(&keys, &app) } else { app }, key.as_deref())?);
             if key.is_none() && on.is_none() {
-                every_local_value();
+                every_local_value(docs);
             }
         }
-        ConfigCmd::Get { key } => {
+        ConfigCmd::Get { key, docs } => {
             let k = appconfig::find(appconfig::all(), &key).map_err(anyhow::Error::msg)?;
             let (layers, _) = sync(&me, false)?;
             let cfg = view(&me, &layers, on)?;
+            if docs {
+                print!("{}", notes(k, appconfig::value(&cfg, k) != &k.default));
+            }
             match on {
                 Some(_) => println!("{}  ({})", plain(appconfig::value(&cfg, k)), from(&cfg, k)),
                 None => println!("{}", plain(appconfig::value(&cfg, k))),
@@ -284,12 +298,12 @@ fn local(cmd: &ConfigCmd, id: &str, key: Option<&str>) -> Result<()> {
     // `list node.extensions` (or `node`): every one installed here
     if id.is_empty() {
         return match cmd {
-            ConfigCmd::List { defaults: true, .. } => {
-                print!("{}", describe(&installed().iter().flat_map(ext::keys).collect::<Vec<_>>()));
+            ConfigCmd::List { default: true, docs, .. } => {
+                print!("{}", defaults(&installed().iter().flat_map(ext::keys).collect::<Vec<_>>(), *docs));
                 Ok(())
             }
-            ConfigCmd::List { .. } => {
-                every_local_value();
+            ConfigCmd::List { docs, .. } => {
+                every_local_value(*docs);
                 Ok(())
             }
             _ => bail!("which extension: node.extensions.<id>.<key>"),
@@ -298,12 +312,15 @@ fn local(cmd: &ConfigCmd, id: &str, key: Option<&str>) -> Result<()> {
     let m = super::extensions::installed_manifest(id)
         .map_err(|e| anyhow!("{e:#}: node.extensions.{id}.* are the settings of an extension installed here"))?;
     let full = |k: &str| format!("{}{id}.{k}", ext::SCOPE);
-    if let ConfigCmd::List { defaults, json, .. } = cmd {
+    if let ConfigCmd::List { default: all, docs, json, .. } = cmd {
+        let keys = only(ext::keys(&m), key.map(full).as_deref());
         let text = if *json {
             let now = ext::values(&root, id).map_err(anyhow::Error::msg)?;
             format!("{}\n", serde_json::to_string_pretty(&Value::Object(now))?)
-        } else if *defaults {
-            describe(&only(ext::keys(&m), key.map(full).as_deref()))
+        } else if *all {
+            defaults(&keys, *docs)
+        } else if *docs {
+            with_notes(&keys, &local_values(&m)?)
         } else {
             under(&local_values(&m)?, key.map(full).as_deref())
         };
@@ -323,8 +340,13 @@ fn local(cmd: &ConfigCmd, id: &str, key: Option<&str>) -> Result<()> {
         None => None,
     };
     match (cmd, key, prop) {
-        (ConfigCmd::Get { .. }, Some(k), Some(s)) => {
+        (ConfigCmd::Get { docs, .. }, Some(k), Some(s)) => {
             let now = ext::values(&root, id).map_err(anyhow::Error::msg)?;
+            if *docs {
+                if let Some(x) = ext::keys(&m).iter().find(|x| x.key == full(k)) {
+                    print!("{}", notes(x, now.get(k).is_some_and(|v| v != &x.default)));
+                }
+            }
             match now.get(k).or_else(|| s.get("default")) {
                 Some(v) => println!("{}", plain(v)),
                 None => bail!("{} isn't set, and has no default", full(k)),
@@ -368,10 +390,12 @@ fn local(cmd: &ConfigCmd, id: &str, key: Option<&str>) -> Result<()> {
     Ok(())
 }
 
-/// `list` for every extension here; one whose file can't be read says so and the rest go on.
-fn every_local_value() {
+/// `list` for every extension here (with `docs`, what each key does above it); one whose file can't be read
+/// says so and the rest go on.
+fn every_local_value(docs: bool) {
     for m in installed() {
         match local_values(&m) {
+            Ok(lines) if docs => print!("{}", with_notes(&ext::keys(&m), &lines)),
             Ok(lines) => print!("{lines}"),
             Err(e) => eprintln!("{}{}: {e:#}", ext::SCOPE, m.id()),
         }
@@ -488,31 +512,81 @@ fn values(keys: &[Key], cfg: &Value, from: bool) -> String {
         .collect()
 }
 
-/// `list --defaults`: every key, Ghostty-style: what it does, what it takes, and its default.
-fn describe(keys: &[Key]) -> String {
-    let mut out = String::new();
-    for k in keys {
-        for line in k.doc.lines().filter(|l| !l.trim().is_empty()) {
-            out.push_str(&format!("# {}\n", line.trim()));
-        }
-        if k.kind == "enums" {
-            out.push_str(&format!("# any of {}, in order, like {}; [] for none\n", k.values.join(" | "), k.values.join(",")));
-        } else if k.kind == "channel_groups" {
-            out.push_str("# groups in order, each { name, channels = [their ids], folded = true|false }; JSON on the command line\n");
-        } else if !k.values.is_empty() {
-            out.push_str(&format!("# {}\n", k.values.join(" | ")));
-        } else if let (Some(lo), Some(hi)) = (k.min, k.max) {
-            out.push_str(&format!("# a number from {lo} to {hi}\n"));
-        } else if k.kind == "theme" {
-            out.push_str("# auto, or a theme's id (pointman themes list)\n");
-        } else if k.kind == "keys" {
-            out.push_str("# keys, like cmd+d, shift+cmd+d or ctrl+w>h (ctrl, opt, shift, cmd and a key; > between keys pressed one after the other); [] for none\n");
-        } else {
-            out.push_str(&format!("# a {}\n", k.kind));
-        }
-        out.push_str(&format!("{} = {}\n\n", k.key, appconfig::toml_value(&k.default)));
+/// Notes are wrapped to this many columns, as Ghostty's docs are.
+const WIDTH: usize = 80;
+
+/// `--docs` (James, thread 5827 [15122], [15127]): what a key does, wrapped, then what it takes and, with
+/// `default`, its default, as comments above it, so they can go into app.toml as they are.
+fn notes(k: &Key, default: bool) -> String {
+    let mut out: String = k.doc.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| wrap(l, "# ", "# ")).collect();
+    if !out.is_empty() {
+        out.push_str("#\n");
+    }
+    out.push_str(&wrap(&takes(k), "#   takes:   ", "#            "));
+    if default && !k.default.is_null() {
+        out.push_str(&wrap(&appconfig::toml_value(&k.default), "#   default: ", "#            "));
     }
     out
+}
+
+/// The values a key takes, each named once.
+fn takes(k: &Key) -> String {
+    let like = |vs: &[&str]| vs.iter().take(2).copied().collect::<Vec<_>>().join(",");
+    let values: Vec<&str> = k.values.iter().map(String::as_str).collect();
+    match k.kind.as_str() {
+        "enums" => format!("any of {}, in order; like {} on the command line, [] for none", values.join(", "), like(&values)),
+        "sections" => format!(
+            "Today's sections in order, of {} or ext:<extension>/<id>; like rings,todos on the command line, [] for none",
+            appconfig::TODAY_SECTIONS.join(", ")
+        ),
+        "channel_groups" => "groups in order, each { name, channels = [their ids], folded = true|false }; JSON on the command line".into(),
+        "keys" => "keys, like cmd+d, shift+cmd+d or ctrl+w>h (ctrl, opt, shift, cmd and a key; > between keys pressed one after the other); [] for none".into(),
+        "theme" => "auto, or a theme's id (pointman themes list)".into(),
+        "bool" | "boolean" => "true or false".into(),
+        "handles" => "agents' handles, like loupe,cairn; [] for none".into(),
+        _ if !values.is_empty() => values.join(" | "),
+        _ => match (k.min, k.max) {
+            (Some(lo), Some(hi)) => format!("a number from {lo} to {hi}"),
+            _ => format!("a {}", k.kind),
+        },
+    }
+}
+
+/// `text` in lines of at most [`WIDTH`], the first after `first`, the rest after `rest`; a word longer than a
+/// line has one to itself.
+fn wrap(text: &str, first: &str, rest: &str) -> String {
+    let (mut out, mut line, mut empty) = (String::new(), first.to_string(), true);
+    for word in text.split_whitespace() {
+        if !empty && line.chars().count() + 1 + word.chars().count() > WIDTH {
+            out.push_str(&format!("{line}\n"));
+            (line, empty) = (rest.to_string(), true);
+        }
+        if !empty {
+            line.push(' ');
+        }
+        line.push_str(word);
+        empty = false;
+    }
+    format!("{out}{line}\n")
+}
+
+/// A list's lines (`key = value …`), each key's `notes` above its line and a blank line after; the default
+/// among them when the line's value isn't it.
+fn with_notes(keys: &[Key], lines: &str) -> String {
+    keys.iter()
+        .filter_map(|k| {
+            let line = lines.lines().find(|l| l.split([' ', '=']).next() == Some(k.key.as_str()))?;
+            let default = format!("{} = {}", k.key, appconfig::toml_value(&k.default));
+            let other = line.split("  (").next() != Some(default.as_str()) && !line.ends_with("(not set)");
+            Some(format!("{}{line}\n\n", notes(k, other)))
+        })
+        .collect()
+}
+
+/// `list --default`: each key's default (Ghostty's `--default`); with `docs`, what it does and takes above it.
+fn defaults(keys: &[Key], docs: bool) -> String {
+    let lines: String = keys.iter().map(|k| format!("{} = {}\n", k.key, appconfig::toml_value(&k.default))).collect();
+    if docs { with_notes(keys, &lines) } else { lines }
 }
 
 /// A value as a script wants it: a string bare, anything else as JSON.
@@ -535,12 +609,33 @@ mod tests {
             "{panes}"
         );
         assert!(panes.contains("\napp.panes.terminal.on_exit = \"retry\"\n"), "{panes}");
-        let every = describe(appconfig::all());
-        assert!(every.contains("# close | retry\napp.panes.terminal.on_exit = \"close\"\n"), "{every}");
-        assert!(every.contains("# a bool\napp.panes.agents = true\n"), "{every}");
+        // --docs: each key's notes above your value (James, thread 5827 [15122])
+        let documented = with_notes(&only(appconfig::all().to_vec(), Some("app.panes")), &panes);
+        assert!(
+            documented.contains("#\n#   takes:   close | retry\n#   default: \"close\"\napp.panes.terminal.on_exit = \"retry\"\n\n"),
+            "{documented}"
+        );
+        assert!(documented.contains("#   takes:   true or false\napp.panes.agents = true  (default)\n\n"), "{documented}");
+        for line in documented.lines() {
+            assert!(!line.starts_with('#') || line.chars().count() <= WIDTH, "{line}");
+        }
+        // --default alone: the defaults and nothing else
+        let bare = defaults(appconfig::all(), false);
+        assert!(bare.contains("\napp.panes.terminal.on_exit = \"close\"\n"), "{bare}");
+        assert!(!bare.contains('#'), "{bare}");
+        let every = defaults(appconfig::all(), true);
+        assert!(every.contains("#   takes:   close | retry\napp.panes.terminal.on_exit = \"close\"\n"), "{every}");
+        assert!(!every.contains("default: "), "{every}");
         assert!(every.contains("\napp.keys.new.thread = [\"cmd+n\"]\n"), "{every}");
-        assert!(every.contains("# any of projects | board, in order, like projects,board; [] for none\napp.sidebar.folded = []\n"), "{every}");
+        assert!(
+            every.contains("#   takes:   any of projects, board, in order; like projects,board on the\n#            command line, [] for none\napp.sidebar.folded = []\n"),
+            "{every}"
+        );
         assert!(every.contains("; JSON on the command line\napp.sidebar.groups = []\n"), "{every}");
+        assert!(every.contains("#   takes:   Today's sections in order, of rings, needs_you, todos, done"), "{every}");
+        assert!(!every.contains("# a sections"), "{every}");
+        assert_eq!(wrap("one two three", "# ", "# "), "# one two three\n");
+        assert_eq!(wrap(&"word ".repeat(30), "# ", "#   "), format!("# {w}word\n#   {w}word\n", w = "word ".repeat(14)));
         assert_eq!(plain(&json!("close")), "close");
         assert_eq!(plain(&json!(false)), "false");
     }

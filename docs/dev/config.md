@@ -10,7 +10,7 @@ extensions/<id>/config.toml   each machine's, one per extension: node.extensions
 app.toml                      yours: app.panes.terminal.on_exit, app.panes.agents, app.panes.blocked, … (kept in core, MB-365)
 ```
 
-Like Ghostty's, every key is documented with its default (`pointman config list --defaults`), set one with
+Like Ghostty's, every key is documented (`pointman config list --docs`, with `--default` for the defaults), set one with
 `pointman config set <key> <value>`, and an unknown key or a value it doesn't take is an error, not ignored.
 
 ## App settings live in core
@@ -279,8 +279,8 @@ How it's built (MB-383, [`node/src/extensions/settings.rs`](../../node/src/exten
   | `pointman config unset node.extensions.<id>.<key>` | back to its default |
   | `pointman config edit node.extensions.<id>` | the file in `$VISUAL`/`$EDITOR`, checked when it's closed |
 
-  `pointman config list` lists them after your app settings, and `list --defaults` lists every installed
-  extension's keys after core's. The rest of `node.*` waits for node.toml (MB-368).
+  `pointman config list` lists them after your app settings, and `list --docs` and `--default` take them
+  too. The rest of `node.*` waits for node.toml (MB-368).
 - **The extension** gets `config_dir` in `initialize` (the Python SDK's `ext.config_dir`), and may keep
   files of its own there.
 

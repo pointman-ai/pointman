@@ -742,13 +742,18 @@ with every key in it: the ones you set as values, the rest commented out with th
 Uncommenting a line sets it; taking a line out puts the key back to its default.
 
 - `pointman config` (or `list`) lists each key and its value, `(default)` beside the ones you haven't set.
-  `--defaults` is every key with what it does, the values it takes and its default, as Ghostty's
-  `+show-config --default --docs`. `--json` is core's answer as it is.
+  `--docs` puts what each key does and the values it takes above it (James, thread 5827 [15122], [15127]),
+  as comments wrapped to 80 columns: the doc, then `#   takes:` (an enum's values, a number's range…, each
+  named once) and `#   default:` when yours isn't it. `--default` shows the defaults instead of your values,
+  and nothing else; both together is every key documented with its default, as Ghostty's
+  `+show-config --default --docs`.
+  `--json` is core's answer as it is.
 - `pointman config list <path>` lists only what's under a path, at any level (James, thread 5827
   [6731]): `app`, `app.panes.terminal`, `node`, `node.extensions.dailies`, or one key. A path is whole
   parts of a key (`app.pan` matches nothing, and says so); `app.` may be left off (`panes`). It works
-  with `--defaults` too.
+  with `--docs` and `--default` too.
 - `pointman config get <key>` prints one value (a string bare), for scripts. `app.` may be left off.
+  `--docs` puts what it does and takes above it.
 - `pointman config set <key> <value>` checks everything before it's sent, as core keeps what it's given
   (James, thread 649 [7053]): the key against the list built into the binary (settings/app.toml and
   keys/keys.toml), the value against its type (an enum's values, true/false, a number in its range, a theme
@@ -790,7 +795,7 @@ the extension again within 2 s of the file changing.
 
 - `pointman config list node.extensions.<id>` lists its keys and values (`(default)`, or `(not set)` for one
   with no default); `list node` (or `node.extensions`) lists every extension installed here, and `list`
-  lists them after your app settings. `list --defaults` adds each installed extension's keys after core's.
+  lists them after your app settings. `list --docs` and `--default` take them too.
 - `get node.extensions.<id>.<key>` prints its value, or its default.
 - `set node.extensions.<id>.<key> <value>` takes the value as the key's type (`30`, `2.5`, `on`, `["a", "b"]`)
   and checks it against the schema (enum, minimum, maximum…) before writing the file again with every key.

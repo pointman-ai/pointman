@@ -4,7 +4,7 @@ or written.
 
 The machine's key is approved by james, so its node keeps james's app settings in
 ~/.config/pointman/app.toml: written when it connects, rewritten when the app changes one (core's
-`config` frame), and a hand edit of the file sent to core. Then the CLI: list, list --defaults, set, get,
+`config` frame), and a hand edit of the file sent to core. Then the CLI: list, list --docs, list --default, set, get,
 unset, edit (with an editor that changes the file), and a wrong key or value refused. Then settings per device
 and per group (thread 7945): a group's file written and an edit of it sent on its layer, [groups] in order,
 `--on`, a file for no group or device left alone, and an emptied layer's file taken away.
@@ -98,8 +98,13 @@ def main() -> None:
         out = cli("list")
         say(out.returncode == 0 and 'app.panes.bar = "always"' in out.stdout
             and "app.panes.agents = true  (default)" in out.stdout, f"show: {out.stdout.strip() or out.stderr}")
-        out = cli("list", "--defaults")
-        say(out.returncode == 0 and "# close | retry" in out.stdout, "list --defaults documents every key")
+        out = cli("list", "--docs")
+        say(out.returncode == 0 and '#   takes:   close | retry\napp.panes.terminal.on_exit = "close"  (default)\n'
+            in out.stdout and '#   default: "hover"\napp.panes.bar = "always"\n' in out.stdout,
+            "list --docs documents every key, above your value")
+        out = cli("list", "--default")
+        say(out.returncode == 0 and 'app.panes.bar = "hover"\n' in out.stdout and "#" not in out.stdout,
+            "list --default: the defaults alone")
         out = cli("set", "panes.terminal.on_exit", "close")
         say(out.returncode == 0 and c.get("/v1/me/config", headers=james).json()["values"]
             ["app.panes.terminal.on_exit"] == "close" and '\non_exit = "close"\n' in text(),

@@ -172,7 +172,7 @@ pub fn render(id: &str, m: Option<&Manifest>, values: &Map<String, Value>) -> St
     let mut out = format!(
         "# Settings for {name} on this machine. Uncomment a line to set it, take it out to go back to the\n\
          # default. The node checks them when {name} starts, and starts it again when you save. From a shell:\n\
-         # pointman config set {SCOPE}{id}.<key> <value>. Every key: pointman config list --defaults\n\
+         # pointman config set {SCOPE}{id}.<key> <value>. Every key: pointman config list --docs\n\
          {}\n",
         version_line(id, m.map(Manifest::version).unwrap_or("-"))
     );
