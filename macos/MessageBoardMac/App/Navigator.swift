@@ -5,11 +5,10 @@ import Observation
 import SwiftUI
 
 /// What the sidebar shows as selected, open in the middle column (Inbox, Needs you, Machines, Telemetry and Extensions
-/// open as panels: James, thread 5179 [12954]).
+/// open as panels: James, thread 5179 [12954]; a project's board too: 2141 [15646]).
 enum SidebarItem: Hashable {
     case today
     case channel(Int)
-    case project(String)        // a project's board, by key
     case roadmap                // every project's plan, the Gantt view zoomed out (MB-81)
 }
 
@@ -34,7 +33,7 @@ struct FileWindow: Codable, Hashable {
 final class Navigator {
     var sidebar: SidebarItem? = .today
     var thread: Int?
-    /// the card open beside a project's board (its item's id)
+    /// the card open beside the Roadmap (its item's id)
     var item: String?
     /// the post the open thread opens at, when a jump opened it (PostJump; the thread on screen takes a jump from PostJumps)
     var focus: Int?
@@ -70,6 +69,9 @@ final class Navigator {
     var panelListFocus = false
     /// The focused Extensions panel's search should take the keys (⇧⌘X); it sets it back.
     var extensionsSearch = false
+    /// The focused Project panel's board should take the keys (its panel entered: a project opened from the sidebar,
+    /// ⌃W into it); its cards set it back.
+    var boardFocus = false
     /// The task card opening next should give its Posts the keys (T on a post, MB-526); the card sets it back.
     var cardKeys = false
     /// The sidebar or the thread list while it has the keys; nil while neither has (a panel, or nothing).
@@ -110,12 +112,12 @@ final class Navigator {
         case .asset, .message, .profile, .doc:
             detailPath.append(route)
         case .project(let key):
-            sidebar = .project(key)
+            show(project: key)
         case .roadmap:
             sidebar = .roadmap
         case .item(let id):
-            // beside its project's board when one's open, else over the thread (a task ref in a post)
-            if case .project? = sidebar { item = id } else if sidebar == .roadmap { item = id } else { detailPath.append(route) }
+            // beside the Roadmap when it's open, else over the thread (a task ref in a post)
+            if onRoadmap { item = id } else { detailPath.append(route) }
         case .myWork:
             break
         case .folder, .requests:
@@ -151,8 +153,8 @@ final class Navigator {
         }
     }
 
-    /// A jump from a task card's Posts (MB-526): the card gives way to the thread, over a thread or beside a project's
-    /// board (which hides the panels; the card's still there when the board comes back).
+    /// A jump from a task card's Posts (MB-526): the card gives way to the thread, over a thread or beside the Roadmap
+    /// (which hides the panels; the card's still there when the Roadmap comes back).
     func go(fromCard jump: PostJump) {
         showPanels()
         detailPath = []
@@ -186,20 +188,30 @@ final class Navigator {
     /// A page from a link: in a panel beside the open thread (649 [4330]), or on its own where
     /// there's no thread (Today, a project's card) or something's open over the thread (a file).
     func openPage(_ url: URL) {
-        guard let thread, detailPath.isEmpty, !onBoard else { open(.doc(url)); return }
+        guard let thread, detailPath.isEmpty, !onRoadmap else { open(.doc(url)); return }
         withAnimation(.snappy(duration: 0.2)) { panels.openPage(url, from: thread) }
     }
 
     /// A link an extension's pane opens: in a panel beside the open thread. False where there's no
     /// thread to put it beside: the link opens as before.
     func openPane(_ request: PaneRequest) -> Bool {
-        guard let thread, detailPath.isEmpty, !onBoard else { return false }
+        guard let thread, detailPath.isEmpty, !onRoadmap else { return false }
         withAnimation(.snappy(duration: 0.2)) { panels.openPane(request, from: thread) }
         return true
     }
 
+    /// A project's board (the sidebar; James, thread 2141 [15646]): its panel, placed as a thread picked in the list is
+    /// (Panels.show(project:)), with the keys on its cards. A thread it takes the place of is no longer the open one.
+    func show(project key: String) {
+        showPanels()
+        detailPath = []
+        withAnimation(.snappy(duration: 0.2)) { panels.show(project: key) }
+        if let thread, !panels.tree.leaves.contains(where: { $0.content == .thread(thread) }) { self.thread = nil }
+        Task { try? await Task.sleep(for: .milliseconds(300)); enterPanel() }   // once it's drawn
+    }
+
     /// Inbox, Needs you, Machines or Telemetry (James, thread 5179 [12954]): the panel showing it brought forward, else
-    /// one where there's room, with the keys. Over a project's board, where no panels show, Today comes back with them.
+    /// one where there's room, with the keys. Over the Roadmap, where no panels show, Today comes back with them.
     func openList(_ list: PanelList) {
         showPanels()
         withAnimation(.snappy(duration: 0.2)) { panels.openList(list) }
@@ -214,9 +226,9 @@ final class Navigator {
         Task { try? await Task.sleep(for: .milliseconds(300)); extensionsSearch = true }
     }
 
-    /// The panels on screen: a project's board and a page filling the window hide them.
+    /// The panels on screen: the Roadmap and a page filling the window hide them.
     private func showPanels() {
-        if onBoard { sidebar = .today }
+        if onRoadmap { sidebar = .today }
         pageFull = false
     }
 
@@ -226,13 +238,10 @@ final class Navigator {
     }
 
     /// The open thread's page is filling the window (BoardSplitView hides the other columns).
-    var pageFills: Bool { pageFull && !onBoard && thread.flatMap { pages[$0] } != nil }
+    var pageFills: Bool { pageFull && !onRoadmap && thread.flatMap { pages[$0] } != nil }
 
-    /// a project's board is in the middle, and the card beside it holds its own thread
-    private var onBoard: Bool {
-        if case .project? = sidebar { return true }
-        return sidebar == .roadmap
-    }
+    /// the Roadmap is in the middle, and the card beside it holds its own thread
+    private var onRoadmap: Bool { sidebar == .roadmap }
 
     /// messageboard://… links: files, threads and channels open here. Web links too unless they open in your
     /// browser (`links`, app.links.open; James, thread 5404 [7152]): our docs' pages, a link an extension's
@@ -314,9 +323,10 @@ extension Navigator {
 
     /// The keys into the focused panel, after a key moved the focus there, so what you type goes where the
     /// outline is (James, thread 1018 [7147]): a thread's reply box if you were `typing`, else its posts (the
-    /// newest selected); a terminal's lines; a page takes them itself. None stay with the panel you left.
+    /// newest selected); a terminal's lines; a project's cards; a page takes them itself. None stay with the panel you left.
     @MainActor func enterPanel(typing: Bool = false) {
         PanelKeys.window?.makeFirstResponder(nil)
+        boardFocus = false                                          // a board's ask its panel left before it was drawn
         guard let content = panels.focusedPanel?.content else { return }
         switch content.kind {
         case .thread where detailPath.isEmpty:
@@ -324,6 +334,7 @@ extension Navigator {
             if typing { replyFocus = true } else { postsFocus = true }
         case .terminal: if let id = content.session.flatMap(UUID.init(uuidString:)) { MacTerminalViewCache.focus(id) }
         case .inbox where [.inbox, .needsYou].contains(content.shownList): panelListFocus = true   // the lists with keys
+        case .project: boardFocus = true                            // its board's cards
         default: break
         }
     }

@@ -83,6 +83,8 @@ final class ConnectedProjects {
             failure = nil
         } catch is CancellationError {
             return
+        } catch let error as URLError where error.code == .cancelled {   // its panel went: not a failure, the next one asks
+            return
         } catch {
             failure = LoadFailure(error).message
         }
@@ -186,7 +188,8 @@ enum ProjectKeys {
     }
 }
 
-/// A Project panel: its project's board, or (with none yet) which project.
+/// A Project panel: its project's board, or (with none yet) which project. The Mac's sidebar and the iPad's Projects
+/// open a project in one (James, thread 2141 [15646]). Its loading and what it says draw on the panel's own sky.
 struct ProjectPane: View {
     @Environment(AppModel.self) private var model
     /// the panel's id: an extension's board pane's slot
@@ -213,10 +216,13 @@ struct ProjectPane: View {
                         NativeProjectPane(key: project.key)
                     }
                 } else if !connected.loaded {
-                    MarkLoader().frame(maxWidth: .infinity, maxHeight: .infinity)
+                    LoadingView().frame(maxWidth: .infinity, maxHeight: .infinity)     // the board's own, so it doesn't jump
+                } else if (connected.failure != nil && connected.list.isEmpty) || model.projects.projects.contains(where: { $0.ref == key }) {
+                    // core's list couldn't be read, or doesn't have it yet: core's own board, which says if it can't load
+                    NativeProjectPane(key: key)
                 } else {
                     VStack(spacing: Space.m) {
-                        Text(connected.failure ?? "No project \(key) is connected.")
+                        Text("No project \(key) is connected.")
                             .font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center)
                         Button("Pick a project") { pick(nil) }
                     }
@@ -231,8 +237,9 @@ struct ProjectPane: View {
     }
 }
 
-/// A project's own screen (Projects, the Mac's sidebar): core's board, or, for a project an extension
-/// serves, its board pane, as a Project panel shows it. Core's projects list says which.
+#if os(iOS)
+/// A project's own screen in the iPhone's Projects (the iPad and the Mac open a Project panel): core's board, or, for a
+/// project an extension serves, its board pane, as a Project panel shows it. Core's projects list says which.
 struct ProjectScreen: View {
     @Environment(AppModel.self) private var model
     let key: String
@@ -250,12 +257,14 @@ struct ProjectScreen: View {
             } else if connected.loaded || connected.project(key) != nil {
                 ProjectBoardView(key: key, open: open)
             } else {
-                MarkLoader().frame(maxWidth: .infinity, maxHeight: .infinity)
+                LoadingView().frame(maxWidth: .infinity, maxHeight: .infinity)     // the board's own, so it doesn't jump
             }
         }
+        .background { SkyBackground() }        // loading on the theme's sky, as the board is, never the system's grey
         .task { if !connected.loaded { await connected.load(model.api) } }
     }
 }
+#endif
 
 /// A native project in a panel: its board and timeline, as in Projects. A card opens beside the board
 /// on the Mac, in a sheet on the iPhone and iPad (CardSheet).

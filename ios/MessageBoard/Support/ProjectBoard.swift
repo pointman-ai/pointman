@@ -19,6 +19,11 @@ struct ProjectBoardView: View {
     #if os(iOS)
     @Environment(\.horizontalSizeClass) private var sizeClass
     @Environment(\.verticalSizeClass) private var heightClass
+    #else
+    /// its Project panel has the focus: ⌘I is its own
+    @Environment(\.panelFocused) private var panelFocused
+    @Environment(\.inPanel) private var inPanel
+    @Environment(\.panelBar) private var panelBar
     #endif
     /// the project this opened on (nil: it opened on the Roadmap)
     let home: String?
@@ -89,7 +94,9 @@ struct ProjectBoardView: View {
                 if let failure = projects.failure {
                     LoadFailedView(failure: failure) { await load() }
                 } else {
-                    LoadingView()
+                    // the whole board's room, so its sky is behind all of it: at the loader's own size, the sky was a
+                    // square around it and the window's grey the rest (James, 2141 [15646])
+                    LoadingView().frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
             } else if view == .timeline {
                 gantt
@@ -104,8 +111,16 @@ struct ProjectBoardView: View {
         #else
         .safeAreaInset(edge: .top, spacing: 0) {
             if inPane {
-                pickers.labelsHidden().frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, Space.l).padding(.vertical, Space.xs)
+                // its name over the pickers, as a thread's title is over where it is: in a panel the window's title
+                // doesn't say it (2141 [15646])
+                VStack(alignment: .leading, spacing: Space.s) {
+                    if !(inPanel && panelBar == .always) {           // a strip that's always there has it
+                        Text(title).font(.title2.bold()).lineLimit(1).neonGlow(.titles)
+                    }
+                    pickers.labelsHidden()
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Space.l).padding(.vertical, Space.xs)
             }
         }
         .toolbar { if !inPane { ToolbarItemGroup(placement: .primaryAction) { pickers } } }
@@ -113,7 +128,7 @@ struct ProjectBoardView: View {
         .navigationTitle(title)
         .sheet(isPresented: $settings) { ProjectSettingsView(key: key) }
         #if os(macOS)
-        .onReceive(NotificationCenter.default.publisher(for: .projectSettings)) { _ in if !inPane, scope != .roadmap { settings = true } }
+        .onReceive(NotificationCenter.default.publisher(for: .projectSettings)) { _ in if inPane, panelFocused, scope != .roadmap { settings = true } }
         #endif
         .task { await load() }
         .task(id: scope == .roadmap && view == .timeline) { if scope == .roadmap && view == .timeline { await loadRoadmap() } }
@@ -306,6 +321,12 @@ struct ProjectBoardView: View {
     }
 }
 
+extension EnvironmentValues {
+    /// The Mac's ask that a board's cards take the keys, as its Project panel's entered (Navigator.boardFocus): the
+    /// focused panel's only. Nil elsewhere.
+    @Entry var boardKeys: Binding<Bool>? = nil
+}
+
 /// One of the places "Move to" can send a card: a column on core's boards, a tool's own state
 /// (by name) on a board pane's.
 struct BoardTarget: Hashable, Identifiable {
@@ -407,6 +428,8 @@ struct KanbanView<Source: BoardSource>: View {
     /// the keyboard's card (James, 5179 [5994]: everything by keyboard): arrows move it, Return opens it
     @State private var selected: String?
     @FocusState private var keys: Bool
+    /// the Mac's ask that the cards take the keys, as their Project panel's entered (`boardKeys`)
+    @Environment(\.boardKeys) private var asked
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -430,6 +453,11 @@ struct KanbanView<Source: BoardSource>: View {
                 }
                 .onChange(of: selected) { _, id in
                     if let id { withAnimation(.snappy(duration: 0.15)) { proxy.scrollTo(id) } }
+                }
+                .onChange(of: asked?.wrappedValue == true, initial: true) { _, now in
+                    guard now, let asked else { return }
+                    asked.wrappedValue = false
+                    keys = true
                 }
         }
     }

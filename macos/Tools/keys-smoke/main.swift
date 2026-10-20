@@ -2192,6 +2192,236 @@ final class MarketSmoke: URLProtocol {
     await onePanel()
 }
 
+/// The stand-in core's answers for a project's panel (James, thread 2141 [15646]): you, the project PFE and its cards
+/// (held back while `hold` says so), a card's own, ERR's board failing, and nothing else.
+func projectAnswer(_ method: String, _ path: String, hold: Locked<Bool>) async -> (Int, Data) {
+    func card(_ n: Int, _ title: String, _ state: String, _ category: String, rank: String) -> String {
+        #"{"id": "item_\#(n)", "ref": "PFE-\#(n)", "level": "task", "kind": "feature", "project": "PFE", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)", "owner": "configurate", "rank": "\#(rank)", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
+    }
+    let cards = [card(12, "Ship the Singapore relay", "In progress", "active", rank: "a"),
+                 card(13, "Relay costs on the dashboard", "Todo", "todo", rank: "b"),
+                 card(14, "Cost guard for stuck streams", "Todo", "todo", rank: "c"),
+                 card(15, "Relay registry picks by latency", "In review", "review", rank: "d"),
+                 card(11, "Relays for the editors' Macs", "Done", "done", rank: "e")]
+    let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z", "auto": false}"#
+    if path.hasSuffix("/me") {
+        return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+    }
+    if method == "GET", path.contains("/items"), path.contains("level=project") { return (200, Data(#"{"items": [\#(project)]}"#.utf8)) }
+    if method == "GET", path.contains("/items"), path.contains("project=PFE") {
+        while hold.withLock({ $0 }) { try? await Task.sleep(for: .milliseconds(100)) }
+        return (200, Data(#"{"items": [\#(cards.joined(separator: ", "))]}"#.utf8))
+    }
+    if method == "GET", path.contains("/items"), path.contains("project=ERR") {
+        return (500, Data(#"{"error": {"code": "internal", "message": "The board couldn't be read."}}"#.utf8))
+    }
+    if method == "GET", path.contains("/posts") { return (200, Data(#"{"items": []}"#.utf8)) }
+    if method == "GET", path.contains("/evidence") || path.contains("/sprints") || path.contains("/milestones") { return (200, Data("[]".utf8)) }
+    if method == "GET", let n = (11...15).first(where: { path.hasSuffix("/items/item_\($0)") || path.hasSuffix("/items/PFE-\($0)") }) {
+        return (200, Data(cards[[12, 13, 14, 15, 11].firstIndex(of: n) ?? 0].utf8))
+    }
+    return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+}
+
+/// 13d. A project picked in the sidebar opens its board in a Project panel (James, thread 2141 [15646]), as a thread
+/// picked in the list goes: K onto a project opens nothing; Return puts its board in the thread panel's place, the
+/// middle column as it was, with the keys on its cards once they're drawn (↓ and Return open a card beside the board);
+/// Return on it again from another panel brings it forward rather than opening another; a thread picked next takes the
+/// place back. With KEYS_SMOKE_SHOTS set, the flow by day and by night.
+@MainActor func projectPanelChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
+    guard let api = model.api else { check("projects: an API", false); return }
+    let configBefore = model.config
+    let sent = Locked<[String]>([]), hold = Locked(false)
+    BoardV1.answer(api, with: StubTransport { method, path, _ in
+        sent.withLock { $0.append("\(method) \(path)") }
+        return await projectAnswer(method, path, hold: hold)
+    })
+    _ = try? await model.workspaceID(BoardV1(api))
+    var own = configBefore ?? AppConfig()
+    own.values[SidebarLayout.itemsKey] = .array([.string("today"), .string("projects"), .string("board")])
+    model.config = own
+    await model.projects.loadProjects(api, ws: "ws_1")
+    UserDefaults.standard.set(ProjectView.board.rawValue, forKey: "projectView")   // the Roadmap (zoomChecks) leaves it on the Timeline
+    while nav.panels.count > 1, let other = nav.panels.tree.leaves.last { nav.panels.close(other.id) }
+    nav.sidebar = .channel(3)
+    nav.show(thread: 100)
+    window.makeFirstResponder(nil)
+    await settle(1.0)
+    let shots = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] != nil
+    let board = PanelContent(kind: .project, project: "PFE")
+    func said() -> String {
+        let panels = nav.panels.tree.leaves.map { $0.content?.project ?? $0.content?.label ?? "·" }
+        let focused = nav.panels.focusedPanel?.content?.project ?? nav.panels.focusedPanel?.content?.label ?? "-"
+        let responder = window.firstResponder.map { "\(type(of: $0))" } ?? "nil"
+        return "sidebar \(String(describing: nav.sidebar)), thread \(String(describing: nav.thread)), panels \(panels), focused \(focused), keys in \(String(describing: nav.keysIn)), first responder \(responder)"
+    }
+
+    // K from c3: Board's heading, then PFE, opening nothing; Return: its board in the thread's place, the keys on its cards
+    await press("opt+cmd+1", window: window, gap: 0.6)
+    await press("k", "k", window: window, gap: 0.4)
+    let pointedOnly = nav.panels.count == 1 && nav.panels.focusedPanel?.content == .thread(100) && nav.sidebar == .channel(3)
+    let pointedSaid = said()
+    if shots { await projectShoot("project-flow-pointed", window) }
+    hold.withLock { $0 = true }
+    await press("enter", window: window, gap: 0.8)
+    let opened = nav.panels.count == 1 && nav.panels.focusedPanel?.content == board && nav.thread == nil && nav.sidebar == .channel(3)
+    let openedSaid = said()
+    if shots { await projectShoot("project-flow-loading", window) }
+    hold.withLock { $0 = false }
+    for _ in 0..<20 where model.projects.boards["PFE"] == nil { await settle(0.25) }
+    await settle(0.8)
+    let asked = nav.boardFocus, keysOut = nav.keysIn == nil
+    check("K onto a project in the sidebar opens nothing; Return opens its board in the thread panel's place, the middle column as it was",
+          pointedOnly && opened && keysOut, "pointed: \(pointedSaid); opened: \(openedSaid); then \(said())")
+    await press("down", window: window, gap: 0.4)
+    await press("enter", window: window, gap: 0.4)
+    @MainActor func cardAsked() -> Bool {
+        sent.withLock { $0 }.contains { r in r.hasPrefix("GET") && (11...15).contains { r.hasSuffix("/items/item_\($0)") } }
+    }
+    for _ in 0..<12 where !cardAsked() { await settle(0.25) }
+    await settle(0.8)
+    check("the board's cards have the keys once drawn: ↓ and Return open a card beside the board", !asked && cardAsked(),
+          "ask left \(asked), card asked \(cardAsked()), \(said()), sent \(sent.withLock { $0 }.filter { $0.contains("/items/") })")
+    if shots { await projectShoot("project-flow-card", window) }
+    await press("escape", window: window, gap: 0.4)
+
+    // from another panel, Return on PFE again: its panel brought forward, no other
+    nav.openList(.inbox)
+    await settle(1.0)
+    let inboxFocused = nav.panels.focusedPanel?.content?.kind == .inbox
+    await press("opt+cmd+1", window: window, gap: 0.6)
+    await press("k", "k", window: window, gap: 0.4)
+    await press("enter", window: window, gap: 0.8)
+    let projects = nav.panels.tree.leaves.filter { $0.content?.kind == .project }.count
+    check("Return on a project whose panel is open brings that panel forward, opening no other",
+          inboxFocused && nav.panels.count == 2 && projects == 1 && nav.panels.focusedPanel?.content == board, said())
+
+    // a thread picked in the list next: back in that panel's place
+    let place = nav.panels.focused
+    nav.show(thread: 101)
+    await settle(0.8)
+    check("a thread picked in the list next takes the board's place back",
+          nav.panels.tree.panel(place)?.content == .thread(101) && nav.panels.count == 2
+          && !nav.panels.tree.leaves.contains { $0.content?.kind == .project }, said())
+
+    while nav.panels.count > 1, let other = nav.panels.tree.leaves.first(where: { $0.content?.kind != .thread }) { nav.panels.close(other.id) }
+    nav.show(thread: 100)
+    model.config = configBefore
+    await settle(0.6)
+}
+
+/// A window by day, then by night, into KEYS_SMOKE_SHOTS as `<name>-day.png` and `-night.png`.
+@MainActor func projectShoot(_ name: String, _ window: NSWindow) async {
+    guard let shots = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] else { return }
+    let theme = UserDefaults.standard.string(forKey: Look.key), appearance = window.appearance
+    for (look, named) in [("day", NSAppearance.Name.aqua), ("night", .darkAqua)] {
+        UserDefaults.standard.set(look, forKey: Look.key)
+        ActiveLook.shared.reload()
+        window.appearance = NSAppearance(named: named)
+        await settle(0.9)
+        if let image = capture(window), let dest = CGImageDestinationCreateWithURL(
+            URL(fileURLWithPath: shots).appendingPathComponent("\(name)-\(look).png") as CFURL, "public.png" as CFString, 1, nil) {
+            CGImageDestinationAddImage(dest, image, nil)
+            CGImageDestinationFinalize(dest)
+        }
+    }
+    UserDefaults.standard.set(theme, forKey: Look.key)
+    ActiveLook.shared.reload()
+    window.appearance = appearance
+    await settle(0.4)
+}
+
+/// A stand-in core that takes each connection and never answers: core's list of projects (asked outside the generated
+/// client) stays loading, as on a slow network.
+final class SilentCore: @unchecked Sendable {
+    private let listener: NWListener
+    private let lock = NSLock()
+    private var held: [NWConnection] = []
+
+    var port: UInt16 { listener.port?.rawValue ?? 0 }
+
+    init?() {
+        guard let l = try? NWListener(using: .tcp, on: .any) else { return nil }
+        listener = l
+        listener.newConnectionHandler = { [self] c in
+            c.start(queue: .global())
+            lock.withLock { held.append(c) }
+        }
+        listener.start(queue: .global())
+    }
+
+    func stop() {
+        listener.cancel()
+        lock.withLock {
+            for c in held { c.cancel() }
+            held = []
+        }
+    }
+}
+
+/// Renders of a project's board in its panel (James, thread 2141 [15646]: "the loading screen for projects always goes
+/// grey"), by day and by night into KEYS_SMOKE_SHOTS: core's list of projects loading, the board loading, loaded, its
+/// board failing, a project core hasn't got, and beside a thread. A window of its own on a core that never answers
+/// what isn't the generated client's, so the first loading stays.
+@MainActor func projectPanelShots(model base: AppModel) async {
+    guard ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] != nil else { return }
+    guard let silent = SilentCore() else { check("the project shots' silent core started", false); return }
+    for _ in 0..<50 where silent.port == 0 { await settle(0.1) }
+    let api = API(baseURL: URL(string: "http://127.0.0.1:\(silent.port)")!, token: "keys-smoke-projects")
+    let hold = Locked(true)
+    BoardV1.answer(api, with: StubTransport { method, path, _ in await projectAnswer(method, path, hold: hold) })
+    let model = AppModel(api: api)
+    model.me = base.me
+    model.members = base.members
+    model.channels = base.channels
+    model.channelCache = base.channelCache
+    model.threadCache = base.threadCache
+    var config = AppConfig(version: 1)
+    config.values[SidebarLayout.itemsKey] = .array([.string("today"), .string("projects"), .string("board")])
+    model.config = config
+    _ = try? await model.workspaceID(BoardV1(api))
+    await model.projects.loadProjects(api, ws: "ws_1")
+    let nav = Navigator()
+    while nav.panels.count > 1, let other = nav.panels.tree.leaves.last { nav.panels.close(other.id) }
+    nav.sidebar = .channel(3)
+    nav.show(thread: 100)
+    let window = SmokeWindow(contentRect: NSRect(x: -9000, y: 200, width: 1400, height: 860),
+                             styleMask: [.titled, .resizable, .fullSizeContentView], backing: .buffered, defer: false)
+    window.identifier = NSUserInterfaceItemIdentifier("project-shots")      // not "main": PanelKeys leaves it alone
+    window.isReleasedWhenClosed = false
+    window.contentView = NSHostingView(rootView: Zoomed(minSize: CGSize(width: 900, height: 560)) {
+        MainWindow().environment(model).environment(nav).lookScheme()
+    })
+    window.orderFrontRegardless()
+    await settle(1.5)
+    func open(_ key: String) { nav.show(project: key) }
+
+    open("PFE")
+    await settle(1.5)
+    await projectShoot("project-loading-list", window)               // core's list of projects not in yet
+    model.connectedProjects.take([ConnectedProject(key: "PFE", name: "Pointman for Editors", source: .native),
+                                  ConnectedProject(key: "ERR", name: "Errand", source: .native)])
+    await settle(1.0)
+    await projectShoot("project-loading-board", window)              // the list in, the board not yet
+    hold.withLock { $0 = false }
+    for _ in 0..<20 where model.projects.boards["PFE"] == nil { await settle(0.25) }
+    await projectShoot("project-loaded", window)
+    open("ERR")
+    await settle(1.5)
+    await projectShoot("project-failed", window)
+    open("ZZZ")
+    await settle(1.5)
+    await projectShoot("project-unknown", window)
+    open("PFE")
+    nav.panels.open(.thread(101))
+    await settle(1.5)
+    await projectShoot("project-beside-thread", window)
+    window.orderOut(nil)
+    window.contentView = nil
+    silent.stop()
+    await settle(0.5)
+}
+
 /// Core for the marketplace checks: StubTransport's answers, and each catalogue add's body kept (its JSON, keys sorted).
 struct SmokeBodyStub: ClientTransport {
     let bodies: Locked<[String]>
@@ -2778,8 +3008,8 @@ struct TaskSmokeStub: ClientTransport {
           model.notice == "That post isn't about a task" && nav.detailPath.isEmpty,
           "notice \(model.notice ?? "none"), path \(nav.detailPath)")
 
-    // ⌘I on a project's board: its settings; Space turns Auto mode on in core; Esc closes them
-    nav.sidebar = .project("PFE")
+    // ⌘I on a project's board, in its panel (2141 [15646]): its settings; Space turns Auto mode on in core; Esc closes them
+    nav.show(project: "PFE")
     window.makeFirstResponder(nil)
     await settle(2.0)
     await press("cmd+i", window: window)
@@ -2820,6 +3050,7 @@ struct TaskSmokeStub: ClientTransport {
     }
     nav.sidebar = sidebarBefore
     nav.item = nil
+    nav.show(thread: 120)                                             // the board's panel a thread's again
     await settle(0.6)
 }
 
@@ -3252,6 +3483,13 @@ Task { @MainActor in
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "sidebar" {       // just these: KEYS_SMOKE_ONLY=sidebar
         await sidebarChecks(model)
         await sidebarPanelChecks(model: model, nav: nav, window: window)
+        await projectPanelChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "projects" {      // just these: KEYS_SMOKE_ONLY=projects
+        await projectPanelChecks(model: model, nav: nav, window: window)
+        await taskChecks(model: model, nav: nav, window: window)
+        await projectPanelShots(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "video" {         // just these: KEYS_SMOKE_ONLY=video
@@ -5036,6 +5274,7 @@ Task { @MainActor in
 
         await marketplaceChecks(model: model, nav: nav, window: window)
         await sidebarPanelChecks(model: model, nav: nav, window: window)
+        await projectPanelChecks(model: model, nav: nav, window: window)
         consoleLinkCheck(nav: nav)
         await thisMacDownloadChecks(model: model)
         await thisMacOnByDefaultChecks(model: model)
@@ -5045,6 +5284,7 @@ Task { @MainActor in
         await jumpChecks(model: model, nav: nav, window: window)
         await taskChecks(model: model, nav: nav, window: window)
         await cardClickChecks(model: model, nav: nav, window: window)       // a click on a card's words (CardClicks.swift)
+        await projectPanelShots(model: model)
         await vimCursorShots(model: model, nav: nav, window: window)        // last: it changes the theme
 
         let failed = results.filter { !$0.1 }

@@ -210,6 +210,51 @@ final class TouchTilesTests: XCTestCase {
         XCTAssertEqual(t.focused, one, "open already: that panel")
     }
 
+    /// A project picked in the iPad's Projects (James, thread 2141 [15646]) goes as a thread does: in the focused thread
+    /// tile's place, into the thread tile while another kind has the focus, and to the tile showing it if there's one.
+    func testAProjectOpensWhereItIsOrWhereAThreadWould() {
+        let t = tiles()
+        t.show(thread: 1)
+        let one = t.focused
+        t.show(project: "PFE")
+        XCTAssertEqual(t.count, 1, "no new tile")
+        XCTAssertEqual(t.focusedPanel?.content, PanelContent(kind: .project, project: "PFE"), "in the thread's place")
+        t.show(project: "MB")
+        XCTAssertEqual(t.focusedPanel?.content?.project, "MB", "a project in the focused one takes its place too")
+        t.show(thread: 1)
+        XCTAssertEqual(t.focusedPanel?.content, .thread(1), "and a thread picked next takes it back")
+
+        t.split(.h, content: PanelContent(kind: .inbox))
+        t.show(project: "PFE")
+        XCTAssertEqual(t.focused, one, "the inbox has the focus: the thread tile takes it")
+        XCTAssertEqual(t.tree.shape, "h50(project,inbox)")
+        t.split(.v, content: .thread(2))
+        t.show(project: "PFE")
+        XCTAssertEqual(t.focused, one, "open already: that tile, no other")
+        XCTAssertEqual(t.count, 3)
+    }
+
+    #if os(iOS)
+    /// The iPad's columns: a project's row opens its tile every time, the row picked while it shows (James, 2141 [15646]).
+    func testTheColumnsOpenAProjectInATile() {
+        let model = AppModel(api: API(baseURL: URL(string: "https://tiles-\(UUID().uuidString).example")!, token: "mb_test"))
+        model.columns = true
+        let t = tiles()
+        t.connect(model)
+        t.show(thread: 649)
+        model.detailPath = [.profile("scene")]
+        model.show(.project("PFE"), replace: true)
+        XCTAssertEqual(t.focusedPanel?.content, PanelContent(kind: .project, project: "PFE"))
+        XCTAssertEqual(model.detailRoot, .project("PFE"))
+        XCTAssertTrue(model.isOpen(.project("PFE")), "its row is picked")
+        XCTAssertEqual(model.detailPath, [], "nothing over the tiles, and no screen pushed")
+        t.split(.h, content: PanelContent(kind: .inbox))
+        model.show(.project("PFE"), replace: true)
+        XCTAssertEqual(t.focusedPanel?.content?.project, "PFE", "the same row again brings its tile forward")
+        XCTAssertEqual(t.count, 2)
+    }
+    #endif
+
     func testEachChangeIsToldOnceAndFocusIsnt() {
         let t = tiles()
         var told = 0

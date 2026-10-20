@@ -166,31 +166,25 @@ struct BoardSplitView: View {
         .sheet(isPresented: $keyMap) { KeyMapSheet(room: CGSize(width: room.width - 40, height: room.height - 60)) }
     }
 
-    /// A project's board fills the window, with no column waiting for a card (James, thread 2295
+    /// The Roadmap fills the window, with no column waiting for a card (James, thread 2295
     /// [2298]); the card opens in an inspector on the right while one is picked, and Esc or the
-    /// toolbar's button puts it away.
+    /// toolbar's button puts it away. A project's own board is a panel (2141 [15646]).
     @ViewBuilder private var split: some View {
-        if onBoard && nav.search.trimmingCharacters(in: .whitespaces).isEmpty {
-            projectSplit
+        if onRoadmap && nav.search.trimmingCharacters(in: .whitespaces).isEmpty {
+            roadmapSplit
         } else {
             threeColumns
         }
     }
 
-    private var projectSplit: some View {
+    private var roadmapSplit: some View {
         @Bindable var nav = nav
         return NavigationSplitView(columnVisibility: $columns) {
             Sidebar(showsNew: columns != .detailOnly)
                 .navigationSplitViewColumnWidth(min: sidebarMin, ideal: 220 / unzoomed, max: 280 / unzoomed)
         } detail: {
             NavigationStack(path: $nav.detailPath) {
-                Group {
-                    if case .project(let key)? = nav.sidebar {
-                        ProjectScreen(key: key, open: { id in withAnimation(.snappy(duration: 0.25)) { nav.item = id } }).id(key)
-                    } else if nav.sidebar == .roadmap {
-                        ProjectBoardView(roadmap: { id in withAnimation(.snappy(duration: 0.25)) { nav.item = id } })
-                    }
-                }
+                ProjectBoardView(roadmap: { id in withAnimation(.snappy(duration: 0.25)) { nav.item = id } })
                 .inspector(isPresented: Binding(get: { nav.item != nil },
                                                 set: { open in if !open { nav.item = nil } })) {
                     Group {
@@ -231,11 +225,11 @@ struct BoardSplitView: View {
                 if !nav.search.trimmingCharacters(in: .whitespaces).isEmpty {
                     SearchResultsView(query: nav.search)
                 } else {
-                    // Today or a channel's threads: Inbox, Needs you, Machines and Telemetry open as panels (James, thread
-                    // 5179 [12954]), and a project has its own layout (projectSplit)
+                    // Today or a channel's threads: Inbox, Needs you, Machines, Telemetry and projects open as panels
+                    // (James, threads 5179 [12954], 2141 [15646]), and the Roadmap has its own layout (roadmapSplit)
                     switch nav.sidebar {
                     case .channel(let id): ThreadListView(channelId: id).id(id)
-                    case .today, .project, .roadmap, nil:
+                    case .today, .roadmap, nil:
                         TodayView(open: { nav.open($0) }, go: { nav.openList($0 == .needsYou ? .needsYou : .machines) })
                     }
                 }
@@ -273,18 +267,15 @@ struct BoardSplitView: View {
     private var unzoomed: CGFloat { min(zoom, 1) }
     private var sidebarMin: CGFloat { zoom < 1 ? 220 / zoom : 180 }
 
-    /// a project's board is open, so it gets the window
-    private var onBoard: Bool {
-        if case .project? = nav.sidebar { return true }
-        return nav.sidebar == .roadmap
-    }
+    /// the Roadmap is open, so it gets the window
+    private var onRoadmap: Bool { nav.sidebar == .roadmap }
 
-    /// whether the sidebar shows: a project's board has two columns, the rest three
-    private var sidebarShown: Bool { onBoard ? columns != .detailOnly : columns == .all }
+    /// whether the sidebar shows: the Roadmap has two columns, the rest three
+    private var sidebarShown: Bool { onRoadmap ? columns != .detailOnly : columns == .all }
 
     /// the middle column is a channel's list of threads, which can take the keys
     private var middleList: Bool {
-        guard !onBoard, nav.search.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        guard !onRoadmap, nav.search.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         if case .channel? = nav.sidebar { return true }
         return false
     }
@@ -297,7 +288,7 @@ struct BoardSplitView: View {
         switch id {
         case "view.sidebar":
             let show = !sidebarShown
-            withAnimation(snappy) { columns = show ? .all : (onBoard ? .detailOnly : .doubleColumn) }
+            withAnimation(snappy) { columns = show ? .all : (onRoadmap ? .detailOnly : .doubleColumn) }
             fold.folded = false                    // yours: widening the window doesn't bring it back
         case "focus.sidebar":
             if sidebarShown { nav.sidebarFocus = true; return }
@@ -579,15 +570,14 @@ struct RouteView: View {
         case .side(let thread, let root): SideThreadView(thread: thread, root: root)
         case .profile(let handle): ProfileView(handle: handle)
         case .doc(let url): DocPageView(url: url)
-        case .project(let key): ProjectScreen(key: key, open: { nav.detailPath.append(.item($0)) })
         case .roadmap: ProjectBoardView(roadmap: { nav.detailPath.append(.item($0)) })
         case .item(let id): ProjectItemView(id: id)
-        case .channel, .folder, .requests, .myWork: Color.clear      // not pushed here: the sky alone
+        case .channel, .project, .folder, .requests, .myWork: Color.clear      // not pushed here (a project's a panel): the sky alone
         }
     }
 }
 
-/// A terminal that's open while a project's board has the window, where its panel isn't: its live banner, at the top of
+/// A terminal that's open while the Roadmap has the window, where its panel isn't: its live banner, at the top of
 /// the board's column, which makes room for it. Over the whole split view, where it was, the columns (each hosted on
 /// its own) never took its inset, so it sat across the list and the thread, over the thread's title.
 struct TerminalBannerInset: ViewModifier {
@@ -749,9 +739,8 @@ struct Sidebar: View {
                     Label("Roadmap", systemImage: "chart.bar.doc.horizontal")     // every project's plan (MB-81)
                         .themedRow(SidebarRow.item(.roadmap), selection: cursor)
                 }
-                ForEach(shownProjects, id: \.id) { p in
-                    Label { Text(p.title) } icon: { ProjectKey(key: p.ref ?? "?", size: 18) }
-                        .themedRow(SidebarRow.item(.project(p.ref ?? p.id)), selection: cursor)
+                ForEach(shownProjects, id: \.id) { p in        // each opens its board in a panel (2141 [15646])
+                    panelRow(.project(p.ref ?? p.id)) { Label { Text(p.title) } icon: { ProjectKey(key: p.ref ?? "?", size: 18) } }
                 }
             }
         case .board:

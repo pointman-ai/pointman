@@ -284,7 +284,7 @@ struct MacTerminalScreen: NSViewRepresentable {
     }
 }
 
-/// Over a project's board while a terminal is open: its panel isn't on screen there (TerminalBannerInset).
+/// Over the Roadmap while a terminal is open: its panel isn't on screen there (TerminalBannerInset).
 struct MacTerminalBanner: View {
     @Environment(AppModel.self) private var model
 

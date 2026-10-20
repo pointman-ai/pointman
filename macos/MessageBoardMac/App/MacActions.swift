@@ -39,9 +39,10 @@ struct MacActions {
         case "terminal.let_agent": return focusedTerminal?.canHandOver == true
         case "panels.reopen": return panels.canReopen
         case "thread.side_root": return panels.focusedPanel?.content?.root != nil
-        case "project.settings":                        // a project's board on screen (not the Roadmap)
-            if case .project = nav.sidebar { return true }
-            return false
+        case "project.settings":                        // a project's board in the focused panel, the panels on screen
+            guard nav.sidebar != .roadmap, let content = panels.focusedPanel?.content, content.kind == .project,
+                  let key = content.project else { return false }
+            return model.connectedProjects.project(key)?.request == nil     // core's own board: an extension's has none
         default: return id.hasPrefix("thread.") ? nav.thread != nil : true
         }
     }
@@ -195,7 +196,7 @@ extension Notification.Name {
     static let letAgent = Notification.Name("mb.letAgent")
     /// object: 1 to zoom a project's timeline in, -1 out (TimelineZoom)
     static let timelineZoom = Notification.Name("mb.timelineZoom")
-    /// the project's board on screen opens its settings (MB-526: Auto mode)
+    /// the focused panel's project board opens its settings (MB-526: Auto mode)
     static let projectSettings = Notification.Name("mb.projectSettings")
 }
 
