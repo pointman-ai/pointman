@@ -72,6 +72,18 @@ final class MarketplaceTests: XCTestCase {
 
     /// Every page of the stand-in's index decodes, the manifest as mktindex sends it ([12569]): every key there,
     /// settings a JSON Schema, secrets as the manifest says them, clients the behaviour's and sessions' ones.
+    /// What an extension may do with its machine's agents (thread 6914 [15602]): `agents` and `post` decode, either is
+    /// something asked for, and a manifest from before them asks for neither.
+    func testAgentsAndPostPermissions() throws {
+        let sheep = try talkingSpacesheep()
+        XCTAssertTrue(sheep.manifest.permissions.agents)
+        XCTAssertTrue(sheep.manifest.permissions.post)
+        let posts = try JSONDecoder().decode(Marketplace.Manifest.Permissions.self, from: Data(#"{"post": true}"#.utf8))
+        XCTAssertTrue(posts.post && !posts.agents)
+        XCTAssertFalse(posts.asksForNothing, "posting as the machine is asked for")
+        XCTAssertFalse(try fixture().contains { $0.manifest.permissions.agents || $0.manifest.permissions.post })
+    }
+
     func testEveryPageOfTheFixtureDecodes() throws {
         let all = try fixture()
         XCTAssertEqual(all.count, 35)
@@ -723,9 +735,10 @@ final class MarketplaceTests: XCTestCase {
             try await shoot("page-rota", NavigationStack { ExtensionsManager(start: "pointman-ai/rota", store: page) }, scheme: scheme)
             let community = MarketplaceStore(client: Marketplace.Client(base: base))
             try await shoot("page-community", NavigationStack { ExtensionsManager(start: "jdoe/pomodoro", store: community) }, scheme: scheme)
-            // the trust card on its own, for one that asks for a lot: Spacesheep's rules, Resolve's apps and GPU
+            // the trust card on its own, for one that asks for a lot: Spacesheep's rules (and, as 0.3.0 asks, its
+            // machine's agents and posting as it), Resolve's apps and GPU
             let all = try fixture()
-            let cards = ["spacesheep", "resolve"].compactMap { id in all.first { $0.card.id == id } }
+            let cards = [try talkingSpacesheep()] + all.filter { $0.card.id == "resolve" }
             try await shoot("trust", ScrollView { VStack(spacing: Space.l) { ForEach(cards, id: \.card.id) { TrustCard(detail: $0) } }
                 .padding(Space.l) }.background(Color(uiColor: .systemBackground)), scheme: scheme)
         }
@@ -787,6 +800,20 @@ final class MarketplaceTests: XCTestCase {
             try XCTUnwrap(image.pngData()).write(to: url)
             print("render:", url.path)
         }
+    }
+
+    /// Spacesheep as 0.3.0 asks for it (thread 6914 [15602]): its node's agents and their sessions, and posting as its
+    /// machine, on top of what the fixture's version asks.
+    private func talkingSpacesheep() throws -> Marketplace.Detail {
+        let file = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(try fixtureText().utf8)) as? [String: Any])
+        var sheep = try XCTUnwrap((file["extensions"] as? [[String: Any]])?.first { $0["id"] as? String == "spacesheep" })
+        var manifest = try XCTUnwrap(sheep["manifest"] as? [String: Any])
+        var permissions = try XCTUnwrap(manifest["permissions"] as? [String: Any])
+        permissions["agents"] = true
+        permissions["post"] = true
+        manifest["permissions"] = permissions
+        sheep["manifest"] = manifest
+        return try JSONDecoder().decode(Marketplace.Detail.self, from: JSONSerialization.data(withJSONObject: sheep))
     }
 
     private func fixtureText() throws -> String {
