@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CoreAudio
 import CryptoKit
 import GhosttyTerminal
 import HTTPTypes
@@ -1426,6 +1427,129 @@ final class VideoStandIn: @unchecked Sendable {
         let context = NWConnection.ContentContext(identifier: "text", metadata: [NWProtocolWebSocket.Metadata(opcode: .text)])
         c.send(content: data, contentContext: context, isComplete: true, completion: .idempotent)
     }
+}
+
+/// A file's page open over several panels takes its own clicks (James, 1018 [15386]): Play on an audio file's page played
+/// nothing and the page went, back to the thread, as the click focused the panel the page covers there, another thread's,
+/// and a thread put in the Navigator clears what's open over the panels. Its file is silent: no sound on the Mac it runs on.
+@MainActor func fileOverPanelsChecks(model: AppModel, nav: Navigator, window: NSWindow) async {
+    let now = Date().timeIntervalSince1970
+    let sha = "keys-smoke-audio-\(getpid())"
+    let fileJSON: [String: Any] = ["role": "audio", "name": "tone.m4a", "mime": "audio/mp4", "size": 4096, "duration": 4,
+                                   "sha256": sha, "url": "/media/\(sha)/tone.m4a"]
+    let version: [String: Any] = ["id": 9401, "asset_id": 940, "number": 1, "created_at": now - 60, "meta": [String: Any](),
+                                  "note_count": 0, "files": [fileJSON]]
+    let asset = decode(Asset.self, ["id": 940, "path": "board/tone.m4a", "title": "Tone", "kind": "audio",
+                                    "project": ["slug": "board", "name": "Board"], "created_at": now - 60, "updated_at": now - 60,
+                                    "version_count": 1, "open_notes": 0, "latest": version, "versions": [version], "notes": [Any]()])
+    // 4 s of silence as AAC in an .m4a (ab-test-1.m4a's kind), where the page plays a file kept offline from
+    let audio = MediaCache.shared.offlineURL(for: decode(FileRef.self, fileJSON))
+    defer { try? FileManager.default.removeItem(at: audio) }
+    var made = false
+    if let pcm = AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1),
+       let silence = AVAudioPCMBuffer(pcmFormat: pcm, frameCapacity: 44_100 * 4), let samples = silence.floatChannelData {
+        silence.frameLength = silence.frameCapacity
+        samples[0].update(repeating: 0, count: Int(silence.frameLength))
+        try? FileManager.default.createDirectory(at: audio.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try? FileManager.default.removeItem(at: audio)
+        do {
+            let file = try AVAudioFile(forWriting: audio, settings: [AVFormatIDKey: kAudioFormatMPEG4AAC, AVSampleRateKey: 44_100,
+                                                                     AVNumberOfChannelsKey: 1])
+            try file.write(from: silence)
+            made = true
+        } catch { print("· no audio file:", error) }
+    }
+    check("the file checks' audio: 4 s of silence in the smoke's own offline folder", made, audio.path)
+
+    @MainActor func views(_ v: NSView) -> [NSView] { [v] + v.subviews.flatMap(views) }
+    @MainActor func scrollViews() -> [NSScrollView] { window.contentView.map { views($0).compactMap { $0 as? NSScrollView } } ?? [] }
+    /// This app is playing sound: CoreAudio's process object for it has its output running (a silent file's too).
+    func playingSound() -> Bool? {
+        var pid = getpid(), process = AudioObjectID(kAudioObjectUnknown), running: UInt32 = 0
+        var size = UInt32(MemoryLayout<AudioObjectID>.size)
+        var address = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyTranslatePIDToProcessObject,
+                                                 mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &address, UInt32(MemoryLayout<pid_t>.size), &pid,
+                                         &size, &process) == noErr else { return nil }
+        guard process != kAudioObjectUnknown else { return false }         // no sound yet: CoreAudio has no object for it
+        size = UInt32(MemoryLayout<UInt32>.size)
+        address.mSelector = kAudioProcessPropertyIsRunningOutput
+        guard AudioObjectGetPropertyData(process, &address, 0, nil, &size, &running) == noErr else { return nil }
+        return running != 0
+    }
+    /// `KEYS_SMOKE_SHOTS=<folder>` keeps the window there as files-<name>.png, for a person to see.
+    @MainActor func keep(_ name: String) {
+        guard let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"], let image = capture(window),
+              let png = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else { return }
+        try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent("files-\(name).png"))
+    }
+    @MainActor func click(_ p: NSPoint) async {
+        for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+            guard let e = NSEvent.mouseEvent(with: type, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                             windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
+                                             pressure: type == .leftMouseUp ? 0 : 1) else { stop("no mouse event") }
+            NSApp.postEvent(e, atStart: false)
+            await settle(0.05)
+        }
+        await settle(1.5)
+    }
+
+    // two panels, whatever the run left (its layout's put back at the end): the file's thread on the left and another thread
+    // on the right, wider, under the page's middle, where Play is
+    let layout = nav.panels.tree, wasFocused = nav.panels.focused
+    nav.detailPath = []
+    nav.panels.adopt(.leaf(Panel(content: .thread(100))))
+    await settle(0.5)
+    nav.panels.split(.h, content: .thread(101))
+    nav.panels.setRatio(at: [], 0.3, done: true)
+    await settle(0.8)
+    guard let left = nav.panels.tree.leaves.first(where: { $0.content == .thread(100) })?.id,
+          let right = nav.panels.tree.leaves.first(where: { $0.content == .thread(101) })?.id else {
+        check("Play on an audio file's page over two thread panels plays it, and the page stays", false, "no two thread panels")
+        return
+    }
+    func name(_ id: UUID?) -> String { id == left ? "left" : id == right ? "right" : "no" }
+    nav.show(thread: 100)                                   // its post's thread focused, as when its file was clicked
+    model.threadMedia[100] = [ThreadMedia(messageId: 1000, asset: asset, version: asset.latest, timecode: nil)]
+    window.makeFirstResponder(nil)
+    await settle(0.8)
+    let route = Route.asset(940, seek: nil, version: 9401, thread: 100)
+    let earlier = Set(scrollViews().map(ObjectIdentifier.init))
+    nav.open(route)
+    await settle(2.5)
+    // Play, from the page's layout (SwiftUI's buttons have no accessibility elements in this never-activated app): the
+    // middle of the page, under the scrubber's waveform: the page's 20 pt padding, the scrubber's 16, its 120 pt waveform,
+    // 10 apart, then half its row of buttons (Play is 36 pt)
+    let page = scrollViews().filter { !earlier.contains(ObjectIdentifier($0)) && !$0.isHiddenOrHasHiddenAncestor }
+        .max { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }
+    let play: NSPoint? = page?.documentView.map { doc in
+        let r = doc.convert(doc.bounds, to: nil)
+        return NSPoint(x: r.midX, y: r.maxY - 20 - 16 - 120 - 10 - 21)
+    }
+    let under = play.flatMap { PanelKeys.panel(at: $0, in: window) }
+    let quiet = playingSound()
+    keep("1-audio-page")
+    if let play { await click(play) }
+    keep("2-play-clicked")
+    let stayed = nav.detailPath.last == route, kept = nav.panels.focused == left && nav.thread == 100
+    let playing = playingSound()
+    var detail = "Play \(play.map { "at \(Int($0.x)),\(Int($0.y))" } ?? "not found"), over the \(name(under)) panel; "
+    detail += "after the click: path \(nav.detailPath), thread \(String(describing: nav.thread)), focused \(name(nav.panels.focused)), "
+    detail += "sound \(String(describing: quiet)) → \(String(describing: playing))"
+    check("Play on an audio file's page over two thread panels plays it, and the page stays (the panel under it isn't focused)",
+          play != nil && under == right && stayed && kept && quiet == false && playing == true, detail)
+
+    // back on the panels, a click in the other one focuses it, as it did
+    nav.detailPath = []
+    await settle(1)
+    if let play { await click(play) }
+    check("with nothing open over them, a click in the other thread panel still focuses it",
+          nav.panels.focused == right && nav.thread == 101, "focused \(name(nav.panels.focused)), thread \(String(describing: nav.thread))")
+
+    nav.panels.adopt(layout)
+    nav.panels.focus(wasFocused)
+    model.threadMedia[100] = nil
+    await settle(0.8)
 }
 
 /// 15. a video pane (docs/dev/video.md; #extensions "Cam", thread 11576) against a stand-in for this Mac's node: the pane's
@@ -3085,6 +3209,10 @@ Task { @MainActor in
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "media" {         // just these: KEYS_SMOKE_ONLY=media
         await mediaZoomChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "files" {         // just these: KEYS_SMOKE_ONLY=files
+        await fileOverPanelsChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "market" {        // just these: KEYS_SMOKE_ONLY=market
@@ -4765,6 +4893,7 @@ Task { @MainActor in
         await dropsOnPages(model: model, nav: nav, window: window)
         await sidebarChecks(model)
         await mediaZoomChecks(model: model, nav: nav, window: window)
+        await fileOverPanelsChecks(model: model, nav: nav, window: window)
         await videoChecks()
         await videoSoundChecks()
         await videoLeavesChecks(model: model, nav: nav, window: window)
