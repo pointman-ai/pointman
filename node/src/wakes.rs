@@ -1607,6 +1607,7 @@ impl Waker {
                 ("CLAUDE_CODE_DISABLE_CRON".to_string(), "1".to_string()),
             ];
             env.extend(run_env);
+            env.extend(crate::otlp::env(&wake.client, &wake.handle)); // Claude Code's telemetry (otlp.rs)
             let pid = self
                 .runs
                 .start(crate::runs::Start {
@@ -1664,8 +1665,10 @@ impl Waker {
             running: true,
             profile: wake.profile.clone(),
         };
-        // the account it runs on (rota), as a run's: the hooks' env goes in the owner-only launch file
+        // the account it runs on (rota), as a run's: the hooks' env goes in the owner-only launch file; Claude
+        // Code's telemetry (otlp.rs) is asked again at each start, never kept
         let mut env = base;
+        env.extend(crate::otlp::env(&wake.client, &wake.handle));
         let mut info = launched.info();
         info["run"] = json!(wake.run_id);
         if let Some(prepared) = self.runs.prepare(info).await {
@@ -2144,8 +2147,9 @@ impl Waker {
             running: true,
             profile: None,
         };
-        // the account it runs on (rota), as a wake's
+        // the account it runs on (rota), as a wake's, and Claude Code's telemetry (otlp.rs)
         let mut env = base;
+        env.extend(crate::otlp::env("claude", &spec.handle));
         let mut info = launched.info();
         if let Some(w) = first {
             info["run"] = json!(w.run_id);
@@ -2503,6 +2507,7 @@ impl Waker {
         let handle = l.handle.clone();
         let mut env = l.env.clone();
         env.insert("PATH".into(), session_path());
+        env.extend(crate::otlp::env(&l.client, &handle));
         if let Some(p) = &prepared {
             env.extend(p.env.clone());
         }

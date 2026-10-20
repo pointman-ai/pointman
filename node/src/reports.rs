@@ -217,7 +217,22 @@ pub fn mac_sample() -> Value {
         .map(|t| (t / 10.0).round() / 10.0);
     let load = find_f64(&run("sysctl", &["-n", "vm.loadavg"]), "{ ", "");
     json!({"t": now(), "cpu": cpu, "mem_used": used, "mem_total": total.map(|t| (t / gb * 10.0).round() / 10.0),
-           "gpu": gpu, "temp": temp, "thermal": thermal(&run("pmset", &["-g", "therm"])), "load": load})
+           "gpu": gpu, "temp": temp, "thermal": thermal(&run("pmset", &["-g", "therm"])), "load": load,
+           "disk": disk()})
+}
+
+/// The home volume's space in use, in %, as `df` counts it (of what isn't kept back for root): for the telemetry
+/// dashboard's machines (thread 15619).
+fn disk() -> Option<f64> {
+    let home = std::ffi::CString::new(crate::config::home().into_os_string().into_encoded_bytes()).ok()?;
+    // SAFETY: statvfs fills the struct it's given
+    let mut s: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(home.as_ptr(), &mut s) } != 0 {
+        return None;
+    }
+    let used = s.f_blocks.saturating_sub(s.f_bfree) as f64;
+    let room = used + s.f_bavail as f64;
+    (room > 0.0).then(|| (used * 1000.0 / room).round() / 10.0)
 }
 
 /// "nominal", or the warning level macOS has recorded (`pmset -g therm`); None when it can't say.
@@ -271,7 +286,7 @@ pub fn linux_sample() -> Value {
     let load =
         std::fs::read_to_string("/proc/loadavg").ok().and_then(|l| l.split_whitespace().next()?.parse::<f64>().ok());
     json!({"t": now(), "cpu": cpu, "mem_used": used, "mem_total": total.map(|t| (t / gb * 10.0).round() / 10.0),
-           "gpu": gpu, "temp": temp, "thermal": Value::Null, "load": load})
+           "gpu": gpu, "temp": temp, "thermal": Value::Null, "load": load, "disk": disk()})
 }
 
 // ------------------------------------------------------------------------------- the heartbeat
@@ -705,6 +720,7 @@ mod tests {
         if cfg!(target_os = "macos") {
             assert!(s["cpu"].as_f64().is_some_and(|c| (0.0..=100.0).contains(&c)), "{s}");
         }
+        assert!(s["disk"].as_f64().is_some_and(|d| d > 0.0 && d <= 100.0), "the home volume in use: {s}");
     }
 
     #[test]

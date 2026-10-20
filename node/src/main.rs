@@ -39,6 +39,7 @@ mod moves;
 mod needlink;
 mod needs;
 mod osc7501;
+mod otlp;
 mod permissions;
 mod profiles;
 mod proto;
@@ -1190,6 +1191,8 @@ async fn run(a: RunArgs) -> Result<()> {
     let machine_name = link.machine.clone();
     let connection = tokio::spawn(stream.clone().run(link, cmd_tx, shutdown));
     logs::start(stream.clone(), machine_name.clone()); // its log lines to Grafana, while core passes them on
+    // and its Claude Code sessions' own telemetry, through a relay on the loopback
+    otlp::start(stream.clone(), machine_name.clone(), socket_path.parent().map(PathBuf::from).unwrap_or_else(config::home));
     let allow_file = a.allow_file.map(|p| config::expand(&p)).unwrap_or_else(wakes::default_allow_file);
     clients::follow(stream.clone(), client_search.clone());
     if let Some(line) = wakes::old_clients_line(&allow_file) {
@@ -1512,6 +1515,7 @@ async fn run(a: RunArgs) -> Result<()> {
         let waker = waker.clone();
         let mcp = base_kinds.iter().any(|k| k == "agent.wake").then_some(mcp_servers);
         tokio::spawn(async move {
+            otlp::ready(Duration::from_secs(10)).await; // so they start with Claude Code's telemetry
             waker.resume_at_start().await;
             if let Some(m) = mcp {
                 m.start();

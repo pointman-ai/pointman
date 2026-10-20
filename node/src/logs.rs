@@ -111,7 +111,7 @@ fn otlp(lines: &[Line], machine: &str) -> Value {
     }]})
 }
 
-async fn call(stream: &Stream, method: &str, path: &str, body: Option<&Value>) -> Option<(u16, Value)> {
+pub(crate) async fn call(stream: &Stream, method: &str, path: &str, body: Option<&Value>) -> Option<(u16, Value)> {
     let raw = body.map(|b| serde_json::value::to_raw_value(b).expect("a log batch always encodes"));
     let mut headers = std::collections::BTreeMap::new();
     if body.is_some() {
