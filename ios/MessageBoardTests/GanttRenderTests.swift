@@ -5,8 +5,9 @@ import XCTest
 /// Renders of the Timeline and the Roadmap (MB-533, thread 2141), and the time a frame takes as MB's Timeline
 /// scrolls 300 rows, from a fixture of a board's items as core serves them ({projects, items: {KEY: […]},
 /// initiatives, sprints, milestones}; `pointman tasks search … --json`). On the iPad: PFE and MB as they open and
-/// at Quarter, and the Roadmap, landscape, day and night. On the iPhone: the Schedule. PNGs and the timing go to
-/// GANTT_PROOF_DIR, named with GANTT_TAG (before, after); skipped without GANTT_FIXTURE.
+/// at Quarter, and the Roadmap, day and night (upright: the test host doesn't turn on its side). On the iPhone: the
+/// Schedule. PNGs and the timing go to GANTT_PROOF_DIR, named with GANTT_TAG (before, after); skipped without
+/// GANTT_FIXTURE.
 @MainActor
 final class GanttRenderTests: XCTestCase {
     func testRenderGantt() async throws {
@@ -26,15 +27,6 @@ final class GanttRenderTests: XCTestCase {
             .compactMap { ($0["owner"] as? String).map { $0.hasPrefix("@") ? String($0.dropFirst()) : $0 } }).sorted()
 
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
-        if pad {                                              // the iPad on its side, as a timeline's read
-            scene.requestGeometryUpdate(.iOS(interfaceOrientations: .landscapeRight)) { error in print("rotate:", error) }
-            try await Task.sleep(for: .seconds(1))
-            if scene.interfaceOrientation.isPortrait {
-                UIDevice.current.setValue(UIInterfaceOrientation.landscapeRight.rawValue, forKey: "orientation")
-                try await Task.sleep(for: .seconds(2))
-            }
-            print("orientation:", scene.interfaceOrientation.rawValue, scene.coordinateSpace.bounds.size)
-        }
         let window = UIWindow(windowScene: scene)
         window.windowLevel = .alert + 1
         window.makeKeyAndVisible()

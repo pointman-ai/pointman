@@ -52,6 +52,8 @@ struct GanttChart: View {
     @State private var unscheduled = false
     /// a scope the zoom already scrolled for (so the scope's own change doesn't scroll again)
     @State private var scrolledFor: GanttScope?
+    /// the rows and the range, kept from one zoom step to the next
+    @State private var memo = GanttMemo()
 
     private var projects: ProjectsModel { model.projects }
 
@@ -75,7 +77,8 @@ struct GanttChart: View {
     var body: some View {
         GeometryReader { geo in
             let today = GanttDay.today
-            let layout = GanttLayout(rows: rows(today: today), range: range(today: today), days: days,
+            let kept = memo.take(made(today: today)) { (rows(today: today), range(today: today)) }
+            let layout = GanttLayout(rows: kept.rows, range: kept.range, days: days,
                                      viewport: geo.size, nameWidth: nameWidth(geo.size.width), today: today)
             ScrollView([.horizontal, .vertical]) {
                 GanttContent(layout: layout, scroll: scroll, focus: focus, milestones: milestones,
@@ -100,6 +103,28 @@ struct GanttChart: View {
     }
 
     // MARK: rows and range
+
+    /// What the rows and the range are made of, as one number: the scope, what's folded or open, today, and
+    /// every loaded item's fields the chart reads (summed, so their order doesn't matter).
+    private func made(today: Date) -> Int {
+        var h = Hasher()
+        h.combine(scope)
+        h.combine(unscheduled)
+        h.combine(unfolded.sorted())
+        h.combine(today)
+        h.combine(projects.items.values.reduce(0) { $0 &+ GanttMemo.made($1) })
+        h.combine(projects.projects.map(GanttMemo.made))
+        h.combine(projects.initiatives.map(GanttMemo.made))
+        h.combine(projects.boards.reduce(0) { sum, board in
+            var b = Hasher()
+            b.combine(board.key)
+            b.combine(board.value)
+            return sum &+ b.finalize()
+        })
+        h.combine(projects.milestones)
+        h.combine(projects.sprints)
+        return h.finalize()
+    }
 
     private func rows(today: Date) -> [GanttRow] {
         switch scope {
@@ -271,6 +296,47 @@ struct GanttChart: View {
                 failed(LoadFailure(error).message)
             }
         }
+    }
+}
+
+/// The rows and the days they can scroll across, kept from one zoom step to the next and made again only when
+/// what they're made of changes: a pinch changes the zoom many times a second, and the rows stay the same.
+final class GanttMemo {
+    private var key: Int?
+    private var kept: (rows: [GanttRow], range: ClosedRange<Date>)?
+
+    func take(_ key: Int, make: () -> ([GanttRow], ClosedRange<Date>)) -> (rows: [GanttRow], range: ClosedRange<Date>) {
+        if key == self.key, let kept { return kept }
+        let made = make()
+        self.key = key
+        kept = (made.0, made.1)
+        return (made.0, made.1)
+    }
+
+    /// An item's fields the chart reads, as one number.
+    static func made(_ it: BoardV1.Item) -> Int {
+        var h = Hasher()
+        h.combine(it.id)
+        h.combine(it.revision)
+        h.combine(it.level)
+        h.combine(it.category)
+        h.combine(it.state)
+        h.combine(it.title)
+        h.combine(it.rank)
+        h.combine(it.parent)
+        h.combine(it.start)
+        h.combine(it.target)
+        h.combine(it.deadline)
+        h.combine(it.startedAt)
+        h.combine(it.closedAt)
+        h.combine(it.createdAt)
+        h.combine(it.needs)
+        h.combine(it.milestone)
+        h.combine(it.owner)
+        h.combine(it.sprint)
+        h.combine(it.team)
+        h.combine(it.progress)
+        return h.finalize()
     }
 }
 
@@ -724,11 +790,9 @@ struct GanttTarget: View {
                     .frame(width: hit.width, height: hit.height)
                     .offset(x: hit.minX, y: hit.minY)
                     .onTapGesture { open(row) }
-                    #if os(macOS)
                     .onHover { inside in hover(inside) }
-                    #endif
                     .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(row.bar.map { GanttWords.label(row, bar: $0, today: layout.today) } ?? row.title)
+                    .accessibilityLabel([row.ref, row.title, row.words].compactMap { $0 }.joined(separator: ", "))
                     .accessibilityIdentifier("gantt-bar-\(row.ref ?? row.id)")
                     .accessibilityAddTraits(.isButton)
                     .accessibilityAction { open(row) }
@@ -754,11 +818,10 @@ struct GanttTarget: View {
         return row.kind == .task || (row.kind == .epic && item.scheduled)
     }
 
-    #if os(macOS)
+    /// the pointer over it (the Mac's, or an iPad's): what it needs shows, and its owner
     private func hover(_ inside: Bool) {
         if inside { focus.hovered = row.id } else if focus.hovered == row.id { focus.hovered = nil }
     }
-    #endif
 
     /// A handle on one end of the plan, if that end is on screen: drag it to move `start` or `target`.
     @ViewBuilder private func handle(_ side: GanttSide, at x: CGFloat) -> some View {
@@ -779,8 +842,8 @@ struct GanttTarget: View {
                     })
                 #if os(macOS)
                 .pointerStyle(.frameResize(position: side == .left ? .leading : .trailing))
-                .onHover { inside in hover(inside) }
                 #endif
+                .onHover { inside in hover(inside) }
                 .accessibilityHidden(true)
         }
     }
@@ -935,11 +998,9 @@ struct GanttAxis: View, Animatable {
                     .frame(width: 22, height: 24)
                     .offset(x: left + x(m.day) + dw / 2 - 11, y: Self.plans - 12)
                     .onTapGesture { focus.milestone = focus.milestone == m.id ? nil : m.id }
-                    #if os(macOS)
                     .onHover { inside in
                         if inside { focus.milestone = m.id } else if focus.milestone == m.id { focus.milestone = nil }
                     }
-                    #endif
                     .accessibilityElement()
                     .accessibilityLabel("\(m.title), \(m.day.formatted(.dateTime.weekday(.wide).day().month(.wide)))")
                     .accessibilityIdentifier("gantt-milestone-\(m.id)")
@@ -952,7 +1013,8 @@ struct GanttAxis: View, Animatable {
 }
 
 /// The names column, pinned to the left as the chart scrolls sideways: the rows on screen, each with its
-/// state, ref, name and owner (just the state and ref when it's narrow). A tap opens it.
+/// state, ref and name, and its owner while it's hovered or picked (just the state and ref when it's narrow).
+/// A tap opens it.
 struct GanttNames: View {
     let layout: GanttLayout
     let rows: ArraySlice<GanttLayout.Placed>
@@ -975,6 +1037,7 @@ struct GanttNames: View {
             }
             ForEach(rows) { p in
                 GanttNameRow(row: p.row, refsOnly: layout.refsOnly, focus: focus, open: open, toggle: toggle)
+                    .equatable()
                     .frame(width: layout.nameWidth, height: p.row.height)
                     .offset(y: p.y)
             }
@@ -984,13 +1047,19 @@ struct GanttNames: View {
     }
 }
 
-struct GanttNameRow: View {
+struct GanttNameRow: View, Equatable {
     @Environment(AppModel.self) private var model
     let row: GanttRow
     let refsOnly: Bool
     let focus: GanttFocus
     let open: (GanttRow) -> Void
     let toggle: (GanttRow) -> Void
+
+    /// The same row needs no new body when only the zoom or the scroll changed (its actions are made anew each
+    /// time, so SwiftUI can't tell they're the same); what's picked out reaches it through `focus`.
+    static func == (a: GanttNameRow, b: GanttNameRow) -> Bool {
+        a.row == b.row && a.refsOnly == b.refsOnly && a.focus === b.focus
+    }
 
     var body: some View {
         switch row.kind {
@@ -1066,8 +1135,9 @@ struct GanttNameRow: View {
                         Text(row.title).font(row.kind == .epic ? .subheadline.weight(.semibold) : .subheadline)
                             .lineLimit(1)
                         Spacer(minLength: 4)
-                        if let owner = row.item?.owner {
+                        if let owner = row.item?.owner {             // only on the row hovered or picked, its room kept
                             Avatar(member: model.members.first { $0.handle == owner }, size: 18)
+                                .opacity(focus.row == row.id ? 1 : 0)
                         }
                     } else {
                         Spacer(minLength: 0)
@@ -1081,10 +1151,10 @@ struct GanttNameRow: View {
             .buttonStyle(.plain)
             #if os(macOS)
             .clickable()
-            .onHover { inside in
+            #endif
+            .onHover { inside in                                      // the Mac's pointer, or an iPad's
                 if inside { focus.hovered = row.id } else if focus.hovered == row.id { focus.hovered = nil }
             }
-            #endif
             .accessibilityLabel([row.ref, row.title].compactMap { $0 }.joined(separator: ", "))
             .accessibilityIdentifier("gantt-row-\(row.ref ?? row.id)")
         }
@@ -1111,10 +1181,5 @@ enum GanttWords {
         abs(GanttDay.between(today, day)) < 7
             ? day.formatted(.dateTime.weekday(.abbreviated))
             : day.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
-    }
-
-    static func label(_ row: GanttRow, bar: GanttBar, today: Date) -> String {
-        let (words, _) = status(bar, today: today)
-        return [row.ref, row.title, words].compactMap { $0 }.joined(separator: ", ")
     }
 }

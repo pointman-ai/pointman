@@ -53,9 +53,11 @@ enum GanttDay {
         calendar.date(byAdding: .day, value: days, to: d) ?? d
     }
 
-    /// Whole days from one midnight to another.
+    /// Whole days from one midnight to another (every day here is one): the seconds between, in days, rounded,
+    /// so a daylight-saving hour either way doesn't count. Arithmetic, not the calendar's: the chart asks it
+    /// thousands of times a frame.
     static func between(_ a: Date, _ b: Date) -> Int {
-        calendar.dateComponents([.day], from: calendar.startOfDay(for: a), to: calendar.startOfDay(for: b)).day ?? 0
+        Int((b.timeIntervalSince(a) / 86_400).rounded())
     }
 
     /// The Monday of a day's week.
@@ -324,6 +326,8 @@ struct GanttRow: Identifiable, Equatable {
     var needs: [String] = []
     /// the milestone it's aiming at (its own, else its epic's): its name shows while the row's picked
     var milestone: String? = nil
+    /// where it stands, in words ("due Wed", "2 days late"), for VoiceOver
+    var words: String? = nil
     /// Not scheduled's tasks, or a project's epics (B): how many are under it
     var count = 0
     /// those showing: a project's epics, or the Not scheduled list
@@ -360,14 +364,14 @@ enum GanttRows {
             return GanttRow(id: t.id, kind: .task, title: t.title, ref: t.ref, item: t, bar: bar,
                             mark: t.scheduled ? bar.mark(today: today) : nil, lane: key,
                             needs: (t.needs ?? []).compactMap { refs[$0] ?? (projects.items[$0] != nil ? $0 : nil) },
-                            milestone: aim(t))
+                            milestone: aim(t), words: GanttWords.status(bar, today: today).0)
         }
         for epic in all where epic.level == "epic" {
             let under = tasks.filter { $0.parent == epic.id }.map(taskRow)
             let dated = under.filter { $0.mark != nil }
             let bar = bar(epic, projects, today, children: dated.compactMap(\.bar))
             var row = GanttRow(id: epic.id, kind: .epic, title: epic.title, ref: epic.ref, item: epic, bar: bar, lane: key,
-                               milestone: aim(epic))
+                               milestone: aim(epic), words: GanttWords.status(bar, today: today).0)
             if !dated.isEmpty || epic.scheduled {
                 row.mark = .summary(of: bar, own: epic.scheduled, over: dated.compactMap(\.mark), share: epic.doneShare)
                 rows.append(row)
@@ -413,12 +417,12 @@ enum GanttRows {
                     let b = bar(epic, projects, today, children: bars)
                     return GanttRow(id: epic.id, kind: .epic, title: epic.title, ref: epic.ref, item: epic, bar: b,
                                     mark: .summary(of: b, own: epic.scheduled, over: bars.map { $0.mark(today: today) }, share: epic.doneShare),
-                                    lane: key, milestone: epic.milestone.flatMap { milestones[$0] })
+                                    lane: key, milestone: epic.milestone.flatMap { milestones[$0] }, words: GanttWords.status(b, today: today).0)
                 }
                 let projectBar = bar(p, projects, today, children: epicRows.compactMap(\.bar))
                 let open = unfolded.contains(key)
                 var row = GanttRow(id: p.id, kind: .project, title: p.title, ref: key, item: p, bar: projectBar, lane: key,
-                                   count: epicRows.count, open: open)
+                                   words: GanttWords.status(projectBar, today: today).0, count: epicRows.count, open: open)
                 if !epicRows.isEmpty {
                     row.mark = open ? .summary(of: projectBar, own: p.scheduled, over: epicRows.compactMap(\.mark), share: p.doneShare)
                         : projectBar.mark(today: today, share: p.doneShare ?? 0)
