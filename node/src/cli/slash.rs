@@ -93,6 +93,12 @@ pub fn secrets_add(name: &str, thread: Option<&str>) -> Result<Slash> {
     Slash::new(format!("/secrets add {name} {}", pointer(name)), thread)
 }
 
+/// `/secrets get NAME`: one that's stored already, its pointer posted in the thread for the apps' chip (James, thread
+/// 649 [15747]); core checks you may use it, and the value never comes here.
+pub fn secrets_get(name: &str, thread: &str) -> Result<Slash> {
+    Slash::new(format!("/secrets get {name}"), Some(thread))
+}
+
 /// A secret in the vault, as a post points at it.
 pub fn pointer(name: &str) -> String {
     format!("pointman://secret/{name}")
@@ -341,6 +347,9 @@ mod tests {
         assert_eq!(s.text, "/secrets add GRAFANA_API_KEY pointman://secret/GRAFANA_API_KEY");
         assert_eq!(s.thread.as_deref(), Some("thr_812"));
         assert!(secrets_add("X", None).unwrap().thread.is_none());
+        let s = secrets_get("GRAFANA_API_KEY", "[812]").unwrap();
+        assert_eq!((s.text.as_str(), s.thread.as_deref()), ("/secrets get GRAFANA_API_KEY", Some("thr_812")));
+        assert!(secrets_get("X", "general").is_err());
     }
 
     #[test]

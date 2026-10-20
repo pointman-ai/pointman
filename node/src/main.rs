@@ -583,6 +583,14 @@ enum VaultCmd {
     Add(cli::secrets::AddArgs),
     /// Names, versions, who may use each (never a value)
     List,
+    /// Same as /secrets get: one that's stored already, its chip posted in a thread as you, to reveal and copy in
+    /// the apps (never its value)
+    Get {
+        name: String,
+        /// The thread's number
+        #[arg(long)]
+        thread: String,
+    },
     /// Nothing can use it any more
     Remove { name: String },
     /// Let them use a secret that's stored already: pointman secrets allow NAME @handle …
@@ -838,10 +846,13 @@ fn main() -> Result<()> {
             let code = cli::vault::run(&board.core(None)?, &board.name, &key, &ticket, &file_var, &command)?;
             std::process::exit(code)
         }
-        // P4 (MB-333): secrets add | list | remove | allow | disallow, as you
+        // P4 (MB-333): secrets add | list | get | remove | allow | disallow, as you
         Cmd::Vault(VaultArgs { cmd: VaultCmd::Add(a) }) => cli::secrets::add(&cli::board()?, a),
         Cmd::Vault(VaultArgs { cmd: VaultCmd::List }) => {
             cli::secrets::list(&cli::board()?.as_person(cli::secrets::list_card())?)
+        }
+        Cmd::Vault(VaultArgs { cmd: VaultCmd::Get { name, thread } }) => {
+            cli::slash::run_here(cli::slash::secrets_get(&name, &thread))
         }
         Cmd::Vault(VaultArgs { cmd: VaultCmd::Remove { name } }) => {
             cli::secrets::remove(&cli::board()?.as_person(cli::secrets::remove_card(&name))?, &name)

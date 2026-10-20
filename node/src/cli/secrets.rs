@@ -1,8 +1,8 @@
 //! `pointman secrets add | list | remove | allow | disallow` (P4, MB-333): the vault as you, as the
 //! Python `cmd_secrets` did (James, thread 2255 [3329]–[3333]; allow and disallow MB-243) and `/secrets`
-//! does in the apps. `add` seals the value here, to each approved machine's key, as the apps do
-//! (Support/Secrets.swift), so core only ever holds sealed copies. `run`, how an agent uses one, is
-//! vault.rs. Nothing here prints a value or puts one in an error.
+//! does in the apps (`get`, which only posts a pointer, is slash.rs's). `add` seals the value here, to
+//! each approved machine's key, as the apps do (Support/Secrets.swift), so core only ever holds sealed
+//! copies. `run`, how an agent uses one, is vault.rs. Nothing here prints a value or puts one in an error.
 
 use std::io::{IsTerminal, Read};
 use std::sync::OnceLock;

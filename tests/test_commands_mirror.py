@@ -153,6 +153,33 @@ def test_a_sealed_secrets_pointer_is_kept_as_the_post(core):  # noqa: F811
     assert "no DEER_API_KEY in the vault that you may use" in refused(reply(core, text, who="scene"))
 
 
+def test_secrets_get_posts_its_pointer_for_whoever_may_use_it(core):  # noqa: F811
+    """`/secrets get NAME` (James, thread 649 [15747]): one that's stored already, its pointer posted as you in the
+    thread, which the apps draw as the chip a tap reveals and copies. Refused as add is; the value is never touched."""
+    stored(core)
+    chip = "/secrets get DEER_API_KEY pointman://secret/DEER_API_KEY"
+    r = run(core, "/secrets get DEER_API_KEY", thread=core["thread"])         # the apps' "/" menu, and the CLI's
+    assert said(r) == chip and r.json()["post"]
+    post = rows(core, "SELECT body, meta FROM messages WHERE id = ?", (int(r.json()["post"][5:]),))[0]
+    assert post["body"] == chip
+    assert json.loads(post["meta"])["secret_pointer"] == {"name": "DEER_API_KEY", "version": 1}
+    for text in ("/secrets get DEER_API_KEY", chip):                           # posted, as typed or as it posts
+        r = reply(core, text)
+        assert r.status_code == 201 and r.json()["text"] == chip and r.json()["author"]["handle"] == "james", r.text
+    before = rows(core, "SELECT COUNT(*) AS n FROM messages")[0]["n"]
+    assert refused(run(core, "/secrets get DEER_API_KEY")) == secret_access.IN_A_THREAD
+    assert "no NOPE in the vault" in refused(run(core, "/secrets get NOPE", thread=core["thread"]))
+    assert "no DEER_API_KEY in the vault that you may use" in \
+        refused(run(core, "/secrets get DEER_API_KEY", who="scene", thread=core["thread"]))
+    assert "no DEER_API_KEY in the vault that you may use" in refused(reply(core, "/secrets get DEER_API_KEY",
+                                                                            who="scene"))
+    for text in ("/secrets get", "/secrets get DEER_API_KEY sk-live-x",
+                 "/secrets get DEER_API_KEY pointman://secret/OTHER"):
+        message = refused(reply(core, text))
+        assert message.startswith("usage: ") and "sk-live" not in message, text
+    assert rows(core, "SELECT COUNT(*) AS n FROM messages")[0]["n"] == before
+
+
 def test_secrets_list_allow_disallow_remove(core):  # noqa: F811
     stored(core)
     assert "**DEER_API_KEY** v1 · for @james · on studio" in said(run(core, "/secrets list"))

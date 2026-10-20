@@ -2022,7 +2022,7 @@ final class CommandInputTests: XCTestCase {
         XCTAssertEqual(CommandInput.label("M4 Max MacBook Pro"), "M4 Max MacBook Pro")
     }
 
-    /// /secrets (MB-243): add, allow or disallow; then the vault's names; then who, by the action and the name.
+    /// /secrets (MB-243): add, get, allow or disallow; then the vault's names; then who, by the action and the name.
     func testSecretsOffersTheVaultAndWho() throws {
         func item(_ name: String, access: [String], revoked: Double? = nil) -> VaultItem {
             VaultItem(name: name, note: nil, kind: "env", keys: nil, createdBy: "james", createdAt: 0, revokedAt: revoked,
@@ -2038,8 +2038,9 @@ final class CommandInputTests: XCTestCase {
             guard case .arg(_, let i, let p, let e) = CommandInput.typing(text, commands: [cmd]) else { return [] }
             return CommandInput.choices(for: cmd.args[i], partial: p, earlier: e)
         }
-        XCTAssertEqual(offered("/secrets "), ["add", "allow", "disallow", "remove", "list"])
+        XCTAssertEqual(offered("/secrets "), ["add", "get", "allow", "disallow", "remove", "list"])
         XCTAssertEqual(offered("/secrets allow "), ["DEER_API_KEY"], "the vault's names, not revoked ones")
+        XCTAssertEqual(offered("/secrets get "), ["DEER_API_KEY"], "its chip, for one that's stored")
         XCTAssertEqual(offered("/secrets add "), [], "add takes a new name: the hint, no choices")
         XCTAssertEqual(offered("/secrets allow DEER_API_KEY "), ["@spark-triage"], "who doesn't have it yet")
         XCTAssertEqual(offered("/secrets disallow DEER_API_KEY "), ["@james", "@boardsmith"], "who has it")
