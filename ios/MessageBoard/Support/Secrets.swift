@@ -205,7 +205,7 @@ struct SecretSheet: View {
     var onStored: () -> Void = {}
     /// closes it where it was opened in place (the Mac); a sheet dismisses itself
     var close: (() -> Void)? = nil
-    /// a reply box's: once it's in, posts `/secrets add NAME pointman://secret/NAME` there (SecretPointers)
+    /// a reply box's: given the stored item's name once it's in, it posts that name's pointer there (SecretCommands)
     var onPointer: ((String) -> Void)? = nil
     @State private var others = ""
     #if os(macOS)
@@ -736,8 +736,12 @@ private struct SecretCommands: ViewModifier {
                 }
             }
             .modifier(SecretFormPlace(draft: Binding(get: { draft?.needsForm == true ? draft : nil }, set: { draft = $0 }),
-                                      above: true, onStored: {}, onPointer: post))
+                                      above: true, onStored: {}, onPointer: pointer))
     }
+
+    /// Once a secret's in, by either way: `/secrets add NAME pointman://secret/NAME` from the box, never the bare
+    /// name (James, thread 10399 [15374]: the form's way posted "ELEVENLABS_API_KEY" and no chip).
+    private func pointer(_ name: String) { post(SecretPointers.command(name)) }
 
     /// Sealed and stored at once; if that fails, the form opens with it and why.
     private func store(_ d: SecretDraft) {
@@ -747,7 +751,7 @@ private struct SecretCommands: ViewModifier {
                 guard let api = model.api, let ws = try await model.workspaceID(BoardV1(api)) else { return }
                 let made = try await SecretCompose.store(d, api: api, ws: ws)
                 model.notice = "Stored \(made.item ?? d.name)\(made.version.map { " v\($0)" } ?? "") in the vault"
-                post(SecretPointers.command(made.item ?? d.name))
+                pointer(made.item ?? d.name)
             } catch {
                 var again = d
                 again.problem = LoadFailure(error).message
@@ -781,7 +785,7 @@ private struct SecretFormPlace: ViewModifier {
     @Binding var draft: SecretDraft?
     let above: Bool
     let onStored: () -> Void
-    /// a reply box's (SecretCommands): posts the pointer once it's in
+    /// a reply box's (SecretCommands): given the stored item's name, posts its pointer
     var onPointer: ((String) -> Void)? = nil
 
     func body(content: Content) -> some View {
