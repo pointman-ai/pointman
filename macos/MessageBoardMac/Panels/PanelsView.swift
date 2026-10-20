@@ -111,7 +111,7 @@ struct PanelsView: View {
         }
         // a terminal opened elsewhere (a machine's row, an agent's session from its thread) goes in a terminal panel, as
         // one opened in a panel does: there's no pane for it on the window's right (James, 5179 [10123]). Initial too: one
-        // opened while a project's board had the window gets its panel once the panels are back
+        // opened while the Roadmap had the window gets its panel once the panels are back
         .onChange(of: model.terminal?.id, initial: true) { _, id in
             guard let id = id?.uuidString else { return }
             withAnimation(.snappy(duration: 0.2)) { panels.placeTerminal(id) }
@@ -495,7 +495,8 @@ private struct PanelBody: View {
         case .pane?:
             PanePanel(panel: panel)
         case .project?:
-            // a connected project's board: core's own, or an extension's board pane (MB-377)
+            // a connected project's board: core's own, or an extension's board pane (MB-377); loading on the panel's sky
+            // as the rest are, never the window's grey (James, 2141 [15646]); its cards take the keys as it's entered
             ProjectPane(slot: panel.id, key: panel.content?.project,
                         isGone: { [panels = nav.panels, id = panel.id, now = panel.content] in panels.tree.panel(id)?.content != now },
                         pick: { [panels = nav.panels, id = panel.id] key in
@@ -506,6 +507,8 @@ private struct PanelBody: View {
                         },
                         focusWhen: focused)
                 .id(panel.content?.project)
+                .environment(\.boardKeys, asked(\.boardFocus))
+                .paneBackdrop(.sky)
         }
     }
 }

@@ -294,3 +294,85 @@ final class TaskRenderTests: XCTestCase {
         }
     }
 }
+
+/// Renders of a project picked in the iPad's Projects (James, thread 2141 [15646]: "the loading screen for projects
+/// always goes grey"), loading and loaded, light and dark, from a stand-in core that holds the board back while asked.
+/// The same code draws main's screen pushed over the tiles and the Project tile, for before and after. PNGs go to
+/// PROJECT_RENDER_DIR (TEST_RUNNER_PROJECT_RENDER_DIR); without it, skipped.
+@MainActor
+final class ProjectTileRenderTests: XCTestCase {
+    nonisolated private static func item(_ n: Int, _ title: String, _ state: String, _ category: String, rank: String) -> String {
+        #"{"id": "item_\#(n)", "ref": "PFE-\#(n)", "level": "task", "kind": "feature", "project": "PFE", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)", "rank": "\#(rank)", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
+    }
+
+    /// A model on a stand-in core: one project and its cards, the board held back while `hold` says so.
+    private func model(hold: Locked<Bool>) async throws -> AppModel {
+        let api = API(baseURL: URL(string: "https://project-tiles-\(UUID().uuidString).example")!, token: "mb_test")
+        let model = AppModel(api: api)
+        let me = #"{"id": "mem_5", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
+        let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
+        let cards = [Self.item(12, "Ship the Singapore relay", "In progress", "active", rank: "a"),
+                     Self.item(13, "Relay costs on the dashboard", "Todo", "todo", rank: "b"),
+                     Self.item(14, "Cost guard for stuck streams", "Todo", "todo", rank: "c"),
+                     Self.item(15, "Relay registry picks by latency", "In review", "review", rank: "d"),
+                     Self.item(11, "Relays for the editors' Macs", "Done", "done", rank: "e")]
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
+            if method == "GET", path.contains("/items"), path.contains("level=project") { return (200, Data(#"{"items": [\#(project)]}"#.utf8)) }
+            if method == "GET", path.contains("/items"), path.contains("project=PFE") {
+                while hold.withLock({ $0 }) { try await Task.sleep(for: .milliseconds(100)) }
+                return (200, Data(#"{"items": [\#(cards.joined(separator: ", "))]}"#.utf8))
+            }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        model.me = try API.decoder.decode(Member.self, from: JSONSerialization.data(withJSONObject: ["id": 1, "handle": "james", "name": "James", "kind": "person"]))
+        model.channels = [try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
+            "id": 3, "name": "pfe", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "pfe"]))]
+        await model.projects.loadProjects(api, ws: "ws_1")
+        return model
+    }
+
+    /// The iPad's columns, Projects picked in the sidebar and PFE in its list: what the right-hand column shows.
+    private func picked(hold: Locked<Bool>) async throws -> AnyView {
+        let model = try await self.model(hold: hold)
+        model.columns = true
+        model.sidebarPick = .projects
+        let kept = try XCTUnwrap(UserDefaults(suiteName: "project-tiles"))
+        kept.removePersistentDomain(forName: "project-tiles")
+        let tiles = TouchTiles(defaults: kept, key: "tiles")
+        tiles.connect(model)
+        model.show(.project("PFE"), replace: true)
+        return AnyView(SplitView().environment(model).environment(tiles).lookScheme())
+    }
+
+    private func shoot(_ name: String, in dir: URL, wait: Double = 3, _ screen: @escaping () async throws -> AnyView) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: try await screen())
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(wait))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            let url = dir.appendingPathComponent("ipad-\(name)-\(style == .dark ? "dark" : "light").png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+    }
+
+    func testRenderAProjectPickedOnTheIPad() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["PROJECT_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("PROJECT_RENDER_DIR not set")
+        }
+        guard UIDevice.current.userInterfaceIdiom == .pad else { throw XCTSkip("the iPad's columns") }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let held = Locked(true)
+        try await shoot("project-loading", in: dir) { try await self.picked(hold: held) }
+        held.withLock { $0 = false }
+        try await shoot("project-loaded", in: dir) { try await self.picked(hold: held) }
+    }
+}

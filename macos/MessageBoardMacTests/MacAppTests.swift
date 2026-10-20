@@ -973,13 +973,14 @@ final class SidebarFoldTests: XCTestCase {
         XCTAssertEqual(widths().filter { $0 > 0 }.count, 3, "wide again: the sidebar is back")
     }
 
-    /// A project's board fills the window (James, thread 2295 [2298]): sidebar and board, no column
+    /// The Roadmap fills the window (James, thread 2295 [2298]): sidebar and board, no column
     /// waiting for a card; picking a card opens it in an inspector on the right, and Esc's button closes it.
-    @MainActor func testABoardFillsTheWindow() throws {
+    /// A project's own board is a panel (2141 [15646]).
+    @MainActor func testTheRoadmapFillsTheWindow() throws {
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1300, height: 800),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         let nav = Navigator()
-        nav.sidebar = .project("MB")
+        nav.sidebar = .roadmap
         window.contentViewController = NSHostingController(rootView: BoardSplitView()
             .environment(AppModel()).environment(nav))
         func settle() {
@@ -2775,7 +2776,7 @@ final class PageAboveThreadTests: XCTestCase {
         nav.sidebar = .today
         XCTAssertTrue(nav.handle(plans))
         XCTAssertEqual(nav.detailPath, [.doc(plans)])
-        nav.sidebar = .project("MB")                              // a card's thread isn't one to put it over
+        nav.sidebar = .roadmap                                    // a card's thread isn't one to put it over
         nav.thread = 40
         nav.detailPath = []
         XCTAssertTrue(nav.handle(plans))

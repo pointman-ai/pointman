@@ -96,6 +96,23 @@ final class Panels: TileTree {
         persist()
     }
 
+    /// A project picked in the sidebar (James, thread 2141 [15646]), as a thread picked in the list goes: the panel
+    /// showing it focused, else in the focused panel's place while that holds a thread, a project or nothing yet, else
+    /// in the thread panel used last.
+    func show(project key: String) {
+        let content = PanelContent(kind: .project, project: key)
+        if let there = tree.leaves.first(where: { $0.content == content }) {
+            focus(there.id)
+            return
+        }
+        let now = focusedPanel?.content
+        let target = now == nil || now?.isMainThread == true || now?.kind == .project ? focused
+            : lastThread.flatMap { tree.panel($0) != nil ? $0 : nil } ?? focused
+        tree.set(target, content: content)
+        focus(target)
+        persist()
+    }
+
     /// The thread went away (a channel opened with none picked): with one panel, it's empty again.
     func clearThread() {
         guard isSingle, focusedPanel?.content?.kind == .thread else { return }

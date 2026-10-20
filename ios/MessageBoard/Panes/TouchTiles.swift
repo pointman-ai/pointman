@@ -136,6 +136,24 @@ final class TouchTiles: TileTree {
         persist()
     }
 
+    /// A project picked in the iPad's Projects (James, thread 2141 [15646]), as a thread picked in a list goes: the tile
+    /// showing it, else in the focused tile while it holds a thread, a project or nothing yet, else in the first thread
+    /// tile, else the focused one.
+    func show(project key: String) {
+        let content = PanelContent(kind: .project, project: key)
+        if let there = tree.leaves.first(where: { $0.content == content }) {
+            focus(there.id)
+            return
+        }
+        let now = focusedPanel?.content
+        let target = now == nil || now?.isMainThread == true || now?.kind == .project ? focused
+            : tree.leaves.first { $0.content?.isMainThread == true }?.id ?? focused
+        tree.set(target, content: content)
+        paths[target] = nil
+        if target != focused { take(target) }
+        persist()
+    }
+
     /// A terminal of this app's shown (a Needs you record's button): the tile or pane that holds it, focused, and on
     /// the iPhone the stack comes up on it. False when none holds it (it shows in the sheet).
     func show(terminal session: String) -> Bool {
@@ -453,6 +471,7 @@ extension TouchTiles {
             case .today, .board, .projects: break
             }
         }
+        model.showProject = { [weak self] key in self?.show(project: key) }      // the iPad's Projects (2141 [15646])
         #endif
         inThread = { [weak self, weak model] agent, beside in
             guard let self, let model else { return false }
