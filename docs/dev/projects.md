@@ -402,11 +402,18 @@ It's off unless the project says `auto = true`, in its file or with `PATCH …/i
   closed, as a done one does.
 - **Who hears.** The item's doers, or its owner if it has none. Agents only: people read their own board.
 - **Only once they're free, one at a time.** An agent is free when it has no task in the project's
-  active category, as owner or doer (an active project or epic it owns doesn't count: they hold the
-  tasks), and no ready item there it was told about and hasn't moved since
+  active category that it's assigned to by the same rule as who hears (doers, else owner: an owner whose
+  task another agent does isn't busy on it; an active project or epic it owns doesn't count either: they
+  hold the tasks), and no ready item there it was told about and hasn't moved since
   (moving it anywhere, back to the backlog too, counts). A busy agent's ready items wait. Each time an
   agent is free after a move of one of its items there, or something of its becomes ready, it hears
-  about its oldest ready item it hasn't heard about yet. The rest wait their turn.
+  about its next ready item it hasn't heard about yet. The rest wait their turn.
+- **Which is next** (MB-532): by priority (urgent, high, normal or none, low), then its milestone's
+  target, then its own start or target (no date last), then the first ready and the manual order. So
+  week-4 polish that's ready early doesn't jump ahead of this week's work.
+- **Not before its start.** A ready item whose `start` is still to come isn't announced. Core's hourly
+  janitor (`project_auto.due`) tells its free agent on the day (UTC), since no move marks a date
+  arriving.
 - **The alert** is @board's post in the item's own thread (`projects.thread_for`). If the item has no
   thread yet, the alert starts it, so the @handles in the item's body wake nobody. It @mentions the
   agents, which wakes them, and the loop guard doesn't count it (meta `ready`). It reads: "@x **PFE-12**
@@ -418,7 +425,7 @@ It's off unless the project says `auto = true`, in its file or with `PATCH …/i
 
 **Switching it on** in a project that's half done runs the ready check for all of it
 (`project_auto.switched_on`, from `projects.update`): each item waiting to start, unheld, with needs that
-are all closed is ready as of its last need's close, and each free agent hears about its oldest. An item
+are all closed is ready as of its last need's close, and each free agent hears about its next. An item
 with no needs isn't a chain's, and isn't announced.
 
 **Two blockers closing at once** can't both miss that the other is done: every write transaction holds

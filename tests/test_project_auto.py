@@ -459,3 +459,64 @@ def test_the_alert_wakes_its_agent_and_the_loop_guard_doesnt_count_it(core):
         wake = woken(core, ws)
         assert wake["kind"] == "agent.wake" and f"**{b}** is ready" in said(wake), queue(core, wake)
         assert len(wakes(core)) == 2
+
+
+def milestone(c, who, slug, target, key="PFE"):
+    r = c.post(f"{BASE}/milestones", headers=who, json={"project": key, "slug": slug, "title": slug, "target": target})
+    assert r.status_code == 201, r.text
+
+
+def test_the_next_ready_task_goes_by_priority_milestone_and_start(env, monkeypatch):
+    """MB-532 (cairn, thread 14876 [15137]): week-4 polish ready first doesn't jump ahead of this week's work. An
+    agent hears about its ready tasks by priority, then milestone, then its own date; one starting later waits for
+    its day, when the hourly look (due) tells it."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    project(c, james)
+    milestone(c, james, "week-1", "2026-10-24")
+    milestone(c, james, "week-4", "2026-11-14")
+    d = task(c, james, "Something else", doers=["scene"])
+    a = task(c, james, "Blocker", doers=["editor"])
+    z = task(c, james, "Another blocker", doers=["editor"])
+    late = task(c, james, "Week-4 polish", doers=["scene"], needs=[a], milestone="week-4")
+    soon = task(c, james, "This week's", doers=["scene"], needs=[z], milestone="week-1", priority="high")
+    later = task(c, james, "Not yet", doers=["scene"], needs=[a], priority="urgent", start="2099-01-01")
+    move(c, scene, d, "In progress")
+    move(c, james, a, "Done")                        # late and later are ready first
+    time.sleep(0.01)
+    move(c, james, z, "Done")
+    assert alerts(env) == []                         # scene's busy with D
+    move(c, scene, d, "Done")
+    assert [r for r, *_ in alerts(env)] == [soon]    # high, week 1: ahead of late, ready sooner
+    move(c, scene, soon, "In progress")
+    move(c, scene, soon, "Done")
+    assert [r for r, *_ in alerts(env)] == [soon, late]     # later's start is in 2099: not yet, urgent or not
+    move(c, scene, late, "In progress")
+    move(c, scene, late, "Done")
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        with db.transaction(conn):
+            assert project_auto.due(conn) == []      # still not its day
+        monkeypatch.setattr(project_auto, "today", lambda: "2099-01-01")
+        with db.transaction(conn):
+            assert len(project_auto.due(conn)) == 1
+        with db.transaction(conn):
+            assert project_auto.due(conn) == []      # said once
+    finally:
+        conn.close()
+    assert [r for r, *_ in alerts(env)] == [soon, late, later]
+
+
+def test_an_owner_whose_task_has_a_doer_isnt_busy_on_it(env):
+    """MB-532: who's busy goes by who hears (doers, else owner). editor owns X that scene is doing, so X in
+    progress doesn't hold back editor's own ready task; it does hold back scene's."""
+    c, james, scene, editor = env["client"], env["james"], env["scene"], env["editor"]
+    project(c, james)
+    x = task(c, james, "Owned, done by another", owner="editor", doers=["scene"])
+    a = task(c, james, "Blocker", doers=["editor"])
+    mine = task(c, james, "Editor's next", doers=["editor"], needs=[a])
+    theirs = task(c, james, "Scene's next", doers=["scene"], needs=[a])
+    move(c, scene, x, "In progress")
+    move(c, editor, a, "Done")
+    assert [(r, w) for r, w, _, _ in alerts(env)] == [(mine, ["editor"])]    # scene's busy with X
+    move(c, scene, x, "Done")
+    assert [(r, w) for r, w, _, _ in alerts(env)] == [(mine, ["editor"]), (theirs, ["scene"])]

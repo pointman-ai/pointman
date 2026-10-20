@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field, field_validator
 from .. import __version__
 from ..env import env
 from . import projects as pj
-from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, push, registry, relays, routing, schema, search, sessions, settings, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking
+from . import admin, agent_moves, api_usage, audit, avatars, board, commands, db, decisions, deliveries, dependencies, design, devices, docs, engage, ext_commands, ext_scope, ext_panels, extension_releases, github, github_app, github_evidence, github_links, github_mirror, github_watch, idle, linear_mirror, mcp_tools, memory, needs, node_binding, notes, numbers, oauth, otel, panes, permissions, pg, pins, project_auto, push, registry, relays, routing, schema, search, sessions, settings, skill, spawning, splits, stream, telemetry, terminals, thread_status, unheard, upgrades, usage, v1, vault, waking
 from .v1 import people as v1_people
 from .admin import hash_token
 from .renditions import RESIZABLE, Renditions, snap
@@ -740,6 +740,11 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                     await asyncio.to_thread(prune_impressions)
                 except Exception:
                     log.exception("search impressions pruning failed")
+                try:
+                    if n := await asyncio.to_thread(auto_starts):
+                        log.info("auto mode: %d task(s) whose start came announced", n)
+                except Exception:
+                    log.exception("auto mode's start check failed")
                 await asyncio.sleep(3600)
 
         async def public_releases():
@@ -1780,6 +1785,15 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         conn = db.connect(db_path)
         try:
             return engage.sweep(conn)
+        finally:
+            conn.close()
+
+    def auto_starts() -> int:
+        """Auto mode's ready tasks whose start has come (project_auto.due, MB-532): their free agents hear now."""
+        conn = db.connect(db_path)
+        try:
+            with db.transaction(conn):
+                return len(project_auto.due(conn))
         finally:
             conn.close()
 

@@ -5,25 +5,29 @@ With a project's `auto` on:
   need closed is ready: `items.ready_at`, from the first time. A blocker reopened and closed again looks at its
   agents again, and the alerts themselves keep anyone from hearing twice.
 - **Who hears:** its doers, else its owner. Agents only: a person reads their own board.
-- **Once they're free:** an agent is free with no task in the project's active category (as its owner or a doer),
-  and no ready item there it was told about and hasn't moved since: it hears about one at a time. Each time it's
-  free after a move of one of its items there, or something of its becomes ready, it hears about its oldest ready
-  item it hasn't heard about yet. The rest wait their turn.
+- **Once they're free:** an agent is free with no task in the project's active category it's assigned to (the
+  same rule: an owner whose task has doers isn't busy on it), and no ready item there it was told about and hasn't
+  moved since: it hears about one at a time. Each time it's free after a move of one of its items there, or
+  something of its becomes ready, it hears about its next ready item it hasn't heard about yet: by priority, then
+  its milestone's target, then its own start or target, then the first ready (MB-532). The rest wait their turn.
+- **Not before its start:** a ready task whose start is still to come isn't announced until that day (UTC);
+  `due`, from core's hourly janitor, tells its agent then.
 - **The alert** is @board's post in the item's own thread (projects.thread_for; when it has none yet, the alert
   starts it, so the body's @mentions wake nobody), @mentioning them, which wakes them. The loop guard doesn't
   count it (waking.tick, meta `ready`): a chain of tasks isn't agents waking each other, and each item is
   announced once.
 Who has heard about what is in the alerts themselves: the posts linked to the item with meta {"ready": {"for": […]}}.
 
-`after_move` runs after every move, wherever project_evidence.after_move does, and `switched_on` when a project's
-auto turns on (projects.update), inside the caller's transaction. That's a write transaction, which holds the board's
-one writer lock (pg.Connection.begin), so two moves never check the same item at once: two blockers closing
-together are seen one after the other, and the second finds the item ready.
+`after_move` runs after every move, wherever project_evidence.after_move does, `switched_on` when a project's
+auto turns on (projects.update), and `due` every hour, each inside the caller's transaction. That's a write
+transaction, which holds the board's one writer lock (pg.Connection.begin), so two moves never check the same item
+at once: two blockers closing together are seen one after the other, and the second finds the item ready.
 """
 
 from __future__ import annotations
 
 import logging
+import time
 
 from . import board, db
 from . import projects as pj
@@ -40,6 +44,13 @@ ASSIGNED = """(i.id IN (SELECT item_id FROM item_people WHERE role = 'doer' AND 
 OPEN = ", ".join(f"'{c}'" for c in pj.OPEN)
 NEEDS_CLOSED = f"""NOT EXISTS (SELECT 1 FROM item_links l JOIN items t ON t.id = l.target_id
                               WHERE l.item_id = i.id AND l.kind = 'needs' AND t.category IN ({OPEN}))"""
+# started: no start, or one that's come (i: the item; the day as `?`, today())
+STARTED = "(i.start IS NULL OR i.start <= ?)"
+# the order an agent hears about its ready items in (MB-532): priority (none is normal), its milestone's target,
+# its own start or target (no date last), then the first ready and the manual order
+NEXT = """CASE i.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'low' THEN 3 ELSE 2 END,
+          (SELECT ms.target FROM milestones ms WHERE ms.id = i.milestone_id) NULLS LAST,
+          COALESCE(i.start, i.target) NULLS LAST, i.ready_at, i.rank, i.id"""
 
 
 def after_move(conn, it: dict) -> list[int]:
@@ -70,7 +81,8 @@ def after_move(conn, it: dict) -> list[int]:
 def switched_on(conn, project_id: int) -> list[int]:
     """Auto mode just turned on, maybe in a project half done (cairn, thread 14876 [14986]): the ready check for
     the whole of it. Each item waiting to start, unheld, with needs that are all closed is ready, as of its last
-    need's close, and each free agent with something ready hears about its oldest. Returns the alerts posted."""
+    need's close, and each free agent with something ready hears about its next (next_for). Returns the alerts
+    posted."""
     conn.execute(f"""UPDATE items i SET ready_at = COALESCE((SELECT MAX(t.closed_at) FROM item_links l
                                                              JOIN items t ON t.id = l.target_id
                                                              WHERE l.item_id = i.id AND l.kind = 'needs'), ?)
@@ -102,14 +114,14 @@ def assignees(conn, item_id: int) -> list[int]:
 
 
 def busy(conn, member_id: int, project_id: int) -> bool:
-    """Something of the agent's is in progress in the project (a task in its active category it owns or does), or
-    it was told an item there is ready and hasn't moved it since: it hears about one at a time. Tasks only (James:
-    "no remaining in-progress tasks"): an active project is its own project_id, and an active epic is its tasks'
-    container, so their owner would never be free (shipwright, thread 14876 [15045]: AUTO's live check)."""
-    if conn.execute("""SELECT 1 FROM items i WHERE i.project_id = ? AND i.level = 'task' AND i.category = 'active'
-                       AND (i.owner_id = ? OR i.id IN (SELECT item_id FROM item_people WHERE role = 'doer'
-                                                       AND member_id = ?)) LIMIT 1""",
-                    (project_id, member_id, member_id)).fetchone():
+    """Something of the agent's is in progress in the project (a task in its active category it's assigned to: its
+    doers, else its owner, as who hears is), or it was told an item there is ready and hasn't moved it since: it
+    hears about one at a time. Tasks only (James: "no remaining in-progress tasks"): an active project is its own
+    project_id, and an active epic is its tasks' container, so their owner would never be free (shipwright, thread
+    14876 [15045]: AUTO's live check). And an owner whose task another agent does isn't busy on it (MB-532: editor
+    owned PFE-12, which resolvedoc was doing)."""
+    if conn.execute(f"""SELECT 1 FROM items i, members m WHERE m.id = ? AND i.project_id = ? AND i.level = 'task'
+                        AND i.category = 'active' AND {ASSIGNED} LIMIT 1""", (member_id, project_id)).fetchone():
         return True
     return conn.execute(f"""SELECT 1 FROM items i JOIN messages a ON a.item_id = i.id
                             WHERE i.project_id = ? AND i.category IN ({','.join('?' * len(WAITING))})
@@ -119,18 +131,40 @@ def busy(conn, member_id: int, project_id: int) -> bool:
 
 
 def next_for(conn, member_id: int, project_id: int) -> int | None:
-    """The ready item the agent hears about next in the project, if it's free there: its oldest ready one (then by
-    the manual order) that's still waiting to start, unheld, every need closed, and not yet announced to it."""
+    """The ready item the agent hears about next in the project, if it's free there: one still waiting to start,
+    unheld, every need closed, its start come, and not yet announced to it, in NEXT's order (MB-532: by priority,
+    milestone and date, so week-4 polish doesn't jump ahead of this week's work)."""
     if busy(conn, member_id, project_id):
         return None
     row = conn.execute(f"""SELECT i.id FROM items i, members m WHERE m.id = ? AND {IS_AGENT} AND i.project_id = ?
                            AND i.level IN ('epic', 'task') AND i.ready_at IS NOT NULL AND i.held IS NULL
                            AND i.category IN ({','.join('?' * len(WAITING))}) AND {ASSIGNED} AND {NEEDS_CLOSED}
+                           AND {STARTED}
                            AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.item_id = i.id
                                            AND (a.meta::jsonb #> '{{ready,for}}') @> jsonb_build_array(m.id))
-                           ORDER BY i.ready_at, i.rank, i.id LIMIT 1""",
-                       (member_id, project_id, *WAITING)).fetchone()
+                           ORDER BY {NEXT} LIMIT 1""",
+                       (member_id, project_id, *WAITING, today())).fetchone()
     return row[0] if row else None
+
+
+def due(conn) -> list[int]:
+    """The hourly look (app's janitor, MB-532): a ready task whose start has come, in an auto-mode project, that its
+    agent hasn't heard about. No move tells them when a date arrives, so this does: each such agent that's free
+    there hears about its next one. Returns the alerts posted."""
+    who = {(m, p) for m, p in conn.execute(
+        f"""SELECT DISTINCT m.id, i.project_id FROM items i JOIN items p ON p.id = i.project_id AND p.auto <> 0,
+                   members m
+            WHERE i.level IN ('epic', 'task') AND i.ready_at IS NOT NULL AND i.held IS NULL AND i.start IS NOT NULL
+            AND i.start <= ? AND i.category IN ({','.join('?' * len(WAITING))}) AND {IS_AGENT} AND {ASSIGNED}
+            AND {NEEDS_CLOSED} AND NOT EXISTS (SELECT 1 FROM messages a WHERE a.item_id = i.id
+                                               AND (a.meta::jsonb #> '{{ready,for}}') @> jsonb_build_array(m.id))""",
+        (today(), *WAITING))}
+    return tell(conn, who)
+
+
+def today() -> str:
+    """The day it is, UTC, as items' starts are written (YYYY-MM-DD)."""
+    return time.strftime("%Y-%m-%d", time.gmtime(db.now()))
 
 
 def alert(conn, item_id: int, members: list[int]) -> int | None:
