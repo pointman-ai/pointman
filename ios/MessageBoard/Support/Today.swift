@@ -310,7 +310,7 @@ extension TodayPage {
         let rings = JSONValue.array([.object(["id": .string("rings"), "type": .string("stack"), "axis": .string("h"), "children": .array([
             ring("ring.needs_you", "bad", "Needs you", "nothing", "messageboard://inbox"),
             ring("ring.working", "info", "Agents at work", "none right now", "messageboard://working"),
-            ring("ring.machines", "good", "Machines", "none yet", "messageboard://machines")])])])
+            ring("ring.nodes", "good", "Nodes", "none yet", "messageboard://machines")])])])
         return TodayPage(day: TodayDay.name(.now), version: 0, sections: [TodaySection(id: "rings", title: nil, blocks: rings)])
     }
 }

@@ -77,8 +77,8 @@ rings: stack (h), id "rings", three ring:
    detail: "decision, question" | "2 decisions, 1 request" | "nothing", link: "messageboard://inbox"}
   {id: "ring.working", value: busy, of: agents today (left out at 0), fill: busy/of, tone: "info",
    title: "Agents at work", detail: "none right now" | "N busy", link: "messageboard://working"}
-  {id: "ring.machines", value: online, of: all (left out at 0), fill: online/all, tone: "good",
-   title: "Machines", detail: "none yet" | "X of Y online", link: "messageboard://machines"}
+  {id: "ring.nodes", value: nodes online, of: all the workspace's nodes (left out at 0), fill: online/all, tone: "good",
+   title: "Nodes", detail: "none yet" | "X of Y online", link: "messageboard://machines" (the list of machines and their nodes)}
 needs_you: list, id "needs_you", style "cards", the first 3, or one `empty` when there are none:
   {id: "post_812", title: the thread's title, subtitle: the post's text, avatar: its author, at, icon, tone,
    badge: "Decision" | "Request" | "Question", context: "#board-eng" | "DM", note: a decision's options,
