@@ -123,6 +123,28 @@ final class SecretPointerTests: XCTestCase {
         XCTAssertEqual(PostLinks.shorten("nothing secret"), "nothing secret")
     }
 
+    /// `/secrets get NAME` (James, thread 649 [15747]): posted as typed, never run privately or taken by the form;
+    /// core posts it as `/secrets get NAME pointman://secret/NAME`, which reads "/secrets get" and the chip.
+    func testGetPostsTheChip() {
+        XCTAssertEqual(SecretPointers.got("OPENAI_KEY"), "/secrets get OPENAI_KEY pointman://secret/OPENAI_KEY")
+        XCTAssertEqual(SecretPointers.blocks(SecretPointers.got("OPENAI_KEY")),
+                       [.line([.text("/secrets get "), .secret("OPENAI_KEY")])], "named once")
+        XCTAssertEqual(SecretPointers.blocks("/secrets get A pointman://secret/B"),
+                       [.line([.text("/secrets get A "), .secret("B")])])
+        XCTAssertEqual(PostLinks.shorten(SecretPointers.got("OPENAI_KEY")), "/secrets get 🔒 OPENAI_KEY", "previews")
+        let core = [BoardCommand(name: "secrets", usage: "/secrets", summary: "", args: [], isPrivate: true)]
+        for text in ["/secrets get OPENAI_KEY", "  /secrets get rota.work\n", SecretPointers.got("OPENAI_KEY")] {
+            XCTAssertTrue(SecretPointers.isGet(text), text)
+            XCTAssertNil(PrivateCommands.name(text, commands: core), "posted, as /pin is: \(text)")
+            XCTAssertNil(SecretCommand.parse(text), "only add opens the form: \(text)")
+            XCTAssertNil(SecretCommand.ready(text + " "))
+        }
+        for text in ["/secrets get A pointman://secret/B", "/secrets get", "/secrets list"] {
+            XCTAssertFalse(SecretPointers.isGet(text), text)
+            XCTAssertEqual(PrivateCommands.name(text, commands: core), "secrets", "run, and core says why: \(text)")
+        }
+    }
+
     /// A line with a chip wraps by words: each word with its marks, a gap where the spaces were.
     func testWordsAroundAChip() {
         let words = SecretText.words(AttributedString("Use  **it** now"))
@@ -365,6 +387,7 @@ final class SecretCore: URLProtocol, @unchecked Sendable {
 final class SecretRenderTests: XCTestCase {
     static let posts: [(Int, String, String, String, SecretChip.Phase?)] = [
         (1, "james", "/secrets add OPENAI_API_KEY pointman://secret/OPENAI_API_KEY", "OPENAI_API_KEY", nil),
+        (7, "james", "/secrets get ELEVENLABS_API_KEY pointman://secret/ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY", nil),
         (2, "loupe", "Stored the Grafana token as pointman://secret/GRAFANA_TOKEN, so `use_secret(\"GRAFANA_TOKEN\")` hands it to one command.",
          "GRAFANA_TOKEN", .asking(Date())),
         (3, "james", "/secrets add STRIPE_KEY pointman://secret/STRIPE_KEY", "STRIPE_KEY",

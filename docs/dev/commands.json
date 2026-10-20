@@ -143,11 +143,12 @@
     },
     {
       "name": "secrets",
-      "usage": "/secrets list · /secrets add <name> pointman://secret/<name> · /secrets remove <name> · /secrets allow|disallow <name> @who…",
-      "summary": "The vault: a value is sealed on your device and only its pointer is sent (the apps' form, or `pointman secrets add`); who may use each",
+      "usage": "/secrets list · /secrets add <name> pointman://secret/<name> · /secrets get <name> · /secrets remove <name> · /secrets allow|disallow <name> @who…",
+      "summary": "The vault: a value is sealed on your device and only its pointer is sent (the apps' form, or `pointman secrets add`); get posts one's pointer again, to reveal and copy; who may use each",
       "verbs": [
         "list",
         "add",
+        "get",
         "remove",
         "allow",
         "disallow"

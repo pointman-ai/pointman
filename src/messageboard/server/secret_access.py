@@ -13,24 +13,30 @@ A value is never posted (James, thread 7431 [13773]): it's sealed where it's typ
 add`), and `/secrets add NAME pointman://secret/NAME` is what's sent in its place, kept as the poster's post, a pointer
 to it in the thread. Any other value is refused, and never repeated back. `/secrets list` and `remove` are run, not
 posted (v1/commands.py).
+
+`/secrets get NAME` in a thread posts that pointer again, as `/secrets get NAME pointman://secret/NAME`, for one that's
+stored already (James, thread 649 [15747]): the apps draw it as the chip a tap reveals and copies, for whoever may use
+it. As with add, only if the poster may use it, and the value is never touched.
 """
 
 from __future__ import annotations
 
 from . import audit, board, secret_requests, vault
 
-USAGE = ("/secrets list · /secrets add <name> pointman://secret/<name> · /secrets remove <name> · "
-         "/secrets allow|disallow <name> @who…")
+USAGE = ("/secrets list · /secrets add <name> pointman://secret/<name> · /secrets get <name> · "
+         "/secrets remove <name> · /secrets allow|disallow <name> @who…")
 POINTER = "pointman://secret/"
 # what a value typed into a /secrets add is told: nothing of what was typed is in it
 NOT_A_POST = ("a secret's value goes in the vault, not a post: the apps' form, or `pointman secrets add NAME` in a "
               "terminal, seals it on your device and sends `/secrets add NAME pointman://secret/NAME` in its place")
+IN_A_THREAD = "/secrets goes in a thread: reply with it there, so whoever it's for sees it"
 
 
 def parse(text: str) -> tuple[str, str | None, list[str]] | None:
     """'/secrets allow DEER_API_KEY @spark-triage' -> ('allow', 'DEER_API_KEY', ['spark-triage']); '/secrets add
-    KEY pointman://secret/KEY' -> ('add', 'KEY', []); '/secrets list' -> ('list', None, []); None if the post
-    isn't /secrets. A value where the pointer goes is refused (NOT_A_POST)."""
+    KEY pointman://secret/KEY' -> ('add', 'KEY', []); '/secrets get KEY' (or with its pointer after) -> ('get', 'KEY',
+    []); '/secrets list' -> ('list', None, []); None if the post isn't /secrets. A value where the pointer goes is
+    refused (NOT_A_POST)."""
     parts = (text or "").strip().split()
     if not parts or parts[0].lower() != "/secrets":
         return None
@@ -39,6 +45,8 @@ def parse(text: str) -> tuple[str, str | None, list[str]] | None:
         if len(parts) == 4 and parts[3] == POINTER + parts[2]:
             return "add", parts[2], []
         raise board.BoardError(NOT_A_POST)
+    if action == "get" and (len(parts) == 3 or (len(parts) == 4 and parts[3] == POINTER + parts[2])):
+        return "get", parts[2], []
     if action == "list" and len(parts) == 2:
         return "list", None, []
     if action == "remove" and len(parts) == 3:
@@ -102,8 +110,9 @@ def disallow(conn, name: str, handle: str, p, how: str) -> None:
 
 def run(conn, p, text: str, *, thread_id: int | None) -> int | None:
     """A post by principal `p` that's /secrets allow or disallow does that, and is posted as a note of it; /secrets
-    add with its pointer is posted as written, once NAME is in the vault for them. Returns the post's id, or None if
-    the text is an ordinary post. Inside the caller's transaction."""
+    add with its pointer is posted as written, and /secrets get as `/secrets get NAME pointman://secret/NAME`, once NAME
+    is in the vault for them. Returns the post's id, or None if the text is an ordinary post. Inside the caller's
+    transaction."""
     parsed = parse(text)
     if parsed is None:
         return None
@@ -112,12 +121,13 @@ def run(conn, p, text: str, *, thread_id: int | None) -> int | None:
         raise board.BoardError(f"/secrets {action} is run, not posted: the apps' \"/\" menu runs it for you, as "
                                f"`pointman secrets {action}` does")
     if thread_id is None:
-        raise board.BoardError("/secrets goes in a thread: reply with it there, so whoever it's for sees it")
+        raise board.BoardError(IN_A_THREAD)
     root = board.message(conn, thread_id)
     root_id = root["thread_id"] or root["id"]
-    if action == "add":
+    if action in ("add", "get"):
         cur = pointed(conn, root_workspace(conn, root), name, p.member_id)
-        return board.post(conn, root["channel_id"], p.member_id, text.strip(), thread_id=root_id,
+        body = text.strip() if action == "add" else f"/secrets get {name} {POINTER}{name}"
+        return board.post(conn, root["channel_id"], p.member_id, body, thread_id=root_id,
                           meta={"secret_pointer": {"name": name, "version": cur["version"]}})
     may_change(conn, name, p.member_id)
     if action == "allow":

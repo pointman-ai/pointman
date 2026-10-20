@@ -78,10 +78,10 @@ COMMANDS: list[dict] = [
      "summary": "Sign in to an MCP server (OAuth) or an extension that runs in core, once for you: the link to open"},
     {"name": "ext", "private": True, "usage": "/ext list · /ext remove <id>", "verbs": ["list", "remove"],
      "cli": "core ext", "summary": "The workspace's catalogue of extensions: what its machines can install"},
-    {"name": "secrets", "private": True, "verbs": ["list", "add", "remove", "allow", "disallow"],
+    {"name": "secrets", "private": True, "verbs": ["list", "add", "get", "remove", "allow", "disallow"],
      "usage": secret_access.USAGE,
      "summary": "The vault: a value is sealed on your device and only its pointer is sent (the apps' form, or "
-                "`pointman secrets add`); who may use each"},
+                "`pointman secrets add`); get posts one's pointer again, to reveal and copy; who may use each"},
     {"name": "permissions", "private": True, "verbs": ["list", "request"],
      "usage": "/permissions list [--machine M] · /permissions request <list> <rule> --why <why> [--machine M]",
      "summary": "Claude Code permission rules on a machine: what's there, or ask for one (a card in this thread for a "

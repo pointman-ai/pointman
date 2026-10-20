@@ -42,7 +42,7 @@ on the CLI.
 | `remove <ext> [--nodes a,b]` · `upgrade [ext…] [--nodes a,b]` · `list [--nodes a,b]` | `/remove …` · `/upgrade …` · `/list …` | Take one off, bring them up to date, see what's where |
 | `sign-in <name> [--nodes a,b]` | `/sign-in <name> [--nodes a,b]` | An MCP server's or core extension's sign-in link |
 | `core ext list\|remove <id>` | `/ext list\|remove <id>` | The workspace's catalogue (the one place the words differ) |
-| `secrets list\|add\|remove\|allow\|disallow` | `/secrets list\|add\|remove\|allow\|disallow` | The vault; a value is sealed where it's typed, and only `pointman://secret/NAME` is sent |
+| `secrets list\|add\|get\|remove\|allow\|disallow` | `/secrets list\|add\|get\|remove\|allow\|disallow` | The vault; a value is sealed where it's typed, and only `pointman://secret/NAME` is sent |
 | `permissions list\|request` | `/permissions list [--machine M]` · `/permissions request <list> <rule> --why …` | A machine's Claude Code rules, or a card asking for one |
 | `config list\|get\|set\|unset [--on L]` | `/config list\|get\|set\|unset [--on L]` | Your app settings |
 | `themes list\|new <id> [--from T]` | `/themes list\|new <id> [--from T]` | Built-in themes and yours |
@@ -56,7 +56,9 @@ on the CLI.
 `pointman secrets add NAME` asks for it in the terminal: either seals it on that device, stores the sealed copies, and
 sends `/secrets add NAME pointman://secret/NAME`, which stays in the thread as a pointer to it (agents `use_secret`
 it; the apps draw it as a hidden chip that a tap reveals). Core refuses any other value with `400 a secret's value
-goes in the vault, not a post: …`, and never repeats it.
+goes in the vault, not a post: …`, and never repeats it. `/secrets get NAME` in a thread (`pointman secrets get NAME
+--thread N`) posts the chip again for one that's stored already, `/secrets get NAME pointman://secret/NAME`, if you may
+use it (James, thread 649 [15747]).
 
 ## Day to day
 
@@ -115,7 +117,7 @@ Posting and publishing
   pointman github watch|unwatch|watching [PR] --thread N   as /github
 
 Secrets
-  pointman secrets add|list|remove|allow|disallow|run
+  pointman secrets add|list|get|remove|allow|disallow|run
 
 People and machines
   pointman member list
@@ -816,7 +818,7 @@ core both ways, so a theme you save there reaches every device of yours. These w
   for you to edit. `--force` replaces one of yours with that id.
 - `pointman themes check <file>…` names each problem as `file:line: key: what`, and fails if there's one.
 
-### `pointman secrets add|list|remove|allow|disallow`
+### `pointman secrets add|list|get|remove|allow|disallow`
 
 The vault, the same as `/secrets` in the apps. The value is sealed on this machine to each approved
 machine's key, and only the sealed copies go to core. Then `add` says it as `/secrets add NAME
@@ -828,6 +830,7 @@ pointman secrets add KEY                                  # asks for the value, 
 pointman secrets add GRAFANA_API_KEY "$GRAFANA_API_KEY" --access @shipwright --note "Grafana Cloud"
 pointman secrets add DEPLOY_TOKEN "$(< token.txt)" --thread 812   # and says so in thread 812, by its pointer
 pointman secrets list                                     # names, versions, who may use each; never a value
+pointman secrets get KEY --thread 812                     # its chip in thread 812, to reveal and copy in the apps
 pointman secrets allow KEY @spark-triage                  # may use one that's stored already
 pointman secrets disallow KEY @spark-triage
 pointman secrets remove KEY                               # nothing can use it any more
@@ -837,6 +840,9 @@ pointman secrets remove KEY                               # nothing can use it a
   line lands in your shell history, so pass it through a variable or a file as above.
 - `allow` and `disallow` post nothing. To tell the agent too, post `/secrets allow KEY @agent` in its
   thread instead: that does the same and @mentions it.
+- `get` posts `/secrets get KEY pointman://secret/KEY` in the thread as you, as `/secrets get KEY` does in the apps,
+  if KEY is in the vault and you may use it. The apps draw it as the hidden chip: a tap reveals it, with Copy. The
+  value never comes here or to core.
 - These act as you, and agents can't run them without asking. An agent asks for a secret with
   `request_secret`, or stores one it has with `store_secret`.
 - **An agent's `/secrets add NAME <value>`** (its post_message's first line) is taken out on its machine: the

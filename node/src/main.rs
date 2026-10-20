@@ -187,9 +187,10 @@ enum Cmd {
     /// The node, in the foreground (its background service runs this)
     Run(Box<RunArgs>),
     /// Collect what agents left behind now, as the node does every 6 hours: a gone session's processes and
-    /// scratch folder, and builds untouched for a day (in scratch folders, /tmp and agents' worktrees)
+    /// scratch folder, builds untouched for a day (in scratch folders, /tmp, agents' worktrees and beside them),
+    /// despawned agents' worktrees, builds and simulators, and `uv cache prune`
     Gc {
-        /// Say what would be stopped and removed, and how big each is, changing nothing
+        /// Say what would be collected per kind, how big each is and why, and the worktrees kept, changing nothing
         #[arg(long)]
         dry_run: bool,
     },
@@ -584,6 +585,14 @@ enum VaultCmd {
     Add(cli::secrets::AddArgs),
     /// Names, versions, who may use each (never a value)
     List,
+    /// Same as /secrets get: one that's stored already, its chip posted in a thread as you, to reveal and copy in
+    /// the apps (never its value)
+    Get {
+        name: String,
+        /// The thread's number
+        #[arg(long)]
+        thread: String,
+    },
     /// Nothing can use it any more
     Remove { name: String },
     /// Let them use a secret that's stored already: pointman secrets allow NAME @handle …
@@ -839,10 +848,13 @@ fn main() -> Result<()> {
             let code = cli::vault::run(&board.core(None)?, &board.name, &key, &ticket, &file_var, &command)?;
             std::process::exit(code)
         }
-        // P4 (MB-333): secrets add | list | remove | allow | disallow, as you
+        // P4 (MB-333): secrets add | list | get | remove | allow | disallow, as you
         Cmd::Vault(VaultArgs { cmd: VaultCmd::Add(a) }) => cli::secrets::add(&cli::board()?, a),
         Cmd::Vault(VaultArgs { cmd: VaultCmd::List }) => {
             cli::secrets::list(&cli::board()?.as_person(cli::secrets::list_card())?)
+        }
+        Cmd::Vault(VaultArgs { cmd: VaultCmd::Get { name, thread } }) => {
+            cli::slash::run_here(cli::slash::secrets_get(&name, &thread))
         }
         Cmd::Vault(VaultArgs { cmd: VaultCmd::Remove { name } }) => {
             cli::secrets::remove(&cli::board()?.as_person(cli::secrets::remove_card(&name))?, &name)

@@ -547,3 +547,44 @@ def test_v1_posts_carry_the_spawn_card(world):
     node.take("spawn", fail="Codex CLI agents don't run on this node: it runs Claude Code only")
     failed = posts()[f"post_{bad}"]["spawn"]
     assert failed["status"] == "failed" and "runs Claude Code only" in failed["note"]
+
+
+def test_a_node_hears_which_agents_are_despawned(world, monkeypatch):
+    """MB-408: `GET /v1/node/agents` tells a node's garbage collection which of its workspace's agents are live and
+    which despawned (and when), so it reclaims what despawned agents left on the machine and never a live one's.
+    Only with a node's token, for its own machine's workspace."""
+    from messageboard.server import db
+
+    c, james, mac, tid, node, data = (world[k] for k in ("c", "james", "mac", "tid", "node", "data"))
+    for line in ("/spawn helper codex", "/spawn thumbs codex"):
+        c.post(f"/api/threads/{tid}/posts", json={"body": line}, headers=james)
+        node.take("spawn")
+    c.post(f"/api/threads/{tid}/posts", json={"body": "/despawn helper"}, headers=james)
+    node.take("despawn")
+    # another workspace's agent, despawned, isn't this machine's to hear of
+    conn = db.connect(data / "board.db")
+    try:
+        conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'acme', 'Acme', 0)")
+        other = db.ensure_member(conn, "acmebot", "Acmebot", "agent", None)
+        conn.execute("DELETE FROM workspace_members WHERE member_id = ?", (other,))
+        conn.execute("INSERT INTO workspace_members VALUES (2, ?, 'member', 0)", (other,))
+        conn.execute("UPDATE members SET despawned_at = 1 WHERE id = ?", (other,))
+    finally:
+        conn.close()
+    got = c.get("/v1/node/agents", params={"machine": "studio"}, headers=mac)
+    assert got.status_code == 200, got.text
+    got = got.json()
+    assert "thumbs" in got["live"] and "helper" not in got["live"] and "james" not in got["live"], got
+    assert [d["handle"] for d in got["despawned"]] == ["helper"], got
+    assert got["despawned"][0]["at"].endswith("Z")
+    # brought back, it's live again
+    c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn helper"}, headers=james)
+    got = c.get("/v1/node/agents", params={"machine": "studio"}, headers=mac).json()
+    assert "helper" in got["live"] and got["despawned"] == [], got
+    # a person's token is refused; so is another machine than the node's own, and no machine at all
+    r = c.get("/v1/node/agents", params={"machine": "studio"}, headers=james)
+    assert r.status_code == 403 and "node" in r.json()["error"]["message"], r.text
+    monkeypatch.setenv("MB_NODE_BINDING", "enforce")
+    r = c.get("/v1/node/agents", params={"machine": "laptop"}, headers=mac)
+    assert r.status_code == 403 and "studio" in r.json()["error"]["message"], r.text
+    assert c.get("/v1/node/agents", headers=mac).status_code == 422

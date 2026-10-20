@@ -570,6 +570,8 @@ use_secret ─► vault_tickets (one use, 5 min) ─► `mb vault run` ─► PO
   `/secrets add NAME pointman://secret/NAME` is sent in its place: posted, it stays as the poster's
   post once NAME is a ready item they may use, and `pointman://secret/NAME` in any post points at it.
   Any other value after `/secrets add`, posted or run, is refused with a 400 that doesn't repeat it.
+  `/secrets get NAME` in a thread posts `/secrets get NAME pointman://secret/NAME` as you, with
+  the same check, for one stored already (James, thread 649 [15747]): the chip, to reveal and copy.
 - **The log** (`vault_log`) records `stored`, `shared`, `saved`, `run`, `resealed`, `granted`,
   `ungranted`, `revoked` and `revealed`, with who, which machine and a path, command or device,
   never a value.

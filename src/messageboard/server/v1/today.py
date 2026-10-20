@@ -227,25 +227,23 @@ def rings(d: Day) -> list[dict]:
         today.add(r["handle"])
         if r["busy"]:
             busy.add(r["handle"])
+    # the nodes online, of all the workspace's: what runs agents, not the computers they're on (James, 649 [15908])
     from .people import nodes_out
-    machines: dict[str, bool] = {}
-    for node in nodes_out(d.c, d.x, d.w.id):
-        where = node.machine or node.name
-        machines[where] = machines.get(where, False) or node.online
-    online, every = sum(machines.values()), len(machines)
+    nodes = nodes_out(d.c, d.x, d.w.id)
+    online, every = sum(1 for node in nodes if node.online), len(nodes)
     working = {"type": "ring", "id": "ring.working", "value": len(busy), "tone": "info", "title": "Agents at work",
                "fill": len(busy) / len(today) if today else 0,
                "detail": f"{len(busy)} busy" if busy else "none right now", "link": "messageboard://working"}
     if today:
         working["of"] = len(today)
-    machine = {"type": "ring", "id": "ring.machines", "value": online, "tone": "good", "title": "Machines",
-               "fill": online / every if every else 0,
-               "detail": f"{online} of {every} online" if every else "none yet", "link": "messageboard://machines"}
+    node_ring = {"type": "ring", "id": "ring.nodes", "value": online, "tone": "good", "title": "Nodes",
+                 "fill": online / every if every else 0,
+                 "detail": f"{online} of {every} online" if every else "none yet", "link": "messageboard://machines"}
     if every:
-        machine["of"] = every
+        node_ring["of"] = every
     return [{"type": "stack", "id": "rings", "axis": "h", "children": [
         {"type": "ring", "id": "ring.needs_you", "value": n, "fill": min(1, n / 3), "tone": "bad",
-         "title": "Needs you", "detail": detail, "link": "messageboard://inbox"}, working, machine]}]
+         "title": "Needs you", "detail": detail, "link": "messageboard://inbox"}, working, node_ring]}]
 
 
 def needs_you(d: Day) -> list[dict]:
