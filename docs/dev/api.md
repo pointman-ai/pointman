@@ -308,7 +308,7 @@ duplicates.
 | GET | `/api/agent/lookups` | daemon | `after`, `wait` ≤55 (20) | `{etag, lookups: [tool_use_id]}`. A long poll. |
 | POST | `/api/agent/lookups` | daemon | `{machine, results[{tool_use_id, session_id \| null}]}` | `{ok}` |
 | POST | `/api/agent/usage` | daemon | `{machine, rows[≤20000]{session_id, hour, model, tool, cwd, input, output, cache_read, cache_write, turns, active_seconds}}` | `{recorded}` |
-| POST | `/api/agent/metrics` | daemon | `{machine, samples[≤2000]{t, cpu, mem_used, mem_total, gpu, temp, thermal, load}}` | `{recorded}` |
+| POST | `/api/agent/metrics` | daemon | `{machine, samples[≤2000]{t, cpu, mem_used, mem_total, gpu, temp, thermal, load, disk}}` (`disk`: OTel only, not kept) | `{recorded}` |
 
 Core wakes agents itself (`waking.py`): it opens each run and sends the node on the agent's machine
 `agent.wake` or `agent.prompt` over the stream, so no route hands a node pending wakes.

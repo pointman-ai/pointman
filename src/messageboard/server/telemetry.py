@@ -73,15 +73,21 @@ class LayoutError(ValueError):
 # ---------------------------------------------------------------- machine samples
 
 FIELDS = ("cpu", "mem_used", "mem_total", "gpu", "temp", "thermal", "load")
+# each machine's newest sample as it came, `disk` too (which the table doesn't keep): what otel.py's
+# pointman.host.* gauges read, so they reach Grafana (thread 15619)
+latest: dict[str, dict] = {}
 
 
 def record(conn, machine: str, samples: list[dict]) -> int:
-    """A machine's samples (agent/machine.py), keeping KEEP_DAYS of them."""
+    """A machine's samples (agent/machine.py), keeping KEEP_DAYS of them, and its newest for OTel."""
     rows = [(machine, float(s["t"]), *[s.get(k) for k in FIELDS]) for s in samples if s.get("t")]
     with db.transaction(conn):
         conn.executemany(f"INSERT INTO machine_metrics (machine, t, {', '.join(FIELDS)}) VALUES "
                          f"(?, ?, {', '.join('?' * len(FIELDS))})", rows)
         conn.execute("DELETE FROM machine_metrics WHERE t < ?", (db.now() - KEEP_DAYS * 86400,))
+    newest = max((s for s in samples if s.get("t")), key=lambda s: float(s["t"]), default=None)
+    if newest is not None and float(newest["t"]) > float(latest.get(machine, {}).get("t", 0)):
+        latest[machine] = newest
     return len(rows)
 
 

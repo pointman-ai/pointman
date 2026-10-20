@@ -57,6 +57,32 @@ wake_latency = meter.create_histogram(
 pane_ready = meter.create_histogram(
     "pointman.pane.ready", unit="s", description="From a pane's open to its first content from the node")
 
+# each machine's vital signs, from the newest sample its node sent (telemetry.latest), by `machine`:
+# (the sample's field, the gauge, its unit, what it is)
+HOST = (("cpu", "pointman.host.cpu", "%", "CPU in use"),
+        ("mem_used", "pointman.host.memory.used", "GiBy", "Memory in use"),
+        ("mem_total", "pointman.host.memory.total", "GiBy", "Memory there is"),
+        ("gpu", "pointman.host.gpu", "%", "GPU in use"),
+        ("temp", "pointman.host.temperature", "Cel", "A Mac's battery sensor, a Linux machine's GPU"),
+        ("load", "pointman.host.load", "1", "Load average over a minute"),
+        ("disk", "pointman.host.disk", "%", "The home volume in use"))
+HOST_FRESH = 300                        # seconds: a machine with no newer sample than this is left out
+
+
+def _host(field: str):
+    def observe(options):
+        from . import db, telemetry
+
+        since = db.now() - HOST_FRESH
+        return [metrics.Observation(float(v), {"machine": machine})
+                for machine, s in list(telemetry.latest.items())
+                if float(s["t"]) > since and isinstance(v := s.get(field), (int, float))]
+    return observe
+
+
+host_gauges = [meter.create_observable_gauge(name, callbacks=[_host(field)], unit=unit, description=what)
+                for field, name, unit, what in HOST]
+
 
 def enabled() -> bool:
     if os.environ.get("OTEL_SDK_DISABLED", "").lower() == "true":

@@ -504,6 +504,10 @@ standard `OTEL_EXPORTER_OTLP_*` variables say where to send (operations.md, "Ser
   (by `client`, `method`, `status`), `pointman.wake.latency` (from the post that woke an agent to
   its run starting, by `agent`) and `pointman.pane.ready` (from a pane's open to its first content from
   the node, by `extension` and `pane`; core's log says it too, "first content after N ms").
+  Each machine's vital signs, by `machine`, from the newest sample its node sent (`telemetry.latest`;
+  a machine silent for 5 minutes, or a field it didn't send, is left out): `pointman.host.cpu`,
+  `pointman.host.gpu` and `pointman.host.disk` (%, the home volume), `pointman.host.memory.used` and
+  `pointman.host.memory.total` (GiB), `pointman.host.temperature` (°C) and `pointman.host.load`.
 - **Order:** `otel.start()` runs first in `create_app`, before any connection opens (the Postgres
   instrumentation sees only connections made after it), and `otel.instrument(app)` last.
 - **Resource:** `service.name` (`pointman-core`, or `OTEL_SERVICE_NAME`) and `service.version`, the

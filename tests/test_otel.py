@@ -210,3 +210,31 @@ def test_production_start_sends_logs_too(monkeypatch):
     monkeypatch.setattr(HTTPXClientInstrumentor, "instrument", lambda self, **kw: None)
     assert otel.start() is True
     assert called == [None]          # logs set up, with core's own OTLP exporter
+
+
+def test_machines_vital_signs_are_gauges(sent, monkeypatch):
+    """Thread 15619: each machine's newest sample (telemetry.latest) as pointman.host.* gauges, by
+    `machine`; a machine silent for 5 minutes is left out, and so is a field it didn't send."""
+    import time
+
+    from messageboard.server import telemetry
+
+    now = time.time()
+    monkeypatch.setattr(telemetry, "latest", {
+        "studio": {"t": now - 30, "cpu": 41.5, "mem_used": 50.25, "mem_total": 128, "gpu": None, "temp": 31.2,
+                   "thermal": "nominal", "load": 4.2, "disk": 61.5},
+        "nixos": {"t": now - 290, "cpu": 12, "mem_used": 20.5, "mem_total": 62.7, "gpu": 88, "temp": 64, "load": 1.5},
+        "laptop": {"t": now - 301, "cpu": 99, "gpu": 50, "disk": 90}})
+    data = sent[1].get_metrics_data()
+    got = {m.name: (m.unit, {p.attributes["machine"]: p.value for p in m.data.data_points})
+           for rm in data.resource_metrics for sm in rm.scope_metrics for m in sm.metrics
+           if m.name.startswith("pointman.host.")}
+    assert got == {
+        "pointman.host.cpu": ("%", {"studio": 41.5, "nixos": 12}),
+        "pointman.host.memory.used": ("GiBy", {"studio": 50.25, "nixos": 20.5}),
+        "pointman.host.memory.total": ("GiBy", {"studio": 128, "nixos": 62.7}),
+        "pointman.host.gpu": ("%", {"nixos": 88}),                     # studio's None: skipped
+        "pointman.host.temperature": ("Cel", {"studio": 31.2, "nixos": 64}),
+        "pointman.host.load": ("1", {"studio": 4.2, "nixos": 1.5}),
+        "pointman.host.disk": ("%", {"studio": 61.5}),                 # nixos sent none
+    }

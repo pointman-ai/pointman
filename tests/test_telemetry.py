@@ -44,3 +44,27 @@ def test_machines_report_their_vital_signs_and_the_layout_arranges_the_panels(tm
         assert board["panels"][0]["panel"] == "tokens" and board["panels"][0]["size"] == "small"
         # the dashboard the current apps draw is unchanged
         assert c.get("/api/usage", headers=james).json()["charts"][0]["title"] == "Tokens"
+
+
+def test_each_machines_newest_sample_is_kept_for_otel(tmp_path, monkeypatch):
+    """Thread 15619: record() keeps each machine's newest sample (by `t`), `disk` too, which the table
+    doesn't: otel.py's pointman.host.* gauges read it. An older batch arriving late doesn't replace it."""
+    from messageboard.server import telemetry
+
+    monkeypatch.setenv("MB_STORAGE", "local")
+    monkeypatch.setattr(telemetry, "latest", {})
+    with TestClient(create_app(tmp_path)) as c:
+        mac = make_token(tmp_path, "mac", "daemon", "agent")
+        now = time.time()
+
+        def send(machine, *samples):
+            r = c.post("/api/agent/metrics", json={"machine": machine, "samples": list(samples)}, headers=mac)
+            assert r.json() == {"recorded": len(samples)}
+        send("studio", {"t": now - 60, "cpu": 30, "disk": 60}, {"t": now, "cpu": 40, "disk": 61.5},
+             {"t": now - 120, "cpu": 20})
+        send("nixos", {"t": now - 10, "cpu": 5, "gpu": 90})
+        send("studio", {"t": now - 180, "cpu": 10})                   # late: older than what's kept
+        assert telemetry.latest == {"studio": {"t": now, "cpu": 40, "disk": 61.5},
+                                    "nixos": {"t": now - 10, "cpu": 5, "gpu": 90}}
+        send("studio", {"t": now + 60, "cpu": 45, "disk": 62})
+        assert telemetry.latest["studio"] == {"t": now + 60, "cpu": 45, "disk": 62}
