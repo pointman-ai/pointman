@@ -16,7 +16,7 @@ work="${TMPDIR:-/tmp}/keys-smoke"
 mkdir -p "$work"
 python3 - "$repo" "$here" "$work" <<'PY'
 # the Mac app's sources from macos/project.yml, its @main file left out (a copy without @main instead)
-import re, sys, zlib
+import glob, re, sys, zlib
 repo, here, work = sys.argv[1:]
 src = open(f"{repo}/macos/project.yml").read()
 block = src.split("  MessageBoardMac:\n", 1)[1].split("    sources:\n", 1)[1].split("    dependencies:", 1)[0]
@@ -34,6 +34,7 @@ deps = src.split("  MessageBoardMac:\n", 1)[1].split("    dependencies:\n", 1)[1
 packages = src.split("packages:\n", 1)[1].split("targets:", 1)[0]
 open(f"{work}/app.swift", "w").write(open(f"{repo}/macos/MessageBoardMac/App/MessageBoardMacApp.swift").read().replace("@main\n", ""))
 newline = "\n"
+smoke = newline.join(f'      - path: {f}' for f in sorted(glob.glob(f'{here}/*.swift')))   # main.swift and its parts
 open(f"{work}/project.yml", "w").write(f"""name: KeysSmoke
 options:
   bundleIdPrefix: ai.aurelio.keyssmoke
@@ -53,7 +54,7 @@ packages:
     sources:
 {newline.join(lines)}
       - path: {work}/app.swift
-      - path: {here}/main.swift
+{smoke}
     dependencies:
 {deps}    settings:
       base:
