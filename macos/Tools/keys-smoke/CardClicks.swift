@@ -398,17 +398,10 @@ func keepMarked(_ px: WindowPixels, _ dots: [(NSPoint, CGColor)], _ place: Strin
     for r in rows {
         print("CLICKS | \(r.place) | \(r.spot) | \(r.did ? "yes" : "NO") | \(r.reachedList ? "yes" : "no") | \(r.hit) | \(r.detail)")
     }
-    // a button in a list row takes its own clicks: the row's edge past it (the list's inset) opens nothing, as it never did
-    let buttonRows: Set = ["Needs you in the sidebar", "a search result"]
     for place in rows.map(\.place).reduce(into: [String](), { if !$0.contains($1) { $0.append($1) } }) {
         let mine = rows.filter { $0.place == place }
         let words = mine.filter { $0.spot == "words" }, padding = mine.filter { $0.spot == "padding" }
         let summary = mine.map { "\($0.spot) \($0.did ? "opened" : "did nothing")" }.joined(separator: ", ")
-        if buttonRows.contains(place) {
-            check("a click on the words of \(place) opens it", !words.isEmpty && words.allSatisfy(\.did), summary)
-            if !padding.allSatisfy(\.did) { print("clicks: \(place): its edge past the button opens nothing (\(summary))") }
-            continue
-        }
         let what = place.hasSuffix(", picked, clicked again")
             ? "\(place.dropLast(", picked, clicked again".count)) clicked again while it's picked opens it again, on its words as on its padding"
             : "a click on the words of \(place) opens it, as a click on its padding does"

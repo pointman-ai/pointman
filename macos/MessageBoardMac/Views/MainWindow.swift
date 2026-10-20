@@ -701,15 +701,13 @@ struct Sidebar: View {
         }
     }
 
-    /// A panel's row (Needs you, Extensions…): a click on it opens its panel. The list's selection opened it only when it
-    /// changed during the click's mouse-down, and SwiftUI can change it after, so a click only pointed at it (James,
-    /// 649 [13580]); the keys still only point at it (`selection`, `pick`).
+    /// A panel's row (Needs you, Extensions…): a click anywhere on it opens its panel (RowClick: the list never has the
+    /// click). The list's selection opened it only when it changed during the click's mouse-down, and SwiftUI can change it
+    /// after, so a click only pointed at it (James, 649 [13580]); the keys still only point at it (`selection`, `pick`).
     private func panelRow(_ p: SidebarPanel, @ViewBuilder _ label: () -> some View) -> some View {
         HStack { label() }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .contentShape(Rectangle())
-            .simultaneousGesture(TapGesture().onEnded { openPanel(p) })
-            .themedRow(SidebarRow.panel(p), selection: cursor)
+            .themedRow(SidebarRow.panel(p), selection: cursor, click: { openPanel(p) })
     }
 
     /// One of the sidebar's items (app.sidebar.items; James, thread 9921 [12920]): a row, or Projects and Board, a

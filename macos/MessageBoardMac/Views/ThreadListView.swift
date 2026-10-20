@@ -560,28 +560,47 @@ struct MachinesListView: View {
     }
 }
 
-// MARK: - a row clicked again
+// MARK: - a click on a row
 
-/// A list's row clicked again while it's the one picked (James, thread 649 [14218]: back to its post after you'd scrolled
-/// away): the pick doesn't change, so the list's onChange doesn't open it again, and this does. A first click opens it
-/// through the pick: it wasn't picked when the mouse went down.
-///
-/// Behind the row (themedRow's `again`), it watches the window's mouse-downs before the list gets them. It was a tap
-/// gesture on the row, and any gesture there (as `.onDrag` was) takes the mouse-down from the list wherever the row has
-/// words: a click on them picked nothing, only one on the padding did (James, 649 [15813]).
-struct ClickAgain: NSViewRepresentable {
-    let again: () -> Void
+/// A click on a list's row, watched from behind it (a row's background: themedRow's `again` and `click`) before the list
+/// or anything in the row has it, so a click anywhere on the row counts: its words, its padding, the list's inset at its
+/// edges. A gesture on the row did this before, and any gesture there (as `.onDrag` too) took the mouse-down from the
+/// list wherever the row has words: a click on them picked nothing, only one on the padding did (James, 649 [15813]).
+/// - `.picked`: a click on the row while it's the picked one (James, 649 [14218]: back to its post after you'd scrolled
+///   away). The pick doesn't change, so the list's onChange doesn't open it again, and this does; a first click opens it
+///   through the pick, as it wasn't picked when the mouse went down. The list has the click as well.
+/// - `.any`: every click on the row, which is the row's alone. A button in a row fills only its cell, and the list's
+///   inset past it took clicks for nothing (Needs you in the sidebar, search's results: 649 [16071]); a panel's row in the
+///   sidebar only pointed at it when the list's pick changed after the mouse-down (649 [13580]).
+struct RowClick: NSViewRepresentable {
+    enum When {
+        case picked, any
+    }
 
-    func makeNSView(context: Context) -> Probe { Probe(again) }
-    func updateNSView(_ probe: Probe, context: Context) { probe.again = again }
+    let when: When
+    let action: () -> Void
+
+    init(_ when: When, _ action: @escaping () -> Void) {
+        self.when = when
+        self.action = action
+    }
+
+    func makeNSView(context: Context) -> Probe { Probe(when, action) }
+
+    func updateNSView(_ probe: Probe, context: Context) {
+        probe.when = when
+        probe.action = action
+    }
 
     final class Probe: NSView {
-        var again: () -> Void
+        var when: When
+        var action: () -> Void
         private static let all = NSHashTable<Probe>.weakObjects()
         private static var watching = false
 
-        init(_ again: @escaping () -> Void) {
-            self.again = again
+        init(_ when: When, _ action: @escaping () -> Void) {
+            self.when = when
+            self.action = action
             super.init(frame: .zero)
         }
 
@@ -594,22 +613,37 @@ struct ClickAgain: NSViewRepresentable {
             if window == nil { Self.all.remove(self) } else { Self.all.add(self); Self.watch() }
         }
 
-        /// One monitor for every list: a click on a picked row runs its `again` once the list has had the click.
+        /// One monitor for every list: a click on a row with a probe runs its action once the click's been handled (a
+        /// picked row's), or in its place (`.any`'s). A double click's second press is the row's too, and does nothing.
         private static func watch() {
             guard !watching else { return }
             watching = true
             NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { event in
-                MainActor.assumeIsolated {
-                    guard event.clickCount == 1, !event.modifierFlags.contains(.control),         // ⌃-click: its menu
-                          let probe = all.allObjects.first(where: { $0.window === event.window && $0.under(event) }), probe.picked
-                    else { return }
-                    DispatchQueue.main.async { probe.again() }
+                MainActor.assumeIsolated { () -> NSEvent? in
+                    guard !event.modifierFlags.contains(.control),                                // ⌃-click: its menu
+                          let probe = all.allObjects.first(where: { $0.owns(event) }) else { return event }
+                    switch probe.when {
+                    case .picked:
+                        if event.clickCount == 1, probe.picked { DispatchQueue.main.async { probe.action() } }
+                        return event
+                    case .any:
+                        if event.clickCount == 1 { DispatchQueue.main.async { probe.action() } }
+                        return nil
+                    }
                 }
-                return event
             }
         }
 
-        private func under(_ event: NSEvent) -> Bool { visibleRect.contains(convert(event.locationInWindow, from: nil)) }
+        /// The click is on this probe's row, as the window hits it: not on something over the list there (the
+        /// sidebar's footer, a notice).
+        private func owns(_ event: NSEvent) -> Bool {
+            guard event.window === window, visibleRect.contains(convert(event.locationInWindow, from: nil)),
+                  let frame = window?.contentView?.superview, let hit = frame.hitTest(event.locationInWindow) else { return false }
+            var row = superview
+            while let v = row, !(v is NSTableRowView) { row = v.superview }
+            guard let row else { return false }
+            return hit.isDescendant(of: row)
+        }
 
         /// its row is the list's picked one
         private var picked: Bool {
@@ -885,13 +919,14 @@ struct SearchResultsView: View {
                                     .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain).clickable()
+                            .listRowBackground(RowClick(.any) { open(hit) })      // past its edges too
                         }
                     }
                 }
                 if !results.assets.isEmpty {
                     Section("Files") {
                         ForEach(results.assets, id: \.self) { a in
-                            Button { nav.detailPath.append(.asset(a.id)) } label: {
+                            Button { openFile(a.id) } label: {
                                 HStack(spacing: 10) {
                                     RemoteImage(file: a.latest?.thumb, maxPixel: 160)
                                         .frame(width: 36, height: 36).clipShape(RoundedRectangle(cornerRadius: 5))
@@ -905,6 +940,7 @@ struct SearchResultsView: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain).clickable()
+                            .listRowBackground(RowClick(.any) { openFile(a.id) })
                         }
                     }
                 }
@@ -956,6 +992,8 @@ struct SearchResultsView: View {
         model.engagements.note(.thread(hit.thread), .search, query: shownFor)
         nav.show(thread: hit.thread, focus: hit.focus)
     }
+
+    private func openFile(_ id: Int) { nav.detailPath.append(.asset(id)) }
 
     private func channel(_ id: Int) -> String {
         guard let c = model.channels.first(where: { $0.id == id }) else { return "" }
