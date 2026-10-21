@@ -2674,9 +2674,9 @@ struct SmokeBodyStub: ClientTransport {
           "said \(same ?? "nil")/\(off ?? "nil"), saves \(core.saves.count), on \(put?["on"] ?? "none"), sent \(sent.map(String.init) ?? "none")")
     let unnamed = AppModel(api: API(baseURL: URL(string: "http://127.0.0.1:\(bare.port)")!, token: "keys-smoke-nodeon"))
     await unnamed.refreshConfig(force: true)
-    let refused = await unnamed.setMacNode(false)
+    let unsent = await unnamed.setMacNode(false)
     check("with no name for this device from core, the switch's setting isn't sent (it would go to every device)",
-          refused != nil && bare.saves.isEmpty && unnamed.config?.macNode == true, "said \(refused ?? "nil"), saves \(bare.saves.count)")
+          unsent != nil && bare.saves.isEmpty && unnamed.config?.macNode == true, "said \(unsent ?? "nil"), saves \(bare.saves.count)")
 
     guard let dir = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] else { return }
     let thisMac = MyDevice(id: "dev_1", name: "James's MacBook Air", key: "BMac", fingerprint: "CA7B-1CD5-F5D4-94AD",
