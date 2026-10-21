@@ -90,11 +90,16 @@ private struct SystemSelectionOff: NSViewRepresentable {
 
         override func hitTest(_ point: NSPoint) -> NSView? { nil }   // clicks go to the row
 
+        /// On the next turn of the run loop, not now: a row's background comes while its list is putting rows in, and the
+        /// style changed then left a row of search's results unmeasured at 24 pt, its words clipped, in about 1 run of 3
+        /// (MB-584; keys-smoke, on screen too). Deferred, 0 of 7 alternated with the control's 2.
         func turnOff() {
             var view = superview
             while let v = view, !(v is NSTableView) { view = v.superview }
             guard let table = view as? NSTableView, table.selectionHighlightStyle != .none else { return }
-            table.selectionHighlightStyle = .none
+            DispatchQueue.main.async { [weak table] in
+                if let table, table.selectionHighlightStyle != .none { table.selectionHighlightStyle = .none }
+            }
         }
     }
 }
