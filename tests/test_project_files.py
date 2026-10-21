@@ -175,7 +175,8 @@ def test_who_reads_and_writes_project_files(env):  # noqa: F811
     guest = app_token(env["data"], "scene", "x")
     assert c.get(f"{BASE}/projects/MB/toml", headers=guest).status_code == 200
     assert put(c, guest, FILE).status_code == 403
-    assert c.get(f"{BASE}/projects/MB/toml", headers=env["mac"]).status_code == 403
+    assert c.get(f"{BASE}/projects/MB/toml", headers=env["mac"]).status_code == 200     # a node reads it (MB-549)
+    assert put(c, env["mac"], FILE).status_code == 403                                  # and never edits it
     assert c.get(f"{BASE}/projects/MB-1/toml", headers=james).status_code == 404
     # an agent edits files too
     assert put(c, env["editor"], c.get(f"{BASE}/projects/MB/toml", headers=james).json()["text"],
@@ -282,7 +283,8 @@ def test_only_owners_and_admins_change_the_workspace_file(env):  # noqa: F811
     c = env["client"]
     assert put_ws(c, env["scene"], WORKSPACE).status_code == 403
     assert put_ws(c, env["james"], WORKSPACE + "[nonsense]\n").status_code == 422
-    assert c.get(f"{BASE}/projects.toml", headers=env["mac"]).status_code == 403
+    assert c.get(f"{BASE}/projects.toml", headers=env["mac"]).status_code == 200        # a node reads it (MB-549)
+    assert put_ws(c, env["mac"], WORKSPACE).status_code == 403
 
 
 def test_an_epic_closes_with_its_last_task(env):  # noqa: F811

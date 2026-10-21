@@ -181,6 +181,9 @@ def caller(request: Request, response: Response, credentials: HTTPAuthorizationC
     if p is None:
         limited(("unauthenticated", address), *FAILED_AUTH, "requests with unknown tokens")
         raise ApiError(401, "unauthenticated", "that token isn't recognised (revoked?)")
+    if p.token_kind == "read" and request.method != "GET":
+        # a read card's token of a person's (approvals.py, MB-549): it reads as them, and nothing else, on any route
+        raise ApiError(403, "forbidden", "a read-only approval only reads")
     rate, burst = LIMITS.get(p.token_kind or "app", LIMITS["app"])
     limited(("token", p.token_id), rate, burst, "requests")
     # what's left, so a client can slow down before it's refused (per token: the burst, refilled at the rate)

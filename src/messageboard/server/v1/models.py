@@ -1111,11 +1111,12 @@ class ApprovalOut(BaseModel):
     command: str = Field(description="the command as typed")
     summary: str
     routes: list[ApprovalRoute]
-    limit: int = Field(description="how many calls at most")
+    limit: int = Field(description="how many calls at most (a read card's: 0, as its calls aren't counted)")
     request_sha256: str = Field(description="what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted "
                                             "keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, "
                                             "expires_at}, and a setup card's `setup` and `plan` (an upgrade card's "
-                                            "`upgrade` and `plan`), each as served here")
+                                            "`upgrade` and `plan`; a read card's `kind` and `lasts`), each as served "
+                                            "here")
     state: str = Field(description="pending | approved | denied | expired | done")
     created_at: str
     expires_at: str = Field(description="pending until then: decided by then, or expired")
@@ -1127,7 +1128,10 @@ class ApprovalOut(BaseModel):
                                              "spawn from an agent profile whose dependencies aren't in place, whose "
                                              "calls core runs itself once it's approved; upgrade: core's card for an "
                                              "agent profile's release that asks for more than the version the "
-                                             "workspace approved, run the same way")
+                                             "workspace approved, run the same way; read: a node's card to read as "
+                                             "you (GET routes only) while `pm`'s view is open")
+    lasts: int | None = Field(None, description="a read card's: the seconds it reads for once approved (12 h at "
+                                                "most), or until its node's done. Its hash covers it")
     setup: dict | None = Field(None, description="a setup card's: {profile, version, agent, machine, needs, rules, "
                                                  "capabilities}, each need {id, kind, required, state, why?, "
                                                  "version?, tier?, action?, name?} (dependencies.py). Its hash covers "
@@ -1152,7 +1156,11 @@ class ApprovalAsk(BaseModel):
     command: str = Field(max_length=1000)
     summary: str = Field(max_length=200)
     routes: list[ApprovalRoute] = Field(max_length=16)
-    limit: int
+    limit: int | None = Field(None, description="how many calls at most, 1 to 100 (a command's); a read card has "
+                                                "none")
+    kind: Literal["command", "read"] = Field("command", description="read: GET routes only, for `lasts` seconds")
+    lasts: int | None = Field(None, description="a read card's seconds once approved, 60 to 43200 (12 h, when left "
+                                                "out)")
     person: str | None = Field(None, max_length=64, description="an owner's handle; left out, the machine's owner")
 
 

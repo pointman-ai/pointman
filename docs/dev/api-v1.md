@@ -72,7 +72,7 @@ API only documents them and hands out access:
 | Session | a person in an app | sign-in (passkey, Apple, email link) | the person's own rights |
 | App | the iPhone, iPad or Mac app, `mb`, the web | sign-in on it; bound to its key, refreshed by proving it | same as the person, revocable per app |
 | Agent | an agent acting for a person | core, at wake or spawn | narrower: post, read, files, use secrets it's granted; never shells, billing or invites |
-| Node | software running agents on a machine | pairing code + Allow | the stream only, for its workspace |
+| Node | software running agents on a machine | pairing code + Allow | the stream, and reads (GET) what an agent reads as its machine's own member, for its workspace; never writes as anyone (MB-549) |
 
 `Authorization: Bearer <token>` on every call. Scopes are checked per route and listed in the spec.
 

@@ -88,7 +88,7 @@ class Principal:
     kind: str            # human | agent
     member_name: str
     token_id: int | None = None
-    token_kind: str | None = None   # app | node | agent (db.migrate_workspaces)
+    token_kind: str | None = None   # app | node | agent (db.migrate_workspaces); read, a read card's (approvals.py)
 
     @property
     def admin(self) -> bool:
@@ -979,7 +979,8 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                            (hash_token(token),)).fetchone()
         if row is None:
             return None
-        if not row["last_used"] or db.now() - row["last_used"] > 60:
+        # a read card's token (approvals.py) is `pm`'s view reading as its person: it doesn't make them seen
+        if row["token_kind"] != "read" and (not row["last_used"] or db.now() - row["last_used"] > 60):
             conn.execute("UPDATE tokens SET last_used = ? WHERE id = ?", (db.now(), row["id"]))
             conn.execute("UPDATE members SET last_seen = ? WHERE id = ?", (db.now(), row["member_id"]))
         return Principal(row["name"], row["role"], row["member_id"], row["handle"], row["kind"], row["member_name"],
