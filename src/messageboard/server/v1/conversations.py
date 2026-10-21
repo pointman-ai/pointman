@@ -706,8 +706,19 @@ def search(request: Request, q: str = Query(min_length=1, max_length=500), limit
             roots[tid] = board.message(c, tid)
     return SearchOut(posts=posts_out(c, x, p.member_id, rows), threads=threads_out(c, x, p.member_id, list(roots.values())),
                      files=search_files(c, x, w, p, words, 10, filters),
-                     items=items_out(c, [dict(h["row"]) for h in core_search.ranked(
-                         c, p.member_id, q, ITEMS, None, workspace_id=w.id, kinds=("item",))]))
+                     items=items_out(c, search_tasks(c, p.member_id, q, w.id)))
+
+
+def search_tasks(c, member_id: int, q: str, workspace_id: int) -> list[dict]:
+    """The tasks beside a search (search.ranked, words alone, ITEMS at most), projects left out since the apps
+    show these as tasks. A ref typed whole is that task alone, not the others whose refs share its key
+    (searchtasks, thread 9495 [16561])."""
+    rows = [dict(h["row"]) for h in core_search.ranked(c, member_id, q, ITEMS * 2, None, workspace_id=workspace_id,
+                                                         kinds=("item",)) if h["row"]["level"] != "project"]
+    ref = core_search.REF_QUERY.match(board.search_filters(q)[0])
+    if ref and rows and (rows[0]["ref"] or "").upper() == ref[1].upper():
+        return rows[:1]
+    return rows[:ITEMS]
 
 
 @router.get("/workspaces/{ws}/search/ranked", response_model=RankedOut, tags=["conversations"])
