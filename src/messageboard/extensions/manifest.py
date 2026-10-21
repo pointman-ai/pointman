@@ -41,6 +41,10 @@ ClientPlatform = Literal["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64
 NPM = r"^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$"    # an npm package's name: @openai/codex
 ENV = r"^[A-Z][A-Z0-9_]{0,63}$"
 PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
+# What Python's re takes and the node's (Rust's regex crate) doesn't, so a client's limit words the node can't read are
+# refused here too (cairn, thread 16150 [16430]): lookaround, backreferences, atomic groups, conditionals, comment
+# groups, possessive repeats and \Z. tests/fixtures/client_manifest_refusals.json has each, for both sides.
+NOT_RUST_RE = re.compile(r"(?<!\\)(?:\\\\)*(?:\((?:\?(?:<?[=!]|>|P=|\(|#))|\\[1-9]|\\[gk]<|\\Z|[*+?}]\+)")
 RUN_PLACEHOLDERS = {"prompt", "permissions", "model", "add_dirs", "session", "mcp", "instructions"}
 # what a profile's agents may do beyond an agent's own (docs/dev/extensions.md, "Agent profiles")
 Capability = Literal["extensions", "agents", "projects", "health"]
@@ -414,15 +418,16 @@ class ClientInstall(_Strict):
     @field_validator("asset")
     @classmethod
     def _asset(cls, v: str | None) -> str | None:
-        if v is not None and "{triple}" not in v:
-            raise ValueError("client.install.asset: the release's asset, with {triple} in it: codex-{triple}.tar.gz")
+        if v is not None and ("{triple}" not in v or "/" in v):
+            raise ValueError("client.install.asset: the release's asset, a file's name with {triple} in it: "
+                             "codex-{triple}.tar.gz")
         return v
 
     @field_validator("url")
     @classmethod
     def _url(cls, v: str | None) -> str | None:
-        if v is not None and "{platform}" not in v:
-            raise ValueError("client.install.url: an https:// link with {platform} in it")
+        if v is not None and ("{platform}" not in v or " " in v):
+            raise ValueError("client.install.url: an https:// link with {platform} in it, and no spaces")
         return v
 
     @field_validator("sha256")
@@ -450,6 +455,13 @@ class ClientSignIn(_Strict):
     how: str = Field(min_length=1, max_length=80, description="what a person runs on its machine: codex login")
     check: list[str] = Field(default=[], max_length=8, description="signed in when `<program> <check…>` exits 0; "
                                                                    "none: it can't say")
+
+    @field_validator("how")
+    @classmethod
+    def _how(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("client.sign_in.how: what a person runs, not blank")
+        return v
 
 
 class ClientPermissions(_Strict):
@@ -500,8 +512,9 @@ class ClientRun(_Strict):
 class ClientMcp(_Strict):
     """How the node's MCP servers reach its runs."""
     via: Literal["flag", "config-file", "none"]
-    args: list[str] | None = Field(default=None, description='flag: what {mcp} becomes, {value} the node\'s MCP file '
-                                                              'for the agent (JSON {"mcpServers": …})')
+    args: list[str] | None = Field(default=None, max_length=4,
+                                   description='flag: what {mcp} becomes, {value} the node\'s MCP file for the agent '
+                                               '(JSON {"mcpServers": …})')
     file: str | None = Field(default=None, description="config-file: a .json or .toml in its home")
     key: str | None = Field(default=None, min_length=1, max_length=64,
                             description="config-file: the table its servers go under: mcp_servers")
@@ -536,7 +549,7 @@ class ClientMcp(_Strict):
 class ClientInstructions(_Strict):
     """Where the node's guidance for its runs goes (persona, notes, behaviours)."""
     via: Literal["prompt", "flag", "file"]
-    args: list[str] | None = Field(default=None, description="flag: what {instructions} becomes")
+    args: list[str] | None = Field(default=None, max_length=4, description="flag: what {instructions} becomes")
     file: str | None = Field(default=None, description="file: its name in its home: AGENTS.md")
 
     @field_validator("args")
@@ -571,6 +584,10 @@ class ClientLimits(_Strict):
                 re.compile(w)
             except re.error as e:
                 raise ValueError(f"client.limits.words: {w!r} isn't a regular expression: {e}") from None
+            if found := NOT_RUST_RE.search(w):
+                raise ValueError(f"client.limits.words: {w!r}: the node's regexes have no {found.group(0)!r} "
+                                 "(lookaround, backreferences, atomic groups, conditionals, comments, possessive "
+                                 "repeats, \\Z)")
         return v
 
 
@@ -782,6 +799,9 @@ class Manifest(_Strict):
         if self.client is not None and (self.run or self.behavior or self.files or self.links or self.permissions.rules
                                         or self.settings.get("properties")):
             raise ValueError("a client stands alone: no [run], [behavior], files, links, rules or settings beside it")
+        if self.client is not None and self.client.install.from_ == "native" and ext != "claude":
+            raise ValueError('client.install: from = "native" is a client\'s own installer, which the node has for '
+                             "Claude Code only")
         if self.agent is not None and (self.run or self.behavior or self.client or self.links or self.files):
             raise ValueError("a profile is an agent: no [run], [behavior], [client], links or files")
         for dep in self.dependencies:

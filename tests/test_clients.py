@@ -4,6 +4,7 @@ catalogue entries of kind `client`, each node says which it has installed (the s
 a spawn or holds a wake for one its node hasn't got, saying `pm add <client> --nodes <machine>`. The node's half (npm
 into its own folder, the person's own install left alone) is node/src/clients.rs and node/tests/clients.rs."""
 
+import json
 import re
 import time
 from pathlib import Path
@@ -79,7 +80,7 @@ file = "CONVENTIONS.md"
 [client.limits]
 words = ["rate limit reached", "quota (exceeded|used up)"]
 """ % ("a" * 64, "b" * 64)
-MINIMAL = HEAD + '[client]\nbinaries = ["aider"]\nprotocol = "text"\n[client.install]\nfrom = "native"\n'
+MINIMAL = HEAD + '[client]\nbinaries = ["aider"]\nprotocol = "text"\n[client.install]\nfrom = "npm"\npackage = "aider-chat"\n'
 
 
 def test_a_client_is_data_and_stands_alone():
@@ -166,6 +167,24 @@ def test_each_client_rule_refuses_in_its_own_words(change, words):
     assert old in FULL, old
     with pytest.raises(manifest.ManifestError, match=re.escape(words)):
         manifest.parse(FULL.replace(old, new, 1))
+
+
+REFUSALS = json.loads((Path(__file__).resolve().parent / "fixtures" / "client_manifest_refusals.json").read_text())
+
+
+def test_core_accepts_a_client_manifest_only_when_the_node_runs_it():
+    """Core refuses what the node refuses (cairn, thread 16150 [16430]), or core would list a client as there that
+    every node only warns about: the node's regexes (Rust's) have no lookaround, backreferences, atomic groups,
+    conditionals, comments, possessive repeats or \\Z, and only Claude Code has its own installer. The same lines are
+    refused by the node's test (node/src/clientmanifest.rs), from the same file."""
+    manifest.parse(REFUSALS["accepted"])
+    for case in REFUSALS["refused"]:
+        with pytest.raises(manifest.ManifestError):
+            manifest.parse(case["manifest"])
+            pytest.fail(f"core accepts {case['case']}")
+    # an escaped bracket or backslash is only itself, and a lazy repeat is fine
+    for words in [r"\(\?=no\)", r"a\\1", r"spent+?", r"\++"]:
+        manifest.parse(REFUSALS["accepted"].replace('"(?i)quota spent"', json.dumps(words)))
 
 
 def test_where_the_prompt_goes_agrees_with_args():

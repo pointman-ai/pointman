@@ -201,9 +201,30 @@ fn given(g: &Option<Vec<String>>) -> Option<&Vec<String>> {
     g.as_ref().filter(|g| !g.is_empty())
 }
 
-/// A file in the client's home: a path inside it (manifest.py's `_inside`), never `..` or from the root.
+/// A possessive repeat (`a*+`): Python's re (and so core) reads one as possessive, the node's regex as a repeat of a
+/// repeat, so it's refused on both sides rather than matching two ways (cairn, thread 16150 [16430]).
+fn possessive(re: &str) -> bool {
+    let (mut escaped, mut before) = (false, None);
+    for c in re.chars() {
+        if escaped {
+            (escaped, before) = (false, None);
+            continue;
+        }
+        if c == '\\' {
+            escaped = true;
+            continue;
+        }
+        if c == '+' && matches!(before, Some('*' | '+' | '?' | '}')) {
+            return true;
+        }
+        before = Some(c);
+    }
+    false
+}
+
+/// A file in the client's home: a path inside it, as manifest.py's `_inside` has it, never `..` or from the root.
 fn inside(s: &str) -> bool {
-    matches(r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,127}$", s) && !s.split('/').any(|p| p == ".." || p.is_empty())
+    matches(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$", s) && !s.split('/').any(|p| p == "..")
 }
 
 impl Manifest {
@@ -374,6 +395,11 @@ impl Manifest {
             }
             if let Some(w) = l.words.iter().find(|w| Regex::new(w).is_err()) {
                 return Err(format!("client.limits.words: {w:?} isn't a regex"));
+            }
+            if let Some(w) = l.words.iter().find(|w| possessive(w)) {
+                return Err(format!(
+                    "client.limits.words: {w:?}: no possessive repeats (the node reads them otherwise)"
+                ));
             }
         }
         Ok(())
@@ -711,11 +737,18 @@ pub fn keep_text(logs: &Path, run: i64, argv: &[String], stdin: bool) -> i32 {
     let writer = child.stdin.take().map(|mut s| std::thread::spawn(move || s.write_all(prompt.as_bytes())));
     let mut said = String::new();
     if let Some(stdout) = child.stdout.take() {
-        for line in std::io::BufReader::new(stdout).lines() {
-            let Ok(line) = line else { break };
+        // a line at a time, whatever bytes it has: a line that isn't UTF-8 is never where reading stops, or the
+        // client's next write would meet a closed pipe and its run end early (cairn, thread 16150 [16430])
+        let mut reader = std::io::BufReader::new(stdout);
+        let mut bytes = Vec::new();
+        while reader.read_until(b'\n', &mut bytes).is_ok_and(|n| n > 0) {
+            let line = String::from_utf8_lossy(&bytes);
+            let line = line.strip_suffix('\n').unwrap_or(&line);
+            let line = line.strip_suffix('\r').unwrap_or(line);
             let _ = writeln!(out, "{}", json!({"type": "text", "text": line}));
-            said.push_str(&line);
+            said.push_str(line);
             said.push('\n');
+            bytes.clear();
         }
     }
     let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
@@ -935,6 +968,45 @@ mod tests {
         assert_eq!(c.agent_home(&state, "toyer"), Some(home));
         assert_eq!(c.home_secrets(), ["mcp.toml"]);
         let _ = std::fs::remove_dir_all(&state);
+    }
+
+    /// The same lines core refuses (tests/test_clients.py), from the same file: what core takes, the node runs.
+    #[test]
+    fn the_node_refuses_what_core_refuses() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/client_manifest_refusals.json");
+        let cases: Value = serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+        let dir = Path::new("/ext");
+        assert!(ManifestClient::new(dir, cases["accepted"].as_str().unwrap()).is_ok());
+        for case in cases["refused"].as_array().unwrap() {
+            let text = case["manifest"].as_str().unwrap();
+            assert!(ManifestClient::new(dir, text).is_err(), "the node takes {}", case["case"]);
+        }
+    }
+
+    /// A text run's keeper reads every line it prints, bytes that aren't UTF-8 and all, to its end.
+    #[test]
+    fn a_possessive_repeat_is_told_from_an_escaped_or_lazy_one() {
+        assert!(possessive("spent*+") && possessive("a++") && possessive("a?+") && possessive("a{2}+"));
+        assert!(!possessive(r"\++") && !possessive("a+?") && !possessive(r"a\*+b"), "an escaped one is only itself");
+        assert!(!possessive("(?i)quota spent") && !possessive(r"\d+ hours?"));
+    }
+
+    #[test]
+    fn a_text_runs_keeper_reads_past_a_line_that_isnt_utf8() {
+        let logs = std::env::temp_dir().join(format!("mb-keep-text-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&logs);
+        std::fs::create_dir_all(&logs).unwrap();
+        let script = logs.join("say");
+        std::fs::write(&script, "#!/bin/sh\nprintf 'one\\n\\377\\376 two\\r\\nthree\\n'\nsleep 0.2\necho four\n")
+            .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let code = keep_text(&logs, 7, &[script.to_string_lossy().into_owned()], false);
+        assert_eq!(code, 0);
+        let out = std::fs::read_to_string(logs.join("run-7.json")).unwrap();
+        let last: Value = serde_json::from_str(out.lines().last().unwrap()).unwrap();
+        assert_eq!(last["result"], "one\n\u{fffd}\u{fffd} two\nthree\nfour");
+        assert_eq!(out.lines().count(), 5, "each line, then its end");
+        let _ = std::fs::remove_dir_all(&logs);
     }
 
     #[test]
