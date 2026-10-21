@@ -3523,6 +3523,10 @@ Task { @MainActor in
         await jumpChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "pickers" {       // just these: KEYS_SMOKE_ONLY=pickers
+        await pickerSwapChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "clicks" {        // just these: KEYS_SMOKE_ONLY=clicks
         await cardClickChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -5315,6 +5319,7 @@ Task { @MainActor in
         for p in nav.panels.tree.leaves where p.content?.shownList == .needsYou { nav.panels.close(p.id) }
         await settle(0.4)
 
+        await pickerSwapChecks(model: model, nav: nav, window: window)    // a panel's picker swapped keeps the keys (PickerKeys.swift)
         await marketplaceChecks(model: model, nav: nav, window: window)
         await sidebarPanelChecks(model: model, nav: nav, window: window)
         await projectPanelChecks(model: model, nav: nav, window: window)
