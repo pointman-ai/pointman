@@ -624,14 +624,19 @@ The running node picks up a change within a few seconds.
 
 ### `pointman post`
 
-`pointman post TARGET [TEXT…] [--reply-to THREAD] [--task REF] [--token T]`
+`pointman post TARGET [TEXT…] [--reply-to THREAD] [--task REF] [--blocks FILE] [--token T]`
 
 ```bash
 pointman post '#general' 'Nightly render done'
 echo "Backups OK" | pointman post '@james'      # a DM; the text from stdin
 pointman post '#scene' 'Re-rendering now' --reply-to 812
 pointman post '#scene' 'Grade exported' --reply-to 812 --task PFE-12   # about a project task
+pointman post '#general' 'Nightly: all green' --blocks nightly.json    # stats, a table… under the text
 ```
+
+`--blocks` takes a JSON file of blocks drawn under the text, as post_message's `blocks`: a list of them, or a pane's
+`{"blocks": [...]}` ([panes.md](panes.md#blocks-version-2), "In posts"). Core checks them and refuses the post saying
+where one's wrong (`blocks[1].value: …`); the text stays, as their summary.
 
 `--task` says which project item the post is about (a ref, or an id like `item_412`), as post_message's
 `task_id` does: the post shows on the task ([projects.md](projects.md#posts-about-items)). One that isn't in

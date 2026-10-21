@@ -158,6 +158,50 @@ fn post_about_a_task() {
 }
 
 #[test]
+fn post_with_blocks() {
+    // `--blocks FILE` sends its blocks with the post, as post_message's blocks (a list, or a pane's
+    // `{"blocks": [...]}`); core checks them and says where one's wrong. A file that isn't a list sends nothing.
+    let core = Core::start(vec![
+        (200, json!([{"id": 4, "name": "scene", "title": "#scene"}])),
+        (201, json!({"id": 44})),
+        (200, json!([{"id": 4, "name": "scene", "title": "#scene"}])),
+        (201, json!({"id": 45})),
+        (200, json!([{"id": 4, "name": "scene", "title": "#scene"}])),
+        (
+            400,
+            json!({"error": {"code": "invalid_request", "message": "blocks[0].label: missing: a stat block needs label (text)"}}),
+        ),
+    ]);
+    let dir = scratch("post-blocks", &core);
+    let stat = json!([{"type": "stat", "id": "t", "label": "Tests", "value": 1584, "tone": "good"}]);
+    let file = |name: &str, v: String| {
+        std::fs::write(dir.join(name), v).unwrap();
+        dir.join(name).to_string_lossy().into_owned()
+    };
+    let list = file("list.json", stat.to_string());
+    let pane = file("pane.json", json!({"blocks": stat}).to_string());
+    let bad = file("bad.json", json!([{"type": "stat", "id": "t", "value": 1}]).to_string());
+    let junk = file("junk.json", json!({"type": "stat"}).to_string());
+    let out = pointman(&dir, &["post", "#scene", "All green", "--blocks", &list, "--reply-to", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout).trim(), "posted [44] in #scene");
+    let out = pointman(&dir, &["post", "#scene", "All green", "--blocks", &pane]);
+    assert_eq!(text(&out.stdout).trim(), "posted [45] in #scene", "{}", text(&out.stderr));
+    let out = pointman(&dir, &["post", "#scene", "All green", "--blocks", &bad]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("blocks[0].label: missing"), "{}", text(&out.stderr));
+    let out = pointman(&dir, &["post", "#scene", "All green", "--blocks", &junk]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("a JSON list of blocks"), "{}", text(&out.stderr));
+    let out = pointman(&dir, &["post", "#scene", "All green", "--blocks", "/nowhere/blocks.json"]);
+    assert!(text(&out.stderr).contains("--blocks /nowhere/blocks.json"), "{}", text(&out.stderr));
+    let got = core.got();
+    assert_eq!(got.len(), 6, "the junk and missing files sent nothing");
+    assert_eq!(got[1].body, json!({"body": "All green", "thread_id": 7, "blocks": stat}));
+    assert_eq!(got[3].body, json!({"body": "All green", "thread_id": null, "blocks": stat}));
+}
+
+#[test]
 fn says_what_core_refused() {
     let core = Core::start(vec![
         (200, json!([{"id": 3, "name": "general", "title": "#general"}])),

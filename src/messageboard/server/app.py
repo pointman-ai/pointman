@@ -320,6 +320,7 @@ class MessageIn(BaseModel):
     title: str | None = None         # the new thread's title (else from its first line)
     attachments: list[AttachmentRef] = []
     item: str | None = None          # the project item it's about: a ref (PFE-12) or an id (`pointman post --task`)
+    blocks: list[dict] | None = None  # what the apps draw under its text (post_blocks.py; `pointman post --blocks`)
 
 
 class ThreadIn(BaseModel):
@@ -3035,7 +3036,8 @@ dark){{body{{background:#000;color:#f5f5f7}}}}.m{{font-size:2.5rem}}</style><div
                     raise HTTPException(400, str(e)) from e
             with db.transaction(conn):
                 mid = board.post(conn, cid, p.member_id, body.body, thread_id=body.thread_id, title=body.title,
-                                 attachments=[(a.asset_id, a.version_id) for a in body.attachments], item_id=item)
+                                 attachments=[(a.asset_id, a.version_id) for a in body.attachments], item_id=item,
+                                 blocks=body.blocks)
         return messages_out(conn, [board.message(conn, mid)], p.member_id, attachment_limit=None)[0]
 
     # ------------------------------------------------------------ spawning agents (spawning.py)

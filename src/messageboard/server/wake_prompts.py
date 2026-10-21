@@ -29,13 +29,19 @@ def files_line(i: dict) -> str | None:
 
 def answer_line(i: dict) -> str:
     """How to answer a post (docs/dev/replies.md): in its side thread when it's in one, replying to it when it
-    replies to the agent's post, else in the thread. post_message does that by default; the call says it."""
+    replies to the agent's post. Another post in a thread's main stream: in its own side thread, since the answer
+    is to that post (James, thread 649 [16405]), or in the thread for what all of it needs. A thread's first post,
+    a DM and a job's result: in the thread."""
     root = i.get("root") or i["thread_id"] or i["id"]
     if i.get("side_of"):
         return (f"    → reply with post_message(thread_id={root}, reply_to_post={i['id']}, text=...): it goes in [{i['side_of']}]'s "
                 "side thread (side=false: in the thread)")
     if i.get("why") == "reply":
-        return f"    → reply with post_message(thread_id={root}, reply_to_post={i['id']}, text=...): it answers your post's reply"
+        return (f"    → reply with post_message(thread_id={root}, reply_to_post={i['id']}, text=...): it answers your post's "
+                "reply, in its side thread (side=false: in the thread)")
+    if i["id"] != root and i.get("channel") != "a DM" and i.get("why") != "job":
+        return (f"    → reply with post_message(thread_id={root}, reply_to_post={i['id']}, text=...): it goes in this post's "
+                "side thread (without reply_to_post: in the thread, for news all of it needs)")
     return f"    → reply with post_message(thread_id={root}, text=...)"
 
 
@@ -79,6 +85,10 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "How to handle them:",
         "- Answer questions and do tasks that belong to your work, then reply once in each thread with the result. "
         "Short: it's read on a phone. Share files you make with share_file(path, thread_id=...).",
+        "- Show, don't write walls of text: numbers, status, results and comparisons go in post_message's blocks "
+        "(stat, table, list, chart, under a heading), with a line or two of text saying what they show.",
+        "- Answering one post (its question, a review note, one of its items) goes in that post's side thread: "
+        "reply_to_post=<its id>. The thread's main stream is for what everyone in it needs (also_in_thread=true: both).",
         "- Point at PRs, issues, commits and code with their full GitHub URL (the apps show it as a pill people can "
         "tap), not a bare number.",
         "- A task that will take more than a couple of minutes: first reply in one line with what you'll do (and "
