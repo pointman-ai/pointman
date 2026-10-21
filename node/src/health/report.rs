@@ -322,6 +322,11 @@ impl Health {
                 self.remember(&m);
                 p.version(Some(if commit.is_empty() { pkg.to_string() } else { commit }))
             }
+            // an app's own node: core's build is newer, but only the app brings it (in_app)
+            (Some((_, commit)), Some(m)) if in_app(&self.o.exe) => p
+                .version(Some(format!("{pkg}+{}", short7(&m))))
+                .latest(Some(commit.clone()).filter(|c| !c.is_empty()))
+                .why(Some("the Pointman app's own node: it's updated with the app".into())),
             (Some((_, commit)), Some(m)) => p
                 .version(Some(format!("{pkg}+{}", short7(&m))))
                 .latest(Some(commit.clone()).filter(|c| !c.is_empty()))
@@ -529,6 +534,11 @@ impl Health {
         let m = &self.o.machine;
         if action == "auth" {
             return Err("the node has nothing to sign in to".into());
+        }
+        if action == "update" && in_app(&self.o.exe) {
+            return Err(format!(
+                "{m}'s pointman-node is the Pointman app's own: it's updated with the app, never in place"
+            ));
         }
         if !super::supervised() {
             return Err(format!("{m}'s pointman-node isn't run by launchd or systemd, so it wouldn't come back"));
@@ -779,6 +789,22 @@ pub fn profile_parts(
     out
 }
 
+/// Whether `exe` is an app's own node (Pointman.app/Contents/MacOS/pointman-node, which the app registers with
+/// SMAppService: setup.rs APP_LABEL). macOS keeps the signature it registered and starts nothing else there, so
+/// it's updated with the app, never in place: one replaced inside Pointman.app was refused for good (`spawn
+/// failed`, exit 78) until the app registered it again (the Air, thread 1018 [16912]).
+pub(crate) fn in_app(exe: &Path) -> bool {
+    let mut up = exe.ancestors().skip(1);
+    match (up.next(), up.next(), up.next()) {
+        (Some(macos), Some(contents), Some(app)) => {
+            macos.file_name().is_some_and(|n| n == "MacOS")
+                && contents.file_name().is_some_and(|n| n == "Contents")
+                && app.extension().is_some_and(|e| e == "app")
+        }
+        _ => false,
+    }
+}
+
 /// Core's build of pointman-node for this platform, checked against its hash, over `exe` (a rename, so
 /// the running one keeps its file). Returns the commit it was built from.
 fn install(server: &str, token: &str, exe: &Path) -> Result<String, String> {
@@ -835,6 +861,11 @@ mod tests {
     }
 
     fn health_with(d: &Path, fseventsd: Option<Arc<super::super::fseventsd::Watch>>) -> Arc<Health> {
+        health_at(d, "pointman-node", fseventsd)
+    }
+
+    /// A node whose program is `exe` under `d` (Pointman.app/Contents/MacOS/pointman-node: the app's own).
+    fn health_at(d: &Path, exe: &str, fseventsd: Option<Arc<super::super::fseventsd::Watch>>) -> Arc<Health> {
         let stream = Stream::with_wait(Duration::from_millis(20), crate::proto::Offer::default());
         let sessions = crate::sessions::Sessions::new(crate::sessions::Options {
             state_dir: d.to_path_buf(),
@@ -844,7 +875,8 @@ mod tests {
             settle: Duration::from_secs(1),
             alone: Duration::from_secs(5),
         });
-        let exe = d.join("pointman-node");
+        let exe = d.join(exe);
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::write(&exe, b"this build").unwrap();
         let tools = d.join("tools");
         std::fs::create_dir_all(&tools).unwrap();
@@ -880,6 +912,27 @@ mod tests {
         let mut binaries = Map::new();
         binaries.insert(platform_name().unwrap(), json!({"sha256": sha, "version": "b".repeat(40)}));
         h.heard(&json!({"ok": true, "commit": "c".repeat(40), "binaries": binaries}));
+    }
+
+    #[tokio::test]
+    async fn an_app_s_own_node_is_updated_with_the_app_never_in_place() {
+        // the Air (thread 1018 [16912]): replaced inside Pointman.app, macOS refused to start it again
+        assert!(in_app(Path::new("/Applications/Pointman.app/Contents/MacOS/pointman-node")));
+        for not in ["/Users/j/.local/bin/pointman-node", "/opt/MacOS/pointman-node", "/x/Contents/MacOS/pointman-node"]
+        {
+            assert!(!in_app(Path::new(not)), "{not}");
+        }
+        let d = scratch("app");
+        let h = health_at(&d, "Pointman.app/Contents/MacOS/pointman-node", None);
+        h.hash_self().await;
+        core_says(&h, &"0".repeat(64));
+        let p = h.node_part();
+        assert!(p.needs.is_empty(), "core's newer build isn't one this node can take: {:?}", p.needs);
+        assert_eq!(p.latest, Some("b".repeat(40)));
+        assert_eq!(p.why.as_deref(), Some("the Pointman app's own node: it's updated with the app"));
+        let e = h.fix("node", "update", true, None, None).await.unwrap_err();
+        assert!(e.contains("updated with the app, never in place"), "{e}");
+        assert_eq!(std::fs::read(d.join("Pointman.app/Contents/MacOS/pointman-node")).unwrap(), b"this build");
     }
 
     #[tokio::test]

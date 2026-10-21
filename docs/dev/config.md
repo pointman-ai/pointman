@@ -222,6 +222,12 @@ James, thread 5827 ([6198]). Each extension's settings are a file of their own, 
 - **Checked when the extension starts**, against the manifest's schema (type, enum, minimum, maximum). A bad
   file keeps the extension from starting, and node health names the key and what's wrong. An unknown key is
   an error, not ignored.
+- **A new version takes out the keys it dropped** (MB-539, thread 6914 [16545]). When the extension moves to
+  another version (an upgrade, or a version core asks for), each key the old version had and the new one
+  hasn't is taken out of the file before the new one starts, and the node logs it: `spacesheep 0.4.0 has no
+  setting agents any more: taken out of ~/.config/pointman/extensions/spacesheep/config.toml`. A key no
+  version had, like a typo, is still an error. `pointman config unset node.extensions.<id>.<key>` takes out
+  a key the file sets even when the extension has no such setting; `get` and `set` still need the key.
 - **An edit restarts the extension**: the node looks every 2 s.
 - **The folder is the extension's.** `initialize` passes `config_dir`, so an extension can keep its own files
   there next to config.toml.
@@ -235,7 +241,10 @@ How it's built (MB-383, [`node/src/extensions/settings.rs`](../../node/src/exten
   `# (what it takes · default …)`, and the line itself, commented out unless it's set. Keys are sorted.
   A line `# extension <id> <version>` says which version it was written for: a new version writes it again
   (its new keys added, what was set kept), so every key stays in it. A value the manifest has no key for
-  stays too, under a line saying the extension won't start until it's gone.
+  stays too, under a line saying the extension won't start until it's gone, unless the version the file was
+  written for declared it: that version's manifest is read from its installed folder (old versions stay
+  installed), and its keys the new one hasn't are left out of the new file. Only when the rest fit the new
+  version, so an older one that goes on (below) keeps them; with that version's folder gone, they're refused.
 - **Written** by `pointman add`, and by the node when it first starts the extension here (or when the file
   was deleted: that's every key back to its default).
 - **Checked** for each key's `type`, `enum`, `const`, `minimum`/`maximum` (and the exclusive ones),

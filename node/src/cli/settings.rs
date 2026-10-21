@@ -328,6 +328,15 @@ fn local(cmd: &ConfigCmd, id: &str, key: Option<&str>) -> Result<()> {
         return Ok(());
     }
     let props = ext::properties(&m);
+    // a key the file still sets that this version hasn't (an older one's, MB-539): unset takes it out all
+    // the same; get and set still need the schema
+    if let (ConfigCmd::Unset { .. }, Some(k)) = (cmd, key) {
+        if !props.iter().any(|(p, _)| p == k) && ext::values(&root, id).is_ok_and(|now| now.contains_key(k)) {
+            ext::set(&root, &m, k, None).map_err(anyhow::Error::msg)?;
+            println!("{} taken out: {id} {} has no such setting", full(k), m.version());
+            return Ok(());
+        }
+    }
     // the key's schema, when one is named
     let prop = match key {
         Some(k) => Some(props.iter().find(|(p, _)| p == k).map(|(_, s)| s).ok_or_else(|| {

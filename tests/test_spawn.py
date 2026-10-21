@@ -356,7 +356,8 @@ def test_a_revived_agent_goes_back_to_its_own_machine(world):
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james)
     assert r.status_code == 200 and r.json()["meta"]["spawn"]["machine"] == "studio"
     r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn other codex"}, headers=james)
-    assert r.json()["meta"]["spawn"]["machine"] == "nixos"                  # a new one: the machine seen last
+    # a new one: where a node is there now (studio's, on the stream), before nixos, only seen last (loupe, 1018 [16882])
+    assert r.json()["meta"]["spawn"]["machine"] == "studio"
 
 
 def test_spawn_with_just_a_name_brings_an_agent_back_as_it_was(world):
@@ -404,6 +405,26 @@ def test_spawn_and_despawn_as_the_terminal_does(world):
     assert r.status_code >= 400 and "no machine called 'nixos'" in r.text
     # an agent, as its own posted /spawn would
     assert "Codex CLI on studio" in c.post(run, json={"text": "/spawn helper codex"}, headers=scene).json()["reply"]
+
+
+def test_spawn_offers_machines_online_first_and_not_ones_long_gone(world, monkeypatch):
+    """loupe, thread 1018 [16882]: /spawn offered a laptop gone 13 days, and not the Air, whose node was online
+    with no session yet. Online nodes first (studio's on the stream), then machines heard from this week."""
+    from messageboard.server import db
+
+    c, james, tid = world["c"], world["james"], world["tid"]
+    conn = db.connect(world["data"] / "board.db")
+    now = db.now()
+    for machine, ago in (("Old-Laptop", 13 * 86400), ("nixbox", 86400)):
+        conn.execute("INSERT INTO machine_sessions (machine, session_id, status, seen_at) VALUES (?, ?, 'idle', ?)",
+                     (machine, f"S-{machine}", now - ago))
+    online = spawning.needs.online_machines
+    monkeypatch.setattr(spawning.needs, "online_machines", lambda conn: online(conn) | {"air"})
+    known = spawning.machines(conn)
+    assert known[:2] in (["air", "studio"], ["studio", "air"]) and known[2:] == ["nixbox"], known
+    post = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn far codex old-laptop"}, headers=james)
+    assert post.status_code >= 400 and "no machine called 'old-laptop'" in post.text
+    assert "Old-Laptop" not in post.text
 
 
 def test_ready_says_where_an_agent_wakes_as_the_rust_node_keeps_no_wake_toml(world):

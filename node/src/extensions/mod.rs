@@ -549,7 +549,8 @@ impl Extensions {
     /// Its settings as it starts: config.toml, written when it isn't there and checked against the
     /// manifest; what's wrong when it can't start with them, a table in agent.toml included (one that
     /// couldn't move says why). What it was started with is kept, the text as it was read, so an edit
-    /// after that read is seen.
+    /// after that read is seen. On a version move, the keys only the version the file was written for had
+    /// are taken out of it, each logged (MB-539): that version's manifest is read from its installed folder.
     fn settings(&self, manifest: &Manifest) -> Result<Map<String, Value>, String> {
         let id = manifest.id();
         let left = settings::left_in_agent_toml(&self.agent_toml(), id);
@@ -557,10 +558,17 @@ impl Extensions {
         let got = match held.or_else(|| left.then(|| settings::left_behind(id, &self.opts.config_dir))) {
             Some(why) => {
                 let (text, stamp) = settings::snapshot(&self.opts.config_dir, id);
-                settings::Prepared { values: Err(why), text, stamp }
+                settings::Prepared { values: Err(why), text, stamp, taken_out: vec![] }
             }
-            None => settings::prepare(&self.opts.config_dir, manifest),
+            None => {
+                let base = self.opts.extensions_dir.join(id);
+                let was = |v: &str| version::valid(v).then(|| Manifest::load(&base.join(v)).ok()).flatten();
+                settings::prepare(&self.opts.config_dir, manifest, &was)
+            }
         };
+        for line in &got.taken_out {
+            info!("extension {line}");
+        }
         self.seen.lock().unwrap().insert(id.to_string(), Seen { file: got.text, stamp: got.stamp, left_behind: left });
         got.values
     }
@@ -2386,6 +2394,71 @@ for line in sys.stdin:
         assert!(!restart.is_finished());
         drop(moving);
         assert_eq!(restart.await.unwrap(), ["started demo 0.2.0 again"]);
+        x.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The node's log, as these tests read it.
+    #[derive(Clone, Default)]
+    struct Log(Arc<Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Log {
+        fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(b);
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    /// MB-539 (thread 6914 [16545]): spacesheep 0.4.0 has no settings, and its file still set 0.3.0's
+    /// `agents`, so the node kept it stopped. Now the move takes the key out of the file, the log says so, and
+    /// the new version starts; a key no version had still keeps it stopped.
+    #[tokio::test]
+    async fn a_new_version_without_a_setting_takes_it_out_and_starts() {
+        let Some(py) = python3() else { return };
+        let dir = std::env::temp_dir().join(format!("mbn-dropped-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        install_demo(&dir, "0.1.0", 10);
+        let x = demo_node(&dir, py);
+        let file = settings::file(&dir.join("config"), "demo");
+        assert_eq!(x.follow().await, ["started demo 0.1.0"]);
+        let written = std::fs::read_to_string(&file).unwrap();
+        assert!(written.contains("\n# extension demo 0.1.0 ") && written.contains("\n# count = 1\n"), "{written}");
+        std::fs::write(&file, written.replace("\n# count = 1\n", "\ncount = 8\n")).unwrap();
+        assert_eq!(x.settings_changed().await, ["started demo 0.1.0 again"]);
+
+        // 0.2.0 has no settings at all
+        install_demo(&dir, "0.2.0", 10);
+        let toml = dir.join("ext/demo/0.2.0/extension.toml");
+        let text = std::fs::read_to_string(&toml).unwrap();
+        std::fs::write(&toml, &text[..text.find("[settings]").unwrap()]).unwrap();
+        let log = Log::default();
+        let into = log.clone();
+        let logging = tracing::subscriber::set_default(
+            tracing_subscriber::fmt().with_ansi(false).with_writer(move || into.clone()).finish(),
+        );
+        assert_eq!(x.follow().await, ["moved demo to 0.2.0"]);
+        drop(logging);
+        let said = String::from_utf8(log.0.lock().unwrap().clone()).unwrap();
+        assert!(
+            said.contains(&format!(
+                "extension demo 0.2.0 has no setting count any more: taken out of {}",
+                settings::tilde(&file)
+            )),
+            "{said}"
+        );
+        let host = x.host("demo").unwrap();
+        assert!(host.root.ends_with("0.2.0") && host.started(Duration::from_secs(10)).await, "{:?}", host.error());
+        let now = std::fs::read_to_string(&file).unwrap();
+        assert!(now.starts_with("# Settings for Demo on this machine. "), "{now}");
+        assert!(now.contains("\n# extension demo 0.2.0 ") && !now.contains("count"), "{now}");
+
+        // a key no version had: refused as before
+        std::fs::write(&file, format!("{now}colour = \"red\"\n")).unwrap();
+        let done = x.settings_changed().await;
+        assert!(done.len() == 1 && done[0].ends_with("colour isn't a setting: demo has none)"), "{done:?}");
         x.stop();
         let _ = std::fs::remove_dir_all(&dir);
     }

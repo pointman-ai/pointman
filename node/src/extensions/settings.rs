@@ -10,6 +10,9 @@
 //!   version it was written for.
 //! - **Checked when it starts**, against the schema: a value it doesn't take or an unknown key keeps it
 //!   stopped, and node health names the key and what's wrong.
+//! - **A version move takes out what only the old version had** (MB-539): a key the version the file was
+//!   written for declared and the new one doesn't goes from the file as it's written for the new one, and
+//!   the node logs it. A key no version declared (a typo) still keeps it stopped.
 //! - **An edit starts it again:** the node looks every 2 s (mod.rs).
 //! - **The folder is the extension's:** `initialize` passes it as `config_dir`.
 //! - **agent.toml's `[extension_settings.<id>]` moved once** ([`move_from_agent_toml`]); a table there
@@ -426,12 +429,14 @@ pub fn stamp(path: &Path) -> Option<Stamp> {
 
 /// What the node starts an extension with: its settings, or what's wrong; and its file's text as that came
 /// from (None: there's none), with the file's stamp from before it was read. The stamp is None when the
-/// node wrote the file itself, so its next look reads it again.
+/// node wrote the file itself, so its next look reads it again. And the keys a version move took out of
+/// the file, a line each for the node's log (MB-539).
 #[derive(Debug)]
 pub struct Prepared {
     pub values: Result<Map<String, Value>, String>,
     pub text: Option<String>,
     pub stamp: Option<Stamp>,
+    pub taken_out: Vec<String>,
 }
 
 /// The file's text and its stamp from before it was read: for an extension kept stopped for something
@@ -446,10 +451,19 @@ pub fn snapshot(root: &Path, id: &str) -> (Option<String>, Option<Stamp>) {
 /// when it isn't there, or when it was written for another version and its values still fit; then read
 /// and checked. Its settings, or what's wrong (the file named, each key and its problem). One with no
 /// settings gets its folder, and a file only if someone makes one.
-pub fn prepare(root: &Path, m: &Manifest) -> Prepared {
+///
+/// Written for another version (MB-539), the keys `was` (the manifest of the version the file names, when
+/// that's still installed here) declared and `m` doesn't go: the file's written for `m` without them, each
+/// said in [`Prepared::taken_out`]. Only when the rest fit, so an older version that goes on keeps them.
+pub fn prepare(root: &Path, m: &Manifest, was: &dyn Fn(&str) -> Option<Manifest>) -> Prepared {
     let path = file(root, m.id());
     let stamp = stamp(&path);
-    let failed = |e: String, text: Option<String>, stamp: Option<Stamp>| Prepared { values: Err(e), text, stamp };
+    let failed = |e: String, text: Option<String>, stamp: Option<Stamp>| Prepared {
+        values: Err(e),
+        text,
+        stamp,
+        taken_out: vec![],
+    };
     let text = match read(&path) {
         Ok(t) => t,
         Err(e) => return failed(e, None, None),
@@ -458,20 +472,40 @@ pub fn prepare(root: &Path, m: &Manifest) -> Prepared {
         if properties(m).is_empty() {
             let dir = root.join(m.id());
             return match std::fs::create_dir_all(&dir) {
-                Ok(()) => Prepared { values: Ok(Map::new()), text: None, stamp: None },
+                Ok(()) => Prepared { values: Ok(Map::new()), text: None, stamp: None, taken_out: vec![] },
                 Err(e) => failed(format!("making {}: {e}", tilde(&dir)), None, None),
             };
         }
         let fresh = render(m.id(), Some(m), &Map::new());
         return match appconfig::write(&path, &fresh) {
-            Ok(()) => Prepared { values: Ok(Map::new()), text: Some(fresh), stamp: None },
+            Ok(()) => Prepared { values: Ok(Map::new()), text: Some(fresh), stamp: None, taken_out: vec![] },
             Err(e) => failed(e, None, None),
         };
     };
-    let values = match parse(&text) {
+    let mut values = match parse(&text) {
         Ok(v) => v,
         Err(e) => return failed(format!("{} {e}", tilde(&path)), Some(text), stamp),
     };
+    // a version move: what the version it was written for had and this one hasn't
+    let before = written_for(&text).filter(|v| *v != m.version()).and_then(was).filter(|b| b.id() == m.id());
+    let mut taken_out = vec![];
+    if let Some(before) = &before {
+        let (had, has) = (properties(before), properties(m));
+        let gone: Vec<String> = values
+            .keys()
+            .filter(|k| had.iter().any(|(p, _)| p == *k) && !has.iter().any(|(p, _)| p == *k))
+            .cloned()
+            .collect();
+        for k in gone {
+            values.remove(&k);
+            taken_out.push(format!(
+                "{} {} has no setting {k} any more: taken out of {}",
+                m.id(),
+                m.version(),
+                tilde(&path)
+            ));
+        }
+    }
     let wrong = check(m, &values);
     if !wrong.is_empty() {
         return failed(format!("{}: {}", tilde(&path), wrong.join("; ")), Some(text), stamp);
@@ -480,12 +514,12 @@ pub fn prepare(root: &Path, m: &Manifest) -> Prepared {
         let fresh = render(m.id(), Some(m), &values);
         if fresh != text {
             return match appconfig::write(&path, &fresh) {
-                Ok(()) => Prepared { values: Ok(values), text: Some(fresh), stamp: None },
+                Ok(()) => Prepared { values: Ok(values), text: Some(fresh), stamp: None, taken_out },
                 Err(e) => failed(e, Some(text), stamp),
             };
         }
     }
-    Prepared { values: Ok(values), text: Some(text), stamp }
+    Prepared { values: Ok(values), text: Some(text), stamp, taken_out: vec![] }
 }
 
 /// The file there, written with every key when it isn't (`pointman add`, `pointman config edit`).
@@ -999,28 +1033,28 @@ description = "A built checkout."
         let m = manifest("0.2.0", "");
         let path = file(&root, "demo");
         // first start: written with every key, nothing set; what was written is what it started with
-        let first = prepare(&root, &m);
+        let first = prepare(&root, &m, &|_| None);
         assert_eq!(first.values.unwrap(), Map::new());
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("# settle = 20\n"), "{text}");
         assert_eq!((first.text.as_deref(), first.stamp), (Some(text.as_str()), None), "written: looked at again");
         // a line uncommented and changed: the text it read, with the stamp from before the read
         std::fs::write(&path, text.replace("# settle = 20", "settle = 5")).unwrap();
-        let read = prepare(&root, &m);
+        let read = prepare(&root, &m, &|_| None);
         assert_eq!(Value::Object(read.values.unwrap()), json!({"settle": 5}));
         assert_eq!(read.text.as_deref(), Some(text.replace("# settle = 20", "settle = 5").as_str()));
         assert_eq!(read.stamp, stamp(&path));
         // a bad value and an unknown key keep it from starting, each named
         std::fs::write(&path, text.replace("# settle = 20", "settle = -5\nspeed = 2")).unwrap();
-        let why = prepare(&root, &m).values.unwrap_err();
+        let why = prepare(&root, &m, &|_| None).values.unwrap_err();
         assert!(why.contains("/demo/config.toml: settle must be at least 0 (it's -5); speed isn't one of"), "{why}");
         // not TOML
         std::fs::write(&path, "settle = = 1\n").unwrap();
-        assert!(prepare(&root, &m).values.unwrap_err().contains("config.toml isn't valid TOML (line 1"));
+        assert!(prepare(&root, &m, &|_| None).values.unwrap_err().contains("config.toml isn't valid TOML (line 1"));
         // a new version with a new key: written again, what was set kept
         std::fs::write(&path, text.replace("# settle = 20", "settle = 5")).unwrap();
         let newer = manifest("0.3.0", "\n[settings.properties.speed]\ntype = \"integer\"\ndefault = 1\n");
-        assert_eq!(Value::Object(prepare(&root, &newer).values.unwrap()), json!({"settle": 5}));
+        assert_eq!(Value::Object(prepare(&root, &newer, &|_| None).values.unwrap()), json!({"settle": 5}));
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(text.contains("# extension demo 0.3.0 ") && text.contains("# speed = 1\n"), "{text}");
         assert!(text.contains("\nsettle = 5\n"), "{text}");
@@ -1032,19 +1066,76 @@ description = "A built checkout."
             )
             .unwrap(),
         );
-        assert!(prepare(&root, &narrower).values.unwrap_err().contains("settle must be at most 3 (it's 5)"));
+        assert!(prepare(&root, &narrower, &|_| None).values.unwrap_err().contains("settle must be at most 3 (it's 5)"));
         assert!(std::fs::read_to_string(&path).unwrap().contains("# extension demo 0.3.0 "), "left as it was");
         // one with no settings: its folder, no file; a file someone made is checked all the same
         let bare: Manifest =
             toml::from_str(&MANIFEST[..MANIFEST.find("[settings]").unwrap()].replace("demo", "bare")).unwrap();
-        assert_eq!(prepare(&root, &bare).values.unwrap(), Map::new());
+        assert_eq!(prepare(&root, &bare, &|_| None).values.unwrap(), Map::new());
         assert!(root.join("bare").is_dir() && !file(&root, "bare").exists());
         std::fs::write(file(&root, "bare"), "x = 1\n").unwrap();
-        assert!(prepare(&root, &bare).values.unwrap_err().ends_with("x isn't a setting: bare has none"));
+        assert!(prepare(&root, &bare, &|_| None).values.unwrap_err().ends_with("x isn't a setting: bare has none"));
         // set and unset, from the command line
         set(&root, &newer, "speed", Some(json!(3))).unwrap();
         set(&root, &newer, "settle", None).unwrap();
         assert_eq!(Value::Object(values(&root, "demo").unwrap()), json!({"speed": 3}));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// MB-539 (thread 6914 [16545]): spacesheep 0.4.0 dropped its `agents` setting, and the file it had
+    /// written for 0.3.0 still set it. A version move takes out what only the old version had, says each,
+    /// and keeps the rest; a key no version had (a typo) still keeps it stopped, and nothing's taken out
+    /// while the rest don't fit, as the old version then goes on with them.
+    #[test]
+    fn a_version_move_takes_out_what_only_the_old_version_had() {
+        let root = tmp("move-keys");
+        let path = file(&root, "demo");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let old = manifest("0.2.0", "");
+        let mut newer = manifest("0.3.0", "");
+        newer.settings = Some(
+            toml::Value::try_from(
+                json!({"type": "object", "properties": {"settle": {"type": "number", "maximum": 6}}}),
+            )
+            .unwrap(),
+        );
+        let was = |v: &str| (v == "0.2.0").then(|| old.clone());
+        let written = render("demo", Some(&old), &map(json!({"markers": false, "settle": 5})));
+        let with = |extra: &str| written.replace("\nsettle = 5\n", &format!("\nsettle = 5\n{extra}"));
+
+        // a typo no version had: refused as before, and nothing's taken out
+        std::fs::write(&path, with("setle = 4\n")).unwrap();
+        let typo = prepare(&root, &newer, &was);
+        assert_eq!(typo.values.unwrap_err(), format!("{}: setle isn't one of demo's settings (settle)", tilde(&path)));
+        assert!(typo.taken_out.is_empty());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), with("setle = 4\n"), "left as it was");
+        // the rest don't fit the new one: the old one goes on, so its key stays
+        std::fs::write(&path, written.replace("\nsettle = 5\n", "\nsettle = 9\n")).unwrap();
+        let narrow = prepare(&root, &newer, &was);
+        assert!(narrow.values.unwrap_err().ends_with("config.toml: settle must be at most 6 (it's 9)"));
+        assert!(narrow.taken_out.is_empty() && std::fs::read_to_string(&path).unwrap().contains("\nmarkers = false\n"));
+        // the old version isn't installed here any more: nothing says markers was a setting, so it's refused
+        std::fs::write(&path, &written).unwrap();
+        let unknown = prepare(&root, &newer, &|_| None).values.unwrap_err();
+        assert!(unknown.ends_with("markers isn't one of demo's settings (settle)"), "{unknown}");
+
+        // the move: markers goes, said; settle stays; the file's written for 0.3.0
+        let moved = prepare(&root, &newer, &was);
+        assert_eq!(Value::Object(moved.values.unwrap()), json!({"settle": 5}));
+        assert_eq!(
+            moved.taken_out,
+            [format!("demo 0.3.0 has no setting markers any more: taken out of {}", tilde(&path))]
+        );
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.starts_with("# Settings for Demo on this machine. "), "{text}");
+        assert!(text.contains("\n# extension demo 0.3.0 ") && text.contains("\nsettle = 5\n"), "{text}");
+        assert!(!text.contains("markers"), "{text}");
+        assert_eq!(moved.text.as_deref(), Some(text.as_str()));
+        // from then on it's 0.3.0's file: nothing more to take out, and a key put back is refused
+        assert!(prepare(&root, &newer, &was).taken_out.is_empty());
+        std::fs::write(&path, format!("{text}markers = true\n")).unwrap();
+        let back = prepare(&root, &newer, &was).values.unwrap_err();
+        assert!(back.ends_with("markers isn't one of demo's settings (settle)"), "{back}");
         let _ = std::fs::remove_dir_all(&root);
     }
 
