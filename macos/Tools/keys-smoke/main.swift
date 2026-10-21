@@ -2707,9 +2707,9 @@ struct ReplySmokeStub: ClientTransport {
 @MainActor func spawnTabChecks(model: AppModel, nav: Navigator, window: NSWindow) async {
     let keptMenu = model.commandMenu, keptAt = model.commandMenuAt, keptList = model.extensions
     model.commandMenu = [BoardCommand(
-        name: "spawn", usage: "/spawn <name> [claude|codex|gemini] [machine] [~/folder] [--profile <profile>]", summary: "Start a new agent",
+        name: "spawn", usage: "/spawn <name> [claude|codex] [machine] [~/folder] [--profile <profile>]", summary: "Start a new agent",
         args: [.init(name: "name", hint: "a new handle", choices: nil, optional: nil, rest: nil, prefixes: nil, choicesBy: nil),
-               .init(name: "type", hint: nil, choices: ["claude", "codex", "gemini", "claude:opus"], optional: true, rest: nil,
+               .init(name: "type", hint: nil, choices: ["claude", "codex", "claude:opus"], optional: true, rest: nil,
                      prefixes: nil, choicesBy: nil),
                .init(name: "machine", hint: nil, choices: ["mac-m4"], optional: true, rest: true, prefixes: nil, choicesBy: nil),
                .init(name: "folder", hint: "where it works", choices: [], optional: true, rest: nil, prefixes: ["~", "/"], choicesBy: nil),

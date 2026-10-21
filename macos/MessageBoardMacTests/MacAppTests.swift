@@ -1957,9 +1957,9 @@ final class ExtensionBlocksTests: XCTestCase {
 final class CommandInputTests: XCTestCase {
     let spawn: BoardCommand = {
         let json = """
-        {"name": "spawn", "usage": "/spawn <name> <claude|codex|gemini> [machine] [~/folder]", "summary": "Start one",
+        {"name": "spawn", "usage": "/spawn <name> <claude|codex> [machine] [~/folder]", "summary": "Start one",
          "args": [{"name": "name", "hint": "a new handle"},
-                  {"name": "type", "choices": ["claude", "codex", "gemini"]},
+                  {"name": "type", "choices": ["claude", "codex"]},
                   {"name": "machine", "optional": true, "rest": true, "choices": ["M4 Max MacBook Pro", "nixos", "nixos lab"]},
                   {"name": "folder", "optional": true, "prefixes": ["~", "/"],
                    "choices": ["~/Documents/youtube", "~/Documents/message-board", "~/Documents/aurelio/alai/spark/main"],
