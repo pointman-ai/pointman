@@ -168,6 +168,10 @@ SETTINGS: tuple[Setting, ...] = (
     S("GITHUB_APP_CLIENT_SECRET", "secret", None, "The App's OAuth client secret.", "github"),
     S("GITHUB_WEBHOOK_SECRET", "secret", None, "Verifies GitHub's webhook deliveries (and is the App's webhook "
       "secret). Core never makes one.", "github"),
+    S("GITHUB_SHARED", "bool", "", "The GitHub App is Pointman's own, shared by every hosted workspace through "
+      "api.pointman.ai (MB-517): installing, its tokens and its webhooks go through CLOUD_URL with CLOUD_TOKEN, and "
+      "GRANT_ISSUER signs what comes back. Core holds none of the App's secrets and makes no App of its own. Off, "
+      "the App is this core's own (the GITHUB_APP_ variables, or `<data>/github-app.json`).", "github"),
     S("GITHUB_REPO", "string", "pointman-ai/pointman", "The repo whose commits since the last deploy core "
       "records as deploy evidence when it starts on a new commit.", "github"),
     S("DOCS_REPO", "string", "pointman-ai/pointman", "The repo whose docs/dev pages `docs.publish` publishes.",
