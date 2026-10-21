@@ -79,6 +79,20 @@ on iroh, as video's are. The nonce is `u32 BE direction ‖ u64 BE seq`, each di
 - **Pings** as video's: WebSocket pings, or an empty frame on iroh, both ways. No path for 60 s: the node
   closes the pane (`no_viewer`).
 
+## Events (direction 4)
+
+Each event is a JSON object with a `kind`, sealed as one frame. The extension sends them (`pane.event`)
+and the node passes them on unchanged, except `flush`, which is the node's own. The call view draws these
+five (loupe, [17576]). More kinds (a block, the floor) come later; an app ignores a kind it doesn't know.
+
+| `kind` | Fields | The app shows |
+|---|---|---|
+| `joined`, `left` | `handle` | Who's in the call |
+| `speaking` | `handle`, `on` (bool) | Who's talking now |
+| `caption` | `handle`, `text`, `final` (bool), `id` | A live caption, replaced by each with its `id` until `final` |
+| `flush` | `through` (the last down seq to drop) | Nothing: it drops buffered sound (barge-in, above) |
+| `ended` | `reason` | Why the call ended, before the pane closes |
+
 ## Counts
 
 - The node's `closed` carries `bytes_down` (what its paths wrote) and `bytes_up` (what they read), on the
