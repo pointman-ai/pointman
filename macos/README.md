@@ -69,6 +69,21 @@ again: the setup goes on once you allow it. The node is named after the Mac (its
 `jamess-macbook-air`, at most 32 characters). When core says another machine has that name (409 `machine_exists`),
 it tries `-2` to `-9`. When macOS needs your OK, a sheet over the main window offers **Open Login Items…**.
 
+**It comes back by itself** (MB-557; James, thread 1018 [16916]). launchd keeps what it was given when the job was
+registered, signature included. A node replaced inside the app, or a new app over the old one, can leave it refusing
+to start the node (`job state = spawn failed`, exit 78, `needs LWCR update`) while `SMAppService` still says enabled.
+Switching This Mac off and on fixed that by hand. The app now does the same, unregister then register, by itself:
+- at launch, when its build isn't the one that last registered the job (`nodeRegisteredForBuild` in its defaults):
+  a reinstall, a download over the old app, an in-app update. It runs from `applicationDidFinishLaunching`, so it
+  works with no window and signed out, as when the node opens a new app it put in place;
+- at launch and when the app comes to the front (at most every 5 minutes), when `launchctl print` says launchd won't
+  start the node (`spawn failed`, or no such job), or it's still stopped 12 s later.
+
+It registers again once. If launchd still won't run the node after that, This Mac says so, with **Start It Again**,
+and the details go to the log (`NODE` lines, subsystem `ai.aurelio.messageboard`). It tries by itself again only
+once the node has been seen running. It acts only with This Mac on and set up (the job enabled, agent.toml there),
+never from the download, and never on a node `pointman init` set up outside the app with This Mac off.
+
 **A Mac that already runs a node** from `pointman init` keeps its agent.toml, and only step 1 runs. The app's node
 starts with `run --from-app`, which does three things:
 - It stops `ai.aurelio.messageboard.node` and moves its plist to `~/Library/LaunchAgents/…plist.off`, as

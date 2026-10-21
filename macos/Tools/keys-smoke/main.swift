@@ -2550,19 +2550,28 @@ struct SmokeBodyStub: ClientTransport {
     let wrong = decided.filter { $0.1 != $0.2 }.map { "\($0.0): \($0.1), not \($0.2)" }
     check("at launch the node turns on for a new Mac: not without it in the build, on or waiting already, set up by pointman init, opted out, or from its download",
           wrong.isEmpty, wrong.joined(separator: "; "))
-    // a new Pointman over the old one: launchd's job still runs the old app's node until it's started again
-    let restarts: [(String, Bool, Bool)] = [
-        ("on, started for an older build", N.restartsAfterUpdate(status: .on, startedFor: "202610190213", build: "202610190752"), true),
-        ("on, started for this build", N.restartsAfterUpdate(status: .on, startedFor: "202610190752", build: "202610190752"), false),
-        ("on, never recorded (before this check)", N.restartsAfterUpdate(status: .on, startedFor: nil, build: "202610190752"), true),
-        ("off", N.restartsAfterUpdate(status: .off, startedFor: "202610190213", build: "202610190752"), false),
-        ("waiting for Login Items", N.restartsAfterUpdate(status: .needsApproval, startedFor: nil, build: "202610190752"), false),
-        ("a build without the node", N.restartsAfterUpdate(status: .notCarried, startedFor: nil, build: "202610190752"), false),
-        ("no build number", N.restartsAfterUpdate(status: .on, startedFor: "202610190213", build: nil), false),
+    // a new Pointman over the old one, or a node launchd won't run: registered again once (MB-557; the flows are
+    // MessageBoardMacTests' ThisMacNodeHealTests)
+    let old = "202610190213", new = "202610190752", refused = LaunchdJob.failed, running = LaunchdJob(running: true)
+    func heal(_ status: N.Status = .on, setUp: Bool = true, for registered: String? = new, said: LaunchdJob? = running,
+              gaveUp: Bool = false) -> N.Heal {
+        N.heal(carried: status != .notCarried, status: status, setUpHere: setUp, inTheDownload: false, build: new,
+               registeredFor: registered, job: said, gaveUp: gaveUp)
+    }
+    let heals: [(String, N.Heal, N.Heal)] = [
+        ("on, registered by an older build", heal(for: old), .reRegister(.newBuild)),
+        ("on, never recorded", heal(for: nil), .reRegister(.newBuild)),
+        ("on, this build's, running", heal(), .nothing),
+        ("on, this build's, launchd refuses it", heal(said: refused), .reRegister(.notRunning)),
+        ("still refused after registering again", heal(said: refused, gaveUp: true), .tell),
+        ("off", heal(.off, for: old, said: refused), .nothing),
+        ("off, set up by pointman init", heal(.off, for: nil, said: refused), .nothing),
+        ("waiting for Login Items", heal(.needsApproval, for: old, said: refused), .nothing),
+        ("a build without the node", heal(.notCarried, for: old, said: refused), .nothing),
     ]
-    let wrongRestarts = restarts.filter { $0.1 != $0.2 }.map { "\($0.0): \($0.1)" }
-    check("after an update the node's job starts again, only when it's on and launchd was given another build's node",
-          wrongRestarts.isEmpty, wrongRestarts.joined(separator: "; "))
+    let wrongHeals = heals.filter { $0.1 != $0.2 }.map { "\($0.0): \($0.1), not \($0.2)" }
+    check("the node's job is registered again for a new build or when launchd won't run it, once, and only with This Mac on",
+          wrongHeals.isEmpty, wrongHeals.joined(separator: "; "))
 
     // a fake bundle carrying the node, and a stand-in agent.toml (never this Mac's own)
     let root = URL(filePath: NSTemporaryDirectory()).appending(path: "smoke-nodeon")

@@ -43,6 +43,12 @@ struct ThisMacSection: View {
             if let problem = node.problem {
                 Text(problem).foregroundStyle(Tone.warm)
             }
+            if node.stopped && node.status == .on {                 // MB-557: registered again, and still not running
+                Text(ThisMacNode.stoppedText).foregroundStyle(Tone.warm)
+                Button("Start It Again") { Task { await node.startAgain() } }
+                    .disabled(node.busy)
+                    .settingStop("agents.this-mac.start-again", activate: { Task { await node.startAgain() } })
+            }
         } header: {
             Text("This Mac")
         } footer: {
@@ -65,7 +71,7 @@ struct ThisMacSection: View {
     private var stateLine: String {
         if node.busy { return "Setting up…" }
         switch node.status {
-        case .on: return node.setUpFor == nil ? "Not set up yet" : "Running, at login too"
+        case .on: return node.setUpFor == nil ? "Not set up yet" : node.stopped ? "Not running" : "Running, at login too"
         case .needsApproval: return "Waiting for its switch in Login Items"
         case .off: return node.setUpFor == nil ? "Not set up" : "Off"
         case .notCarried: return ""
@@ -170,9 +176,10 @@ private struct TurnsOnTheNode: ViewModifier {
         content
             .task(id: ready) {
                 guard ready, node.carried, node.firstAtLaunch() else { return }
+                await node.healing?.value                   // the launch's look at the job first (MB-557)
                 switch node.atLaunch(wanted: (model.config ?? AppConfig()).macNode) {
                 case .nothing:
-                    await node.startAgainIfUpdated()        // a new Pointman over the old: its node, not the old one
+                    loginItems = node.healAsksForLoginItems     // registered again, and macOS wants your OK
                 case .moveFirst:
                     moveFirst = true
                 case .turnOn, .waitForLoginItems:
