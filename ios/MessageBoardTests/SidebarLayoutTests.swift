@@ -400,5 +400,16 @@ final class TouchSidebarTests: XCTestCase {
     func testRenderAHiddenList() async throws {
         try await shoot("hidden", items: ["today", "board"]) { model in model.go(to: .machines) }
     }
+
+    /// Today's badge (MB-575): the two waiting on you on Today's tab and row, as on Needs you's, with Today open on its
+    /// Waiting on you (core's page as TodayFake makes it from the same two).
+    func testRenderTodaysBadge() async throws {
+        try await shoot("today-badge", items: nil) { model in
+            let core = FakeTodayCore(page: TodayFake.page(TodayStateBefore(needs: model.needsYouCache ?? [], machinesOnline: 2, machines: 3)))
+            model.todayStore.core = { _ in core }
+            model.todayStore.launch = { _ in nil }
+            model.go(.today)
+        }
+    }
 }
 #endif

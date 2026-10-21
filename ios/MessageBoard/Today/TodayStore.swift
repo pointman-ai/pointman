@@ -184,6 +184,12 @@ final class TodayStore {
         event["block"] = nil                                 // beside it in the request
         if case .add = input { event["temp"] = .string("new:\(UUID().uuidString)") }    // the new row's id until core names it
         withAnimation(.snappy(duration: 0.2)) { inputs.append(TodayInput(section: section, block: block, input: .object(event))) }
+        // Done on a card is off Needs you's list too, as its own Done takes it, so Today's badge goes with the card (MB-575)
+        if section == "needs_you", case .swipe(_, let item, "done") = input, let post = BoardV1.number(item),
+           model.needsYouCache?.contains(where: { $0.id == post }) == true {
+            model.needsYouCache?.removeAll { $0.id == post }
+            model.needsYou = max(0, model.needsYou - 1)
+        }
         keep(model)
         Task { await send(model) }
     }

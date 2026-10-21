@@ -91,6 +91,24 @@ final class LiveEventsTests: XCTestCase {
         XCTAssertEqual(model.needsYou, 0)
     }
 
+    /// Today's badge (MB-575) moves with needs_you.changed, the event that moves Waiting on you: one waiting is a
+    /// badge of 1 on Today's tab, and answered, none. Nothing is asked for.
+    func testTodaysBadgeComesOnTheEvents() throws {
+        let model = try model()
+        let author: [String: Any] = ["id": "mem_5", "handle": "loupe", "name": "Loupe", "kind": "agent"]
+        let waiting: [String: Any] = [
+            "kind": "question",
+            "post": ["id": "post_812", "thread": "thr_40", "channel": "ch_3", "author": author, "text": "@james which one?",
+                     "created_at": "2026-10-21T09:00:00Z"],
+            "thread": ["id": "thr_40", "channel": "ch_3", "created_at": "2026-10-21T08:00:00Z", "replies": 1, "title": "Badges"]]
+        model.apply([try event(["type": "needs_you.changed", "needs_you": [waiting], "cursor": "ev_2"])])
+        XCTAssertEqual(model.badge(.today), 1)
+        XCTAssertEqual(model.badge(.needsYou), 1)
+        model.apply([try event(["type": "needs_you.changed", "needs_you": [], "cursor": "ev_3"])])
+        XCTAssertEqual(model.badge(.today), 0, "answered: no badge")
+        XCTAssertFalse(model.boardReloadWaiting, "nothing asked")
+    }
+
     /// Today reads its sections again when core says they moved (today.updated), while it's on screen.
     func testTodayUpdatedReadsTodayAgain() async throws {
         let model = try model()

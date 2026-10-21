@@ -3569,6 +3569,10 @@ Task { @MainActor in
         await projectPanelChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "todaybadge" {    // just these: KEYS_SMOKE_ONLY=todaybadge
+        await todayBadgeChecks(model: model)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "projects" {      // just these: KEYS_SMOKE_ONLY=projects
         await projectPanelChecks(model: model, nav: nav, window: window)
         await taskChecks(model: model, nav: nav, window: window)
@@ -5217,6 +5221,7 @@ Task { @MainActor in
 
         await dropsOnPages(model: model, nav: nav, window: window)
         await sidebarChecks(model)
+        await todayBadgeChecks(model: model)                                // Today's badge (TodayBadge.swift)
         await mediaZoomChecks(model: model, nav: nav, window: window)
         await fileOverPanelsChecks(model: model, nav: nav, window: window)
         await videoChecks()

@@ -97,6 +97,13 @@ The app shortens a line's title itself, as now (no ✅, @mentions or markdown).
 The header (the date) is the app's own, above the sections. When every core section is empty, the app shows
 "Nothing's waiting on you." as now.
 
+**Today's badge** (MB-575; James, thread 649 [17188]): Today's row in the Mac's and the iPad's sidebars, and its tab
+on the iPhone, show how many things are in Waiting on you, as Needs you's badge does (the Mac's red count, iOS's
+badge), while your order has `needs_you`; none at 0. It counts the list `GET …/needs-you` answers and
+`needs_you.changed` brings, which core makes Waiting on you's cards (the first three) and the Needs you ring from, so
+it's the ring's number and moves with that event, whether Today is on screen or not. Done on a card takes it down
+with the card.
+
 ### Your order (`app.today.sections`)
 
 A person setting (settings/app.toml, config.md): a list of section ids, in the order shown. Not set means

@@ -153,7 +153,8 @@ final class AppModel {
         case .board: boardBadge
         case .inbox: inboxUnread
         case .mac: machinesBadge
-        case .today, .extensions, .projects: 0
+        case .today: todayWaiting
+        case .extensions, .projects: 0
         }
     }
     var detailRoot: Route?
@@ -227,8 +228,17 @@ final class AppModel {
         didSet { if !restoring, let inboxCache { disk?.save(inbox: inboxCache) } }
     }
     @ObservationIgnored var needsYouCache: [NeedsYouItem]? {
-        didSet { if !restoring, let needsYouCache { disk?.save(needsYou: needsYouCache) } }
+        didSet {
+            if !restoring, let needsYouCache { disk?.save(needsYou: needsYouCache) }
+            if (needsYouCache?.count ?? 0) != needsPosts { needsPosts = needsYouCache?.count ?? 0 }
+        }
     }
+    /// how many posts are waiting on you (needsYouCache's, which views don't watch), for Today's badge
+    private(set) var needsPosts = 0
+    /// Today's badge (MB-575; James, thread 649 [17188]): what's in its Waiting on you, while Today shows that section.
+    /// Core makes that section (its first three cards) and the Needs you ring from the list GET …/needs-you answers and
+    /// needs_you.changed brings (docs/dev/today.md), so this is that list's count, the ring's number, moving with the event.
+    var todayWaiting: Int { (config ?? AppConfig()).todaySections.contains("needs_you") ? needsPosts : 0 }
     @ObservationIgnored private var restoring = false
     /// the version of each record seen here (dismissed), so an answer or event core made before it had the seen
     /// doesn't bring it back
