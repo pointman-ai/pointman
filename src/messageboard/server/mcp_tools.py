@@ -875,7 +875,7 @@ def build(ctx) -> MCPServer:
         to fit a phone, never as columns lined up in a code block (those don't wrap). Code blocks are for
         code and command output.
         Work in parallel (board helpers rather than in-session subagents, so people can see and steer each
-        part): for each independent part of a bigger job, post `/spawn <name> <claude|codex|gemini>
+        part): for each independent part of a bigger job, post `/spawn <name> <claude|codex>
         [machine] [~/folder]` with the part's task on the lines below it (parts that share an API or schema:
         decide it first and put it in each task). For quick, simple or watching work (a lookup, a summary,
         a small edit, monitoring) give it a smaller, cheaper model: `claude:haiku`. The new agent starts on

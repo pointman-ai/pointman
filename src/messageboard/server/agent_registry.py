@@ -34,7 +34,10 @@ import re
 
 from . import board, db, sessions
 
-CLIENTS = ("claude", "codex", "gemini")
+CLIENTS = ("claude", "codex")
+# Gemini CLI installs (`pm add gemini`), but no node runs its agents until the ACP host (AGC-21; wave 2, AGC-35): a
+# spawn, a profile or a registry edit naming it is refused at once, in these words, rather than failing on the node
+NO_GEMINI = "gemini can't run on a node yet: it comes with the ACP host (AGC-35)"
 MCP_MODES = ("board", "all")
 # each limit is 0 to its top (iobugs, thread 7376): a run of a week, a budget no run comes near, a run a second
 LIMIT_TOPS = {"max_minutes": 7 * 24 * 60, "max_budget_usd": 10_000, "max_runs_per_hour": 3600}
@@ -100,6 +103,8 @@ def check(changes: dict) -> dict:
                         or len(value) > 500 or "/../" in value + "/":
                     raise Invalid("folder: an absolute path (or ~/…), without ..")
         elif key == "client":
+            if value == "gemini":
+                raise Invalid(NO_GEMINI)
             if value not in CLIENTS:
                 raise Invalid(f"client: one of {', '.join(CLIENTS)}")
         elif key == "model":

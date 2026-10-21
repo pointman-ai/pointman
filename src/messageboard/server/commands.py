@@ -64,7 +64,7 @@ COMMANDS: list[dict] = [
     {"name": "add", "private": True,
      "usage": f"/add <extension>[==version|range] {NODES} · /add <name> --url <url> [--oauth] [--header K=secret:NAME] "
               f"{NODES} · /add <name> --command <program> [--env K=secret:NAME] {NODES} [--args …]",
-     "summary": "Add an extension, a client agents run on (claude, codex, gemini) or an MCP server, on every node or "
+     "summary": "Add an extension, a client agents run on (claude, codex) or an MCP server, on every node or "
                 "those named"},
     {"name": "remove", "private": True, "usage": f"/remove <extension> {NODES}",
      "summary": "Stop an extension and take it off every node or those named (the catalogue keeps it); an MCP server "

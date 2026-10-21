@@ -204,7 +204,7 @@ enum Cmd {
         name: String,
         /// A new agent's type (one brought back keeps its own); which node [default: this one]; where it works,
         /// starting with ~ or / [default: ~/agents/<name>]
-        #[arg(value_name = "[claude|codex|gemini] [node] [~/folder]")]
+        #[arg(value_name = "[claude|codex] [node] [~/folder]")]
         rest: Vec<String>,
         /// The agent profile it's made from: its client and model, unless the type names others
         #[arg(long, value_name = "PROFILE")]
