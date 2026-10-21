@@ -847,6 +847,21 @@ pub(crate) fn start(cmd: &mut Command) -> std::io::Result<std::process::Child> {
     }
 }
 
+/// [`start`] for tokio's Command, waiting between tries without holding the runtime's thread (MB-580: docs_publish's
+/// `spacesheep`, termkeep's keeper).
+pub(crate) async fn start_async(cmd: &mut tokio::process::Command) -> std::io::Result<tokio::process::Child> {
+    let mut wait = Duration::from_millis(5);
+    loop {
+        match cmd.spawn() {
+            Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) && wait < Duration::from_secs(1) => {
+                tokio::time::sleep(wait).await;
+                wait *= 2;
+            }
+            started => return started,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::os::unix::fs::PermissionsExt;
