@@ -62,11 +62,11 @@ final class ThisMacNode {
     /// this app's build (CFBundleVersion)
     let build: String?
 
-    init(bundle: URL = Bundle.main.bundleURL, toml: URL = ThisMacNode.agentToml, job: NodeJob = AppJob(),
+    init(bundle: URL = Bundle.main.bundleURL, toml: URL = ThisMacNode.agentToml, job: NodeJob? = nil,
          defaults: UserDefaults = .standard, build: String? = ThisMacNode.appBuild) {
         self.bundle = bundle
         self.toml = toml
-        self.job = job
+        self.job = job ?? AppJob()
         self.defaults = defaults
         self.build = build
         // back from System Settings › Login Items, say: what's changed shows, and a setup waiting on it goes on

@@ -132,7 +132,7 @@ final class ThisMacNodeHealTests: XCTestCase {
 
     /// Between two runs (stopped, not refused): read again after launchd's 10 s, and running by then, nothing's done.
     func testBetweenRunsIsGivenTime() async {
-        let (node, job, _) = make(said: [.between, .up])
+        let (node, job, _) = make(said: [.stopped, .up])
         await node.heal()
         XCTAssertEqual(job.calls, [])
         XCTAssertEqual(job.reads, 2)
@@ -140,7 +140,7 @@ final class ThisMacNodeHealTests: XCTestCase {
 
     /// Stopped and still stopped on the second read: registered again.
     func testStillStoppedRegistersAgain() async {
-        let (node, job, _) = make(said: [.between, .between, .up])
+        let (node, job, _) = make(said: [.stopped, .stopped, .up])
         await node.heal()
         XCTAssertEqual(job.calls, ["unregister", "register"])
         XCTAssertFalse(node.stopped)
@@ -207,7 +207,7 @@ final class ThisMacNodeHealTests: XCTestCase {
 extension LaunchdJob {
     static let up = LaunchdJob(running: true, summary: "state = running")
     static let refused = LaunchdJob(spawnFailed: true, summary: "state = spawn scheduled; job state = spawn failed")
-    static let between = LaunchdJob(summary: "state = not running")
+    static let stopped = LaunchdJob(summary: "state = not running")
 }
 
 /// SMAppService and launchd, stood in: what was asked, and launchd's answers in turn (the last one again once
