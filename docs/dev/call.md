@@ -46,17 +46,26 @@ The extension's `pane.open` answers `{format: "call", title, call: {down, up}}`.
 - Each is a video pane's `audio` shape: `codec` is 1 to 16 of `[a-z0-9]`, `rate` a whole 8000 to 96000,
   `channels` 1 or 2. Both are required. Core passes only these fields, and drops an `opened` with either
   missing or not well formed.
-- `codec` is `opus` in v1: one Opus packet a frame, 20 ms each. The app records at its own rate and
-  resamples to `up.rate`.
-- Core's checks stop at the shape. What follows is the node's and the apps', and VOICE-5 settles it.
+- `codec` is `opus` in v1: one Opus packet a frame, 20 ms each. Opus takes only 8000, 12000, 16000,
+  24000 or 48000 Hz, so the node closes an `opus` pane with any other `rate`. The app records at its own
+  rate and resamples to `up.rate` (AVAudioConverter does both, loupe, [17576]).
+- Core's checks stop at the shape. What follows is the node's and the apps', agreed with boardsmith
+  (VOICE-5), loupe (VOICE-10) and voicelab (VOICE-7) in [17575]'s side thread.
 
-## On the direct paths (VOICE-5 settles this)
+## On the direct paths
 
 Attaching is a video pane's handshake under its own names: `call_attach` and `call_attached`, attach key
 info `"pointman-call-attach-v1"`, `ws://<addr>:<port>/call`, iroh ALPN `pointman/call/1`.
 
-After attaching, everything is a sealed frame, both ways: a binary WebSocket message, or length-prefixed
-on iroh, as video's are. The nonce is `u32 BE direction ‖ u64 BE seq`, each direction with its own seq from
+**After `call_attached`, both ways are binary.** This is new: on a video pane the app sends only JSON text
+(lines on iroh), and the node ends a path that sends it a binary message. On a call pane, every message after
+the attach is a sealed frame, both ways:
+
+- WebSocket: one binary message a frame.
+- iroh: a 4-byte big-endian length, then that many bytes. The ping is an empty frame (length 0), both ways,
+  never `{"t": "ping"}`.
+
+The nonce is `u32 BE direction ‖ u64 BE seq`, each direction with its own seq from
 0, so the one key never seals two frames under one nonce:
 
 | Direction | Way | What |
@@ -70,28 +79,41 @@ on iroh, as video's are. The nonce is `u32 BE direction ‖ u64 BE seq`, each di
 - **The app seals each mic frame once** and sends those bytes on every attached path. The node takes each
   seq once, in order, and drops one at or below the last it took. Muted, the app sends no mic and spends no
   seq.
-- **Barge-in:** when the person talks over an agent, the extension tells the node. The node drops every
-  path's queued sound at once, then sends `{"kind": "flush", "through": <the last down seq>}` (direction
-  4). The app drops what it has buffered up to that seq, and anything older still arriving.
+- **The extension paces the voice,** not the node: one 20 ms `pane.audio` every 20 ms, as a sound card
+  takes it, with `captured_ms` when it plays. A whole reply sent at once would lose all but its last 500 ms
+  to the node's limit below, and pacing is how the engine knows what was heard at a barge-in.
+- **Barge-in:** when the person talks over an agent, the extension tells the node (`pane.flush`) and sends
+  no more of that reply. The node drops every path's queued sound at once, then sends `{"kind": "flush",
+  "through": <the last down seq>}` (direction 4), without `through` when no sound has gone down yet. The
+  app drops what it has buffered up to that seq, and anything older still arriving.
 - **On a path:** events first, then sound in order. Each way keeps up to 500 ms of sound per path and drops
   the oldest past that. Never newest-wins: a gap in a voice is heard.
 - **The app plays** with a jitter buffer of about 60 ms, and records with the device's echo cancelling on.
-- **Pings** as video's: WebSocket pings, or an empty frame on iroh, both ways. No path for 60 s: the node
-  closes the pane (`no_viewer`).
+- **Pings:** every 5 s, as video's (WebSocket pings, or the empty frame on iroh), and a path with nothing
+  heard for 15 s is dropped. No path for 60 s: the node closes the pane (`no_viewer`).
 
 ## Events (direction 4)
 
 Each event is a JSON object with a `kind`, sealed as one frame. The extension sends them (`pane.event`)
 and the node passes them on unchanged, except `flush`, which is the node's own. The call view draws these
-five (loupe, [17576]). More kinds (a block, the floor) come later; an app ignores a kind it doesn't know.
+five (loupe, [17576]; the engine's fields, voicelab, [17578], [17581]). More kinds (a block, the floor)
+come later: an app ignores a kind or a field it doesn't know.
 
-| `kind` | Fields | The app shows |
-|---|---|---|
-| `joined`, `left` | `handle` | Who's in the call |
-| `speaking` | `handle`, `on` (bool) | Who's talking now |
-| `caption` | `handle`, `text`, `final` (bool), `id` | A live caption, replaced by each with its `id` until `final` |
-| `flush` | `through` (the last down seq to drop) | Nothing: it drops buffered sound (barge-in, above) |
-| `ended` | `reason` | Why the call ended, before the pane closes |
+| `kind` | Fields | The engine sends it | The app shows |
+|---|---|---|---|
+| `joined`, `left` | `handle`, `role`: `person` or `agent` | A pane opens or closes, an agent's session joins or leaves | Who's in the call |
+| `speaking` | `handle`, `on` (bool) | People: the node's voice detector. Agents: as their sound goes down | Who's talking now |
+| `caption` | `id`, `handle`, `text`, `final` (bool) | People: a partial about every second, final when the turn ends. Agents: each sentence as its sound starts | A live caption, replaced until final |
+| `flush` | `through` (optional) | The node, at a barge-in | Nothing: it drops buffered sound |
+| `ended` | `reason`: `ended`, `error` or `shutdown`; `by` (a handle, with `ended`) | Once, before the node closes the pane | Why the call ended |
+
+- **`id`** is a string, unique within the call. A caption with the same `id` replaces the last one; after
+  `final: true` that `id` gets nothing more.
+- **An agent's captions follow its voice,** a sentence at a time as its sound is sent, never ahead of it.
+  After a barge-in, the cut caption's final holds only what was heard, so it can end shorter than its last
+  partial. That's the text the transcript keeps.
+- **`ended`'s `reason`:** `ended` when someone ended it for everyone (`by` says who), `error`, or
+  `shutdown` (the node or the extension stopping).
 
 ## Counts
 
@@ -100,7 +122,7 @@ five (loupe, [17576]). More kinds (a block, the floor) come later; an app ignore
 - Core records both (`panes.bytes_down`, `panes.bytes_up` and the audit), also when they come after a close
   the app or core made: core waits 60 s for them, as for video.
 
-## Between the extension and the node (proposed: VOICE-5 settles)
+## Between the extension and the node
 
 | Method | From | Params |
 |---|---|---|
