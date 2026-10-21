@@ -517,8 +517,9 @@ def finish_shared(conn, *, state: str, link: str, audience: str) -> list[dict]:
                                      (found["id"],)).fetchone()
                 if taken and taken["workspace_id"] != row["workspace_id"]:
                     continue
-                linked.append(_link(conn, row, {"id": found["id"], "repository_selection": found.get("repos"),
-                                                "account": {"login": found["account"], "type": found.get("account_type")},
+                account = {"login": found["account"], "type": found.get("account_type")}
+                linked.append(_link(conn, row, {"id": found["id"], "account": account,
+                                                "repository_selection": found.get("repos"),
                                                 "suspended_at": found.get("suspended") or None}))
     except grants.GrantError as e:
         raise GitHubError(str(e), 400) from None

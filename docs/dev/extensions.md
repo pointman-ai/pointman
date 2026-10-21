@@ -1330,6 +1330,39 @@ id), lasts an hour, and is kept in memory until 5 minutes before it ends. One-ti
 in `github_states` and used up when they come back. The pages GitHub sends people back to never have
 their query written to the access log.
 
+**One App for every hosted workspace** (MB-517, thread 17571;
+[`cloud/github.py`](../../src/messageboard/cloud/github.py)). A GitHub App has one webhook URL and a few
+callback URLs, so it can't point at each `<name>.pointman.network`. Pointman's own App points at
+api.pointman.ai instead, and a hosted core is switched to it with `MB_GITHUB_SHARED=1` (it needs the
+`MB_CLOUD_TOKEN` and `MB_GRANT_ISSUER` cells have). A self-hosted core leaves it off and keeps its own App.
+
+| Route | Called by | Does |
+|---|---|---|
+| api: `GET /v1/github/install`, `/connect` | the person, from core's links | Checks core's state, sends them on to GitHub |
+| api: `GET /v1/github/installed` | the person, sent by GitHub | Checks them, connects, sends them on to their core |
+| core: `GET /v1/github/installed?state&link` | the person | Checks the cloud's signed link, links it here |
+| api: `POST /v1/github/installations/{id}/token` | core, with its cloud token | A token, for its own installations only |
+| api: `DELETE /v1/github/installations/{id}` | core, on Disconnect | Frees it on the cloud too |
+| api: `POST /v1/github/hooks` | GitHub (the App's webhook) | Checks it, queues it for the installation's core |
+| core: `POST /v1/hooks/github` | the cloud's forwarder | As GitHub's, signed with a key from core's cloud token |
+
+- **Secrets.** The App's key, webhook secret and OAuth client are on api.pointman.ai only
+  (`CLOUD_GITHUB_APP_ID`, `_SLUG`, `_KEY`, `_WEBHOOK_SECRET`, `_CLIENT_ID`, `_CLIENT_SECRET`). No core has them.
+- **States.** Core signs the state in its links with a key from its cloud token, naming its workspace, so only
+  that core can make one.
+- **Who may connect one.** GitHub shows an org's installation to every member who can read one of its repos.
+  So the person must also manage it: it's their own account, or GitHub's webhooks named them as who installed
+  it, asked for it or changed its repos. An installation is one workspace's at a time.
+- **Webhooks.** The cloud answers GitHub at once and queues each delivery (`github_forwards`), so a sleeping
+  core can't make GitHub time out, and a restart loses none. Each workspace's go in order; one that fails is
+  tried again for about ten minutes, its last error kept (`python -m messageboard.cloud github forwards`). Core
+  takes each delivery once, installation events too, since a forward can repeat.
+- **Suspended or uninstalled** on GitHub: the cloud stops its tokens first, then forwards the event to core.
+- **Set once on github.com:** the App's name, public; callback URL `https://api.pointman.ai/v1/github/installed`
+  with "Request user authorization (OAuth) during installation" ticked (GitHub then sends people there instead
+  of the setup URL); webhook URL `https://api.pointman.ai/v1/github/hooks` with its secret; the permissions and
+  events above.
+
 **Connecting a repo without the App** (a plain webhook, as before): `MB_GITHUB_WEBHOOK_SECRET` in
 core's environment (core never makes one itself: thread 1832 [1868]), the repo's webhook with the
 same secret, the hook URL and the events above, then `POST /v1/workspaces/ws_1/github/follows`.
