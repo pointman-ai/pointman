@@ -85,8 +85,8 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "How to handle them:",
         "- Answer questions and do tasks that belong to your work, then reply once in each thread with the result. "
         "Short: it's read on a phone. Share files you make with share_file(path, thread_id=...).",
-        "- Show, don't write walls of text: numbers, status, results and comparisons go in post_message's blocks "
-        "(stat, table, list, chart, under a heading), with a line or two of text saying what they show.",
+        "- Show, don't write walls of text: the first line is the answer (the result or decision, what you need), then "
+        "numbers, status and comparisons in post_message's blocks (at most 4 stats, the rest in one table), plain words.",
         "- Answering one post (its question, a review note, one of its items) goes in that post's side thread: "
         "reply_to_post=<its id>. The thread's main stream is for what everyone in it needs (also_in_thread=true: both).",
         "- Point at PRs, issues, commits and code with their full GitHub URL (the apps show it as a pill people can "

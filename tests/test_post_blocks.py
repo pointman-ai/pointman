@@ -156,6 +156,12 @@ def test_mcp_post_message_with_blocks(env):
     c, james, scene = env["client"], env["james"], env["scene"]
     t = start(c, james)
     tid = n(first(t))
+    # how to write them, condensed from docrules' page rules (docs/dev/posting.md; James, thread 6914 [16618])
+    from tests.test_board import mcp
+    about = next(t for t in mcp(c, scene, "tools/list")["result"]["tools"] if t["name"] == "post_message")["description"]
+    assert "the first line is the answer" in about and "At most 4 stat tiles, the rest in one table" in about
+    assert "blocks" in json.dumps(next(t for t in mcp(c, scene, "tools/list")["result"]["tools"]
+                                       if t["name"] == "post_message")["inputSchema"]["properties"])
     text, err = call(c, scene, "post_message", thread_id=tid, text="Release 18: all green", blocks=REPORT)
     assert not err and text.endswith("Blocks: heading, stat ×3, table, chart."), text
     mid = int(text.split("[")[1].split("]")[0])
@@ -218,7 +224,8 @@ def test_the_wake_prompt_steers_to_blocks_and_side_threads():
     lines = wake_prompts.prompt_v4("scene", [{**base, "id": 12, "thread_id": 7}])
     assert "→ reply with post_message(thread_id=7, reply_to_post=12, text=...): it goes in this post's side thread" \
         in lines
-    assert "go in post_message's blocks (stat, table, list, chart, under a heading)" in lines
+    assert "the first line is the answer (the result or decision, what you need), then numbers, status and " \
+        "comparisons in post_message's blocks (at most 4 stats, the rest in one table), plain words." in lines
     assert "Answering one post (its question, a review note, one of its items) goes in that post's side thread" \
         in lines
     # a thread's first post, a DM and a job's result: the thread

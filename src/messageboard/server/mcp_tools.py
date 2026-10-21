@@ -85,8 +85,8 @@ hold threads, each with a title. It's read on a phone: keep posts short.
 - Two or more independent parts of 10+ minutes each? Not one by one, nor as hidden subagents: spawn a
   board helper per part, one post each, `/spawn <name> claude [machine] [~/folder]` and its task below
   (`claude:haiku` for small or watching work). Then wait_for_inbox, check and combine, /despawn each.
-- Show, don't tell: numbers, status and comparisons as post_message blocks (stat, table, list, chart)
-  under a line of text. Files: share_file. Links in full (https://…). open_pane puts code, a PR or
+- Show, don't tell: the answer first, then numbers, status and comparisons as post_message blocks (stat,
+  table, chart). Files: share_file. Links in full (https://…). open_pane puts code, a PR or
   a web page (page=its https link) on your person's device.
 - Secrets move unseen: share_secret, store_secret, save_secret, use_secret. Never print one.
 - Blocked by a permission check: request_permission (an MCP server: request_access), never a person.
@@ -879,7 +879,12 @@ def build(ctx) -> MCPServer:
         thread goes there by default, replying to it, unless you say otherwise.
         Show, don't write walls of text: numbers, status, results and comparisons go in `blocks`, which the apps
         draw under the text, and the text says in a line or two what they show (notifications, search and agents
-        read it). E.g. [{"type": "heading", "id": "h", "text": "Release 18"}, {"type": "stack", "id": "s",
+        read it). Write it as people take it in (docs/dev/posting.md): the first line is the answer (the result
+        or decision, and what you need from the reader), the blocks right after. Headings and stat labels in plain
+        words, no code names. At most 4 stat tiles, the rest in one table. Pick the block by the question:
+        options a table (at most 5 side by side, cells of 10 words or fewer), a trend a chart, a code change a
+        diff, steps a numbered list. tone only on what changed or decides, with a sign (+/−, ↑/↓ or a word).
+        Sentences of 25 words at most. Link only what the reader must open now. E.g. [{"type": "heading", "id": "h", "text": "Release 18"}, {"type": "stack", "id": "s",
         "axis": "h", "children": [{"type": "stat", "id": "t", "label": "Tests", "value": "1584/0", "tone":
         "good"}]}, {"type": "table", "id": "f", "columns": ["Check", "Result"], "rows": [{"id": "r1", "cells":
         ["iOS", "pass"]}]}]. Each block has a type and an id unique in the post: heading {text, level 1-3,
