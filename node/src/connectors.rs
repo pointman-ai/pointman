@@ -5,7 +5,7 @@
 //! name each connector it wasn't granted, and the machine's other servers.
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -100,7 +100,10 @@ fn listed_within(claude: &Path, refresh: Duration, stale_ok: Duration) -> Option
 
 fn list(claude: &Path) -> Option<Vec<String>> {
     let started = Instant::now();
-    let out = Command::new(claude).args(["mcp", "list"]).current_dir(crate::config::home()).output().ok()?;
+    // started again while Linux says it's "Text file busy" (clients::start; MB-579)
+    let mut cmd = Command::new(claude);
+    cmd.args(["mcp", "list"]).current_dir(crate::config::home()).stdin(Stdio::null());
+    let out = crate::clients::start(cmd.stdout(Stdio::piped()).stderr(Stdio::piped())).ok()?.wait_with_output().ok()?;
     if !out.status.success() {
         return None;
     }
