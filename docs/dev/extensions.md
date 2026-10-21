@@ -805,7 +805,8 @@ shipwright's part; what it needs from the manifest:
   workspace's core makes its workspace, and before each poll, for one GitHub couldn't give. A repo is fetched once
   for all the workspaces that lack it, through the App's installation on pointman-ai where there is one, and each
   workspace gets each once (`extension_defaults`), so one an owner takes out stays out. Later releases come as any
-  repo's do. `pointman add <id>` and `pointman add <client>` bring one back into a catalogue that lacks it.
+  repo's do. `pointman add <id>` and `pointman add <client>` bring one back into a catalogue that lacks it. gemini
+  isn't among them until its client runs through the ACP host (AGC-35): core refuses it until then (AGC-21).
 - **Signing comes with third-party extensions:** the catalogue entry will carry an Ed25519
   signature over the hash, made by a release key, and the node checks it too. Who holds that key
   is James's call. Until then, core takes only the repos of the GitHub accounts in
