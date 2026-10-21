@@ -24,6 +24,10 @@ it's resident, and its limits.
   admins (PATCH, or `/agent <handle> notes <text>`). Core sends them with each wake, and the node adds them after
   the persona, so a profile's agent can be told this workspace's ways without forking the profile; an upgrade never
   touches them. Editing them alone leaves the row's source as it was, so a spawn still seeds it.
+- **Voice** (`voice`, `voice_speed`; VOICE-4) is how it sounds in a call: the voice engine's id for one of its
+  voices (Kokoro's, like `af_heart`; core keeps no list, the voice extension owns the engine) and how fast it
+  speaks (0.5–2.0, 1 by default). Null is no voice yet. No two agents in a workspace share one (`Taken`); a
+  despawned agent's is free to take. Set by owners and admins, like notes leaving the row's source as it was.
 - **Memory seed** (`memory_seed`): the profile version whose memory folder seeded its memories, once
   (spawning.ready); not a setting.
 """
@@ -43,8 +47,12 @@ MCP_MODES = ("board", "all")
 LIMIT_TOPS = {"max_minutes": 7 * 24 * 60, "max_budget_usd": 10_000, "max_runs_per_hour": 3600}
 LIMITS = tuple(LIMIT_TOPS)
 FIELDS = ("machine", "folder", "client", "model", "mcp", "resident", "limits", "behaviors", "mcp_servers",
-          "permissions", "profile", "notes")
+          "permissions", "profile", "notes", "voice", "voice_speed")
 MAX_NOTES = 4000
+VOICE = re.compile(r"^[a-z0-9_]{1,32}$")    # a voice's id in the engine (Kokoro's af_heart)
+VOICE_SPEEDS = (0.5, 2.0)
+# settings no node seeds (from_spawn): editing only these leaves the row's source as it was
+UNSEEDED = ("notes", "voice", "voice_speed")
 MODEL = re.compile(r"^[A-Za-z0-9._:\[\]/-]{1,100}$")
 MACHINE = re.compile(r"^[^\x00-\x1f/]{1,64}$")
 BEHAVIOR = re.compile(r"^[a-z][a-z0-9_]{1,31}$")    # an extension's id (extensions/manifest.py)
@@ -87,6 +95,10 @@ def rule_problem(rule) -> str | None:
 
 class Invalid(ValueError):
     pass
+
+
+class Taken(ValueError):
+    """A voice another agent in the workspace has."""
 
 
 def check(changes: dict) -> dict:
@@ -154,6 +166,16 @@ def check(changes: dict) -> dict:
                 if not isinstance(value, str) or len(value.strip()) > MAX_NOTES or "\x00" in value:
                     raise Invalid(f"notes: text of at most {MAX_NOTES} characters")
                 value = value.strip() or None
+        elif key == "voice":
+            if value is not None and not (isinstance(value, str) and VOICE.match(value)):
+                raise Invalid("voice: a voice's id in the voice engine, like af_heart (a-z, 0-9 and _, at most 32)")
+        elif key == "voice_speed":
+            if value is None:
+                value = 1.0
+            elif not board.within(value, *VOICE_SPEEDS):
+                raise Invalid(f"voice_speed: a number from {VOICE_SPEEDS[0]} to {VOICE_SPEEDS[1]} (1: as the engine "
+                              "speaks)")
+            value = float(value)
         else:
             raise Invalid(f"{key}: not a setting")
         out[key] = value
@@ -223,8 +245,10 @@ def edit(conn, member_id: int, workspace_id: int, editor_id: int, changes: dict)
         if new := [s for s in behaviors(changes["mcp_servers"]) if not s.startswith(CONNECTOR) and s not in had]:
             raise Invalid(f"mcp_servers: {new[0]} isn't a claude.ai connector. The workspace's MCP servers are "
                           f"granted to agents themselves: `pm agent <agent> add {new[0]}`")
-    # notes alone aren't anything a node seeds (from_spawn), so they leave the row's source as it was
-    core = bool(set(changes) - {"notes"})
+    if changes.get("voice"):
+        take_voice(conn, member_id, old["workspace_id"] if old else workspace_id, changes["voice"])
+    # notes and a voice aren't anything a node seeds (from_spawn), so they leave the row's source as it was
+    core = bool(set(changes) - set(UNSEEDED))
     if old is None:
         conn.execute("""INSERT INTO agent_settings (member_id, workspace_id, source, updated_at, updated_by)
                         VALUES (?, ?, ?, ?, ?)""", (member_id, workspace_id, "core" if core or not changes else "node",
@@ -235,6 +259,20 @@ def edit(conn, member_id: int, workspace_id: int, editor_id: int, changes: dict)
                      f"WHERE member_id = ?", (*changes.values(), db.now(), editor_id, member_id))
     new = conn.execute("SELECT * FROM agent_settings WHERE member_id = ?", (member_id,)).fetchone()
     return before, {k: new[k] for k in FIELDS}
+
+
+def take_voice(conn, member_id: int, workspace_id: int, voice: str) -> None:
+    """Taken when another agent in the workspace has the voice; a despawned one's (or one's no longer in the
+    workspace) is cleared, so it's free to take."""
+    for r in conn.execute("""SELECT s.member_id, m.handle, m.despawned_at, w.member_id AS here
+                             FROM agent_settings s JOIN members m ON m.id = s.member_id
+                             LEFT JOIN workspace_members w ON w.member_id = s.member_id AND w.workspace_id = ?
+                             WHERE s.workspace_id = ? AND s.voice = ? AND s.member_id <> ?""",
+                          (workspace_id, workspace_id, voice, member_id)).fetchall():
+        if r["despawned_at"] is None and r["here"] is not None:
+            raise Taken(f"{voice} is @{r['handle']}'s voice already: give @{r['handle']} another first, or pick "
+                        "another")
+        conn.execute("UPDATE agent_settings SET voice = NULL WHERE member_id = ?", (r["member_id"],))
 
 
 # ---------------------------------------------------------------- registering agents nothing wakes (#board-eng [7940])

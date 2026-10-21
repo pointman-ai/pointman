@@ -3211,7 +3211,8 @@ internal struct Client: APIProtocol {
     /// Edit Agent
     ///
     /// Change an agent's settings: owners and admins, through an app; audited with what they were. A profile
-    /// must be an agent profile in the workspace's catalogue.
+    /// must be an agent profile in the workspace's catalogue. `notes`, at most 4000 characters ("" or null clears
+    /// them), reach its next wake. `voice` is one agent's in a workspace: 409 naming the agent that has it.
     ///
     /// - Remark: HTTP `PATCH /workspaces/{ws}/agents/{handle}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/agents/{handle}/patch(editAgent)`.
