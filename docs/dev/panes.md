@@ -172,7 +172,7 @@ that's unique in the pane; containers have `children`.
 **In posts** (James, thread 649 [16405]: "more dynamic and visual rather than always walls of text"): a post can
 carry version 2's display blocks under its text, `stack`, `heading`, `text`, `stat`, `meter`, `ring`, `table`,
 `list`, `chart`, `code`, `diff`, `image`, `timeline` and `empty`: `NewPost.blocks` (and `NewThread`'s), MCP
-`post_message(blocks=[…])`, `pointman post --blocks FILE`. Nothing that takes input: no `tabs`, `checklist`, `form`,
+`post_message(blocks=[…])`, `pointman post --blocks FILE`, and an extension's `board.post` ([extensions.md](extensions.md)). Nothing that takes input: no `tabs`, `checklist`, `form`,
 `credential` or `actions`, and no `tap`, `more` or `swipe`, since no extension answers a post (a choice is a
 decision, `options=`). Core checks them whole (core's `post_blocks.py`, the fields as the apps read them, ids unique
 in the post, a chart as post_chart's, an image an `asset_<id>` of the post's workspace or an https link, at most

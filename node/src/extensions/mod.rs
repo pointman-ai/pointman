@@ -1595,8 +1595,9 @@ impl Extensions {
     }
 
     /// `board.post`: a text post as this machine in `thread`, through core's node route for posting in a channel (the
-    /// thread's, from its first post), as `pointman post` does. The post's id.
-    async fn post_in(&self, thread: i64, text: &str) -> Result<i64, String> {
+    /// thread's, from its first post), as `pointman post` does, with `blocks` under its text when it has them (core
+    /// checks them: docs/dev/panes.md, "In posts"). The post's id.
+    async fn post_in(&self, thread: i64, text: &str, blocks: Option<Value>) -> Result<i64, String> {
         let said = |status: u16, body: &Value| {
             let why = body["detail"].as_str().or(body["error"]["message"].as_str());
             why.map_or_else(|| format!("core answered {status}"), str::to_string)
@@ -1608,7 +1609,10 @@ impl Extensions {
             .and_then(Value::as_i64)
             .filter(|_| ok(status))
             .ok_or_else(|| format!("no thread {thread}: {}", said(status, &root)))?;
-        let post = json!({"body": text, "thread_id": thread});
+        let mut post = json!({"body": text, "thread_id": thread});
+        if let Some(blocks) = blocks {
+            post["blocks"] = blocks;
+        }
         let path = format!("/v1/node/channels/{channel}/messages");
         let (status, posted) = self.core("POST", &path, Map::new(), Some(post)).await?;
         posted
@@ -1995,7 +1999,13 @@ impl NodeMethods for Extensions {
                         // core would run one (`/pin`, `/github watch`) as the machine
                         return Err("board.post posts text, never a slash command".into());
                     }
-                    let message = self.post_in(thread, text).await?;
+                    // stats, tables, charts… under the text, as agents' posts have (James, thread 649 [16650])
+                    let blocks = match p.get("blocks") {
+                        None | Some(Value::Null) => None,
+                        Some(b) if b.is_array() => Some(b.clone()),
+                        Some(_) => return Err("board.post's blocks are a list of blocks".into()),
+                    };
+                    let message = self.post_in(thread, text, blocks).await?;
                     self.keep_own_post(id, message);
                     info!("extension {id} posted [{message}] in thread {thread}");
                     Ok(json!({"message_id": message}))

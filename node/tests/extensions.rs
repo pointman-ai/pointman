@@ -370,6 +370,7 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
         )
     };
     let post = |thread: Value, text: &str| json!(["board.post", {"thread_id": thread, "text": text}]);
+    let stats = json!([{"type": "stat", "id": "t", "label": "Tests", "value": 12, "tone": "good"}]);
     let posted_in_core = |core: &Mock| -> Vec<Value> {
         let history = core.history.lock().unwrap();
         history
@@ -410,6 +411,8 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
         post(json!(404), "hello?"),
         post(Value::Null, "hello?"),
         post(json!(5), "  "),
+        json!(["board.post", {"thread_id": 5, "text": "Nightly: all green", "blocks": stats}]),
+        json!(["board.post", {"thread_id": 5, "text": "Nightly", "blocks": {"type": "stat"}}]),
     ]);
     let calls = json!([["GET", "/v1/node/messages/4401"]]);
     let answers = posts_job(&mut core, &ctl, &node, 531, json!({"post": false, "asks": asks, "calls": calls})).await;
@@ -425,16 +428,20 @@ async fn agents_sessions_and_board_post_each_need_their_permission() {
     assert_eq!(refused(3), "no thread 404: no such message");
     assert_eq!(refused(4), "board.post needs the thread_id to post in");
     assert_eq!(refused(5), "board.post needs the text to post");
-    // as the machine, through core's node route for posting in the thread's channel; once
+    // with blocks under its text (James, thread 649 [16650]): passed to core, which checks them
+    assert_eq!(answers[6]["result"], json!({"message_id": 4401}), "{answers}");
+    assert_eq!(refused(7), "board.post's blocks are a list of blocks");
+    // as the machine, through core's node route for posting in the thread's channel; once each
     let posted = posted_in_core(&core);
-    assert_eq!(posted.len(), 1, "{posted:?}");
+    assert_eq!(posted.len(), 2, "{posted:?}");
     assert_eq!(posted[0]["method"], "POST");
     assert_eq!(posted[0]["path"], "/v1/node/channels/3/messages");
     assert_eq!(posted[0]["body"], json!({"body": text, "thread_id": 5}));
+    assert_eq!(posted[1]["body"], json!({"body": "Nightly: all green", "thread_id": 5, "blocks": stats}));
     // kept as its own post, which it reads back
     assert_eq!(std::fs::read_to_string(dir.path("state/extension-posts/demo.json")).unwrap(), "[4401]");
-    assert_eq!(answers[6]["result"]["status"], 200, "{answers}");
-    assert_eq!(answers[6]["result"]["body"]["id"], 4401, "{answers}");
+    assert_eq!(answers[8]["result"]["status"], 200, "{answers}");
+    assert_eq!(answers[8]["result"]["body"]["id"], 4401, "{answers}");
 }
 
 /// `pointman-node update --kinds` changes the node's own kinds: its extensions' stay, and their next offer
