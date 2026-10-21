@@ -196,7 +196,7 @@ enum PanelTitles {
         case .pane: return paneTitle(content, model: model)
         case .project:
             if content.roadmap == true { return content.label }
-            return content.project.map { model.connectedProjects.project($0)?.name ?? $0 } ?? content.kind.title
+            return content.project.map { model.connectedProjects.shown($0)?.name ?? $0 } ?? content.kind.title
         default: return content.kind.title
         }
     }
@@ -217,7 +217,7 @@ enum PanelTitles {
             return model.channels.first { $0.id == channel }.map { $0.isDM ? $0.title : "#\($0.name ?? $0.title)" }
         case .accounts: return "rota"
         case .artifact: return "artifact"
-        case .project: return content.project.flatMap { model.connectedProjects.project($0)?.ext }
+        case .project: return content.project.flatMap { model.connectedProjects.subtitle($0) }
         case .terminal:
             // what the live box said, now the box is gone (James, 4841 [5719]): the path its frames take
             // (this Mac, home or via core; thread 6653), a session's keys, the connection
@@ -355,6 +355,15 @@ private struct PanelFrame: View {
                        let s = panel.content?.session.flatMap({ id in model.terminals.first { $0.id.uuidString == id } }),
                        s.driver != nil || s.canHandOver {
                         TerminalHandOverItems(session: s, agents: model.handOverAgents(thread: nav.thread))   // thread 7347
+                        Divider()
+                    }
+                    // a project's board (not the Roadmap): archived, or back from it (MB-537)
+                    if panel.content?.kind == .project, panel.content?.roadmap != true, let key = panel.content?.project {
+                        if model.canRestore(key) {
+                            Button("Restore Project") { Task { await model.restoreProject(key) } }
+                        } else {
+                            Button("Archive Project…") { model.askArchive(key) }.disabled(!model.canArchive(key))
+                        }
                         Divider()
                     }
                     Menu("Show Here") {

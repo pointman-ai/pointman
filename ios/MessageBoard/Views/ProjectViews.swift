@@ -7,6 +7,8 @@ import SwiftUI
 
 struct ProjectsView: View {
     @Environment(AppModel.self) private var model
+    /// Archived unfolded (MB-537): folded each time (renders open it)
+    @State var archivedOpen = false
 
     var body: some View {
         let projects = model.projects
@@ -32,13 +34,45 @@ struct ProjectsView: View {
                     .accessibilityIdentifier("projects-roadmap")
                 }
                 ForEach(projects.projects, id: \.id) { p in
-                    RouteLink(route: .project(p.ref ?? p.id)) { ProjectRow(project: p) }
+                    let key = p.ref ?? p.id
+                    RouteLink(route: .project(key)) { ProjectRow(project: p) }
                         .listRowBackground(Color.clear)
+                        .contextMenu {                        // the long-press (MB-537)
+                            Button("Archive Project…", systemImage: "archivebox") { model.askArchive(key) }
+                                .disabled(!model.canArchive(key))
+                        }
+                }
+            }
+            let archived = model.connectedProjects.archived
+            if !archived.isEmpty {
+                Section {
+                    DisclosureGroup(isExpanded: $archivedOpen) {
+                        ForEach(archived) { p in
+                            HStack(spacing: Space.s) {
+                                RouteLink(route: .project(p.key)) { ArchivedProjectRow(project: p) }
+                                Button("Restore") { Task { await model.restoreProject(p.key) } }
+                                    .buttonStyle(.borderless)
+                                    .disabled(!model.canRestore(p.key))
+                                    .accessibilityIdentifier("project-restore-\(p.key)")
+                            }
+                            .listRowBackground(Color.clear)
+                            .contextMenu {
+                                Button("Restore Project", systemImage: "arrow.uturn.backward") { Task { await model.restoreProject(p.key) } }
+                                    .disabled(!model.canRestore(p.key))
+                            }
+                        }
+                    } label: {
+                        Label { Text("Archived \(Text("\(archived.count)").foregroundStyle(.secondary))") } icon: {
+                            Image(systemName: "archivebox").foregroundStyle(.secondary)
+                        }
+                    }
+                    .accessibilityIdentifier("projects-archived")
+                    .listRowBackground(Color.clear)
                 }
             }
         }
         .overlay {
-            if projects.projects.isEmpty {
+            if projects.projects.isEmpty && model.connectedProjects.archived.isEmpty {
                 if let failure = projects.failure {
                     LoadFailedView(failure: failure) { await load() }
                 } else if !projects.loadedOnce {
@@ -59,7 +93,27 @@ struct ProjectsView: View {
 
     private func load() async {
         guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
+        async let shelf: Void = model.connectedProjects.loadArchived(api)
         await model.projects.loadProjects(api, ws: ws)
+        await shelf
+    }
+}
+
+/// An archived board under Projects' Archived (MB-537): its key, name and when it was archived. It opens read-only.
+struct ArchivedProjectRow: View {
+    let project: ConnectedProject
+
+    var body: some View {
+        HStack(spacing: Space.m) {
+            ProjectKey(key: project.key).opacity(0.7)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(project.name).font(.body.weight(.semibold)).foregroundStyle(.secondary).lineLimit(1)
+                Text(ProjectArchive.archived(project)).font(.subheadline).foregroundStyle(.tertiary).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.vertical, Space.xs)
+        .accessibilityElement(children: .combine)
     }
 }
 

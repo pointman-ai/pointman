@@ -1055,7 +1055,9 @@ pub fn exec_launch(file: &Path) -> i32 {
         eprintln!("pointman-node: nothing to run");
         return 1;
     };
-    let err = std::process::Command::new(program).args(args).envs(&l.env).current_dir(&l.folder).exec();
+    // an agent's plain `pm` prints help, even in this terminal (cli/view.rs)
+    let (view, off) = crate::cli::view::OFF;
+    let err = std::process::Command::new(program).args(args).envs(&l.env).env(view, off).current_dir(&l.folder).exec();
     eprintln!("pointman-node: couldn't start {program}: {err}");
     127
 }

@@ -26,6 +26,7 @@ pub mod slash; // thread 7431 [13755]: the slash commands, in the same words
 pub mod themes; // MB-382: `pointman themes`
 pub mod tree; // tests/cli_mirror.rs
 pub mod vault;
+pub mod view; // PT-4: plain `pm` on a terminal
 
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;

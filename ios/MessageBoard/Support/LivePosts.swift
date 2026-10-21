@@ -27,6 +27,7 @@ enum LivePosts {
                               attachments: [], attachmentCount: 0, reactions: reactions, mentions: p.mentions ?? [])
         var m = message
         m.question = p.question.map(V1Models.question)     // a session's question card: drawn whole from the event
+        m.components = V1Models.components(p)             // its components: the event carries them
         V1Models.answers(p, into: &m)                      // its quote, and whether it's in a side thread
         return (thread, m)
     }

@@ -3424,6 +3424,7 @@ Task { @MainActor in
     if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
     UserDefaults.standard.set("pulse", forKey: Look.key)
     UserDefaults.standard.removeObject(forKey: Panels.key)
+    LocalFiles.shared.reveal = { _ in }                         // never Finder on the screen (Finder.swift records its own)
     ActiveLook.shared.reload()
     WrappingFields.install()
     PostTextMenus.install()
@@ -3523,8 +3524,16 @@ Task { @MainActor in
         await jumpChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "pickers" {       // just these: KEYS_SMOKE_ONLY=pickers
+        await pickerSwapChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "clicks" {        // just these: KEYS_SMOKE_ONLY=clicks
         await cardClickChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "finder" {        // just these: KEYS_SMOKE_ONLY=finder
+        await finderChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "sidebar" {       // just these: KEYS_SMOKE_ONLY=sidebar
@@ -3537,6 +3546,10 @@ Task { @MainActor in
         await projectPanelChecks(model: model, nav: nav, window: window)
         await taskChecks(model: model, nav: nav, window: window)
         await projectPanelShots(model: model)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "archive" {       // just these: KEYS_SMOKE_ONLY=archive
+        await archiveChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "video" {         // just these: KEYS_SMOKE_ONLY=video
@@ -5315,6 +5328,7 @@ Task { @MainActor in
         for p in nav.panels.tree.leaves where p.content?.shownList == .needsYou { nav.panels.close(p.id) }
         await settle(0.4)
 
+        await pickerSwapChecks(model: model, nav: nav, window: window)    // a panel's picker swapped keeps the keys (PickerKeys.swift)
         await marketplaceChecks(model: model, nav: nav, window: window)
         await sidebarPanelChecks(model: model, nav: nav, window: window)
         await projectPanelChecks(model: model, nav: nav, window: window)
@@ -5327,6 +5341,8 @@ Task { @MainActor in
         await jumpChecks(model: model, nav: nav, window: window)
         await taskChecks(model: model, nav: nav, window: window)
         await cardClickChecks(model: model, nav: nav, window: window)       // a click on a card's words (CardClicks.swift)
+        await finderChecks(model: model, nav: nav, window: window)          // Show in Finder (Finder.swift)
+        await archiveChecks(model: model, nav: nav, window: window)         // archiving a board by keys (Archive.swift)
         await projectPanelShots(model: model)
         await vimCursorShots(model: model, nav: nav, window: window)        // last: it changes the theme
 

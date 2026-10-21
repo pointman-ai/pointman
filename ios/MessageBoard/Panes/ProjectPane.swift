@@ -28,13 +28,19 @@ struct ConnectedProject: Hashable, Identifiable {
     let key: String
     let name: String
     let source: Source
+    /// when it was archived (MB-537): out of the lists until it's restored, still read by its key; nil while live
+    var archivedAt: Date? = nil
+    /// core said `archived_at`, even as null: a core that archives (an older one's rows don't have it)
+    var archives = false
 
     var id: String { key }
 
-    init(key: String, name: String, source: Source) {
+    init(key: String, name: String, source: Source, archivedAt: Date? = nil) {
         self.key = key
         self.name = name
         self.source = source
+        self.archivedAt = archivedAt
+        archives = archivedAt != nil
     }
 
     init?(_ json: JSONValue) {
@@ -46,6 +52,8 @@ struct ConnectedProject: Hashable, Identifiable {
         } else {
             source = .native
         }
+        archives = o["archived_at"] != nil
+        archivedAt = BoardV1.seconds(o["archived_at"]?.string).map(Date.init(timeIntervalSince1970:))
     }
 
     /// the extension that serves it; nil for core's own
@@ -62,22 +70,40 @@ struct ConnectedProject: Hashable, Identifiable {
 }
 
 /// The workspace's projects, as core lists them: read when a Project panel first shows, and again on
-/// `project.updated`.
+/// `project.updated`, `project.archived` and `project.restored`. The archived ones (MB-537) are their own list.
 @MainActor @Observable
 final class ConnectedProjects {
     private(set) var list: [ConnectedProject] = []
     private(set) var loaded = false
     private(set) var failure: String?
+    /// the archived boards (`…/projects?archived=true`), the latest archived first
+    private(set) var archived: [ConnectedProject] = []
+    /// when core last said it can't archive (an older core: ProjectArchive.missing), so the menus leave it out
+    private(set) var archiveMissing: Date?
+    /// where the archive's requests go (tests: a stand-in core)
+    @ObservationIgnored var wire: Wire = .shared
 
     func project(_ key: String) -> ConnectedProject? {
         list.first { $0.key.caseInsensitiveCompare(key) == .orderedSame }
     }
+
+    /// an archived board, by its key (an old link, a panel left open on it)
+    func archivedProject(_ key: String) -> ConnectedProject? {
+        archived.first { $0.key.caseInsensitiveCompare(key) == .orderedSame }
+    }
+
+    /// a board a panel shows, live or archived: its name in the panel's title
+    func shown(_ key: String) -> ConnectedProject? { project(key) ?? archivedProject(key) }
+
+    /// under a Project panel's title: "archived", or the extension that serves it
+    func subtitle(_ key: String) -> String? { archivedProject(key) != nil ? "archived" : project(key)?.ext }
 
     func load(_ api: API?) async {
         guard let api else {                        // signed in nowhere: nothing but core's own boards to show
             loaded = true
             return
         }
+        async let shelf: Void = loadArchived(api)
         do {
             list = try await api.connectedProjects()
             failure = nil
@@ -88,6 +114,7 @@ final class ConnectedProjects {
         } catch {
             failure = LoadFailure(error).message
         }
+        await shelf
         loaded = true
     }
 
@@ -102,6 +129,194 @@ final class ConnectedProjects {
     func adopt(_ p: ConnectedProject) {
         list.removeAll { $0.key == p.key }
         list.append(p)
+    }
+
+    // MARK: archived boards (MB-537; James, thread 2141 [16315], [16335])
+
+    /// Whether the menus offer Archive and Restore: not for a while after core said it can't (ProjectArchive.retry).
+    var canArchive: Bool { archiveMissing.map { Date().timeIntervalSince($0) > ProjectArchive.retry } ?? true }
+
+    /// The archived boards. An older core leaves `archived=true` out and lists the live ones, which have no
+    /// `archived_at`: then there's nothing archived, and nothing to archive with.
+    func loadArchived(_ api: API) async {
+        do {
+            let got = try await api.archivedProjects(wire: wire)
+            if got.contains(where: { !$0.archives }) {
+                archiveMissing = .now
+                archived = []
+            } else {
+                archived = ProjectArchive.ordered(got)
+            }
+        } catch {
+            if ProjectArchive.missing(error) { archiveMissing = .now }  // else what was listed stays
+        }
+    }
+
+    /// Archives a board: out of the list into the archived ones at once, as core's answer has it.
+    @discardableResult func archive(_ key: String, api: API) async throws -> ConnectedProject {
+        do {
+            let p = try await api.archiveProject(key, wire: wire)
+            list.removeAll { $0.key == p.key }
+            archived = ProjectArchive.ordered(archived.filter { $0.key != p.key } + [p])
+            return p
+        } catch {
+            if ProjectArchive.missing(error) { archiveMissing = .now }
+            throw error
+        }
+    }
+
+    /// Restores an archived board: back in the list, out of the archived ones.
+    @discardableResult func restore(_ key: String, api: API) async throws -> ConnectedProject {
+        do {
+            let p = try await api.restoreProject(key, wire: wire)
+            archived.removeAll { $0.key == p.key }
+            adopt(p)
+            return p
+        } catch {
+            if ProjectArchive.missing(error) { archiveMissing = .now }
+            throw error
+        }
+    }
+}
+
+/// Archiving a board (MB-537): it leaves the project lists, task search and auto mode, and stays readable by its key,
+/// with Restore, until it's restored. Core's routes: `POST …/projects/{key}/archive` and `…/restore`, and
+/// `GET …/projects?archived=true`.
+enum ProjectArchive {
+    /// how long the menus leave Archive out after core said it can't
+    static let retry: TimeInterval = 3600
+    static let olderCore = "This board's core can't archive projects yet"
+
+    /// Whether a failure says core hasn't the routes: an older core answers an unknown route 404 "Not Found" (or, past a
+    /// proxy, with no words). Core's own 404s for these say which project ("no project ZZ …").
+    static func missing(_ error: Error) -> Bool {
+        guard case APIError.http(let status, let said) = error else { return false }
+        return status == 405 || (status == 404 && (said.isEmpty || said == "Not Found"))
+    }
+
+    /// the latest archived first
+    static func ordered(_ list: [ConnectedProject]) -> [ConnectedProject] {
+        list.sorted { ($0.archivedAt ?? .distantPast) > ($1.archivedAt ?? .distantPast) }
+    }
+
+    /// "Archive MB?" asks this under it
+    static let confirmLine = "It leaves the project lists, task search and auto mode until you restore it."
+
+    /// "Archived 21 Oct", for its row and its banner
+    static func archived(_ p: ConnectedProject) -> String {
+        guard let at = p.archivedAt else { return "Archived" }
+        return "Archived \(at.formatted(.dateTime.day().month(.abbreviated)))"
+    }
+}
+
+/// Archive… asked on a board: the confirm shows while this is set (AppModel.archiveAsked).
+struct ArchiveAsk: Identifiable, Equatable {
+    let key: String
+    let name: String
+    var id: String { key }
+}
+
+/// An archived board opened by its key (an old link, a panel left on it): a quiet line over it, when it was archived and
+/// that it's read-only, with Restore (the archive key on the Mac, ⇧⌘A).
+struct ArchivedBanner: View {
+    @Environment(AppModel.self) private var model
+    let project: ConnectedProject
+    @State private var restoring = false
+
+    /// what a replan of its bars says instead
+    static func unchanged(_ p: ConnectedProject) -> String { "\(p.key) is archived: restore it to change it." }
+
+    var body: some View {
+        HStack(spacing: Space.s) {
+            Image(systemName: "archivebox").foregroundStyle(.secondary)
+            Text("\(ProjectArchive.archived(project)) · read-only")
+                .font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            Spacer(minLength: Space.s)
+            if restoring { MarkLoader().controlSize(.small) }
+            Button("Restore", action: restore)
+                .disabled(restoring)
+                #if os(macOS)
+                .help(Keys.shared.hint("Bring \(project.key) back into the lists", "project.archive"))
+                #endif
+                .accessibilityIdentifier("project-restore")
+        }
+        .padding(.horizontal, Space.m).padding(.vertical, Space.s)
+        .frame(maxWidth: 560, alignment: .leading)
+        .background(Color.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("project-archived")
+    }
+
+    private func restore() {
+        restoring = true
+        Task {
+            await model.restoreProject(project.key)
+            restoring = false
+        }
+    }
+}
+
+/// Archive… asked anywhere (a project's menus, the Mac's key): "Archive MB?" and what it does, Archive (Return) or
+/// Cancel (Esc). On the window's root, in both apps.
+struct ArchiveConfirm: ViewModifier {
+    @Environment(AppModel.self) private var model
+
+    func body(content: Content) -> some View {
+        content.alert(model.archiveAsked.map { "Archive \($0.key)?" } ?? "",
+                      isPresented: Binding(get: { model.archiveAsked != nil }, set: { if !$0 { model.archiveAsked = nil } }),
+                      presenting: model.archiveAsked) { ask in
+            Button("Archive") { Task { await model.archiveProject(ask.key) } }.keyboardShortcut(.defaultAction)
+            Button("Cancel", role: .cancel) {}
+        } message: { _ in
+            Text(ProjectArchive.confirmLine)
+        }
+    }
+}
+
+extension AppModel {
+    /// Whether a board can be archived from here: core's own or an extension's, live, on a core that archives.
+    func canArchive(_ key: String) -> Bool {
+        connectedProjects.canArchive && connectedProjects.archivedProject(key) == nil
+            && (connectedProjects.project(key) != nil || projects.projects.contains { $0.ref == key })
+    }
+
+    func canRestore(_ key: String) -> Bool {
+        connectedProjects.canArchive && connectedProjects.archivedProject(key) != nil
+    }
+
+    /// Archive… on a board: its confirm, or why there's none.
+    func askArchive(_ key: String) {
+        guard connectedProjects.canArchive else {
+            notice = ProjectArchive.olderCore
+            return
+        }
+        let name = connectedProjects.project(key)?.name ?? projects.projects.first { $0.ref == key }?.title ?? key
+        archiveAsked = ArchiveAsk(key: key, name: name)
+    }
+
+    /// After you said yes: core archives it, it leaves the lists at once, and the notice says so (core's own words if
+    /// it refuses: an agent on a board it doesn't own).
+    func archiveProject(_ key: String) async {
+        guard let api else { return }
+        do {
+            try await connectedProjects.archive(key, api: api)
+            projects.forget(project: key)
+            notice = "Archived \(key). Restore brings it back."
+        } catch {
+            notice = ProjectArchive.missing(error) ? ProjectArchive.olderCore : LoadFailure.line("Couldn't archive \(key)", error)
+        }
+    }
+
+    /// Restore: back in the lists as it was.
+    func restoreProject(_ key: String) async {
+        guard let api else { return }
+        do {
+            try await connectedProjects.restore(key, api: api)
+            notice = "Restored \(key)"
+            await reloadProjects()
+        } catch {
+            notice = ProjectArchive.missing(error) ? ProjectArchive.olderCore : LoadFailure.line("Couldn't restore \(key)", error)
+        }
     }
 }
 
@@ -214,9 +429,13 @@ struct ProjectPane: View {
             if roadmap {
                 NativeProjectPane(home: nil)
             } else if let key {
-                if let project = connected.project(key) {
+                // an archived one (MB-537) as a live one, read-only under its banner: archiving it here keeps what's open
+                if let project = connected.shown(key) {
                     if let request = project.request {
                         ExtensionPane(slot: slot, request: request, isGone: isGone)
+                            .safeAreaInset(edge: .top, spacing: 0) {
+                                if project.archivedAt != nil { ArchivedBanner(project: project).padding(Space.s) }
+                            }
                     } else {
                         NativeProjectPane(home: project.key)
                     }
@@ -256,9 +475,12 @@ struct ProjectScreen: View {
 
     var body: some View {
         Group {
-            if let project = connected.project(key), let request = project.request {
+            if let project = connected.shown(key), let request = project.request {
                 ExtensionPane(slot: slot, request: request, isGone: { true })
                     .navigationTitle(project.name)
+                    .safeAreaInset(edge: .top, spacing: 0) {
+                        if project.archivedAt != nil { ArchivedBanner(project: project).padding(Space.s) }
+                    }
             } else if connected.loaded || connected.project(key) != nil {
                 ProjectBoardView(key: key, open: open)
             } else {

@@ -285,6 +285,9 @@ struct MessageRow: View {
                     PostBody(message: message, expanded: expanded)
                         .font(message.isDailies ? .subheadline : .body)
                 }
+                if let components = message.components, !message.deleted {   // stats, tables, charts… under its text
+                    PostComponentsView(components: components)
+                }
                 if let decision = message.decision, decision.options.count >= 2, !message.deleted {
                     DecisionCard(message: message, decision: decision)
                 }

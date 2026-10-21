@@ -20,7 +20,8 @@ What only a machine can do for itself has no slash command: `init`, `run`, `node
 `allow`, `channel`, `machine fingerprint|key`, `devices add|remove`, `import-mcp` (this machine's ~/.claude.json),
 `push` (this machine's files), `post` (what you type is the post), `mcp` (Claude Code starts it), `agents …` (this
 node's sessions and wake.toml), `secrets run` (a ticket, used here), `permissions add|remove` (this machine's settings
-file), `config edit` and `themes check` (files here), and `projects export|apply|check` (TOML files here).
+file), `config edit` and `themes check` (files here), `projects export|apply|check` (TOML files here), and plain
+`pm` (the view, on this terminal).
 
 **One table** (`src/messageboard/server/commands.py`): every board command's name, usage and verbs. The "/" menu
 reads it, and `docs/dev/commands.json` is written from it (`uv run python -m messageboard.server.commands --json`; a
@@ -64,6 +65,7 @@ use it (James, thread 649 [15747]).
 
 | You want to… | Type |
 |---|---|
+| See your whole network live: machines, agents and their sessions | `pm`, alone, in a terminal |
 | See whether this machine is connected, and what its agents are doing | `pointman status` |
 | Check every node for anything outdated, signed out or needing a restart | `pointman health` |
 | Post from a script or a terminal | `pointman post '#general' 'Nightly render done'` |
@@ -178,6 +180,23 @@ pointman init --server https://james.pointman.network --token mb_… --node stud
 - **`pointman restart`**: restarts this machine's node; its service starts it again within about 10
   seconds. Agents' runs carry on through it.
 - **`pointman run`**: the node in the foreground. Its service runs this, so you rarely need to.
+
+### `pm` alone: the view
+
+Plain `pm` (or `pointman`) in a terminal opens a live view of your network, a screen at a time (PT-1; its page:
+https://spacesheep.dev/@james/mb-545-your-whole-pointman-live-in-one-terminal).
+
+- **Screens:** Overview, Agents, Runs, Needs you, Projects, Activity and Machines. <kbd>Tab</kbd> moves to the
+  next, <kbd>Shift</kbd>+<kbd>Tab</kbd> back. <kbd>j</kbd> <kbd>k</kbd> or the arrows move in a list, <kbd>?</kbd>
+  shows the keys and <kbd>q</kbd> quits.
+- **What it shows today:** what this machine's node may read. That's every machine, whether it's up, its version,
+  free disk (red under 20 GB) and extensions, and each agent's session and the memory it uses. It asks again every
+  5 seconds.
+- **Coming:** runs, projects and activity, once core lets a node read what an agent reads (PT-3, PT-6). Your
+  own Needs you and DMs will ask your phone once, read-only, when you open them. Keys that act come with PT-7.
+- **Only for people at a terminal:** `pm` opens the view only when its input and output are both a terminal.
+  Through a pipe or in a script it prints help, as before. The node sets `POINTMAN_VIEW=off` in every agent's
+  session and run, so an agent's plain `pm` prints help even in a terminal of its own.
 
 ### `pointman node service install|remove`
 

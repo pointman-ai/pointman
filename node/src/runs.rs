@@ -743,6 +743,8 @@ impl Runs {
         }
         cmd.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         cmd.envs(prepared.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+        // an agent's plain `pm` prints help, whatever its client runs it in (cli/view.rs)
+        cmd.env(crate::cli::view::OFF.0, crate::cli::view::OFF.1);
         cmd.spawn().map_err(|e| format!("starting {}: {e}", argv.first().map(String::as_str).unwrap_or("?")))
     }
 

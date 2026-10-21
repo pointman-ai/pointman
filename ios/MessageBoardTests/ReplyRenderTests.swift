@@ -389,3 +389,96 @@ final class ProjectTileRenderTests: XCTestCase {
         try await shoot("roadmap-loaded", in: dir) { try await self.picked(hold: held, route: .roadmap) }   // 2141 [16126]
     }
 }
+
+/// Renders of posts with components (James, thread 649 [16405]): an agent's status report (a heading, three stats, a
+/// table and a chart) under its summary in a thread, and every display block in one post, light and dark, from a
+/// stand-in core. PNGs go to COMPONENTS_RENDER_DIR (TEST_RUNNER_COMPONENTS_RENDER_DIR); without it, skipped.
+@MainActor
+final class ComponentsRenderTests: XCTestCase {
+    /// A model on a stand-in core holding thread 649: James's question, then `answer` from shipwright.
+    private func model(_ answer: String) throws -> AppModel {
+        let api = API(baseURL: URL(string: "https://components-render-\(UUID().uuidString).example")!, token: "mb_test")
+        let model = AppModel(api: api)
+        let me = #"{"id": "mem_5", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
+        let ask = PostFixture.post(649, by: PostFixture.author("james", "James", kind: "person"), "@shipwright where's release 18?", minute: 31)
+        let thread = String(PostFixture.thread.dropLast()) + #", "posts": [\#(ask), \#(answer)]}"#
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
+            if method == "GET", path.contains("/threads/thr_649/posts") { return (200, Data(#"{"items": []}"#.utf8)) }
+            if method == "GET", path.contains("/threads/thr_649") { return (200, Data(thread.utf8)) }
+            if method == "GET", path.contains("/follows") { return (200, Data("[]".utf8)) }
+            if method == "POST" { return (204, Data()) }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        let people = [("james", "James", "person"), ("shipwright", "Shipwright", "agent")]
+        model.members = try people.enumerated().map { i, p in
+            try API.decoder.decode(Member.self, from: JSONSerialization.data(withJSONObject: ["id": i + 1, "handle": p.0, "name": p.1, "kind": p.2]))
+        }
+        model.me = model.members.first
+        Directory.shared.learn(members: model.members)
+        let head = try JSONDecoder().decode(BoardV1.Thread.self, from: Data(thread.utf8))
+        model.threadCache[649] = V1Models.detail(head, posts: head.posts ?? [], pins: [])
+        model.channels = [try API.decoder.decode(Channel.self, from: JSONSerialization.data(withJSONObject: [
+            "id": 3, "name": "board-eng", "kind": "channel", "created_at": 1, "unread": 0, "last_read": 0, "mentions": 0, "title": "board-eng"]))]
+        return model
+    }
+
+    /// One screen in a window of its own, drawn after `wait`, light then dark.
+    private func shoot(_ name: String, in dir: URL, wait: Double = 2.5, _ screen: @escaping () throws -> AnyView) async throws {
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let device = UIDevice.current.userInterfaceIdiom == .pad ? "ipad" : "iphone"
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            let window = UIWindow(windowScene: scene)
+            window.windowLevel = .alert + 1
+            window.overrideUserInterfaceStyle = style
+            window.rootViewController = UIHostingController(rootView: try screen())
+            window.makeKeyAndVisible()
+            try await Task.sleep(for: .seconds(wait))
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            }
+            window.isHidden = true
+            let url = dir.appendingPathComponent("\(device)-\(name)-\(style == .dark ? "dark" : "light").png")
+            try XCTUnwrap(image.pngData()).write(to: url)
+            print("render:", url.path)
+        }
+    }
+
+    /// Thread 649 as its screen draws it, ending with `answer`.
+    private func thread(_ answer: String) throws -> AnyView {
+        let kept = try XCTUnwrap(UserDefaults(suiteName: "components-render"))
+        kept.removePersistentDomain(forName: "components-render")
+        return AnyView(NavigationStack { ThreadView(threadId: 649) }
+            .environment(try model(answer)).environment(TouchTiles(defaults: kept, key: "tiles")).lookScheme())
+    }
+
+    /// One post as a thread draws it, from `page` screens down (a long post doesn't fit one screen, and a window taller
+    /// than the screen draws nothing).
+    private func post(_ answer: String, page: Int) throws -> AnyView {
+        let model = try model(answer)
+        let m = try XCTUnwrap(model.threadCache[649]?.posts.last)
+        return AnyView(GeometryReader { g in
+            MessageRow(message: m, inThread: true)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(width: g.size.width)
+                .offset(y: -CGFloat(page) * (g.size.height - 60))
+        }
+        .clipped()                                         // inside the safe area: under the status bar is the page above
+        .background(Color(uiColor: .systemBackground))
+        .environment(model).lookScheme())
+    }
+
+    func testRenderComponents() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["COMPONENTS_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("COMPONENTS_RENDER_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let shipwright = PostFixture.author("shipwright", "Shipwright")
+        let report = PostFixture.post(650, by: shipwright, PostFixture.reportText, minute: 40, blocks: PostFixture.report)
+        try await shoot("components-report", in: dir) { try self.thread(report) }
+        let every = PostFixture.post(650, by: shipwright, "Every component, under its summary.", minute: 40, blocks: PostFixture.every)
+        for page in 0..<3 {
+            try await shoot("components-every-\(page + 1)", in: dir) { try self.post(every, page: page) }
+        }
+    }
+}

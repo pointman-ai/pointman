@@ -225,13 +225,15 @@ enum PostSegments {
 
 /// A table in a post. `rows` shows only the first few (a folded post). With `tap`, a row is a button
 /// that gives its index (a pane's `table` block with `tap`, PaneBlocksView); without, each cell's text
-/// can be selected and copied, as the post's other text (James, thread 1018 [9167]).
+/// can be selected and copied, as the post's other text (James, thread 1018 [9167]). Too wide to fit,
+/// a row each, or with `scrolls` (a post's components) the table scrolled sideways.
 struct PostTable: View {
     @Environment(AppModel.self) private var model: AppModel?
     @Environment(\.dynamicTypeSize) private var typeSize
     let table: MarkdownTable
     var rows: Int? = nil
     var tap: ((Int) -> Void)? = nil
+    var scrolls = false
     /// what a drag across its cells picked (the Mac's TablePicks)
     @State private var cells = TableCells()
 
@@ -248,8 +250,17 @@ struct PostTable: View {
     private var fitting: some View {
         ViewThatFits(in: .horizontal) {
             grid
-            stacked
+            if scrolls { sideways } else { stacked }
         }
+    }
+
+    /// Too wide to fit: the table at its own widths, scrolled sideways inside the post.
+    private var sideways: some View {
+        ScrollView(.horizontal) { Widest { grid } }
+            .scrollBounceBehavior(.basedOnSize, axes: .horizontal)
+            #if os(iOS)
+            .background { CodeFrame.reader }                 // a sideways drag here scrolls it, not swipes the post
+            #endif
     }
 
     private var shown: [[String]] { rows.map { Array(table.rows.prefix($0)) } ?? table.rows }
@@ -457,6 +468,18 @@ private struct TableCell: View {
             .accessibilityLabel(header || (column ?? "").isEmpty ? plain : "\(column ?? ""): \(plain)")
             .accessibilityAddTraits(header ? .isHeader : [])
             .accessibilityHidden(plain.isEmpty)
+    }
+}
+
+/// Its one view at the width it asks for with all the room it wants: a table's columns at their own widths, in a
+/// sideways scroll (which offers none).
+private struct Widest: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        subviews.first?.sizeThatFits(ProposedViewSize(width: .infinity, height: proposal.height)) ?? .zero
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(width: bounds.width, height: bounds.height))
     }
 }
 

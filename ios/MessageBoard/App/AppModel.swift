@@ -296,6 +296,8 @@ final class AppModel {
     var letInAsked: LetInAsked?
     /// the approval a push opened (ApprovalSheet)
     var approvalAsked: ApprovalAsked?
+    /// a board Archive… was asked on: its confirm shows (Panes/ProjectPane.swift, MB-537)
+    var archiveAsked: ArchiveAsk?
     /// a pointman://workspace/<name> link to sign in to (the console's Open; openWorkspace(_:), SignInViews.swift)
     var workspaceLink: WorkspaceLink?
     private var following: URL?
@@ -797,6 +799,8 @@ final class AppModel {
             projectsAskedAt = Date()
             connectedProjects.take(list)
             TaskRefs.learn(Set(list.map(\.key)))           // their task refs in posts are links
+            // the archived ones aren't in the launch's list: read them too, so a board opened by its key says so (MB-537)
+            if let api { Task { await connectedProjects.loadArchived(api) } }
         }
     }
 
@@ -960,6 +964,13 @@ final class AppModel {
             if ["item.created", "item.updated"].contains(e._type), e.item?.level == "project" {
                 projectsChanged = true                       // a project renamed or moved on, as the sidebars list it
             }
+            if e._type == "project.archived" || e._type == "project.restored" {   // here or anywhere (MB-537)
+                Task {
+                    await connectedProjects.load(api)
+                    await reloadProjects()
+                }
+                continue
+            }
             if e._type == "config.updated" {                // your settings, changed on another device or in app.toml
                 if let c = e.config.flatMap(AppConfig.init(core:)) { adoptConfig(c) }
                 continue
@@ -1038,7 +1049,8 @@ final class AppModel {
         badges(from: events)
     }
 
-    /// The workspace's projects again, now: one made, renamed, moved on or taken away (MB-540).
+    /// The workspace's projects again, now: one made, renamed, moved on or taken away (MB-540), or archived or restored
+    /// (MB-537; `items?level=project` leaves the archived ones out).
     func reloadProjects() async {
         guard let api, let ws = try? await workspaceID(BoardV1(api)) else { return }
         projectsAskedAt = Date()

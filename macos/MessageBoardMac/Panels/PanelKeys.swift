@@ -120,7 +120,7 @@ enum PanelKeys {
             let r = typing.convert(typing.bounds, to: nil)
             guard panel(at: NSPoint(x: r.midX, y: r.midY), in: event.window) == focused else { return false }
         }
-        return picker(n)
+        return picker.pick(n)
     }
 
     private static func isFunctionKey(_ code: UInt16) -> Bool {

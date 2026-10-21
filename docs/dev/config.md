@@ -149,7 +149,7 @@ any case, and a section that isn't there now (an extension no machine runs) is l
 ### The apps' keys: `app.keys.*`
 
 Every key the apps have is a setting of yours too (James, thread 5827 [6735], [6746]): one per action,
-`app.keys.<id>`, 138 of them, from the menus to the panel keys, ⌘1–9, the saved layouts, the sidebar, and the
+`app.keys.<id>`, 139 of them, from the menus to the panel keys, ⌘1–9, the saved layouts, the sidebar, and the
 thread list's, a post's and a file's own keys. `keys/keys.toml` lists them, each with its name, what it does and
 its keys by default, and the apps, the CLI and node and the Settings page read it. A new action is
 an entry there.

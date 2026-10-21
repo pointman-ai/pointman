@@ -41,6 +41,7 @@ enum V1Models {
         m.secretRequest = p.secretRequest.flatMap(secretRequest)
         m.extensionAnswer = p._extension.flatMap { decoded($0, as: ExtensionAnswer.self) }
         if p.blocksVersion == PostBlock.version, let raw = p.blocks { m.blocks = raw.compactMap { json($0).flatMap(PostBlock.init) } }
+        m.components = components(p)
         m.question = p.question.map(question)
         m.permission = p.permission.map(permission)
         answers(p, into: &m)
@@ -57,6 +58,12 @@ enum V1Models {
         m.alsoInThread = p.alsoInThread == true ? true : nil
         m.side = p.side.flatMap(side)
         m.task = p.item.map(task)
+    }
+
+    /// A post's components (blocks version 2), drawn under its text; none at another version.
+    static func components(_ p: BoardV1.Post) -> PostComponents? {
+        guard p.blocksVersion == PostComponents.version, let raw = p.blocks, !raw.isEmpty else { return nil }
+        return PostComponents(.array(raw.compactMap { json($0) }))
     }
 
     /// The task a post or a thread is about (MB-526).

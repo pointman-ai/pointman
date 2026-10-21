@@ -217,3 +217,71 @@ extension AppModel {
         edited[thread] = Array(list.suffix(LivePosts.keep))
     }
 }
+
+// MARK: - components: blocks version 2 in any post
+
+/// A post's components (James, thread 649 [16405]): blocks version 2's display blocks (docs/dev/panes.md), drawn under
+/// its text with the panes' renderer, in the post's width. The text stays the summary that previews, notifications,
+/// search and agents read. Nobody answers a tap on a post, so only links open: rows and tables send no `tap`, a list
+/// asks for no more, and the blocks only panes use (tabs, checklists, buttons, forms, credentials) are drawn as
+/// `empty` naming their type, as a type the app doesn't know is. Core refuses those, so they'd come from elsewhere.
+struct PostComponents: Hashable {
+    static let version = 2
+    /// a list with no `limit` shows this many, then "Show all N"
+    static let listLimit = 10
+
+    /// as core sent them: what the thread cache keeps
+    let raw: JSONValue
+    let blocks: [PaneBlock]
+    /// blocks left out, and why
+    let problems: [String]
+
+    init(_ raw: JSONValue) {
+        self.raw = raw
+        let read = PaneBlocks.decode(raw)
+        blocks = read.blocks.map(Self.inPost)
+        problems = read.problems
+    }
+
+    static func == (a: Self, b: Self) -> Bool { a.raw == b.raw }
+    func hash(into hasher: inout Hasher) { hasher.combine(raw) }
+
+    /// A block as a post draws it: no taps or swipes but links, a long list folded, a pane's own blocks named.
+    static func inPost(_ block: PaneBlock) -> PaneBlock {
+        let kind: PaneBlock.Kind
+        switch block.kind {
+        case .stack(let children, let axis, let gap):
+            kind = .stack(children: children.map(inPost), axis: axis, gap: gap)
+        case .table(let columns, let rows, _):
+            kind = .table(columns: columns, rows: rows, tap: false)
+        case .list(let items, _, _, let limit, let style):
+            kind = .list(items: items.map { var item = $0; item.swipe = []; return item }, tap: false, more: false,
+                         limit: limit ?? (items.count > listLimit ? listLimit : nil), style: style)
+        case .tabs, .checklist, .actions, .form, .credential:
+            kind = .empty(title: "Can't show this in a post", note: "“\(block.type)” blocks work in panes.")
+        default:
+            kind = block.kind
+        }
+        return PaneBlock(id: block.id, type: block.type, kind: kind)
+    }
+}
+
+// Kept with the post in the thread cache, as core sent it.
+extension PostComponents: Codable {
+    init(from decoder: Decoder) throws { self.init(try JSONValue(from: decoder)) }
+    func encode(to encoder: Encoder) throws { try raw.encode(to: encoder) }
+}
+
+/// A post's components, under its text.
+struct PostComponentsView: View {
+    let components: PostComponents
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Space.m) {
+            ForEach(components.blocks) { PaneBlockView(block: $0) }
+            if !components.problems.isEmpty { PaneProblems(problems: components.problems) }
+        }
+        .environment(\.paneInPost, true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}

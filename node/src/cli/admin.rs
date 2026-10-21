@@ -147,8 +147,12 @@ pub fn epoch(iso: &str) -> Option<i64> {
 }
 
 /// An ISO time as this machine's local HH:MM, or "?".
-fn local_hhmm(iso: Option<&str>) -> String {
-    let Some(t) = iso.and_then(epoch) else { return "?".into() };
+pub(crate) fn local_hhmm(iso: Option<&str>) -> String {
+    iso.and_then(epoch).map(hhmm).unwrap_or_else(|| "?".into())
+}
+
+/// A time (seconds since 1970) as HH:MM here.
+pub(crate) fn hhmm(t: i64) -> String {
     let t = t as libc::time_t;
     // SAFETY: localtime_r writes only into `tm`, which lives for the call
     let mut tm: libc::tm = unsafe { std::mem::zeroed() };
