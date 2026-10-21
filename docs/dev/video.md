@@ -52,7 +52,8 @@ Four parts, built together against this page:
     `sealed_key` or `open_id` (422), or without a device signature that checks (403), and a `sealed_key`,
     `open_id` or `signed` on any other format (422). It reads the format from the manifest in its
     catalogue; a pane the catalogue doesn't know (an extension a node runs from a folder of its own) counts
-    as video when its open brings a key (vidcore, [11785]). Who may open one: anyone who may use the
+    as video when its open brings a key (vidcore, [11785]), until its node's `opened` says it's a call pane
+    ([call.md](call.md), which opens exactly as this does). Who may open one: anyone who may use the
     extension, as for every pane. A video pane is its opener's only.
   - Core passes `sealed_key` in `pane.open`'s params to the node and keeps it nowhere else.
   - **No snapshot:** core never sees a frame, so a video pane has none. A restored layout opens it again.

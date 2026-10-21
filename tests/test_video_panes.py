@@ -148,7 +148,7 @@ def test_a_video_pane_opens_with_its_key_and_a_devices_signature(core):
         blocks = {"extension": "cam", "open": "cameras", "machine": "studio"}
         for extra in ({"sealed_key": body["sealed_key"]}, {"open_id": body["open_id"]}, {"signed": signed}):
             r = c.post(URL, headers=james, json={**blocks, **extra})
-            assert r.status_code == 422 and "a video pane's only" in r.json()["error"]["message"], r.text
+            assert r.status_code == 422 and "a video or call pane's only" in r.json()["error"]["message"], r.text
         # a pane the catalogue doesn't know is a video one when its open brings a key, so it's signed too
         assert c.post(URL, headers=james, json={"extension": "github", "open": "view", "machine": "studio",
                                                 "sealed_key": body["sealed_key"]}).status_code == 403
@@ -330,7 +330,7 @@ def test_a_video_pane_left_open_by_the_last_core_stays_one(tmp_path, monkeypatch
         cx.execute("UPDATE panes SET closed_at = NULL, close_reason = NULL")   # as a core that died would leave it
         relay = panes.Relay(SimpleNamespace(apps={}), tmp_path / "board.db")
         relay.restore(panes.left_open(cx))
-        assert relay.live[int(pid[5:])].video and relay.live[int(pid[5:])].format == "video"
+        assert relay.live[int(pid[5:])].direct_only and relay.live[int(pid[5:])].format == "video"
     finally:
         cx.close()
     with TestClient(create_app(tmp_path)) as c:

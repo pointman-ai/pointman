@@ -2348,10 +2348,12 @@ CREATE TABLE IF NOT EXISTS panes (
     closed_at double precision,
     close_reason text,
     token_id bigint,                    -- the app token that opened it (panes_held, after a restart too)
-    bytes_down bigint                   -- a video pane's, on its direct paths, as its node counted them (video.md)
+    bytes_down bigint,                  -- a video or call pane's, on its direct paths, as its node counted them
+    bytes_up bigint                     -- a call pane's mic, likewise (call.md)
 );
 ALTER TABLE panes ADD COLUMN IF NOT EXISTS token_id bigint;
 ALTER TABLE panes ADD COLUMN IF NOT EXISTS bytes_down bigint;
+ALTER TABLE panes ADD COLUMN IF NOT EXISTS bytes_up bigint;
 CREATE INDEX IF NOT EXISTS panes_open ON panes(member_id) WHERE closed_at IS NULL;
 -- what a blocks or board pane last showed its person, by what it shows (panes.key_of)
 CREATE TABLE IF NOT EXISTS pane_snapshots (
