@@ -755,6 +755,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                 except Exception:  # noqa: BLE001 - one bad pass mustn't stop it
                     log.exception("extensions: filling workspaces' default extensions failed")
             await fill()
+            def backfill_scopes() -> int:
+                conn = db.connect(db_path)
+                try:
+                    return ext_scope.backfill(conn)
+                finally:
+                    conn.close()
+            try:
+                # then those nodes ran before they had a scope: on every node now (ext_scope.py, thread 649 [17696])
+                if n := await asyncio.to_thread(backfill_scopes):
+                    log.info("extensions: %d extension(s) nodes run are on every node now", n)
+            except Exception:  # noqa: BLE001 - nodes that connect adopt theirs anyway
+                log.exception("extensions: backfilling extensions' scopes failed")
             await asyncio.sleep(60)
             while not changes.closing:
                 await fill()
@@ -2261,6 +2273,18 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                          (p.name, db.now(), info))
         if row is None or row["info"] != info:
             v1_people.refresh_nodes(conn, ctx, [audit.workspace_of(conn, p.member_id)])   # node.updated, if it shows
+            # what it runs or detects changed: its node on the stream adopts what it runs that has no scope, and is
+            # sent what it's missing, one that drives an app it now detects among them (ext_scope.py)
+            was = (db.loads(row["info"], {}) or {}) if row is not None else {}
+            says = lambda i: (i.get("detected"), sorted(str(e.get("id")) for e in i.get("extensions") or []  # noqa: E731
+                                                       if isinstance(e, dict)))
+            for n in list(getattr(ctx, "streams", None) and ctx.streams.nodes.values() or []):
+                if n.token_name == p.name and "extension.install" in n.kinds and says(was) != says(body.info):
+                    has = {e["id"] for e in n.extensions} | {c["id"] for c in n.clients or []}
+                    try:
+                        ext_scope.connected(conn, n.workspace_id, n.machine, has, ext_scope.detected_on(conn, p.name))
+                    except Exception:  # noqa: BLE001 - its installs wait for the next change or connect
+                        log.exception("heartbeat: queueing %s's missing installs failed", n.machine)
         if "devices" in body.info and (machine := node_binding.machine_of(conn, p.token_id)):
             # the devices its node has pinned, for the machine its token speaks for (devices.py, D2): one
             # that doesn't say leaves the last list

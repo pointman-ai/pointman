@@ -93,8 +93,13 @@ def test_every_node_unless_it_says_and_one_that_connects_later_gets_it(env):  # 
     entry = next(i for i in c.get("/v1/workspaces/ws_1/extensions", headers=james).json() if i["id"] == "blender")
     assert entry["scope"] == "all"
     kinds = ["extension.install", "extension.remove"]
-    # studio's node connects without it: it's sent the install, once for this scope
+    # studio's node connects without it: it's sent the install, once for this scope, once its heartbeat says Blender
+    # is there (Blender drives an app: it goes only where that is)
     with stream_node(c, mac, node="studio", machine="studio", kinds=kinds) as n:
+        assert installs() == []
+        hb = {"info": {"hostname": "studio", "detected": ["blender"]}}
+        assert c.post("/v1/node/agent/heartbeat", json=hb, headers=mac).status_code == 200
+        conn.execute("UPDATE agents SET last_seen = 0")     # its heartbeat's long ago: only the stream says it's on
         cmd = n.command()
         assert (cmd["kind"], cmd["params"]["id"]) == ("extension.install", "blender")
         n.report(cmd["id"], "failed", "not allowed on this machine")
@@ -154,3 +159,96 @@ def test_a_node_says_the_behaviours_it_has(env):  # noqa: F811
                                                                                            "installed")]
     assert installs() == []
     conn.close()
+
+
+def test_what_any_node_runs_goes_to_every_node_unless_narrowed(env):  # noqa: F811
+    """An extension a node runs is on every node from then on, ones that join later too, until someone narrows it
+    (James, thread 649 [17696]: "node configured extensions auto install on new machines"). One that drives an app
+    goes only where its node's heartbeat says the app is."""
+    from messageboard.server import db
+    from tests.test_extension_releases import other_workspace
+    from tests.test_node_adds_extensions import node_token
+
+    c, data = env["client"], env["data"]
+    james = app_token(data, "james", "iPhone")
+    studio, loft = node_token(data, "studio"), node_token(data, "loft")
+    conn = db.connect(data / "board.db")
+    installs = lambda: [(r[0], db.loads(r[1], {})["id"]) for r in conn.execute(  # noqa: E731
+        "SELECT machine, params FROM requests WHERE kind = 'extension.install' ORDER BY id")]
+    scope = lambda ext: next(i for i in c.get("/v1/workspaces/ws_1/extensions", headers=james).json()  # noqa: E731
+                             if i["id"] == ext)["scope"]
+    kinds = ["extension.install", "extension.remove"]
+    # studio runs Spacesheep and Resolve from before they had scopes: both are on every node now
+    runs = [{"id": "spacesheep", "version": "0.2.1", "state": "installed"},
+            {"id": "resolve", "version": "0.1.0", "state": "running"}]
+    with stream_node(c, studio, node="studio", machine="studio", kinds=kinds, extensions=runs):
+        pass
+    assert (scope("spacesheep"), scope("resolve"), scope("blender")) == ("all", "all", [])
+    assert installs() == []
+    # loft's node connects with nothing: it's sent Spacesheep, not Resolve (no heartbeat says Resolve is there)
+    with stream_node(c, loft, node="loft", machine="loft", kinds=kinds) as n:
+        cmd = n.command()
+        assert (cmd["kind"], cmd["params"]["id"]) == ("extension.install", "spacesheep")
+        assert installs() == [("loft", "spacesheep")]
+        # its heartbeat says Resolve is there: it's sent that now, and once
+        hb = {"info": {"hostname": "loft", "detected": ["resolve"]}}
+        assert c.post("/v1/node/agent/heartbeat", json=hb, headers=loft).status_code == 200
+        cmd = n.command()
+        assert (cmd["kind"], cmd["params"]["id"]) == ("extension.install", "resolve")
+        hb["info"]["disk_free_gb"] = 12.0
+        assert c.post("/v1/node/agent/heartbeat", json=hb, headers=loft).status_code == 200
+    with stream_node(c, loft, node="loft", machine="loft", kinds=kinds):
+        pass
+    assert installs() == [("loft", "spacesheep"), ("loft", "resolve")]
+    # narrowed to studio: a node that joins later isn't sent it
+    r = c.post("/v1/workspaces/ws_1/extensions/spacesheep/uninstall", json={"nodes": ["loft"]}, headers=james)
+    assert r.status_code == 202 and r.json()["scope"] == ["studio"]
+    air = node_token(data, "air")
+    with stream_node(c, air, node="air", machine="air", kinds=kinds):
+        pass
+    assert ("air", "spacesheep") not in installs()
+    # removed everywhere: a node still running it (off when it was removed) doesn't put it back everywhere
+    r = c.post("/v1/workspaces/ws_1/extensions/resolve/uninstall", json={}, headers=james)
+    assert r.status_code == 202 and r.json()["scope"] == []
+    with stream_node(c, studio, node="studio", machine="studio", kinds=kinds, extensions=runs):
+        pass
+    assert scope("resolve") == []
+    # another workspace's node is sent none of this workspace's, and what it runs isn't adopted here
+    other_workspace(data)
+    acme = node_token(data, "acme-mac", workspace_id=2, person="olive")
+    acme_runs = [{"id": "blender", "version": "0.1.1", "state": "running"}]
+    with stream_node(c, acme, node="acme-mac", machine="acme-mac", kinds=kinds, extensions=acme_runs):
+        pass
+    assert not [i for i in installs() if i[0] == "acme-mac"] and scope("blender") == []
+    conn.close()
+
+
+def test_the_backfill_puts_what_nodes_ran_on_every_node(env):  # noqa: F811
+    """At core's start, what each node's last heartbeat said it runs, with no scope yet, is on every node: the
+    extensions installed before scopes (rota, Spacesheep, on mac-m4) follow to a new machine."""
+    from messageboard.server import db, ext_scope
+    from tests.test_extension_releases import other_workspace
+    from tests.test_node_adds_extensions import node_token
+
+    c, data = env["client"], env["data"]
+    james = app_token(data, "james", "iPhone")
+    studio = node_token(data, "studio")
+    c.put("/v1/workspaces/ws_1/extensions/linear", json={"kind": "mcp", "url": "https://mcp.linear.app/mcp"},
+          headers=james)
+    runs = [{"id": i, "state": "running"} for i in ("spacesheep", "blender", "linear", "not-in-the-catalogue")]
+    assert c.post("/v1/node/agent/heartbeat", json={"info": {"hostname": "studio", "extensions": runs}},
+                  headers=studio).status_code == 200
+    # another workspace's node runs Resolve: that's not this workspace's
+    other_workspace(data)
+    acme = node_token(data, "acme-mac", workspace_id=2, person="olive")
+    assert c.post("/v1/node/agent/heartbeat", json={"info": {"hostname": "acme-mac", "extensions": [
+        {"id": "resolve", "state": "running"}]}}, headers=acme).status_code == 200
+    conn = db.connect(data / "board.db")
+    try:
+        conn.execute("DELETE FROM extension_scopes")
+        assert ext_scope.backfill(conn) == 2
+        rows = conn.execute("SELECT workspace_id, extension, nodes FROM extension_scopes ORDER BY extension").fetchall()
+        assert [(r[0], r[1], db.loads(r[2], None)) for r in rows] == [(1, "blender", "all"), (1, "spacesheep", "all")]
+        assert ext_scope.backfill(conn) == 0        # once
+    finally:
+        conn.close()

@@ -454,7 +454,9 @@ def router(app, *, db_path, changes, principal_for_token) -> tuple[APIRouter, St
                 conn = db.connect(db_path)
                 try:
                     has = {e["id"] for e in node.extensions} | {c["id"] for c in node.clients or []}
-                    return ext_scope.connected(conn, workspace_id, node.machine, has)
+                    # one that drives an app goes where its last heartbeat said it's detected (none yet: on the next)
+                    return ext_scope.connected(conn, workspace_id, node.machine, has,
+                                               ext_scope.detected_on(conn, p.name))
                 finally:
                     conn.close()
             try:
