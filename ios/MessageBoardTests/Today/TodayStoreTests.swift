@@ -112,6 +112,57 @@ final class TodayStoreTests: XCTestCase {
         XCTAssertEqual(ring.detail, "1 question", "every one left is in the list: its line says what")
     }
 
+    /// Today's badge (MB-575; James, thread 649 [17188]): how many things its Waiting on you has, from the list core
+    /// makes that section and its ring of. Four waiting are three cards, a ring of 4 and a badge of 4; Done on a card
+    /// takes the badge down with the card and the ring; core's list moves it; none at 0, and none while your Today
+    /// leaves Waiting on you out.
+    func testTodaysBadgeCountsWhatsWaitingOnYou() async throws {
+        let needs = (1...4).map { i in
+            NeedsYouItem(kind: i == 1 ? "decision" : "question",
+                         message: Message(id: 800 + i, channelId: 3, threadId: 40 + i, author: nil, body: "@james which one, \(i)?",
+                                          kind: "message", meta: [:], createdAt: 1_000 + Double(i), editedAt: nil, deleted: false,
+                                          replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: ["james"]),
+                         thread: ThreadRef(id: 40 + i, title: "Thread \(i)"), channel: ChannelBrief(id: 3, name: "board-eng", kind: "channel"))
+        }
+        let core = FakeTodayCore(page: TodayFake.page(TodayStateBefore(needs: needs)))
+        let (store, model) = store(core)
+        XCTAssertEqual(model.todayWaiting, 0, "nothing's known to be waiting yet")
+        model.keepNeedsYou(needs)                        // as GET …/needs-you answers, or needs_you.changed brings
+        await store.load(model)
+        func shown() throws -> (cards: Int, ring: String) {
+            let page = try XCTUnwrap(store.shown)
+            let blocks = { (id: String) in PaneBlocks.decode(page.sections.first { $0.id == id }?.blocks ?? .array([])).blocks.first?.kind }
+            guard case .list(let items, _, _, _, _)? = blocks("needs_you") else { return (0, "no list") }
+            guard case .stack(let children, _, _)? = blocks("rings"), case .ring(let ring)? = children.first?.kind else { return (items.count, "no ring") }
+            return (items.count, ring.value)
+        }
+        let before = try shown()
+        XCTAssertEqual(before.cards, 3, "Waiting on you shows the first three")
+        XCTAssertEqual(before.ring, "4")
+        XCTAssertEqual(model.todayWaiting, 4, "every one waiting, as the ring counts them")
+
+        store.send("needs_you", .swipe(block: "needs_you", item: "post_801", action: "done"), model)
+        let after = try shown()
+        XCTAssertEqual(after.ring, "3")
+        XCTAssertEqual(model.todayWaiting, 3, "at once, with the card and the ring, before core's list comes")
+        XCTAssertEqual(model.needsYou, 3, "Needs you's badge too, as its own Done does")
+        await settle(store)
+
+        model.keepNeedsYou(Array(needs.suffix(1)))       // two answered elsewhere: core's list
+        XCTAssertEqual(model.todayWaiting, 1)
+        #if os(iOS)
+        XCTAssertEqual(model.badge(.today), 1, "the iPhone's tab and the iPad's row")
+        #endif
+        model.keepNeedsYou([])
+        XCTAssertEqual(model.todayWaiting, 0, "none at 0")
+
+        model.keepNeedsYou(needs)
+        model.config = AppConfig(version: 1, values: [AppConfig.todayKey: .array([.string("rings"), .string("todos")])])
+        XCTAssertEqual(model.todayWaiting, 0, "Today without Waiting on you has no badge")
+        model.config = AppConfig(version: 2, values: [AppConfig.todayKey: .array([.string("needs_you")])])
+        XCTAssertEqual(model.todayWaiting, 4)
+    }
+
     func testTodayUpdatedReadsJustTheSectionsItNames() async throws {
         let core = FakeTodayCore(page: page())
         let (store, model) = store(core)

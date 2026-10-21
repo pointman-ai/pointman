@@ -646,8 +646,12 @@ struct Sidebar: View {
     @ViewBuilder private func part(_ item: SidebarLayout.Item) -> some View {
         switch item {
         case .today:
-            Label("Today", systemImage: "sun.horizon")
-                .themedRow(SidebarRow.item(.today), selection: cursor)
+            HStack {                                  // red while its Waiting on you has something (MB-575)
+                Label("Today", systemImage: "sun.horizon")
+                Spacer(minLength: 4)
+                if model.todayWaiting > 0 { CountBadge(text: "\(model.todayWaiting)", tone: Tone.needsYou, label: "\(model.todayWaiting) waiting on you") }
+            }
+            .themedRow(SidebarRow.item(.today), selection: cursor)
         case .needsYou:
             panelRow(.list(.needsYou)) {          // red: it's waiting on you
                 Label(PanelList.needsYou.title, systemImage: PanelList.needsYou.symbol)

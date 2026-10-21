@@ -11,7 +11,7 @@ compile it.
 
 | Look | Means | Use |
 |---|---|---|
-| Red (`Tone.needsYou`) | needs you: mentions of you, what's waiting on you, failures | `CountBadge(unread:mentions:)` shows "@2"; the Needs you count; "Not sent" |
+| Red (`Tone.needsYou`) | needs you: mentions of you, what's waiting on you, failures | `CountBadge(unread:mentions:)` shows "@2"; the Needs you count, and Today's (MB-575); "Not sent" |
 | Accent (`Tone.new`, `Tone.working`) | new, or at work | `CountBadge` "3" or "3 new"; `UnreadDot`; links; agents working; the "N new" line |
 | Orange (`Tone.warm`) | a decision, or a run past its estimate | decision cards, "Recommended", "running long" |
 | Green (`Tone.done`) | done, or here now | answered decisions, ✅ result cards, agents online |
