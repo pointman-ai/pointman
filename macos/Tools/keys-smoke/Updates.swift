@@ -94,15 +94,28 @@ import SwiftUI
           asked != nil && notIt && window.attachedSheet == nil && !updater.prompting,
           "shown \(asked != nil), state \(updater.state), closed \(window.attachedSheet == nil)")
 
-    // Settings › General › Updates, drawn
+    // drawn as the download's build sees them, day and night: the prompt for a build that's ready, and Settings ›
+    // General › Updates (this build, signed ad hoc, draws its own "not the download" above)
     guard ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] != nil else { return }
-    let settings = NSWindow(contentRect: CGRect(x: -9000, y: 300, width: 620, height: 330), styleMask: [.titled], backing: .buffered, defer: false)
-    settings.isReleasedWhenClosed = false
-    settings.contentView = NSHostingView(rootView: Form { UpdatesSection() }.formStyle(.grouped).environment(model))
-    settings.orderFrontRegardless()
-    await settle(1.0)
-    await updateShot("update-settings", settings)
-    settings.orderOut(nil)
+    let downloaded = MacUpdater(running: "202610210520", bundle: put, team: MacUpdates.team)
+    downloaded.offer(release, app: staged)
+    let looks: [(String, NSAppearance.Name)] = [("day", .aqua), ("night", .darkAqua)]
+    for (look, appearance) in looks {
+        for (name, size, view) in [("update-prompt", CGSize(width: 460, height: 150), AnyView(UpdatePrompt(updater: downloaded))),
+                                   ("update-section", CGSize(width: 620, height: 260),
+                                    AnyView(Form { UpdatesSection(updater: downloaded) }.formStyle(.grouped).environment(model)))] {
+            let shown = NSWindow(contentRect: CGRect(x: -9000, y: 300, width: size.width, height: size.height),
+                                 styleMask: [.titled], backing: .buffered, defer: false)
+            shown.isReleasedWhenClosed = false
+            shown.appearance = NSAppearance(named: appearance)
+            shown.backgroundColor = .windowBackgroundColor
+            shown.contentView = NSHostingView(rootView: view)
+            shown.orderFrontRegardless()
+            await settle(1.6)                                    // past the prompt's arming, so its buttons draw on
+            await updateShot("\(name)-\(look)", shown)
+            shown.orderOut(nil)
+        }
+    }
 }
 
 /// A window's picture in KEYS_SMOKE_SHOTS, as `<name>.png`.

@@ -99,7 +99,7 @@ struct UpdatePrompt: View {
     }
 
     private var detail: String {
-        let running = updater.running ?? "unknown"
+        let have = updater.running.map { "You have \($0). " } ?? ""
         switch updater.state {
         case .idle, .checking:
             return "Looking at the download's newest build."
@@ -107,11 +107,11 @@ struct UpdatePrompt: View {
             return "\(Int64(r.size).formatted(.byteCount(style: .file))) from GitHub, then its checksum, signature and Gatekeeper are checked before it's offered."
         case .ready(let r, _):
             let built = r.built.map { "Built \($0.formatted(.dateTime.day().month().hour().minute())). " } ?? ""
-            return "\(built)You have \(running). Restart now to use it, or it goes in when you quit Pointman."
+            return "\(built)\(have)Restart now to use it, or it goes in when you quit Pointman."
         case .restarting:
             return "Pointman opens again in a moment, and this Mac's node starts again with it."
         case .upToDate:
-            return "You have \(running), the newest build of the download."
+            return "\(have)That's the newest build of the download."
         case .failed(let why):
             return "\(why) The Pointman you have stays as it is."
         case .notTheDownload(let why):
@@ -124,9 +124,13 @@ struct UpdatePrompt: View {
 /// build it runs, and how the last check went, with Check Now (or Restart Now, for a build that's ready).
 struct UpdatesSection: View {
     @Environment(AppModel.self) private var model
-    @State private var updater = MacUpdater.shared
+    @State private var updater: MacUpdater
     @State private var saving = false
     @State private var problem: String?
+
+    @MainActor init(updater: MacUpdater = .shared) {
+        _updater = State(initialValue: updater)
+    }
 
     var body: some View {
         let on = (model.config ?? AppConfig()).macUpdates
