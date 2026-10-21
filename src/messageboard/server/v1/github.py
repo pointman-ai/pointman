@@ -148,7 +148,8 @@ async def github_hook(request: Request):
         try:
             if event in ("installation", "installation_repositories"):
                 with core_db.transaction(c):
-                    github_app.on_installation(c, event, payload)
+                    if github.take(c, delivery):      # once: a repeated suspend mustn't undo a later unsuspend
+                        github_app.on_installation(c, event, payload)
                 return 0
             again = github.handled(c, delivery)
             if event == "release" and not again:      # an extension's release joins the catalogue (MB-37)
@@ -336,9 +337,10 @@ def install_links(request: Request, w: Workspace = Depends(workspace), p=Depends
 
 
 @router.get("/github/installed", response_class=HTMLResponse, include_in_schema=False)
-def installed(code: str = "", state: str = "", installation_id: int | None = None, setup_action: str = "",
-              c: sqlite3.Connection = Depends(conn)):
-    """Where GitHub sends someone back after installing the App (or signing in to connect it)."""
+def installed(request: Request, code: str = "", state: str = "", installation_id: int | None = None,
+              setup_action: str = "", link: str = "", c: sqlite3.Connection = Depends(conn)):
+    """Where GitHub sends someone back after installing the App (or signing in to connect it); with the shared
+    App, where api.pointman.ai sends them on to, with the installations it checked (`link`)."""
     if setup_action == "request":
         return _page(github_app.page("Asked for approval", "Your organisation's owners approve the install on GitHub; "
                                      "then start again from the board."))
@@ -346,7 +348,11 @@ def installed(code: str = "", state: str = "", installation_id: int | None = Non
         return _page(github_app.page("Installed on GitHub", "To connect it to the board, open Settings › "
                                      "Extensions › GitHub there and tap Connect.", ok=False), 400)
     try:
-        linked = github_app.finish_install(c, state=state, code=code, installation_id=installation_id)
+        if github_app.shared():
+            linked = github_app.finish_shared(c, state=state, link=link,
+                                              audience=request.app.state.ctx.base_url(request))
+        else:
+            linked = github_app.finish_install(c, state=state, code=code, installation_id=installation_id)
     except github_app.GitHubError as e:
         return _page(github_app.page("GitHub isn't connected", str(e), ok=False), e.status)
     accounts = ", ".join(x["account"] for x in linked)
@@ -377,6 +383,10 @@ def remove_installation(installation: str, w: Workspace = Depends(workspace), p=
                     (int(n) if prefix == "ghi" and n.isdigit() else -1, w.id)).fetchone()
     if row is None:
         raise not_found("installation")
+    try:
+        github_app.release(row["id"])          # the shared App's: freed on api.pointman.ai first
+    except github_app.GitHubError as e:
+        raise _error(e) from None
     with core_db.transaction(c):
         c.execute("DELETE FROM github_installations WHERE id = ?", (row["id"],))
         audit.by(c, p, "github.disconnected", installation, {"account": row["account"]}, w.id)

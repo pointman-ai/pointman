@@ -215,13 +215,20 @@ def handled(conn, delivery: str | None) -> bool:
                                            (delivery,)).fetchone() is not None
 
 
+def take(conn, delivery: str | None) -> bool:
+    """Keep a delivery's id: False when it was taken already (GitHub retries, and api.pointman.ai's forwards can
+    repeat one). One without an id is always new."""
+    if not delivery:
+        return True
+    conn.execute("DELETE FROM github_deliveries WHERE at < ?", (db.now() - KEEP_DELIVERIES,))
+    return conn.execute("INSERT INTO github_deliveries (id, at) VALUES (?, ?) ON CONFLICT DO NOTHING",
+                        (delivery, db.now())).rowcount != 0
+
+
 def deliver(conn, event: str, delivery: str | None, payload: dict) -> list[int]:
     """Post a verified delivery in every channel following its repo. Returns the posts made."""
-    if delivery:
-        conn.execute("DELETE FROM github_deliveries WHERE at < ?", (db.now() - KEEP_DELIVERIES,))
-        if conn.execute("INSERT INTO github_deliveries (id, at) VALUES (?, ?) ON CONFLICT DO NOTHING",
-                        (delivery, db.now())).rowcount == 0:
-            return []
+    if not take(conn, delivery):
+        return []
     repo = (payload.get("repository") or {}).get("full_name")
     if not repo:
         return []

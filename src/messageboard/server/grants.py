@@ -20,6 +20,8 @@ the grants and never hold a WorkOS secret.
   `remove` and no role, email or name, before it takes them out of the workspace there. Core takes that member out
   of the workspace and deletes every token of theirs (apps, nodes), so their devices stop at once. A grant is never
   a removal and a removal never a grant (`act`); each works once, from the same jtis.
+- **GitHub, shared** (MB-517): api.pointman.ai signs the installations someone may connect (`act` `github`) and
+  sends them back here with them (github_app.finish_shared).
 """
 
 from __future__ import annotations
@@ -133,6 +135,20 @@ def verify_role(token: str, iss: str, audience: str) -> dict:
         raise _invalid("that isn't a role change (act role)")
     if claims.get("role") not in ROLES:
         raise _invalid("a role change's role is owner, admin or member")
+    return claims
+
+
+def verify_github(token: str, iss: str, audience: str) -> dict:
+    """GitHub installations api.pointman.ai checked for someone connecting them here, with the shared App (MB-517;
+    github_app.finish_shared; see _checked): `act` is `github`, `sub` their GitHub user's id, and `installations`
+    each one's id, account, account_type, repos and suspended. Works once, as a grant does."""
+    claims = _checked(token, iss, audience)
+    if claims.get("act") != "github":
+        raise _invalid("that isn't a GitHub connection (act github)")
+    found = claims.get("installations")
+    if not isinstance(found, list) or not found or not all(
+            isinstance(i, dict) and isinstance(i.get("id"), int) and isinstance(i.get("account"), str) for i in found):
+        raise _invalid("a GitHub connection lists its installations, each with its id and account")
     return claims
 
 
