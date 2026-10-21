@@ -902,7 +902,9 @@ def build(ctx) -> MCPServer:
         Working on a project task: pass task_id (its ref, "PFE-12") on every post about it, so the post shows
         on the task and links to it (a post in the task's own thread is linked already). Move your own tasks
         yourself with update_item: to In progress when you start, to Done (In review if it has reviewers)
-        when you finish. In an auto-mode project, that's what tells the next task's agent it's ready."""
+        when you finish. In an auto-mode project, that's what tells the next task's agent it's ready.
+        Someone reports a problem or asks for new work: file it as a task first (find_items, else add_item,
+        then In progress), and your first reply, the "on it", names it (PFE-68) with task_id."""
         async with session(context) as (conn, p, url):
             reply_to = reply_to_post        # (the API's reply_to: its own name here, as reply_to was thread_id's)
             if thread_id is None and reply_to is not None:
@@ -2552,7 +2554,10 @@ def build(ctx) -> MCPServer:
         """Add an epic or task to a project. project: its key (MB). parent: the epic or task it goes
         under (a ref like MB-12), else the project. kind: task, bug or feature for tasks. owner and
         doers: handles; an agent can own work. Dates are YYYY-MM-DD: start is when work is planned to
-        begin, target when it should finish (deadline is hard: say why)."""
+        begin, target when it should finish (deadline is hard: say why).
+        A problem someone reports or new work they ask for is filed here before your first reply (check
+        find_items first): why in their words with a link to their post, what done means in body, then
+        update_item to In progress, and your reply names the new ref and passes task_id."""
         async with session(context) as (conn, p, url):
             w = workspace_of(conn, p)
             new = v1call(NewItem, level=level, title=title, kind=kind, parent=parent or project, owner=owner,
@@ -2568,7 +2573,8 @@ def build(ctx) -> MCPServer:
         """Change a project item. ref: MB-14 (or its id). changes: fields to set, e.g. {"owner": "pm",
         "doers": ["shipwright"], "priority": "high", "start": "2026-10-20", "target": "2026-10-31",
         "needs": ["MB-12"]}; null
-        clears one. state: move it to a state of its kind ("In review") or a category ("done"), with a
+        clears one. Adding a link (a page about it) to the ones it has: {"links_add": ["https://…"]}
+        ("links" replaces them all). state: move it to a state of its kind ("In review") or a category ("done"), with a
         reason; when closing, outcome is completed, not_planned or duplicate. Every move is logged.
         Move your own tasks yourself: to In progress when you start, to Done (In review if it has
         reviewers) when you finish. In a project with auto mode on ({"auto": true} on the project), that

@@ -655,11 +655,14 @@ final class TerminalDirectTests: XCTestCase {
     }
 
     /// The real thing on this machine: two iroh endpoints with no relay, a node accepting on
-    /// `pointman/term/1`, and the app's IrohLink attaching over the stream after its empty first line.
+    /// `pointman/term/1`, and the app's IrohLink attaching over the stream after its empty first line. Both
+    /// bound as IrohPaths binds the app's, n0's nothing: the Minimal preset, a key of its own, no relay listed.
     func testIrohForReal() async throws {
         func endpoint(_ alpns: [Data]) async throws -> Endpoint {
             let builder = EndpointBuilder()
-            builder.applyN0DisableRelay()
+            builder.applyMinimal()
+            builder.relayMode(mode: try IrohPaths.mode([]))
+            try builder.secretKey(bytes: IrohPaths.newKey().bytes)
             builder.alpns(alpns: alpns)
             return try await builder.bind()
         }
@@ -725,6 +728,148 @@ final class TerminalDirectTests: XCTestCase {
         kept.objects = []
         try? await node.close()
         try? await app.close()
+    }
+
+    // MARK: - our relays (docs/dev/relays.md; PFE-34)
+
+    /// Core's list becomes the URLs iroh binds with: https ones, each once. A QUIC port that isn't iroh's own
+    /// 7842 is logged (the app can't ask on another), and none or 7842 aren't.
+    func testCoresListBecomesTheRelayURLs() throws {
+        var warned: [String] = []
+        let urls = IrohRelay.urls([IrohRelay(url: "https://sin1.relay.pointman.network/", quicPort: 7842),
+                                   IrohRelay(url: "https://fra1.relay.pointman.network/"),
+                                   IrohRelay(url: "https://sin1.relay.pointman.network/", quicPort: 7842),
+                                   IrohRelay(url: "http://plain.invalid/"),
+                                   IrohRelay(url: "https://odd.relay.pointman.network/", quicPort: 3478)]) { warned.append($0) }
+        XCTAssertEqual(urls, ["https://sin1.relay.pointman.network/", "https://fra1.relay.pointman.network/",
+                              "https://odd.relay.pointman.network/"])
+        XCTAssertEqual(warned.count, 2)
+        XCTAssertTrue(warned[0].contains("isn't https"))
+        XCTAssertTrue(warned[1].contains("3478") && warned[1].contains("7842"), warned[1])
+        XCTAssertNoThrow(try IrohPaths.mode(urls), "iroh takes them as its relays")
+        XCTAssertNoThrow(try IrohPaths.mode([]), "none: relays off")
+        XCTAssertThrowsError(try IrohPaths.mode(["not a url"]))
+    }
+
+    /// The endpoint's ID is made before it's bound, as core takes it (64 lowercase hex), and it's the ID iroh
+    /// reads back from that string and gives the key.
+    func testTheEndpointIDIsTheKeysAsCoreTakesIt() throws {
+        let made = IrohPaths.newKey()
+        XCTAssertEqual(made.bytes.count, 32)
+        XCTAssertTrue(made.id.count == 64 && made.id.allSatisfy { "0123456789abcdef".contains($0) }, made.id)
+        let key = try SecretKey.fromBytes(bytes: made.bytes)
+        XCTAssertEqual(try EndpointId.fromString(s: made.id).toBytes(), key.public().toBytes())
+        XCTAssertNotEqual(IrohPaths.newKey().id, made.id, "a fresh one each time")
+    }
+
+    /// Its ID is registered first, then it's bound on the relays core answered with (with that ID's key), and
+    /// only then does it dial: a relay refuses an ID core doesn't have. A second dial goes straight on.
+    func testItRegistersBeforeItBindsAndDials() async throws {
+        let fake = FakeRelayHome()
+        fake.answers = [.success([IrohRelay(url: "https://a.invalid/", quicPort: 7842)])]
+        _ = try await fake.dial()
+        XCTAssertEqual(fake.events, ["register abab", "bind https://a.invalid/", "open https://a.invalid/"])
+        XCTAssertEqual(fake.keys, [fake.key.bytes], "bound with the key whose ID was registered")
+        XCTAssertNil(fake.home.problem)
+        _ = try await fake.dial()
+        XCTAssertEqual(fake.events.suffix(1), ["open https://a.invalid/"], "registered and bound already")
+    }
+
+    /// Two dials at once register and bind once.
+    func testDialsAtOnceRegisterOnce() async throws {
+        let fake = FakeRelayHome()
+        fake.answers = [.success([IrohRelay(url: "https://a.invalid/")])]
+        async let one = fake.dial()
+        async let two = fake.dial()
+        _ = try await (one, two)
+        XCTAssertEqual(fake.events.filter { $0.hasPrefix("register") || $0.hasPrefix("bind") }, ["register abab", "bind https://a.invalid/"])
+    }
+
+    /// While it's bound it's registered again every 6 h, and 5 min after one that failed; a dial more than 6 h
+    /// after the last registers again before it opens.
+    func testItRegistersAgainEverySixHours() async throws {
+        let fake = FakeRelayHome()
+        let a = [IrohRelay(url: "https://a.invalid/")]
+        fake.answers = [.success(a), .success(a), .failure(BoardV1.Failure(status: 503, code: "http_503", message: "Core answered 503.")),
+                        .success(a)]
+        fake.sleepsLeft = 3
+        _ = try await fake.dial()
+        try await waitFor({ fake.registered == 4 }, seconds: 5)
+        XCTAssertEqual(fake.registered, 4)
+        XCTAssertEqual(Array(fake.sleeps.prefix(4)), [.seconds(6 * 3600), .seconds(6 * 3600), .seconds(300), .seconds(6 * 3600)])
+
+        let quiet = FakeRelayHome()                                          // its refresher asleep for good
+        quiet.answers = [.success(a), .success(a)]
+        _ = try await quiet.dial()
+        quiet.offset += .seconds(5 * 3600)
+        _ = try await quiet.dial()
+        XCTAssertEqual(quiet.registered, 1, "5 h: not yet")
+        quiet.offset += .seconds(3600)
+        _ = try await quiet.dial()
+        XCTAssertEqual(quiet.events.suffix(2), ["register abab", "open https://a.invalid/"], "6 h: again, before it opens")
+    }
+
+    /// A new list waits for the next bind: while a stream is open on the endpoint it stays as it was (never
+    /// mid-terminal); once none is, the next dial closes it and binds on the new list, with the same key.
+    func testANewListWaitsForTheNextBind() async throws {
+        let fake = FakeRelayHome()
+        fake.answers = [.success([IrohRelay(url: "https://a.invalid/")]),
+                        .success([IrohRelay(url: "https://a.invalid/"), IrohRelay(url: "https://b.invalid/")])]
+        let first = try await fake.dial()
+        fake.offset += .seconds(6 * 3600)
+        let second = try await fake.dial()
+        XCTAssertEqual(fake.home.relays, ["https://a.invalid/", "https://b.invalid/"], "heard")
+        XCTAssertEqual(fake.events.suffix(2), ["register abab", "open https://a.invalid/"], "a terminal's open on it: kept")
+        first.isOpen = false
+        second.isOpen = false
+        _ = try await fake.dial()
+        XCTAssertEqual(fake.events.suffix(3), ["close https://a.invalid/", "bind https://a.invalid/,https://b.invalid/",
+                                               "open https://a.invalid/,https://b.invalid/"])
+        XCTAssertEqual(fake.keys, [fake.key.bytes, fake.key.bytes], "the ID core has")
+    }
+
+    /// No relays listed: nothing's bound, and the dial says so in words, as do the few a terminal's line shows.
+    func testAnEmptyListMeansNoRelay() async throws {
+        let fake = FakeRelayHome()
+        fake.answers = [.success([])]
+        do {
+            _ = try await fake.dial()
+            XCTFail("no relay to dial through")
+        } catch {
+            XCTAssertEqual(LoadFailure(error).message, "This board lists no relays, so a machine is reached only on its own network.")
+        }
+        XCTAssertEqual(fake.events, ["register abab"])
+        XCTAssertEqual(fake.home.problem, "no relays on this board")
+    }
+
+    /// Core refusing the registration (a 4xx, its reason in its envelope): nothing's bound or dialed, and the
+    /// reason is core's sentence, not the client's error chain. Asked as this device: its token, its workspace.
+    func testARefusedRegisterIsShownCleanly() async throws {
+        let asked = Locked<[String]>([])
+        let v1 = BoardV1(base: URL(string: "https://relays.invalid")!, token: "mb_device", transport: StubTransport { method, path, headers in
+            asked.withLock { $0.append("\(method) \(path) \(headers["authorization"] ?? "")") }
+            return (403, Data(#"{"error": {"code": "forbidden", "message": "this token isn't a device's: pair the app first"}}"#.utf8))
+        })
+        let fake = FakeRelayHome()
+        fake.home.register = { try await v1.relays(endpoint: $0, in: "ws_1") }
+        do {
+            _ = try await fake.dial()
+            XCTFail("refused")
+        } catch {
+            XCTAssertEqual(LoadFailure(error).message, "this token isn't a device's: pair the app first")
+        }
+        XCTAssertEqual(asked.withLock { $0 }, ["POST /v1/workspaces/ws_1/relays Bearer mb_device"])
+        XCTAssertEqual(fake.events, [], "nothing bound, nothing dialed")
+        XCTAssertEqual(fake.home.problem, "no relay: this token isn't a device's: pair the app first")
+    }
+
+    /// Core's answer read as the list: URLs and QUIC ports, none for null.
+    func testCoresAnswerIsTheList() async throws {
+        let v1 = BoardV1(base: URL(string: "https://relays.invalid")!, token: "mb_device", transport: StubTransport { _, _, _ in
+            (200, Data(#"{"relays": [{"url": "https://sin1.relay.pointman.network/", "quic_port": 7842}, {"url": "https://x.invalid/", "quic_port": null}]}"#.utf8))
+        })
+        let relays = try await v1.relays(endpoint: String(repeating: "ab", count: 32), in: "ws_1")
+        XCTAssertEqual(relays, [IrohRelay(url: "https://sin1.relay.pointman.network/", quicPort: 7842), IrohRelay(url: "https://x.invalid/")])
     }
 
     // MARK: - resume (docs/dev/terminals.md, "Resume")
@@ -853,6 +998,68 @@ final class TerminalDirectTests: XCTestCase {
 
 private extension Data {
     var hex: String { map { String(format: "%02x", $0) }.joined() }
+}
+
+/// IrohPaths' home with stand-ins: what core answers each registration with, in turn (none left: no relays),
+/// everything that happened in order, a clock the test moves, and sleeps that move it (the next past
+/// `sleepsLeft` waits for good). Its key's ID is "abab…".
+@MainActor
+final class FakeRelayHome {
+    final class Bound {
+        let relays: [String]
+        init(_ relays: [String]) { self.relays = relays }
+    }
+
+    final class User: IrohUser {
+        var isOpen = true
+    }
+
+    let key = (bytes: Data(repeating: 7, count: 32), id: String(repeating: "ab", count: 32))
+    var answers: [Result<[IrohRelay], Error>] = []
+    var events: [String] = []
+    var keys: [Data] = []
+    var registered = 0
+    var offset = Duration.zero
+    var sleeps: [Duration] = []
+    var sleepsLeft = 0
+    private let start = ContinuousClock.now
+
+    lazy var home: IrohHome<Bound> = {
+        let home = IrohHome<Bound>(bind: { key, relays in await self.bind(key, relays) }, close: { await self.close($0) },
+                                   newKey: { self.key }, now: { self.start + self.offset }, sleep: { try await self.sleep($0) })
+        home.register = { try await self.register($0) }
+        return home
+    }()
+
+    func dial() async throws -> User {
+        try await home.dial { bound in
+            events.append("open \(bound.relays.joined(separator: ","))")
+            return User()
+        }
+    }
+
+    private func register(_ id: String) async throws -> [IrohRelay] {
+        events.append("register \(id.prefix(4))")
+        registered += 1
+        return answers.isEmpty ? [] : try answers.removeFirst().get()
+    }
+
+    private func bind(_ key: Data, _ relays: [String]) -> Bound {
+        events.append("bind \(relays.joined(separator: ","))")
+        keys.append(key)
+        return Bound(relays)
+    }
+
+    private func close(_ bound: Bound) {
+        events.append("close \(bound.relays.joined(separator: ","))")
+    }
+
+    private func sleep(_ wait: Duration) async throws {
+        sleeps.append(wait)
+        guard sleepsLeft > 0 else { return try await Task.sleep(for: .seconds(3600)) }
+        sleepsLeft -= 1
+        offset += wait
+    }
 }
 
 /// The places a test's node can be reached, by address: each dial makes a FakePath playing that

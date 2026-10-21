@@ -513,7 +513,9 @@ final class VideoFeed {
     /// Its header (James, #extensions [11637]): "direct" or "via relay", the frames a second and how old the
     /// newest is; else how the path's going.
     var line: String {
-        guard let path else { return noPath ? "No direct path to \(machine)" : "connecting…" }
+        guard let path else {
+            return noPath ? ["No direct path to \(machine)", IrohPaths.home.problem].compactMap { $0 }.joined(separator: " · ") : "connecting…"
+        }
         var parts = [path == .relayed ? "via relay" : "direct", "\(rate.fps) fps"]
         if let age = rate.age { parts.append(Self.age(age)) }
         return parts.joined(separator: " · ")
@@ -598,6 +600,7 @@ extension AppModel {
     private func openVideoPane(_ r: PaneRequest, api: API) async throws -> PaneOpened {
         let v1 = BoardV1(api)
         guard let ws = try await workspaceID(v1) else { throw TerminalProblem("Couldn't find the workspace.") }
+        IrohPaths.registering(v1, ws: ws)                      // away from home: our relays, as this device
         guard let machine = r.machine ?? ExtensionPanes.machine(for: r.ext) else {
             throw TerminalProblem("No machine runs the \(r.ext) extension now.")
         }

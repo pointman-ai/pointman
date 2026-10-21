@@ -49,6 +49,7 @@ mod proto;
 mod questions;
 mod register;
 mod relay;
+mod relays;
 mod reports;
 mod restarts;
 mod reveal;
@@ -707,8 +708,8 @@ struct RunArgs {
     /// agent.toml's `[terminals] direct_port`]
     #[arg(long, hide = true)]
     direct_listen: Option<String>,
-    /// Terminals' iroh endpoint: off, n0 (n0's relays), or only on an address with no relay (tests)
-    /// [default: n0, unless agent.toml's `[terminals] iroh` is false]
+    /// The node's iroh endpoint: off, relays (our relays, core's list), or only on an address with no relay (tests)
+    /// [default: relays, unless agent.toml's `[terminals] iroh` is false]
     #[arg(long, hide = true)]
     iroh: Option<String>,
     /// Send the machine's heartbeat, its open Claude Code sessions and its metrics, as the Python node
@@ -763,15 +764,22 @@ struct BenchArgs {
 
 #[derive(Args)]
 struct XferBenchArgs {
-    /// offer or fetch
-    #[arg(value_parser = ["offer", "fetch"])]
+    /// offer, fetch, or id (the endpoint ID --key gives, to be let through a relay)
+    #[arg(value_parser = ["offer", "fetch", "id"])]
     what: String,
     /// offer: the file; fetch: the JSON line offer printed
+    #[arg(default_value = "")]
     given: String,
+    /// The endpoint's key, made if it isn't there [default: a new one each time]
+    #[arg(long)]
+    key: Option<PathBuf>,
+    /// A relay to go through (repeat for more) [default: none: direct paths only]
+    #[arg(long)]
+    relay: Vec<String>,
     /// fetch: where it goes
     #[arg(long, default_value = ".")]
     into: PathBuf,
-    /// Only this address, no relay (127.0.0.1:0 for two on one machine) [default: n0's relays, as the node]
+    /// Only this address, no relay (127.0.0.1:0 for two on one machine) [default: the --relay list, as the node takes core's]
     #[arg(long)]
     local: Option<std::net::SocketAddr>,
     /// fetch: connections at once
@@ -783,7 +791,7 @@ struct XferBenchArgs {
     /// fetch: the chunk, in MiB
     #[arg(long, default_value_t = deliveries::CHUNK >> 20)]
     chunk_mb: u64,
-    /// fetch: take n0's relay too, when there's no direct path (the jobs go by the board instead)
+    /// fetch: take a relay too, when there's no direct path (the jobs go by the board instead)
     #[arg(long)]
     any_path: bool,
 }
@@ -1066,7 +1074,8 @@ fn main() -> Result<()> {
         }
         Cmd::XferBench(a) => {
             logging(LevelFilter::INFO);
-            let mode = a.local.map(irohpaths::Mode::Local).unwrap_or(irohpaths::Mode::N0);
+            let listed = a.relay.iter().map(|u| relays::Relay { url: u.clone(), quic_port: Some(7842) }).collect();
+            let mode = a.local.map(irohpaths::Mode::Local).unwrap_or(irohpaths::Mode::Relays(relays::Relays::new(listed)));
             let tuning = deliveries::Tuning {
                 lanes: a.lanes.max(1),
                 each: a.each.max(1),
@@ -1074,7 +1083,7 @@ fn main() -> Result<()> {
                 direct_within: (!a.any_path).then_some(deliveries::DIRECT_WITHIN),
                 ..Default::default()
             };
-            runtime()?.block_on(deliveries::bench(&a.what, &a.given, &a.into, mode, tuning))
+            runtime()?.block_on(deliveries::bench(&a.what, &a.given, &a.into, mode, tuning, a.key.as_deref()))
         }
         Cmd::Bench(a) => {
             logging(LevelFilter::WARN);
@@ -1120,11 +1129,13 @@ async fn run(a: RunArgs) -> Result<()> {
         Some(addr) => (Some(anyhow::Context::with_context(addr.parse(), || format!("--direct-listen {addr}"))?), 0),
         None => (None, config::direct_port(a.config.as_deref())),
     };
+    // our relays, as core lists them, taken up by the node's iroh endpoint as they change (relays.rs)
+    let relay_list = relays::Relays::new(Vec::new());
     let iroh_mode = match a.iroh.as_deref() {
         Some("off") => irohpaths::Mode::Off,
-        Some("n0") => irohpaths::Mode::N0,
+        Some("relays") => irohpaths::Mode::Relays(relay_list.clone()),
         Some(addr) => irohpaths::Mode::Local(anyhow::Context::with_context(addr.parse(), || format!("--iroh {addr}"))?),
-        None if config::iroh(a.config.as_deref()) => irohpaths::Mode::N0,
+        None if config::iroh(a.config.as_deref()) => irohpaths::Mode::Relays(relay_list.clone()),
         None => irohpaths::Mode::Off,
     };
     let agent_config = a.config.as_ref().map(|p| config::expand(p)).unwrap_or_else(config::default_config_path);
@@ -1198,6 +1209,13 @@ async fn run(a: RunArgs) -> Result<()> {
     sessions.adopt().await;
 
     let stream = stream::Stream::new(offer);
+    if matches!(iroh_mode, irohpaths::Mode::Relays(_)) {
+        // its endpoint registered with core for this machine, so our relays let it through, now and every 6 h
+        match irohpaths::key(&irohpaths::key_file()) {
+            Ok(k) => drop(relay_list.follow(stream.clone(), k.public().to_string())),
+            Err(e) => warn!("relays: {e}; the node's iroh endpoint goes without our relays"),
+        }
+    }
     // Needs you records, from its agents' sessions (status.rs) and its shells' OSC 7501 (terminals.rs), to core
     // as the node's whole set (needs.rs)
     let needs = needs::Needs::new(link.machine.clone(), stream.clone());

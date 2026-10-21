@@ -100,3 +100,26 @@ def test_edit_project_drops_read_projects_header(env):
     assert not err
     again, _ = call(c, scene, "read_project", key="SR")
     assert again.count("· revision") == 1 and 'title = "Semantic Router"' in again
+
+
+def test_links_add_and_remove_change_some_of_an_items_links(env):
+    """thread 6914 [16484]: links_add adds to the links an item has (one it has already skipped), links_remove
+    takes some off, in one go, so agents adding their pages to a task never drop each other's; links replaces
+    them all, and the two together are refused."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    assert c.post(f"{BASE}/items", json={"level": "project", "title": "Message Board", "key": "MB",
+                                         "owner": "james"}, headers=james).status_code == 201
+    text, err = call(c, scene, "add_item", project="MB", title="Pages", owner="@scene")
+    assert not err and "MB-1" in text
+    links = lambda: c.get(f"{BASE}/items/MB-1", headers=james).json()["links"]  # noqa: E731
+    a, b, d = "https://github.com/pointman-ai/pointman/pull/1", "https://spacesheep.dev/@james/b", "https://x.dev/d"
+    assert c.patch(f"{BASE}/items/MB-1", json={"links": [a]}, headers=james).status_code == 200
+    r = c.patch(f"{BASE}/items/MB-1", json={"links_add": [b, a]}, headers=james)
+    assert r.status_code == 200 and r.json()["links"] == [a, b], r.text
+    text, err = call(c, scene, "update_item", ref="MB-1", changes={"links_add": [d]})
+    assert not err, text
+    assert links() == [a, b, d]
+    assert c.patch(f"{BASE}/items/MB-1", json={"links_remove": [a]}, headers=james).json()["links"] == [b, d]
+    r = c.patch(f"{BASE}/items/MB-1", json={"links": [a], "links_add": [b]}, headers=james)
+    assert r.status_code == 400 and "one or the other" in r.json()["error"]["message"]
+    assert links() == [b, d], "nothing changed"
