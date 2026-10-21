@@ -68,8 +68,9 @@ struct BoardView: View {
     }
 }
 
-/// The board's search, while the search field is in use: filter chips, then the threads that
-/// matched, best first, each opening at its matching post (Mail's search), and files by name.
+/// The board's search, while the search field is in use: filter chips, the tasks that matched (a ref typed whole first,
+/// each opening its card), then the threads that matched, best first, each opening at its matching post (Mail's search),
+/// and files by name.
 struct BoardSearchView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.isSearching) private var isSearching
@@ -84,18 +85,31 @@ struct BoardSearchView: View {
     var body: some View {
         if isSearching || !asked.isEmpty {
             let hits = results.map(BoardSearch.hits) ?? []
+            let tasks = results?.tasks ?? []
             let words = BoardSearch.words(shownFor)
             List {
                 SearchChips(query: $query, members: model.members, channels: model.channels, me: model.me)
                     .listRowInsets(EdgeInsets()).listRowSeparator(.hidden)
                 if asked.isEmpty {
-                    Text("Posts, thread titles and files. Narrow it with a chip, or type a filter: from:@name, in:#channel, after:2026-10-01.")
+                    Text("Posts, thread titles, files and tasks (a ref like MB-12 finds its task). Narrow it with a chip, or type a filter: from:@name, in:#channel, after:2026-10-01.")
                         .font(.subheadline).foregroundStyle(.secondary)
                         .listRowSeparator(.hidden)
                 } else if let failure, results == nil {
                     LoadFailedView(failure: failure) { await search(asked) }
                         .listRowSeparator(.hidden)
                 } else {
+                    if !tasks.isEmpty {
+                        Section {
+                            ForEach(tasks, id: \.self) { task in       // in core's order: a ref typed whole, its task first
+                                RouteLink(route: task.route, from: .search, query: shownFor) {      // its card, as a tapped ref
+                                    SearchTaskRow(task: task, words: words)
+                                }
+                                .listRowBackground(Color.clear)
+                            }
+                        } header: {
+                            Text(tasks.count == 1 ? "1 task" : "\(tasks.count) tasks")
+                        }
+                    }
                     if !hits.isEmpty {
                         Section {
                             ForEach(hits, id: \.self) { hit in          // by value: thread 1 and file 1 were one row (as on the Mac)
@@ -123,7 +137,7 @@ struct BoardSearchView: View {
             .lookSky()
             .overlay {
                 if !asked.isEmpty, failure == nil, let results, results.messages.isEmpty, results.assets.isEmpty,
-                   shownFor == asked {
+                   (results.tasks ?? []).isEmpty, shownFor == asked {
                     ContentUnavailableView.search(text: BoardSearch.text(asked).isEmpty ? asked : BoardSearch.text(asked))
                 } else if !asked.isEmpty, results == nil, failure == nil, slow {
                     LoadingView()

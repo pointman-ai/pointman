@@ -11311,13 +11311,15 @@ extension Components {
                 case seals
             }
         }
-        /// Posts that match, best first, the threads they're in, in the same order, and files whose
-        /// name or path matches the words.
+        /// Posts that match, best first, the threads they're in, in the same order, files whose
+        /// name or path matches the words, and tasks that match by words (a ref typed whole, AGC-16, first).
         ///
         /// - Remark: Generated from `#/components/schemas/SearchOut`.
         internal struct SearchOut: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/SearchOut/files`.
             internal var files: [Components.Schemas.FileOut]?
+            /// - Remark: Generated from `#/components/schemas/SearchOut/items`.
+            internal var items: [Components.Schemas.ItemOut]?
             /// - Remark: Generated from `#/components/schemas/SearchOut/posts`.
             internal var posts: [Components.Schemas.PostOut]
             /// - Remark: Generated from `#/components/schemas/SearchOut/threads`.
@@ -11326,19 +11328,23 @@ extension Components {
             ///
             /// - Parameters:
             ///   - files:
+            ///   - items:
             ///   - posts:
             ///   - threads:
             internal init(
                 files: [Components.Schemas.FileOut]? = nil,
+                items: [Components.Schemas.ItemOut]? = nil,
                 posts: [Components.Schemas.PostOut],
                 threads: [Components.Schemas.ThreadOut]
             ) {
                 self.files = files
+                self.items = items
                 self.posts = posts
                 self.threads = threads
             }
             internal enum CodingKeys: String, CodingKey {
                 case files
+                case items
                 case posts
                 case threads
             }

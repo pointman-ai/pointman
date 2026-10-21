@@ -531,8 +531,8 @@ func keepMarked(_ px: WindowPixels, _ dots: [(NSPoint, CGColor)], _ place: Strin
     @Sendable func thread(_ id: Int) -> String {
         #"{"id": "thr_\#(id)", "channel": "ch_3", "title": "Thread \#(id - 100)", "created_at": "2026-10-19T13:00:00Z", "replies": 1}"#
     }
-    let found = #"{"posts": [\#((100..<104).map { post($0 * 10, $0) }.joined(separator: ", "))], "threads": [\#((100..<104).map(thread).joined(separator: ", "))], "files": []}"#
     let card = #"{"id": "item_12", "ref": "PFE-12", "level": "task", "kind": "feature", "title": "Ship the Singapore relay", "state": "In progress", "category": "active", "owner": "configurate", "project": "PFE", "rank": "a", "ready": true, "revision": 4, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:20:00Z", "post_count": 2}"#
+    let found = #"{"posts": [\#((100..<104).map { post($0 * 10, $0) }.joined(separator: ", "))], "threads": [\#((100..<104).map(thread).joined(separator: ", "))], "files": [], "items": [\#(card)]}"#
     let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"}"#
     BoardV1.answer(api, with: ClickStub { method, path in
         if path.hasSuffix("/me") {
@@ -550,7 +550,7 @@ func keepMarked(_ px: WindowPixels, _ dots: [(NSPoint, CGColor)], _ place: Strin
     })
 }
 
-/// Search's threads (SearchHitRow, a button in a list): a click opens its thread.
+/// Search's task and threads (SearchTaskRow and SearchHitRow, buttons in a list): a click opens the task's card, or the thread.
 @MainActor func searchClicks(model: AppModel, nav: Navigator, window: SmokeWindow) async -> [CardClick] {
     guard let api = model.api else { check("clicks: an API", false); return [] }
     answerClicks(api)
@@ -567,10 +567,16 @@ func keepMarked(_ px: WindowPixels, _ dots: [(NSPoint, CGColor)], _ place: Strin
     }
     // "4 threads" above them, then the four, best first (their order is search's): a click opens one of them
     let above = list.numberOfRows - 4
-    return await clickRows("a search result", list, rows: (0..<4).map { above + $0 }, window: window, skip: 40, line: 0,
-                           reset: { nav.thread = nil }) { _ in
+    let threads = await clickRows("a search result", list, rows: (0..<4).map { above + $0 }, window: window, skip: 40, line: 0,
+                                  reset: { nav.thread = nil }) { _ in
         ((100..<104).contains(nav.thread ?? 0), "thread \(nav.thread.map(String.init) ?? "none")")
     }
+    // "1 task" above it, at the top (thread 9495): a click on its words, then its padding, opens its card over the thread
+    let tasks = await clickRows("a search task", list, rows: [1, 1], window: window, skip: 0, line: 0, reset: { nav.detailPath = [] }) { _ in
+        (nav.detailPath == [.item("PFE-12")], "path \(nav.detailPath)")
+    }
+    nav.detailPath = []
+    return threads + tasks
 }
 
 /// A project's card (ProjectCard): drawn as its board's column draws one (ProjectBoard.swift), a button that drags and
