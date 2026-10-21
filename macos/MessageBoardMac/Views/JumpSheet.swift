@@ -1,8 +1,9 @@
 import SwiftUI
 
-// ⌘K, Slack's switcher: type part of a channel, thread, person or action; ↑↓ pick, Return goes,
-// Esc closes. Channels, people and actions are matched here; threads come from the board's search,
-// each opening at its matching post, narrowed by the filter chips under the field (Support/Search.swift).
+// ⌘K, Slack's switcher: type part of a channel, thread, person or action, or a task's ref; ↑↓ pick, Return goes,
+// Esc closes. Channels, people and actions are matched here; tasks and threads come from the board's search, a task
+// opening its card and a thread at its matching post, narrowed by the filter chips under the field (Support/Search.swift).
+// A ref typed whole (AGC-16) puts its task first of all (loupe, thread 9495 [16850]).
 // ⌘/ (or ? in a list) shows every key.
 
 struct JumpItem: Identifiable, Hashable {
@@ -10,6 +11,7 @@ struct JumpItem: Identifiable, Hashable {
         case inbox
         case channel(Int)
         case thread(Int, channel: Int?, focus: Int?)
+        case task(PostTask)
         case profile(String)
         case action(JumpAction)
         case search(String)
@@ -26,6 +28,8 @@ struct JumpItem: Identifiable, Hashable {
     var icon = "number"
     var member: Member? = nil
     var excerpt: Excerpt? = nil
+    /// a task from the search: drawn as its chip says it (its state's dot, its ref, its state)
+    var task: PostTask? = nil
     let target: Target
 }
 
@@ -118,12 +122,15 @@ enum Jump {
             .map(\.element.1).prefix(8).map { $0 }
     }
 
-    /// The board's search for what's typed: the threads that matched, best first, each with the
-    /// words of its best post and opening there.
+    /// The board's search for what's typed: the tasks that matched, in core's order, each opening its card, then the
+    /// threads, best first, each with the words of its best post and opening there.
     static func remote(_ results: SearchResults, query: String, channels: [Channel], me: Int?) -> [JumpItem] {
         func board(_ id: Int) -> String { channels.first { $0.id == id }?.title ?? "" }
         let words = BoardSearch.words(query)
-        return BoardSearch.hits(results).prefix(8).map { hit in
+        let tasks = (results.tasks ?? []).map { t in
+            JumpItem(id: "task-\(t.id)", title: t.title, detail: t.state, icon: "checklist", task: t, target: .task(t))
+        }
+        return tasks + BoardSearch.hits(results).prefix(8).map { hit in
             let matches = hit.matches > 1 ? " · \(hit.matches) posts" : ""
             return JumpItem(id: "thread-\(hit.thread)", title: hit.title, detail: "\(board(hit.channelId)) · thread \(hit.thread)\(matches)",
                             icon: "text.bubble", member: hit.post?.author,
@@ -134,10 +141,20 @@ enum Jump {
         }
     }
 
+    /// What the sheet lists: what the Mac has, then the board's tasks and threads as search has them; a task whose ref is
+    /// what's typed, whole (AGC-16, any case), comes first of all (loupe, thread 9495 [16850]).
+    static func merged(_ local: [JumpItem], _ remote: [JumpItem], query: String) -> [JumpItem] {
+        let seen = Set(local.map(\.id))
+        let found = remote.filter { !seen.contains($0.id) }
+        let typed = query.trimmingCharacters(in: .whitespaces)
+        let named = found.filter { $0.task?.ref?.caseInsensitiveCompare(typed) == .orderedSame }
+        return named + local + found.filter { !named.contains($0) }
+    }
+
     /// The last row while searching: every result, files too, in the sidebar's search (⌘F).
     static func everything(_ query: String) -> JumpItem {
         JumpItem(id: "search-all", title: "Every result for “\(query.trimmingCharacters(in: .whitespaces))”",
-                 detail: "Threads and files", icon: "magnifyingglass", target: .search(query))
+                 detail: "Tasks, threads and files", icon: "magnifyingglass", target: .search(query))
     }
 
     private static func channel(_ c: Channel, me: Int?) -> JumpItem {
@@ -162,9 +179,7 @@ struct JumpSheet: View {
         // with a filter it's a search: the board's results only
         let local = BoardSearch.filters(query).isEmpty
             ? Jump.local(query, channels: model.channels, members: model.members, me: model.me?.id) : []
-        let seen = Set(local.map(\.id))
-        let found = remote.filter { !seen.contains($0.id) }
-        return local + found + (Self.searchable(query) ? [Jump.everything(query)] : [])
+        return Jump.merged(local, remote, query: query) + (Self.searchable(query) ? [Jump.everything(query)] : [])
     }
 
     /// Enough to ask the board: two letters, or a filter.
@@ -178,7 +193,7 @@ struct JumpSheet: View {
         VStack(spacing: 0) {
             HStack(spacing: 10) {
                 Image(systemName: "magnifyingglass").font(.title3).foregroundStyle(.secondary)
-                TextField("Jump to a thread, channel, person or action", text: $query)
+                TextField("Jump to a task, thread, channel, person or action", text: $query)
                     .textFieldStyle(.plain).font(.title3)
                     .focused($focused)
                     .onSubmit { if items.indices.contains(highlighted) { open(items[highlighted]) } }
@@ -249,6 +264,9 @@ struct JumpSheet: View {
             model.engagements.note(.thread(id), .search, query: query)     // found by its words
             nav.show(thread: id, focus: focus)
             nav.replyFocus = focus == nil            // a thread you jumped to: you're there to reply
+        case .task(let task):                        // its card over the thread, as a tapped ref (pointman://item/AGC-16)
+            model.engagements.note(task.route, .search, query: query)
+            if nav.detailPath.last != task.route { nav.open(task.route) }
         case .profile(let handle):
             nav.detailPath.append(.profile(handle))
         case .search(let query):
@@ -279,13 +297,19 @@ struct JumpRow: View {
         HStack(spacing: 10) {
             if let m = item.member {
                 Avatar(member: m, size: 24)
+            } else if let column = item.task.flatMap({ ProjectColumn(rawValue: $0.category) }) {
+                ColumnDot(column: column, size: 10).frame(width: 24, height: 24)
             } else {
                 Image(systemName: item.icon).font(.system(size: 13, weight: .medium))
                     .foregroundStyle(on ? Tone.ink : .secondary).frame(width: 24, height: 24)
             }
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 10) {
-                    Text(item.title).lineLimit(1)
+                    if let task = item.task {                 // its ref first, as its chip says it (MB-527)
+                        (Text(task.ref ?? "Task").fontWeight(.semibold).monospacedDigit() + Text("  ") + Text(item.title)).lineLimit(1)
+                    } else {
+                        Text(item.title).lineLimit(1)
+                    }
                     Text(item.detail).font(.callout).foregroundStyle(on ? Tone.ink.opacity(0.8) : .secondary).lineLimit(1)
                 }
                 if let e = item.excerpt {

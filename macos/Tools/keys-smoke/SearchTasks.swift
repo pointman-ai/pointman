@@ -4,13 +4,13 @@ import SwiftUI
 // Tasks in the board's search, by keys (James, thread 9495 [16508]; keyboard-only, 5179 [5994]): AGC-16 typed into the
 // search field and Return opens that task's card over the thread, as a tapped ref does; ↓ in the field gives the results
 // the keys, ↓ goes on from Tasks to Threads and ↑ back, Return opens the picked row; an older core's answer (no `items`)
-// has no Tasks, and Return opens its top thread. With KEYS_SMOKE_SHOTS set, the results by day and by night.
-// KEYS_SMOKE_ONLY=search runs these alone.
+// has no Tasks, and Return opens its top thread. ⌘K's Jump sheet lists the tasks too (jumpTaskChecks). With
+// KEYS_SMOKE_SHOTS set, the results and the sheet by day and by night. KEYS_SMOKE_ONLY=search runs these alone.
 
-@MainActor func searchTaskChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
-    guard let api = model.api else { check("search tasks: an API", false); return }
-    let sent = Locked<[String]>([]), bodies = Locked<[String]>([])
-    let older = Locked(false)                                                   // a core before `items`
+/// A stand-in core for "AGC-16": search answers that task alone (as core 9c8b402a does) and thread 160 that names it, or
+/// with `older` no `items`; the task's card and thread 160 open.
+@MainActor func answerSearchTasks(_ api: API, sent: Locked<[String]>, older: Locked<Bool>) {
+    let bodies = Locked<[String]>([])
     let james = #"{"id": "mem_9", "handle": "james", "name": "James Briggs", "kind": "human"}"#
     let task = #"{"id": "item_16", "ref": "AGC-16", "level": "task", "kind": "task", "title": "Node: one ClientSpec per client", "state": "In progress", "category": "active", "project": "AGC", "rank": "a", "ready": true, "revision": 2, "created_at": "2026-10-20T14:00:00Z", "updated_at": "2026-10-21T03:13:00Z", "post_count": 1}"#
     let post = #"{"id": "post_1601", "thread": "thr_160", "channel": "ch_3", "author": \#(james), "text": "AGC-16 is in release 18, with AGC-21.", "created_at": "2026-10-21T03:13:00Z"}"#
@@ -36,6 +36,13 @@ import SwiftUI
         if method == "POST" { return (204, Data()) }
         return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
     })
+}
+
+@MainActor func searchTaskChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
+    guard let api = model.api else { check("search tasks: an API", false); return }
+    let sent = Locked<[String]>([])
+    let older = Locked(false)                                                   // a core before `items`
+    answerSearchTasks(api, sent: sent, older: older)
     _ = try? await model.workspaceID(BoardV1(api))
     let sidebarBefore = nav.sidebar
     defer {
@@ -138,8 +145,9 @@ import SwiftUI
     older.withLock { $0 = false }
 }
 
-/// The results with AGC-16's task above its thread, into KEYS_SMOKE_SHOTS/search-tasks-{day,night}.png.
-@MainActor func searchShots(_ window: NSWindow) async {
+/// A window by day and by night (the results with AGC-16's task above its thread, ⌘K's sheet), into
+/// KEYS_SMOKE_SHOTS/<name>-{day,night}.png.
+@MainActor func searchShots(_ window: NSWindow, _ name: String = "search-tasks") async {
     guard let shots = ProcessInfo.processInfo.environment["KEYS_SMOKE_SHOTS"] else { return }
     let theme = UserDefaults.standard.string(forKey: Look.key), appearance = window.appearance
     for (look, named) in [("day", NSAppearance.Name.aqua), ("night", .darkAqua)] {
@@ -148,7 +156,7 @@ import SwiftUI
         window.appearance = NSAppearance(named: named)
         await settle(0.9)
         if let image = capture(window), let dest = CGImageDestinationCreateWithURL(
-            URL(fileURLWithPath: shots).appendingPathComponent("search-tasks-\(look).png") as CFURL, "public.png" as CFString, 1, nil) {
+            URL(fileURLWithPath: shots).appendingPathComponent("\(name)-\(look).png") as CFURL, "public.png" as CFString, 1, nil) {
             CGImageDestinationAddImage(dest, image, nil)
             CGImageDestinationFinalize(dest)
         }
@@ -157,4 +165,78 @@ import SwiftUI
     ActiveLook.shared.reload()
     window.appearance = appearance
     await settle(0.4)
+}
+
+/// ⌘K with tasks (MB-551; loupe, thread 9495 [16850]): the order the sheet makes (a ref typed whole first of all, words
+/// after what the Mac has, tasks above threads); AGC-16 typed into the sheet and Return opens that task's card over the
+/// thread, and ⌘F still finds the search field after; an older core's answer has no task, and Return opens its thread.
+@MainActor func jumpTaskChecks(model: AppModel, nav: Navigator, window: SmokeWindow) async {
+    guard let api = model.api else { check("jump tasks: an API", false); return }
+    let sent = Locked<[String]>([]), older = Locked(false)
+    answerSearchTasks(api, sent: sent, older: older)
+    _ = try? await model.workspaceID(BoardV1(api))
+    let sidebarBefore = nav.sidebar
+    defer {
+        nav.search = ""
+        nav.detailPath = []
+        nav.sidebar = sidebarBefore
+    }
+
+    // the order, as the sheet makes it
+    let named = PostTask(id: "item_16", ref: "AGC-16", title: "Node: one ClientSpec per client", state: "In progress", category: "active")
+    let other = PostTask(id: "item_17", ref: "AGC-17", title: "ClientSpec manifest v2 in core", state: "Todo", category: "todo")
+    let found = SearchResults(messages: [], threads: [SearchThread(id: 160, title: "Release 18", channelId: 3, postIds: [])], assets: [],
+                              tasks: [named, other])
+    let local = [JumpItem(id: "channel-3", title: "agc", target: .channel(3))]
+    let remote = Jump.remote(found, query: "AGC-16", channels: model.channels, me: nil)
+    let whole = Jump.merged(local, remote, query: " agc-16 ").map(\.id), words = Jump.merged(local, remote, query: "clientspec").map(\.id)
+    check("⌘K's order: a ref typed whole (any case) puts its task first of all, then what the Mac has, the other tasks, the threads",
+          whole == ["task-item_16", "channel-3", "task-item_17", "thread-160"], "\(whole)")
+    check("⌘K's order for words: what the Mac has, then the tasks in core's order, then the threads",
+          words == ["channel-3", "task-item_16", "task-item_17", "thread-160"], "\(words)")
+
+    func searched() -> Bool { sent.withLock { $0 }.contains { $0.hasPrefix("GET") && $0.contains("/search") && $0.contains("q=AGC-16") } }
+    func card() -> Bool { nav.detailPath.last == .item("AGC-16") }
+    func said() -> String {
+        "path \(nav.detailPath), thread \(nav.thread.map(String.init) ?? "none"), search \(nav.search.debugDescription), sheet \(window.attachedSheet != nil), searched \(searched())"
+    }
+    let agc16 = ["shift+a", "shift+g", "shift+c", "-", "1", "6"]
+    @MainActor func jump(_ shots: String?) async -> Bool {
+        sent.withLock { $0 = [] }
+        nav.search = ""
+        nav.detailPath = []
+        window.makeFirstResponder(nil)
+        await settle(0.6)
+        await press("cmd+k", window: window)
+        for _ in 0..<20 where window.attachedSheet == nil { await settle(0.25) }
+        guard let sheet = window.attachedSheet else { return false }
+        await settle(0.4)
+        for key in agc16 { await press(key, window: sheet, gap: 0.05) }
+        for _ in 0..<20 where !searched() { await settle(0.25) }
+        await settle(1.0)                                                       // core's answer drawn
+        if let shots { await searchShots(sheet, shots) }
+        await press("enter", window: sheet)
+        return true
+    }
+
+    let opened = await jump("jump-tasks")
+    for _ in 0..<20 where !card() { await settle(0.25) }
+    check("⌘K, AGC-16 and Return: its task is first, and its card opens over the thread", opened && card() && window.attachedSheet == nil, said())
+    await settle(0.6)
+    await press("cmd+f", window: window)
+    var typing = false
+    for _ in 0..<12 where !typing {
+        await settle(0.25)
+        typing = ((window.firstResponder as? NSTextView)?.delegate as? NSSearchField) != nil
+    }
+    check("after a card from ⌘K, ⌘F still puts the keys in the search field", typing,
+          "first responder \(String(describing: window.firstResponder.map { type(of: $0) }))")
+
+    older.withLock { $0 = true }
+    nav.thread = nil
+    let thread = await jump(nil)
+    for _ in 0..<20 where nav.thread != 160 { await settle(0.25) }
+    check("⌘K from an older core with no tasks: AGC-16 and Return open the thread that names it",
+          thread && nav.thread == 160 && nav.detailPath.isEmpty && window.attachedSheet == nil, said())
+    older.withLock { $0 = false }
 }
