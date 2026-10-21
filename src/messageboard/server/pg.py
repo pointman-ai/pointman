@@ -2195,6 +2195,7 @@ END $$;
 -- items indexed before their ref was in their words (16492) get it now, once: a few hundred items, a statement each
 DO $$ BEGIN
     IF EXISTS (SELECT 1 FROM items i WHERE i.ref IS NOT NULL AND EXISTS (SELECT 1 FROM words_docs d WHERE d.kind = 'item')
+               AND (SELECT w FROM mb_words(i.ref) AS w LIMIT 1) IS NOT NULL     -- a ref with no word can never match
                AND NOT EXISTS (SELECT 1 FROM words_terms t WHERE t.kind = 'item' AND t.doc_id = i.id
                                AND t.term = (SELECT w FROM mb_words(i.ref) AS w LIMIT 1))) THEN
         PERFORM mb_words_index('item', i.id, coalesce(i.ref, '') || ' ' || i.title || ' ' || coalesce(i.body, ''))
