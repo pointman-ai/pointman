@@ -5,7 +5,7 @@ James, thread 4841 ([5609], [5610], picked [5626]); epic MB-364.
 One hierarchy of dotted keys, in a file per scope under `~/.config/pointman/`:
 
 ```
-node.toml                     each machine's: node.terminal.default, the allowlist (MB-368)
+node.toml                     each machine's: node.keep_awake (MB-577); node.terminal.default, the allowlist (MB-368)
 extensions/<id>/config.toml   each machine's, one per extension: node.extensions.<id>.… (MB-383)
 app.toml                      yours: app.panes.terminal.on_exit, app.panes.agents, app.panes.blocked, … (kept in core, MB-365)
 ```
@@ -206,6 +206,30 @@ pointman config unset app.keys.panels.new             # the default again
 - **The apps** lay your keys over keys.toml's and follow `config.updated`, so a change shows in the menus at
   once (a menu shows an action's first single key). Settings › Keys records a key, or a sequence, as you
   press it. The iPad's Panels menu takes the same panel keys.
+
+## This machine's node settings: node.toml
+
+shipwright, thread 1018 [17257] (MB-577). Each machine's own settings, in a file that stays on it:
+
+```
+~/.config/pointman/node.toml     ($XDG_CONFIG_HOME/pointman/node.toml when that's set)
+```
+
+| Key | Takes | Default | What it does |
+|---|---|---|---|
+| `node.keep_awake` | true, false | false | Keep this Mac from sleeping while it's idle, as `caffeinate -i` does, for as long as the node runs, so its jobs don't wait for it to wake. The display still sleeps, and closing the lid still does. Only a Mac's node does it; elsewhere it does nothing and says so |
+
+- **In the file** the keys have no `node.` (`keep_awake = true`); on the command line they do: `pointman config
+  set node.keep_awake true`, `get`, `unset`, and `list node` (node.toml's keys, then the extensions'). They're
+  read and written there without core; `--on` is for app settings only.
+- **The node looks every 2 s** (the file's size and time first), so a change takes effect without a restart.
+- **A key it doesn't know is an error**, so a typo isn't quietly a Mac that sleeps: the node keeps the Mac
+  awake only once the file reads, and node health's `node/awake` part says what's wrong.
+- **On a Mac** the node holds an IOKit power assertion, `PreventUserIdleSystemSleep` (`pmset -g assertions`
+  lists it, with what it's for), from when the setting goes on until it goes off or the node stops; macOS lets go
+  of it when the node exits. Node health shows part `node/awake`, "keeps this Mac awake", while it holds it.
+- How it's built: [`node/src/awake.rs`](../../node/src/awake.rs). The rest of node.toml (the terminal's default,
+  the allowlist) comes with MB-368.
 
 ## Extension settings: a folder each
 

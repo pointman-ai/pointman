@@ -196,6 +196,7 @@ def show_qr(link: str, png: Path | None = None) -> None:
 def cmd_serve(args) -> None:
     import uvicorn
 
+    from .server import stream
     from .server.app import create_app, create_moved_app
 
     if args.keep_awake and not args.moved_to:
@@ -204,7 +205,8 @@ def cmd_serve(args) -> None:
     app = create_moved_app(args.moved_to) if args.moved_to else create_app(_data_dir(args))
     uvicorn.run(app, host=args.host, port=args.port, log_level="info", proxy_headers=True,
                 forwarded_allow_ips="*", timeout_keep_alive=30,
-                ws_max_size=1 << 20)     # the stream's frames: refused on arrival past 1 MiB (stream.py)
+                ws_max_size=1 << 20,     # the stream's frames: refused on arrival past 1 MiB (stream.py)
+                **stream.keepalive())    # and a node that stops answering its pings dropped (MB-577)
 
 
 def cmd_token(args) -> None:

@@ -835,7 +835,10 @@ the extension again within 2 s of the file changing.
 - `edit node.extensions.<id>` opens the file in `$VISUAL` or `$EDITOR` and checks it when you close it: a
   mistake says which key and what's wrong, and the extension stays stopped until it's fixed.
 
-The rest of `node.*` (each machine's `node.toml`) comes with MB-368.
+**This machine's node** (MB-577, [config.md](config.md#this-machines-node-settings-nodetoml)): `node.keep_awake`, in
+`~/.config/pointman/node.toml`, keeps a Mac awake while its node runs. `pointman config set node.keep_awake true`
+(or `on`), `get`, `unset`; `list node` lists it before the extensions' keys. The node looks at the file every 2 s.
+The rest of `node.*` (the terminal's default, the allowlist) comes with MB-368.
 
 ### `pointman themes list|new|check`
 

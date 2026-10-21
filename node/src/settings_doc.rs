@@ -1,5 +1,5 @@
 //! node/settings.toml, embedded: every option the node and the CLI read (agent.toml, node-allow.toml,
-//! wake.toml, the environment and `pointman run`'s flags), each with its type, default and doc. The
+//! wake.toml, node.toml, the environment and `pointman run`'s flags), each with its type, default and doc. The
 //! Settings page is built from the file (docs/dev/config.md, "Settings docs come from the code"), and the
 //! tests below fail when the code reads an option it doesn't list, or it lists one nothing reads.
 // nothing shows it outside its tests yet
@@ -13,7 +13,7 @@ use serde::Deserialize;
 const TEXT: &str = include_str!("../settings.toml");
 
 /// The groups' ids, in the file's order.
-pub const GROUPS: [&str; 5] = ["agent-toml", "node-allow", "wake-toml", "node-env", "node-flags"];
+pub const GROUPS: [&str; 6] = ["agent-toml", "node-allow", "wake-toml", "node-toml", "node-env", "node-flags"];
 
 #[derive(Deserialize, Debug)]
 #[serde(deny_unknown_fields)]
@@ -412,6 +412,7 @@ mod tests {
         // read only to move it to its extension's config.toml, then to refuse it (MB-383)
         ("agent-toml", "node/src/extensions/settings.rs", What::Gets(None, r#"\bagent_toml\.get\("(\w+)"\)"#), ""),
         ("node-allow", "node/src/wakes.rs", What::Struct("Allow"), ""),
+        ("node-toml", "node/src/awake.rs", What::Struct("NodeToml"), ""),
         ("wake-toml", "node/src/cli/setup.rs", What::Gets(Some("parse"), r#"\b(?:set|d\.get)\("(\w+)"\)"#), ""),
         (
             "wake-toml",
@@ -465,6 +466,11 @@ mod tests {
     #[test]
     fn wake_toml_keys_are_listed() {
         files_match("wake-toml");
+    }
+
+    #[test]
+    fn node_toml_keys_are_listed() {
+        files_match("node-toml");
     }
 
     // ------------------------------------------------------------ pointman run
