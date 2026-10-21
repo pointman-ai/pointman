@@ -210,6 +210,24 @@ fn extension_settings_from_the_command_line() {
     assert_eq!(ok(&["unset", "node.extensions.demo.count"]), "node.extensions.demo.count = 3 (the default)\n");
     assert!(std::fs::read_to_string(&file).unwrap().contains("\n# count = 3\n"));
 
+    // a key the file still sets that demo hasn't (an older version's, MB-539): get and set refuse it, unset
+    // takes it out and leaves the rest; one the file hasn't is still refused
+    ok(&["set", "node.extensions.demo.count", "4"]);
+    let text = std::fs::read_to_string(&file).unwrap();
+    std::fs::write(&file, format!("{text}agents = [\"talk\"]\n")).unwrap();
+    for args in [&["get", "node.extensions.demo.agents"][..], &["set", "node.extensions.demo.agents", "[]"]] {
+        let (code, _, err) = pointman(args, None);
+        let refused = err.contains("no setting node.extensions.demo.agents: demo's are count, mode, path");
+        assert!(code != 0 && refused, "{err}");
+    }
+    assert_eq!(
+        ok(&["unset", "node.extensions.demo.agents"]),
+        "node.extensions.demo.agents taken out: demo 0.2.0 has no such setting\n"
+    );
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "count = 4 and the rest as they were");
+    let (code, _, err) = pointman(&["unset", "node.extensions.demo.colour"], None);
+    assert!(code != 0 && err.contains("no setting node.extensions.demo.colour: demo's are count, mode, path"), "{err}");
+
     // edit: the file in $EDITOR, checked when it's closed
     let editor = dir.path("editor.sh");
     std::fs::write(&editor, "#!/bin/sh\nprintf 'count = 0\\nspeed = 2\\n' > \"$1\"\n").unwrap();
