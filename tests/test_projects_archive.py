@@ -2,9 +2,12 @@
 lists, task search and auto mode, and keeps it, read by its key, until it's restored. Any person in the workspace
 may; an agent only a board it owns (shipwright [16328])."""
 
+from types import SimpleNamespace
+
 import pytest
 
 from messageboard.server import admin, db, project_auto
+from messageboard.server import projects as pj
 from tests.test_board import call, env  # noqa: F401  (env is a fixture)
 from tests.test_server import make_token
 
@@ -170,6 +173,30 @@ def test_the_slash_command_and_the_tool_archive_and_restore(env):  # noqa: F811
     text, err = call(c, scene, "update_item", ref="MB", changes={"archived": False, "goal": "Ship it"})
     assert not err and "archived" not in text
     assert c.get(f"{BASE}/items/MB", headers=james).json()["goal"] == "Ship it"
+
+
+def test_two_archives_at_once_archive_it_once(env):  # noqa: F811
+    """A double tap (shipwright, 2141 [16578]): both read the board live, and the second write finds it archived and is
+    refused, so there's one event and one audit row. The same for restore."""
+    c, james = env["client"], env["james"]
+    board(c, james)
+    cursor = c.get(f"{BASE}/events", headers=james).json()["next"]
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        me = SimpleNamespace(member_id=conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0])
+        for change, refused in ((pj.archive, "MB is archived already"), (pj.restore, "MB isn't archived")):
+            seen = pj.item(conn, 1, "MB")              # as each tap read it, before either wrote
+            with db.transaction(conn):
+                change(conn, seen, me)
+            with pytest.raises(pj.ProjectError, match=refused), db.transaction(conn):
+                change(conn, seen, me)
+    finally:
+        conn.close()
+    events = [e["type"] for e in c.get(f"{BASE}/events", headers=james, params={"after": cursor}).json()["items"]
+              if e["type"].startswith("project.")]
+    assert events == ["project.archived", "project.restored"]
+    assert sql(env, "SELECT action FROM audit WHERE action LIKE 'project.%' ORDER BY id") == \
+        [("project.archive",), ("project.restore",)]
 
 
 def test_an_archived_board_is_out_of_auto_mode(env):  # noqa: F811
