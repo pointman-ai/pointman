@@ -40,6 +40,16 @@ fn goldens() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens/clients")
 }
 
+/// The stand-in, run by this test's own python3 by its whole path: the PATH the node gives a client may have none
+/// (NixOS's: irohnix, thread 16150 [16453]).
+fn stand_in() -> String {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let python = std::env::split_paths(&path).map(|d| d.join("python3")).find(|p| p.is_file());
+    let python = python.expect("python3 on the test's PATH, for the stand-in client");
+    let text = std::fs::read_to_string(goldens().join("fake_client.py")).unwrap();
+    text.replacen("#!/usr/bin/env python3", &format!("#!{}", python.display()), 1)
+}
+
 /// One case: a node with its own scratch folder, a stand-in `claude` and `codex` in its bin/, and a mock core.
 struct Case {
     dir: Scratch,
@@ -73,7 +83,7 @@ impl Case {
         for d in ["bin", "home/.codex", "agents", "work"] {
             std::fs::create_dir_all(dir.path(d)).unwrap();
         }
-        let fake = std::fs::read_to_string(goldens().join("fake_client.py")).unwrap();
+        let fake = stand_in();
         for name in ["claude", "codex"] {
             std::fs::write(dir.path(&format!("bin/{name}")), &fake).unwrap();
             std::fs::set_permissions(dir.path(&format!("bin/{name}")), std::fs::Permissions::from_mode(0o755)).unwrap();
