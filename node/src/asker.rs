@@ -276,7 +276,12 @@ mod tests {
         let pid = child.id() as i32;
         let mut got = None;
         for _ in 0..100 {
-            got = process(pid).filter(|p| p.env.as_ref().is_some_and(|e| !e.is_empty()));
+            // once it has exec'd: on Linux, between fork and exec, /proc shows the parent's environment and maybe no
+            // arguments (irohnix, thread 15619 [17357])
+            got = process(pid).filter(|p| {
+                p.env.as_ref().is_some_and(|e| e.iter().any(|v| v == "PT5_TEST=yes"))
+                    && p.args.iter().any(|a| a == "asker::tests::sleeper")
+            });
             if got.is_some() {
                 break;
             }
