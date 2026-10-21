@@ -935,6 +935,7 @@ final class AppModel {
     func apply(_ events: [BoardV1.Event]) {
         guard !events.isEmpty else { return }
         boardRev += 1
+        var projectsChanged = false
         for e in events {
             // only what changes a channel's list: a run's step, a reaction, a thread's status or faces
             // change in place (LiveRuns, LiveThreadState), and reloaded an open channel's list each time
@@ -953,7 +954,11 @@ final class AppModel {
             }
             if e._type == "project.updated" {               // a project connected, made or taken away (MB-376)
                 Task { await connectedProjects.load(api) }
+                projectsChanged = true
                 continue
+            }
+            if ["item.created", "item.updated"].contains(e._type), e.item?.level == "project" {
+                projectsChanged = true                       // a project renamed or moved on, as the sidebars list it
             }
             if e._type == "config.updated" {                // your settings, changed on another device or in app.toml
                 if let c = e.config.flatMap(AppConfig.init(core:)) { adoptConfig(c) }
@@ -1028,7 +1033,16 @@ final class AppModel {
                 break
             }
         }
+        // the sidebars' projects (MB-540: one an agent made showed only after a relaunch), once for the page
+        if projectsChanged { Task { await reloadProjects() } }
         badges(from: events)
+    }
+
+    /// The workspace's projects again, now: one made, renamed, moved on or taken away (MB-540).
+    func reloadProjects() async {
+        guard let api, let ws = try? await workspaceID(BoardV1(api)) else { return }
+        projectsAskedAt = Date()
+        await projects.loadProjects(api, ws: ws)
     }
 
     /// A channel made, renamed, given a topic, archived, deleted or brought back; someone joining or changing
