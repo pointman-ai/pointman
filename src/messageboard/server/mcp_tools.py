@@ -1966,6 +1966,7 @@ def build(ctx) -> MCPServer:
                     else _shell_line(conn, ws, person, term, x.get("ref"))
                     if x.get("kind") == "terminal" and term.get("kind") == "shell"
                     else f"terminal on @{term.get('handle')}" if x.get("kind") == "terminal"
+                    else "the Roadmap (every project's plan)" if x.get("kind") == "project" and x.get("roadmap")
                     else f"project {x.get('project') or '(picking one)'}" if x.get("kind") == "project"
                     else x.get("kind"))
             by = f" · opened by @{x['opened_by']}" if x.get("opened_by") else ""
