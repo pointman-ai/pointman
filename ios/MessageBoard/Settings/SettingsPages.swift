@@ -104,6 +104,7 @@ extension SettingsItem {
     static let notifications = SettingsItem(id: "general.notifications", title: "Notifications", page: .general, words: "banners alerts mentions dms replies badge")
     static let sharePanes = SettingsItem(id: "general.share-panes", title: "Share panes with my other devices", page: .general, words: "panes same sync devices layout")
     static let zoom = SettingsItem(id: "general.zoom", title: "Zoom", page: .general, words: "size bigger smaller actual size text scale", macOnly: true)
+    static let updates = SettingsItem(id: "general.updates", title: "Updates", page: .general, words: "update check new download restart automatically app.mac.updates", macOnly: true)
 
     static let theme = SettingsItem(id: "appearance.theme", title: "Theme", page: .appearance, words: "look automatic dark light colours colors night day dusk aurora")
     static let background = SettingsItem(id: "appearance.background", title: "Background", page: .appearance, words: "scene sky backdrop lattice")
@@ -137,7 +138,7 @@ extension SettingsItem {
     /// Every item, page by page, in the order its page shows them.
     static let all: [SettingsItem] = [
         photo, board, pair, thisDevice, devices, signIns, signOut,
-        links, today, notifications, sharePanes, zoom,
+        links, today, notifications, sharePanes, zoom, updates,
         theme, background, motion, vignette, paneBar, paneOpacity,
         vim, shortcuts,
         terminalApp, onExit, terminalTheme, terminalOpacity,

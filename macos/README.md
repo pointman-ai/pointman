@@ -143,6 +143,24 @@ put while each release replaces the last:
 - **After building,** it uploads nothing unless `spctl` accepts the app and the DMG and `stapler validate` passes for
   both. So an ad hoc build never becomes the download.
 
+**Updating itself** (MB-548; `Support/MacUpdates.swift` does the steps, `App/MacUpdater.swift` decides when,
+`Views/UpdatePrompt.swift` asks): a minute after launch and every four hours while `app.mac.updates` is on for that
+Mac, and whenever Pointman › Check for Updates… (⌃⌘U) asks.
+1. GitHub's list of the releases above: the newest `mac-` one is newer when its build number (CFBundleVersion) is.
+2. Its DMG goes to ~/Library/Caches/ai.aurelio.messageboard.mac/Updates, is checked against the `.sha256` published
+   beside it, mounted where Finder doesn't show it, and the app copied out.
+3. The copy is checked before it's offered and again just before the swap: its signature, strictly and everything in
+   it (`codesign --verify --deep --strict`), Developer ID by 23RJZS8Y6M, the bundle id and build, and Gatekeeper's
+   assessment (`spctl`). At quit after Later, the signature and team only: Gatekeeper passed it when it was fetched.
+4. One prompt, once no key has been pressed for 30 s and no reply is half typed: Return restarts into it, Esc (Later)
+   swaps it in when Pointman quits. The swap is one rename (`renamex_np`'s RENAME_SWAP) with the running app's bundle,
+   if that's still the build running. The new one opens once the old has quit, and its launch registers This Mac's
+   node again for the new build (`ThisMacNode.heal`, MB-557).
+
+A step that fails leaves the running app as it is, and says why. Only the download's build updates itself: one made
+on a Mac (Xcode's, keys-smoke, an install script's) is signed by another team or ad hoc, and the download's in its
+place would change who macOS takes the app to be (its Keychain items, its permissions).
+
 ## What it does
 
 - **Live:** new posts, badges and agent runs show up within about a second. The Dock
