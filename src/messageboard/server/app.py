@@ -1840,12 +1840,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
                                                   f"AND mime IN ({marks})", (version_id, *RESIZABLE))]
             if images:
                 warm_renditions(images)
-            title = body.asset.get("title") or body.asset["path"].rsplit("/", 1)[-1]
-            notifier.send_async(conn_factory=lambda: db.connect(db_path),
-                                title=f"{body.project.get('name') or body.project['slug']}: {title}",
-                                body=body.caption or f"New {body.asset.get('kind', 'file')}"
-                                + (f" (v{number})" if number > 1 else ""),
-                                data={"asset_id": asset_id, "version_id": version_id, "message_id": message_id})
+            # no push: a file shared is news only in a post for someone (alerts.py, MB-547)
         return {"asset_id": asset_id, "version_id": version_id, "number": number, "deduped": deduped,
                 "message_id": message_id}
 
@@ -2181,14 +2176,7 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
             if body.status == "done" and r["status"] != "done":
                 with db.transaction(conn):          # a reseal can queue jobs (mcp_servers.sealed)
                     vault.on_request_done(conn, row, body.result)
-        elif body.status in ("done", "failed") and r["status"] != body.status \
-                and not r["kind"].startswith(terminals.CORE_KINDS) \
-                and r["kind"] not in deliveries.KINDS:     # a terminal's end isn't news; a delivery's is its post
-            notifier.send_async(conn_factory=lambda: db.connect(db_path),
-                                title="Mac: " + ("done" if body.status == "done" else "failed"),
-                                body=body.message or r["kind"].replace("_", " "),
-                                data={"request_id": rid, **({"asset_id": (body.result or {}).get("asset_id")}
-                                                           if body.result else {})})
+        # no push for a job's end (alerts.py, MB-547): where it's for someone, its post is in their inbox
         return request_out(row, p, conn)
 
     # ------------------------------------------------------------ deliveries (deliveries.py)
@@ -2303,8 +2291,9 @@ def create_app(data_dir: Path | None = None) -> FastAPI:
         except ValueError as e:
             raise HTTPException(400, f"not a public key: {e}") from e
         if ask:
+            # the owner's, who approves it, as the DM is (alerts.py, MB-547)
             notifier.send_async(conn_factory=lambda: db.connect(db_path), title=f"Approve {machine}?",
-                                body=f"Its key: {out['fingerprint']}. Settings → Machines.", data={})
+                                body=f"Its key: {out['fingerprint']}. Settings → Machines.", data={}, member_id=owner)
         return out
 
     class MachineApproveIn(BaseModel):

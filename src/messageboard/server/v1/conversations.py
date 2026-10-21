@@ -13,7 +13,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, Header, Query, Request, Response
 
-from .. import agent_extensions, audit, board, commands as table, db as core_db, decisions, ext_commands, github_watch, pins, projects, replies, search as core_search, secret_access, secret_requests, spawning, thread_status
+from .. import agent_extensions, alerts, audit, board, commands as table, db as core_db, decisions, ext_commands, github_watch, pins, projects, replies, search as core_search, secret_access, secret_requests, spawning, thread_status
 from ..renditions import RESIZABLE
 from .common import ApiError, Workspace, caller, conn, decode, encode, iso, moment, not_found, workspace
 from .models import (Answer, AnswerOut, AnswerResult, AttachedFileOut, AuthorOut, ChannelChanges, ChannelOut, ChannelRead,
@@ -851,7 +851,8 @@ def list_inbox(after: str | None = None, limit: int = Query(50, ge=1, le=200),
     titles = {r[0]: r[1] for r in c.execute(f"SELECT id, title FROM messages WHERE id IN ({marks(roots)})",
                                             roots)} if roots else {}
     out = posts_out(c, x, p.member_id, [r for r, _ in items])
-    return InboxPage(items=[InboxItem(post=o, why=why, unread=r["id"] > seen, thread_title=titles.get(r["thread_id"] or r["id"]))
+    return InboxPage(items=[InboxItem(post=o, why=why, unread=r["id"] > seen, alert=alerts.post(why),
+                                      thread_title=titles.get(r["thread_id"] or r["id"]))
                             for o, (r, why) in zip(out, items)],
                      next=encode("post", items[-1][0]["id"]) if more else None, unread=unread)
 

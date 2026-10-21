@@ -556,6 +556,8 @@ struct NeedRecord: Codable, Hashable, Identifiable {
     /// core's: goes up each time it changes, and seen says which one you were shown
     let version: Int
     let updatedAt: Double
+    /// core's: whether it notifies you (Banners)
+    var alert: Bool? = nil
 
     /// the states Needs you shows (core sends no others)
     static let shown: Set<String> = ["blocked", "error", "done"]
@@ -808,6 +810,8 @@ struct InboxItem: Codable, Hashable, Identifiable {
     let unread: Bool
     var threadId: Int? = nil
     var threadTitle: String? = nil
+    /// core's: whether it notifies you (Banners)
+    var alert: Bool? = nil
     var id: Int { message.id }
 }
 
@@ -815,6 +819,39 @@ struct InboxPage: Codable {
     let items: [InboxItem]
     let cursor: Int
     let unread: Int
+}
+
+/// What puts up a banner, on every device (MB-547; James, thread 649 [16830]: "notifications on the app should not
+/// be for every agent message - just those that mention us, flag for attention etc - ie the notifications that end
+/// up in needs you"): only what core marks `alert` (alerts.py), so the Mac, the iPhone and the iPad never disagree.
+/// A post in your Needs you, an @mention of you or a DM; a record blocked on you (a sign-in, a permission, a
+/// question) or failed. A reply to your post, a side thread you follow or a job's end waits in the inbox unannounced.
+enum Banners {
+    /// The unread inbox posts newer than `since` that notify you, in the page's order.
+    static func posts(_ items: [InboxItem], since: Int) -> [InboxItem] {
+        items.filter { $0.unread && $0.alert == true && $0.message.id > since }
+    }
+
+    /// The records that notify you and haven't had a banner as they are now: `told` is what each one's last said
+    /// (`told(_:)`), so a record that only changes its words or progress isn't announced again, and one cleared and
+    /// raised again is.
+    static func records(_ records: [NeedRecord], told: [String: String]) -> [NeedRecord] {
+        records.filter { $0.alert == true && told[$0.id] != said($0) }
+    }
+
+    /// What to remember once these have been shown: each record that notifies you, as it is now.
+    static func told(_ records: [NeedRecord]) -> [String: String] {
+        Dictionary(records.filter { $0.alert == true }.map { ($0.id, said($0)) }, uniquingKeysWith: { a, _ in a })
+    }
+
+    private static func said(_ r: NeedRecord) -> String { "\(r.state) \(r.kind ?? "")" }
+
+    /// A record's banner: who's blocked on what (or failed) and where, in its own words: "@scene on studio: sign in".
+    static func content(for r: NeedRecord) -> (title: String, body: String) {
+        let who = (r.agent.map { "@\($0)" } ?? r.app ?? "Pointman") + (r.machine.map { " on \($0)" } ?? "")
+        let what = r.kindWords ?? (r.state == "error" ? "failed" : r.stateLabel.lowercased())
+        return ("\(who): \(what)", ([r.name] + [r.msg].compactMap { $0 }).joined(separator: " · "))
+    }
 }
 
 struct ReactionResult: Codable {

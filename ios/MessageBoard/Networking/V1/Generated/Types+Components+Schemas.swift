@@ -4553,6 +4553,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/InboxItem`.
         internal struct InboxItem: Codable, Hashable, Sendable {
+            /// whether it notifies you (alerts.py): it's in your Needs you, @mentions you or is a DM with you. The apps put up a banner for these only
+            ///
+            /// - Remark: Generated from `#/components/schemas/InboxItem/alert`.
+            internal var alert: Swift.Bool?
             /// - Remark: Generated from `#/components/schemas/InboxItem/post`.
             internal var post: Components.Schemas.PostOut
             /// - Remark: Generated from `#/components/schemas/InboxItem/thread_title`.
@@ -4568,22 +4572,26 @@ extension Components {
             /// Creates a new `InboxItem`.
             ///
             /// - Parameters:
+            ///   - alert: whether it notifies you (alerts.py): it's in your Needs you, @mentions you or is a DM with you. The apps put up a banner for these only
             ///   - post:
             ///   - threadTitle:
             ///   - unread: newer than what you've seen of your inbox
             ///   - why: mention | dm | reply (to a post of yours) | side (in a side thread you follow) | needs (it needs you, or puts a decision to you)
             internal init(
+                alert: Swift.Bool? = nil,
                 post: Components.Schemas.PostOut,
                 threadTitle: Swift.String? = nil,
                 unread: Swift.Bool,
                 why: Swift.String
             ) {
+                self.alert = alert
                 self.post = post
                 self.threadTitle = threadTitle
                 self.unread = unread
                 self.why = why
             }
             internal enum CodingKeys: String, CodingKey {
+                case alert
                 case post
                 case threadTitle = "thread_title"
                 case unread
@@ -7016,6 +7024,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/action`.
             internal var action: Components.Schemas.NeedRecordOut.ActionPayload?
+            /// whether it notifies you (alerts.py): blocked on you or failed, not done
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedRecordOut/alert`.
+            internal var alert: Swift.Bool?
             /// who reported it
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/app`.
@@ -7050,6 +7062,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - action: one button: `{label, open}` opens a https:// or pointman:// link; `{label, command, machine, params}` runs a node command as you
+            ///   - alert: whether it notifies you (alerts.py): blocked on you or failed, not done
             ///   - app: who reported it
             ///   - id: stable and hierarchical: `<machine>/…` from a node, `core/…`, `agents/<handle>/…`
             ///   - kind: with blocked: permission | question | auth | setup | decision
@@ -7061,6 +7074,7 @@ extension Components {
             ///   - version: goes up each time it changes: say it when you mark it seen
             internal init(
                 action: Components.Schemas.NeedRecordOut.ActionPayload? = nil,
+                alert: Swift.Bool? = nil,
                 app: Swift.String? = nil,
                 id: Swift.String,
                 kind: Swift.String? = nil,
@@ -7072,6 +7086,7 @@ extension Components {
                 version: Swift.Int
             ) {
                 self.action = action
+                self.alert = alert
                 self.app = app
                 self.id = id
                 self.kind = kind
@@ -7084,6 +7099,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case action
+                case alert
                 case app
                 case id
                 case kind

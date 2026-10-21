@@ -120,8 +120,8 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
     }
 }
 
-/// Without APNs, iOS still wakes the app now and then; check the feed and post a
-/// local notification for anything new.
+/// Without APNs, iOS still wakes the app now and then; check what's for you and post a
+/// local notification for anything new that notifies you (Banners: what core marks `alert`).
 enum BackgroundRefresh {
     static let identifier = "ai.pointman.ios.refresh"
 
@@ -143,20 +143,22 @@ enum BackgroundRefresh {
         return API(baseURL: url, token: token)
     }
 
-    /// One notification for each new thing (the newest three, and decisions waiting on you), each
-    /// with Reply, or its decision's buttons, so it can be answered without opening the app.
+    /// One notification for each new thing for you (the newest three, and decisions waiting on you), each
+    /// with Reply, or its decision's buttons, so it can be answered without opening the app; and one for each
+    /// Needs you record that notifies you (a sign-in, a permission, a question, a failure).
     static func run() async {
         schedule()
         guard let api = api() else { return }
         async let inbox = try? api.inbox(limit: 20)
         async let waiting = try? api.needsYou()
+        async let records = try? api.needsRecords()
         async let who = try? api.whoami()
+        if let found = await records { await announce(found) }
         guard let page = await inbox else { return }
         let me = await who.map { ($0.member.id, $0.member.handle) }
         let key = "lastNotifiedMessage"
         let since = UserDefaults.standard.integer(forKey: key)
-        var fresh: [(Message, String?)] = page.items.filter { $0.unread && $0.message.id > since }
-            .map { ($0.message, $0.threadTitle) }
+        var fresh: [(Message, String?)] = Banners.posts(page.items, since: since).map { ($0.message, $0.threadTitle) }
         for d in await waiting ?? [] where d.isDecision && d.message.id > since
             && !fresh.contains(where: { $0.0.id == d.message.id }) {
             fresh.append((d.message, d.thread.title))
@@ -179,6 +181,26 @@ enum BackgroundRefresh {
             content.threadIdentifier = "board"
             try? await UNUserNotificationCenter.current().add(
                 UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        }
+    }
+
+    /// A notification for each record that notifies you (Banners.records), once each as it is; tapping it opens
+    /// Needs you. The first run only remembers them.
+    static func announce(_ records: [NeedRecord]) async {
+        let key = "notifiedRecords"
+        let told = UserDefaults.standard.dictionary(forKey: key) as? [String: String]
+        UserDefaults.standard.set(Banners.told(records), forKey: key)
+        guard let told else { return }
+        for r in Banners.records(records, told: told).prefix(3) {
+            let content = UNMutableNotificationContent()
+            let (title, body) = Banners.content(for: r)
+            content.title = title
+            content.body = body
+            content.userInfo = ["need": r.id]
+            content.threadIdentifier = "needs"
+            content.sound = .default
+            try? await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: "need-\(r.id)-\(r.version)", content: content, trigger: nil))
         }
     }
 }

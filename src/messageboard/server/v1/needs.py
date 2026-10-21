@@ -8,7 +8,7 @@ import sqlite3
 
 from fastapi import APIRouter, Depends, Response
 
-from .. import audit, decisions, needs, node_binding
+from .. import alerts, audit, decisions, needs, node_binding
 from .. import db as core_db
 from .common import ApiError, Workspace, caller, conn, iso, person, workspace
 from .models import NeedRecordOut, NeedSeen, NeedsReport
@@ -29,7 +29,7 @@ def refused(e: needs.Refused) -> ApiError:
 def record_out(r: dict) -> NeedRecordOut:
     return NeedRecordOut(id=r["id"], state=r["state"], kind=r["kind"], app=r["app"], title=r["title"], msg=r["msg"],
                          progress=r["progress"], action=json.loads(r["action"]) if r["action"] else None,
-                         version=r["version"], updated_at=iso(r["updated_at"]))
+                         version=r["version"], alert=alerts.record(r["state"]), updated_at=iso(r["updated_at"]))
 
 
 @router.put("/node/needs", include_in_schema=False)

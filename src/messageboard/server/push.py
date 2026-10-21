@@ -9,7 +9,10 @@
                       the app moved from ai.aurelio.dailies to ai.pointman.ios, and both get them)
 
 APNs needs a paid Apple Developer account. Without one the app still refreshes
-in the background and shows local notifications for new items.
+in the background and shows local notifications for what core marks `alert` (alerts.py).
+
+A push is always one person's (MB-547; James, thread 649 [16830]): the person a card or an ask is for,
+never every device.
 """
 
 import json
@@ -40,10 +43,10 @@ class Notifier:
                 self._jwt = (time.time(), token)
             return self._jwt[1]
 
-    def send_async(self, *, conn_factory, title: str, body: str, data: dict | None = None,
-                   member_id: int | None = None, category: str | None = None) -> None:
-        """A push to every registered device, or only member_id's. `category`: the notification's actions in the
-        apps (approval: Deny from the notification, Approve opens the app)."""
+    def send_async(self, *, conn_factory, title: str, body: str, member_id: int, data: dict | None = None,
+                   category: str | None = None) -> None:
+        """A push to member_id's devices. `category`: the notification's actions in the apps (approval: Deny
+        from the notification, Approve opens the app)."""
         if not self.enabled:
             return
         threading.Thread(target=self._send, args=(conn_factory, title, body, data or {}, member_id, category),
@@ -56,15 +59,14 @@ class Notifier:
                **({"category": category} if category else {})}
         return json.dumps({**{k: v for k, v in data.items() if k != "aps"}, "aps": aps})
 
-    def _send(self, conn_factory, title: str, body: str, data: dict, member_id: int | None = None,
+    def _send(self, conn_factory, title: str, body: str, data: dict, member_id: int,
               category: str | None = None) -> None:
         import httpx
 
         conn = conn_factory()
         try:
-            devices = conn.execute("SELECT token, environment, topic FROM push_devices"
-                                   + (" WHERE member_id = ?" if member_id is not None else ""),
-                                   (member_id,) if member_id is not None else ()).fetchall()
+            devices = conn.execute("SELECT token, environment, topic FROM push_devices WHERE member_id = ?",
+                                   (member_id,)).fetchall()
             payload = self.payload(title, body, data, category)
             auth = f"bearer {self._token()}"
             with httpx.Client(http2=True, timeout=10) as client:

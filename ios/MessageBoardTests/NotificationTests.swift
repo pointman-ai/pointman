@@ -62,4 +62,53 @@ final class NotificationTests: XCTestCase {
         XCTAssertFalse(ids.contains("decision-1"))
         XCTAssertEqual(ids.filter { $0.hasPrefix("decision-") }.count, NotificationActions.keptDecisions)
     }
+
+    // MARK: what gets a banner (Banners; MB-547, James in thread 649 [16830])
+
+    private func item(_ id: Int, why: String, alert: Bool?, unread: Bool = true) throws -> InboxItem {
+        InboxItem(why: why, message: try message(id, by: "scene", authorId: 4), unread: unread, alert: alert)
+    }
+
+    /// Only what core marks `alert`: a mention, a DM, a post in your Needs you. Not an agent's reply to your post or a
+    /// post in a side thread you follow, and nothing from a core that doesn't say; read or already notified, nothing.
+    func testOnlyWhatCoreMarksAlertGetsABanner() throws {
+        let page = [try item(20, why: "mention", alert: true), try item(19, why: "reply", alert: false),
+                    try item(18, why: "side", alert: false), try item(17, why: "dm", alert: true),
+                    try item(16, why: "needs", alert: true), try item(15, why: "mention", alert: true, unread: false),
+                    try item(14, why: "reply", alert: nil), try item(9, why: "mention", alert: true)]
+        XCTAssertEqual(Banners.posts(page, since: 10).map(\.id), [20, 17, 16])
+    }
+
+    /// A record blocked on you (a sign-in, a permission) or failed gets one banner as it is: new words or progress
+    /// bring no other, a new kind or the record raised again does, and a done one gets none.
+    func testARecordGetsOneBannerAsItIs() throws {
+        let json = """
+        [{"id": "studio/sessions/scene/auth", "state": "blocked", "kind": "auth", "app": "claude-code",
+          "title": "Sign in to Claude", "version": 9, "alert": true, "updated_at": "2026-10-21T07:00:00Z"},
+         {"id": "studio/checks/render", "state": "done", "app": "cargo", "title": "cargo build", "version": 8,
+          "alert": false, "updated_at": "2026-10-21T06:59:00Z"},
+         {"id": "nixos/terminals/term_9/root", "state": "error", "app": "cargo", "title": "cargo test",
+          "msg": "3 tests failed", "version": 7, "alert": true, "updated_at": "2026-10-21T06:58:00Z"}]
+        """
+        let records = try JSONDecoder().decode([BoardV1.NeedRecord].self, from: Data(json.utf8)).compactMap(V1Models.needRecord)
+        XCTAssertEqual(records.map(\.alert), [true, false, true])
+        let auth = "studio/sessions/scene/auth", failed = "nixos/terminals/term_9/root"
+        XCTAssertEqual(Banners.records(records, told: [:]).map(\.id), [auth, failed])
+        let told = Banners.told(records)
+        XCTAssertEqual(Set(told.keys), [auth, failed])
+        XCTAssertEqual(Banners.records(records, told: told), [])
+
+        var reworded = records[0]
+        reworded.msg = "the link's in the terminal"
+        XCTAssertEqual(Banners.records([reworded], told: told), [])
+        var asksMore = records[0]
+        asksMore.kind = "permission"
+        XCTAssertEqual(Banners.records([asksMore], told: told).map(\.id), [auth])
+        XCTAssertEqual(Banners.records(records, told: Banners.told([records[2]])).map(\.id), [auth])   // raised again
+
+        XCTAssertEqual(Banners.content(for: records[0]).title, "@scene on studio: sign in")
+        XCTAssertEqual(Banners.content(for: records[0]).body, "Sign in to Claude")
+        XCTAssertEqual(Banners.content(for: records[2]).title, "cargo on nixos: failed")
+        XCTAssertEqual(Banners.content(for: records[2]).body, "cargo test · 3 tests failed")
+    }
 }

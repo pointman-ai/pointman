@@ -100,7 +100,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     if let jump = await board.place(of: message, thread: thread) { navigator.go(jump) }
                     else { navigator.open(.thread(thread)) }
                 }
-            } else { nav?.openList(.inbox) }                // its panel (James, thread 5179 [12954])
+            } else if info["need"] != nil { nav?.openList(.needsYou) }     // a record's: where it waits on you
+            else { nav?.openList(.inbox) }                  // its panel (James, thread 5179 [12954])
         }
     }
 }

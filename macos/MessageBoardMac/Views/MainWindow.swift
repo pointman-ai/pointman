@@ -146,6 +146,7 @@ struct BoardSplitView: View {
             Notifier.badge(new)
             if new > old, let api = model.api { Task { await Notifier.check(api, openThread: nav.thread) } }
         }
+        .onChange(of: model.needsRecords) { _, records in Task { await Notifier.records(records) } }
         // back in front: with live events the counts are current, so this goes with the others (MB-311)
         .onChange(of: active) { _, now in
             if now == .key, !model.liveUpdates { Task { await model.refreshBoard() } }       // events carry the badges
