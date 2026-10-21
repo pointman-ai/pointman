@@ -4,12 +4,16 @@ catalogue entries of kind `client`, each node says which it has installed (the s
 a spawn or holds a wake for one its node hasn't got, saying `pm add <client> --nodes <machine>`. The node's half (npm
 into its own folder, the person's own install left alone) is node/src/clients.rs and node/tests/clients.rs."""
 
+import json
+import re
 import time
+from pathlib import Path
 
 import pytest
 
 from messageboard.extensions import manifest
 from messageboard.server import db, spawning, unheard, waking
+from tests.conftest import put_in_catalogue
 from tests.fake_ext_node import stream_node
 from tests.fake_waker import FakeNode
 from tests.test_board import channel_id, env  # noqa: F401  (env is a fixture)
@@ -38,16 +42,214 @@ def test_an_extensions_kind_stays_open_in_the_spec(env):  # noqa: F811
         assert known in kind["description"], known
 
 
-def test_a_client_is_its_npm_package_only():
-    m = manifest.parse('[extension]\nid = "codex"\nname = "Codex CLI"\nversion = "0.1.0"\npublisher = "aurelio"\n'
-                       'summary = "s"\n[client]\nnpm = "@openai/codex"\n')
-    assert m.client.npm == "@openai/codex" and not m.service, "installed on nodes, not run in core"
-    with pytest.raises(manifest.ManifestError, match="npm package only"):
-        manifest.parse('[extension]\nid = "codex"\nname = "C"\nversion = "0.1.0"\npublisher = "aurelio"\n'
-                       'summary = "s"\n[client]\nnpm = "@openai/codex"\n[behavior]\n')
-    with pytest.raises(manifest.ManifestError, match="client.npm"):
-        manifest.parse('[extension]\nid = "codex"\nname = "C"\nversion = "0.1.0"\npublisher = "aurelio"\n'
-                       'summary = "s"\n[client]\nnpm = "codex; rm -rf ~"\n')
+HEAD = '[extension]\nid = "aider"\nname = "Aider"\nversion = "0.1.0"\npublisher = "aurelio"\nsummary = "s"\n'
+# a client v2 (AGC-17, thread 16150) with every table: one a node runs from its manifest, nothing of it built in
+FULL = HEAD + """
+[client]
+binaries = ["aider", "aider-chat"]
+protocol = "text"
+home_env = "AIDER_HOME"
+api_keys = ["OPENAI_API_KEY"]
+
+[client.install]
+from = "binary"
+url = "https://example.com/aider-{platform}.tar.gz"
+sha256 = { darwin-arm64 = "%s", linux-x64 = "%s" }
+
+[client.sign_in]
+how = "aider --login"
+
+[client.run]
+args = ["--yes", "{model}", "{add_dirs}", "{session}", "{mcp}", "{instructions}", "{permissions}",
+        "--history={home}/history.md", "{prompt}"]
+model = ["--model", "{value}"]
+add_dir = ["--read", "{value}"]
+new_session = ["--session-id={value}"]
+resume = ["--resume", "{value}"]
+permissions = { auto = ["--yes-always"], plan = ["--dry-run"] }
+
+[client.mcp]
+via = "flag"
+args = ["--mcp", "{value}"]
+drop = ["type"]
+
+[client.instructions]
+via = "file"
+file = "CONVENTIONS.md"
+
+[client.limits]
+words = ["rate limit reached", "quota (exceeded|used up)"]
+""" % ("a" * 64, "b" * 64)
+MINIMAL = HEAD + '[client]\nbinaries = ["aider"]\nprotocol = "text"\n[client.install]\nfrom = "npm"\npackage = "aider-chat"\n'
+
+
+def test_a_client_is_data_and_stands_alone():
+    """[client] v2 (AGC-17): its programs, how its runs talk, how a node installs it, signs it in and runs it,
+    how MCP servers and the node's guidance reach it, and its words for a usage limit. Nothing else beside it."""
+    m = manifest.parse(FULL)
+    c = m.client
+    assert not m.service, "installed on nodes, not run in core"
+    assert (c.npm, c.binaries, c.protocol, c.home_env, c.api_keys) == \
+        (None, ["aider", "aider-chat"], "text", "AIDER_HOME", ["OPENAI_API_KEY"]), "npm is optional"
+    assert (c.install.from_, c.install.sha256["darwin-arm64"]) == ("binary", "a" * 64)
+    assert (c.sign_in.how, c.sign_in.check) == ("aider --login", []), "no check: it can't say"
+    assert (c.run.prompt, c.run.permissions.auto, c.run.permissions.default) == ("arg", ["--yes-always"], [])
+    assert (c.mcp.via, c.mcp.args, c.mcp.rename, c.mcp.drop) == ("flag", ["--mcp", "{value}"], {}, ["type"])
+    assert (c.instructions.via, c.instructions.file, c.limits.words[1]) == \
+        ("file", "CONVENTIONS.md", "quota (exceeded|used up)")
+    bare = manifest.parse(MINIMAL).client
+    assert (bare.sign_in, bare.run, bare.mcp.via, bare.instructions.via, bare.limits) == \
+        (None, None, "none", "prompt", None), "absent: no MCP, guidance with the prompt"
+    with pytest.raises(manifest.ManifestError, match=re.escape("a client stands alone: no [run], [behavior]")):
+        manifest.parse(MINIMAL + "[behavior]\n")
+    with pytest.raises(manifest.ManifestError, match="a client stands alone"):
+        manifest.parse(MINIMAL + '[[links]]\nkind = "pull"\nmatch = "https://x/{n}"\nshow = ["number"]\n')
+
+
+@pytest.mark.parametrize("change, words", [
+    # strict: a key it doesn't know, in any of its tables
+    (('protocol = "text"', 'protocol = "text"\nbinary = "aider"'), "client.binary: Extra inputs"),
+    (("[client.sign_in]", '[client.sign_in]\nwhen = "first"'), "client.sign_in.when: Extra inputs"),
+    (("[client.run]", '[client.run]\nenv = ["X"]'), "client.run.env: Extra inputs"),
+    (("permissions = { auto", "permissions = { bypass = [], auto"), "client.run.permissions.bypass: Extra inputs"),
+    (('from = "binary"', 'from_ = "binary"'), "client.install.from: Field required"),
+    # the patterns
+    (('binaries = ["aider", "aider-chat"]', "binaries = []"), "client.binaries: List should have at least 1 item"),
+    (('binaries = ["aider", "aider-chat"]', 'binaries = ["a", "b", "c", "d", "e"]'), "at most 4 items"),
+    (('binaries = ["aider", "aider-chat"]', 'binaries = ["../aider"]'), "client.binaries.0: String should match"),
+    (('protocol = "text"', 'protocol = "json"'), "client.protocol: Input should be"),
+    (('home_env = "AIDER_HOME"', 'home_env = "aider_home"'), "client.home_env: String should match"),
+    (('api_keys = ["OPENAI_API_KEY"]', 'api_keys = ["OPENAI KEY"]'), "client.api_keys.0: String should match"),
+    (('protocol = "text"', 'protocol = "text"\nnpm = "aider; rm -rf ~"'), "client.npm: String should match"),
+    (('how = "aider --login"', 'how = "' + "x" * 81 + '"'), "client.sign_in.how: String should have at most 80"),
+    (('how = "aider --login"', 'check = ["--check"]'), "client.sign_in.how: Field required"),
+    (('words = ["rate limit reached"', 'words = ["rate (limit"'), "isn't a regular expression"),
+    (("[client.limits]", "[client.limits]\nwhen = 1"), "client.limits.when: Extra inputs"),
+    # the per-`from` requirements
+    (('from = "binary"', 'from = "release"'), 'from = "release" needs repo'),
+    (('url = "https', 'repo = "a/b"\nurl = "https'), 'repo is only for from = "release"'),
+    (('sha256 = { darwin-arm64 = "', 'sha256x = { darwin-arm64 = "'), "client.install.sha256x: Extra inputs"),
+    (('url = "https://example.com/aider-{platform}.tar.gz"', ""), 'from = "binary" needs url'),
+    (('from = "binary"', 'from = "npm"'), 'from = "npm" needs package'),
+    (('from = "binary"', 'from = "native"'), 'url is only for from = "binary"'),
+    (("aider-{platform}", "aider-mac"), "client.install.url: an https:// link with {platform} in it"),
+    (("https://example.com", "http://example.com"), "client.install.url: String should match"),
+    (("darwin-arm64 =", "windows-x64 ="), "client.install.sha256.windows-x64.[key]: Input should be"),
+    (('"%s" }' % ("b" * 64), '"%s" }' % ("B" * 64)), "client.install.sha256.linux-x64: a sha-256 is 64 hex"),
+    (("sha256 = { darwin-arm64 = \"%s\", linux-x64 = \"%s\" }" % ("a" * 64, "b" * 64), "sha256 = {}"),
+     "client.install.sha256: Dictionary should have at least 1 item"),
+    # [client.run]'s placeholders
+    (('"{model}", "{add_dirs}"', '"--model={model}", "{add_dirs}"'), "{model} is a whole item, not part of"),
+    (('"{prompt}"]', '"{message}"]'), "{message} isn't a placeholder"),
+    (('model = ["--model", "{value}"]', 'model = ["--model"]'), "client.run.model: its words hold {value}"),
+    (('resume = ["--resume", "{value}"]', 'resume = ["--resume", "{value}", "{home}"]'),
+     "client.run.resume: its words hold {value} and no other"),
+    (('"{prompt}"]', '"{prompt}"]\nprompt = "pipe"'), "client.run.prompt: Input should be 'arg' or 'stdin'"),
+    # [client.mcp] and [client.instructions] by their via
+    (('args = ["--mcp", "{value}"]', 'file = "mcp.json"'), 'client.mcp: via = "flag" needs args'),
+    (('args = ["--mcp", "{value}"]', 'args = ["--mcp", "{value}"]\nkey = "servers"'),
+     'key is only for via = "config-file"'),
+    (('via = "flag"\nargs = ["--mcp", "{value}"]', 'via = "config-file"\nfile = "mcp.yaml"\nkey = "servers"'),
+     "client.mcp.file: a .json or .toml in its home"),
+    (('via = "flag"\nargs = ["--mcp", "{value}"]', 'via = "config-file"\nfile = "../mcp.json"\nkey = "servers"'),
+     "must be a path inside the package"),
+    (('via = "flag"\nargs = ["--mcp", "{value}"]', 'via = "config-file"\nfile = "mcp.json"'),
+     'via = "config-file" needs key'),
+    (('via = "flag"\nargs = ["--mcp", "{value}"]', 'via = "none"'), "rename and drop are for servers that reach it"),
+    (('via = "file"\nfile = "CONVENTIONS.md"', 'via = "flag"'), 'client.instructions: via = "flag" needs args'),
+    (('via = "file"\nfile = "CONVENTIONS.md"', 'via = "prompt"\nfile = "CONVENTIONS.md"'),
+     'file is only for via = "file"'),
+    # a file in its home needs its home
+    (('home_env = "AIDER_HOME"\n', ""), 'client.instructions: via = "file" is a file in its home'),
+])
+def test_each_client_rule_refuses_in_its_own_words(change, words):
+    old, new = change
+    assert old in FULL, old
+    with pytest.raises(manifest.ManifestError, match=re.escape(words)):
+        manifest.parse(FULL.replace(old, new, 1))
+
+
+REFUSALS = json.loads((Path(__file__).resolve().parent / "fixtures" / "client_manifest_refusals.json").read_text())
+
+
+def test_core_accepts_a_client_manifest_only_when_the_node_runs_it():
+    """Core refuses what the node refuses (cairn, thread 16150 [16430]), or core would list a client as there that
+    every node only warns about: the node's regexes (Rust's) have no lookaround, backreferences, atomic groups,
+    conditionals, comments, possessive repeats or \\Z, and only Claude Code has its own installer. The same lines are
+    refused by the node's test (node/src/clientmanifest.rs), from the same file."""
+    manifest.parse(REFUSALS["accepted"])
+    for case in REFUSALS["refused"]:
+        with pytest.raises(manifest.ManifestError):
+            manifest.parse(case["manifest"])
+            pytest.fail(f"core accepts {case['case']}")
+    # an escaped bracket or backslash is only itself, and a lazy repeat is fine
+    for words in [r"\(\?=no\)", r"a\\1", r"spent+?", r"\++"]:
+        manifest.parse(REFUSALS["accepted"].replace('"(?i)quota spent"', json.dumps(words)))
+
+
+def test_where_the_prompt_goes_agrees_with_args():
+    """As the node checks (clientspec, thread 16150 [16310]): claude-stream's prompt is stream-json on its input and
+    so is a stdin one, so neither has {prompt} in its args; a text client's prompt as an argument must have one."""
+    stdin = FULL.replace("[client.run]\n", '[client.run]\nprompt = "stdin"\n', 1)
+    no_prompt = ', "{prompt}"]', "]"
+    assert FULL.count(no_prompt[0]) == 1
+    with pytest.raises(manifest.ManifestError, match=re.escape('protocol = "claude-stream" takes its prompt as '
+                                                               "stream-json on its input, so no {prompt}")):
+        manifest.parse(FULL.replace('protocol = "text"', 'protocol = "claude-stream"'))
+    assert manifest.parse(FULL.replace('protocol = "text"', 'protocol = "claude-stream"').replace(*no_prompt))
+    with pytest.raises(manifest.ManifestError, match=re.escape('protocol = "text" with prompt = "arg" needs {prompt}')):
+        manifest.parse(FULL.replace(*no_prompt))
+    assert manifest.parse(FULL.replace('protocol = "text"', 'protocol = "codex-exec"').replace(*no_prompt)), \
+        "only a text client's"
+    for protocol in ("text", "codex-exec"):
+        with pytest.raises(manifest.ManifestError, match=re.escape('prompt = "stdin" goes on its input, so args has '
+                                                                   "no {prompt}")):
+            manifest.parse(stdin.replace('protocol = "text"', f'protocol = "{protocol}"'))
+    assert manifest.parse(stdin.replace(*no_prompt)).client.run.prompt == "stdin"
+
+
+def test_a_config_file_and_home_need_home_env():
+    no_home = FULL.replace('home_env = "AIDER_HOME"\n', "").replace('via = "file"\nfile = "CONVENTIONS.md"',
+                                                                     'via = "prompt"')
+    with pytest.raises(manifest.ManifestError, match=r"client.run.args: \{home\} is its home"):
+        manifest.parse(no_home)
+    no_home = no_home.replace('"--history={home}/history.md", ', "")
+    assert manifest.parse(no_home).client.home_env is None
+    with pytest.raises(manifest.ManifestError, match='client.mcp: via = "config-file" is a file in its home'):
+        manifest.parse(no_home.replace('via = "flag"\nargs = ["--mcp", "{value}"]',
+                                       'via = "config-file"\nfile = "config.toml"\nkey = "mcp_servers"'))
+
+
+def test_the_catalogue_s_three_clients_are_v2():
+    """tests/fixtures/extensions: what pointman-ai/pointman-{claude,codex,gemini} release, each describing the node's
+    built-in client (node/src/clientspec)."""
+    root = Path(__file__).parent / "fixtures" / "extensions"
+    claude, codex, gemini = (manifest.load(root / name).client for name in ("claude", "codex", "gemini"))
+    assert (claude.npm, claude.binaries, claude.protocol, claude.home_env, claude.api_keys) == \
+        ("@anthropic-ai/claude-code", ["claude"], "claude-stream", None, ["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"])
+    assert (claude.install.from_, claude.sign_in.how, claude.sign_in.check) == \
+        ("native", "claude auth login", ["auth", "status", "--json"])
+    assert (claude.mcp.via, claude.mcp.args, claude.instructions.via, claude.run) == \
+        ("flag", ["--mcp-config", "{value}"], "prompt", None)
+    assert (codex.npm, codex.binaries, codex.protocol, codex.home_env, codex.api_keys) == \
+        ("@openai/codex", ["codex"], "codex-exec", "CODEX_HOME", ["OPENAI_API_KEY", "CODEX_API_KEY"])
+    assert (codex.install.from_, codex.install.repo, codex.install.asset) == \
+        ("release", "openai/codex", "codex-{triple}.tar.gz")
+    assert (codex.sign_in.how, codex.sign_in.check) == ("codex login", ["login", "status"])
+    assert (codex.mcp.via, codex.mcp.file, codex.mcp.key, codex.mcp.rename, codex.mcp.drop) == \
+        ("config-file", "config.toml", "mcp_servers", {"headers": "http_headers"}, ["type"])
+    assert (gemini.npm, gemini.binaries, gemini.protocol, gemini.home_env) == \
+        ("@google/gemini-cli", ["gemini"], "acp", None)
+    assert gemini.api_keys == ["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI"]
+    assert (gemini.install.from_, gemini.install.package, gemini.sign_in.how, gemini.sign_in.check, gemini.mcp.via) == \
+        ("npm", "@google/gemini-cli", "gemini", [], "none")
+
+
+def test_a_client_without_npm_has_no_npm_in_its_detail(env):  # noqa: F811
+    """npm is optional in v2 (AGC-17): the detail says it only when there is one."""
+    put_in_catalogue(env["data"] / "board.db", {"extension.toml": MINIMAL})
+    aider = entry(env["client"], app_token(env["data"], "james", "iPhone"), "aider")
+    assert (aider["kind"], aider["detail"]) == ("client", {})
 
 
 def test_clients_are_in_the_catalogue_and_each_node_says_which_it_has(env):  # noqa: F811

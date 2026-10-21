@@ -61,6 +61,24 @@ pub fn of_run(client: &str, error: Option<&str>, limits: Option<&Value>, now: i6
     of_run_in(client, error, limits, now, &Machine)
 }
 
+/// [`of_run`], the client's own words for its limit counting too (its manifest's `[client.limits]`, clientmanifest.rs).
+pub fn of_run_also(
+    client: &str,
+    error: Option<&str>,
+    limits: Option<&Value>,
+    now: i64,
+    also: &dyn Fn(&str) -> bool,
+) -> Option<Limit> {
+    of_run(client, error, limits, now).or_else(|| {
+        let words = error.unwrap_or_default().trim();
+        (!words.is_empty() && also(words)).then(|| Limit {
+            client: client.into(),
+            resets_at: resets_at(words, now, &Machine),
+            message: words.chars().take(MAX_MESSAGE).collect(),
+        })
+    })
+}
+
 fn of_run_in(client: &str, error: Option<&str>, limits: Option<&Value>, now: i64, here: &dyn Zone) -> Option<Limit> {
     let words = error.unwrap_or_default().trim();
     let rejected = limits.filter(|l| l["status"] == "rejected");

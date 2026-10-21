@@ -15,7 +15,7 @@ import re
 import sys
 import tomllib
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
@@ -36,6 +36,16 @@ OutputKind = Literal["image", "video", "sequence", "model", "page", "audio", "do
 LinkPart = Literal["state", "number", "sha", "title", "checks", "lines", "repo"]
 # the client extensions an agent runs on (the `client` kind), by id
 ClientId = Literal["claude", "codex", "gemini"]
+# a client's (its [client] table: docs/dev/extensions.md, "Clients are extensions")
+ClientPlatform = Literal["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"]
+NPM = r"^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$"    # an npm package's name: @openai/codex
+ENV = r"^[A-Z][A-Z0-9_]{0,63}$"
+PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
+# What Python's re takes and the node's (Rust's regex crate) doesn't, so a client's limit words the node can't read are
+# refused here too (cairn, thread 16150 [16430]): lookaround, backreferences, atomic groups, conditionals, comment
+# groups, possessive repeats and \Z. tests/fixtures/client_manifest_refusals.json has each, for both sides.
+NOT_RUST_RE = re.compile(r"(?<!\\)(?:\\\\)*(?:\((?:\?(?:<?[=!]|>|P=|\(|#))|\\[1-9]|\\[gk]<|\\Z|[*+?}]\+)")
+RUN_PLACEHOLDERS = {"prompt", "permissions", "model", "add_dirs", "session", "mcp", "instructions"}
 # what a profile's agents may do beyond an agent's own (docs/dev/extensions.md, "Agent profiles")
 Capability = Literal["extensions", "agents", "projects", "health"]
 INSIDE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_./-]*")       # a path inside the package
@@ -383,12 +393,255 @@ class Dependency(_Strict):
         return v
 
 
+def _words(v: list[str] | None, where: str) -> list[str] | None:
+    """Words a placeholder becomes, {value} in them and no other: ["--model", "{value}"]."""
+    if v and {n for w in v for n in PLACEHOLDER.findall(w)} != {"value"}:
+        raise ValueError(f'{where}: its words hold {{value}} and no other placeholder, as ["--model", "{{value}}"]')
+    return v
+
+
+class ClientInstall(_Strict):
+    """How a node installs a client with nothing else on the machine (AGC-17; James, thread 13661 [14112])."""
+    from_: Literal["native", "release", "npm", "binary"] = Field(
+        alias="from", description="native: its own installer (Claude Code's only, code in the node); release: a GitHub "
+                                  "release binary, checked against GitHub's sha-256; npm: with the node's own Node.js; "
+                                  "binary: a download checked against the sha256 here")
+    package: str | None = Field(default=None, pattern=NPM, description="from npm: npm's package")
+    repo: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$",
+                             description="from a release: the GitHub repo, owner/name")
+    asset: str | None = Field(default=None, description="from a release: the latest release's asset, {triple} in it: "
+                                                         "codex-{triple}.tar.gz")
+    url: str | None = Field(default=None, pattern=r"^https://", description="a binary: where, {platform} in it")
+    sha256: dict[ClientPlatform, str] | None = Field(default=None, min_length=1,
+                                                     description="a binary: each platform's sha-256, 64 hex")
+
+    @field_validator("asset")
+    @classmethod
+    def _asset(cls, v: str | None) -> str | None:
+        if v is not None and ("{triple}" not in v or "/" in v):
+            raise ValueError("client.install.asset: the release's asset, a file's name with {triple} in it: "
+                             "codex-{triple}.tar.gz")
+        return v
+
+    @field_validator("url")
+    @classmethod
+    def _url(cls, v: str | None) -> str | None:
+        if v is not None and ("{platform}" not in v or " " in v):
+            raise ValueError("client.install.url: an https:// link with {platform} in it, and no spaces")
+        return v
+
+    @field_validator("sha256")
+    @classmethod
+    def _shas(cls, v: dict | None) -> dict | None:
+        for platform, sha in (v or {}).items():
+            if not re.fullmatch(r"[0-9a-f]{64}", sha):
+                raise ValueError(f"client.install.sha256.{platform}: a sha-256 is 64 hex digits, lowercase")
+        return v
+
+    @model_validator(mode="after")
+    def _from(self) -> ClientInstall:
+        needs = {"native": (), "release": ("repo", "asset"), "npm": ("package",), "binary": ("url", "sha256")}
+        for key in ("package", "repo", "asset", "url", "sha256"):
+            given = getattr(self, key) is not None
+            if key in needs[self.from_] and not given:
+                raise ValueError(f'client.install: from = "{self.from_}" needs {key}')
+            if given and key not in needs[self.from_]:
+                raise ValueError(f'client.install: {key} is only for from = '
+                                 f'"{next(f for f, keys in needs.items() if key in keys)}"')
+        return self
+
+
+class ClientSignIn(_Strict):
+    how: str = Field(min_length=1, max_length=80, description="what a person runs on its machine: codex login")
+    check: list[str] = Field(default=[], max_length=8, description="signed in when `<program> <check…>` exits 0; "
+                                                                   "none: it can't say")
+
+    @field_validator("how")
+    @classmethod
+    def _how(cls, v: str) -> str:
+        if not v.strip():
+            raise ValueError("client.sign_in.how: what a person runs, not blank")
+        return v
+
+
+class ClientPermissions(_Strict):
+    """The node's permission mode in the client's words."""
+    auto: list[str] = Field(default=[], max_length=8)
+    default: list[str] = Field(default=[], max_length=8)
+    acceptEdits: list[str] = Field(default=[], max_length=8)
+    plan: list[str] = Field(default=[], max_length=8)
+
+
+class ClientRun(_Strict):
+    """Its command line, for a node to run a client it hasn't got built in."""
+    args: list[str] = Field(max_length=32, description="its arguments after its program; placeholders, each a whole "
+                                                       "item: {prompt} {permissions} {model} {add_dirs} {session} "
+                                                       "{mcp} {instructions}; an item may also hold {home}")
+    prompt: Literal["arg", "stdin"] = Field(default="arg", description="where the prompt goes (claude-stream: always "
+                                                                       "stream-json on stdin)")
+    model: list[str] = Field(default=[], max_length=4, description='what {model} becomes: ["--model", "{value}"]')
+    add_dir: list[str] = Field(default=[], max_length=4, description="what each of {add_dirs} becomes")
+    new_session: list[str] = Field(default=[], max_length=4, description="what {session} becomes for a new session")
+    resume: list[str] = Field(default=[], max_length=4, description="what {session} becomes to resume one")
+    permissions: ClientPermissions = ClientPermissions()
+
+    @field_validator("args")
+    @classmethod
+    def _args(cls, v: list[str]) -> list[str]:
+        for item in v:
+            for name in PLACEHOLDER.findall(item):
+                if name in RUN_PLACEHOLDERS and item != f"{{{name}}}":
+                    raise ValueError(f"client.run.args: {{{name}}} is a whole item, not part of {item!r}")
+                if name not in RUN_PLACEHOLDERS and name != "home":
+                    raise ValueError(f"client.run.args: {item!r}: {{{name}}} isn't a placeholder (" +
+                                     " ".join(f"{{{n}}}" for n in sorted(RUN_PLACEHOLDERS)) + " {home})")
+        return v
+
+    @field_validator("model", "add_dir", "new_session", "resume")
+    @classmethod
+    def _value(cls, v: list[str], info) -> list[str]:
+        return _words(v, f"client.run.{info.field_name}")
+
+    @model_validator(mode="after")
+    def _stdin(self) -> ClientRun:
+        if self.prompt == "stdin" and "{prompt}" in self.args:
+            raise ValueError('client.run: prompt = "stdin" goes on its input, so args has no {prompt}')
+        return self
+
+
+class ClientMcp(_Strict):
+    """How the node's MCP servers reach its runs."""
+    via: Literal["flag", "config-file", "none"]
+    args: list[str] | None = Field(default=None, max_length=4,
+                                   description='flag: what {mcp} becomes, {value} the node\'s MCP file for the agent '
+                                               '(JSON {"mcpServers": …})')
+    file: str | None = Field(default=None, description="config-file: a .json or .toml in its home")
+    key: str | None = Field(default=None, min_length=1, max_length=64,
+                            description="config-file: the table its servers go under: mcp_servers")
+    rename: dict[str, str] = Field(default={}, description='a server\'s keys in its words: headers = "http_headers"')
+    drop: list[str] = Field(default=[], description='keys it doesn\'t take: ["type"]')
+
+    @field_validator("args")
+    @classmethod
+    def _value(cls, v: list[str] | None) -> list[str] | None:
+        return _words(v, "client.mcp.args")
+
+    @field_validator("file")
+    @classmethod
+    def _file(cls, v: str | None) -> str | None:
+        if v is not None and not v.endswith((".json", ".toml")):
+            raise ValueError("client.mcp.file: a .json or .toml in its home")
+        return v if v is None else _inside(v, "client.mcp.file")
+
+    @model_validator(mode="after")
+    def _via(self) -> ClientMcp:
+        for key, via in (("args", "flag"), ("file", "config-file"), ("key", "config-file")):
+            if self.via == via and not getattr(self, key):
+                raise ValueError(f'client.mcp: via = "{via}" needs {key}')
+            if self.via != via and getattr(self, key) is not None:
+                raise ValueError(f'client.mcp: {key} is only for via = "{via}"')
+        if self.via == "none" and (self.rename or self.drop):
+            raise ValueError('client.mcp: rename and drop are for servers that reach it '
+                             '(via = "flag" or "config-file")')
+        return self
+
+
+class ClientInstructions(_Strict):
+    """Where the node's guidance for its runs goes (persona, notes, behaviours)."""
+    via: Literal["prompt", "flag", "file"]
+    args: list[str] | None = Field(default=None, max_length=4, description="flag: what {instructions} becomes")
+    file: str | None = Field(default=None, description="file: its name in its home: AGENTS.md")
+
+    @field_validator("args")
+    @classmethod
+    def _value(cls, v: list[str] | None) -> list[str] | None:
+        return _words(v, "client.instructions.args")
+
+    @field_validator("file")
+    @classmethod
+    def _file(cls, v: str | None) -> str | None:
+        return v if v is None else _inside(v, "client.instructions.file")
+
+    @model_validator(mode="after")
+    def _via(self) -> ClientInstructions:
+        for key, via in (("args", "flag"), ("file", "file")):
+            if self.via == via and not getattr(self, key):
+                raise ValueError(f'client.instructions: via = "{via}" needs {key}')
+            if self.via != via and getattr(self, key) is not None:
+                raise ValueError(f'client.instructions: {key} is only for via = "{via}"')
+        return self
+
+
+class ClientLimits(_Strict):
+    words: list[str] = Field(max_length=16, description="its words for its account's usage limit, beside the node's "
+                                                        "own: regular expressions")
+
+    @field_validator("words")
+    @classmethod
+    def _patterns(cls, v: list[str]) -> list[str]:
+        for w in v:
+            try:
+                re.compile(w)
+            except re.error as e:
+                raise ValueError(f"client.limits.words: {w!r} isn't a regular expression: {e}") from None
+            if found := NOT_RUST_RE.search(w):
+                raise ValueError(f"client.limits.words: {w!r}: the node's regexes have no {found.group(0)!r} "
+                                 "(lookaround, backreferences, atomic groups, conditionals, comments, possessive "
+                                 "repeats, \\Z)")
+        return v
+
+
 class Client(_Strict):
     """A coding client agents run on (the `client` kind: James, thread 10399 [10869]): Claude Code, Codex CLI, Gemini
-    CLI. A node runs any it has, the person's own install or the copy `pm add` put in the node's folder from npm, and
-    tells core which (the stream's `clients`), so a spawn or wake for one a node hasn't got is refused in core. The
-    node installs from its own table of packages (node/src/clients.rs), never from this."""
-    npm: str = Field(pattern=r"^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$", description="npm's package for it")
+    CLI. A node runs any it has, the person's own install or the copy `pm add` put in the node's folder, and tells core
+    which (the stream's `clients`), so a spawn or wake for one a node hasn't got is refused in core. v2 (AGC-17) says
+    how a node installs it, signs it in and runs it; the node's built-in clients are code (node/src/clientspec), which
+    their entries describe."""
+    npm: str | None = Field(default=None, pattern=NPM, description="npm's package, where its newest version is said "
+                                                                   "(health, the catalogue)")
+    binaries: list[Annotated[str, Field(pattern=r"^[a-z0-9][a-z0-9._-]{0,63}$")]] = Field(
+        min_length=1, max_length=4, description="its program, by name, looked for in this order; the first is the "
+                                                "name it's installed as")
+    protocol: Literal["claude-stream", "codex-exec", "text", "acp"] = Field(
+        description="how its runs talk: Claude Code's stream-json, Codex's exec --json, plain text out, or ACP (runs "
+                    "once the ACP host lands, AGC-35)")
+    home_env: str | None = Field(default=None, pattern=ENV, description="the env var naming its own home, one per "
+                                                                         "agent: CODEX_HOME")
+    api_keys: list[Annotated[str, Field(pattern=ENV)]] = Field(
+        default=[], max_length=16, description="its vendor's keys, by env name: never passed to a run (runs are on its "
+                                               "own login)")
+    install: ClientInstall
+    sign_in: ClientSignIn | None = None
+    run: ClientRun | None = Field(default=None, description="its command line: optional here; a node needs it to run "
+                                                            "a client it hasn't got built in")
+    mcp: ClientMcp = ClientMcp(via="none")
+    instructions: ClientInstructions = ClientInstructions(via="prompt")
+    limits: ClientLimits | None = None
+
+    @model_validator(mode="after")
+    def _home(self) -> Client:
+        if self.home_env is None:
+            if self.mcp.via == "config-file":
+                raise ValueError('client.mcp: via = "config-file" is a file in its home: say which env var names it '
+                                 "(home_env)")
+            if self.instructions.via == "file":
+                raise ValueError('client.instructions: via = "file" is a file in its home: say which env var names it '
+                                 "(home_env)")
+            if self.run and any("{home}" in item for item in self.run.args):
+                raise ValueError("client.run.args: {home} is its home: say which env var names it (home_env)")
+        return self
+
+    @model_validator(mode="after")
+    def _prompt(self) -> Client:
+        if self.run is None:
+            return self
+        if self.protocol == "claude-stream" and "{prompt}" in self.run.args:
+            raise ValueError('client.run.args: protocol = "claude-stream" takes its prompt as stream-json on its '
+                             "input, so no {prompt}")
+        if self.protocol == "text" and self.run.prompt == "arg" and "{prompt}" not in self.run.args:
+            raise ValueError('client.run.args: protocol = "text" with prompt = "arg" needs {prompt}, where the prompt '
+                             "goes")
+        return self
 
 
 class Credential(_Strict):
@@ -545,7 +798,10 @@ class Manifest(_Strict):
             raise ValueError("a behaviour is guidance only: no files (or add [run]: a process may carry a [behavior])")
         if self.client is not None and (self.run or self.behavior or self.files or self.links or self.permissions.rules
                                         or self.settings.get("properties")):
-            raise ValueError("a client is its npm package only: no [run], behaviour, files, links, rules or settings")
+            raise ValueError("a client stands alone: no [run], [behavior], files, links, rules or settings beside it")
+        if self.client is not None and self.client.install.from_ == "native" and ext != "claude":
+            raise ValueError('client.install: from = "native" is a client\'s own installer, which the node has for '
+                             "Claude Code only")
         if self.agent is not None and (self.run or self.behavior or self.client or self.links or self.files):
             raise ValueError("a profile is an agent: no [run], [behavior], [client], links or files")
         for dep in self.dependencies:

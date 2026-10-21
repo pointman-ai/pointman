@@ -27,9 +27,44 @@ is installed on a node, which puts its text into runs' prompts; James, [3295]), 
 
 **Clients are extensions** (James, thread 10399 [10869]: "the clients should be treated as extensions, so `pm add
 codex` should be all we need"). Claude Code, Codex CLI and Gemini CLI are catalogue entries of kind `client`
-(https://github.com/pointman-ai/pointman-claude, `pointman-codex`, `pointman-gemini`), each only its npm package
-(`[client] npm`, its version's source). There's no allow list: a node
+(https://github.com/pointman-ai/pointman-claude, `pointman-codex`, `pointman-gemini`). There's no allow list: a node
 runs agents on any client it has installed, and says which in its hello (`clients`, [stream.md](stream.md#hello-and-welcome)).
+
+**A client's `[client]` is data (v2, AGC-17, thread 16150):** its programs, how its runs talk, how a node installs
+and signs it in, its command line, how MCP servers and the node's guidance reach it, and its words for a usage limit
+([the table](#fields)). It stands alone: no `[run]`, `[behavior]`, files, links, rules or settings beside it.
+Core checks it as strictly as the node (unknown keys refused); the node runs the three built in from its own code
+(`node/src/clientspec`), which their entries describe, and can run another from its manifest. The three:
+
+```toml
+[client]                                    # Codex CLI's
+npm = "@openai/codex"                       # where its newest version is said (health, the catalogue)
+binaries = ["codex"]
+protocol = "codex-exec"
+home_env = "CODEX_HOME"
+api_keys = ["OPENAI_API_KEY", "CODEX_API_KEY"]
+
+[client.install]
+from = "release"
+repo = "openai/codex"
+asset = "codex-{triple}.tar.gz"
+
+[client.sign_in]
+how = "codex login"
+check = ["login", "status"]
+
+[client.mcp]
+via = "config-file"
+file = "config.toml"
+key = "mcp_servers"
+rename = { headers = "http_headers" }
+drop = ["type"]
+```
+
+Claude Code's is `protocol = "claude-stream"`, `from = "native"`, signed in with `claude auth login` (checked by
+`auth status --json`), and its MCP servers by `--mcp-config {value}` (`via = "flag"`). Gemini CLI's is
+`protocol = "acp"` (no node runs it until the ACP host, AGC-35), `from = "npm"` with `package = "@google/gemini-cli"`,
+and `how = "gemini"` with no check. The copies in `tests/fixtures/extensions` are what each repo releases.
 
 **A node installs a client with nothing else on the machine** (James, thread 13661 [14112]): no npm, no Homebrew.
 Each comes from its maker, checked against the sha-256 they publish, from the node's own table
@@ -169,7 +204,16 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | `files[]` | `extensions` | yes | File types it understands, as `.blend` |
 | | `open_with` | no | The app a Mac opens them in ("Open in Blender") |
 | | `preview` | no | The command that turns such a file into something every app can show (`blender.preview`) |
-| `client` | `npm` | for the `client` kind | npm's package for a coding client agents run on (`@openai/codex`). Nothing else: no `run`, behaviour, files, links, rules or settings. The node installs from its own table, which must agree (a test checks) |
+| `client` | `binaries`, `protocol`, `[client.install]` | for the `client` kind | A coding client agents run on ([Clients are extensions](#one-concept-extensions)). `binaries`: its program, 1 to 4 names (`^[a-z0-9][a-z0-9._-]{0,63}$`), looked for in this order, the first the name it's installed as. `protocol`: how its runs talk, `claude-stream` (Claude Code's stream-json), `codex-exec` (Codex's `exec --json`), `text` (plain text out) or `acp` (once the ACP host lands, AGC-35). It stands alone: no `[run]`, `[behavior]`, files, links, rules or settings beside it |
+| | `npm` | no | npm's package (`@openai/codex`), where its newest version is said (health, the catalogue). The detail's `npm` when there is one |
+| | `home_env` | no | The env var naming its own home, one per agent (`CODEX_HOME`, `^[A-Z][A-Z0-9_]{0,63}$`). Needed by `[client.mcp] via = "config-file"`, `[client.instructions] via = "file"` and `{home}` in `[client.run] args` |
+| | `api_keys` | no | Its vendor's keys, by env name (16 at most): never passed to a run, which is on its own login |
+| `client.install` | `from` | yes | How a node installs it with nothing else on the machine: `native` (its own installer: Claude Code's only, code in the node, so refused for any other id), `release` (a GitHub release binary, checked against GitHub's sha-256: `repo`, `owner/name`, and `asset`, the latest release's file name, with `{triple}` in it and no `/`), `npm` (with the node's own Node.js: `package`) or `binary` (a download: `url`, `https://` with `{platform}` in it and no spaces, and `sha256`, a table of `darwin-arm64`, `darwin-x64`, `linux-arm64`, `linux-x64` → 64 lowercase hex, at least one). Each key is required for its `from` and refused for another |
+| `client.sign_in` | `how`, `check` | no | `how` (required in the table, 80 characters at most, not blank): what a person runs on its machine (`codex login`). `check`: up to 8 arguments; signed in when `<program> <check…>` exits 0 (none: it can't say) |
+| `client.run` | `args`, `prompt`, `model`, `add_dir`, `new_session`, `resume`, `permissions` | no | Its command line: optional here, a node needs it to run a `text` or `claude-stream` client it hasn't got built in. `args` (required in the table, 32 at most) come after its program; the placeholders `{prompt}` `{permissions}` `{model}` `{add_dirs}` `{session}` `{mcp}` `{instructions}` are each a whole item, and an item may also hold `{home}`. `prompt`: `arg` (the default) or `stdin`. A `text` client's prompt as an argument needs `{prompt}` in `args`; one on its input (`stdin`, or `claude-stream`'s stream-json) has none. `model`, `add_dir`, `new_session`, `resume`: up to 4 words each with `{value}` in them (`["--model", "{value}"]`). `permissions`: the node's modes `auto`, `default`, `acceptEdits`, `plan`, each up to 8 words |
+| `client.mcp` | `via` | no (`none`) | How the node's MCP servers reach it: `flag` (`args`, up to 4 words with `{value}`, the node's MCP file for the agent, JSON `{"mcpServers": …}`), `config-file` (`file`, a `.json` or `.toml` in its home, and `key`, the table its servers go under) or `none`. `rename` (a server's keys in its words: `headers = "http_headers"`) and `drop` (keys it doesn't take: `["type"]`) for either of the first two. A key for another `via` is refused |
+| `client.instructions` | `via` | no (`prompt`) | Where the node's guidance for it goes (persona, notes, behaviours): `prompt` (with the prompt), `flag` (`args`, up to 4 words with `{value}`) or `file` (`file`, its name in its home: `AGENTS.md`) |
+| `client.limits` | `words` | no | Its words for its account's usage limit, beside the node's own: up to 16 regular expressions the node's (Rust's) `regex` reads, so no lookaround, backreferences, atomic groups, conditionals, comment groups, possessive repeats or `\Z`. Core refuses whatever the node would (tests/fixtures/client_manifest_refusals.json: both sides' tests read it) |
 | `behavior` | `skill`, `clients`, `files` | for a behaviour | Guidance for agents ([behaviors.md](behaviors.md)): `skill`, the file in the package with it (`SKILL.md` if not said; frontmatter first), the `clients` it's written for (all three if not said), and `files`, other files or folders in the package agents read when a task needs them. Every run on a node with it installed gets the skill's body after its prompt. Alone, it's a behaviour (kind `behaviour`): no top-level `files`. A process may carry one (`[run]` beside it: pointman-resolve's editing rules, James, thread 10399 [14550]): still kind `extension`, started as any process, `guidance` in its `adds`, and core's package keeps the skill and its `files` (a compiled one's build gets the tag's where it has none). Never beside `[client]` or `[agent]` |
 | `mcp` | `url` | for the `mcp` kind | The MCP server's Streamable HTTP endpoint. The extension is its client, and sessions reach it with `mb mcp --server <id>` |
 | | `scopes`, `instructions` | no | The OAuth scopes to ask for; what sessions are told about it if the server says nothing |

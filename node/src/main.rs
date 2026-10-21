@@ -12,6 +12,7 @@ mod claude;
 mod claude_logs;
 mod cli;
 mod clients;
+mod clientmanifest;
 mod clientspec;
 mod config;
 mod codex;
@@ -153,6 +154,9 @@ enum Cmd {
         /// Its client, whose spec keeps it (clientspec.rs).
         #[arg(long)]
         client: String,
+        /// The extensions folder, for a client that's an extension (clientmanifest.rs).
+        #[arg(long)]
+        extensions: Option<PathBuf>,
         #[arg(last = true)]
         argv: Vec<String>,
     },
@@ -1047,7 +1051,9 @@ fn main() -> Result<()> {
                 event => std::process::exit(hooks::run(event, &socket)),
             }
         }
-        Cmd::RunKeep { logs, run, client, argv } => std::process::exit(runs::keep(&logs, run, &client, &argv)),
+        Cmd::RunKeep { logs, run, client, extensions, argv } => {
+            std::process::exit(runs::keep(&logs, run, &client, extensions.as_deref(), &argv))
+        }
         Cmd::TermKeep {
             dir,
             id,
@@ -1121,6 +1127,7 @@ async fn run(a: RunArgs) -> Result<()> {
         }
     }
     let extensions_dir = config::extensions_dir(a.config.as_deref());
+    clientmanifest::set_dir(&extensions_dir); // the clients installed there as extensions
     // --direct-listen (tests) replaces agent.toml's port: an address, or off
     let (direct_listen, direct_port) = match a.direct_listen.as_deref() {
         Some("off") => (None, 0),

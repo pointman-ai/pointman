@@ -65,8 +65,9 @@ def test_a_process_may_carry_a_behaviour_and_stays_a_process():
     # with [run], file types too (a behaviour alone may not have them)
     typed = parse(RESOLVE + '\n[[files]]\nextensions = [".drp"]\nopen_with = "DaVinci Resolve"\n')
     assert typed.files[0].extensions == [".drp"]
-    with pytest.raises(ManifestError, match="a client is its npm package only"):
-        parse(RESOLVE + '\n[client]\nnpm = "@openai/codex"\n')
+    with pytest.raises(ManifestError, match="a client stands alone"):
+        parse(RESOLVE + '\n[client]\nbinaries = ["codex"]\nprotocol = "codex-exec"\n'
+                        '[client.install]\nfrom = "native"\n')
     with pytest.raises(ManifestError, match="a profile is an agent"):
         parse(RESOLVE + '\n[agent]\npersona = "AGENT.md"\nclients = ["claude"]\ndescription = "Edits."\n')
     with pytest.raises(ManifestError, match="inside the package"):

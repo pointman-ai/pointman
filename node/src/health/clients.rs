@@ -126,7 +126,7 @@ fn from(env: &Env, name: &str, path: &Path) -> String {
     let how = installed_how(path).0;
     match crate::clients::named(name) {
         // a copy `pm add` made with npm before the node had its own Node.js
-        Some(c) if env.clients.is_ours(path) && how == "npm" && c.source != crate::clients::Source::Npm => {
+        Some(c) if env.clients.is_ours(path) && how == "npm" && !matches!(c.source, crate::clients::Source::Npm { .. }) => {
             "from npm, installed by the node".into()
         }
         Some(c) if env.clients.is_ours(path) => format!("from {}", crate::clients::source_said(c)),
