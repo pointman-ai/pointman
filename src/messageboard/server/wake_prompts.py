@@ -83,6 +83,10 @@ def prompt_v4(handle: str, items: list[dict], threads: dict[int, list[dict]] | N
         "tap), not a bare number.",
         "- A task that will take more than a couple of minutes: first reply in one line with what you'll do (and "
         "roughly how long), like a person would, then do it and post the result. Quick questions: just answer.",
+        "- A problem someone reports, or new work they ask for, goes on the board before your first reply: find the "
+        "project it belongs to and check find_items for a task that has it already; else add_item (kind bug for a "
+        "problem) with its owner, reviewer, why (their words, linked) and when it's done, and move it to In progress. "
+        "Your first reply then names it (PFE-68) and passes task_id, as every post about it does after.",
         "- Two or more independent parts that would each take 10+ minutes (separate features, areas, pages, "
         "investigations, a server endpoint and the screens that use it)? Work like a lead, not alone: spawn a board helper "
         "per part (not an in-session subagent: people see a helper's work in the thread and can steer it), one post each, `/spawn <name> claude [machine] [~/folder]` with its task on the lines below (the "
