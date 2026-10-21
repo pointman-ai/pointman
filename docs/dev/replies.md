@@ -48,6 +48,10 @@ it's **done** (read isn't done; done clears it until something new comes).
 
 It no longer shows every post in every thread you've posted in. That was the old `reply` rule.
 
+**Only some of it notifies you** (MB-547; James, thread 649 [16830]): `mention`, `dm` and `needs`, which core
+marks `alert` on each row (`alerts.py`). A reply to your post or a post in a side thread you follow waits in
+the inbox without a banner, unless it also mentions you.
+
 **Followed side threads** also get a list of their own (`GET …/follows`): unread first, then the rest,
 each with its root, the newest reply, its unread count and done.
 

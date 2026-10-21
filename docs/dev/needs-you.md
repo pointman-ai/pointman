@@ -178,6 +178,27 @@ MB-417, on the iPhone, iPad and Mac (`NeedRecord` and `NeedsEntry` in `Models/Bo
 - **Keys on the Mac:** J/K and ↑↓ move through both, Return presses a record's button (a post's: reply), E dismisses
   a done record (a post's: Done).
 
+## Notifications
+
+What notifies a person is what lands in their Needs you, and @mentions and DMs (MB-547; James, thread 649
+[16830]: "notifications on the app should not be for every agent message - just those that mention us, flag
+for attention etc - ie the notifications that end up in needs you. That should be true for all devices… needs
+you can also include things like requests for auth etc, so still allow those through"). One rule, core's
+(`alerts.py`), the same on every device:
+
+| What | Notifies | How |
+|---|---|---|
+| A post that needs you, or puts a decision to you | yes | inbox `alert` (`why` = `needs`): the apps' banners |
+| An @mention of you (an agent's question to you among them), a DM | yes | inbox `alert` (`mention`, `dm`) |
+| A reply to your post, a post in a side thread you follow | no, unless it mentions you | in the inbox only |
+| A record blocked on you (permission, question, sign-in, setup, decision) or failed | yes, once as it is | record `alert`: the apps' banners |
+| A done record | no | in Needs you until seen |
+| An approval card (acts-as-you, a setup, an upgrade), a device or machine asking in, a machine's new key, an agent's question in a terminal | yes, to the person it's for | core's push (`push.py`), when APNs is on |
+| A file shared, a job's end | no (they used to go to every device) | a post, where it's for someone |
+| A GitHub watch's result | to whoever watched, whom it @mentions | core's push and the mention |
+
+A push from core always names its person (`send_async(member_id=…)`); there's no push to every device.
+
 ## Who builds what
 
 | Part | Who |
