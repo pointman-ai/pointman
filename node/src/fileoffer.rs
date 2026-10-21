@@ -322,7 +322,7 @@ pub enum RangeError {
     Lost(String),
     /// This node couldn't keep what came (its disk): no way of asking will help.
     Here(String),
-    /// No direct path to it, only n0's relay: the board's is faster.
+    /// No direct path to it, only a relay: the board's is faster.
     Indirect(String),
 }
 

@@ -779,7 +779,7 @@ struct XferBenchArgs {
     /// fetch: where it goes
     #[arg(long, default_value = ".")]
     into: PathBuf,
-    /// Only this address, no relay (127.0.0.1:0 for two on one machine) [default: n0's relays, as the node]
+    /// Only this address, no relay (127.0.0.1:0 for two on one machine) [default: the --relay list, as the node takes core's]
     #[arg(long)]
     local: Option<std::net::SocketAddr>,
     /// fetch: connections at once
@@ -791,7 +791,7 @@ struct XferBenchArgs {
     /// fetch: the chunk, in MiB
     #[arg(long, default_value_t = deliveries::CHUNK >> 20)]
     chunk_mb: u64,
-    /// fetch: take n0's relay too, when there's no direct path (the jobs go by the board instead)
+    /// fetch: take a relay too, when there's no direct path (the jobs go by the board instead)
     #[arg(long)]
     any_path: bool,
 }
