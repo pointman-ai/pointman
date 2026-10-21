@@ -962,17 +962,7 @@ struct TaskChip: View {
 
     var body: some View {
         Button { if let link = task.link { openURL(link) } } label: {
-            HStack(spacing: 5) {
-                if let column = ProjectColumn(rawValue: task.category) { ColumnDot(column: column, size: 9) }
-                Text(task.ref ?? "Task").fontWeight(.semibold).monospacedDigit().foregroundStyle(Tone.new)
-                Text("·").foregroundStyle(.tertiary)
-                Text(task.state).foregroundStyle(.secondary)
-            }
-            .lineLimit(1)
-            .font(.caption.weight(.medium))
-            .padding(.horizontal, 7).padding(.vertical, 3)
-            .background(Color.secondary.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.chip))
-            .contentShape(RoundedRectangle(cornerRadius: Radius.chip))
+            TaskChipLabel(task: task).contentShape(RoundedRectangle(cornerRadius: Radius.chip))
         }
         .buttonStyle(.plain)
         .fixedSize()
@@ -1050,6 +1040,24 @@ struct TaskCloseItems: View {
 
     private func close(_ how: TaskClose) {
         Task { await model.closeTask(item.id, as: how) }
+    }
+}
+
+/// A task chip's look, `PFE-12 · In progress` with its state's dot: on a post (TaskChip) and on search's task rows.
+struct TaskChipLabel: View {
+    let task: PostTask
+
+    var body: some View {
+        HStack(spacing: 5) {
+            if let column = ProjectColumn(rawValue: task.category) { ColumnDot(column: column, size: 9) }
+            Text(task.ref ?? "Task").fontWeight(.semibold).monospacedDigit().foregroundStyle(Tone.new)
+            Text("·").foregroundStyle(.tertiary)
+            Text(task.state).foregroundStyle(.secondary)
+        }
+        .lineLimit(1)
+        .font(.caption.weight(.medium))
+        .padding(.horizontal, 7).padding(.vertical, 3)
+        .background(Color.secondary.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.chip))
     }
 }
 
