@@ -1,0 +1,245 @@
+//! One spec per coding client agents run on (AGC-16, thread 16150): everything the node does differently for Claude
+//! Code, Codex CLI or Gemini CLI, it asks that client's [`ClientSpec`], never `client == "claude"`. A client is its
+//! spec and a line in [`ALL`], and nothing else.
+//!
+//! - **A trait, not a table:** a client's command line, the config it reads and its stream are code (Codex's
+//!   config.toml, Claude Code's `--settings`, Codex's turn-at-a-time keeper), so a table would hold functions anyway.
+//!   A client described by data (AGC-17's manifest) is one more implementation of it, and nothing that asks can tell.
+//! - **What it owns:** where the node gets it and its program's names ([`ClientSpec::client`]), its sign-in check, its
+//!   command line and environment for a run and a resident session, what its stream says as common [`Event`]s, how
+//!   its session resumes, how MCP servers reach it ([`McpVia`]), its permission mode (in its command line), its limits,
+//!   and what it can do: resident sessions with the board's channel, Claude Code's hooks, telemetry, carrying on.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::clients::{Client, Search};
+use crate::wakes::Wake;
+
+/// The client an agent runs on when nothing says which (a core from before clients, agent.toml without a `type`).
+pub const DEFAULT: &str = "claude";
+
+/// Every client the node knows, by its spec.
+pub static ALL: [&dyn ClientSpec; 3] = [&crate::claude::Claude, &crate::codex::Codex, &crate::gemini::Gemini];
+
+pub fn named(name: &str) -> Option<&'static dyn ClientSpec> {
+    ALL.iter().copied().find(|s| s.client().name == name)
+}
+
+/// How MCP servers reach a client's sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum McpVia {
+    /// The node's MCP config for the agent (`mcp/<handle>.json`, owner-only, wakes.rs), named on its command line.
+    File,
+    /// Its own config in the agent's own home ([`ClientSpec::agent_home`]), which its spec writes.
+    Home,
+    /// None: the node doesn't run it.
+    None,
+}
+
+/// How a person signs a client in, and how health asks whether it is.
+pub struct SignIn {
+    /// What to run on its machine: `codex login`.
+    pub how: &'static str,
+    pub check: Check,
+}
+
+pub enum Check {
+    /// It can't say.
+    None,
+    /// Signed in when `<program> <these>` exits 0.
+    Exit(&'static [&'static str]),
+    /// Claude Code's `auth status --json`, which says the account too (health/accounts.rs).
+    ClaudeAuth,
+}
+
+/// What the node made ready for one of an agent's sessions, for its client to start it with.
+pub struct Session<'a> {
+    pub wake: &'a Wake,
+    /// Its program (clients.rs).
+    pub bin: &'a Path,
+    /// The node's own state folder.
+    pub state_dir: &'a Path,
+    /// Its MCP servers, as the node made them (wakes.rs): the config's `mcpServers`.
+    pub servers: &'a Value,
+    /// The node's MCP config file for it ([`McpVia::File`]).
+    pub mcp_file: Option<&'a Path>,
+    /// The node's `--settings` for it, and whether it's kept to its MCP config alone ([`ClientSpec::hooks`]).
+    pub settings: Option<(&'a Value, bool)>,
+}
+
+/// A session's command line, and the environment it starts with besides the node's.
+pub struct CommandLine {
+    pub argv: Vec<String>,
+    pub env: Vec<(String, String)>,
+}
+
+/// What a client's stream says, whichever client it is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Event {
+    /// Its session began, with the id it gave it (Claude Code's session, Codex's thread).
+    Started { session: Option<String> },
+    /// It said something: Claude Code's each message (its tool calls in it come as [`Event::ToolUse`] after it).
+    Message { text: String },
+    /// A step: a tool it uses, in a few words when it has them ("working on X").
+    ToolUse { activity: Option<String> },
+    /// It asks to use a tool.
+    #[allow(dead_code)] // no client asks in a run yet: Claude Code's come by its hooks, and Codex is told never to
+    PermissionRequest { tool: String },
+    /// Its account's limits as it reported them (Claude Code's `rate_limit_event`).
+    Limit { info: Value },
+    /// How many background tasks it has going now.
+    Background { tasks: usize },
+    /// One of its turns ended (Codex's): why it failed, if it did.
+    Turn { failed: Option<String> },
+    /// Its run's end.
+    Result(Outcome),
+}
+
+/// A run's end, as its stream says it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Outcome {
+    pub error: bool,
+    /// What it said last (or why it failed).
+    pub text: String,
+    /// Its session's running cost.
+    pub cost: Option<f64>,
+    pub session: Option<String>,
+}
+
+impl Outcome {
+    /// From a `result` line (Claude Code's, and Codex's keeper's in the same shape).
+    pub fn of(v: &Value) -> Outcome {
+        Outcome {
+            error: v["is_error"] == true,
+            text: v["result"].as_str().unwrap_or_default().to_string(),
+            cost: v["total_cost_usd"].as_f64(),
+            session: v["session_id"].as_str().map(str::to_string),
+        }
+    }
+}
+
+/// One coding client: what the node does with it that isn't what it does with every other.
+pub trait ClientSpec: Sync {
+    /// Its name (the agent type, and its program's), npm's package for it, what it's called and where the node
+    /// gets it (clients.rs).
+    fn client(&self) -> &'static Client;
+
+    /// The program the node was given for it (`--claude-bin`), looked for before any other.
+    fn given(&self, _search: &Search) -> Option<PathBuf> {
+        None
+    }
+
+    /// Where else its program may be: after PATH and the usual folders, before the node's own copy.
+    fn also_at(&self, _search: &Search) -> Vec<PathBuf> {
+        Vec::new()
+    }
+
+    /// How a person signs it in, and how health asks whether it is.
+    fn sign_in(&self) -> SignIn;
+
+    /// What a run never takes from the node's own environment: its vendor's API keys (runs are on the client's own
+    /// login), and what the node gives each agent's runs itself.
+    fn not_inherited(&self) -> &'static [&'static str] {
+        &[]
+    }
+
+    /// Whether the node runs its agents (spawns and wakes them); else it's only installed.
+    fn runs(&self) -> bool {
+        true
+    }
+
+    /// Whether its agents can live in a terminal session the node keeps (resident), the board's channel bringing
+    /// their posts in. Else each wake is one run that ends with its turn.
+    fn resident(&self) -> bool {
+        false
+    }
+
+    /// Whether it takes the node's `--settings`: Claude Code's hooks, which say how its session is (status.rs), and
+    /// the rules that keep it to its MCP servers.
+    fn hooks(&self) -> bool {
+        false
+    }
+
+    /// Whether it sends telemetry to the node's OTLP relay (otlp.rs).
+    fn telemetry(&self) -> bool {
+        false
+    }
+
+    /// Whether a run that failed partway (stuck at start, the machine restarted under it, a resume of a session that
+    /// was never saved, its account's limit) starts again in the same session (runs.rs). Its start is kept for that.
+    fn carries_on(&self) -> bool {
+        false
+    }
+
+    /// How MCP servers reach it.
+    fn mcp(&self) -> McpVia;
+
+    /// Its command line and environment for a session: as a resident session starts ([`ClientSpec::run_argv`] makes
+    /// a run's from it). Its permission mode is in it, from the wake's.
+    fn command(&self, s: &Session<'_>) -> Result<CommandLine, String>;
+
+    /// A headless run's command line, from [`ClientSpec::command`]'s.
+    fn run_argv(&self, argv: Vec<String>) -> Vec<String> {
+        argv
+    }
+
+    /// Its run's own files, made before its keeper starts.
+    fn ready(&self, _logs: &Path, _run: i64) -> Result<(), String> {
+        Ok(())
+    }
+
+    /// Posts for its run while it works, when they don't go into its input as stream-json lines: queued for its
+    /// next turn, and what that said. None: into its input.
+    fn queue(&self, _logs: &Path, _run: i64, _text: &str) -> Option<Result<(), String>> {
+        None
+    }
+
+    /// The keeper's side of one of its runs (`pointman-node run-keep`, runs.rs): its exit code.
+    fn keep(&self, logs: &Path, run: i64, argv: &[String]) -> i32;
+
+    /// What one line of its run's output says.
+    fn events(&self, line: &str) -> Vec<Event>;
+
+    /// Its account's limits as its run last reported them, from the run's output.
+    fn last_limits(&self, _log: &Path) -> Option<Value> {
+        None
+    }
+
+    /// The session a command line of its names: its id, and whether it's new.
+    fn session_of(&self, _argv: &[String]) -> Option<(String, bool)> {
+        None
+    }
+
+    /// The same command line resuming its session; None when it names none to resume.
+    fn resumed(&self, _argv: &[String]) -> Option<Vec<String>> {
+        None
+    }
+
+    /// The same command line starting a new session under the same id, where it resumed one.
+    fn fresh(&self, _argv: &[String]) -> Option<Vec<String>> {
+        None
+    }
+
+    /// Whether what it said is that the session it was to resume was never saved.
+    fn never_saved(&self, _said: &str) -> bool {
+        false
+    }
+
+    /// Another process here that has the conversation open: its pid.
+    fn open_elsewhere(&self, _session_id: &str) -> Option<i64> {
+        None
+    }
+
+    /// The agent's own home for it (Codex's), where it keeps the agent's sessions: kept through a despawn and
+    /// renamed with the agent; its [`ClientSpec::home_secrets`] go then.
+    fn agent_home(&self, _state: &Path, _handle: &str) -> Option<PathBuf> {
+        None
+    }
+
+    /// The files in an agent's home that hold its board token.
+    fn home_secrets(&self) -> &'static [&'static str] {
+        &[]
+    }
+}

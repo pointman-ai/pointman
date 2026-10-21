@@ -1,0 +1,198 @@
+{
+  "mcp": {
+    "scout.json": {
+      "holds": {
+        "mcpServers": {
+          "local-one": {
+            "command": "l",
+            "type": "stdio"
+          },
+          "pointman": {
+            "args": [
+              "mcp",
+              "--socket",
+              "$DIR/node.sock"
+            ],
+            "command": "$EXE",
+            "env": {
+              "MB_MACHINE": "studio",
+              "MB_SESSION": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c",
+              "MB_TOKEN": "agent-board-token-0123"
+            },
+            "type": "stdio"
+          },
+          "pointman-agent-channel": {
+            "args": [
+              "channel",
+              "--name",
+              "pointman-agent-channel"
+            ],
+            "command": "$EXE",
+            "env": {
+              "POINTMAN_BOARD_TOKEN": "agent-board-token-0123",
+              "POINTMAN_BOARD_URL": "$CORE"
+            },
+            "type": "stdio"
+          },
+          "proj": {
+            "args": [
+              "--x"
+            ],
+            "command": "p"
+          }
+        }
+      },
+      "mode": "600"
+    }
+  },
+  "session": {
+    "args": [
+      "You are @scout. Look around.",
+      "--permission-mode",
+      "auto",
+      "--name",
+      "board @scout",
+      "--allowedTools=mcp__message-board,mcp__pointman,Bash(pointman post:*),Bash(pointman push:*),Bash(pointman projects:*),Bash(pointman secrets run:*),Bash(pointman mcp:*),Bash(pointman channel:*),Bash(pointman machine fingerprint:*),Bash(pointman restart:*),Bash(pointman agents list:*),Bash(pointman list:*),Bash(pointman status:*)",
+      "--mcp-config",
+      "$DIR/agents-mcp/scout.json",
+      "--strict-mcp-config",
+      "--settings",
+      {
+        "json": {
+          "allowedMcpServers": [
+            {
+              "serverName": "proj"
+            },
+            {
+              "serverName": "local-one"
+            },
+            {
+              "serverName": "pointman"
+            },
+            {
+              "serverName": "pointman-agent-channel"
+            }
+          ],
+          "hooks": {
+            "Notification": [
+              {
+                "hooks": [
+                  {
+                    "command": "'$EXE' hook --socket '$DIR/node.sock' Notification || true",
+                    "timeout": 3,
+                    "type": "command"
+                  }
+                ]
+              }
+            ],
+            "PermissionRequest": [
+              {
+                "hooks": [
+                  {
+                    "command": "'$EXE' hook --socket '$DIR/node.sock' PermissionRequest || true",
+                    "timeout": 3,
+                    "type": "command"
+                  }
+                ]
+              }
+            ],
+            "PostToolUse": [
+              {
+                "hooks": [
+                  {
+                    "async": true,
+                    "command": "'$EXE' hook --socket '$DIR/node.sock' PostToolUse || true",
+                    "timeout": 3,
+                    "type": "command"
+                  }
+                ]
+              }
+            ],
+            "PostToolUseFailure": [
+              {
+                "hooks": [
+                  {
+                    "async": true,
+                    "command": "'$EXE' hook --socket '$DIR/node.sock' PostToolUseFailure || true",
+                    "timeout": 3,
+                    "type": "command"
+                  }
+                ]
+              }
+            ],
+            "SessionEnd": [
+              {
+                "hooks": [
+                  {
+                    "command": "'$EXE' hook --socket '$DIR/node.sock' SessionEnd || true",
+                    "timeout": 3,
+                    "type": "command"
+                  }
+                ]
+              }
+            ],
+            "SessionStart": [
+              {
+                "hooks": [
+                  {
+                    "command": "'$EXE' hook --socket '$DIR/node.sock' SessionStart || true",
+                    "timeout": 3,
+                    "type": "command"
+                  }
+                ]
+              }
+            ],
+            "Stop": [
+              {
+                "hooks": [
+                  {
+                    "command": "'$EXE' hook --socket '$DIR/node.sock' Stop || true",
+                    "timeout": 3,
+                    "type": "command"
+                  }
+                ]
+              }
+            ],
+            "StopFailure": [
+              {
+                "hooks": [
+                  {
+                    "command": "'$EXE' hook --socket '$DIR/node.sock' StopFailure || true",
+                    "timeout": 3,
+                    "type": "command"
+                  }
+                ]
+              }
+            ],
+            "UserPromptSubmit": [
+              {
+                "hooks": [
+                  {
+                    "command": "'$EXE' hook --socket '$DIR/node.sock' UserPromptSubmit || true",
+                    "timeout": 3,
+                    "type": "command"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "--dangerously-load-development-channels",
+      "server:pointman-agent-channel",
+      "--session-id",
+      "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c",
+      "--model",
+      "sonnet"
+    ],
+    "path": "$DIR/home/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+    "program": "$DIR/bin/claude",
+    "run": "7"
+  },
+  "stop": "done",
+  "wake": {
+    "message": "@scout's session started (new) in pane $PANE",
+    "state": "(working or idle by now)",
+    "status": "done"
+  }
+}

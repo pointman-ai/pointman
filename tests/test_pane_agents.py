@@ -93,6 +93,16 @@ def test_an_agent_arranges_the_panes_of_the_person_it_works_for(woken):
     assert audit == ["layout.opened", "layout.opened", "layout.opened", "layout.moved", "layout.closed"]
 
 
+def test_read_layout_names_the_roadmap(woken):
+    """A Project pane on every project's plan reads as the Roadmap, not a project being picked (thread 2141 [16126])."""
+    c, james, scene = woken["client"], woken["james"], woken["scene"]
+    roadmap = {"pane": {"kind": "project", "roadmap": True}}
+    r = c.put("/v1/workspaces/ws_1/layout", headers=james, json={"version": 0, "windows": layout(roadmap)["windows"]})
+    assert r.status_code == 200, r.text
+    text, err = call(c, scene, "read_layout")
+    assert not err and "w1:t1:p1 (Tab 1, in front): the Roadmap (every project's plan)" in text and "picking" not in text, text
+
+
 def test_an_agent_opens_a_web_page_by_its_link(woken):
     """A page an agent made (a Spacesheep page), beside the thread, as the apps' own page pane (thread 6914)."""
     c, james, scene = woken["client"], woken["james"], woken["scene"]

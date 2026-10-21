@@ -19,24 +19,16 @@ use serde_json::{json, Value};
 
 use super::accounts::Login;
 use super::common::{argv, newer, short, version_in, Env, Fixed, Part, RunError};
-
-/// Each client and its npm package (health.py's CLIENTS): where its newest version is when no package
-/// manager installed it.
-pub const CLIENTS: [(&str, &str); 3] =
-    [("claude", "@anthropic-ai/claude-code"), ("codex", "@openai/codex"), ("gemini", "@google/gemini-cli")];
+use crate::clientspec::Check;
 
 /// How long a client has to say its version or whether it's signed in.
 const ASK: Duration = Duration::from_secs(30);
 /// How long an update may take.
 const UPDATE: Duration = Duration::from_secs(900);
 
-/// How each signs in, run on its machine (health.py's SIGN_IN).
-fn sign_in(name: &str) -> &'static str {
-    match name {
-        "claude" => "claude auth login",
-        "codex" => "codex login",
-        _ => "gemini",
-    }
+/// How each signs in, run on its machine (health.py's SIGN_IN; its spec says).
+fn sign_in(name: &str) -> &str {
+    crate::clientspec::named(name).map_or(name, |s| s.sign_in().how)
 }
 
 /// Where a program really is, its links followed (os.path.realpath).
@@ -112,7 +104,7 @@ fn look(env: &Env, name: &str) -> Option<Seen> {
     if version.is_none() && state == "ok" {
         state = "unknown";
     }
-    let npm = CLIENTS.iter().find(|c| c.0 == name).map_or("", |c| c.1);
+    let npm = crate::clients::named(name).map_or("", |c| c.npm);
     let latest = match how {
         "native" | "other" => env.registry.latest("npm", npm),
         "nix" => None,
@@ -143,15 +135,15 @@ fn from(env: &Env, name: &str, path: &Path) -> String {
     }
 }
 
-/// None when it can't say (and gemini never can).
+/// None when it can't say (and gemini never can), as its spec checks.
 fn signed_in(env: &Env, name: &str, path: &Path, login: &mut Option<Login>) -> Option<bool> {
-    match name {
-        "claude" => {
+    match crate::clientspec::named(name)?.sign_in().check {
+        Check::ClaudeAuth => {
             *login = claude_login(env, path);
             login.as_ref().map(|l| l.logged_in)
         }
-        "codex" => env.run(&argv(path, &["login", "status"]), None, ASK).ok().map(|r| r.ok()),
-        _ => None,
+        Check::Exit(args) => env.run(&argv(path, args), None, ASK).ok().map(|r| r.ok()),
+        Check::None => None,
     }
 }
 
@@ -188,7 +180,7 @@ pub fn parts(env: &Env) -> Vec<Part> {
 /// (None without claude, or when it couldn't say), for accounts.rs.
 pub fn parts_and_login(env: &Env) -> (Vec<Part>, Option<Login>) {
     let mut login = None;
-    let parts = CLIENTS.iter().filter_map(|(name, _)| part(env, name, &mut login)).collect();
+    let parts = crate::clients::all().filter_map(|c| part(env, c.name, &mut login)).collect();
     (parts, login)
 }
 
@@ -201,14 +193,15 @@ fn sessions(n: usize) -> String {
 pub fn fix(env: &Env, name: &str, action: &str, renew: &dyn Fn() -> usize) -> Fixed {
     let name = name.strip_prefix("client/").unwrap_or(name);
     let m = &env.machine;
-    if !CLIENTS.iter().any(|c| c.0 == name) {
+    if crate::clients::named(name).is_none() {
         return Err(format!("{m} has no part \"client/{name}\""));
     }
     let path = installed(env, name).ok_or_else(|| format!("{name} isn't installed on {m}"))?;
     match action {
         "auth" => Ok((format!("Sign in on {m}: run `{}` there", sign_in(name)), Some(json!({"on_machine": m})))),
         "restart" => {
-            let n = if name == "claude" { renew() } else { 0 };
+            // its resident sessions, put away to resume on the new one
+            let n = if crate::clientspec::named(name).is_some_and(|s| s.resident()) { renew() } else { 0 };
             if n == 0 {
                 return Err(format!(
                     "{name} has nothing running to restart: each run starts its own, so an update counts from the next run"
@@ -264,8 +257,8 @@ fn updated(env: &Env, name: &str, before: Option<String>, renew: &dyn Fn() -> us
         return Ok((format!("{name} stays at {}: nothing newer could be installed yet", v(&after)), None));
     }
     let mut said = format!("{name} {} → {} on {m}", v(&before), v(&after));
-    // resident sessions keep the Claude Code they started with: idle ones go, to resume on this one
-    let n = if name == "claude" { renew() } else { 0 };
+    // resident sessions keep the client they started with: idle ones go, to resume on this one
+    let n = if crate::clientspec::named(name).is_some_and(|s| s.resident()) { renew() } else { 0 };
     if n > 0 {
         said += &format!("; {} put away, to resume on it", sessions(n));
     }

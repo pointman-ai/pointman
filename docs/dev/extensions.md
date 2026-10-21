@@ -179,7 +179,7 @@ open_with = "DaVinci Resolve"       # "Open in Resolve" on a Mac that has it
 | `panels[]` | `id`, `title`, `description`, `command` | for the telemetry board | A panel people can add to the telemetry board (James, thread 649 [3962]): `command` answers as a slash command does, and its first chart block is the panel. `size` (`small`, `medium` (default), `full`) and `refresh` (its events that make the panel stale) are optional. See [Slash commands and blocks](#slash-commands-and-blocks) |
 | `panes[]` | `id`, `title`, `format` | no | A pane it fills: `blocks`, `board` or `page`, and `opens` (what can open it). See [panes.md](panes.md#on-the-node-the-extensions-side) |
 | `today[]` | `id`, `title`, `pane` | no | A section it adds to Today (James, thread 7945; [today.md](today.md#extensions-sections)): one of its own `blocks` `[[panes]]`, opened on `target` (a table, `{}` when left out). `id` as a pane's, once each, and the section is `ext:<extension id>/<id>`; `title` 1–60 characters; at most 8. The node reports them in `hello` and `update` (below); one that doesn't check is left out there, in the node's log with why, and never keeps the extension from running. People add the section in Edit Today |
-| `agent` | `persona`, `clients`, `description` | for a profile | An [agent profile](#agent-profiles): the persona's file in the package (Markdown, frontmatter optional), the clients it's written for (any of `claude`, `codex`, `gemini`), and the agent's description on the board (600 characters at most). Optional: `client` (the first of `clients` if not), `model`, `avatar` (an image in the package), `skills` and `memory` (folders in the package), `folder` (`~/agents/{name}`, `{name}` the handle), `resident`, and `[agent.wakes]`: `channels` (`#design`) and `schedule` (`[{at = "07:00", days = "mon-fri", prompt}]`). A profile has no `[run]`, `[behavior]`, links or files |
+| `agent` | `persona`, `clients`, `description` | for a profile | An [agent profile](#agent-profiles): the persona's file in the package (Markdown, frontmatter optional), the clients it's written for (any of `claude`, `codex`, `gemini`: no node runs a `gemini` one until the ACP host, AGC-35, so a spawn on it is refused), and the agent's description on the board (600 characters at most). Optional: `client` (the first of `clients` if not), `model`, `avatar` (an image in the package), `skills` and `memory` (folders in the package), `folder` (`~/agents/{name}`, `{name}` the handle), `resident`, and `[agent.wakes]`: `channels` (`#design`) and `schedule` (`[{at = "07:00", days = "mon-fri", prompt}]`). A profile has no `[run]`, `[behavior]`, links or files |
 | `dependencies` | `<id> = {version?, optional?, why?}` | no | Other extensions it needs, by id: a uv-style `version` range, `optional` (else a spawn from it waits for it, and `pointman add` adds and installs it too), and `why` (at most 200, shown on the setup card). Any extension may have them. A behaviour is node-wide (MB-427), so depending on one means it's installed on the machine: there's no `on`. [Dependencies](#dependencies) |
 | `links[]` | `kind`, `match`, `show` | yes | How a link to the service shows in a post: a pill with the parts in `show`, in that order (James, thread 868 [1948]). `kind` is the service's name for it (`pull`), `match` what such a link looks like (`https://github.com/{owner}/{repo}/pull/{number}`). Parts: `state` (an icon, as the service draws it), `number`, `sha`, `title`, `checks` (CI: passing, failing, in progress), `lines` (+added −removed), `repo`. As with outputs, a new part is a change to the apps; an app skips a part it doesn't know |
 
@@ -274,7 +274,7 @@ opendesign = { version = ">=0.1,<1", why = "Makes the designs." }
 rules = ["Bash(xcodebuild:*)"]
 ```
 
-- **Spawning one.** `/spawn <name> [claude|codex|gemini] [machine] [~/folder] --profile <profile>`, the flag
+- **Spawning one.** `/spawn <name> [claude|codex] [machine] [~/folder] --profile <profile>`, the flag
   anywhere after the name (James, thread 7431 [13557]): `/spawn ux2 --profile loupe` makes @ux2 from the loupe
   profile in the workspace's catalogue, and the other words read as without it. The flag is the one way to pick
   a profile: `/spawn loupe` alone brings back a despawned @loupe as it was, and with none, it's refused
@@ -805,7 +805,8 @@ shipwright's part; what it needs from the manifest:
   workspace's core makes its workspace, and before each poll, for one GitHub couldn't give. A repo is fetched once
   for all the workspaces that lack it, through the App's installation on pointman-ai where there is one, and each
   workspace gets each once (`extension_defaults`), so one an owner takes out stays out. Later releases come as any
-  repo's do. `pointman add <id>` and `pointman add <client>` bring one back into a catalogue that lacks it.
+  repo's do. `pointman add <id>` and `pointman add <client>` bring one back into a catalogue that lacks it. gemini
+  isn't among them until its client runs through the ACP host (AGC-35): core refuses it until then (AGC-21).
 - **Signing comes with third-party extensions:** the catalogue entry will carry an Ed25519
   signature over the hash, made by a release key, and the node checks it too. Who holds that key
   is James's call. Until then, core takes only the repos of the GitHub accounts in

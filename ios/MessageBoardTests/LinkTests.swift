@@ -537,4 +537,57 @@ final class TaskLinkTests: XCTestCase {
         XCTAssertEqual(model.projects.projects.first?.auto, true, "back as it was")
         XCTAssertFalse(ProjectSettingsView.autoLine.isEmpty)
     }
+
+    /// A project an agent makes shows in the sidebars without a relaunch (MB-540; James, thread 6914 [16590]: EXT showed only
+    /// after one). `project.updated` reads the projects again, and so does a project's own item event (made, renamed); a
+    /// page of several reads them once, and a task's item event doesn't.
+    func testANewProjectShowsWithoutARelaunch() async throws {
+        let api = API(baseURL: URL(string: "https://tasks-\(UUID().uuidString).example")!, token: "mb_test")
+        let model = AppModel(api: api)
+        let made = Locked(false), renamed = Locked(false), lists = Locked(0)
+        @Sendable func project(_ id: String, _ ref: String, _ title: String, level: String = "project") -> String {
+            #"{"id": "\#(id)", "ref": "\#(ref)", "level": "\#(level)", "kind": "\#(level)", "title": "\#(title)", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-21T04:00:00Z", "updated_at": "2026-10-21T04:00:00Z"}"#
+        }
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            if path.hasSuffix("/me") {
+                return (200, Data(#"{"id": "mem_9", "handle": "james", "name": "James", "kind": "human", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#.utf8))
+            }
+            if method == "GET", path.contains("/items"), path.contains("level=project") {
+                lists.withLock { $0 += 1 }
+                var items = [project("item_1", "MB", "Message Board")]
+                if made.withLock({ $0 }) { items.append(project("item_2", "EXT", renamed.withLock { $0 } ? "Extensions work" : "Extensions")) }
+                return (200, Data(#"{"items": [\#(items.joined(separator: ", "))]}"#.utf8))
+            }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        func event(_ type: String, item: String? = nil) throws -> BoardV1.Event {
+            var json: [String: Any] = ["type": type, "at": "2026-10-21T04:08:00Z", "cursor": "ev_\(UUID().uuidString)", "workspace": "ws_1"]
+            if let item { json["item"] = try JSONSerialization.jsonObject(with: Data(item.utf8)) }
+            return try JSONDecoder().decode(BoardV1.Event.self, from: JSONSerialization.data(withJSONObject: json))
+        }
+        func titles() -> [String] { model.projects.projects.map(\.title) }
+        func settle(until done: () -> Bool) async throws {
+            for _ in 0..<50 where !done() { try await Task.sleep(for: .milliseconds(100)) }
+        }
+
+        await model.projects.loadProjects(api, ws: "ws_1")
+        XCTAssertEqual(titles(), ["Message Board"])
+        XCTAssertEqual(lists.withLock { $0 }, 1)
+
+        made.withLock { $0 = true }                       // cairn makes EXT: core sends both, in one page
+        model.apply([try event("project.updated"), try event("item.created", item: project("item_2", "EXT", "Extensions"))])
+        try await settle { titles() == ["Message Board", "Extensions"] }
+        XCTAssertEqual(titles(), ["Message Board", "Extensions"], "there without a relaunch")
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(lists.withLock { $0 }, 2, "one read for the page")
+
+        model.apply([try event("item.updated", item: project("item_9", "EXT-1", "spacesheep 0.5.0", level: "task"))])
+        try await Task.sleep(for: .milliseconds(300))
+        XCTAssertEqual(lists.withLock { $0 }, 2, "a task's change doesn't read the projects")
+
+        renamed.withLock { $0 = true }                    // a project's own change does
+        model.apply([try event("item.updated", item: project("item_2", "EXT", "Extensions work"))])
+        try await settle { titles().last == "Extensions work" }
+        XCTAssertEqual(titles(), ["Message Board", "Extensions work"])
+    }
 }

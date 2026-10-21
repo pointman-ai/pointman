@@ -75,7 +75,7 @@ fn default_skill() -> String {
 }
 
 fn all_clients() -> Vec<String> {
-    ["claude", "codex", "gemini"].map(String::from).to_vec()
+    crate::clients::all().map(|c| c.name.to_string()).collect()
 }
 
 /// The installed extension's folder: `<dir>/<id>` holding extension.toml, or the newest

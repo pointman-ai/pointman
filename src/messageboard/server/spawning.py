@@ -48,9 +48,10 @@ from . import agent_registry, approvals, avatars, board, db, dependencies, exten
 
 log = logging.getLogger("messageboard.spawning")
 
-TYPES = {"claude": "Claude Code", "codex": "Codex CLI", "gemini": "Gemini CLI"}
-ALIASES = {"claude-code": "claude", "claudecode": "claude", "cc": "claude", "codex-cli": "codex",
-           "gemini-cli": "gemini"}
+TYPES = {"claude": "Claude Code", "codex": "Codex CLI"}
+ALIASES = {"claude-code": "claude", "claudecode": "claude", "cc": "claude", "codex-cli": "codex"}
+# Gemini CLI, read as a type so a spawn on it is refused at once (agent_registry.NO_GEMINI), not taken for a machine
+LATER = "gemini"
 HANDLE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
 # a client's own names for the latest of each model (`claude --help`: "an alias for the latest model");
 # the full names /spawn suggests come from what the machines have run (models)
@@ -149,7 +150,7 @@ def folders(conn, limit: int = 20) -> tuple[list[str], dict[str, list[str]]]:
     return ranked(everywhere), {m: ranked(used[m]) for m in machines(conn) if m in used}
 
 
-USAGE = "/spawn <name> [claude|codex|gemini] [machine] [~/folder] [--profile <profile>]"
+USAGE = "/spawn <name> [claude|codex] [machine] [~/folder] [--profile <profile>]"
 
 
 def parse(text: str, profiles=(), machines=()) -> tuple[str, ...] | None:
@@ -182,7 +183,7 @@ def parse(text: str, profiles=(), machines=()) -> tuple[str, ...] | None:
         meant = ["/spawn", parts[1], *filter(None, [client]), *parts[3:], "--profile", word.lower()]
         raise SpawnError(f"{word.lower()} is an agent profile: {' '.join(meant)}")
     kind = None
-    if word.lower() in {*TYPES, *ALIASES}:
+    if word.lower() in {*TYPES, *ALIASES, LATER}:
         kind, rest = parts[2], parts[3:]
     else:
         rest = parts[2:]
@@ -335,6 +336,8 @@ def spawn(conn, spawner_id: int, name: str, kind: str | None, *, machine: str | 
         raise SpawnError(f"usage: {USAGE}, a new agent's type one of {', '.join(TYPES)}, or --profile and an "
                          f"agent profile")
     kind = ALIASES.get(kind.strip().lower(), kind.strip().lower())
+    if kind == LATER:
+        raise SpawnError(agent_registry.NO_GEMINI)
     if kind not in TYPES:
         raise SpawnError(f"type {kind!r}: one of {', '.join(TYPES)}")
     if made is not None and kind not in made.agent.clients:

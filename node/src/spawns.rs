@@ -110,13 +110,10 @@ impl Spawns {
         if !sessions::valid_handle(handle) {
             return failed(format!("{handle:?} isn't a handle this node runs"));
         }
-        let kind = kind.unwrap_or("claude");
-        if !clients::RUNS.contains(&kind) {
-            return failed(format!(
-                "{} agents don't run on nodes yet: they run {}",
-                label(kind),
-                clients::RUNS.join(", ")
-            ));
+        let kind = kind.unwrap_or(crate::clientspec::DEFAULT);
+        let runs = clients::runs();
+        if !runs.contains(&kind) {
+            return failed(format!("{} agents don't run on nodes yet: they run {}", label(kind), runs.join(", ")));
         }
         // its profile, as its wakes will read it: none here, and nothing is made
         let from = match profile {
@@ -194,15 +191,24 @@ impl Spawns {
             }
         }
         if moved {
-            let root = self.opts.mcp_dir.parent().unwrap_or(&self.opts.mcp_dir).join("codex");
-            let from = root.join(old);
-            let to = root.join(new);
-            if from.is_dir() && !to.exists() {
-                match std::fs::rename(&from, &to) {
-                    Ok(()) => {
-                        let _ = std::fs::remove_file(to.join("config.toml"));
+            // a client's own home for the agent (Codex's) goes with it, without the files that hold its old token
+            let state = self.opts.mcp_dir.parent().unwrap_or(&self.opts.mcp_dir);
+            for spec in crate::clientspec::ALL {
+                let (Some(from), Some(to)) = (spec.agent_home(state, old), spec.agent_home(state, new)) else {
+                    continue;
+                };
+                if from.is_dir() && !to.exists() {
+                    match std::fs::rename(&from, &to) {
+                        Ok(()) => {
+                            for f in spec.home_secrets() {
+                                let _ = std::fs::remove_file(to.join(f));
+                            }
+                        }
+                        Err(e) => tracing::warn!(
+                            "rename: couldn't keep @{old}'s {} history as @{new}: {e}",
+                            spec.client().label
+                        ),
                     }
-                    Err(e) => tracing::warn!("rename: couldn't keep @{old}'s Codex history as @{new}: {e}"),
                 }
             }
         }
@@ -262,9 +268,15 @@ impl Spawns {
     /// the same (`<handle>-x.json`) stays.
     fn drop_mcp_configs(&self, handle: &str) {
         let _ = std::fs::remove_file(self.opts.mcp_dir.join(format!("{handle}.json")));
-        // Codex sessions stay for a respawn; its config, which holds the board token, goes.
-        let home = self.opts.mcp_dir.parent().unwrap_or(&self.opts.mcp_dir).join("codex").join(handle);
-        let _ = std::fs::remove_file(home.join("config.toml"));
+        // a client's own home for the agent (Codex's sessions) stays for a respawn; what holds the board token goes
+        let state = self.opts.mcp_dir.parent().unwrap_or(&self.opts.mcp_dir);
+        for spec in crate::clientspec::ALL {
+            if let Some(home) = spec.agent_home(state, handle) {
+                for f in spec.home_secrets() {
+                    let _ = std::fs::remove_file(home.join(f));
+                }
+            }
+        }
     }
 
     /// A POST to core with no body: its status and answer.
