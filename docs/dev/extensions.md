@@ -1117,7 +1117,7 @@ node's side is [`node/src/health`](../../node/src/health).
 
   | Part | update | restart | auth |
   |---|---|---|---|
-  | node | installs core's package (as `pointman upgrade` does), then restarts onto it | stops, and launchd or systemd starts it again; waits for agent runs, jobs and publishing unless forced | none |
+  | node | installs core's package (as `pointman upgrade` does), then restarts onto it; an app's own node swaps in the whole new Pointman instead (below) | stops, and launchd or systemd starts it again; waits for agent runs, jobs and publishing unless forced | none |
   | client | `brew upgrade [--cask]`, `npm install -g`, or `claude update`, by where it's installed; then Claude Code's open resident sessions are put away, to resume on it | Claude Code's open resident sessions are put away, and the next post resumes each; otherwise none: each run starts its own | "Sign in on studio: run `claude auth login` there" |
   | extension | the newest package from core, then a restart | stops and starts it, waiting for its jobs unless forced | per person, under it |
   | an extension's own | its `health.fix` | its `health.fix` | an `mcp` extension's: the sign-in link, only for the person it is; others: its `health.fix` |
@@ -1131,6 +1131,22 @@ node's side is [`node/src/health`](../../node/src/health).
   servers first, the node itself last, since it restarts onto core's package. Core can turn it off for
   one node by answering a report with `"keep_up_to_date": false`. A part whose update fails is left for
   a day.
+- **An app's own node** (MB-548; [`node/src/health/appswap.rs`](../../node/src/health/appswap.rs)) runs from
+  `Pointman.app/Contents/MacOS`, and macOS starts only what the app registered there, so it's never updated in place.
+  Its `node` part needs `update` when a newer Pointman for Mac is out, with `why` "Pointman <build> is out: updating
+  swaps in the whole app". The update does what the app's own in-app update does (MacUpdates.swift):
+  1. **The newest:** GitHub's list of pointman-ai/pointman-releases (no token, asked at most hourly): the newest published
+     `mac-<marketing>-<build>` release with its DMG and `.dmg.sha256`, newer than the running app's CFBundleVersion.
+  2. **Unpacked** in the node's own `.pointman-node-update` beside the app, never the app's cache: the DMG checked against
+     its `.sha256`, mounted read-only (`hdiutil attach -nobrowse -readonly -noautoopen`), the app copied out with ditto.
+  3. **Checked twice:** `codesign --verify --deep --strict` as Aurelio Inc.'s Developer ID (23RJZS8Y6M), the bundle id
+     `ai.aurelio.messageboard.mac`, the tag's build, and `spctl --assess`.
+  4. **Swapped** with the app in one rename (`renamex_np`'s RENAME_SWAP), only while the app there is still the build
+     running. The old copy goes after. `open -a` then opens the app, which registers its node again, and the node
+     restarts.
+
+  A step that fails leaves the app as it was, and the job says which step and why. Keeping up to date never updates an
+  app's own node: the app's in-app updates do.
 - **Signing a client's own server in from the apps** (MB-49): Claude Code, Codex and Gemini sign
   their remote servers in on the machine, where the browser comes back to localhost, so a phone
   can't. With `mcp_through_node = true` in node-allow.toml, an `auth` fix moves the server behind

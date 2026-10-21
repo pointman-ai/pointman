@@ -11,6 +11,8 @@
 //! - **Keeping up to date** (MB-52; James, 2255 [2902]): while the workspace keeps nodes up to date, what's
 //!   behind is updated without anyone asking while nothing is going on, the node itself last; and the node only
 //!   when it runs a build core gave it, so one installed by hand from a branch stays until a person taps Update.
+//! - **An app's own node** (`in_app`) is updated by swapping in the whole new Pointman app (appswap.rs), offered when
+//!   GitHub has a newer build and done when asked; keeping up to date leaves it to the app's in-app updates.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
@@ -23,6 +25,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 use tracing::{info, warn};
 
+use super::appswap::{self, AppSwap};
 use super::common::{self, short, Env, Fixed, Part, ACTIONS};
 use super::{accounts, clients, mcp, NODE_PART, SESSIONS_PART};
 use crate::extensions::Extensions;
@@ -111,6 +114,8 @@ pub struct Health {
     registry: Arc<common::Registry>,
     unheard: AtomicBool,
     accounts: Mutex<AccountsSeen>,
+    /// The app this node runs from, exactly when it's an app's own node (`in_app`): its updates (appswap.rs).
+    swap: Option<Arc<AppSwap>>,
 }
 
 /// This machine as core names its node builds: aarch64-macos, x86_64-linux, …
@@ -149,10 +154,17 @@ fn short7(s: &str) -> &str {
 
 impl Health {
     pub fn new(o: Options) -> Arc<Health> {
-        Health::with(o, Arc::new(common::System), Arc::new(common::Registry::web()))
+        let world = Arc::new(appswap::System::default());
+        Health::with(o, Arc::new(common::System), Arc::new(common::Registry::web()), world)
     }
 
-    pub fn with(o: Options, runner: Arc<dyn common::Runner>, registry: Arc<common::Registry>) -> Arc<Health> {
+    pub fn with(
+        o: Options,
+        runner: Arc<dyn common::Runner>,
+        registry: Arc<common::Registry>,
+        world: Arc<dyn appswap::World>,
+    ) -> Arc<Health> {
+        let swap = AppSwap::of(&o.exe, world).map(Arc::new);
         Arc::new(Health {
             o,
             now: Notify::new(),
@@ -164,6 +176,7 @@ impl Health {
             registry,
             unheard: AtomicBool::new(false),
             accounts: Mutex::default(),
+            swap,
         })
     }
 
@@ -267,6 +280,9 @@ impl Health {
     /// Every part this machine runs now, each once.
     pub async fn check(&self) -> Vec<Value> {
         let _one = self.checking.lock().await;
+        if let Some(s) = self.swap.clone() {
+            let _ = tokio::task::spawn_blocking(move || s.refresh()).await; // GitHub's newest Pointman, hourly
+        }
         let mut out = vec![self.node_part().value()];
         let own = super::parts(&self.o.sessions).await;
         out.extend(own["parts"].as_array().into_iter().flatten().filter(|p| p["id"] == SESSIONS_PART).cloned());
@@ -310,14 +326,15 @@ impl Health {
         self.accounts.lock().unwrap().clone()
     }
 
-    /// `node`: this pointman-node, and whether it's the build core has for this platform.
+    /// `node`: this pointman-node, and whether it's the build core has for this platform; an app's own node, whether
+    /// GitHub has a newer Pointman.
     fn node_part(&self) -> Part {
         let pkg = env!("CARGO_PKG_VERSION");
         let mut p = Part::new("node", "node").name("pointman-node");
         p.platform = Some(crate::cli::extensions::build());
         let core = self.core.lock().unwrap().binary.clone();
         let mine = self.own_sha.get().cloned().flatten();
-        match (core, mine) {
+        let p = match (core, mine) {
             (Some((sha, commit)), Some(m)) if sha == m => {
                 self.remember(&m);
                 p.version(Some(if commit.is_empty() { pkg.to_string() } else { commit }))
@@ -337,6 +354,14 @@ impl Health {
                     if commit.is_empty() { String::new() } else { format!(" ({})", short7(&commit)) }
                 ))),
             _ => p.version(Some(pkg.to_string())),
+        };
+        // an app's own node: a newer Pointman is its update, the whole app (appswap.rs)
+        match self.swap.as_ref().and_then(|s| s.offer()) {
+            Some(r) => p
+                .latest(Some(r.build.clone()))
+                .needs(&["update"])
+                .why(Some(format!("Pointman {} is out: updating swaps in the whole app", r.build))),
+            None => p,
         }
     }
 
@@ -535,17 +560,26 @@ impl Health {
         if action == "auth" {
             return Err("the node has nothing to sign in to".into());
         }
-        if action == "update" && in_app(&self.o.exe) {
-            return Err(format!(
-                "{m}'s pointman-node is the Pointman app's own: it's updated with the app, never in place"
-            ));
-        }
         if !super::supervised() {
             return Err(format!("{m}'s pointman-node isn't run by launchd or systemd, so it wouldn't come back"));
         }
         self.wait_idle(job, force, || self.busy()).await?;
         let mut said = format!("{m}'s pointman-node is restarting");
-        if action == "update" {
+        let mut reopen = None;
+        if let (Some(swap), "update") = (self.swap.clone(), action) {
+            // an app's own node: the whole new app, never a file inside it (appswap.rs)
+            let s = swap.clone();
+            let r = tokio::task::spawn_blocking(move || s.update())
+                .await
+                .map_err(|e| e.to_string())?
+                .map_err(|e| format!("{m}'s Pointman wasn't updated, and runs on as it was: {e}"))?;
+            said = format!(
+                "{m}'s Pointman is updated to {} ({}): it opens again, and its node restarts",
+                r.marketing, r.build
+            );
+            info!("health: {said}");
+            reopen = Some(swap);
+        } else if action == "update" {
             let (server, token, exe) = (self.o.server.clone(), self.o.token.clone(), self.o.exe.clone());
             let commit = tokio::task::spawn_blocking(move || install(&server, &token, &exe))
                 .await
@@ -567,6 +601,14 @@ impl Health {
                 &format!("command {id}"),
             )
             .await;
+        }
+        // the new app registers its node again for its build (nodeheal), after the job's said done
+        if let Some(swap) = reopen {
+            let opened =
+                tokio::task::spawn_blocking(move || swap.reopen()).await.unwrap_or_else(|e| Err(e.to_string()));
+            if let Err(e) = opened {
+                warn!("health: {e}");
+            }
         }
         super::restart_soon();
         Ok((said, None))
@@ -670,6 +712,10 @@ impl Health {
             }
             if !self.busy().is_empty() {
                 break;
+            }
+            // an app's own node is the app's to update, with its in-app updates
+            if id == "node" && in_app(&self.o.exe) {
+                continue;
             }
             // only a build core gave it: one installed by hand is a person's to replace
             let mine = self.own_sha.get().cloned().flatten();
@@ -791,8 +837,8 @@ pub fn profile_parts(
 
 /// Whether `exe` is an app's own node (Pointman.app/Contents/MacOS/pointman-node, which the app registers with
 /// SMAppService: setup.rs APP_LABEL). macOS keeps the signature it registered and starts nothing else there, so
-/// it's updated with the app, never in place: one replaced inside Pointman.app was refused for good (`spawn
-/// failed`, exit 78) until the app registered it again (the Air, thread 1018 [16912]).
+/// it's updated with the whole app (appswap.rs), never in place: one replaced inside Pointman.app was refused for
+/// good (`spawn failed`, exit 78) until the app registered it again (the Air, thread 1018 [16912]).
 pub(crate) fn in_app(exe: &Path) -> bool {
     let mut up = exe.ancestors().skip(1);
     match (up.next(), up.next(), up.next()) {
@@ -861,11 +907,18 @@ mod tests {
     }
 
     fn health_with(d: &Path, fseventsd: Option<Arc<super::super::fseventsd::Watch>>) -> Arc<Health> {
-        health_at(d, "pointman-node", fseventsd)
+        let world = Arc::new(appswap::Fake::new(d));
+        health_at(d, "pointman-node", fseventsd, world)
     }
 
-    /// A node whose program is `exe` under `d` (Pointman.app/Contents/MacOS/pointman-node: the app's own).
-    fn health_at(d: &Path, exe: &str, fseventsd: Option<Arc<super::super::fseventsd::Watch>>) -> Arc<Health> {
+    /// A node whose program is `exe` under `d` (Pointman.app/Contents/MacOS/pointman-node: the app's own), whose web
+    /// and programs for an app's update are `world`'s.
+    fn health_at(
+        d: &Path,
+        exe: &str,
+        fseventsd: Option<Arc<super::super::fseventsd::Watch>>,
+        world: Arc<dyn appswap::World>,
+    ) -> Arc<Health> {
         let stream = Stream::with_wait(Duration::from_millis(20), crate::proto::Offer::default());
         let sessions = crate::sessions::Sessions::new(crate::sessions::Options {
             state_dir: d.to_path_buf(),
@@ -878,6 +931,9 @@ mod tests {
         let exe = d.join(exe);
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::write(&exe, b"this build").unwrap();
+        if in_app(&exe) {
+            appswap::Fake::make_app(exe.ancestors().nth(3).unwrap(), "100", "this build");
+        }
         let tools = d.join("tools");
         std::fs::create_dir_all(&tools).unwrap();
         Health::with(
@@ -905,6 +961,7 @@ mod tests {
             },
             Arc::new(common::System),
             Arc::new(common::Registry::new(Arc::new(|_: &str| None))),
+            world,
         )
     }
 
@@ -923,16 +980,44 @@ mod tests {
             assert!(!in_app(Path::new(not)), "{not}");
         }
         let d = scratch("app");
-        let h = health_at(&d, "Pointman.app/Contents/MacOS/pointman-node", None);
+        let exe = "Applications/Pointman.app/Contents/MacOS/pointman-node";
+        let h = health_at(&d, exe, None, Arc::new(appswap::Fake::new(&d)));
         h.hash_self().await;
         core_says(&h, &"0".repeat(64));
         let p = h.node_part();
         assert!(p.needs.is_empty(), "core's newer build isn't one this node can take: {:?}", p.needs);
         assert_eq!(p.latest, Some("b".repeat(40)));
         assert_eq!(p.why.as_deref(), Some("the Pointman app's own node: it's updated with the app"));
+        // GitHub can't be reached: a check offers nothing
+        let parts = h.check().await;
+        assert!(parts[0]["needs"].as_array().unwrap().is_empty(), "{}", parts[0]);
+        assert!(h.keep_current(&parts).await.is_empty());
         let e = h.fix("node", "update", true, None, None).await.unwrap_err();
-        assert!(e.contains("updated with the app, never in place"), "{e}");
-        assert_eq!(std::fs::read(d.join("Pointman.app/Contents/MacOS/pointman-node")).unwrap(), b"this build");
+        assert!(e.contains("isn't run by launchd or systemd"), "{e}");
+        assert_eq!(std::fs::read(d.join(exe)).unwrap(), b"this build");
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    async fn a_newer_pointman_is_an_app_s_own_node_s_update() {
+        // the whole app, so never a file inside it (appswap.rs has the swap itself)
+        let d = scratch("appnewer");
+        let exe = "Applications/Pointman.app/Contents/MacOS/pointman-node";
+        let mut fake = appswap::Fake::new(&d.join("Applications/Pointman.app"));
+        fake.publish("200", b"a DMG", &"0".repeat(64));
+        let h = health_at(&d, exe, None, Arc::new(fake));
+        h.hash_self().await;
+        core_says(&h, &format!("{:x}", Sha256::digest(b"this build"))); // core's build, so one it would keep current
+        let parts = h.check().await;
+        assert_eq!((parts[0]["needs"].clone(), parts[0]["latest"].clone()), (json!(["update"]), json!("200")));
+        assert_eq!(parts[0]["why"], "Pointman 200 is out: updating swaps in the whole app");
+        assert_eq!(h.core_builds().len(), 1);
+        assert!(h.keep_current(&parts).await.is_empty(), "the app's own in-app updates keep it up to date");
+        assert!(h.tried.lock().unwrap().is_empty(), "not even tried");
+        // a fix asks the node to swap in the app, from launchd only (a test is never supervised: appswap.rs has those)
+        let e = h.fix("node", "update", true, None, None).await.unwrap_err();
+        assert!(e.contains("isn't run by launchd or systemd"), "{e}");
+        assert_eq!(std::fs::read(d.join(exe)).unwrap(), b"this build");
     }
 
     #[tokio::test]
