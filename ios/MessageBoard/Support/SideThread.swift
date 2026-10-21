@@ -113,8 +113,6 @@ struct SideThreadView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    // above the root, as a thread's title is above its posts: pinned, a tile's strip covered it
-                    header
                     if let r = rootPost {
                         row(r, proxy).id(r.id)
                         HStack(spacing: Space.s) {
@@ -169,6 +167,9 @@ struct SideThreadView: View {
             .onChange(of: postsFocused) { _, now in if !now { reacting = false } }
             .overlay(alignment: .bottom) { if reacting && postsFocused { ReactKeysHint().padding(.bottom, Space.s) } }
             #endif
+            // over its posts, as a thread's title is, and staying put while they scroll, so it's always clear it's a side
+            // thread (James, thread 649 [17184])
+            .safeAreaInset(edge: .top, spacing: 0) { header }
             .safeAreaInset(edge: .bottom, spacing: 0) { replyBox(proxy) }
             .onChange(of: posts.last?.id) { _, _ in
                 model.settleOutbox(thread, with: posts.suffix(8))
@@ -247,8 +248,8 @@ struct SideThreadView: View {
         .onChange(of: model.gaps) { _, _ in Task { await load() } }
     }
 
-    /// Over the root: what it is, whose post it's on and the thread it's in, and Follow; then that post as a quote's line,
-    /// which goes to it in the thread (James, thread 649 [14224]).
+    /// Over its posts, pinned: what it is, whose post it's on and the thread it's in, and Follow; then that post as a
+    /// quote's line, which goes to it in the thread (James, thread 649 [14224]).
     private var header: some View {
         VStack(alignment: .leading, spacing: Space.s) {
             HStack(spacing: Space.s) {
@@ -267,6 +268,7 @@ struct SideThreadView: View {
         }
         .padding(.horizontal, Space.l).padding(.top, Space.m).padding(.bottom, Space.s)
         .frame(maxWidth: .infinity)
+        .skyEdgeBackground(top: true)
         .overlay(alignment: .bottom) { Rectangle().fill(.separator).frame(height: 1).padding(.horizontal, Space.l) }
     }
 

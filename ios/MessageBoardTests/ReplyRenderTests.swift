@@ -56,17 +56,21 @@ final class ReplyRenderTests: XCTestCase {
 
     /// A model on a stand-in core that answers the spec's routes; `unread`: the thread's posts you haven't read. `reply`: a
     /// reply posted is answered after 400 ms as core answers one, with these words, in the side thread from then on.
-    private func model(unread: Int = 0, reply: String? = nil) throws -> AppModel {
+    private func model(unread: Int = 0, reply: String? = nil, more: Int = 0) throws -> AppModel {
         let api = API(baseURL: URL(string: "https://replies-render-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
         let me = #"{"id": "mem_5", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
         let thread = threadOut + #", "unread": \#(unread), "posts": [\#(stream.joined(separator: ", "))]}"#
-        let sidePage = #"{"items": [\#(side.joined(separator: ", "))]}"#
         let replied = reply.map { text in
             post(909, james, "", minute: 39, #", "side_of": "post_901", "reply_to": "post_901""#)
                 .replacingOccurrences(of: #""text": """#, with: #""text": "# + String(decoding: (try? JSONEncoder().encode(text)) ?? Data(), as: UTF8.self))
         }
-        let posted = Locked(false), sidePosts = side
+        let posted = Locked(false)
+        let sidePosts = side + (0..<more).map {                 // more replies than a screen shows
+            post(920 + $0, $0 % 2 == 0 ? self.james : self.loupe, "Reply \($0 + 4) in the side thread, one line of it.", minute: 40,
+                 #", "side_of": "post_901""#)
+        }
+        let sidePage = #"{"items": [\#(sidePosts.joined(separator: ", "))]}"#
         let follows = "[" + [
             #"{"root": \#(post(901, loupe, "Three ways to do it, from the research.", minute: 10)), "thread": \#(threadOut)}, "latest": \#(post(907, loupe, "Done: the spec is a page of the same site.", minute: 38, #", "side_of": "post_901""#)), "unread": 2, "done": false, "reason": "replied", "followed_at": "\#(at)"}"#,
             #"{"root": \#(post(870, replycore, "Should agents' answers default to the side thread that woke them?", minute: 1)), "thread": \#(threadOut)}, "latest": \#(post(871, james, "Yes, unless they say otherwise.", minute: 5, #", "side_of": "post_870""#)), "unread": 0, "done": true, "reason": "started", "followed_at": "\#(at)"}"#,
@@ -165,6 +169,19 @@ final class ReplyRenderTests: XCTestCase {
                 let model = try self.model()
                 return AnyView(NavigationStack { SideThreadView(thread: 649, root: 901) }.environment(model).environment(try self.tiles()).lookScheme())
             }
+        }
+        // a side thread longer than the screen, at its newest reply: its header pinned over the replies (James, thread 649
+        // [17184]; MB-573)
+        try await shoot("side-pinned", in: dir, wait: 3) {
+            let model = try self.model(more: 16)
+            if pad {
+                model.columns = true
+                let tiles = try self.tiles()
+                tiles.set(tiles.focused, content: .thread(649))
+                tiles.split(.h, content: .side(649, root: 901))
+                return AnyView(NavigationStack { TilesView() }.environment(model).environment(tiles).lookScheme())
+            }
+            return AnyView(NavigationStack { SideThreadView(thread: 649, root: 901) }.environment(model).environment(try self.tiles()).lookScheme())
         }
         // a post a jump landed on (James, thread 649 [14218]): the highlight, and its bar on the leading edge
         try await shoot("landed", in: dir, wait: 3) {
