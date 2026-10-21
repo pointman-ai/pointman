@@ -28,6 +28,7 @@ pub const PART: &str = "node/awake";
 /// How often the node looks for an edit.
 pub const EVERY: Duration = Duration::from_secs(2);
 /// What the assertion says it's for (`pmset -g assertions` shows it).
+#[cfg(target_os = "macos")]
 const REASON: &str = "Pointman's node: node.keep_awake is on, so this Mac's jobs aren't left waiting while it sleeps";
 /// What health and the log say on a machine whose node can't keep it awake.
 const NOT_HERE: &str = "node.keep_awake is on, but only a Mac's node keeps its machine awake: it does nothing here";
