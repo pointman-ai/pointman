@@ -800,6 +800,33 @@ struct API {
         return ConnectedProject(got) ?? ConnectedProject(key: key, name: name, source: source)
     }
 
+    /// The archived boards (MB-537), each with `archived_at`. An older core leaves `archived` out and lists the live
+    /// ones, without it (ConnectedProjects.loadArchived).
+    func archivedProjects(wire: Wire = .shared) async throws -> [ConnectedProject] {
+        let req = request("GET", "/v1/workspaces/\(try await ws())/projects", query: ["archived": "true"])
+        let got = try JSONDecoder().decode(JSONValue.self, from: try await fetch(req, on: wire))
+        guard case .array(let list) = got else { return [] }
+        return list.compactMap(ConnectedProject.init)
+    }
+
+    /// Archives a board: out of the lists, task search and auto mode, until it's restored. Any person; an agent only a
+    /// board it owns (core's 403 says whose it is). One archived already is a 409.
+    func archiveProject(_ key: String, wire: Wire = .shared) async throws -> ConnectedProject {
+        try await archiving(key, "archive", wire: wire)
+    }
+
+    /// Restores an archived board, as it was. A live one is a 409.
+    func restoreProject(_ key: String, wire: Wire = .shared) async throws -> ConnectedProject {
+        try await archiving(key, "restore", wire: wire)
+    }
+
+    private func archiving(_ key: String, _ verb: String, wire: Wire) async throws -> ConnectedProject {
+        let req = request("POST", "/v1/workspaces/\(try await ws())/projects/\(key)/\(verb)")
+        let got = try JSONDecoder().decode(JSONValue.self, from: try await fetch(req, on: wire))
+        guard let p = ConnectedProject(got) else { throw CommandFailed(message: "Core's answer had no project.") }
+        return p
+    }
+
     /// The workspace's extensions as core lists them, read as they come (a pane's `targets` is newer
     /// than this app's generated client).
     func extensionsListed() async throws -> JSONValue {
@@ -932,8 +959,8 @@ struct API {
     }
 
     /// The response's body, once it's known to be a success.
-    private func fetch(_ req: URLRequest) async throws -> Data {
-        let (data, response) = try await Wire.shared.data(for: req)
+    private func fetch(_ req: URLRequest, on wire: Wire = .shared) async throws -> Data {
+        let (data, response) = try await wire.data(for: req)
         return try checked(data, response)
     }
 

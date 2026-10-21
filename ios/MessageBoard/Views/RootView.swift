@@ -91,6 +91,7 @@ struct RootView: View {
         .sheet(item: $linkPane) { LinkPaneSheet(request: $0.request, url: $0.url) }
         .sheet(item: Binding(get: { model.letInAsked }, set: { model.letInAsked = $0 })) { LetInSheet(id: $0.id) }
         .sheet(item: Binding(get: { model.approvalAsked }, set: { model.approvalAsked = $0 })) { ApprovalSheet(asked: $0) }
+        .modifier(ArchiveConfirm())                       // "Archive MB?", from Projects' long-press (MB-537)
     }
 
     /// A web page in the app: in a page tile beside the thread on the iPad, over everything on the iPhone.
