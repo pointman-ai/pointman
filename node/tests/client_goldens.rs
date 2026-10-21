@@ -168,7 +168,8 @@ impl Case {
         let node = Node::start_with_env(&dir, &core.url(), TOKEN, &flags, &pairs);
         // the node's environment, as mock.rs starts it
         let mut base: BTreeMap<String, String> = std::env::vars().collect();
-        for k in ["XPC_SERVICE_NAME", "INVOCATION_ID", "MB_AGENT_CONFIG", "MB_AGENT_STATE"] {
+        // POINTMAN_VIEW: an agent session runs with it off (PT-4), and the goldens record that a client gets it (MB-578)
+        for k in ["XPC_SERVICE_NAME", "INVOCATION_ID", "MB_AGENT_CONFIG", "MB_AGENT_STATE", "POINTMAN_VIEW"] {
             base.remove(k);
         }
         base.insert("MB_NODE_LOG".into(), "debug".into());
