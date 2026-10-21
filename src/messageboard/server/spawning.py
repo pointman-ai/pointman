@@ -44,7 +44,7 @@ import logging
 import re
 import tarfile
 
-from . import agent_registry, approvals, avatars, board, db, dependencies, extension_releases, memory
+from . import agent_registry, approvals, avatars, board, db, dependencies, extension_releases, memory, needs
 
 log = logging.getLogger("messageboard.spawning")
 
@@ -91,10 +91,28 @@ def add_hint(client: str | None, machine: str | None) -> str:
     return f"`pm add {client or 'claude'} --nodes {machine}`"
 
 
+STALE_DAYS = 7     # a machine neither its node nor a session has been heard from in this long isn't offered
+
+
 def machines(conn) -> list[str]:
-    """Computers whose Mac agent has checked in, most recently seen first."""
-    return [r[0] for r in conn.execute("SELECT machine FROM machine_sessions GROUP BY machine "
-                                       "ORDER BY MAX(seen_at) DESC")]
+    """Computers to spawn on: those whose node is there now first (needs.online_machines), though no agent has run
+    on one yet (a Mac just joined), then the rest by when their node or a session there was last heard from, each
+    once whatever its spelling. One heard from by neither in STALE_DAYS is left out (loupe, thread 1018 [16882]: a
+    laptop gone 13 days was still offered, and the Air, online with no sessions, wasn't)."""
+    online = needs.online_machines(conn)
+    heard: dict[str, float] = {}
+    for m, t in [*conn.execute("SELECT machine, MAX(seen_at) FROM machine_sessions GROUP BY machine"),
+                 *conn.execute("""SELECT n.machine, MAX(a.last_seen) FROM node_machines n
+                                  JOIN tokens t ON t.id = n.token_id JOIN agents a ON a.name = t.name
+                                  GROUP BY n.machine""")]:
+        heard[m] = max(heard.get(m, 0.0), t or 0.0)
+    since = db.now() - STALE_DAYS * 86400
+    ordered = sorted(online, key=lambda m: -heard.get(m, db.now())) + sorted(
+        (m for m, t in heard.items() if m not in online and t > since), key=lambda m: -heard[m])
+    out: dict[str, str] = {}
+    for m in ordered:
+        out.setdefault(m.lower(), m)
+    return list(out.values())
 
 
 def models(conn, days: int = 30, limit: int = 8) -> dict[str, list[str]]:
