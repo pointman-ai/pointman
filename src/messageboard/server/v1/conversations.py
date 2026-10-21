@@ -1,6 +1,7 @@
 """Channels, threads, posts and search, in a workspace.
 
-People (through their apps) and agents use these; nodes don't, since a node never acts as anyone.
+People (through their apps) and agents use these. A node reads them (GET) as its machine's own member, an agent, and
+never writes, since a node never acts as anyone (MB-549).
 Every list pages by cursor; every new post takes an Idempotency-Key, so a retry never posts twice.
 """
 
@@ -28,9 +29,11 @@ router = APIRouter()
 IDEMPOTENT_SECONDS = 86400
 
 
-def actor(p=Depends(caller)):
-    """A person through an app, or an agent: nodes don't read or post."""
-    if p.token_kind == "node":
+def actor(request: Request, p=Depends(caller)):
+    """A person through an app, or an agent. A node only reads (MB-549, shipwright [16911]): as its machine's own
+    member, which `visible()` and the walls treat as any agent. The method is checked here, not a list of routes, so
+    no route that writes can let a node through."""
+    if p.token_kind == "node" and request.method != "GET":
         raise ApiError(403, "forbidden", "nodes don't read or post; an app or an agent does")
     return p
 

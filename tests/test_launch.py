@@ -133,7 +133,10 @@ def test_a_part_that_fails_is_null_and_named(env, monkeypatch):
     assert set(agent["errors"]) == {"status", "machine_keys", "config", "themes", "layout"}
     assert agent["errors"]["config"] == "this needs an app signed in as a person"
     assert agent["me"]["handle"] == "scene" and agent["channels"]
-    assert c.get(f"{BASE}/launch", headers=env["mac"]).status_code == 403          # (a node doesn't read)
+    # a node's token reads as its machine's member, an agent (MB-549)
+    node = c.get(f"{BASE}/launch", headers=env["mac"]).json()
+    assert set(node["errors"]) == {"status", "machine_keys", "config", "themes", "layout"}
+    assert node["me"]["handle"] == "mac" and node["channels"]
 
 
 def test_it_stays_quick_as_the_board_grows(env):

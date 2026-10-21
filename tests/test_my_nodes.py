@@ -130,10 +130,12 @@ def test_the_token_never_reads_or_posts_as_its_person(core):
                     json={"title": "Pay", "text": "between us"})
     assert secret.status_code == 201, secret.text
     secret_n = int(secret.json()["id"].split("_")[1])
-    # the apps' routes: none of them
-    for method, path, body in (("GET", "/v1/workspaces/ws_1/channels", None),
-                               ("GET", f"/v1/workspaces/ws_1/threads/{thread}/posts", None),
-                               ("POST", f"/v1/workspaces/ws_1/threads/{thread}/posts", {"text": "as James?"}),
+    # the apps' routes: it reads them as its machine (MB-549), never as James, so his DM isn't there; it writes none
+    chans = c.get("/v1/workspaces/ws_1/channels", headers=node)
+    assert chans.status_code == 200 and dm.json()["id"] not in {ch["id"] for ch in chans.json()}
+    assert c.get(f"/v1/workspaces/ws_1/threads/{thread}/posts", headers=node).status_code == 200
+    assert c.get(f"/v1/workspaces/ws_1/threads/{secret.json()['id']}/posts", headers=node).status_code == 404
+    for method, path, body in (("POST", f"/v1/workspaces/ws_1/threads/{thread}/posts", {"text": "as James?"}),
                                ("POST", f"/v1/workspaces/ws_1/channels/{general}/threads", {"title": "x", "text": "y"}),
                                ("POST", "/v1/me/pairings", {"name": "a phone"}),
                                ("POST", "/v1/me/devices", {"name": "x", "key": device_key()[1], "kind": "desktop"}),

@@ -24,6 +24,11 @@ may only ask, and call inside an approval it asked for.
   release that asks for more than the version the workspace approved (upgrades.py). The card carries `upgrade`
   ({profile, from, to, added, persona_diff?}) and its `plan` (adds and installs of its new dependencies, then the
   version's approval), both in its hash, made and run as a setup card's; denied, the version is refused.
+- **Read cards** (kind `read`; MB-549, thread 2800 [17095]): a node asks for one while `pm`'s view is open, to read
+  the person's Needs you and DMs. Its routes are GET only and it has no limit; approved, it lasts `lasts` seconds
+  (12 h at most), which its hash covers, or until the node says it's done. A call on it writes nothing: no entry in
+  `calls`, no audit row. Its token of the person's is kind `read`, which core refuses for anything but a GET
+  (v1/common.caller), and which stamps nobody seen.
 """
 
 from __future__ import annotations
@@ -38,13 +43,18 @@ from . import admin, board, db
 ASK_SECONDS = 600          # to be decided
 SETUP_SECONDS = 86400      # a setup card, to be decided
 LIVE_SECONDS = 120         # to be used, once approved
+READ_SECONDS = 43200       # a read card's `lasts` at most (12 h), and when the node leaves it out
+MIN_READ_SECONDS = 60
 MAX_ROUTES, MAX_LIMIT = 16, 100
 MAX_COMMAND, MAX_SUMMARY = 1000, 200
 METHODS = ("GET", "POST", "PUT", "PATCH", "DELETE")
 SEGMENT = re.compile(r"^[A-Za-z0-9._~@:+-]+$")      # never `%`: a decoded `%74okens` is `tokens` (irohnix, [11247])
 STATES = ("pending", "approved", "denied", "expired", "done")
-KINDS = ("command", "setup", "upgrade")     # a node's command acting as a person; core's setup card for a spawn,
-                                            # and its upgrade card for a profile's release that asks for more
+KINDS = ("command", "setup", "upgrade", "read")     # a node's command acting as a person; core's setup card for a
+                                                    # spawn, and its upgrade card for a profile's release that asks
+                                                    # for more; a node's read-only card for `pm`'s view
+NODE_KINDS = ("command", "read")            # what a node may ask for
+READ = "read"                               # a read card's kind, and its token's
 CORE_KINDS = ("setup", "upgrade")           # core's own cards: what they show (`setup`, `upgrade`) and their plans
 # what a card may never carry: routes that make a device, a pairing or a token (irohnix, [11225]), and the node's,
 # auth's, admin's, the stream's and approvals' own
@@ -132,6 +142,9 @@ def card_sha256(row: dict) -> str:
 
     card = {"command": row["command"], "routes": row["routes"], "limit": row["lim"], "machine": row["machine"],
             "expires_at": iso(row["expires_at"])}
+    if row.get("kind") == READ:
+        card["kind"], card["lasts"] = READ, row["lasts"]     # so the device signs how long it reads; an app that
+                                                            # doesn't know read cards signs a hash core refuses
     if row.get("kind") in CORE_KINDS:
         card[row["kind"]] = row[row["kind"]]    # what the card shows: a setup's needs, rules and capabilities; an
         card["plan"] = plan_out(row["plan"])    # upgrade's versions and what it adds; and what Allow runs
@@ -166,22 +179,37 @@ def get(conn, approval_id: int, *, lock: bool = False) -> dict | None:
 
 
 def ask(conn, *, workspace_id: int, person_id: int, machine: str, asked_by: str, command: str, summary: str,
-        routes, limit) -> dict:
-    """A new card (inside the caller's transaction)."""
+        routes, limit, kind: str = "command", lasts: int | None = None) -> dict:
+    """A new card (inside the caller's transaction): a command's, or a read card (`kind` read: GET routes, no limit,
+    `lasts` seconds once approved)."""
     command, summary = str(command or "").strip(), " ".join(str(summary or "").split())
+    if kind not in NODE_KINDS:
+        raise Refused(f"kind: one of {', '.join(NODE_KINDS)}")
     if not command or len(command) > MAX_COMMAND:
         raise Refused(f"command: the command as typed, at most {MAX_COMMAND} characters")
     if not summary or len(summary) > MAX_SUMMARY:
         raise Refused(f"summary: one line, at most {MAX_SUMMARY} characters")
-    if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
-        raise Refused(f"limit: how many calls at most, 1 to {MAX_LIMIT}")
     routes = check_routes(routes)
+    if kind == READ:
+        if limit is not None:
+            raise Refused("limit: a read card's calls aren't counted, so it has none: leave it out")
+        lasts = READ_SECONDS if lasts is None else lasts
+        if type(lasts) is not int or not MIN_READ_SECONDS <= lasts <= READ_SECONDS:
+            raise Refused(f"lasts: seconds it reads for once approved, {MIN_READ_SECONDS} to {READ_SECONDS} (12 h)")
+        if writes := [f"{r['method']} {r['path']}" for r in routes if r["method"] != "GET"]:
+            raise Refused(f"routes: a read card's are GET only, not {', '.join(writes)}")
+        limit = 0
+    else:
+        if lasts is not None:
+            raise Refused(f"lasts: only a read card's (kind read); a command's calls run for {LIVE_SECONDS} s")
+        if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
+            raise Refused(f"limit: how many calls at most, 1 to {MAX_LIMIT}")
     t = db.now()
     aid = conn.execute("""INSERT INTO approvals (workspace_id, person_id, machine, asked_by, command, summary, routes,
-                                                 lim, state, created_at, expires_at)
-                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?) RETURNING id""",
+                                                 lim, state, created_at, expires_at, kind, lasts)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?) RETURNING id""",
                        (workspace_id, person_id, machine, asked_by, command, summary, db.dumps(routes), limit, t,
-                        t + ASK_SECONDS)).fetchone()[0]
+                        t + ASK_SECONDS, kind, lasts)).fetchone()[0]
     return get(conn, aid)
 
 
@@ -261,17 +289,21 @@ def approve(conn, a: dict, member_id: int, signed, ws: str) -> dict:
         devices.once(conn, payload["nonce"])
     except devices.Refused as e:
         raise Refused(e.message, "forbidden" if e.status == 403 else "invalid_request", e.status) from None
-    # a token of the person's, for its calls, in memory only (gone when it ends; any a restart left, at the next end)
+    # a token of the person's, for its calls, in memory only (gone when it ends; any a restart left, at the next end).
+    # A read card's is kind read: GET only, wherever it's sent. Any other's kind is its holder's (pg.SCHEMA tokens_kind)
     conn.execute(f"DELETE FROM tokens WHERE name LIKE '{TOKEN_PREFIX}%' AND name <> ? AND NOT EXISTS "
                  f"(SELECT 1 FROM approvals x WHERE x.state = 'approved' AND '{TOKEN_PREFIX}' || x.id = tokens.name)",
                  (f"{TOKEN_PREFIX}{a['id']}",))
     token = f"mb_{secrets.token_urlsafe(24)}"
-    conn.execute("INSERT INTO tokens (name, role, token_hash, member_id, created_at) VALUES (?, 'member', ?, ?, ?)",
-                 (f"{TOKEN_PREFIX}{a['id']}", admin.hash_token(token), a["person_id"], db.now()))
+    reads = a["kind"] == READ
+    conn.execute("""INSERT INTO tokens (name, role, token_hash, member_id, created_at, kind)
+                    VALUES (?, 'member', ?, ?, ?, ?)""",
+                 (f"{TOKEN_PREFIX}{a['id']}", admin.hash_token(token), a["person_id"], db.now(),
+                  READ if reads else None))
     _live[a["id"]] = token
     t = db.now()
     conn.execute("""UPDATE approvals SET state = 'approved', approved_at = ?, ends_at = ?, decided_by_device = ?
-                    WHERE id = ?""", (t, t + LIVE_SECONDS, signer, a["id"]))
+                    WHERE id = ?""", (t, t + (a["lasts"] if reads else LIVE_SECONDS), signer, a["id"]))
     return get(conn, a["id"])
 
 
@@ -290,15 +322,20 @@ def done(conn, a: dict) -> dict:
 
 def start_call(conn, a: dict, method: str, path: str) -> tuple[str, int]:
     """A call the node may make now, counted on the card before it runs (inside the caller's transaction, the row
-    locked): the person's token for it, and the call's place in `calls`. Refused with why otherwise."""
+    locked): the person's token for it, and the call's place in `calls`. Refused with why otherwise. A read card's
+    call, a GET, isn't counted or kept: its place is -1, and nothing is written."""
     a = current(conn, a)
     if a["state"] in ("expired", "done", "denied"):
         raise Refused(f"it's {a['state']}", "expired" if a["state"] != "denied" else "not_approved", 403)
     if a["state"] != "approved":
         raise Refused("it isn't approved yet", "not_approved", 403)
     method = method.upper()
+    if a["kind"] == READ and method != "GET":
+        raise Refused(f"{method} {path}: a read card only reads (GET)", "not_on_card", 403)
     if not isinstance(path, str) or not path.startswith("/v1/") or not on_card(a["routes"], method, path):
         raise Refused(f"{method} {path} isn't on the card", "not_on_card", 403)
+    if a["kind"] == READ:
+        return _live[a["id"]], -1
     if len(a["calls"]) >= a["lim"]:
         raise Refused(f"the card's limit, {a['lim']} calls, is reached", "limit_reached", 403)
     calls = [*a["calls"], {"method": method, "path": path, "status": None, "at": db.now()}]
@@ -307,6 +344,8 @@ def start_call(conn, a: dict, method: str, path: str) -> tuple[str, int]:
 
 
 def end_call(conn, approval_id: int, index: int, status: int) -> None:
+    if index < 0:
+        return                      # a read card's: not kept
     a = get(conn, approval_id)
     if a is None or index >= len(a["calls"]):
         return

@@ -2916,6 +2916,9 @@ ALTER TABLE approvals ADD COLUMN IF NOT EXISTS plan text;
 -- core's upgrade cards for a profile's release that asks for more (upgrades.py; AP6, MB-404): kind 'upgrade', `upgrade`
 -- the JSON the card shows (and its hash covers): {profile, from, to, added, persona_diff?}
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS upgrade text;
+-- a node's read cards for `pm`'s view (approvals.py; MB-549): kind 'read', `lasts` the seconds it reads for once
+-- approved (12 h at most), which its hash covers
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS lasts integer;
 CREATE OR REPLACE FUNCTION events_approval() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO events (at, workspace_id, member_id, kind, subject)

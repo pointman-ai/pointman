@@ -3,7 +3,8 @@ person, the person approves it signed from one of their devices, and the node's 
 two minutes. The node's routes take its own token; the person's, an app signed in as them. A setup card (kind
 `setup`, a spawn's: AP4, thread 7431 [13370]) is core's own: no node sees it, and once it's approved core runs its
 calls itself, then tells the spawn. So is an upgrade card (kind `upgrade`, a profile's release that asks for more:
-AP6, MB-404, upgrades.py), whose plan ends by approving the version."""
+AP6, MB-404, upgrades.py), whose plan ends by approving the version. A read card (kind `read`, MB-549) is a node's,
+for `pm`'s view: GET routes only, as the person, for `lasts` seconds (12 h at most) or until the node's done."""
 
 from __future__ import annotations
 
@@ -30,7 +31,8 @@ def out(c: sqlite3.Connection, a: dict) -> ApprovalOut:
         request_sha256=approvals.card_sha256(a), state=a["state"], created_at=iso(a["created_at"]),
         expires_at=iso(a["expires_at"]), approved_at=iso(a["approved_at"]), ends_at=iso(a["ends_at"]),
         decided_by_device=a["decided_by_device"],
-        calls=[{**x, "at": iso(x["at"])} for x in a["calls"]], kind=a.get("kind") or "command", setup=a.get("setup"),
+        calls=[{**x, "at": iso(x["at"])} for x in a["calls"]], kind=a.get("kind") or "command", lasts=a.get("lasts"),
+        setup=a.get("setup"),
         upgrade=a.get("upgrade"), plan=approvals.plan_out(a["plan"]) if a.get("kind") in approvals.CORE_KINDS else None)
 
 
@@ -54,9 +56,9 @@ def _node(c: sqlite3.Connection, p, machine: str) -> tuple[str, int]:
 
 
 def _asked(c: sqlite3.Connection, p, machine: str, aid: str, *, lock: bool = False) -> dict:
-    """One this node asked for: another node's, or another machine's, is no such approval to it."""
+    """One this node asked for: another node's, or another machine's, is no such approval to it (nor core's own)."""
     a = approvals.get(c, decode("approval", aid), lock=lock)
-    if a is None or a["machine"] != machine or a["asked_by"] != p.name or a["kind"] != "command":
+    if a is None or a["machine"] != machine or a["asked_by"] != p.name or a["kind"] not in approvals.NODE_KINDS:
         raise ApiError(404, "not_found", "no such approval")
     return a
 
@@ -65,7 +67,8 @@ def _asked(c: sqlite3.Connection, p, machine: str, aid: str, *, lock: bool = Fal
 def node_ask(body: ApprovalAsk, request: Request, p=Depends(caller), c: sqlite3.Connection = Depends(conn)):
     """A command on this machine asking to act as a person (an owner; the machine's owner when `person` is left
     out): a card on each of their devices, and a push, for 10 minutes. Routes that make a device, a pairing or a
-    token, and admin's, the node's, auth's and approvals' own, are refused here."""
+    token, and admin's, the node's, auth's and approvals' own, are refused here. `kind: "read"` asks to read as
+    them, GET routes only and no `limit`, for `lasts` seconds once approved (12 h at most, and when left out)."""
     machine, ws = _node(c, p, body.machine)
     ctx = request.app.state.ctx
     try:
@@ -73,12 +76,15 @@ def node_ask(body: ApprovalAsk, request: Request, p=Depends(caller), c: sqlite3.
             who = approvals.person_for(c, ws, machine, body.person)
             a = approvals.ask(c, workspace_id=ws, person_id=who, machine=machine, asked_by=p.name,
                               command=body.command, summary=body.summary,
-                              routes=[r.model_dump() for r in body.routes], limit=body.limit)
+                              routes=[r.model_dump() for r in body.routes], limit=body.limit, kind=body.kind,
+                              lasts=body.lasts)
             audit.by(c, p, "approval.asked", encode("approval", a["id"]),
-                     {"machine": machine, "command": a["command"], "routes": a["routes"], "limit": a["lim"]}, ws)
+                     {"machine": machine, "command": a["command"], "routes": a["routes"], "limit": a["lim"],
+                      **({"kind": a["kind"], "lasts": a["lasts"]} if a["kind"] == approvals.READ else {})}, ws)
     except approvals.Refused as e:
         raise refused(e) from None
-    ctx.notifier.send_async(conn_factory=lambda: core_db.connect(ctx.db_path), title=f"{machine} asks to act as you",
+    asks = "read as you" if a["kind"] == approvals.READ else "act as you"
+    ctx.notifier.send_async(conn_factory=lambda: core_db.connect(ctx.db_path), title=f"{machine} asks to {asks}",
                             body=a["summary"], member_id=a["person_id"], category="approval",
                             data={"approval": encode("approval", a["id"])})
     return out(c, a)
@@ -107,7 +113,8 @@ def node_done(aid: str, machine: str = Query(min_length=1, max_length=64), p=Dep
 async def node_call(aid: str, body: ApprovalCallIn, request: Request, p=Depends(caller)) -> dict:
     """A call as the person, while it's approved and live, on one of its card's routes and under its limit: core
     runs it on /v1 as them and answers `{status, body}`, and it goes on the card. Else 403: not_approved,
-    not_on_card, limit_reached or expired."""
+    not_on_card, limit_reached or expired. A read card's, a GET, has no limit and writes nothing: it isn't kept
+    on the card or audited one by one."""
     db_path = request.app.state.ctx.db_path
 
     def own(fn):
@@ -129,6 +136,8 @@ async def node_call(aid: str, body: ApprovalCallIn, request: Request, p=Depends(
     except approvals.Refused as e:
         raise refused(e) from None
     status, answer = await _as_person(request.app, token, body.method, body.path, body.body)
+    if index < 0:
+        return {"status": status, "body": answer}
 
     def end(c):
         with core_db.transaction(c):

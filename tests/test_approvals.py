@@ -192,3 +192,117 @@ def test_the_push_keeps_its_alert_with_a_category():
                                                           "body": "Bring in 6 MCP servers"},
                                                 "sound": "default", "thread-id": "board", "category": "approval"}}
     assert "category" not in json.loads(Notifier.payload("t", "b", {}))["aps"]
+
+
+# ---------------------------------------------------------------- read cards (MB-549)
+
+READ = {"machine": "studio", "command": "pm", "kind": "read",
+        "summary": "Let pm on studio read your Needs you and DMs until you quit (read-only, 12 h at most)",
+        "routes": [{"method": "GET", "path": "/v1/workspaces/ws_1/needs-you"},
+                   {"method": "GET", "path": "/v1/workspaces/ws_1/events"},
+                   {"method": "GET", "path": "/v1/workspaces/ws_1/threads/{thr}/posts"}]}
+
+
+def approved_read(core, **ask) -> dict:
+    c, james = core["c"], core["james"]
+    k, fp = james_device(core)
+    a = c.post("/v1/node/approvals", headers=core["mac"], json={**READ, **ask}).json()
+    r = c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}/approve", headers=james, json=signed(k, fp, a))
+    assert r.status_code == 200, r.text
+    return r.json()
+
+
+def test_a_read_card_reads_his_needs_you_and_dms_and_writes_nothing(core):
+    """pm's view (MB-552) asks to read James's Needs you and DMs: a card of GET routes he signs with how long it
+    lasts. Its calls read as him and write nothing: no calls kept on it, no audit row for each, no read mark, and
+    he isn't stamped seen. It never writes, on the card or with its token, and done ends it at once."""
+    c, mac, james = core["c"], core["mac"], core["james"]
+    from messageboard.server import decisions
+    dm = c.post("/v1/workspaces/ws_1/dms", json={"with": ["scene"]}, headers=james).json()
+    private = c.post(f"/v1/workspaces/ws_1/channels/{dm['id']}/threads", headers=james,
+                     json={"title": "Just us", "text": "between us"}).json()
+    asked = c.post(f"/v1/workspaces/ws_1/threads/{core['thread']}/posts", json={"text": "@james which model?"},
+                   headers=core["scene"]).json()
+    cx = db.connect(core["data"] / "board.db")
+    decisions.attach(cx, int(asked["id"][5:]), ["SDXL", "FLUX"], 2)
+    # the node's own token reads neither (test_node_reads)
+    assert c.get("/v1/workspaces/ws_1/needs-you", headers=mac).json() == []
+    assert c.get(f"/v1/workspaces/ws_1/threads/{private['id']}/posts", headers=mac).status_code == 404
+
+    k, fp = james_device(core)
+    r = c.post("/v1/node/approvals", headers=mac, json=READ)
+    assert r.status_code == 201, r.text
+    a = r.json()
+    assert (a["kind"], a["lasts"], a["limit"], a["state"], a["calls"]) == ("read", 43200, 0, "pending", [])
+    card = {"command": "pm", "routes": a["routes"], "limit": 0, "machine": "studio", "expires_at": a["expires_at"]}
+    assert a["request_sha256"] == approvals.canonical_sha256({**card, "kind": "read", "lasts": 43200})
+    # an app that doesn't know read cards hashes it without `kind` and `lasts`: what it signs is refused
+    approve = f"/v1/workspaces/ws_1/approvals/{a['id']}/approve"
+    assert c.post(approve, headers=james,
+                  json=signed(k, fp, a, request_sha256=approvals.canonical_sha256(card))).status_code == 400
+    assert c.get(f"/v1/workspaces/ws_1/approvals/{a['id']}", headers=james).json()["state"] == "pending"
+    a = c.post(approve, headers=james, json=signed(k, fp, a)).json()
+    assert a["state"] == "approved"
+    assert datetime.fromisoformat(a["ends_at"]).timestamp() - datetime.fromisoformat(a["approved_at"]).timestamp() \
+        == pytest.approx(43200, abs=1)
+
+    def as_written():
+        return {"seen": cx.execute("SELECT last_seen FROM members WHERE handle = 'james'").fetchone()[0],
+                "reads": cx.execute("SELECT count(*) FROM thread_reads").fetchone()[0],
+                "here": cx.execute("SELECT count(*) FROM thread_presence").fetchone()[0],
+                "audit": cx.execute("SELECT count(*) FROM audit").fetchone()[0],
+                "card": cx.execute("SELECT calls FROM approvals WHERE id = ?", (int(a["id"][4:]),)).fetchone()[0]}
+    before = as_written()
+    got = call(c, mac, a, "GET", "/v1/workspaces/ws_1/needs-you").json()
+    assert got["status"] == 200 and [x["post"]["id"] for x in got["body"]] == [asked["id"]], got
+    got = call(c, mac, a, "GET", f"/v1/workspaces/ws_1/threads/{private['id']}/posts").json()
+    assert got["status"] == 200 and [p["text"] for p in got["body"]["items"]] == ["between us"], got
+    cursor = call(c, mac, a, "GET", "/v1/workspaces/ws_1/events").json()["body"]["next"]
+    assert call(c, mac, a, "GET", f"/v1/workspaces/ws_1/events?after={cursor}").json()["status"] == 200
+    assert as_written() == before
+    assert c.get(f"/v1/workspaces/ws_1/approvals/{a['id']}", headers=james).json()["calls"] == []
+    # it only reads, its routes
+    r = call(c, mac, a, "POST", f"/v1/workspaces/ws_1/threads/{private['id']}/posts", {"text": "hi"})
+    assert r.status_code == 403 and r.json()["error"]["code"] == "not_on_card"
+    assert call(c, mac, a, "GET", "/v1/workspaces/ws_1/channels").json()["error"]["code"] == "not_on_card"
+    # and its token of his only reads, wherever it's sent
+    token = {"Authorization": f"Bearer {approvals._live[int(a['id'][4:])]}"}
+    assert c.get("/v1/workspaces/ws_1/needs-you", headers=token).status_code == 200
+    for method, path in (("POST", f"/v1/workspaces/ws_1/threads/{private['id']}/posts"),
+                         ("POST", f"/v1/workspaces/ws_1/threads/{private['id']}/read"), ("PUT", "/v1/me/config"),
+                         ("POST", f"/v1/workspaces/ws_1/needs-you/{asked['id']}/done")):
+        r = c.request(method, path, headers=token, json={"text": "hi"})
+        assert (r.status_code, r.json()["error"]["message"]) == (403, "a read-only approval only reads"), (method, path)
+    assert as_written() == before
+    # done: refused at once, its token gone
+    assert c.post(f"/v1/node/approvals/{a['id']}/done?machine=studio", headers=mac).status_code == 204
+    assert call(c, mac, a, "GET", "/v1/workspaces/ws_1/needs-you").json()["error"]["code"] == "expired"
+    assert c.get("/v1/workspaces/ws_1/needs-you", headers=token).status_code == 401
+    actions = [x["action"] for x in c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"]]
+    assert "approval.asked" in actions and "approval.approved" in actions and "approval.call" not in actions
+    cx.close()
+
+
+def test_a_read_card_ends_after_lasts(core):
+    c, mac = core["c"], core["mac"]
+    a = approved_read(core, lasts=600)
+    assert a["lasts"] == 600
+    assert datetime.fromisoformat(a["ends_at"]).timestamp() - datetime.fromisoformat(a["approved_at"]).timestamp() \
+        == pytest.approx(600, abs=1)
+    assert call(c, mac, a, "GET", "/v1/workspaces/ws_1/needs-you").json()["status"] == 200
+    cx = db.connect(core["data"] / "board.db")
+    try:
+        cx.execute("UPDATE approvals SET ends_at = ? WHERE id = ?", (db.now() - 1, int(a["id"][4:])))
+    finally:
+        cx.close()
+    assert call(c, mac, a, "GET", "/v1/workspaces/ws_1/needs-you").json()["error"]["code"] == "expired"
+    assert c.get(f"/v1/node/approvals/{a['id']}?machine=studio", headers=mac).json()["state"] == "done"
+
+
+@pytest.mark.parametrize("change,why", [
+    ({"routes": [*READ["routes"], {"method": "POST", "path": "/v1/workspaces/ws_1/threads/{thr}/posts"}]}, "GET only"),
+    ({"limit": 5}, "leave it out"), ({"lasts": 43201}, "60 to 43200"), ({"lasts": 59}, "60 to 43200"),
+    ({"kind": "command", "lasts": 600, "limit": 5}, "only a read card's")])
+def test_what_a_read_card_cant_ask_for(core, change, why):
+    r = core["c"].post("/v1/node/approvals", headers=core["mac"], json={**READ, **change})
+    assert r.status_code == 400 and why in r.json()["error"]["message"], r.text

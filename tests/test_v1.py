@@ -100,9 +100,13 @@ def test_nodes(env):
     assert len(nodes) == 1
     n = nodes[0]
     assert n["id"].startswith("node_") and n["online"] and n["machine"] == "studio" and n["disk_free_gb"] == 412.5
-    # a node doesn't read or post as anyone
-    r = c.get("/v1/workspaces/ws_1/channels", headers=mac)
-    assert r.status_code == 403 and r.json()["error"]["code"] == "forbidden"
+    # a node reads as its machine's own member (MB-549), and never posts as anyone
+    assert c.get("/v1/workspaces/ws_1/channels", headers=mac).status_code == 200
+    general = next(ch["id"] for ch in c.get("/v1/workspaces/ws_1/channels", headers=james).json()
+                   if ch["name"] == "general")
+    r = c.post(f"/v1/workspaces/ws_1/channels/{general}/threads", json={"title": "Hi", "text": "hi"}, headers=mac)
+    assert r.status_code == 403 and r.json()["error"] == {"code": "forbidden",
+                                                         "message": "nodes don't read or post; an app or an agent does"}
 
 
 def test_threads_posts_paging_and_idempotency(env):
@@ -1655,7 +1659,7 @@ def test_projects_items_moves_and_rank(env):
     assert c.get(f"{base}/items/ALA-1893", headers=james).status_code == 404
 
 
-def test_projects_are_read_by_guests_and_not_by_nodes(env):
+def test_projects_are_read_by_guests_and_nodes(env):
     c, james = env["client"], env["james"]
     base = "/v1/workspaces/ws_1"
     c.post(f"{base}/items", json={"level": "project", "title": "Message Board", "key": "MB"}, headers=james)
@@ -1669,7 +1673,10 @@ def test_projects_are_read_by_guests_and_not_by_nodes(env):
     assert c.get(f"{base}/items/MB", headers=guest).status_code == 200
     assert c.post(f"{base}/items", json={"level": "task", "title": "x", "parent": "MB"}, headers=guest).status_code == 403
     assert c.post(f"{base}/items/MB/moves", json={"to": "active"}, headers=guest).status_code == 403
-    assert c.get(f"{base}/items", headers=env["mac"]).status_code == 403
+    # a node reads them as an agent does (MB-549), and changes none
+    assert c.get(f"{base}/items", headers=env["mac"]).status_code == 200
+    assert c.post(f"{base}/items", json={"level": "task", "title": "x", "parent": "MB"},
+                  headers=env["mac"]).status_code == 403
 
 
 def test_items_on_the_event_stream(env):
