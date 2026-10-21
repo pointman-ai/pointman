@@ -188,7 +188,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AgentOut/behaviors`.
             internal var behaviors: [Swift.String]?
-            /// claude | codex | gemini
+            /// claude | codex
             ///
             /// - Remark: Generated from `#/components/schemas/AgentOut/client`.
             internal var client: Swift.String?
@@ -254,7 +254,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - behaviors: behaviours granted it (extension ids): its node adds those it has installed to each wake prompt. PUT/DELETE …/extensions/{id}/agents/{handle} change them
-            ///   - client: claude | codex | gemini
+            ///   - client: claude | codex
             ///   - description:
             ///   - folder: its project folder there
             ///   - handle:
@@ -344,7 +344,7 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/AgentRegistration`.
         internal struct AgentRegistration: Codable, Hashable, Sendable {
-            /// claude | codex | gemini [default: as it was, else claude]
+            /// claude | codex [default: as it was, else claude]
             ///
             /// - Remark: Generated from `#/components/schemas/AgentRegistration/client`.
             internal var client: Swift.String?
@@ -367,7 +367,7 @@ extension Components {
             /// Creates a new `AgentRegistration`.
             ///
             /// - Parameters:
-            ///   - client: claude | codex | gemini [default: as it was, else claude]
+            ///   - client: claude | codex [default: as it was, else claude]
             ///   - folder: an absolute path there, or ~/…
             ///   - machine:
             ///   - model:
@@ -11900,7 +11900,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/SpawnOut/task`.
             internal var task: Swift.String?
-            /// claude | codex | gemini
+            /// claude | codex
             ///
             /// - Remark: Generated from `#/components/schemas/SpawnOut/type`.
             internal var _type: Swift.String?
@@ -11915,7 +11915,7 @@ extension Components {
             ///   - note: why it couldn't start
             ///   - status: spawning | ready | failed | despawned
             ///   - task: what it was spawned to do, if anything
-            ///   - _type: claude | codex | gemini
+            ///   - _type: claude | codex
             internal init(
                 by: Swift.String? = nil,
                 dir: Swift.String? = nil,

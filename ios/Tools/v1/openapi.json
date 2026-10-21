@@ -95,7 +95,7 @@
      },
      "client": {
       "default": "claude",
-      "description": "claude | codex | gemini",
+      "description": "claude | codex",
       "title": "Client",
       "type": "string"
      },
@@ -209,7 +209,7 @@
     "description": "Where core wakes an agent from now on: its machine and folder (the machine's node still checks the folder\nagainst its own allowlist at every wake).",
     "properties": {
      "client": {
-      "description": "claude | codex | gemini [default: as it was, else claude]",
+      "description": "claude | codex [default: as it was, else claude]",
       "title": "Client",
       "type": "string"
      },
@@ -8627,7 +8627,7 @@
       "type": "string"
      },
      "type": {
-      "description": "claude | codex | gemini",
+      "description": "claude | codex",
       "title": "Type",
       "type": "string"
      }

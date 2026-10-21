@@ -17,8 +17,8 @@ from tests.test_server import make_token
 
 def test_parse():
     assert spawning.parse("/spawn thumbs codex studio") == ("spawn", "thumbs", "codex", "studio", None, None)
-    assert spawning.parse("/spawn thumbs gemini M4 Max MacBook") == (
-        "spawn", "thumbs", "gemini", "M4 Max MacBook", None, None)
+    assert spawning.parse("/spawn thumbs codex M4 Max MacBook") == (
+        "spawn", "thumbs", "codex", "M4 Max MacBook", None, None)
     assert spawning.parse("/spawn thumbs claude") == ("spawn", "thumbs", "claude", None, None, None)
     # a last part starting with ~ or / is its folder (machine names never do)
     assert spawning.parse("/spawn docs claude M4 Max ~/Documents/message-board") == (
@@ -105,11 +105,35 @@ def test_a_spawn_names_its_model(world):
 
 def test_spawn_over_mcp(world):
     c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
-    text, err = call(c, james, "post_message", thread_id=tid, text="/spawn gem gemini-cli")
-    assert not err and text.startswith("Spawning @gem [") and "(Gemini CLI on studio)" in text
+    text, err = call(c, james, "post_message", thread_id=tid, text="/spawn cx codex-cli")
+    assert not err and text.startswith("Spawning @cx [") and "(Codex CLI on studio)" in text
     node.take("spawn")
     p = node.take("agent.wake")["params"]
-    assert (p["handle"], p["client"]) == ("gem", "gemini")
+    assert (p["handle"], p["client"]) == ("cx", "codex")
+
+
+GEMINI = "gemini can't run on a node yet: it comes with the ACP host (AGC-35)"
+
+
+def test_gemini_is_refused_at_once_until_the_acp_host(world):
+    """AGC-21: Gemini CLI installs (`pm add gemini`), but no node runs its agents yet (the ACP host brings them,
+    AGC-35), so a /spawn post, `pointman spawn` and MCP's post_message refuse it at once, in core's one sentence,
+    rather than its node failing it later; "/" doesn't offer it, and gemini-cli is no alias of it any more."""
+    c, james, tid, node = world["c"], world["james"], world["tid"], world["node"]
+    for text in ("/spawn gem gemini", "/spawn gem gemini studio ~/work", "/spawn gem Gemini:pro\nLook around."):
+        r = c.post(f"/api/threads/{tid}/posts", json={"body": text}, headers=james)
+        assert (r.status_code, r.json()["detail"]) == (400, GEMINI), text
+    r = c.post("/v1/workspaces/ws_1/commands/run", json={"text": "/spawn gem gemini studio"}, headers=james)
+    assert r.status_code == 400 and GEMINI in r.text, r.text
+    text, err = call(c, james, "post_message", thread_id=tid, text="/spawn gem gemini")
+    assert err and GEMINI in text, text
+    r = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn gem gemini-cli"}, headers=james)
+    assert r.status_code == 400 and "a new agent's type one of claude, codex, or" in r.json()["detail"]
+    assert not any(m["handle"] == "gem" for m in c.get("/api/members", headers=james).json()), "no member"
+    node.quiet(0.3)
+    cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
+    assert "gemini" not in cmds["spawn"]["usage"]
+    assert not any(t.startswith("gemini") for t in cmds["spawn"]["args"][1]["choices"])
 
 
 def _card(c, headers, mid):
@@ -207,10 +231,10 @@ def test_typing_slash_lists_the_commands_with_their_choices_now(world):
     c, james, tid = world["c"], world["james"], world["tid"]
     c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn thumbs codex"}, headers=james)
     cmds = {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]}
-    assert cmds["spawn"]["usage"] == "/spawn <name> [claude|codex|gemini] [machine] [~/folder] [--profile <profile>]"
+    assert cmds["spawn"]["usage"] == "/spawn <name> [claude|codex] [machine] [~/folder] [--profile <profile>]"
     args = {a["name"]: a for a in cmds["spawn"]["args"]}
     # each type, then Claude Code's names for its latest models (full names join once a machine runs them)
-    assert args["type"]["choices"] == ["claude", "codex", "gemini", "claude:fable", "claude:opus", "claude:sonnet",
+    assert args["type"]["choices"] == ["claude", "codex", "claude:fable", "claude:opus", "claude:sonnet",
                                        "claude:haiku"]
     assert args["machine"]["choices"] == ["studio"] and args["machine"]["optional"]
     # last, the agent profile as a flag (thread 7431 [13557]): the workspace's profiles, none here
@@ -440,7 +464,7 @@ def test_spawn_suggests_the_models_its_client_knows(world):
     args = {a["name"]: a for a in {cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()
                                    ["commands"]}["spawn"]["args"]}
     assert args["type"]["choices"] == [
-        "claude", "codex", "gemini", "claude:fable", "claude:opus", "claude:sonnet", "claude:haiku",
+        "claude", "codex", "claude:fable", "claude:opus", "claude:sonnet", "claude:haiku",
         "claude:claude-sonnet-5-5", "claude:claude-haiku-4-5-20251001", "codex:gpt-5-codex"]
     # and each spawns as it's offered
     assert spawning.parse("/spawn scout claude:claude-sonnet-5-5 studio")[2] == "claude:claude-sonnet-5-5"

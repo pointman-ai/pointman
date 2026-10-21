@@ -140,7 +140,7 @@ def test_a_spawn_for_a_client_its_node_hasnt_got_is_refused_with_pm_add(studio):
         assert node.take("spawn")["params"]["type"] == "codex"
     # a node that hasn't said which it has decides itself
     with FakeNode(c, mac, data):
-        post = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn scout gemini studio"}, headers=james)
+        post = c.post(f"/api/threads/{tid}/posts", json={"body": "/spawn scout codex studio"}, headers=james)
         assert post.status_code < 300, post.text
 
 

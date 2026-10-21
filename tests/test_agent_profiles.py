@@ -43,6 +43,8 @@ karpathy = {{ version = ">=0.3", optional = true }}
 [permissions]
 rules = ["Bash(xcodebuild:*)"]
 """
+# AGC-21: no node runs Gemini CLI's agents until the ACP host (AGC-35)
+GEMINI = "gemini can't run on a node yet: it comes with the ACP host (AGC-35)"
 
 
 def png(colour=(200, 40, 40)) -> bytes:
@@ -241,7 +243,7 @@ def test_spawn_from_a_profile(world):
     for cmds in ({cmd["name"]: cmd for cmd in c.get("/api/commands", headers=james).json()["commands"]},
                  {cmd["name"]: cmd for cmd in c.get("/v1/workspaces/ws_1/commands", headers=james).json()}):
         types, last = cmds["spawn"]["args"][1]["choices"], cmds["spawn"]["args"][-1]
-        assert types[:3] == ["claude", "codex", "gemini"] and "loupe" not in types
+        assert types[:2] == ["claude", "codex"] and "loupe" not in types
         assert {k: last[k] for k in ("name", "flag", "optional", "choices", "hint")} == {
             "name": "profile", "flag": "--profile", "optional": True, "choices": ["loupe"],
             "hint": "the agent profile it's made from"}
@@ -264,9 +266,38 @@ def test_a_profiles_folder_client_and_residence(world):
     say(c, james, tid, "/spawn ux4 --profile loupe codex:o4-mini studio ~/work/site")
     p = node.take("spawn")["params"]
     assert (p["type"], p["model"], p["dir"]) == ("codex", "o4-mini", "~/work/site")
-    # a client the profile isn't written for, and a profile with a model of the wrong client
+    # gemini, which no node runs yet (AGC-21), is refused before what the profile is written for
     r = say(c, james, tid, "/spawn ux5 gemini --profile loupe")
-    assert r.status_code == 400 and r.json()["detail"] == "the loupe profile is written for claude, codex, not gemini"
+    assert r.status_code == 400 and r.json()["detail"] == GEMINI
+
+
+def test_a_profile_for_gemini_is_refused_at_once(world):
+    """AGC-21: a profile's manifest may name gemini (for the ACP host, AGC-35), but no node runs its agents yet, so
+    a spawn on it is refused at once, in /spawn gemini's words; the profile still spawns on its other clients. And
+    an agent's client can't be set to gemini in the registry either."""
+    c, james, tid, node, data = world["c"], world["james"], world["tid"], world["node"], world["data"]
+    to_catalogue(data, profile_files(LOUPE.format(more="").replace('clients = ["claude", "codex"]',
+                                                                   'clients = ["gemini", "claude"]')
+                                     .replace('version = "0.3.0"', 'version = "0.4.0"')))
+    for text in ("/spawn ux2 --profile loupe", "/spawn ux2 gemini:pro --profile loupe studio"):
+        r = say(c, james, tid, text)
+        assert (r.status_code, r.json()["detail"]) == (400, GEMINI), text
+    r = c.post("/v1/workspaces/ws_1/commands/run", json={"text": "/spawn ux2 --profile loupe"}, headers=james)
+    assert r.status_code == 400 and GEMINI in r.text, r.text
+    # a client it isn't written for
+    r = say(c, james, tid, "/spawn ux2 codex --profile loupe")
+    assert r.status_code == 400 and r.json()["detail"] == "the loupe profile is written for gemini, claude, not codex"
+    node.quiet(0.3)
+    say(c, james, tid, "/spawn ux2 claude --profile loupe")
+    assert node.take("spawn")["params"]["type"] == "claude"
+    woke(node)
+    url = "/v1/workspaces/ws_1/agents/ux2"
+    r = c.patch(url, json={"client": "gemini"}, headers=james)
+    assert (r.status_code, r.json()["error"]["message"]) == (400, GEMINI)
+    r = c.put(f"{url}/registration", json={"machine": "studio", "folder": "~/agents/ux2", "client": "gemini"},
+              headers=james)
+    assert (r.status_code, r.json()["error"]["message"]) == (400, GEMINI)
+    assert c.get(url, headers=james).json()["client"] == "claude"
 
 
 def test_spawn_with_just_the_profiles_name(world):
@@ -350,7 +381,7 @@ def test_a_profile_spawn_needs_a_node_that_runs_profiles(world):
     # a word that's neither a client nor a profile is the machine, and a new agent needs a type
     for text in ("/spawn nope", "/spawn ux2 nope"):
         r = say(c, james, tid, text)
-        assert r.status_code == 400 and "a new agent's type one of claude, codex, gemini, or --profile and an agent " \
+        assert r.status_code == 400 and "a new agent's type one of claude, codex, or --profile and an agent " \
             "profile" in \
             r.json()["detail"], text
     node.quiet(0.3)

@@ -1353,7 +1353,7 @@ pub struct SpawnWith<'a> {
     pub open: &'a mut dyn FnMut(&str) -> Result<()>,
 }
 
-/// `pointman spawn <name> [claude|codex|gemini] [node] [~/folder] [--profile <id>]` (cmd_spawn; James, thread 2255
+/// `pointman spawn <name> [claude|codex] [node] [~/folder] [--profile <id>]` (cmd_spawn; James, thread 2255
 /// [3327]): the same as /spawn, as you. An agent that already runs on this node opens here, in its folder,
 /// as it on the board, with its behaviours (what `node open` did); a new one, or one brought back, opens
 /// here once this node has set it up. `--no-open` only spawns it. `--profile` (AP1, MB-399; a flag since thread 7431
@@ -1363,13 +1363,14 @@ pub fn spawn(a: &Spawn, w: SpawnWith, m: &mut dyn Machine, out: &mut dyn Write) 
     let handle = a.name.trim_start_matches('@').to_lowercase();
     // the words after the name, by what they look like, as /spawn reads them
     let folder = a.rest.iter().find(|w| w.starts_with('~') || w.starts_with('/'));
-    // a type may name its model, `claude:haiku` (James, thread 2484 [4732])
+    // a type may name its model, `claude:haiku` (James, thread 2484 [4732]); gemini goes to core as one too, which
+    // says it can't run on a node yet (AGC-21)
     let kind = a.rest.iter().find(|w| {
         matches!(w.split(':').next().unwrap_or_default().to_lowercase().as_str(), "claude" | "codex" | "gemini")
     });
     let others: Vec<&String> = a.rest.iter().filter(|w| Some(*w) != folder && Some(*w) != kind).collect();
     if others.len() > 1 {
-        bail!("pointman spawn <name> [claude|codex|gemini] [node] [~/folder] [--profile <profile>]");
+        bail!("pointman spawn <name> [claude|codex] [node] [~/folder] [--profile <profile>]");
     }
     let node = a.node.filter(|n| !n.is_empty()).or(others.first().map(|s| s.as_str()));
     let here = node.is_none_or(|n| n == w.here);
@@ -2929,10 +2930,16 @@ mod tests {
             &mut m,
             &spawning,
         );
-        assert_eq!(
-            r.unwrap_err(),
-            "pointman spawn <name> [claude|codex|gemini] [node] [~/folder] [--profile <profile>]"
+        assert_eq!(r.unwrap_err(), "pointman spawn <name> [claude|codex] [node] [~/folder] [--profile <profile>]");
+        // gemini goes to core as a type, and core's words come back (AGC-21)
+        let no = "gemini can't run on a node yet: it comes with the ACP host (AGC-35)";
+        let r = go(
+            Spawn { name: "gem", rest: &a(&["gemini:pro", "nixos", "~/w"]), profile: None, node: None, no_open: true },
+            &mut m,
+            &|_| Err(anyhow!(no)),
         );
+        assert_eq!(r.unwrap_err(), no);
+        assert_eq!(commands.borrow().last().unwrap(), "/spawn gem gemini:pro nixos ~/w");
         // from a profile (AP1, MB-399), with --profile (thread 7431 [13557]): the flag goes as it is, last, and the
         // other words as without it; a profile's id among them is a node's name, and core says if it isn't
         let mut m = Fake::default();
