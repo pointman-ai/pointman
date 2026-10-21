@@ -123,3 +123,38 @@ def test_links_add_and_remove_change_some_of_an_items_links(env):
     r = c.patch(f"{BASE}/items/MB-1", json={"links": [a], "links_add": [b]}, headers=james)
     assert r.status_code == 400 and "one or the other" in r.json()["error"]["message"]
     assert links() == [b, d], "nothing changed"
+
+
+def test_a_duplicate_names_its_original_as_it_closes(env):
+    """MB-576 (James, thread 2141 [17201]): close a task as a duplicate of another, or as not needed. A duplicate
+    closed through /v1 or the tool names its original, linked in the same step; a mirror or a file closes as its
+    tracker says."""
+    c, james, scene = env["client"], env["james"], env["scene"]
+    assert c.post(f"{BASE}/items", json={"level": "project", "title": "Message Board", "key": "MB",
+                                         "owner": "james"}, headers=james).status_code == 201
+    for title in ("Archive boards", "Hide boards", "Old idea"):
+        assert not call(c, scene, "add_item", project="MB", title=title, owner="@scene")[1]
+    item = lambda ref: c.get(f"{BASE}/items/{ref}", headers=james).json()  # noqa: E731
+    # a duplicate with no original is refused, and nothing moves
+    r = c.post(f"{BASE}/items/MB-2/moves", json={"to": "dropped", "outcome": "duplicate"}, headers=james)
+    assert r.status_code == 400 and "names its original" in r.json()["error"]["message"]
+    assert item("MB-2")["category"] != "dropped"
+    # named: closed and linked in one step
+    text, err = call(c, scene, "update_item", ref="MB-2", state="dropped", outcome="duplicate", duplicate_of="MB-1")
+    assert not err, text
+    it = item("MB-2")
+    assert (it["category"], it["outcome"], it["duplicates"]) == ("dropped", "duplicate", ["MB-1"]), it
+    # not needed: no original
+    r = c.post(f"{BASE}/items/MB-3/moves", json={"to": "dropped", "outcome": "not_planned"}, headers=james)
+    assert r.status_code == 201 and item("MB-3")["outcome"] == "not_planned"
+    # duplicate_of only with a duplicate, never itself, and only a real item
+    r = c.post(f"{BASE}/items/MB-1/moves", json={"to": "done", "duplicate_of": "MB-2"}, headers=james)
+    assert r.status_code == 400 and "outcome duplicate" in r.json()["error"]["message"], r.text
+    r = c.post(f"{BASE}/items/MB-3/moves", json={"to": "Todo"}, headers=james)
+    assert r.status_code == 201, r.text
+    r = c.post(f"{BASE}/items/MB-3/moves", json={"to": "dropped", "outcome": "duplicate", "duplicate_of": "MB-3"},
+               headers=james)
+    assert r.status_code == 400 and "itself" in r.json()["error"]["message"], r.text
+    r = c.post(f"{BASE}/items/MB-3/moves", json={"to": "dropped", "outcome": "duplicate", "duplicate_of": "MB-99"},
+               headers=james)
+    assert r.status_code == 404, r.text

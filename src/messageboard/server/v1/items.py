@@ -462,12 +462,18 @@ def delete_item(item: str, w: Workspace = Depends(workspace), p=Depends(actor), 
 def move_item(item: str, body: NewMove, idempotency_key: str | None = Header(None), w: Workspace = Depends(workspace),
               p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """The only way an item's state changes: to a state of its kind, or a category. Logged with who
-    and why; closing it sets its outcome."""
+    and why; closing it sets its outcome. Closed as a duplicate, it names its original: `duplicate_of`, or a
+    duplicates link it has already (MB-576; James, thread 2141 [17201])."""
     writer(w, p)
     it = item_row(c, w, item)
+    original = item_row(c, w, body.duplicate_of)["id"] if body.duplicate_of else None
+    if body.outcome == "duplicate" and original is None and not c.execute(
+            "SELECT 1 FROM item_links WHERE item_id = ? AND kind = 'duplicates'", (it["id"],)).fetchone():
+        raise ApiError(400, "invalid_request", "a duplicate names its original: duplicate_of, a ref like MB-12")
 
     def make():
-        mid = errors(lambda: pj.move(c, it, body.to, p.member_id, reason=body.reason, outcome=body.outcome))
+        mid = errors(lambda: pj.move(c, it, body.to, p.member_id, reason=body.reason, outcome=body.outcome,
+                                     duplicate_of=original))
         after_move(c, pj.item(c, w.id, it["id"]), p.member_id)   # the last open child closes its parent
         pj.touched(c, p.member_id, [it["id"]])
         return move_out(c, c.execute("SELECT * FROM item_moves WHERE id = ?", (mid,)).fetchone()).model_dump()
