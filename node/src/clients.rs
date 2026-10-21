@@ -834,7 +834,7 @@ fn run(argv: &[String], path: &str, search: &Search, timeout: Duration) -> Resul
 /// `cmd` started, tried again for up to about a second while its program is "Text file busy" (ETXTBSY). On Linux a
 /// program the node has just written can't run while a child that another thread forked meanwhile still holds it
 /// open for writing, until that child's exec closes it. Renaming it into place doesn't help: it's the same file.
-fn start(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+pub(crate) fn start(cmd: &mut Command) -> std::io::Result<std::process::Child> {
     let mut wait = Duration::from_millis(5);
     loop {
         match cmd.spawn() {
