@@ -1,6 +1,7 @@
 import CryptoKit
 import Foundation
 import IrohLib
+import OSLog
 
 // Direct paths (docs/dev/terminals.md, "Direct paths"; James, thread 6216 [6650]; shipwright, thread 6653):
 // once core has opened a terminal, its frames take the fastest path this app can reach, the node's own
@@ -8,9 +9,10 @@ import IrohLib
 // opens and closes every terminal, and carries its frames while no path is attached. Each end proves it
 // holds the terminal's key before anything flows, so a stranger on the network can't attach, and the
 // frames are the same sealed ones whichever way they go. Away from home it's iroh (phase 2): a QUIC
-// stream to the node by its iroh ID, direct when the two networks allow and through n0's relay when they
-// don't. Shared with the Mac; TerminalSession uses it, and so does a video pane (Panes/PaneVideo.swift;
-// docs/dev/video.md), whose frames go on the same paths under names of its own (DirectKind).
+// stream to the node by its iroh ID, direct when the two networks allow and through our relay when they
+// don't (docs/dev/relays.md). Shared with the Mac; TerminalSession uses it, and so does a video pane
+// (Panes/PaneVideo.swift; docs/dev/video.md), whose frames go on the same paths under names of its own
+// (DirectKind).
 
 /// What tells a terminal's paths from a video pane's (docs/dev/video.md, "Frames: direct only"): the
 /// listener's route, iroh's ALPN, the attach's message names and its key's HKDF info. The handshake is one.
@@ -260,29 +262,198 @@ protocol RelayAware: AnyObject {
 }
 
 /// iroh (docs/dev/terminals.md, "iroh"): one endpoint for the app, made the first time a terminal's node
-/// names its iroh ID, on n0's relays; a stream per terminal to the node by that ID, ALPN `pointman/term/1`
-/// (a video pane's `pointman/video/1`).
+/// names its iroh ID, on our relays only (docs/dev/relays.md; PFE-34: n0's are gone, with no fallback to
+/// them, and no address lookup); a stream per terminal to the node by that ID, ALPN `pointman/term/1` (a
+/// video pane's `pointman/video/1`).
 enum IrohPaths {
     static var alpn: Data { DirectKind.terminal.alpn }
 
-    @MainActor private static var bound: Task<Endpoint, Error>?
+    /// The endpoint and its registration: iroh's Minimal preset, with the relays core listed (none: no relay).
+    @MainActor static let home = IrohHome<Endpoint>(bind: { key, relays in
+        let builder = EndpointBuilder()
+        builder.applyMinimal()
+        builder.relayMode(mode: try IrohPaths.mode(relays))
+        try builder.secretKey(bytes: key)
+        return try await builder.bind()
+    }, close: { try? await $0.close() }, closed: { $0.isClosed() })
 
-    /// this app's endpoint, bound once (again after a failed bind)
-    @MainActor static func endpoint() async throws -> Endpoint {
-        let task = bound ?? Task {
-            let builder = EndpointBuilder()
-            builder.applyN0()
-            return try await builder.bind()
-        }
-        bound = task
-        do { return try await task.value } catch { bound = nil; throw error }
+    /// How this device registers the endpoint and hears the relays: the app's v1 client, as this device
+    /// (AppModel sets it as it opens a terminal or a video pane).
+    @MainActor static func registering(_ v1: BoardV1, ws: String) {
+        home.register = { try await v1.relays(endpoint: $0, in: ws) }
     }
 
-    /// A stream to the node by its iroh ID (and relay), ready for the attach.
-    static func dial(node: String, relay: String?, _ kind: DirectKind = .terminal) async throws -> IrohLink {
-        let endpoint = try await endpoint()
-        return try await IrohLink.open(endpoint, to: EndpointAddr(id: try EndpointId.fromString(s: node), relayUrl: relay, addresses: []),
-                                       alpn: kind.alpn)
+    /// iroh's relay mode for core's URLs: theirs only, or none at all.
+    static func mode(_ relays: [String]) throws -> RelayMode {
+        try relays.isEmpty ? RelayMode.disabled() : RelayMode.customFromUrls(urls: relays)
+    }
+
+    /// A fresh iroh key and its endpoint ID as core takes it, 64 lowercase hex: made before the endpoint, so
+    /// core has the ID before any relay sees it.
+    static func newKey() -> (bytes: Data, id: String) {
+        let key = SecretKey.generate()
+        return (key.toBytes(), key.public().toBytes().map { String(format: "%02x", $0) }.joined())
+    }
+
+    /// A stream to the node by its iroh ID (and relay), ready for the attach: once this endpoint is registered.
+    @MainActor static func dial(node: String, relay: String?, _ kind: DirectKind = .terminal) async throws -> IrohLink {
+        try await home.dial { endpoint in
+            try await IrohLink.open(endpoint, to: EndpointAddr(id: try EndpointId.fromString(s: node), relayUrl: relay, addresses: []),
+                                    alpn: kind.alpn)
+        }
+    }
+}
+
+/// A relay from core's list (docs/dev/relays.md, "The list").
+struct IrohRelay: Equatable, Sendable {
+    let url: String
+    /// its QUIC address discovery's UDP port; nil when it has none
+    var quicPort: Int? = nil
+
+    /// iroh's default QUIC address discovery port: IrohLib takes a relay as a URL alone, so it's the one asked
+    static let irohQuicPort = 7842
+    static let log = Logger(subsystem: "ai.aurelio.messageboard", category: "relays")
+
+    /// The URLs to bind with, from core's list: https ones, each once. One whose QUIC port isn't iroh's own
+    /// still relays, but its address discovery won't answer this app, so that's logged.
+    static func urls(_ list: [IrohRelay], warn: (String) -> Void = { IrohRelay.log.warning("\($0, privacy: .public)") }) -> [String] {
+        var out: [String] = []
+        for relay in list {
+            guard URL(string: relay.url)?.scheme == "https" else { warn("relay \(relay.url) isn't https: left out"); continue }
+            if let port = relay.quicPort, port != irohQuicPort {
+                warn("relay \(relay.url) runs QUIC address discovery on \(port); the app can only ask on \(irohQuicPort)")
+            }
+            if !out.contains(relay.url) { out.append(relay.url) }
+        }
+        return out
+    }
+}
+
+/// What's on an endpoint: a terminal's or video pane's stream, until it closes.
+protocol IrohUser: AnyObject {
+    var isOpen: Bool { get }
+}
+
+/// The app's iroh endpoint over its life (docs/dev/relays.md, "Who may relay"). Its key is made first and
+/// its ID registered as this device, and only then is it bound, on the relays core answered with: a relay
+/// refuses an ID core doesn't have, so nothing dials before that. Registered again every 6 h while it's
+/// bound. A list that changed is taken up at the next bind, once no stream is on the endpoint (never
+/// mid-terminal). An empty list: no relay, so iroh isn't tried and the node's own network is the only
+/// direct path. Generic over the endpoint so a test stands one in.
+@MainActor final class IrohHome<Bound: AnyObject> {
+    typealias Register = @Sendable (_ endpointID: String) async throws -> [IrohRelay]
+
+    /// how often the ID is registered again (core lets it through for 7 days after)
+    static var every: Duration { .seconds(6 * 3600) }
+    /// after a registration that failed, the next try
+    static var retry: Duration { .seconds(300) }
+
+    var register: Register?
+    /// why the last dial had no endpoint, in a few words (a terminal's line, a video pane's): nil once one does
+    private(set) var problem: String?
+    /// the relays core answered with last, and when
+    private(set) var relays: [String]?
+    private(set) var registeredAt: ContinuousClock.Instant?
+
+    private let bind: @Sendable (_ key: Data, _ relays: [String]) async throws -> Bound
+    private let close: @Sendable (Bound) async -> Void
+    private let closed: (Bound) -> Bool
+    private let newKey: () -> (bytes: Data, id: String)
+    private let now: () -> ContinuousClock.Instant
+    private let sleep: @Sendable (Duration) async throws -> Void
+    private var key: (bytes: Data, id: String)?
+    private var bound: (endpoint: Bound, relays: [String])?
+    private var readying: Task<Bound?, Error>?
+    private var refresher: Task<Void, Never>?
+    /// streams opened on it (gone when they are), and dials between their endpoint and their stream
+    private let users = NSHashTable<AnyObject>.weakObjects()
+    private var opening = 0
+
+    init(bind: @escaping @Sendable (Data, [String]) async throws -> Bound, close: @escaping @Sendable (Bound) async -> Void,
+         closed: @escaping (Bound) -> Bool = { _ in false }, newKey: @escaping () -> (bytes: Data, id: String) = IrohPaths.newKey,
+         now: @escaping () -> ContinuousClock.Instant = { .now },
+         sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
+        self.bind = bind
+        self.close = close
+        self.closed = closed
+        self.newKey = newKey
+        self.now = now
+        self.sleep = sleep
+    }
+
+    /// A stream opened on the endpoint, once it's registered and bound.
+    func dial<User: IrohUser>(_ open: (Bound) async throws -> User) async throws -> User {
+        guard let endpoint = try await ready() else {
+            throw TerminalProblem("This board lists no relays, so a machine is reached only on its own network.")
+        }
+        opening += 1
+        defer { opening -= 1 }
+        let user = try await open(endpoint)
+        users.add(user)
+        return user
+    }
+
+    /// The endpoint, registered (again when it's due) and bound; nil with no relays listed. One at a time.
+    func ready() async throws -> Bound? {
+        let task = readying ?? Task { try await prepare() }
+        readying = task
+        defer { if readying == task { readying = nil } }
+        do {
+            let endpoint = try await task.value
+            problem = endpoint == nil ? "no relays on this board" : nil
+            return endpoint
+        } catch {
+            problem = "no relay: \(LoadFailure(error).message)"
+            throw error
+        }
+    }
+
+    private func prepare() async throws -> Bound? {
+        let key = self.key ?? newKey()
+        self.key = key
+        if due { try await registerNow(key.id) }
+        let relays = self.relays ?? []
+        if let bound, !closed(bound.endpoint), bound.relays == relays || busy { return bound.endpoint }
+        if let old = bound {
+            self.bound = nil
+            await close(old.endpoint)
+        }
+        guard !relays.isEmpty else { return nil }
+        let endpoint = try await bind(key.bytes, relays)
+        bound = (endpoint, relays)
+        refreshing()
+        return endpoint
+    }
+
+    /// a stream is open on the endpoint, or about to be
+    private var busy: Bool { opening > 0 || users.allObjects.contains { ($0 as? IrohUser)?.isOpen ?? false } }
+
+    private var due: Bool { registeredAt.map { now() >= $0 + IrohHome.every } ?? true }
+
+    private func registerNow(_ id: String) async throws {
+        guard let register else { throw TerminalProblem("Sign in to a board to use its relays.") }
+        let listed = try await register(id)
+        relays = IrohRelay.urls(listed)
+        registeredAt = now()
+    }
+
+    /// Every 6 h while it's bound, and again 5 min after one that failed.
+    private func refreshing() {
+        guard refresher == nil else { return }
+        let sleep = self.sleep
+        refresher = Task { [weak self] in
+            var wait = IrohHome.every
+            while !Task.isCancelled {
+                try? await sleep(wait)
+                guard let self, !Task.isCancelled, self.bound != nil, let id = self.key?.id else { break }
+                if let at = self.registeredAt, self.now() < at + IrohHome.every {
+                    wait = self.now().duration(to: at + IrohHome.every)       // a dial registered it since
+                    continue
+                }
+                do { try await self.registerNow(id); wait = IrohHome.every } catch { wait = IrohHome.retry }
+            }
+            self?.refresher = nil
+        }
     }
 }
 
@@ -299,7 +470,7 @@ protocol FrameSocket: TermSocket {
 /// The app opens it and writes an empty line first, since the node only sees a stream once something's
 /// written on it, then the node says hello as on the listener. A video pane's stream carries the node's
 /// frames after its attach (FrameSocket).
-final class IrohLink: FrameSocket, RelayAware, @unchecked Sendable {
+final class IrohLink: FrameSocket, RelayAware, IrohUser, @unchecked Sendable {
     private let connection: Connection
     private let sending: SendStream
     private let receiving: RecvStream
@@ -379,6 +550,9 @@ final class IrohLink: FrameSocket, RelayAware, @unchecked Sendable {
 
     /// iroh's selected path is a relay's (or it hasn't picked one yet)
     var relayed: Bool { connection.paths().first(where: \.isSelected)?.isRelay ?? true }
+
+    /// neither end has closed it
+    var isOpen: Bool { connection.closeReason() == nil }
 }
 
 /// A WebSocket to a node's direct listener: JSON text both ways, the node speaking first. A ping every
