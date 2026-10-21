@@ -3535,6 +3535,22 @@
       "title": "Links",
       "type": "array"
      },
+     "links_add": {
+      "description": "links added to the ones it has, one that's there already skipped: two adding at once both keep theirs (not with links)",
+      "items": {
+       "type": "string"
+      },
+      "title": "Links Add",
+      "type": "array"
+     },
+     "links_remove": {
+      "description": "links taken off the ones it has (not with links)",
+      "items": {
+       "type": "string"
+      },
+      "title": "Links Remove",
+      "type": "array"
+     },
      "milestone": {
       "title": "Milestone",
       "type": "string"

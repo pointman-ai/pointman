@@ -4967,6 +4967,14 @@ extension Components {
             internal var lead: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ItemChanges/links`.
             internal var links: [Swift.String]?
+            /// links added to the ones it has, one that's there already skipped: two adding at once both keep theirs (not with links)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/links_add`.
+            internal var linksAdd: [Swift.String]?
+            /// links taken off the ones it has (not with links)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ItemChanges/links_remove`.
+            internal var linksRemove: [Swift.String]?
             /// - Remark: Generated from `#/components/schemas/ItemChanges/milestone`.
             internal var milestone: Swift.String?
             /// - Remark: Generated from `#/components/schemas/ItemChanges/needs`.
@@ -5036,6 +5044,8 @@ extension Components {
             ///   - labels:
             ///   - lead:
             ///   - links:
+            ///   - linksAdd: links added to the ones it has, one that's there already skipped: two adding at once both keep theirs (not with links)
+            ///   - linksRemove: links taken off the ones it has (not with links)
             ///   - milestone:
             ///   - needs:
             ///   - owner:
@@ -5068,6 +5078,8 @@ extension Components {
                 labels: [Swift.String]? = nil,
                 lead: Swift.String? = nil,
                 links: [Swift.String]? = nil,
+                linksAdd: [Swift.String]? = nil,
+                linksRemove: [Swift.String]? = nil,
                 milestone: Swift.String? = nil,
                 needs: [Swift.String]? = nil,
                 owner: Swift.String? = nil,
@@ -5100,6 +5112,8 @@ extension Components {
                 self.labels = labels
                 self.lead = lead
                 self.links = links
+                self.linksAdd = linksAdd
+                self.linksRemove = linksRemove
                 self.milestone = milestone
                 self.needs = needs
                 self.owner = owner
@@ -5133,6 +5147,8 @@ extension Components {
                 case labels
                 case lead
                 case links
+                case linksAdd = "links_add"
+                case linksRemove = "links_remove"
                 case milestone
                 case needs
                 case owner

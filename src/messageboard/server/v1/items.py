@@ -421,8 +421,20 @@ def edit_item(item: str, body: ItemChanges, if_match: str | None = Header(None),
                  if r in sent}
     if "links" in sent:
         relations["links"] = body.links or []
+    adding = {"links_add", "links_remove"} & sent
+    if adding and "links" in sent:
+        raise ApiError(400, "invalid_request", "links replaces them all; links_add and links_remove change some: "
+                                               "one or the other")
     revision = int(if_match.strip('"')) if if_match and if_match.strip('"').isdigit() else None
     with core_db.transaction(c):
+        if adding:
+            # what it has now, read under its row's lock, so two adding at once both keep theirs (talkext, thread
+            # 6914 [16484]: agents add their pages to the tasks they cover)
+            c.execute("SELECT id FROM items WHERE id = ? FOR UPDATE", (it["id"],))
+            have = [r[0] for r in c.execute("SELECT url FROM item_links WHERE item_id = ? AND kind = 'link' ORDER BY id",
+                                            (it["id"],))]
+            gone = set(body.links_remove or [])
+            relations["links"] = [u for u in dict.fromkeys([*have, *(body.links_add or [])]) if u not in gone]
         errors(lambda: pj.update(c, it, p.member_id, changes, revision=revision, people=people or None,
                                  relations=relations or None))
         pj.touched(c, p.member_id, [it["id"]])
