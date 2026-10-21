@@ -99,6 +99,8 @@ pub async fn serve(listener: UnixListener, path: PathBuf, ctx: Arc<Ctx>) {
 }
 
 async fn connection(conn: UnixStream, ctx: Arc<Ctx>) {
+    // who connected, for a read card (approvals.rs, asker.rs)
+    let peer = conn.peer_cred().ok().and_then(|c| c.pid());
     let (r, mut w) = conn.into_split();
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let writer = tokio::spawn(async move {
@@ -111,7 +113,7 @@ async fn connection(conn: UnixStream, ctx: Arc<Ctx>) {
     let mut lines = BufReader::new(r).lines();
     let mut n = 0u64;
     // the card a command that acts as you asked for on this connection, and only on it (approvals.rs)
-    let person = Arc::new(crate::approvals::Conn::default());
+    let person = Arc::new(crate::approvals::Conn::from(peer));
     loop {
         match lines.next_line().await {
             Ok(Some(line)) if line.trim().is_empty() => {}

@@ -377,6 +377,29 @@ async fn a_card_is_asked_used_and_ended_on_its_own_connection() {
     assert_eq!(dones, 1);
 }
 
+/// A read card (PT-5) goes only to `pm` in a terminal that isn't an agent's. This test's process has no terminal of
+/// its own when an agent or CI runs it, so the node refuses the ask before core hears of it.
+#[tokio::test]
+async fn a_read_card_isnt_asked_for_a_process_with_no_terminal() {
+    if std::fs::File::open("/dev/tty").is_ok() {
+        eprintln!("skipped: this test's process has a terminal of its own");
+        return;
+    }
+    let dir = Scratch::new("readcard");
+    let mut core = Mock::start(Opts::default()).await;
+    let node = Node::start(&dir, &core.url(), TOKEN, &[]);
+    core.hello(5.0).await.unwrap();
+    node.socket_ready().await;
+    let mut c = Client::connect(&node.socket).await;
+    c.send(json!({"id": 1, "op": "person.ask", "kind": "read", "command": "pm", "summary": "Read your Needs you",
+                  "routes": [{"method": "GET", "path": "/v1/workspaces/ws_1/needs-you"}]}))
+        .await;
+    let a = c.recv(10.0).await;
+    let error = a["error"].as_str().unwrap_or_default();
+    assert!(error.contains("in a terminal") || error.contains("agent's session"), "{a}");
+    assert!(core.seen(0, 0.5, |f| f["path"] == "/v1/node/approvals").await.is_none(), "core heard no ask");
+}
+
 /// An agent's `/secrets add NAME <value>` (James, thread 7431 [13773]): the value goes into the vault from this
 /// machine, by the agent's own store_secret, and the post goes on with `pointman://secret/NAME` in its place. No
 /// frame to core carries the value, and the file the vault read is gone. One whose value can't be told or stored is

@@ -5,14 +5,21 @@
 //! waits for their answer. Once a device approves, the node passes that command's calls on (`person.call`), only
 //! for the connection that asked and only until core's 2 minutes are up. When the connection closes, the node
 //! tells core the command is done. Core checks every call against the card and records it there.
+//!
+//! A read card (`kind: "read"`, PT-5) is `pm`'s view reading your Needs you and DMs while it's open (PT-3 in core,
+//! up to `lasts` seconds): GET routes and calls only, one live on this machine at a time, and only for `pm` in a
+//! terminal that isn't an agent's (asker.rs, a first filter). The card names what asked, for you to check before you
+//! approve (shipwright, thread 2800 [17302]).
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 use tokio::sync::watch;
 
+use crate::asker::Asker;
 use crate::stream::Stream;
 
 pub const OPS: [&str; 2] = ["person.ask", "person.call"];
@@ -28,6 +35,18 @@ pub struct Conn {
     closed: watch::Sender<bool>,
     tick: Duration,
     wait: Duration,
+    /// The process that connected, as the socket saw it.
+    peer: Option<i32>,
+    /// This machine's one live read card, taken by the connection that has it.
+    reading: Arc<AtomicBool>,
+    /// Whether a read card may go to `peer`, and what to say asked (asker.rs).
+    asker: fn(Option<i32>) -> Result<Asker, String>,
+}
+
+/// Every connection's view of this machine's read card.
+fn reading() -> Arc<AtomicBool> {
+    static ONE: OnceLock<Arc<AtomicBool>> = OnceLock::new();
+    ONE.get_or_init(|| Arc::new(AtomicBool::new(false))).clone()
 }
 
 #[derive(Default)]
@@ -39,17 +58,28 @@ struct Card {
     approved: bool,
     /// Denied, expired, or ended: nothing more to tell core.
     over: bool,
-}
-
-impl Default for Conn {
-    fn default() -> Self {
-        Conn::with_times(TICK, WAIT)
-    }
+    /// A read card: GET calls only.
+    read: bool,
+    /// It holds this machine's read card, until it ends.
+    holds_reading: bool,
 }
 
 impl Conn {
+    /// A connection from the process `peer` (the socket's peer credentials).
+    pub fn from(peer: Option<i32>) -> Self {
+        Conn { peer, reading: reading(), ..Conn::with_times(TICK, WAIT) }
+    }
+
     fn with_times(tick: Duration, wait: Duration) -> Self {
-        Conn { card: Mutex::default(), closed: watch::Sender::new(false), tick, wait }
+        Conn {
+            card: Mutex::default(),
+            closed: watch::Sender::new(false),
+            tick,
+            wait,
+            peer: None,
+            reading: Arc::new(AtomicBool::new(false)),
+            asker: crate::asker::for_read_card,
+        }
     }
 
     /// A socket line's answer if it's a `person.*` op, `{id, …}` or `{id, error}`; None for any other line.
@@ -65,9 +95,9 @@ impl Conn {
         Some(out.to_string())
     }
 
-    /// `{op: "person.ask", command, summary, routes: [{method, path}], limit}`: waits for the person's
-    /// device, then `{approval, state: "approved", ends_at}`; `denied` or `expired` as the error, or why it couldn't
-    /// ask.
+    /// `{op: "person.ask", command, summary, routes: [{method, path}], limit}`, or a read card's
+    /// `{…, kind: "read", lasts?}` and no limit: waits for the person's device, then `{approval, state: "approved",
+    /// ends_at}`; `denied` or `expired` as the error, or why it couldn't ask.
     async fn ask(&self, v: &Value, stream: &Stream, machine: &str) -> Result<Value, String> {
         {
             let mut card = self.card.lock().unwrap();
@@ -78,11 +108,41 @@ impl Conn {
         }
         let command = v["command"].as_str().map(str::trim).filter(|c| !c.is_empty()).ok_or("no command")?;
         let routes = v["routes"].as_array().filter(|r| !r.is_empty()).ok_or("no routes")?;
-        let body = json!({
-            "machine": machine, "command": command, "summary": v["summary"].as_str().unwrap_or(""),
-            "routes": routes, "limit": v["limit"],
-        });
-        let made = core(stream, "POST", "/v1/node/approvals", None, Some(&body)).await?;
+        let summary = v["summary"].as_str().unwrap_or("").trim();
+        let mut body = json!({"machine": machine, "command": command, "summary": summary, "routes": routes});
+        match v["kind"].as_str().unwrap_or("command") {
+            "command" => body["limit"] = v["limit"].clone(),
+            "read" => {
+                if routes.iter().any(|r| r["method"] != "GET") {
+                    return Err("a read card only reads: every route on it is a GET".into());
+                }
+                let who = (self.asker)(self.peer)?;
+                if self.reading.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).is_err() {
+                    return Err("this machine has a read card live already: quit the other view first".into());
+                }
+                {
+                    let mut card = self.card.lock().unwrap();
+                    (card.read, card.holds_reading) = (true, true);
+                }
+                let at = utc_now();
+                body["kind"] = json!("read");
+                if !v["lasts"].is_null() {
+                    body["lasts"] = v["lasts"].clone();
+                }
+                body["asker"] = json!({"command": who.command, "tty": who.tty, "pid": who.pid, "at": at});
+            }
+            other => return Err(format!("no kind of card called {other:?}: command or read")),
+        }
+        let asked = self.wait_for(&body, stream, machine).await;
+        if asked.is_err() {
+            self.let_go();
+        }
+        asked
+    }
+
+    /// Core takes the card, and the person's device decides it.
+    async fn wait_for(&self, body: &Value, stream: &Stream, machine: &str) -> Result<Value, String> {
+        let made = core(stream, "POST", "/v1/node/approvals", None, Some(body)).await?;
         let id = made["id"].as_str().filter(|i| !i.is_empty()).ok_or("core gave the card no id")?.to_string();
         self.card.lock().unwrap().id = Some(id.clone());
         let path = format!("/v1/node/approvals/{id}");
@@ -140,6 +200,9 @@ impl Conn {
         };
         let method = v["method"].as_str().ok_or("no method")?;
         let path = v["path"].as_str().ok_or("no path")?;
+        if method != "GET" && self.card.lock().unwrap().read {
+            return Err("a read card only reads: GET calls only".into());
+        }
         let mut body = json!({"machine": machine, "method": method, "path": path});
         if !v["body"].is_null() {
             body["body"] = v["body"].clone();
@@ -152,6 +215,16 @@ impl Conn {
     pub async fn close(&self, stream: &Stream, machine: &str) {
         self.closed.send_replace(true);
         self.end(stream, machine).await;
+        self.let_go();
+    }
+
+    /// This machine's read card is free again, if this connection held it.
+    fn let_go(&self) {
+        let mut card = self.card.lock().unwrap();
+        if card.holds_reading {
+            card.holds_reading = false;
+            self.reading.store(false, Ordering::SeqCst);
+        }
     }
 
     /// Core hears the card is done, once, if core has it and it isn't over already.
@@ -172,6 +245,14 @@ impl Conn {
             tracing::warn!("{path}: {e}");
         }
     }
+}
+
+/// Now in UTC, ISO-8601 to the second.
+fn utc_now() -> String {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let (y, m, d) = crate::cli::profile::civil((t / 86_400) as i64);
+    let (h, mi, s) = (t % 86_400 / 3600, t % 3600 / 60, t % 60);
+    format!("{y:04}-{m:02}-{d:02}T{h:02}:{mi:02}:{s:02}Z")
 }
 
 /// One call to core as the node: its JSON, or why not (core's code and message when it refused).
@@ -382,5 +463,110 @@ mod tests {
         );
         let none = r#"{"id": 3, "op": "person.ask", "command": " ", "routes": []}"#;
         assert_eq!(said(conn().answer(none, &stream, "studio").await)["error"], "no command");
+    }
+
+    const READ: &str = r#"{"id": 4, "op": "person.ask", "kind": "read", "lasts": 43200, "command": "pm", "summary": "Let pm on mac-m4 read your Needs you and DMs until you quit.", "routes": [{"method": "GET", "path": "/v1/workspaces/{ws}/needs-you"}]}"#;
+
+    fn yours(_: Option<i32>) -> Result<Asker, String> {
+        Ok(Asker { pid: 4242, command: "pm".into(), tty: "ttys004".into() })
+    }
+
+    fn an_agents(_: Option<i32>) -> Result<Asker, String> {
+        Err("an agent's session can't have a read card: only your own pm in a terminal can".into())
+    }
+
+    /// A read card from `pm` in a terminal of yours, sharing the machine's one read card with `reading`.
+    fn reader(reading: &Arc<AtomicBool>) -> Conn {
+        Conn { asker: yours, reading: reading.clone(), peer: Some(4242), ..conn() }
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_read_card_names_its_asker_and_passes_only_gets() {
+        let stream = Stream::new(crate::proto::Offer::default());
+        let calls = scripted_core(
+            &stream,
+            vec![
+                (201, json!({"id": "apr_7", "state": "approved", "ends_at": "2026-10-21T22:00:00Z"})),
+                (200, json!({"status": 200, "body": []})),
+                (204, Value::Null),
+            ],
+        );
+        let reading = Arc::new(AtomicBool::new(false));
+        let c = reader(&reading);
+        assert_eq!(said(c.answer(READ, &stream, "mac-m4").await)["state"], "approved");
+        assert!(reading.load(Ordering::SeqCst), "it holds the machine's read card");
+        let post = r#"{"id": 5, "op": "person.call", "method": "POST", "path": "/v1/workspaces/ws_1/posts"}"#;
+        assert_eq!(said(c.answer(post, &stream, "mac-m4").await)["error"], "a read card only reads: GET calls only");
+        let get = r#"{"id": 6, "op": "person.call", "method": "GET", "path": "/v1/workspaces/ws_1/needs-you"}"#;
+        assert_eq!(said(c.answer(get, &stream, "mac-m4").await)["status"], 200);
+        c.close(&stream, "mac-m4").await;
+        assert!(!reading.load(Ordering::SeqCst), "closing frees it");
+        let calls = calls.lock().unwrap().clone();
+        let names: Vec<&str> = calls.iter().map(|c| c["call"].as_str().unwrap()).collect();
+        assert_eq!(
+            names,
+            ["POST /v1/node/approvals", "POST /v1/node/approvals/apr_7/calls", "POST /v1/node/approvals/apr_7/done"]
+        );
+        let body = &calls[0]["body"];
+        assert_eq!(
+            (body["kind"].clone(), body["lasts"].clone(), body.get("limit")),
+            (json!("read"), json!(43200), None)
+        );
+        // the asker goes as its own field, which core signs and the apps draw (PT-10), not into the summary
+        assert_eq!(body["summary"], "Let pm on mac-m4 read your Needs you and DMs until you quit.");
+        assert_eq!(
+            (body["asker"]["command"].clone(), body["asker"]["tty"].clone(), body["asker"]["pid"].clone()),
+            (json!("pm"), json!("ttys004"), json!(4242))
+        );
+        let at = body["asker"]["at"].as_str().unwrap();
+        assert!(at.len() == 20 && at.ends_with('Z') && at.as_bytes()[10] == b'T', "{at}");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_read_card_goes_to_no_agent_and_has_only_gets() {
+        let stream = Stream::new(crate::proto::Offer::default());
+        let calls = scripted_core(&stream, vec![]);
+        let reading = Arc::new(AtomicBool::new(false));
+        let c = Conn { asker: an_agents, ..reader(&reading) };
+        assert!(said(c.answer(READ, &stream, "mac-m4").await)["error"].as_str().unwrap().contains("agent's session"));
+        let writes = READ.replace(r#""method": "GET""#, r#""method": "POST""#);
+        assert_eq!(
+            said(reader(&reading).answer(&writes, &stream, "mac-m4").await)["error"],
+            "a read card only reads: every route on it is a GET"
+        );
+        let odd = READ.replace(r#""kind": "read""#, r#""kind": "admin""#);
+        assert!(said(reader(&reading).answer(&odd, &stream, "mac-m4").await)["error"]
+            .as_str()
+            .unwrap()
+            .contains("no kind of card"));
+        assert!(calls.lock().unwrap().is_empty(), "core heard none of them");
+        assert!(!reading.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn one_read_card_per_machine_at_a_time() {
+        let stream = Stream::new(crate::proto::Offer::default());
+        let _calls = scripted_core(
+            &stream,
+            vec![
+                (201, json!({"id": "apr_8", "state": "approved", "ends_at": "z"})),
+                (204, Value::Null),
+                (201, json!({"id": "apr_9", "state": "pending"})),
+                (200, json!({"id": "apr_9", "state": "denied"})),
+                (201, json!({"id": "apr_10", "state": "approved", "ends_at": "z"})),
+            ],
+        );
+        let reading = Arc::new(AtomicBool::new(false));
+        let first = reader(&reading);
+        assert_eq!(said(first.answer(READ, &stream, "mac-m4").await)["state"], "approved");
+        assert_eq!(
+            said(reader(&reading).answer(READ, &stream, "mac-m4").await)["error"],
+            "this machine has a read card live already: quit the other view first"
+        );
+        first.close(&stream, "mac-m4").await;
+        // a denied one frees it again at once
+        assert_eq!(said(reader(&reading).answer(READ, &stream, "mac-m4").await)["error"], "denied");
+        assert!(!reading.load(Ordering::SeqCst));
+        assert_eq!(said(reader(&reading).answer(READ, &stream, "mac-m4").await)["state"], "approved");
     }
 }
