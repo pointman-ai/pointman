@@ -33,10 +33,10 @@ final class AgentProfilesTests: XCTestCase {
     /// /spawn as core lists it (flagcore, thread 7431 [13561]): its type's choices are the clients and their models, and
     /// its last argument is the `--profile` flag, the workspace's profiles its choices.
     static let spawn = BoardCommand(
-        name: "spawn", usage: "/spawn <name> [claude|codex|gemini] [machine] [~/folder] [--profile <profile>]",
+        name: "spawn", usage: "/spawn <name> [claude|codex] [machine] [~/folder] [--profile <profile>]",
         summary: "Start a new agent in this thread",
         args: [.init(name: "name", hint: "a new handle", choices: nil, optional: nil, rest: nil, prefixes: nil, choicesBy: nil),
-               .init(name: "type", hint: nil, choices: ["claude", "codex", "gemini", "claude:opus"],
+               .init(name: "type", hint: nil, choices: ["claude", "codex", "claude:opus"],
                      optional: true, rest: nil, prefixes: nil, choicesBy: nil),
                .init(name: "machine", hint: nil, choices: ["mac-m4", "nixos"], optional: true, rest: true, prefixes: nil, choicesBy: nil),
                .init(name: "folder", hint: "where it works", choices: [], optional: true, rest: nil, prefixes: ["~", "/"], choicesBy: nil),
@@ -122,7 +122,7 @@ final class AgentProfilesTests: XCTestCase {
         let type = try XCTUnwrap(at("/spawn ux2 "))
         XCTAssertEqual(type.index, 1)
         XCTAssertEqual(CommandInput.choices(for: cmd.args[1], partial: "", except: CommandInput.profileWords(cmd, index: 1, [])),
-                       ["claude", "codex", "gemini", "claude:opus"])
+                       ["claude", "codex", "claude:opus"])
         XCTAssertEqual(flags("/spawn ux2 "), ["--profile"])
         XCTAssertEqual(CommandInput.flags(cmd, index: 1, partial: "", earlier: [:]).first?.hint, "the agent profile it's made from")
         XCTAssertEqual(flags("/spawn "), [], "not before the name")
@@ -203,9 +203,9 @@ final class AgentProfilesTests: XCTestCase {
         XCTAssertEqual(types("/spawn ux2 --profile loupe "), ["claude", "codex", "claude:opus"], "loupe runs on Claude Code or Codex")
         XCTAssertEqual(types("/spawn ux2 --profile cairn "), ["claude", "claude:opus"])
         XCTAssertEqual(types("/spawn ux2 --profile Loupe "), ["claude", "codex", "claude:opus"], "its id as typed")
-        XCTAssertEqual(types("/spawn ux2 --profile shipwright "), ["claude", "codex", "gemini", "claude:opus"], "no clients listed")
-        XCTAssertEqual(types("/spawn ux2 --profile scout "), ["claude", "codex", "gemini", "claude:opus"], "an id it doesn't know")
-        XCTAssertEqual(types("/spawn ux2 "), ["claude", "codex", "gemini", "claude:opus"], "no profile yet")
+        XCTAssertEqual(types("/spawn ux2 --profile shipwright "), ["claude", "codex", "claude:opus"], "no clients listed")
+        XCTAssertEqual(types("/spawn ux2 --profile scout "), ["claude", "codex", "claude:opus"], "an id it doesn't know")
+        XCTAssertEqual(types("/spawn ux2 "), ["claude", "codex", "claude:opus"], "no profile yet")
         XCTAssertEqual(types("/spawn ux2 --profile cairn c"), ["claude", "claude:opus"])
         XCTAssertNil(CommandInput.profileClients(cmd, index: 2, earlier: ["profile": "loupe"], profiles), "only the type")
         // and Tab takes from those
