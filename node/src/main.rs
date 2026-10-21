@@ -481,6 +481,9 @@ struct PostArgs {
     /// The project task it's about: its ref (PFE-12) or id, as post_message's task_id
     #[arg(long)]
     task: Option<String>,
+    /// Blocks drawn under the text (stats, tables, charts…), as post_message's blocks: a JSON file of them
+    #[arg(long, value_name = "FILE")]
+    blocks: Option<PathBuf>,
     /// Post as this token's member, not this machine
     #[arg(long)]
     token: Option<String>,
@@ -844,7 +847,14 @@ fn main() -> Result<()> {
         Cmd::Allow(a) => allow(a),
         Cmd::Post(a) => {
             let board = cli::board()?;
-            cli::post::run(&board.core(a.token.as_deref())?, &a.channel, &a.text, a.reply_to, a.task.as_deref())
+            cli::post::run(
+                &board.core(a.token.as_deref())?,
+                &a.channel,
+                &a.text,
+                a.reply_to,
+                a.task.as_deref(),
+                a.blocks.as_deref(),
+            )
         }
         Cmd::Health(a) => {
             let core = cli::board()?.as_person(cli::health::card(a.action, a.machine.as_deref()))?;

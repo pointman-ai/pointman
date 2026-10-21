@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Generic, Literal, TypeVar
 
-from pydantic import ConfigDict, BaseModel, Field, model_validator
+from pydantic import ConfigDict, BaseModel, Field, field_validator, model_validator
 
 from .. import agent_registry, board, decisions, projects, vault
 
@@ -301,11 +301,14 @@ class PostOut(BaseModel):
     extension: dict | None = Field(None, description="an extension's answer (MB-276): {id, name, command, machine, "
                                                      "asked_by, status: running | done | failed, error?, problems?, "
                                                      "tapped_by?, tapped?}")
-    blocks: list[dict] | None = Field(None, description="what to draw in place of `text` (MB-276): text {markdown}, "
-                                                        "chart {spec: chart/v1}, actions {buttons: [{title, command, "
-                                                        "params, confirm?}]}; a button is POST …/posts/{id}/actions/{n}")
-    blocks_version: int | None = Field(None, description="the blocks' version: an app that knows an older one draws "
-                                                         "`text`")
+    blocks: list[dict] | None = Field(None, description="version 1, an extension's answer, drawn in place of `text` "
+                                                        "(MB-276): text {markdown}, chart {spec: chart/v1}, actions "
+                                                        "{buttons: [{title, command, params, confirm?}]}; a button is "
+                                                        "POST …/posts/{id}/actions/{n}. Version 2, a post's own (NewPost."
+                                                        "blocks): display blocks v2 (docs/dev/panes.md), drawn under "
+                                                        "`text`, with no buttons or other input")
+    blocks_version: int | None = Field(None, description="the blocks' version, 1 or 2: an app that doesn't know it draws "
+                                                         "`text` alone")
     question: QuestionOut | None = Field(None, description="a question an agent's session is waiting on (kind "
                                                            "question): the apps draw it as a card with its options")
     permission: Permission | None = Field(None, description="a permission rule asked for in a machine's settings "
@@ -427,6 +430,19 @@ class PostBody(BaseModel):
     item: str | None = Field(None, examples=["PFE-12"],
                              description="the project item it's about: a ref or an id (item_412), in this workspace. "
                                          "Left out, a post in an item's own thread is about that item")
+    blocks: list[dict[str, Any]] | None = Field(None, description="what the apps draw under its text (blocks_version 2): "
+                                                "docs/dev/panes.md's display blocks, stack, heading, text, stat, meter, "
+                                                "ring, table, list, chart, code, diff, image, timeline and empty, each "
+                                                "with an id unique in the post, at most 64 KB as JSON. One that doesn't "
+                                                "check refuses the post (400), saying where and why. Needs `text` too: "
+                                                "the summary notifications, search and agents read")
+
+    @field_validator("blocks")
+    @classmethod
+    def with_text(cls, blocks, info):
+        if blocks and not (info.data.get("text") or "").strip():
+            raise ValueError("a post with blocks needs text too: a line or two saying what they show")
+        return blocks
 
     @model_validator(mode="after")
     def says_something(self):

@@ -506,7 +506,8 @@ def new_thread(ch: str, body: NewThread, request: Request, idempotency_key: str 
     def make():
         mid = command(c, p, body.text, None, channel["id"], registry=_registry(request), workspace_id=w.id,
                       ctx=request.app.state.ctx) or board.post(
-            c, channel["id"], p.member_id, body.text, title=body.title, attachments=attachments, item_id=item)
+            c, channel["id"], p.member_id, body.text, title=body.title, attachments=attachments, item_id=item,
+            blocks=body.blocks)
         root = board.message(c, mid)
         return thread_out(c, x, p.member_id, board.message(c, root["thread_id"] or root["id"])).model_dump()
     return once(c, p, idempotency_key, make)
@@ -678,7 +679,8 @@ def reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None
         mid = command(c, p, body.text, root["id"], root["channel_id"], asked, registry=_registry(request),
                       workspace_id=w.id, ctx=request.app.state.ctx) or board.post(
             c, root["channel_id"], p.member_id, body.text, thread_id=root["id"], attachments=attachments,
-            reply_to=reply_to, side_of=side_of, side=body.side, also_in_thread=body.also_in_thread, item_id=item)
+            reply_to=reply_to, side_of=side_of, side=body.side, also_in_thread=body.also_in_thread, item_id=item,
+            blocks=body.blocks)
         return posts_out(c, x, p.member_id, [board.message(c, mid)])[0].model_dump()
     try:
         return once(c, p, idempotency_key, make)

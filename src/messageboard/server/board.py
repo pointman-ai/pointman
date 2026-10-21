@@ -549,22 +549,33 @@ def post(conn, channel_id: int, author_id: int, body: str, *, thread_id: int | N
          attachments: list[tuple[int, int | None]] | None = None, kind: str = "message",
          meta: dict | None = None, title: str | None = None, machine: str | None = None,
          reply_to: int | None = None, side_of: int | None = None, side: bool | None = None,
-         also_in_thread: bool = False, item_id: int | None = None) -> int:
+         also_in_thread: bool = False, item_id: int | None = None, blocks: list | None = None) -> int:
     """A post: a reply in thread_id, or (without one) the first post of a new thread,
     titled `title` (or from its first line). machine: the computer it came from (default: the
     author's, if it's an agent session on one). In a thread it can answer a post there (reply_to) and go in a
     main-stream post's side thread (side_of, or `side`: reply_to's), shown in the thread too with also_in_thread
     (replies.place says where, or raises replies.Misplaced). item_id: the project item it's about (post_message's
-    task_id, MB-526), in the channel's workspace; left out, a post in an item's own thread is about that item."""
+    task_id, MB-526), in the channel's workspace; left out, a post in an item's own thread is about that item.
+    blocks: what the apps draw under its text (post_blocks.py), checked, or the post is refused saying why."""
     body = (body or "").strip()
     attachments = attachments or []
     if not body and not attachments and not (thread_id is None and (title or "").strip()):
         raise BoardError("a message needs text or an attachment")   # (a new thread's title is enough)
     if len(body) > 40_000:
         raise BoardError("that message is too long (40,000 characters max)")
+    if blocks and not body:
+        raise BoardError("a post with blocks needs text too: a line or two saying what they show (notifications, "
+                         "search, previews and agents read the text)")
     ch = channel(conn, channel_id)
     if not may_post_in(conn, ch, author_id):
         raise BoardError("that's someone else's DM")
+    if blocks:
+        from . import post_blocks   # (it imports panes, which imports this module)
+        try:
+            meta = {**(meta or {}), "blocks": post_blocks.check(conn, blocks, ch["workspace_id"]),
+                    "blocks_version": post_blocks.VERSION}
+        except post_blocks.Refused as e:
+            raise BoardError(str(e)) from None
     if thread_id is not None:
         root = conn.execute("SELECT * FROM messages WHERE id = ?", (thread_id,)).fetchone()
         if root is None or root["channel_id"] != channel_id:
