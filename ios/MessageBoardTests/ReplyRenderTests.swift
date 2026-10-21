@@ -219,8 +219,17 @@ final class TaskRenderTests: XCTestCase {
              #"{"id": "thr_840", "channel": "ch_3", "title": "Relay registry", "created_at": "2026-10-19T12:00:00Z", "replies": 5}"#),
         ].map { #"{"post": \#($0.0), "thread": \#($0.1)}"# }
         let project = #"{"id": "item_1", "ref": "PFE", "level": "project", "kind": "project", "title": "Pointman for Editors", "state": "Active", "category": "active", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:00:00Z"\#(auto.map { #", "auto": \#($0)"# } ?? "")}"#
+        // a search for "PFE-12" (thread 9495): that task under Tasks, then the threads whose posts name it
+        let tasks = [(12, "Ship the Singapore relay", "In progress", "active"), (13, "Relay costs on the dashboard", "Todo", "todo"),
+                     (15, "Relay registry picks by latency", "In review", "review")].map { n, title, state, category in
+            #"{"id": "item_\#(n)", "ref": "PFE-\#(n)", "level": "task", "kind": "feature", "title": "\#(title)", "state": "\#(state)", "category": "\#(category)", "project": "PFE", "rank": "a", "ready": true, "revision": 1, "created_at": "2026-10-19T14:00:00Z", "updated_at": "2026-10-19T14:20:00Z"}"#
+        }
+        let named = [post(886, loupe, "PFE-12 is next: the relay in Singapore, then its costs.", minute: 20),
+                     post(861, autoproj, "Terminals over PFE-12's relay feel local from Bali.", minute: 3, thread: 850)]
+        let found = #"{"posts": [\#(named.joined(separator: ", "))], "threads": [\#(threadOut)}, {"id": "thr_850", "channel": "ch_3", "title": "Terminals away from home", "created_at": "2026-10-19T13:00:00Z", "replies": 12}], "items": [\#(tasks.joined(separator: ", "))]}"#
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
+            if method == "GET", path.contains("/search") { return (200, Data(found.utf8)) }
             if method == "GET", path.contains("/threads/thr_880") { return (200, Data(thread.utf8)) }
             if method == "GET", path.contains("/items/item_12/posts") { return (200, Data(#"{"items": [\#(elsewhere.joined(separator: ", "))]}"#.utf8)) }
             if method == "GET", path.contains("/items/PFE-12/evidence") || path.contains("/items/item_12/evidence") { return (200, Data("[]".utf8)) }
@@ -291,6 +300,21 @@ final class TaskRenderTests: XCTestCase {
         try await shoot("project-settings-older-core", in: dir) {      // a core without MB-528: no `auto` on its projects
             let model = try await self.model(auto: nil)
             return AnyView(ProjectSettingsView(key: "PFE").environment(model).lookScheme())
+        }
+    }
+
+    /// A task's ref typed into the board's search (James, thread 9495 [16508]): Tasks above the threads, each its chip and
+    /// title, three from core here (the ref's own first, as core puts it).
+    func testRenderSearchTasks() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["TASK_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("TASK_RENDER_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        try await shoot("search-tasks", in: dir, wait: 3) {
+            let model = try await self.model()
+            model.columns = false
+            return AnyView(NavigationStack { BoardSearchView(query: .constant("PFE-12")).navigationTitle("Board") }
+                .environment(model).lookScheme())
         }
     }
 }

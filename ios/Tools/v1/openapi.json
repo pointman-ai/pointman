@@ -8149,7 +8149,7 @@
     "type": "object"
    },
    "SearchOut": {
-    "description": "Posts that match, best first, the threads they're in, in the same order, and files whose\nname or path matches the words.",
+    "description": "Posts that match, best first, the threads they're in, in the same order, files whose\nname or path matches the words, and tasks that match by words (a ref typed whole, AGC-16, first).",
     "properties": {
      "files": {
       "default": [],
@@ -8157,6 +8157,14 @@
        "$ref": "#/components/schemas/FileOut"
       },
       "title": "Files",
+      "type": "array"
+     },
+     "items": {
+      "default": [],
+      "items": {
+       "$ref": "#/components/schemas/ItemOut"
+      },
+      "title": "Items",
       "type": "array"
      },
      "posts": {
@@ -20514,7 +20522,7 @@
   },
   "/workspaces/{ws}/search": {
    "get": {
-    "description": "Posts that match, by words and (with the search service) by meaning, best first, their\nthreads, and files whose name or path has the words. Filters in `q`: from:@handle, in:#channel,\nhas:file, is:decision, before:/after:YYYY-MM-DD.",
+    "description": "Posts that match, by words and (with the search service) by meaning, best first, their\nthreads, files whose name or path has the words, and the tasks that match by words (search.ranked:\na ref typed whole comes first, AGC-16 that task; James, thread 9495 [16492]). Filters in `q`:\nfrom:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.",
     "operationId": "search",
     "parameters": [
      {

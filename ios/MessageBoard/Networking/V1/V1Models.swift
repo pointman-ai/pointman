@@ -64,6 +64,11 @@ enum V1Models {
         PostTask(id: i.id, ref: i.ref, title: i.title, state: i.state, category: i.category)
     }
 
+    /// A task search found, as its chip shows it.
+    static func task(_ i: BoardV1.Item) -> PostTask {
+        PostTask(id: i.id, ref: i.ref, title: i.title, state: i.state, category: i.category)
+    }
+
     static func quote(_ q: Components.Schemas.ReplyQuoteOut) -> ReplyQuote? {
         BoardV1.number(q.id).map { ReplyQuote(id: $0, handle: q.author.handle, name: q.author.name, text: q.text) }
     }
@@ -277,14 +282,15 @@ enum V1Models {
         message(a.reply).map { AnswerResult(reply: $0, decision: decision(a.decision)) }
     }
 
-    /// Search's posts, the threads they're in (each with its matching posts), and files by name.
+    /// Search's posts, the threads they're in (each with its matching posts), files by name, and tasks in core's order.
     static func search(_ s: BoardV1.Found) -> SearchResults {
         let posts = s.posts.compactMap { message($0) }
         let threads = s.threads.compactMap { t -> SearchThread? in
             guard let id = BoardV1.number(t.id), let ch = BoardV1.number(t.channel) else { return nil }
             return SearchThread(id: id, title: t.title, channelId: ch, postIds: posts.filter { ($0.threadId ?? $0.id) == id }.map(\.id))
         }
-        return SearchResults(messages: posts, threads: threads, assets: (s.files ?? []).compactMap(asset))
+        return SearchResults(messages: posts, threads: threads, assets: (s.files ?? []).compactMap(asset),
+                             tasks: (s.items ?? []).map(task))
     }
 
     /// Someone to suggest after "@": whether they'd answer now, and when they were last here.

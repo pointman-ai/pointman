@@ -3519,6 +3519,10 @@ Task { @MainActor in
         await taskChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "search" {        // just these: KEYS_SMOKE_ONLY=search
+        await searchTaskChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "jumps" {         // just these: KEYS_SMOKE_ONLY=jumps
         await jumpChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -5326,6 +5330,7 @@ Task { @MainActor in
         await spawnTabChecks(model: model, nav: nav, window: window)
         await jumpChecks(model: model, nav: nav, window: window)
         await taskChecks(model: model, nav: nav, window: window)
+        await searchTaskChecks(model: model, nav: nav, window: window)      // tasks in search (SearchTasks.swift)
         await cardClickChecks(model: model, nav: nav, window: window)       // a click on a card's words (CardClicks.swift)
         await projectPanelShots(model: model)
         await vimCursorShots(model: model, nav: nav, window: window)        // last: it changes the theme

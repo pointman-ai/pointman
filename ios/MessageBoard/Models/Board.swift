@@ -770,6 +770,8 @@ struct PostTask: Codable, Hashable {
 
     /// what opens its card: `pointman://item/MB-12`, as a ref typed in a post does
     var link: URL? { URL(string: "pointman://item/\(ref ?? id)") }
+    /// where that link goes: its card (search's task rows open it so, noting they were found by search)
+    var route: Route { .item(ref ?? id) }
 
     /// Whether a post's chip shows: on any post about a task, but not on a reply about the task its thread is about (a
     /// task's own thread, a thread started about one), which only its first post says.
@@ -823,11 +825,13 @@ struct ReactionResult: Codable {
 }
 
 /// Search (GET /v1/workspaces/{ws}/search): the posts that match, best first, the threads they're in
-/// (in the same order, each with its matching posts' ids) and files by name.
+/// (in the same order, each with its matching posts' ids), files by name, and the tasks that match by words, in core's
+/// order: a ref typed whole (AGC-16) is that task, first (James, thread 9495 [16508]). An older core sends no tasks.
 struct SearchResults: Codable {
     let messages: [Message]
     var threads: [SearchThread]? = nil
     let assets: [Asset]
+    var tasks: [PostTask]? = nil
 }
 
 struct SearchThread: Codable, Hashable {
