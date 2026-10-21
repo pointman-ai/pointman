@@ -1,8 +1,7 @@
 import SwiftUI
 
 // The board's search (GET /v1/workspaces/{ws}/search, thread 868): results are threads, best first, each opening
-// at its best matching post, with the words that matched in bold (Mail's search), tasks that match above them (a ref
-// typed whole, AGC-16, is that task, first: thread 9495). Filters live in
+// at its best matching post, with the words that matched in bold (Mail's search). Filters live in
 // the query, written the way the board reads them (from:@x in:#y has:file is:decision
 // after:/before:YYYY-MM-DD), and show as chips (Slack's search filters): tapping a chip writes its
 // filter into the query and × takes it out, so typing one and tapping one are the same thing.
@@ -458,35 +457,5 @@ struct SearchHitRow: View {
     private static let face: CGFloat = 34
     private static let titleFont = Font.body.weight(.semibold)
     private static let lineFont = Font.subheadline
-    #endif
-}
-
-/// A task that matched (core's `items`; a ref typed whole, AGC-16, is that task, first): its chip as a post shows it, and
-/// under it its title with the words that matched in bold (beside chips of different widths, the titles started each at
-/// its own place). It opens the task's card, as a tapped ref does.
-struct SearchTaskRow: View {
-    @Environment(\.dynamicTypeSize) private var typeSize
-    let task: PostTask
-    let words: [String]
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            TaskChipLabel(task: task).fixedSize()
-            Text(BoardSearch.snippet(task.title, words: words, length: 200))
-                .font(Self.titleFont)
-                .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.vertical, Space.xs)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(TaskChip.words(task))
-        .accessibilityHint("Opens the task")
-        .accessibilityIdentifier("search-task")
-    }
-
-    #if os(macOS)
-    private static let titleFont = Font.callout.weight(.semibold)
-    #else
-    private static let titleFont = Font.body.weight(.semibold)
     #endif
 }

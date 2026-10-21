@@ -297,7 +297,7 @@ extension BoardV1 {
         }
     }
 
-    /// Posts, threads, files and tasks that match, best first.
+    /// Posts, threads and files that match, best first.
     func search(_ q: String, in ws: String, limit: Int? = nil) async throws -> Found {
         switch try await client.search(path: .init(ws: ws), query: .init(q: q, limit: limit)) {
         case .ok(let ok): return try ok.body.json

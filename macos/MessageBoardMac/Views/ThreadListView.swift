@@ -893,11 +893,8 @@ struct InboxRow: View {
 
 // MARK: - search
 
-/// ⌘F: the tasks that matched (a ref typed whole, AGC-16, is that task, first; James, thread 9495 [16508]), the threads
-/// that matched, best first, each opening at its matching post, then files by name; the filter chips on top
-/// (Support/Search.swift). By keys: Return in the search field opens the top row with the keys in the list, ↓ there (or
-/// ⌥⌘2) gives the list the keys (SearchFieldKeys), ↑↓ and J/K pick through every section, Return opens the picked row; a
-/// click anywhere on a row opens it.
+/// ⌘F: the threads that matched, best first, each opening at its matching post, then files by
+/// name; the filter chips on top (Support/Search.swift).
 struct SearchResultsView: View {
     @Environment(AppModel.self) private var model
     @Environment(Navigator.self) private var nav
@@ -905,39 +902,31 @@ struct SearchResultsView: View {
     @State private var results: SearchResults?
     @State private var shownFor = ""
     @State private var error: LoadFailure?
-    @State private var picked: Row?
-    /// Return in the field before its results came: the top row opens once they do
-    @State private var openWhenAnswered = false
-    @FocusState private var listFocused: Bool
-
-    /// A row to pick and open. By values of their own: by their ids, thread 1 and file 1 were one row to the list, so the
-    /// Files section drew the thread again.
-    enum Row: Hashable {
-        case task(PostTask), thread(SearchHit), file(Int)
-    }
 
     var body: some View {
         @Bindable var nav = nav
         let hits = results.map(BoardSearch.hits) ?? []
         let words = BoardSearch.words(shownFor)
-        List(selection: $picked) {
+        List {
             if let results {
-                if let tasks = results.tasks, !tasks.isEmpty {
-                    Section(tasks.count == 1 ? "1 task" : "\(tasks.count) tasks") {
-                        ForEach(tasks, id: \.self) { task in row(.task(task)) { SearchTaskRow(task: task, words: words) } }
-                    }
-                }
                 if !hits.isEmpty {
+                    // threads and files by values of their own: by their ids, thread 1 and file 1 were one row to the
+                    // list, so the Files section drew the thread again
                     Section(hits.count == 1 ? "1 thread" : "\(hits.count) threads") {
                         ForEach(hits, id: \.self) { hit in
-                            row(.thread(hit)) { SearchHitRow(hit: hit, words: words, channel: channel(hit.channelId), me: model.me) }
+                            Button { open(hit) } label: {
+                                SearchHitRow(hit: hit, words: words, channel: channel(hit.channelId), me: model.me)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain).clickable()
+                            .listRowBackground(RowClick(.any) { open(hit) })      // past its edges too
                         }
                     }
                 }
                 if !results.assets.isEmpty {
                     Section("Files") {
                         ForEach(results.assets, id: \.self) { a in
-                            row(.file(a.id)) {
+                            Button { openFile(a.id) } label: {
                                 HStack(spacing: 10) {
                                     RemoteImage(file: a.latest?.thumb, maxPixel: 160)
                                         .frame(width: 36, height: 36).clipShape(RoundedRectangle(cornerRadius: 5))
@@ -948,28 +937,16 @@ struct SearchResultsView: View {
                                     Spacer()
                                     KindBadge(kind: a.kind)
                                 }
+                                .contentShape(Rectangle())
                             }
+                            .buttonStyle(.plain).clickable()
+                            .listRowBackground(RowClick(.any) { openFile(a.id) })
                         }
                     }
                 }
             }
         }
         .listStyle(.inset)
-        .focused($listFocused)
-        .environment(\.listHasKeys, listFocused)
-        .onKeyPress(phases: [.down, .repeat]) {          // ↑↓ are the list's own; Return opens the picked row
-            ListKeys.press($0, nav, picked: picked != nil, move: move, act: { if let picked { open(picked) } })
-        }
-        // ⌥⌘2, ↓ in the search field, Esc in a reply box; not one left from before the results showed (Esc in a reply box
-        // with Today in the middle), which took the keys from the field at the first letter typed
-        .onAppear { nav.listFocus = false }
-        .onChange(of: nav.listFocus) { _, now in
-            guard now else { return }
-            nav.listFocus = false
-            takeKeys()
-        }
-        .onChange(of: listFocused) { _, now in nav.keys(in: .list, now) }
-        .background(SearchFieldKeys(down: { takeKeys() }, enter: { returned() }))
         .safeAreaInset(edge: .top, spacing: 0) {
             SearchChips(query: $nav.search, members: model.members, channels: model.channels, me: model.me)
                 .padding(.vertical, Space.s)
@@ -979,7 +956,7 @@ struct SearchResultsView: View {
         .overlay {
             if let error, results == nil {
                 LoadFailedView(failure: error) { await search() }
-            } else if let results, results.messages.isEmpty && results.assets.isEmpty && (results.tasks ?? []).isEmpty {
+            } else if let results, results.messages.isEmpty && results.assets.isEmpty {
                 ContentUnavailableView.search(text: BoardSearch.text(query).isEmpty ? query : BoardSearch.text(query))
             } else if results == nil {
                 MarkLoader()
@@ -988,43 +965,22 @@ struct SearchResultsView: View {
         .safeAreaInset(edge: .bottom, spacing: 0) {     // results for an earlier query, and why
             if let error, results != nil { StaleBanner(failure: error) { await search() } }
         }
-        .task(id: asked) {
-            openWhenAnswered = false                      // a Return was for the words before these
+        .task(id: query.trimmingCharacters(in: .whitespaces)) {
             try? await Task.sleep(for: .milliseconds(250))   // wait for typing to pause
             guard !Task.isCancelled else { return }
             await search()
         }
     }
 
-    private var asked: String { query.trimmingCharacters(in: .whitespaces) }
-
-    /// every row, in the order they're drawn: tasks, threads, files
-    private var rows: [Row] {
-        guard let results else { return [] }
-        return (results.tasks ?? []).map(Row.task) + BoardSearch.hits(results).map(Row.thread) + results.assets.map { Row.file($0.id) }
-    }
-
-    /// A row: picked by the keys, opened by Return, or by a click anywhere on it, its edges too (RowClick).
-    private func row<Label: View>(_ row: Row, @ViewBuilder label: () -> Label) -> some View {
-        Button { open(row) } label: { label().contentShape(Rectangle()) }
-            .buttonStyle(.plain).clickable()
-            .themedRow(row, selection: picked, click: { open(row) })
-    }
-
     private func search() async {
-        let q = asked
+        let q = query.trimmingCharacters(in: .whitespaces)
         guard !q.isEmpty, let api = model.api else { return }
         do {
             let found = try await api.search(q, limit: 60)
-            guard q == asked else { return }
+            guard q == query.trimmingCharacters(in: .whitespaces) else { return }
             results = found
             shownFor = q
             error = nil
-            if let p = picked, !rows.contains(p) { picked = nil }
-            if openWhenAnswered, let top = rows.first {
-                openWhenAnswered = false
-                openFirst(top)
-            }
         } catch is CancellationError {
         } catch {
             if (error as? URLError)?.code == .cancelled { return }
@@ -1032,96 +988,15 @@ struct SearchResultsView: View {
         }
     }
 
-    /// The list takes the keys with `row` picked, else the one picked, else the top one.
-    private func takeKeys(_ row: Row? = nil) {
-        if let row { picked = row } else if !rows.contains(where: { $0 == picked }) { picked = rows.first }
-        listFocused = true
+    private func open(_ hit: SearchHit) {
+        model.engagements.note(.thread(hit.thread), .search, query: shownFor)
+        nav.show(thread: hit.thread, focus: hit.focus)
     }
 
-    /// Return in the search field: the list takes the keys and its top row opens, now or once core answers what's typed.
-    /// A card opened with the keys left in the field took SwiftUI's focus with it: ⌘F, ↓ and ⌥⌘2 did nothing after
-    /// (keys-smoke, 21 Oct).
-    private func returned() {
-        if shownFor == asked, let top = rows.first { openFirst(top) } else { openWhenAnswered = true }
-    }
-
-    private func openFirst(_ top: Row) {
-        takeKeys(top)
-        open(top)
-    }
-
-    /// J / K, gg / G: the next row down the list or up it, through every section, or an end.
-    private func move(_ m: ListKeys.Move) {
-        let rows = self.rows
-        if let i = m.index(from: rows.firstIndex { $0 == picked }, count: rows.count) { picked = rows[i] }
-    }
-
-    private func open(_ row: Row) {
-        picked = row
-        switch row {
-        case .task(let task):                             // its card over the thread, as a tapped ref (pointman://item/AGC-16)
-            guard nav.detailPath.last != task.route else { return }   // on top already: Return again doesn't stack it
-            model.engagements.note(task.route, .search, query: shownFor)
-            nav.open(task.route)
-        case .thread(let hit):
-            model.engagements.note(.thread(hit.thread), .search, query: shownFor)
-            nav.show(thread: hit.thread, focus: hit.focus)
-        case .file(let id):
-            nav.detailPath.append(.asset(id))
-        }
-    }
+    private func openFile(_ id: Int) { nav.detailPath.append(.asset(id)) }
 
     private func channel(_ id: Int) -> String {
         guard let c = model.channels.first(where: { $0.id == id }) else { return "" }
         return c.isDM ? c.title : "#\(c.name ?? c.title)"
-    }
-}
-
-/// ↓ and Return in the board's search field: ↓ gives its results the keys (`down`), Return opens their top row (`enter`).
-/// The field is AppKit's (`.searchable`): no SwiftUI handler hears its keys, and onSubmit(of: .search) never came from it
-/// (keys-smoke, 21 Oct). A keyDown monitor while the results show, for their window alone.
-struct SearchFieldKeys: NSViewRepresentable {
-    let down: () -> Void
-    let enter: () -> Void
-
-    func makeNSView(context: Context) -> Probe { Probe(down, enter) }
-    func updateNSView(_ probe: Probe, context: Context) {
-        probe.down = down
-        probe.enter = enter
-    }
-
-    final class Probe: NSView {
-        var down: () -> Void
-        var enter: () -> Void
-        private var monitor: Any?
-
-        init(_ down: @escaping () -> Void, _ enter: @escaping () -> Void) {
-            self.down = down
-            self.enter = enter
-            super.init(frame: .zero)
-        }
-
-        required init?(coder: NSCoder) { fatalError("not used") }
-
-        override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            if let monitor { NSEvent.removeMonitor(monitor) }
-            monitor = nil
-            guard window != nil else { return }
-            monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
-                guard let self, let window = self.window, event.window === window,
-                      event.modifierFlags.isDisjoint(with: [.command, .option, .control, .shift]),
-                      let editor = window.firstResponder as? NSTextView, editor.isFieldEditor,
-                      editor.delegate is NSSearchField else { return event }
-                switch event.keyCode {
-                case 125: self.down()                         // ↓
-                case 36, 76: self.enter()                     // Return, and Enter on the keypad
-                default: return event
-                }
-                return nil
-            }
-        }
     }
 }

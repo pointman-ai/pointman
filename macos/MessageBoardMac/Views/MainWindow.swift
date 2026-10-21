@@ -221,9 +221,9 @@ struct BoardSplitView: View {
     /// whether the sidebar shows
     private var sidebarShown: Bool { columns == .all }
 
-    /// the middle column is a channel's list of threads or search's results, which can take the keys
+    /// the middle column is a channel's list of threads, which can take the keys
     private var middleList: Bool {
-        guard nav.search.trimmingCharacters(in: .whitespaces).isEmpty else { return true }
+        guard nav.search.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
         if case .channel? = nav.sidebar { return true }
         return false
     }

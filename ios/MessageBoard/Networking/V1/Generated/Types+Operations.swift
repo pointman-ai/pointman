@@ -32101,9 +32101,8 @@ internal enum Operations {
     /// Search
     ///
     /// Posts that match, by words and (with the search service) by meaning, best first, their
-    /// threads, files whose name or path has the words, and the tasks that match by words (search.ranked:
-    /// a ref typed whole comes first, AGC-16 that task; James, thread 9495 [16492]). Filters in `q`:
-    /// from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD.
+    /// threads, and files whose name or path has the words. Filters in `q`: from:@handle, in:#channel,
+    /// has:file, is:decision, before:/after:YYYY-MM-DD.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/search`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/search/get(search)`.
