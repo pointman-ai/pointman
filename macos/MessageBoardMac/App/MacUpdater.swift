@@ -80,10 +80,18 @@ final class MacUpdater {
             let signed = team.map { "signed by team \($0)" } ?? "signed ad hoc"
             return "This Pointman was built on a Mac (\(signed)), not downloaded, so it doesn't update itself. The download from pointman.ai does."
         }
-        guard !ThisMacNode.inTheDownload(bundle) else {
+        guard !inTheDownload(bundle) else {
             return "Pointman is running from its download. Drag it into Applications and open it from there, and it updates itself."
         }
         return nil
+    }
+
+    /// Whether it runs where it was downloaded: macOS's read-only copy of an app opened there (App Translocation), or the
+    /// disk image itself. The swap can't put a new build there. (ThisMacNode had this as inTheDownload until MB-557 made
+    /// it inApplications, a stricter test the node needs and updates don't.)
+    nonisolated static func inTheDownload(_ bundle: URL) -> Bool {
+        if bundle.standardizedFileURL.path.contains("/AppTranslocation/") { return true }
+        return (try? bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true
     }
 
     /// The checks from now on: a minute after launch, then every four hours, while `automatic`. And the keys
