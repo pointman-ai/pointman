@@ -25,8 +25,9 @@ is: any extension can hold a call in one, and the apps carry one call view for i
   - no `machine`, `sealed_key` or `open_id`: 422; no device signature that checks, or a token that isn't a
     paired device's: 403;
   - a `sealed_key`, `open_id` or `signed` on any other format: 422;
-  - a pane the catalogue doesn't know is direct-only when its open brings a key; the node's `opened` says
-    which of the two it is, and core records that.
+  - a pane the catalogue doesn't know is direct-only when its open brings a key. It's recorded as video until
+    the node's `opened` says which of the two it is; core then records that, and closes one opened as
+    anything else.
 - **No snapshot,** no `pane` frame through core either way, and never idle while a path is attached. A call
   pane is its opener's only: another device joins by opening its own.
 
