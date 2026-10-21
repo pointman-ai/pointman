@@ -1426,7 +1426,8 @@ final class AppModel {
             detailPath = []
         case .thread(let id, let focus?):         // a jump: its post's thread goes there, the one on screen too
             show(PostJump(thread: id, post: focus), in: tab)
-        case .thread:
+        case .thread(let id, nil):                // opened by you: its tile marks where it lands (ThreadOpens)
+            ThreadOpens.shared.ask(thread: id)
             detailRoot = route
             detailPath = []
         case .project(let key):                   // its tile, every time (the row stays picked while it's focused)

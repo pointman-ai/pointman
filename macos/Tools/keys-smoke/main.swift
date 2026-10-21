@@ -3528,6 +3528,10 @@ Task { @MainActor in
         await pickerSwapChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "opens" {         // just these: KEYS_SMOKE_ONLY=opens
+        await openMarkChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "clicks" {        // just these: KEYS_SMOKE_ONLY=clicks
         await cardClickChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -5339,6 +5343,7 @@ Task { @MainActor in
         await replyChecks(model: model, nav: nav, window: window)
         await spawnTabChecks(model: model, nav: nav, window: window)
         await jumpChecks(model: model, nav: nav, window: window)
+        await openMarkChecks(model: model, nav: nav, window: window)        // where opening a thread lands (OpenMarks.swift)
         await taskChecks(model: model, nav: nav, window: window)
         await cardClickChecks(model: model, nav: nav, window: window)       // a click on a card's words (CardClicks.swift)
         await finderChecks(model: model, nav: nav, window: window)          // Show in Finder (Finder.swift)

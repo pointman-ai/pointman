@@ -52,6 +52,65 @@ struct JumpLanding: Equatable {
     var ask = 0
 }
 
+// MARK: - where opening a thread lands
+
+/// An ask to open a thread, or one of its side threads (`root`), that you made: its row in a list, a search hit, ⌘K, Reply
+/// on a post (James, thread 649 [17099]: "when clicking on a thread I sometimes find it hard to know where to look,
+/// especially with multiple tabs open"). The view showing it marks the post it opens at as a jump marks its post, though
+/// it was open already. A tab or panel coming back, or a panel focused, asks none: it marks only what's new (OpenMark).
+struct ThreadOpen: Equatable {
+    let thread: Int
+    var root: Int? = nil
+    /// the ask's number, and when it was made
+    var n = 0
+    var at = Date.distantPast
+}
+
+/// The asks to open a thread, one after another. Each marks one post once: a view made again for the same open (its
+/// panels' tree rebuilt) doesn't flash again. Observed.
+@MainActor @Observable final class ThreadOpens {
+    static let shared = ThreadOpens()
+    private(set) var latest: ThreadOpen?
+    private var count = 0
+    /// the newest ask whose post is marked
+    private var done = 0
+
+    @discardableResult func ask(thread: Int, root: Int? = nil) -> ThreadOpen {
+        count += 1
+        let asked = ThreadOpen(thread: thread, root: root, n: count, at: Date())
+        latest = asked
+        return asked
+    }
+
+    /// The latest ask, if it's for this thread (or side thread), made a moment ago and not marked yet: a view it opened
+    /// takes it as it appears.
+    func fresh(thread: Int, root: Int? = nil) -> ThreadOpen? {
+        guard let o = latest, o.thread == thread, o.root == root, o.n > done, Date().timeIntervalSince(o.at) < 5 else { return nil }
+        return o
+    }
+
+    /// Its post is marked: nothing more for that ask.
+    func landed(_ open: ThreadOpen) { done = max(done, open.n) }
+}
+
+/// The post opening a thread lands on and marks (James, thread 649 [17099]: "highlight the most recent message similar to
+/// how we highlight the message of a needs you"): the first post newer than you'd seen, else, when you opened it
+/// (`opened`), the newest. A tab or panel coming back marks only a new one. `seen`: the newest post the view had shown (it
+/// was open already), else nil, and the first unread (ReadPlace) says what's new. Posts of yours aren't new.
+enum OpenMark {
+    static func post(in posts: [Message], seen: Int?, firstUnread: Int?, me: Int?, opened: Bool) -> Int? {
+        let fresh: Int?
+        if let seen {
+            fresh = posts.first { $0.id > seen && $0.author?.id != me && !$0.deleted }?.id
+        } else {
+            fresh = firstUnread
+        }
+        if let fresh { return fresh }
+        guard opened else { return nil }
+        return posts.last { !$0.deleted }?.id ?? posts.last?.id
+    }
+}
+
 extension View {
     /// The post a jump landed on (James, thread 649 [14218]): the highlighted look (the row's own `highlighted`) and a
     /// 3 pt bar of the highlight on its leading edge, so which post it was is clear, and a flash of it as it lands

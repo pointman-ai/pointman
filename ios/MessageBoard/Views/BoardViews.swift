@@ -567,6 +567,11 @@ struct ThreadView: View {
     @State private var lookedFor = 0
     /// the ask that made the mark: only that landing goes with it, not one that has started since
     @State private var landedAsk = 0
+    /// opening it (ThreadOpens, James 649 [17099]): the last ask to open it by you, whether where it opened is marked, and
+    /// coming back to it (another tab, a screen pushed on it, the panes) the newest post it had read
+    @State private var openAsk: ThreadOpen?
+    @State private var openMarked = false
+    @State private var comeBack: Int?
     /// posts that just arrived (they glow for a moment), whether you're at the newest post, and
     /// a tick per post you send (a light tap)
     @State private var arrived: Set<Int> = []
@@ -623,6 +628,9 @@ struct ThreadView: View {
             }
             .onChange(of: PostJumps.shared.latest) { _, jump in      // a link, Needs you, the inbox: here, at its post
                 if let jump, jump.thread == threadId { go(to: jump.inThread) }
+            }
+            .onChange(of: ThreadOpens.shared.latest) { _, open in    // opened again while it's open (the iPad's list)
+                if let open, open.thread == threadId, open.root == nil { reopened(open) }
             }
             .task(id: firstUnread) {             // open where you left off, not at the bottom
                 if focus == nil, firstUnread != nil, lead == nil {
@@ -740,6 +748,7 @@ struct ThreadView: View {
         .onAppear {
             Perf.start("thread"); Requests.shared.clicked("thread \(threadId)"); opening = model.openingFrom(threadId); showCached()
             if landing.ask == 0, let focus { landing = JumpLanding(post: focus, ask: 1) }      // it opened at a post
+            if openAsk == nil, focus == nil { openAsk = ThreadOpens.shared.fresh(thread: threadId) ?? pushed }   // you opened it
         }
         .task { await load() }
         .keepsDraft($text, place: "thread-\(threadId)")      // what you were writing, back when you return (649 [2420])
@@ -752,9 +761,9 @@ struct ThreadView: View {
         }
         .modifier(LiveThreadState(thread: threadId, status: $status, present: $present))
         // back to it (from a post's sheet, a pushed screen): loaded again; its first time, .task loads it
-        .onAppear { if appearedBefore { Task { await load() } }; appearedBefore = true; appeared = true }
+        .onAppear { if appearedBefore { comeBack = readUpTo; Task { await load() } }; appearedBefore = true; appeared = true }
         .onDisappear { appeared = false }
-        .onChange(of: underCards) { _, under in if !under && appeared { Task { await load() } } }   // back from the panes
+        .onChange(of: underCards) { _, under in if !under && appeared { comeBack = readUpTo; Task { await load() } } }   // back from the panes
         // a visit for the engagement log, read to the end once its newest post from core was on screen; a task's
         // thread is its item's visit (ProjectItemView)
         .readToEnd(endShown && loadedThrough != nil)
@@ -988,6 +997,8 @@ struct ThreadView: View {
             let current = LiveRuns.merged(screenRuns, with: LiveRuns.changed(runEvents, model.liveRuns[threadId]))
             if current != runs { runs = current }
             failure = nil
+            if opening { markOpening() } else if let since = comeBack { cameBack(since) }   // before this load marks it read
+            comeBack = nil
             var seen = ThreadDetail(thread: t.thread, posts: page.posts, present: t.present, status: t.status,
                                     earlier: page.earlier)     // kept for next time, as read, with what's loaded
             seen.thread.unread = 0
@@ -1205,6 +1216,48 @@ struct ThreadView: View {
         if landing.ask == landedAsk { landing.post = nil }   // nor kept drawn, nor loaded back to: a newer jump stays
         guard landed != nil else { return }
         withAnimation(reduceMotion ? nil : Landed.fade) { landed = nil; pulse = false }
+    }
+
+    /// On the iPhone a thread is pushed in by you (a list's row, search, a link): an open, as an ask is on the iPad. Its
+    /// tiles are the iPad's own panes, made again as its layout changes, so there only an ask is (AppModel.show).
+    private var pushed: ThreadOpen? { model.columns ? nil : ThreadOpen(thread: threadId) }
+
+    /// Where it opened, marked as a jump's post is (James, thread 649 [17099]), once core's posts are in: the first post you
+    /// hadn't read, else, opened by you, the newest. It's placed itself there already (the first unread's scroll, the
+    /// bottom anchor), so only the mark comes. Once; not for a thread opened at a post (its jump marks that), nor a task
+    /// card's.
+    private func markOpening() {
+        guard !openMarked else { return }
+        openMarked = true
+        guard focus == nil, lead == nil, landing.post == nil,
+              let post = OpenMark.post(in: posts, seen: nil, firstUnread: firstUnread, me: model.me?.id, opened: openAsk != nil)
+        else { return }
+        let open = openAsk
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(550))      // after the first unread's scroll (400 ms)
+            guard landing.post == nil else { return }           // a jump since: it marks its own post
+            if let open { ThreadOpens.shared.landed(open) }
+            land(post)
+        }
+    }
+
+    /// Opened again by you while it's open (the iPad's list, its tile focused): to the first post newer than it had read,
+    /// else the newest, and marked, as a jump goes. Before its first load, that load marks it.
+    private func reopened(_ open: ThreadOpen) {
+        guard open.n > (openAsk?.n ?? 0) else { return }
+        openAsk = open
+        guard openMarked, let post = OpenMark.post(in: posts, seen: readUpTo > 0 ? readUpTo : nil, firstUnread: nil,
+                                                   me: model.me?.id, opened: true) else { return }
+        ThreadOpens.shared.landed(open)
+        go(to: post)
+    }
+
+    /// Back to it (another tab, a screen pushed on it, the panes): the first post that came meanwhile, marked as a jump's,
+    /// if one did; nothing if none did.
+    private func cameBack(_ since: Int) {
+        guard lead == nil, landing.post == nil, since > 0,
+              let post = OpenMark.post(in: posts, seen: since, firstUnread: nil, me: model.me?.id, opened: false) else { return }
+        go(to: post)
     }
 
     /// A jump to a post that isn't in the main stream, after reaching back for it: in a side thread (its root here, the

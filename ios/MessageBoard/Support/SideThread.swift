@@ -27,6 +27,12 @@ enum SideThreads {
         typingIn = ref.root
         NotificationCenter.default.post(name: .openSideThread, object: ref)
     }
+
+    /// A side thread opening beside its thread (what takes `.openSideThread`): an open by you, so it marks its newest reply
+    /// (ThreadOpens), unless a jump to one of its posts opened it, whose post is marked instead.
+    @MainActor static func opening(_ ref: SideRef) {
+        if PostJumps.shared.fresh(thread: ref.thread, root: ref.root) == nil { ThreadOpens.shared.ask(thread: ref.thread, root: ref.root) }
+    }
 }
 
 struct SideThreadView: View {
@@ -66,6 +72,9 @@ struct SideThreadView: View {
     @State private var pulse = false
     /// the ask that made the mark: only that landing goes with it
     @State private var landedAsk = 0
+    /// opening it (ThreadOpens, James 649 [17099]): the ask by you that opened it, and whether where it opened is marked
+    @State private var openAsk: ThreadOpen?
+    @State private var openMarked = false
     /// on screen, not under a screen pushed on it (the iPhone's: a jump back to its thread steps back only from the top)
     @State private var onTop = false
     #if os(macOS)
@@ -210,6 +219,10 @@ struct SideThreadView: View {
         .onAppear {                              // opened by a jump to one of its posts: it lands there
             onTop = true
             if let jump = PostJumps.shared.fresh(thread: thread, root: root) { landing = JumpLanding(post: jump.post, ask: 1) }
+            if openAsk == nil { openAsk = ThreadOpens.shared.fresh(thread: thread, root: root) ?? pushed }   // you opened it
+        }
+        .onChange(of: ThreadOpens.shared.latest) { _, open in      // opened again while it's open (Reply, its line): its newest
+            if let open, open.thread == thread, open.root == root { reopened(open) }
         }
         .onDisappear { onTop = false }
         .onAppear {
@@ -374,9 +387,49 @@ struct SideThreadView: View {
                 model.sideRoots[root] = handle            // its panel's name, before its thread has loaded
             }
             failure = nil
+            if !loaded { markOpening() }          // its replies and what's unread, before this load marks them read
             loaded = true
             markRead()
         } catch { failure = LoadFailure(error) }
+    }
+
+    /// On the iPhone a side thread is pushed in by you (Reply, its line, a link): an open, as an ask is elsewhere.
+    private var pushed: ThreadOpen? {
+        #if os(iOS)
+        model.columns ? nil : ThreadOpen(thread: thread, root: root)
+        #else
+        nil
+        #endif
+    }
+
+    /// Where it opened, marked as a jump's post is (James, thread 649 [17099]): the first reply you hadn't read, else,
+    /// opened by you (ThreadOpens), the newest; none for the root alone, nor when a jump opened it at a post. The newest
+    /// is in view already (it opens at its end), so only the mark comes; an earlier one is gone to, as a jump goes.
+    private func markOpening() {
+        guard !openMarked else { return }
+        openMarked = true
+        let r = replies
+        let unread = rootPost?.side?.unread ?? model.threadCache[thread]?.posts.first(where: { $0.id == root })?.side?.unread ?? 0
+        guard landing.post == nil,
+              let post = OpenMark.post(in: r, seen: nil, firstUnread: ReadPlace.firstUnread(in: r, unread: unread, me: model.me?.id),
+                                       me: model.me?.id, opened: openAsk != nil) else { return }
+        let open = openAsk
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(300))      // drawn, and at its end
+            guard landing.post == nil else { return }           // a jump since: it marks its own post
+            if let open { ThreadOpens.shared.landed(open) }
+            if post == r.last?.id { land(post) } else { landing = JumpLanding(post: post, ask: landing.ask + 1) }
+        }
+    }
+
+    /// Opened again by you while it's open: to its newest reply, marked, as a jump goes. Before its first load, that load
+    /// marks it.
+    private func reopened(_ open: ThreadOpen) {
+        guard open.n > (openAsk?.n ?? 0) else { return }
+        openAsk = open
+        guard openMarked, let post = replies.last(where: { !$0.deleted })?.id else { return }
+        ThreadOpens.shared.landed(open)
+        landing = JumpLanding(post: post, ask: landing.ask + 1)
     }
 
     /// Read to its newest post (its read point, not the thread's), and its line's new count gone.
