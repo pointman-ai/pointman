@@ -7667,6 +7667,57 @@
     "title": "RecentOut",
     "type": "object"
    },
+   "RelayIn": {
+    "description": "An iroh endpoint registering for our relays: the app's own (`endpoint.id()`).",
+    "properties": {
+     "endpoint_id": {
+      "maxLength": 64,
+      "minLength": 64,
+      "pattern": "^[0-9a-f]{64}$",
+      "title": "Endpoint Id",
+      "type": "string"
+     }
+    },
+    "required": [
+     "endpoint_id"
+    ],
+    "title": "RelayIn",
+    "type": "object"
+   },
+   "RelayOut": {
+    "properties": {
+     "quic_port": {
+      "description": "its QUIC address discovery's UDP port; none when it has none",
+      "title": "Quic Port",
+      "type": "integer"
+     },
+     "url": {
+      "title": "Url",
+      "type": "string"
+     }
+    },
+    "required": [
+     "url"
+    ],
+    "title": "RelayOut",
+    "type": "object"
+   },
+   "RelaysOut": {
+    "properties": {
+     "relays": {
+      "items": {
+       "$ref": "#/components/schemas/RelayOut"
+      },
+      "title": "Relays",
+      "type": "array"
+     }
+    },
+    "required": [
+     "relays"
+    ],
+    "title": "RelaysOut",
+    "type": "object"
+   },
    "ReleaseIn": {
     "properties": {
      "allow_unverified": {
@@ -20114,6 +20165,64 @@
     "summary": "Answer Question",
     "tags": [
      "terminals"
+    ]
+   }
+  },
+  "/workspaces/{ws}/relays": {
+   "post": {
+    "description": "The relays this app's iroh endpoint uses (for terminals and video panes away from home), and the endpoint\nregistered for this device, so they let it through. Ask at start and whenever the endpoint changes.",
+    "operationId": "appRelays",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "$ref": "#/components/schemas/RelayIn"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/RelaysOut"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "App Relays",
+    "tags": [
+     "relays"
     ]
    }
   },

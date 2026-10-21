@@ -3,7 +3,7 @@ import OpenAPIRuntime
 
 // API v1 for terminals from the apps (MB-259): answering a session's question card, and opening a
 // terminal for the stream to carry (Support/Terminals.swift). Owners only: core answers anyone
-// else 403. Shared with the Mac.
+// else 403. And the relays its iroh endpoint uses (PFE-34). Shared with the Mac.
 
 extension BoardV1 {
     typealias Question = Components.Schemas.QuestionOut
@@ -42,6 +42,19 @@ extension BoardV1 {
             let failure = await Failure(status, payload)
             if status == 404 || status == 405 { throw TerminalProblem("This board can't open terminals yet.") }
             throw failure
+        }
+    }
+
+    /// Registers this app's iroh endpoint for our relays as this device, and answers their list
+    /// (docs/dev/relays.md): a relay lets through only the IDs core has. A token that isn't a paired
+    /// device's is refused (403), with core's reason.
+    func relays(endpoint: String, in ws: String) async throws -> [IrohRelay] {
+        switch try await client.appRelays(path: .init(ws: ws), body: .json(.init(endpointId: endpoint))) {
+        case .ok(let ok): return try ok.body.json.relays.map { IrohRelay(url: $0.url, quicPort: $0.quicPort) }
+        case .unprocessableContent: throw Failure.invalid("Core couldn't take this device's iroh ID.")
+        case .undocumented(let status, let payload):
+            if status == 404 || status == 405 { throw TerminalProblem("This board has no relays yet.") }
+            throw await Failure(status, payload)
         }
     }
 }

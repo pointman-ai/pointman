@@ -337,7 +337,8 @@ direct terminal adds two rules (ttyapp, thread 6653 [6662]):
   as the listener, one per line. The app opens the stream and writes one empty line first: in QUIC, the
   side that accepts a stream doesn't see it until something is written on it. The node ignores empty
   lines and says `hello` as on the listener (ttyapp, 6653 [6835]). The app's header says "direct" when
-  iroh found a direct route, and "via relay" while it's relayed.
+  iroh found a direct route, and "via relay" while it's relayed. The relays are ours, from core's list, and the
+  app's endpoint is registered before it dials (relays.md).
 - **iroh is reachable by anyone with the node's ID, before attaching,** through the relay or a forwarded
   port. So a stranger can't hold memory or slots there:
   - **Streams:** no unidirectional ones and no datagrams, at most 8 bidirectional streams a connection,
