@@ -166,6 +166,15 @@ def test_long_messages_are_marked_as_cut_in_the_prompt():
     assert "cut short" not in prompt_v4("scene", [short])
 
 
+def test_a_reported_problem_goes_on_the_board_before_the_first_reply():
+    """James, 14876 [16441]: a reported issue becomes a task first, and the "on it" reply links it (MB-538)."""
+    item = {"id": 7, "thread_id": None, "why": "mention", "author": "james", "channel": "#general",
+            "body": "the page is grey", "length": 16, "root": 7, "context": []}
+    text = prompt_v4("scene", [item])
+    rule = next(line for line in text.splitlines() if "goes on the board before your first reply" in line)
+    assert "find_items" in rule and "add_item" in rule and "In progress" in rule and "task_id" in rule
+
+
 def test_another_agents_post_in_a_thread_doesnt_wake_the_agents_in_it(world):
     """A person's reply in a thread an agent is in wakes it; another agent's post there doesn't
     (that agent @mentions it to ask for something)."""
