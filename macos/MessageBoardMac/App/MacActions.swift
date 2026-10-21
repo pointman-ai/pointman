@@ -130,6 +130,7 @@ struct MacActions {
         case "project.archive":                             // a live board asks first; an archived one comes back
             guard let key = archiveTarget else { return false }
             if model.canRestore(key) { Task { await model.restoreProject(key) } } else { model.askArchive(key) }
+        case "app.check_updates": Task { await MacUpdater.shared.check(asked: true) }   // its prompt shows each step (MB-548)
         // the window's own parts do these (MainWindow, ThreadListView): the sidebar, where the focus is, and
         // the thread or channel next to the open one
         case "view.sidebar", "focus.sidebar", "focus.threads",

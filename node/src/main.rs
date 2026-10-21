@@ -7,6 +7,7 @@
 mod appconfig;
 mod approvals;
 mod asker; // PT-5: who asked for a read card
+mod awake;
 mod behaviors;
 mod bench;
 mod claude;
@@ -1402,6 +1403,9 @@ async fn run(a: RunArgs) -> Result<()> {
         }
         .start();
     }
+    // node.keep_awake: a power assertion so this Mac doesn't sleep while it's idle, while it's on (awake.rs, MB-577)
+    let awake = awake::Keeper::new(awake::path(), awake::power());
+    awake.start();
     // fseventsd's memory every 10 minutes, and a Needs you record while it's bloated (health/fseventsd.rs)
     let fseventsd = (cfg!(target_os = "macos") && a.reports).then(|| {
         let w = health::fseventsd::Watch::new(machine_name.clone(), needs.clone());
@@ -1438,6 +1442,7 @@ async fn run(a: RunArgs) -> Result<()> {
                 parts
             }),
             fseventsd,
+            awake: Some(awake.clone()),
         });
         h.start();
         h

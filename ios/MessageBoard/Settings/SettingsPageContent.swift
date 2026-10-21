@@ -19,6 +19,9 @@ struct SettingsPageContent: View {
             GeneralSection()
             NotificationsSection()
             SharePanesSection()
+            #if os(macOS)
+            UpdatesSection()
+            #endif
         case .appearance:
             #if os(macOS)
             ThemeSettings(style: .grid)

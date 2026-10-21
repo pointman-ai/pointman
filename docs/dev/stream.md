@@ -138,11 +138,25 @@ is refused before the upgrade.
 
 ## Liveness
 
-Core pings every 20 s and drops a node that hasn't answered 20 s later (uvicorn's WebSocket pings).
-A node pings every 20 s too, and treats 60 s of silence as a dead stream. We set
-our own timeout rather than trusting the network's, as the iroh spike showed (thread 1613: a dead peer
-took 30 s to notice with defaults). A node reconnects with a growing, jittered delay, so a core
-restart isn't met by every node at the same instant.
+Core pings every 20 s and drops a node that hasn't answered 20 s later (uvicorn's WebSocket pings, set by
+`stream.keepalive()` where core serves rather than left to uvicorn's defaults). A node pings every 20 s too, and
+treats 60 s of silence as a dead stream. We set our own timeout rather than trusting the network's, as the iroh
+spike showed (thread 1613: a dead peer took 30 s to notice with defaults). A node reconnects with a growing,
+jittered delay, so a core restart isn't met by every node at the same instant.
+
+**A Mac that sleeps** (MB-577; thread 1018 [17257]: James's MacBook Air took spawn 9261 at 08:22 and ran it at
+08:53, once it woke):
+
+- **Core** drops its stream within 40 s, as for any node that stops answering. The node is offline then
+  (`/api/nodes` leaves it out, the apps hear `node.updated`), no new job is claimed for it, and the jobs it had
+  stay `running`, claimed by it, and are sent to it again when it reconnects (`push_commands`).
+- **The node** measures silence on a clock that goes on while the machine sleeps (CLOCK_MONOTONIC on a Mac,
+  CLOCK_BOOTTIME on Linux), not only tokio's, which stops with a Mac. So the first ping after it wakes finds a
+  stream silent through the sleep dead, and reconnects at once, rather than after another 60 s of awake time,
+  which a Mac in short dark wakes may never add up.
+- **A Mac that should not sleep** (a lane for agents' jobs) turns on `node.keep_awake`
+  ([config.md](config.md#this-machines-node-settings-nodetoml)): its node holds a power assertion against idle
+  sleep while it runs.
 
 ## Sessions reach core through the node: the local socket
 

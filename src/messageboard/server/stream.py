@@ -31,7 +31,7 @@ log = logging.getLogger("messageboard.stream")
 
 PROTOCOL = 1
 ACCEPTS = {PROTOCOL}               # this protocol and, from protocol 2, the one before (PRD step 0)
-PING_SECONDS = 20                  # what a node should ping at; core's own pings are uvicorn's
+PING_SECONDS = 20                  # what a node should ping at, and core's own (uvicorn's: keepalive below)
 HELLO_SECONDS = 10                 # a node that doesn't say hello by then is closed
 MAX_FRAME = 1 << 20                # a frame over 1 MiB is refused: big files go to the bucket, never here
 MAX_REPLY = 8 << 20                # an answer bigger than this comes back as 413, not through the stream
@@ -42,6 +42,15 @@ FILE_PATHS = ("/media/", "/p/", "/api/blobs/")   # files are fetched over HTTPS,
 STREAMS_PER_TOKEN = 8              # one node or app needs one or two; more is a runaway or an attack
 CALL_HEADERS = {"authorization", "x-mb-session", "x-mb-machine", "accept", "content-type",
                 "mcp-protocol-version", "mcp-session-id"}
+
+
+def keepalive(ping: float = PING_SECONDS) -> dict:
+    """uvicorn's WebSocket pings, as core serves (cli.py's serve): one every `ping` seconds, and a stream whose node
+    hasn't answered in `ping` more is closed. A node that stops answering (a Mac asleep, MB-577: the Air's stream was
+    kept 31 minutes) is then off the stream within 40 s: offline in /api/nodes, given no new jobs, and sent the ones
+    it has again when it's back (push_commands). Set here, not left to uvicorn's defaults, which another server or
+    version could change."""
+    return {"ws_ping_interval": ping, "ws_ping_timeout": ping}
 
 
 @dataclass

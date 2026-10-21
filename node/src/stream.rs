@@ -562,6 +562,9 @@ impl Stream {
         pings.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let silence = sleep(dead);
         tokio::pin!(silence);
+        // tokio's clock stops while a Mac sleeps, so `silence` alone would keep a stream core dropped meanwhile for
+        // another 60 s of awake time; each ping looks at this one too (MB-577)
+        let mut heard = Heard::at(asleep_or_awake());
         // a write can't wait longer than a silent peer is given: a dead peer's full TCP window
         // would otherwise hold the loop (and the silence deadline) forever
         macro_rules! write {
@@ -583,6 +586,7 @@ impl Stream {
                 }
                 msg = source.next() => {
                     silence.as_mut().reset(Instant::now() + dead);
+                    heard = Heard::at(asleep_or_awake());
                     match msg {
                         Some(Ok(Message::Text(t))) => self.on_frame(t.as_str(), orders),
                         Some(Ok(Message::Close(c))) => {
@@ -603,7 +607,14 @@ impl Stream {
                     }
                     None => return Ok(Ended::Lost),
                 },
-                _ = pings.tick() => write!(Message::Ping(Vec::new().into())),
+                _ = pings.tick() => {
+                    if let Some(quiet) = heard.dead(asleep_or_awake(), dead) {
+                        warn!("nothing from core for {:.0} s, this machine's sleep included: the stream is dead",
+                              quiet.as_secs_f64());
+                        return Ok(Ended::Lost);
+                    }
+                    write!(Message::Ping(Vec::new().into()))
+                }
                 _ = &mut silence => {
                     warn!("nothing from core for {dead:?}: the stream is dead");
                     return Ok(Ended::Lost);
@@ -715,6 +726,38 @@ pub fn ping_interval(asked: Option<f64>) -> Duration {
     asked.filter(|p| p.is_finite()).map(|p| Duration::from_secs_f64(p.clamp(5.0, 120.0))).unwrap_or(DEFAULT_PING)
 }
 
+/// A clock that goes on while the machine sleeps (macOS's CLOCK_MONOTONIC, Linux's CLOCK_BOOTTIME), unlike
+/// tokio's: on a Mac that stops with the machine (CLOCK_UPTIME_RAW), so a Mac that slept 30 minutes in short dark
+/// wakes would never add up a minute of silence (MB-577: James's Air kept a dead stream for 31 minutes).
+pub fn asleep_or_awake() -> Duration {
+    #[cfg(target_os = "linux")]
+    const CLOCK: libc::clockid_t = libc::CLOCK_BOOTTIME;
+    #[cfg(not(target_os = "linux"))]
+    const CLOCK: libc::clockid_t = libc::CLOCK_MONOTONIC;
+    let mut ts = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: a clock every supported system has, and a timespec to fill
+    if unsafe { libc::clock_gettime(CLOCK, &mut ts) } != 0 {
+        return Duration::ZERO;
+    }
+    Duration::new(ts.tv_sec.max(0) as u64, ts.tv_nsec.clamp(0, 999_999_999) as u32)
+}
+
+/// When core was last heard, on [`asleep_or_awake`]'s clock.
+#[derive(Debug, Clone, Copy)]
+struct Heard(Duration);
+
+impl Heard {
+    fn at(now: Duration) -> Heard {
+        Heard(now)
+    }
+
+    /// How long core has been silent at `now`, once that's `dead` or more (a clock that failed, read as zero,
+    /// never is).
+    fn dead(self, now: Duration, dead: Duration) -> Option<Duration> {
+        Some(now.saturating_sub(self.0)).filter(|quiet| *quiet >= dead)
+    }
+}
+
 /// Returns once `shutdown` turns true (or its sender is gone).
 async fn stop_requested(shutdown: &mut watch::Receiver<bool>) {
     let _ = shutdown.wait_for(|s| *s).await;
@@ -789,6 +832,24 @@ mod tests {
         s.count("POST", "/v1/node/agent/heartbeat", 250.0); // the summary: counting starts again
         let calls = s.calls.lock().unwrap();
         assert!(calls.1.is_empty() && calls.0.elapsed() < Duration::from_secs(1), "{:?}", calls.1);
+    }
+
+    #[test]
+    fn silence_counts_the_time_asleep() {
+        let dead = DEFAULT_PING * DEAD_AFTER_PINGS;
+        let t = Duration::from_secs(5_000);
+        let heard = Heard::at(t);
+        assert_eq!(heard.dead(t + Duration::from_secs(59), dead), None);
+        assert_eq!(heard.dead(t + dead, dead), Some(dead));
+        // a Mac that slept 30 minutes: its first ping after waking finds the stream dead, whatever tokio's clock says
+        assert_eq!(heard.dead(t + Duration::from_secs(1_800), dead), Some(Duration::from_secs(1_800)));
+        assert_eq!(heard.dead(Duration::ZERO, dead), None, "a clock that failed never kills the stream");
+        // the clock itself keeps up with tokio's while awake
+        let (a, i) = (asleep_or_awake(), std::time::Instant::now());
+        std::thread::sleep(Duration::from_millis(30));
+        let (b, j) = (asleep_or_awake(), std::time::Instant::now());
+        assert!(a > Duration::ZERO && b >= a + Duration::from_millis(25), "{a:?} {b:?}");
+        assert!((b - a).abs_diff(j - i) < Duration::from_millis(20), "{:?} vs {:?}", b - a, j - i);
     }
 
     #[test]

@@ -79,6 +79,8 @@ pub struct Options {
     pub workspace_mcp: Option<WorkspaceMcp>,
     /// fseventsd's watch, on a Mac (fseventsd.rs): part `fseventsd`, from its last reading.
     pub fseventsd: Option<Arc<super::fseventsd::Watch>>,
+    /// node.keep_awake, followed (awake.rs): part `node/awake` while it's on.
+    pub awake: Option<Arc<crate::awake::Keeper>>,
 }
 
 /// [`Options::other_accounts`]: the waker's.
@@ -287,6 +289,7 @@ impl Health {
         let own = super::parts(&self.o.sessions).await;
         out.extend(own["parts"].as_array().into_iter().flatten().filter(|p| p["id"] == SESSIONS_PART).cloned());
         out.extend(self.o.fseventsd.as_ref().and_then(|w| w.part()).map(|p| p.value()));
+        out.extend(self.o.awake.as_ref().and_then(|k| k.part()).map(|p| p.value()));
         // every file read off the runtime's threads (a stalled read, as in sandboxd's hang on 8 Oct, then
         // holds up only this check)
         let (mut env, folders) = (self.env(), self.agent_folders());
@@ -908,7 +911,7 @@ mod tests {
 
     fn health_with(d: &Path, fseventsd: Option<Arc<super::super::fseventsd::Watch>>) -> Arc<Health> {
         let world = Arc::new(appswap::Fake::new(d));
-        health_at(d, "pointman-node", fseventsd, world)
+        health_at(d, "pointman-node", fseventsd, world, None)
     }
 
     /// A node whose program is `exe` under `d` (Pointman.app/Contents/MacOS/pointman-node: the app's own), whose web
@@ -918,6 +921,7 @@ mod tests {
         exe: &str,
         fseventsd: Option<Arc<super::super::fseventsd::Watch>>,
         world: Arc<dyn appswap::World>,
+        awake: Option<Arc<crate::awake::Keeper>>,
     ) -> Arc<Health> {
         let stream = Stream::with_wait(Duration::from_millis(20), crate::proto::Offer::default());
         let sessions = crate::sessions::Sessions::new(crate::sessions::Options {
@@ -958,6 +962,7 @@ mod tests {
                 other_accounts: None,
                 workspace_mcp: None,
                 fseventsd,
+                awake,
             },
             Arc::new(common::System),
             Arc::new(common::Registry::new(Arc::new(|_: &str| None))),
@@ -981,7 +986,7 @@ mod tests {
         }
         let d = scratch("app");
         let exe = "Applications/Pointman.app/Contents/MacOS/pointman-node";
-        let h = health_at(&d, exe, None, Arc::new(appswap::Fake::new(&d)));
+        let h = health_at(&d, exe, None, Arc::new(appswap::Fake::new(&d)), None);
         h.hash_self().await;
         core_says(&h, &"0".repeat(64));
         let p = h.node_part();
@@ -1005,7 +1010,7 @@ mod tests {
         let exe = "Applications/Pointman.app/Contents/MacOS/pointman-node";
         let mut fake = appswap::Fake::new(&d.join("Applications/Pointman.app"));
         fake.publish("200", b"a DMG", &"0".repeat(64));
-        let h = health_at(&d, exe, None, Arc::new(fake));
+        let h = health_at(&d, exe, None, Arc::new(fake), None);
         h.hash_self().await;
         core_says(&h, &format!("{:x}", Sha256::digest(b"this build"))); // core's build, so one it would keep current
         let parts = h.check().await;
@@ -1168,5 +1173,28 @@ mod tests {
         assert_eq!(ids(&parts), ["node", "node/sessions", "fseventsd"]);
         assert_eq!((parts[2]["kind"].as_str(), parts[2]["state"].as_str()), (Some("service"), Some("failing")));
         assert!(parts[2]["why"].as_str().unwrap().starts_with("13.2 GB, 140% CPU"), "{}", parts[2]);
+    }
+
+    #[tokio::test]
+    async fn a_check_says_the_mac_is_kept_awake_while_it_is() {
+        struct Fake;
+        impl crate::awake::Power for Fake {
+            fn hold(&self) -> Result<u32, String> {
+                Ok(7)
+            }
+            fn release(&self, _: u32) {}
+        }
+        let d = scratch("awake");
+        let file = d.join("node.toml");
+        let k = crate::awake::Keeper::new(file.clone(), Some(Arc::new(Fake)));
+        let h = health_at(&d, "pointman-node", None, Arc::new(appswap::Fake::new(&d)), Some(k.clone()));
+        let ids = |parts: &[Value]| parts.iter().map(|p| p["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        k.look();
+        assert_eq!(ids(&h.check().await), ["node", "node/sessions"], "off: no part");
+        crate::awake::write(&file, Some(true)).unwrap();
+        k.look();
+        let parts = h.check().await;
+        assert_eq!(ids(&parts), ["node", "node/sessions", "node/awake"]);
+        assert_eq!(parts[2]["why"], "keeps this Mac awake (node.keep_awake)");
     }
 }

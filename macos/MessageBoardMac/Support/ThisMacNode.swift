@@ -21,6 +21,10 @@ import SystemConfiguration
 // A Mac whose node `pointman init` set up already keeps its agent.toml: only step 1 runs.
 // On by default (James, thread 1018 [13711]): at launch, signed in, a Mac with no node here yet turns it on as the
 // switch does, unless `app.mac.node` is off for it (its own layer, app.<device>.toml). See atLaunch.
+// It comes back by itself (MB-557; James, thread 1018 [16916]: "our users will have no idea how to do this"): with
+// This Mac on, the app registers the job again, as switching it off and on does, when its build isn't the one that
+// registered it, or when launchd won't run the node (James's Air, [16912]: "spawn failed", exit 78, "needs LWCR
+// update", while SMAppService said enabled). Once, then This Mac says so, with a button. See heal.
 
 /// This Mac's node, as the app runs it.
 @MainActor @Observable
@@ -45,14 +49,32 @@ final class ThisMacNode {
     var problem: String?
     /// the problem is Login Items': its button shows, to allow Pointman there
     private(set) var problemIsLoginItems = false
+    /// launchd won't run the node even after it was registered again: This Mac says so, with Start It Again
+    private(set) var stopped = false
+    /// it still runs another copy of Pointman's node after that: that copy, which This Mac names
+    private(set) var otherCopy: String?
 
     let bundle: URL
     /// where it's set up: ~/.config/pointman/agent.toml (a stand-in one for keys-smoke's checks and renders)
     let toml: URL
+    /// the job, with SMAppService and launchd (a stand-in in the tests)
+    let job: NodeJob
+    /// where the build that registered the job is kept
+    let defaults: UserDefaults
+    /// this app's build (CFBundleVersion)
+    let build: String?
+    /// the folders it registers the node from (applicationsFolders; stand-ins in keys-smoke and the tests)
+    let applications: [URL]
 
-    init(bundle: URL = Bundle.main.bundleURL, toml: URL = ThisMacNode.agentToml) {
+    init(bundle: URL = Bundle.main.bundleURL, toml: URL = ThisMacNode.agentToml, job: NodeJob? = nil,
+         defaults: UserDefaults = .standard, build: String? = ThisMacNode.appBuild,
+         applications: [URL] = ThisMacNode.applicationsFolders) {
         self.bundle = bundle
         self.toml = toml
+        self.job = job ?? AppJob()
+        self.defaults = defaults
+        self.build = build
+        self.applications = applications
         // back from System Settings › Login Items, say: what's changed shows, and a setup waiting on it goes on
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
                                                queue: .main) { [weak self] _ in
@@ -82,20 +104,21 @@ final class ThisMacNode {
     /// Whether the running app carries the node: Settings' search finds This Mac only then (SettingsItem.shown).
     nonisolated static let inThisBuild = carries(Bundle.main.bundleURL)
 
-    /// Whether it runs from the download rather than where it was put: macOS's read-only copy of an app opened where
-    /// it was downloaded (App Translocation), or the disk image itself. From there macOS won't let it add the node
-    /// under Login Items ("The operation couldn't be completed. Operation not permitted": James, 9793 [12816]).
-    var inTheDownload: Bool { Self.inTheDownload(bundle) }
+    /// Whether it runs from Applications (/Applications, or ~/Applications). Anywhere else it never registers the node's
+    /// job (MB-557, loupe 1018 [17259]): macOS's read-only copy of an app opened where it was downloaded (App
+    /// Translocation) or the disk image itself can't ("Operation not permitted": James, 9793 [12816]), and a copy in
+    /// Downloads or a build folder would take the node from the one in Applications (James's Air, [17257]).
+    var inApplications: Bool { Self.inApplications(bundle, folders: applications) }
 
-    nonisolated static func inTheDownload(_ bundle: URL) -> Bool {
-        if bundle.standardizedFileURL.path.contains("/AppTranslocation/") { return true }
-        return (try? bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true
+    nonisolated static func inApplications(_ bundle: URL, folders: [URL]) -> Bool {
+        let parent = bundle.resolvingSymlinksInPath().deletingLastPathComponent().path
+        return folders.contains { $0.resolvingSymlinksInPath().path == parent }
     }
 
-    static let moveFirst = "Pointman is running from its download, so macOS won't let it add this Mac's node under "
-        + "Login Items. Drag Pointman into Applications, open it from there, and turn this on again."
+    nonisolated static var applicationsFolders: [URL] { [URL(filePath: "/Applications"), home.appending(path: "Applications")] }
 
-    private var service: SMAppService { .agent(plistName: Self.label + ".plist") }
+    static let moveFirst = "Open Pointman from Applications to run this Mac's node. Drag Pointman into Applications if "
+        + "it isn't there, then open it from there."
 
     /// Your home folder, from the user database rather than HOME (in the App Sandbox Pointman had, HOME was its container).
     nonisolated static var home: URL {
@@ -115,7 +138,7 @@ final class ThisMacNode {
         case turnOn
         /// registered at an earlier launch and waiting for its switch under Login Items: set up once it's allowed
         case waitForLoginItems
-        /// it would turn on, but the app runs from its download, where macOS won't let it
+        /// it would turn on, but the app doesn't run from Applications, where it registers the node from
         case moveFirst
     }
 
@@ -123,18 +146,18 @@ final class ThisMacNode {
     /// is set up here already (left as it is, as one `pointman init` set up), or it's on already. A job waiting for its
     /// switch under Login Items isn't registered again: the setup waits for it.
     nonisolated static func atLaunch(carried: Bool, status: Status, setUpHere: Bool, wanted: Bool,
-                                     inTheDownload: Bool) -> AtLaunch {
+                                     inApplications: Bool) -> AtLaunch {
         guard carried, wanted, !setUpHere else { return .nothing }
         switch status {
         case .notCarried: return .nothing
         case .needsApproval: return .waitForLoginItems
-        case .off, .on: return inTheDownload ? .moveFirst : .turnOn      // on with no agent.toml: the app quit mid-setup
+        case .off, .on: return inApplications ? .turnOn : .moveFirst      // on with no agent.toml: the app quit mid-setup
         }
     }
 
     func atLaunch(wanted: Bool) -> AtLaunch {
         refresh()
-        return Self.atLaunch(carried: carried, status: status, setUpHere: setUpHere, wanted: wanted, inTheDownload: inTheDownload)
+        return Self.atLaunch(carried: carried, status: status, setUpHere: setUpHere, wanted: wanted, inApplications: inApplications)
     }
 
     /// Whether this is the launch's first go at it: on at launch is tried once, never again until the next launch.
@@ -159,14 +182,6 @@ final class ThisMacNode {
         }
     }
 
-    /// At launch with nothing to turn on: the job started again if launchd was given another build's node.
-    func startAgainIfUpdated() async {
-        refresh()
-        let startedFor = UserDefaults.standard.string(forKey: Self.startedForKey)
-        guard Self.restartsAfterUpdate(status: status, startedFor: startedFor, build: Self.build) else { return }
-        await restartAfterUpdate()
-    }
-
     /// The launch's prompt for Login Items: its job waits for its switch there, or macOS refused to add it.
     var asksForLoginItems: Bool { status == .needsApproval || problemIsLoginItems }
 
@@ -176,7 +191,7 @@ final class ThisMacNode {
             return
         }
         // never registered, a job reads as notFound as well as notRegistered (macOS 26): `carried` says it's here
-        status = switch service.status {
+        status = switch job.status {
         case .enabled: .on
         case .requiresApproval: .needsApproval
         default: .off
@@ -235,13 +250,13 @@ final class ThisMacNode {
             refresh()
         }
         do {
-            guard !inTheDownload else { throw Problem(Self.moveFirst) }
+            guard inApplications else { throw Problem(Self.moveFirst) }
             if let server = setUpFor, !Self.same(server, api.baseURL) {
                 throw Problem("This Mac's node is set up for \(URL(string: server)?.host() ?? server), not this board.")
             }
             try await register()
             guard setUpFor == nil else { return }
-            guard service.status == .enabled else {
+            guard job.status == .enabled else {
                 waiting = (api, name, pin.fingerprint)
                 return
             }
@@ -285,8 +300,8 @@ final class ThisMacNode {
         problem = LoadFailure(error).message
         problemIsLoginItems = (error as? Problem)?.code == "login_items"
         Self.log.error("NODE didn't turn on: \(LoadFailure(error).message, privacy: .public)")
-        if setUpFor == nil, Self.takesOutAfterFailing(service.status) {
-            try? await service.unregister()
+        if setUpFor == nil, Self.takesOutAfterFailing(job.status) {
+            try? await job.unregister()
         }
     }
 
@@ -304,50 +319,195 @@ final class ThisMacNode {
     /// The job, with launchd. Waiting for its switch under Login Items isn't a problem: refresh() shows it.
     private func register() async throws {
         do {
-            try service.register()
+            try job.register()
         } catch {
             // waiting for its switch, or registered already (a setup the app quit during): not a problem. The status
             // can take a moment to say it's waiting, so it's read again for up to 3 s before the error counts
-            for _ in 0..<12 where Self.registerRefused(service.status) {
+            for _ in 0..<12 where Self.registerRefused(job.status) {
                 try? await Task.sleep(for: .milliseconds(250))
             }
-            guard !Self.registerRefused(service.status) else {
+            guard !Self.registerRefused(job.status) else {
                 Self.log.error("NODE register failed: \(String(describing: error), privacy: .public)")
                 throw Problem("macOS didn't let Pointman add this Mac's node under Login Items (\(LoadFailure(error).message)). "
                               + "Check that Pointman is allowed in System Settings › General › Login Items & Extensions, then turn this on again.",
                               code: "login_items")
             }
         }
-        let state = String(describing: service.status)
+        let state = String(describing: job.status)
         Self.log.notice("NODE registered \(Self.label, privacy: .public): \(state, privacy: .public)")
-        UserDefaults.standard.set(Self.build, forKey: Self.startedForKey)       // launchd runs this build's node now
+        defaults.set(build, forKey: Self.registeredForKey)       // launchd runs this build's node now
     }
 
-    /// The app's build whose node launchd was last given (registered, or started again after an update).
-    nonisolated static let startedForKey = "nodeStartedForBuild"
-    nonisolated static var build: String? { Bundle.main.infoDictionary?["CFBundleVersion"] as? String }
+    /// The app's build that last registered the node's job.
+    nonisolated static let registeredForKey = "nodeRegisteredForBuild"
+    nonisolated static var appBuild: String? { Bundle.main.infoDictionary?["CFBundleVersion"] as? String }
 
-    /// Whether this launch starts the node's job again: it's on, and launchd started it for another build. A new
-    /// Pointman copied over the old one doesn't stop the job, so it kept running the old app's node until This Mac
-    /// was switched off and on (James's Air, thread 13661 [14508]). Not for a job that isn't on.
-    nonisolated static func restartsAfterUpdate(status: Status, startedFor: String?, build: String?) -> Bool {
-        status == .on && build != nil && startedFor != build
+    // MARK: coming back by itself (MB-557)
+
+    /// What a look at the job does.
+    enum Heal: Equatable {
+        case nothing
+        /// unregistered and registered again, as switching This Mac off and on does
+        case reRegister(Why)
+        /// still not running after that: This Mac says so, with Start It Again, and nothing more is tried
+        case tell
     }
 
-    /// The job stopped and started again by launchd, so it runs this app's node (`launchctl kickstart -k`).
-    private func restartAfterUpdate() async {
-        let target = "gui/\(getuid())/\(Self.label)"
-        let exit: Int32 = await Task.detached {
-            let launchctl = Process()
-            launchctl.executableURL = URL(filePath: "/bin/launchctl")
-            launchctl.arguments = ["kickstart", "-k", target]
-            do { try launchctl.run() } catch { return -1 }
-            launchctl.waitUntilExit()
-            return launchctl.terminationStatus
-        }.value
-        let build = Self.build ?? "?"
-        Self.log.notice("NODE started again for build \(build, privacy: .public): kickstart exited \(exit)")
-        if exit == 0 { UserDefaults.standard.set(Self.build, forKey: Self.startedForKey) }
+    enum Why: String {
+        /// another build registered it: a reinstall, a download over the old app, an in-app update. launchd keeps
+        /// what it was given at registering, the old node or its old signature (James's Air, 1018 [16912])
+        case newBuild = "a new build"
+        /// launchd won't run it, or it hasn't run for a while
+        case notRunning = "not running"
+        /// it runs another copy of Pointman's node: an older one, registered from elsewhere (James's Air, [17257])
+        case otherCopy = "another copy's"
+        /// Start It Again, on This Mac
+        case yours = "asked to"
+    }
+
+    /// The look's decision. Only with This Mac on (its job registered and enabled) and set up (agent.toml): a Mac with
+    /// it off, waiting for Login Items, mid-setup, or with a node `pointman init` set up outside the app and This Mac
+    /// off, is left alone, and so is a copy of the app outside Applications. A new build registers it again; else a
+    /// job running another copy's node (`bundle` is this one's), or one launchd won't run (`job`, nil when launchctl
+    /// couldn't say), does, unless that was tried already and didn't take (`gaveUp`): never in a loop.
+    nonisolated static func heal(carried: Bool, status: Status, setUpHere: Bool, inApplications: Bool, bundle: URL,
+                                 build: String?, registeredFor: String?, job: LaunchdJob?, gaveUp: Bool) -> Heal {
+        guard carried, status == .on, setUpHere, inApplications else { return .nothing }
+        let newBuild = build != nil && registeredFor != build
+        let down = job?.down == true, elsewhere = job?.runsElsewhere(than: bundle) == true
+        guard !gaveUp else { return down || elsewhere ? .tell : .nothing }
+        if newBuild { return .reRegister(.newBuild) }
+        if elsewhere { return .reRegister(.otherCopy) }
+        return down ? .reRegister(.notRunning) : .nothing
+    }
+
+    /// Whether the last registering didn't get the node running: no more tries by itself until it's seen running, or
+    /// you press Start It Again.
+    @ObservationIgnored private var gaveUp = false
+    /// the look under way, which a launch's turning on waits for
+    @ObservationIgnored private(set) var healing: Task<Void, Never>?
+    @ObservationIgnored private var lastLook: Date?
+    /// Registering again left the job waiting for your OK under Login Items: the launch's sheet asks for it.
+    @ObservationIgnored private(set) var healAsksForLoginItems = false
+    /// How long a job between two runs (stopped, not refused) is given before it counts as down: launchd starts a
+    /// KeepAlive job again 10 s after it stops.
+    @ObservationIgnored var settle: Duration = .seconds(12)
+    /// How often, and how many times, launchd is asked whether the node runs, after registering it again.
+    @ObservationIgnored var poll: (every: Duration, times: Int) = (.milliseconds(500), 30)
+
+    /// Looks at the job and brings the node back if it needs it: at launch (with or without a window), and when the
+    /// app comes to the front (healIfDue).
+    func heal() async {
+        if let healing { return await healing.value }
+        lastLook = .now
+        let task = Task { await look() }
+        healing = task
+        await task.value
+        healing = nil
+    }
+
+    /// heal, unless there's been a look in the last 5 minutes.
+    func healIfDue() async {
+        guard lastLook.map({ Date.now.timeIntervalSince($0) > 300 }) ?? true else { return }
+        await heal()
+    }
+
+    /// Start It Again, on This Mac: registered again whatever was tried before.
+    func startAgain() async {
+        refresh()
+        guard carried, status == .on, inApplications, !busy else { return }
+        await reRegister(.yours, before: await job.launchd())
+    }
+
+    private func look() async {
+        refresh()
+        guard !busy else { return }
+        let registeredFor = defaults.string(forKey: Self.registeredForKey)
+        func decide(_ said: LaunchdJob?) -> Heal {
+            Self.heal(carried: carried, status: status, setUpHere: setUpHere, inApplications: inApplications, bundle: bundle,
+                      build: build, registeredFor: registeredFor, job: said, gaveUp: gaveUp)
+        }
+        guard decide(.failed) != .nothing else { return }       // nothing launchd says would change it
+        var said: LaunchdJob?
+        if decide(nil) == .nothing {                                     // it's launchd's word that decides
+            said = await job.launchd()
+            if said?.between == true {
+                try? await Task.sleep(for: settle)
+                said = await job.launchd()
+            }
+            if let said, ours(said) {
+                gaveUp = false
+                stopped = false
+                otherCopy = nil
+            }
+        }
+        refresh()                                                        // switched off meanwhile, say
+        guard !busy else { return }
+        switch decide(said) {
+        case .nothing:
+            break
+        case .tell:
+            stopped = true
+            otherCopy = said.flatMap { $0.runsElsewhere(than: bundle) ? $0.copy : nil }
+            Self.log.error("NODE not back: launchd says \(said?.summary ?? "nothing", privacy: .public), program \(said?.program ?? "?", privacy: .public)")
+        case .reRegister(let why):
+            await reRegister(why, before: said)
+        }
+    }
+
+    /// Unregistered and registered again, so launchd takes the node as this app has it, signature and all, then
+    /// asked until it runs. One that doesn't is told on This Mac, and not tried again by itself.
+    private func reRegister(_ why: Why, before: LaunchdJob?) async {
+        busy = true
+        problem = nil
+        problemIsLoginItems = false
+        defer {
+            busy = false
+            refresh()
+        }
+        Self.log.notice("NODE registering again (\(why.rawValue, privacy: .public)): launchd says \(before?.summary ?? "nothing", privacy: .public)")
+        do {
+            try await job.unregister()
+        } catch {
+            Self.log.error("NODE unregister failed: \(String(describing: error), privacy: .public)")
+        }
+        do {
+            try await register()
+        } catch {
+            gaveUp = true
+            problem = LoadFailure(error).message
+            problemIsLoginItems = (error as? Problem)?.code == "login_items"
+            healAsksForLoginItems = problemIsLoginItems
+            return
+        }
+        if job.status == .requiresApproval {                 // macOS wants your OK again: its switch, not a failure
+            healAsksForLoginItems = true
+            return
+        }
+        var after: LaunchdJob?
+        for _ in 0..<poll.times {
+            after = await job.launchd()
+            if after?.running == true || after?.spawnFailed == true { break }
+            try? await Task.sleep(for: poll.every)
+        }
+        gaveUp = !(after.map { ours($0) } ?? false)
+        stopped = gaveUp
+        otherCopy = gaveUp ? after.flatMap { $0.runsElsewhere(than: bundle) ? $0.copy : nil } : nil
+        if gaveUp {
+            Self.log.error("NODE not back after registering again: launchd says \(after?.summary ?? "nothing", privacy: .public), program \(after?.program ?? "?", privacy: .public)")
+        } else {
+            Self.log.notice("NODE running again (\(why.rawValue, privacy: .public))")
+        }
+    }
+
+    /// Whether launchd runs this copy's node: running, and not from another copy.
+    private func ours(_ said: LaunchdJob) -> Bool { said.running && !said.runsElsewhere(than: bundle) }
+
+    static let stoppedText = "This Mac's node isn't running: macOS won't start it, even after Pointman added it again. "
+        + "Start it again, and if it still won't run, download Pointman again and replace this copy."
+
+    nonisolated static func otherCopyText(_ copy: String) -> String {
+        "This Mac's node runs from another copy of Pointman, at \(copy), not from this one. Remove that copy, then Start It Again."
     }
 
     /// Turns it off: launchd stops the node and won't start it at login. agent.toml stays, for turning it on again.
@@ -359,7 +519,7 @@ final class ThisMacNode {
             refresh()
         }
         do {
-            try await service.unregister()
+            try await job.unregister()
         } catch {
             problem = LoadFailure(error).message
         }
@@ -469,6 +629,112 @@ final class ThisMacNode {
             let last = text.split(separator: "\n").last.map(String.init) ?? "it exited \(status)"
             throw Problem("Setting up this Mac's node didn't work: \(last)")
         }
+    }
+}
+
+/// What ThisMacNode asks of macOS for the node's job: SMAppService's register and its word, and launchd's (AppJob).
+/// The tests' stand-in asks neither.
+@MainActor protocol NodeJob {
+    var status: SMAppService.Status { get }
+    func register() throws
+    func unregister() async throws
+    /// what launchd says of the job: nil when launchctl couldn't say
+    func launchd() async -> LaunchdJob?
+}
+
+/// The app's own job: SMAppService's agent, and `launchctl print gui/<uid>/ai.aurelio.pointman.node`.
+struct AppJob: NodeJob {
+    private var service: SMAppService { .agent(plistName: ThisMacNode.label + ".plist") }
+    var status: SMAppService.Status { service.status }
+    func register() throws { try service.register() }
+    func unregister() async throws { try await service.unregister() }
+
+    func launchd() async -> LaunchdJob? {
+        let target = "gui/\(getuid())/\(ThisMacNode.label)"
+        return await Task.detached { () -> LaunchdJob? in
+            let launchctl = Process()
+            launchctl.executableURL = URL(filePath: "/bin/launchctl")
+            launchctl.arguments = ["print", target]
+            let out = Pipe()
+            launchctl.standardOutput = out
+            launchctl.standardError = out
+            do { try launchctl.run() } catch { return nil }
+            let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+            launchctl.waitUntilExit()
+            var said = LaunchdJob(print: text, exit: launchctl.terminationStatus)
+            if let pid = said?.pid, let path = Self.path(of: pid) { said?.program = path }
+            return said
+        }.value
+    }
+
+    /// A process's binary (proc_pidpath).
+    nonisolated static func path(of pid: Int32) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(cString: buffer)
+    }
+}
+
+/// The node's job as `launchctl print` has it. James's Air, refused (1018 [16912]): `state = spawn scheduled`,
+/// `job state = spawn failed`, `last exit code = 78: EX_CONFIG`, `properties = … needs LWCR update | has LWCR`.
+struct LaunchdJob: Equatable {
+    /// launchd has the job (`Could not find service` when it hasn't)
+    var known = true
+    /// its process is up: `state = running`
+    var running = false
+    /// launchd won't start it: `job state = spawn failed`
+    var spawnFailed = false
+    /// its process, while it runs (`pid = …`)
+    var pid: Int32?
+    /// the node's binary, while it runs: the process's own path (AppJob), else `program = …`
+    var program: String?
+    /// its top-level lines that say why, for the log
+    var summary = ""
+
+    /// Whether the node isn't running and launchd won't, or hasn't, started it.
+    var down: Bool { !known || spawnFailed || !running }
+    /// Stopped but not refused: launchd starts a KeepAlive job again 10 s after it stops, so it's read again first.
+    var between: Bool { known && !running && !spawnFailed }
+
+    /// Whether it runs a node outside `bundle`: another copy of Pointman's. Unknown counts as no.
+    func runsElsewhere(than bundle: URL) -> Bool {
+        guard running, let program else { return false }
+        return !program.hasPrefix(bundle.resolvingSymlinksInPath().path + "/")
+    }
+
+    /// The copy of Pointman its node is in, from its binary's path.
+    var copy: String? {
+        guard let program, let app = program.range(of: ".app/", options: .backwards) else { return program }
+        return String(program[..<app.lowerBound]) + ".app"
+    }
+
+    /// one that launchd won't run, for asking whether launchd's word could change anything
+    static let failed = LaunchdJob(spawnFailed: true)
+
+    init(known: Bool = true, running: Bool = false, spawnFailed: Bool = false, pid: Int32? = nil, program: String? = nil,
+         summary: String = "") {
+        (self.known, self.running, self.spawnFailed, self.summary) = (known, running, spawnFailed, summary)
+        (self.pid, self.program) = (pid, program)
+    }
+
+    /// From what `launchctl print` printed, and its exit status. Only the job's own lines count (one tab in): an
+    /// endpoint's `state = active` is two in.
+    init?(print text: String, exit: Int32) {
+        guard exit == 0 else {
+            guard text.contains("Could not find service") else { return nil }
+            self.init(known: false, summary: "no such job")
+            return
+        }
+        var fields: [String: String] = [:]
+        for line in text.split(separator: "\n") where line.hasPrefix("\t") && !line.hasPrefix("\t\t") {
+            let parts = line.dropFirst().split(separator: "=", maxSplits: 1)
+            guard parts.count == 2 else { continue }
+            let key = parts[0].trimmingCharacters(in: .whitespaces), value = parts[1].trimmingCharacters(in: .whitespaces)
+            if fields[key] == nil { fields[key] = value }
+        }
+        let said = ["state", "job state", "last exit code", "properties"].compactMap { k in fields[k].map { "\(k) = \($0)" } }
+        self.init(running: fields["state"] == "running", spawnFailed: fields["job state"] == "spawn failed",
+                  pid: fields["pid"].flatMap { Int32($0) }, program: fields["program"], summary: said.joined(separator: "; "))
     }
 }
 

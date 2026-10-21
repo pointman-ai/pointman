@@ -72,7 +72,7 @@ struct AppConfig: Codable, Equatable {
     }
 
     /// Settings a change to goes on this device's own layer (app.<device>.toml), so the others keep theirs.
-    static let ownLayer: Set<String> = [macNodeKey]
+    static let ownLayer: Set<String> = [macNodeKey, macUpdatesKey]
 
     /// "work" for app.work.toml; nil for app.toml or a name that isn't a file's
     static func layer(of file: String) -> String? {
@@ -157,6 +157,11 @@ struct AppConfig: Codable, Equatable {
     static let macNodeKey = "app.mac.node"
     var macNode: Bool { values[Self.macNodeKey]?.bool ?? true }
 
+    /// The Mac app checking for a newer build of the download by itself (MB-548): on unless set off, for one Mac on
+    /// its own layer (`ownLayer`). Check for Updates… asks either way.
+    static let macUpdatesKey = "app.mac.updates"
+    var macUpdates: Bool { values[Self.macUpdatesKey]?.bool ?? true }
+
     private static func opacity(_ value: JSONValue?) -> Double {
         guard let v = value?.double, v.isFinite else { return 1 }
         return min(1, max(leastOpacity, v))
@@ -195,6 +200,7 @@ struct AppConfig: Codable, Equatable {
         vignetteKey: { .number($0.vignette) },
         vimKey: { .bool($0.composeVim) },
         macNodeKey: { .bool($0.macNode) },
+        macUpdatesKey: { .bool($0.macUpdates) },
         todayKey: { .array($0.todaySections.map(JSONValue.string)) },
         SidebarLayout.itemsKey: { .array($0.sidebar.itemsList) },
         SidebarLayout.foldedKey: { .array($0.sidebar.foldedList) },

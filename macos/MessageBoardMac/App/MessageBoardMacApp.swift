@@ -78,7 +78,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         #if DEBUG
         DebugSnapshot.install()
         #endif
+        // This Mac's node back by itself after a new build or when launchd won't run it (MB-557): with no window and
+        // signed out too, as when the node opens a new app it put in place
+        if Self.looksAtTheNode { Task { await ThisMacNode.shared.heal() } }
+        if NSClassFromString("XCTestCase") == nil { MacUpdater.shared.start() }   // updates from the download (MB-548)
     }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MacUpdater.shared.installAtQuit()                // a build that's ready, after Later, goes in now
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if Self.looksAtTheNode { Task { await ThisMacNode.shared.healIfDue() } }
+    }
+
+    /// a build that carries the node, and not the tests' host
+    private static let looksAtTheNode = ThisMacNode.inThisBuild && NSClassFromString("XCTestCase") == nil
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions { [.banner, .sound] }
@@ -116,6 +131,9 @@ struct BoardCommands: Commands {
 
     var body: some Commands {
         let act = MacActions(model: model, nav: nav)
+        CommandGroup(after: .appInfo) {
+            item("Check for Updates…", "app.check_updates", act)
+        }
         CommandGroup(replacing: .newItem) {
             item("New Thread", "new.thread", act)
             item("New Channel…", "new.channel", act)
