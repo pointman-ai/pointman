@@ -289,3 +289,58 @@ def test_quoted_phrases_are_whole(b):
         {("thread", whole), ("thread", apart)} <= set(keys(search.ranked(conn, i["james"], "loft lights", 10)))
     found = keys(search.ranked(conn, i["james"], '"loft lights"', 10))
     assert ("thread", whole) in found and ("thread", apart) not in found
+
+
+def test_a_ref_typed_whole_finds_its_task_first(b):
+    """James, thread 9495 [16492]: "AGC-16" found the posts and threads that talk about AGC-16, never the task,
+    whose ref wasn't in its words."""
+    conn, i = b
+    task = item(conn, "Node: one ClientSpec per client", by=i["scene"])
+    conn.execute("UPDATE items SET ref = 'AGC-16' WHERE id = ?", (task,))
+    near = item(conn, "AGC-160 manifest", by=i["scene"])
+    conn.execute("UPDATE items SET ref = 'AGC-160' WHERE id = ?", (near,))
+    for n in range(3):           # threads that talk about it, newer than the task
+        board.post(conn, i["eng"], i["james"], f"AGC-16 review, round {n}: AGC-16 again", title=f"AGC-{n} · talk")
+    for q in ("AGC-16", "agc-16", " AGC-16 "):
+        assert keys(search.ranked(conn, i["james"], q))[0] == ("item", task), q
+    # by its words too (the ref is in them, and a change of ref is searched at once), and not in another workspace
+    assert ("item", task) in keys(search.ranked(conn, i["james"], "agc-16 clientspec", kinds=("item",)))
+    conn.execute("UPDATE items SET ref = 'AGC-99' WHERE id = ?", (task,))
+    assert ("item", task) in keys(search.ranked(conn, i["james"], "AGC-99", kinds=("item",)))
+    assert keys(search.ranked(conn, i["james"], "AGC-16", kinds=("item",)))[0] == ("item", near)   # names it no more
+    conn.execute("UPDATE items SET workspace_id = 2 WHERE id = ?", (task,))
+    assert ("item", task) not in keys(search.ranked(conn, i["james"], "AGC-99"))
+
+
+def test_the_apps_search_has_the_tasks_a_ref_names(env):
+    c, james = env["client"], env["james"]
+    base = "/v1/workspaces/ws_1"
+    general = c.get(f"{base}/channels", headers=james).json()[0]["id"]
+    assert c.post(f"{base}/items", json={"level": "project", "title": "Message Board", "key": "MB"},
+                  headers=james).status_code == 201
+    made = c.post(f"{base}/items", json={"level": "task", "title": "Herdr on Rust", "parent": "MB"}, headers=james)
+    assert made.status_code == 201, made.text
+    ref = made.json()["ref"]
+    c.post(f"{base}/channels/{general}/threads", json={"title": "Talk", "text": f"{ref} is next"}, headers=james)
+    got = c.get(f"{base}/search", params={"q": ref}, headers=james).json()
+    assert got["items"][0]["ref"] == ref and got["posts"][0]["text"] == f"{ref} is next"
+    assert [t["ref"] for t in c.get(f"{base}/search", params={"q": "herdr"}, headers=james).json()["items"]] == [ref]
+    assert c.get(f"{base}/search", params={"q": "nothing like it"}, headers=james).json()["items"] == []
+
+
+def test_tasks_indexed_before_refs_were_words_get_them_at_start(tmp_path):
+    path = tmp_path / "board.db"
+    db.init(path)
+    conn = db.connect(path)
+    james = db.ensure_member(conn, "james", "James", "human", None)
+    conn.execute("INSERT INTO workspace_members (workspace_id, member_id, role, joined_at) VALUES (1, ?, 'member', 0) "
+                 "ON CONFLICT DO NOTHING", (james,))
+    task = item(conn, "Node: one ClientSpec per client")
+    conn.execute("UPDATE items SET ref = 'AGC-16' WHERE id = ?", (task,))
+    conn.execute("SELECT mb_words_index('item', ?, 'Node: one ClientSpec per client')", (task,))   # as before
+    indexed = lambda: conn.execute("SELECT 1 FROM words_terms WHERE kind = 'item' AND doc_id = ? AND term = 'agc-16'",
+                                   (task,)).fetchone() is not None
+    assert not indexed()
+    db.init(path)                                                 # core's next start
+    assert indexed()
+    assert keys(search.ranked(conn, james, "agc-16 clientspec", kinds=("item",))) == [("item", task)]
