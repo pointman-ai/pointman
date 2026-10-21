@@ -98,7 +98,7 @@ def launch(request: Request,
         "layout": lambda: panes.get_layout(w, person(p), c),
         "docs": lambda: list_docs(w, c),
         "extensions": lambda: extensions.list_workspace_extensions(request, w, p, c),
-        "projects": lambda: project_files.list_projects(w, p, c),
+        "projects": lambda: project_files.list_projects(archived=False, w=w, p=p, c=c),     # live ones, as GET does
         "today": lambda: today.build(c, x, w, person(p), tz) if tz else None,
     }
     out = LaunchOut(cursor=cursor)
