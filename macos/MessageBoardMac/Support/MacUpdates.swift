@@ -104,7 +104,7 @@ enum MacUpdates {
         do {
             releases = try JSONDecoder().decode([Release].self, from: data)
         } catch {
-            throw Problem("GitHub's list of releases didn't read (\(error.localizedDescription)).")
+            throw Problem(LoadFailure.line("GitHub's list of releases didn't read", error))
         }
         var newest: MacRelease?
         for r in releases where !r.draft && !r.prerelease {
@@ -260,7 +260,7 @@ enum MacUpdates {
 
     private static func said(_ error: Unmanaged<CFError>?) -> String {
         guard let e = error?.takeRetainedValue() else { return "no reason given" }
-        return (e as Error).localizedDescription
+        return LoadFailure(e as Error).message
     }
 
     /// The team that signed the running app: nil when it's signed ad hoc, or not at all.
