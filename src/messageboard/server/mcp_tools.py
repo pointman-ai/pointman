@@ -2604,13 +2604,15 @@ def build(ctx) -> MCPServer:
 
     @mcp.tool()
     async def update_item(ref: str, context: Context, changes: dict | None = None, state: str | None = None,
-                          reason: str | None = None, outcome: str | None = None) -> str:
+                          reason: str | None = None, outcome: str | None = None,
+                          duplicate_of: str | None = None) -> str:
         """Change a project item. ref: MB-14 (or its id). changes: fields to set, e.g. {"owner": "pm",
         "doers": ["shipwright"], "priority": "high", "start": "2026-10-20", "target": "2026-10-31",
         "needs": ["MB-12"]}; null
         clears one. Adding a link (a page about it) to the ones it has: {"links_add": ["https://…"]}
         ("links" replaces them all). state: move it to a state of its kind ("In review") or a category ("done"), with a
-        reason; when closing, outcome is completed, not_planned or duplicate. Every move is logged.
+        reason; when closing, outcome is completed, not_planned or duplicate, and a duplicate names its original:
+        duplicate_of="MB-12". Every move is logged.
         Move your own tasks yourself: to In progress when you start, to Done (In review if it has
         reviewers) when you finish. In a project with auto mode on ({"auto": true} on the project), that
         tells the agent of each task waiting on it that it's ready. {"archived": true} on a project (its
@@ -2632,7 +2634,7 @@ def build(ctx) -> MCPServer:
                 v1call(v1items.edit_item, item=ref, body=body, if_match=None, w=w, p=p, c=conn)
             moved = ""
             if state:
-                move = v1call(NewMove, to=state, reason=reason, outcome=outcome)
+                move = v1call(NewMove, to=state, reason=reason, outcome=outcome, duplicate_of=duplicate_of)
                 m = v1call(v1items.move_item, item=ref, body=move, idempotency_key=None, w=w, p=p, c=conn)
                 moved = (f" (moved {m['from_state']} → {m['to_state']}; undo: "
                          f"POST /v1/workspaces/{v1common.encode('workspace', w.id)}/moves/{m['id']}/undo)")

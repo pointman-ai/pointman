@@ -127,7 +127,9 @@ against `target`, since a mirror can move a target to before the start.
 - **state**: the kind's own name ("In review"), or a team's name in a mirror ("In QA").
 - **category**: one fixed set for every level and every tool:
   `triage · backlog · todo · active · review · done · dropped`.
-- **outcome** when closed: `completed`, `not_planned` or `duplicate`.
+- **outcome** when closed: `completed`, `not_planned` or `duplicate`. A duplicate closed through /v1 or the
+  `update_item` tool names its original: `duplicate_of` (MB-12) on the move links it in the same step, or it
+  has a `duplicates` link already (MB-576). Mirrors and files close as their tracker says.
 
 `held` is a flag on top of any open category. Blocked and waiting come from relations and reviews,
 never from a state, so moving a state can't hide a blocker.

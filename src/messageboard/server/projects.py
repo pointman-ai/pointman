@@ -372,9 +372,10 @@ def update(conn, it: dict, by: int | None, changes: dict, *, revision: int | Non
 
 
 def move(conn, it: dict, to: str, by: int | None, *, reason: str | None = None, evidence: dict | None = None,
-         outcome: str | None = None, undo_of: int | None = None) -> int:
+         outcome: str | None = None, undo_of: int | None = None, duplicate_of: int | None = None) -> int:
     """Change an item's state (the only way): to a state of its kind by name, or to a category (its
-    kind's first state there). Closing it sets its outcome. Logged; returns the move's id."""
+    kind's first state there). Closing it sets its outcome; closed as a duplicate, `duplicate_of` (an item's id) is
+    its original, linked in the same step (MB-576). Logged; returns the move's id."""
     k = kind(conn, it["workspace_id"], it["kind"])
     s = state_for(k, to)
     if s["name"] == it["state"]:
@@ -383,6 +384,14 @@ def move(conn, it: dict, to: str, by: int | None, *, reason: str | None = None, 
         raise ProjectError(f"outcome: one of {', '.join(OUTCOMES)}")
     closing = s["category"] in ("done", "dropped")
     outcome = (outcome or ("completed" if s["category"] == "done" else "not_planned")) if closing else None
+    if duplicate_of is not None:
+        if outcome != "duplicate":
+            raise ProjectError("duplicate_of names the original of an item closed as a duplicate (outcome duplicate)")
+        if duplicate_of == it["id"]:
+            raise ProjectError("an item can't be a duplicate of itself")
+        if not conn.execute("SELECT 1 FROM items WHERE id = ? AND workspace_id = ?",
+                            (duplicate_of, it["workspace_id"])).fetchone():
+            raise ProjectError("no such item to be a duplicate of")
     t = db.now()
     mid = conn.execute("""INSERT INTO item_moves (workspace_id, item_id, from_state, to_state, from_category, to_category,
                                                   by_id, reason, evidence, undo_of, at)
@@ -395,6 +404,11 @@ def move(conn, it: dict, to: str, by: int | None, *, reason: str | None = None, 
     conn.execute("""UPDATE items SET state = ?, category = ?, outcome = ?, closed_at = ?, revision = revision + 1,
                     updated_at = ?, todo_at = ? WHERE id = ?""",
                  (s["name"], s["category"], outcome, t if closing else None, t, todo_at, it["id"]))
+    if duplicate_of is not None and not conn.execute(
+            "SELECT 1 FROM item_links WHERE item_id = ? AND kind = 'duplicates' AND target_id = ?",
+            (it["id"], duplicate_of)).fetchone():
+        conn.execute("INSERT INTO item_links (item_id, kind, target_id, created_at) VALUES (?, 'duplicates', ?, ?)",
+                     (it["id"], duplicate_of, t))
     return mid
 
 

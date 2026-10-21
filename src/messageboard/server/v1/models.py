@@ -1885,6 +1885,10 @@ class NewMove(BaseModel):
     to: str = Field(description="a state of its kind (In review), or a category (review)")
     reason: str | None = Field(None, max_length=1000)
     outcome: str | None = Field(None, description="when closing: completed | not_planned | duplicate")
+    duplicate_of: str | None = Field(None, max_length=100, description="closing as a duplicate: the original's ref "
+                                                                      "(MB-12), linked in the same step. A duplicate "
+                                                                      "names its original here or by a duplicates "
+                                                                      "link it has")
 
 
 class MoveOut(BaseModel):
