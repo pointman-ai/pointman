@@ -54,12 +54,12 @@ final class ReplyRenderTests: XCTestCase {
         #"{"post": \#(p), "why": "\#(why)", "unread": \#(unread), "thread_title": "\#(title)"}"#
     }
 
-    /// A model on a stand-in core that answers the spec's routes.
-    private func model() throws -> AppModel {
+    /// A model on a stand-in core that answers the spec's routes; `unread`: the thread's posts you haven't read.
+    private func model(unread: Int = 0) throws -> AppModel {
         let api = API(baseURL: URL(string: "https://replies-render-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
         let me = #"{"id": "mem_5", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
-        let thread = threadOut + #", "posts": [\#(stream.joined(separator: ", "))]}"#
+        let thread = threadOut + #", "unread": \#(unread), "posts": [\#(stream.joined(separator: ", "))]}"#
         let sidePage = #"{"items": [\#(side.joined(separator: ", "))]}"#
         let follows = "[" + [
             #"{"root": \#(post(901, loupe, "Three ways to do it, from the research.", minute: 10)), "thread": \#(threadOut)}, "latest": \#(post(907, loupe, "Done: the spec is a page of the same site.", minute: 38, #", "side_of": "post_901""#)), "unread": 2, "done": false, "reason": "replied", "followed_at": "\#(at)"}"#,
@@ -171,6 +171,48 @@ final class ReplyRenderTests: XCTestCase {
         try await shoot("inbox-followed", in: dir) {
             let model = try self.model()
             return AnyView(NavigationStack { InboxView(followed: true) }.environment(model).environment(try self.tiles()).lookScheme())
+        }
+    }
+
+    /// Where opening a thread lands (MB-572; James, thread 649 [17099]), marked as a jump's post is: on the iPhone a thread
+    /// pushed in at its newest post, one with posts you hadn't read at the first of them, and a side thread at its newest
+    /// reply; on the iPad a thread picked in the list at its newest post in its tile, and its side thread beside it. PNGs go
+    /// to OPEN_RENDER_DIR (TEST_RUNNER_OPEN_RENDER_DIR); without it, skipped.
+    func testRenderOpenMarks() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["OPEN_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("OPEN_RENDER_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        if UIDevice.current.userInterfaceIdiom == .pad {
+            try await shoot("open-newest", in: dir, wait: 3) {
+                let model = try self.model()
+                model.columns = true
+                model.show(.thread(649))                    // its row in the list
+                let tiles = try self.tiles()
+                tiles.set(tiles.focused, content: .thread(649))
+                return AnyView(NavigationStack { TilesView() }.environment(model).environment(tiles).lookScheme())
+            }
+            try await shoot("open-side", in: dir, wait: 3) {
+                let model = try self.model()
+                model.columns = true
+                model.show(.thread(649))
+                let tiles = try self.tiles()
+                tiles.set(tiles.focused, content: .thread(649))
+                tiles.split(.h, content: .side(649, root: 901))
+                return AnyView(NavigationStack { TilesView() }.environment(model).environment(tiles).lookScheme())
+            }
+        } else {
+            try await shoot("open-newest", in: dir, wait: 3) {
+                AnyView(NavigationStack { ThreadView(threadId: 649) }.environment(try self.model()).environment(try self.tiles()).lookScheme())
+            }
+            try await shoot("open-unread", in: dir, wait: 3) {
+                AnyView(NavigationStack { ThreadView(threadId: 649) }.environment(try self.model(unread: 2)).environment(try self.tiles())
+                    .lookScheme())
+            }
+            try await shoot("open-side", in: dir, wait: 3) {
+                AnyView(NavigationStack { SideThreadView(thread: 649, root: 901) }.environment(try self.model())
+                    .environment(try self.tiles()).lookScheme())
+            }
         }
     }
 }

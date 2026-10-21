@@ -68,9 +68,10 @@ struct TilesView: View {
             .onChange(of: room.size, initial: true) { _, size in tiles.room = size }   // where a new tile goes
         }
         .background { TileKeys() }
-        // a post's side thread (Reply, its line): a tile beside its thread
+        // a post's side thread (Reply, its line): a tile beside its thread, opened by you, so at its newest reply marked
         .onReceive(NotificationCenter.default.publisher(for: .openSideThread)) { note in
             guard let ref = note.object as? SideRef else { return }
+            SideThreads.opening(ref)
             withAnimation(Self.spring) { tiles.openSide(ref) }
         }
         .background {

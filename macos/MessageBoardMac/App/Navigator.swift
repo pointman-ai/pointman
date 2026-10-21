@@ -123,9 +123,17 @@ final class Navigator {
         }
     }
 
-    /// A thread in the focused panel's place (or the panel showing it focused); at `focus`, a jump to that post.
+    /// A thread in the focused panel's place (or the panel showing it focused); at `focus`, a jump to that post. Opened by
+    /// you, so it marks where it lands (ThreadOpens), the newest post or the first you hadn't seen.
     func show(thread id: Int, focus: Int? = nil) {
         if let focus { return go(PostJump(thread: id, post: focus)) }
+        ThreadOpens.shared.ask(thread: id)
+        place(thread: id, focus: nil)
+    }
+
+    /// The focused panel's thread as the open one (a click on its panel, a key that moved there, the panels kept from last
+    /// time): as `show`, but not an open, so it marks no post unless something new came (James, thread 649 [17099]).
+    func showFocused(thread id: Int) {
         place(thread: id, focus: nil)
     }
 
@@ -331,7 +339,7 @@ extension Navigator {
         guard let content = panels.focusedPanel?.content else { return }
         switch content.kind {
         case .thread where detailPath.isEmpty:
-            if let t = content.thread, thread != t { show(thread: t) }     // its views take the keys for nav.thread
+            if let t = content.thread, thread != t { showFocused(thread: t) }     // its views take the keys for nav.thread
             if typing { replyFocus = true } else { postsFocus = true }
         case .terminal: if let id = content.session.flatMap(UUID.init(uuidString:)) { MacTerminalViewCache.focus(id) }
         case .inbox where [.inbox, .needsYou].contains(content.shownList): panelListFocus = true   // the lists with keys

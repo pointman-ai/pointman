@@ -103,7 +103,7 @@ struct PanelsView: View {
         }
         .modifier(PanelsWindowTitle(title: multi ? windowTitle : nil))
         .onAppear {                                // panels kept from last time: the focused one's thread is the open one
-            if multi, case .thread? = panels.focusedPanel?.content?.kind, let t = panels.focusedPanel?.content?.thread { nav.show(thread: t) }
+            if multi, case .thread? = panels.focusedPanel?.content?.kind, let t = panels.focusedPanel?.content?.thread { nav.showFocused(thread: t) }
         }
         // the focused panel's thread is the Navigator's: the list, the menus and ⌘J act on it
         .onChange(of: nav.thread, initial: true) { _, thread in
@@ -122,9 +122,10 @@ struct PanelsView: View {
             withAnimation(.snappy(duration: 0.2)) { panels.closePages(showing: link) }
             nav.closeDoc(link)
         }
-        // a post's side thread (Reply, its line): beside its thread
+        // a post's side thread (Reply, its line): beside its thread, opened by you, so at its newest reply marked (ThreadOpens)
         .onReceive(NotificationCenter.default.publisher(for: .openSideThread)) { note in
             guard let ref = note.object as? SideRef else { return }
+            SideThreads.opening(ref)
             withAnimation(.snappy(duration: 0.2)) { panels.openSide(ref) }
         }
         // Open as Panel on a file's card: where there's room, from the focused panel
@@ -137,7 +138,7 @@ struct PanelsView: View {
         .overlay(alignment: .bottom) { PendingKeys() }
         .onChange(of: panels.focused) { _, _ in
             if case .thread? = panels.focusedPanel?.content?.kind, let t = panels.focusedPanel?.content?.thread, nav.thread != t {
-                nav.show(thread: t)
+                nav.showFocused(thread: t)                // a panel focused isn't an open: no mark unless something's new
             }
         }
     }
@@ -652,6 +653,7 @@ private struct PanelDropDelegate: DropDelegate {
         defer { target = nil }
         guard let at = hit(info.location) else { return false }
         PanelDrag.thread(from: info.itemProviders(for: [.pointmanThread])) { id in
+            ThreadOpens.shared.ask(thread: id)              // opened by you: at its newest post, marked
             withAnimation(.snappy(duration: 0.2)) { drop(.thread(id), at.panel, at.zone) }
         }
         return true

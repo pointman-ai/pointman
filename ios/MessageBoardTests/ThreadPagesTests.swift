@@ -3,11 +3,11 @@ import XCTest
 
 /// A thread opens on its newest posts and pages back as you scroll up (MB-200, Support/ThreadPages.swift).
 final class ThreadPagesTests: XCTestCase {
-    private func post(_ id: Int, by author: Int = 2, body: String = "") -> Message {
+    private func post(_ id: Int, by author: Int = 2, body: String = "", deleted: Bool = false) -> Message {
         Message(id: id, channelId: 1, threadId: id == 1 ? nil : 1,
                 author: Member(id: author, handle: "m\(author)", name: "M\(author)", kind: "human", description: nil,
                                lastSeen: nil, wake: nil),
-                body: body, kind: "message", meta: [:], createdAt: Double(id), editedAt: nil, deleted: false,
+                body: body, kind: "message", meta: [:], createdAt: Double(id), editedAt: nil, deleted: deleted,
                 replyCount: 0, lastReplyAt: nil, attachments: [], attachmentCount: 0, reactions: [], mentions: [])
     }
 
@@ -161,6 +161,71 @@ final class ThreadPagesTests: XCTestCase {
 
     func testATaskCardsThreadIsWhole() {
         XCTAssertTrue(ThreadPages.needsEarlier(page(271...320), focus: nil, unread: 0, me: 9, whole: true))
+    }
+
+    // MARK: where opening a thread lands (OpenMark, ThreadOpens; James, thread 649 [17099])
+
+    func testOpeningLandsOnTheNewestOrTheFirstUnread() {
+        let shown = posts(1...10)
+        // opened by you with nothing new: its newest post
+        XCTAssertEqual(OpenMark.post(in: shown, seen: nil, firstUnread: nil, me: 9, opened: true), 10)
+        // posts you hadn't read: the first of them, however it opened
+        XCTAssertEqual(OpenMark.post(in: shown, seen: nil, firstUnread: 7, me: 9, opened: true), 7)
+        XCTAssertEqual(OpenMark.post(in: shown, seen: nil, firstUnread: 7, me: 9, opened: false), 7)
+        // a tab or panel coming back with nothing new: no mark
+        XCTAssertNil(OpenMark.post(in: shown, seen: nil, firstUnread: nil, me: 9, opened: false))
+        // nothing to mark in an empty thread, and a deleted newest post isn't where it lands
+        XCTAssertNil(OpenMark.post(in: [], seen: nil, firstUnread: nil, me: 9, opened: true))
+        XCTAssertEqual(OpenMark.post(in: posts(1...4) + [post(5, deleted: true)], seen: nil, firstUnread: nil, me: 9, opened: true), 4)
+    }
+
+    func testComingBackMarksOnlyWhatCameMeanwhile() {
+        // it had shown up to 10; 11 is yours (from another device), 12 someone else's
+        let shown = posts(1...10) + [post(11, by: 9), post(12)]
+        XCTAssertEqual(OpenMark.post(in: shown, seen: 10, firstUnread: nil, me: 9, opened: false), 12)
+        XCTAssertEqual(OpenMark.post(in: shown, seen: 10, firstUnread: nil, me: 9, opened: true), 12)
+        // nothing since: none coming back, the newest opened again by you
+        XCTAssertNil(OpenMark.post(in: shown, seen: 12, firstUnread: nil, me: 9, opened: false))
+        XCTAssertEqual(OpenMark.post(in: shown, seen: 12, firstUnread: nil, me: 9, opened: true), 12)
+        // only yours since: nothing new to you
+        XCTAssertNil(OpenMark.post(in: posts(1...10) + [post(11, by: 9)], seen: 10, firstUnread: nil, me: 9, opened: false))
+        // what it had shown beats the first unread it opened with
+        XCTAssertNil(OpenMark.post(in: shown, seen: 12, firstUnread: 5, me: 9, opened: false))
+    }
+
+    func testASideThreadLandsOnItsNewestOrFirstUnreadReply() {
+        let replies = [post(21), post(22, by: 9), post(23)]
+        XCTAssertEqual(OpenMark.post(in: replies, seen: nil, firstUnread: ReadPlace.firstUnread(in: replies, unread: 0, me: 9),
+                                     me: 9, opened: true), 23)
+        XCTAssertEqual(OpenMark.post(in: replies, seen: nil, firstUnread: ReadPlace.firstUnread(in: replies, unread: 2, me: 9),
+                                     me: 9, opened: true), 21)
+        XCTAssertNil(OpenMark.post(in: [], seen: nil, firstUnread: nil, me: 9, opened: true), "the root alone: nothing to mark")
+    }
+
+    @MainActor func testEachOpenMarksOnce() async {
+        let opens = ThreadOpens()
+        XCTAssertNil(opens.fresh(thread: 4))
+        let first = opens.ask(thread: 4)
+        XCTAssertEqual(opens.fresh(thread: 4), first)
+        XCTAssertNil(opens.fresh(thread: 5), "another thread's")
+        XCTAssertNil(opens.fresh(thread: 4, root: 7), "the thread's isn't its side thread's")
+        opens.landed(first)
+        XCTAssertNil(opens.fresh(thread: 4), "a view made again for the same open doesn't flash again")
+        let again = opens.ask(thread: 4)
+        XCTAssertGreaterThan(again.n, first.n)
+        XCTAssertEqual(opens.fresh(thread: 4), again)
+        let side = opens.ask(thread: 4, root: 7)
+        XCTAssertEqual(opens.fresh(thread: 4, root: 7), side)
+        XCTAssertNil(opens.fresh(thread: 4), "the latest ask is its side thread's")
+    }
+
+    @MainActor func testASideThreadAJumpOpenedMarksTheJumpsPostNotItsNewest() async {
+        PostJumps.shared.ask(PostJump(thread: 40_001, post: 40_005, root: 40_002))
+        let before = ThreadOpens.shared.latest?.n
+        SideThreads.opening(SideRef(thread: 40_001, root: 40_002))
+        XCTAssertEqual(ThreadOpens.shared.latest?.n, before, "no open: the jump marks its own post")
+        SideThreads.opening(SideRef(thread: 40_001, root: 40_003))
+        XCTAssertEqual(ThreadOpens.shared.latest?.root, 40_003, "another side thread of it: an open")
     }
 
     /// Against a board (TEST_RUNNER_DAILIES_SERVER/_TOKEN, and _LONG_THREAD: a thread of more than 50
