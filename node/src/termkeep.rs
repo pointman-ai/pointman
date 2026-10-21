@@ -1887,7 +1887,10 @@ mod tests {
         assert!(matches!(next(&mut reader).await, Some(FromKeeper::Held(_))));
         // another program connects and types: it reads nothing (not even the key), and the shell gets nothing
         let sock = socket_path(&spec.dir, "term_6");
-        let script = r#"my $s = IO::Socket::UNIX->new(Type => SOCK_STREAM(), Peer => $ARGV[0]) or die;
+        // SIGPIPE ignored: on Linux the keeper can close it before it writes, which killed it there before its read
+        // (irohnix, thread 15619 [16564]: 2 runs in 5 on nixos)
+        let script = r#"$SIG{PIPE} = "IGNORE";
+            my $s = IO::Socket::UNIX->new(Type => SOCK_STREAM(), Peer => $ARGV[0]) or die;
             my $k = "rm -rf x\n"; print $s pack("CN", 2, length $k) . $k; my $n = sysread($s, my $b, 1 << 16);
             print defined $n ? "read $n\n" : "error $!\n";"#;
         let Some(stranger) = perl(script, &sock) else { return };

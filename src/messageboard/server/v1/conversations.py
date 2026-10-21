@@ -64,6 +64,7 @@ def marks(ids) -> str:
 
 THUMB_ROLES = ("thumb", "poster")
 SCREEN = "&w=640"           # a screen-sized WebP of an image (any w= works)
+ITEMS = 5                   # tasks beside a search's posts: by words alone, so the search stays one embedding
 
 
 def attached_file(asset_id: int, title: str, kind: str, v: dict | None) -> AttachedFileOut:
@@ -505,7 +506,8 @@ def new_thread(ch: str, body: NewThread, request: Request, idempotency_key: str 
     def make():
         mid = command(c, p, body.text, None, channel["id"], registry=_registry(request), workspace_id=w.id,
                       ctx=request.app.state.ctx) or board.post(
-            c, channel["id"], p.member_id, body.text, title=body.title, attachments=attachments, item_id=item)
+            c, channel["id"], p.member_id, body.text, title=body.title, attachments=attachments, item_id=item,
+            blocks=body.blocks)
         root = board.message(c, mid)
         return thread_out(c, x, p.member_id, board.message(c, root["thread_id"] or root["id"])).model_dump()
     return once(c, p, idempotency_key, make)
@@ -677,7 +679,8 @@ def reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None
         mid = command(c, p, body.text, root["id"], root["channel_id"], asked, registry=_registry(request),
                       workspace_id=w.id, ctx=request.app.state.ctx) or board.post(
             c, root["channel_id"], p.member_id, body.text, thread_id=root["id"], attachments=attachments,
-            reply_to=reply_to, side_of=side_of, side=body.side, also_in_thread=body.also_in_thread, item_id=item)
+            reply_to=reply_to, side_of=side_of, side=body.side, also_in_thread=body.also_in_thread, item_id=item,
+            blocks=body.blocks)
         return posts_out(c, x, p.member_id, [board.message(c, mid)])[0].model_dump()
     try:
         return once(c, p, idempotency_key, make)
@@ -689,9 +692,11 @@ def reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None
 def search(request: Request, q: str = Query(min_length=1, max_length=500), limit: int = Query(20, ge=1, le=100),
            w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Posts that match, by words and (with the search service) by meaning, best first, their
-    threads, and files whose name or path has the words. Filters in `q`: from:@handle, in:#channel,
-    has:file, is:decision, before:/after:YYYY-MM-DD."""
+    threads, files whose name or path has the words, and the tasks that match by words (search.ranked:
+    a ref typed whole comes first, AGC-16 that task; James, thread 9495 [16492]). Filters in `q`:
+    from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD."""
     from .files import search_files
+    from .items import items_out
 
     x = request.app.state.ctx
     rows = core_search.search(c, p.member_id, q, limit, x.search_service, workspace_id=w.id)
@@ -702,7 +707,20 @@ def search(request: Request, q: str = Query(min_length=1, max_length=500), limit
         if tid not in roots:
             roots[tid] = board.message(c, tid)
     return SearchOut(posts=posts_out(c, x, p.member_id, rows), threads=threads_out(c, x, p.member_id, list(roots.values())),
-                     files=search_files(c, x, w, p, words, 10, filters))
+                     files=search_files(c, x, w, p, words, 10, filters),
+                     items=items_out(c, search_tasks(c, p.member_id, q, w.id)))
+
+
+def search_tasks(c, member_id: int, q: str, workspace_id: int) -> list[dict]:
+    """The tasks beside a search (search.ranked, words alone, ITEMS at most), projects left out since the apps
+    show these as tasks. A ref typed whole is that task alone, not the others whose refs share its key
+    (searchtasks, thread 9495 [16561])."""
+    rows = [dict(h["row"]) for h in core_search.ranked(c, member_id, q, ITEMS * 2, None, workspace_id=workspace_id,
+                                                         kinds=("item",)) if h["row"]["level"] != "project"]
+    ref = core_search.REF_QUERY.match(board.search_filters(q)[0])
+    if ref and rows and (rows[0]["ref"] or "").upper() == ref[1].upper():
+        return rows[:1]
+    return rows[:ITEMS]
 
 
 @router.get("/workspaces/{ws}/search/ranked", response_model=RankedOut, tags=["conversations"])

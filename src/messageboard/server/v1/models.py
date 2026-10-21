@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Generic, Literal, TypeVar
 
-from pydantic import ConfigDict, BaseModel, Field, model_validator
+from pydantic import ConfigDict, BaseModel, Field, field_validator, model_validator
 
 from .. import agent_registry, board, decisions, projects, vault
 
@@ -301,11 +301,14 @@ class PostOut(BaseModel):
     extension: dict | None = Field(None, description="an extension's answer (MB-276): {id, name, command, machine, "
                                                      "asked_by, status: running | done | failed, error?, problems?, "
                                                      "tapped_by?, tapped?}")
-    blocks: list[dict] | None = Field(None, description="what to draw in place of `text` (MB-276): text {markdown}, "
-                                                        "chart {spec: chart/v1}, actions {buttons: [{title, command, "
-                                                        "params, confirm?}]}; a button is POST …/posts/{id}/actions/{n}")
-    blocks_version: int | None = Field(None, description="the blocks' version: an app that knows an older one draws "
-                                                         "`text`")
+    blocks: list[dict] | None = Field(None, description="version 1, an extension's answer, drawn in place of `text` "
+                                                        "(MB-276): text {markdown}, chart {spec: chart/v1}, actions "
+                                                        "{buttons: [{title, command, params, confirm?}]}; a button is "
+                                                        "POST …/posts/{id}/actions/{n}. Version 2, a post's own (NewPost."
+                                                        "blocks): display blocks v2 (docs/dev/panes.md), drawn under "
+                                                        "`text`, with no buttons or other input")
+    blocks_version: int | None = Field(None, description="the blocks' version, 1 or 2: an app that doesn't know it draws "
+                                                         "`text` alone")
     question: QuestionOut | None = Field(None, description="a question an agent's session is waiting on (kind "
                                                            "question): the apps draw it as a card with its options")
     permission: Permission | None = Field(None, description="a permission rule asked for in a machine's settings "
@@ -427,6 +430,19 @@ class PostBody(BaseModel):
     item: str | None = Field(None, examples=["PFE-12"],
                              description="the project item it's about: a ref or an id (item_412), in this workspace. "
                                          "Left out, a post in an item's own thread is about that item")
+    blocks: list[dict[str, Any]] | None = Field(None, description="what the apps draw under its text (blocks_version 2): "
+                                                "docs/dev/panes.md's display blocks, stack, heading, text, stat, meter, "
+                                                "ring, table, list, chart, code, diff, image, timeline and empty, each "
+                                                "with an id unique in the post, at most 64 KB as JSON. One that doesn't "
+                                                "check refuses the post (400), saying where and why. Needs `text` too: "
+                                                "the summary notifications, search and agents read")
+
+    @field_validator("blocks")
+    @classmethod
+    def with_text(cls, blocks, info):
+        if blocks and not (info.data.get("text") or "").strip():
+            raise ValueError("a post with blocks needs text too: a line or two saying what they show")
+        return blocks
 
     @model_validator(mode="after")
     def says_something(self):
@@ -456,11 +472,12 @@ class NewThread(PostBody):
 
 
 class SearchOut(BaseModel):
-    """Posts that match, best first, the threads they're in, in the same order, and files whose
-    name or path matches the words."""
+    """Posts that match, best first, the threads they're in, in the same order, files whose
+    name or path matches the words, and tasks that match by words (a ref typed whole, AGC-16, first)."""
     posts: list[PostOut]
     threads: list[ThreadOut]
     files: list["FileOut"] = []
+    items: list["ItemOut"] = []
 
 
 class RankedHit(BaseModel):
@@ -836,7 +853,9 @@ class EventOut(BaseModel):
                                   "another device, by the CLI or in app.toml) | themes.updated (yours: a theme of "
                                   "yours added, changed or deleted, on another device or in "
                                   "~/.config/pointman/themes/) | project.updated (a project made, "
-                                  "connected or gone: `projects` is the workspace's list now) | channel.updated (a "
+                                  "connected or gone: `projects` is the workspace's list now) | project.archived | "
+                                  "project.restored (a project archived or brought back: `item` is it, `projects` "
+                                  "the workspace's list now) | channel.updated (a "
                                   "channel made, renamed, given a topic or archived: `channel_info`) | "
                                   "channel.deleted (a channel deleted: `channel`; take it and its threads away) | "
                                   "channel.restored (a deleted channel brought back: `channel_info`) | "
@@ -866,7 +885,8 @@ class EventOut(BaseModel):
     job: "JobOut | None" = Field(None, description="job.updated: the job as it is now")
     present: list[PresentOut] | None = Field(None, description="thread.present: who's in the thread now")
     status: list[StatusLineOut] | None = Field(None, description="thread.status: what's going on in the thread now")
-    item: "ItemOut | None" = Field(None, description="item.created / item.updated / item.moved: the item as it is now")
+    item: "ItemOut | None" = Field(None, description="item.created / item.updated / item.moved / project.archived / "
+                                                     "project.restored: the item as it is now")
     move: "MoveOut | None" = Field(None, description="item.moved: the move")
     work: "list[AtWorkOut] | None" = Field(None, description="work.updated: that agent at work now, as GET "
                                                               "…/at-work shows it (empty: it's stopped)")
@@ -880,8 +900,9 @@ class EventOut(BaseModel):
     config: "ConfigOut | None" = Field(None, description="config.updated (yours): your settings as they are now")
     themes: "ThemesVersion | None" = Field(None, description="themes.updated (yours): your themes' version now; "
                                                       "GET /v1/me/themes has them")
-    projects: "list[ConnectedProject] | None" = Field(None, description="project.updated: the workspace's projects "
-                                                       "as GET /v1/workspaces/{ws}/projects lists them now")
+    projects: "list[ConnectedProject] | None" = Field(None, description="project.updated, project.archived, "
+                                                       "project.restored: the workspace's projects as GET "
+                                                       "/v1/workspaces/{ws}/projects lists them now")
     channel_info: "ChannelOut | None" = Field(None, description="channel.updated, channel.restored: the channel as GET "
                                                                "…/channels lists it for you now (null: archived, "
                                                                "deleted, or not one you see)")
@@ -1767,6 +1788,8 @@ class ItemOut(BaseModel):
                                                      "review or done that wasn't undone (or when it was made, if "
                                                      "it was made active or in review)")
     closed_at: str | None = Field(None, description="when it actually finished (done or dropped)")
+    archived_at: str | None = Field(None, description="a project's: when it was archived (null: live). An archived "
+                                                      "one is out of the lists and task search, read by its key")
 
 
 class NewItem(BaseModel):
@@ -2147,6 +2170,7 @@ class ConnectedProject(BaseModel):
     key: str = Field(examples=["MB", "ALA"])
     name: str
     source: Any = Field(description='"native", or {extension, open, target}: the extension\'s pane that shows its board')
+    archived_at: str | None = Field(None, description="when it was archived (null: live; MB-537)")
 
 
 class ConnectProject(BaseModel):

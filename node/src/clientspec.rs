@@ -1,6 +1,7 @@
 //! One spec per coding client agents run on (AGC-16, thread 16150): everything the node does differently for Claude
-//! Code, Codex CLI or Gemini CLI, it asks that client's [`ClientSpec`], never `client == "claude"`. A client is its
-//! spec and a line in [`ALL`], and nothing else.
+//! Code, Codex CLI or Gemini CLI, it asks that client's [`ClientSpec`], never `client == "claude"`. A client built into
+//! the node is its spec and a line in [`BUILT_IN`]; any other ships as an extension whose `[client]` says it (AGC-17,
+//! clientmanifest.rs), and is the same trait read from that.
 //!
 //! - **A trait, not a table:** a client's command line, the config it reads and its stream are code (Codex's
 //!   config.toml, Claude Code's `--settings`, Codex's turn-at-a-time keeper), so a table would hold functions anyway.
@@ -20,11 +21,34 @@ use crate::wakes::Wake;
 /// The client an agent runs on when nothing says which (a core from before clients, agent.toml without a `type`).
 pub const DEFAULT: &str = "claude";
 
-/// Every client the node knows, by its spec.
-pub static ALL: [&dyn ClientSpec; 3] = [&crate::claude::Claude, &crate::codex::Codex, &crate::gemini::Gemini];
+/// The clients built into the node, by their specs.
+pub static BUILT_IN: [&dyn ClientSpec; 3] = [&crate::claude::Claude, &crate::codex::Codex, &crate::gemini::Gemini];
+
+/// Every client the node knows: the built-in ones, then each installed here as an extension with a `[client]`.
+pub fn all() -> Vec<&'static dyn ClientSpec> {
+    BUILT_IN.iter().copied().chain(crate::clientmanifest::installed()).collect()
+}
 
 pub fn named(name: &str) -> Option<&'static dyn ClientSpec> {
-    ALL.iter().copied().find(|s| s.client().name == name)
+    BUILT_IN
+        .iter()
+        .copied()
+        .find(|s| s.client().name == name)
+        .or_else(|| crate::clientmanifest::installed().into_iter().find(|s| s.client().name == name))
+}
+
+/// How a client's runs talk, which is code in the node: the rest of a client can be data (clientmanifest.rs).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Protocol {
+    /// Claude Code's stream-json, in on its input and out on its output
+    ClaudeStream,
+    /// Codex's `exec --json`, a prompt a turn, the next posts resuming its thread
+    CodexExec,
+    /// plain text out: what it says is its answer, its exit code whether it failed
+    Text,
+    /// the Agent Client Protocol: run once the node's ACP host is there (AGC-35)
+    Acp,
 }
 
 /// How MCP servers reach a client's sessions.
@@ -67,12 +91,18 @@ pub struct Session<'a> {
     pub mcp_file: Option<&'a Path>,
     /// The node's `--settings` for it, and whether it's kept to its MCP config alone ([`ClientSpec::hooks`]).
     pub settings: Option<(&'a Value, bool)>,
+    /// The prompt as core sent it, before the node added its guidance (persona, notes, behaviours) after it, and that
+    /// guidance: the wake's prompt is both, for a client that takes its instructions with the prompt.
+    pub asked: &'a str,
+    pub guidance: &'a str,
 }
 
-/// A session's command line, and the environment it starts with besides the node's.
+/// A session's command line, the environment it starts with besides the node's, and its prompt when it isn't the
+/// wake's (its instructions went elsewhere).
 pub struct CommandLine {
     pub argv: Vec<String>,
     pub env: Vec<(String, String)>,
+    pub prompt: Option<String>,
 }
 
 /// What a client's stream says, whichever client it is.
@@ -175,6 +205,21 @@ pub trait ClientSpec: Sync {
 
     /// How MCP servers reach it.
     fn mcp(&self) -> McpVia;
+
+    /// How its runs talk. The catalogue's entries for the built-in clients are checked against it
+    /// (clientmanifest.rs's tests); the ACP host (AGC-35) is what takes `acp`.
+    #[cfg_attr(not(test), allow(dead_code))]
+    fn protocol(&self) -> Protocol;
+
+    /// Whether its words say its account hit its usage limit, beside the node's own words for that (limits.rs).
+    fn said_limit(&self, _words: &str) -> bool {
+        false
+    }
+
+    /// The extensions folder its manifest is in, for a client that isn't built in: its keeper reads it there.
+    fn manifest_dir(&self) -> Option<&Path> {
+        None
+    }
 
     /// Its command line and environment for a session: as a resident session starts ([`ClientSpec::run_argv`] makes
     /// a run's from it). Its permission mode is in it, from the wake's.

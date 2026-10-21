@@ -8,10 +8,15 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 use crate::clients::{Client, Search, Source};
-use crate::clientspec::{Check, ClientSpec, CommandLine, Event, McpVia, Outcome, Session, SignIn};
+use crate::clientspec::{Check, ClientSpec, CommandLine, Event, McpVia, Outcome, Protocol, Session, SignIn};
 
-pub static CLIENT: Client =
-    Client { name: "claude", npm: "@anthropic-ai/claude-code", label: "Claude Code", source: Source::Native };
+pub static CLIENT: Client = Client {
+    name: "claude",
+    npm: "@anthropic-ai/claude-code",
+    label: "Claude Code",
+    source: Source::Native,
+    binaries: &["claude"],
+};
 
 pub struct Claude;
 
@@ -61,13 +66,17 @@ impl ClientSpec for Claude {
         McpVia::File
     }
 
+    fn protocol(&self) -> Protocol {
+        Protocol::ClaudeStream
+    }
+
     /// wakes.rs's [`crate::wakes::argv`]: the prompt first, then only flags built there; the board's channel for a
     /// resident session.
     fn command(&self, s: &Session<'_>) -> Result<CommandLine, String> {
         let file = s.mcp_file.ok_or("no MCP config for Claude Code")?;
         let (settings, strict) = s.settings.map_or((None, false), |(v, strict)| (Some(v), strict));
         let argv = crate::wakes::argv(s.bin, s.wake, file, settings, s.wake.resident, strict);
-        Ok(CommandLine { argv, env: Vec::new() })
+        Ok(CommandLine { argv, env: Vec::new(), prompt: None })
     }
 
     fn run_argv(&self, argv: Vec<String>) -> Vec<String> {

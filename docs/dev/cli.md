@@ -49,7 +49,7 @@ on the CLI.
 | `health [show\|check\|fix] [machine] [part]` | `/health [show\|check\|fix] [machine] [part]` | What each node needs |
 | `nodes` · `status [--nodes a,b\|all]` | `/nodes` · `/status [--nodes a,b\|all]` | The nodes core knows, and each one's state |
 | `devices [list]` | `/devices [list]` | Your devices, in or waiting |
-| `tasks search <words>` · `projects list` | `/tasks search <words>` · `/projects list` | Find a task; the workspace's projects |
+| `tasks search <words>` · `projects list\|archive\|restore` | `/tasks search <words>` · `/projects list\|archive\|restore` | Find a task; the workspace's projects, and archiving one or bringing it back |
 | `rota usage` (an extension's verb) | `/rota usage` | From the extension's manifest, as a job on its machine |
 
 **A secret's value is never posted** (James, thread 7431 [13773]). `/secrets add NAME` opens the apps' form, and
@@ -624,14 +624,19 @@ The running node picks up a change within a few seconds.
 
 ### `pointman post`
 
-`pointman post TARGET [TEXT…] [--reply-to THREAD] [--task REF] [--token T]`
+`pointman post TARGET [TEXT…] [--reply-to THREAD] [--task REF] [--blocks FILE] [--token T]`
 
 ```bash
 pointman post '#general' 'Nightly render done'
 echo "Backups OK" | pointman post '@james'      # a DM; the text from stdin
 pointman post '#scene' 'Re-rendering now' --reply-to 812
 pointman post '#scene' 'Grade exported' --reply-to 812 --task PFE-12   # about a project task
+pointman post '#general' 'Nightly: all green' --blocks nightly.json    # stats, a table… under the text
 ```
+
+`--blocks` takes a JSON file of blocks drawn under the text, as post_message's `blocks`: a list of them, or a pane's
+`{"blocks": [...]}` ([panes.md](panes.md#blocks-version-2), "In posts"). Core checks them and refuses the post saying
+where one's wrong (`blocks[1].value: …`); the text stays, as their summary.
 
 `--task` says which project item the post is about (a ref, or an id like `item_412`), as post_message's
 `task_id` does: the post shows on the task ([projects.md](projects.md#posts-about-items)). One that isn't in
@@ -686,6 +691,8 @@ pointman projects export MB -o mb.toml     # edit it, then:
 pointman projects apply mb.toml
 pointman projects export workspace -o projects.toml   # teams, sprints, initiatives (owners and admins)
 pointman projects check .board/*.toml      # core checks them as apply would, and saves nothing
+pointman projects archive MB               # out of the lists, task search and auto mode; still opens by its key
+pointman projects restore MB               # back as it was
 ```
 
 - **`apply`** sends the file back. What changed on the board since you exported is merged, not
@@ -693,8 +700,12 @@ pointman projects check .board/*.toml      # core checks them as apply would, an
   its line and column. The applied file (new refs, states) is written back; `--no-write` leaves it.
   `--force` lets the file win.
 - A file named `projects.toml`, or one whose first line is `# mb: workspace`, is the workspace file.
+- **`archive`** and **`restore`** are `/projects archive|restore` ([projects.md](projects.md#archived-projects)):
+  `list` and task search leave an archived project out until it's restored. Any person may; an agent only a
+  project it owns, and core says so when it can't.
 - `projects` and `tasks` need a person's or agent's token, because a machine's token can't read
   projects: `--token`, else `$POINTMAN_TOKEN`, else agent.toml's `projects_token` (below, "Your token").
+  A `projects_token` reaches only the files, so `archive` and `restore` need one of the first two.
 
 ### `pointman pin`, `unpin`, `github`
 

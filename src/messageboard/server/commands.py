@@ -105,8 +105,9 @@ COMMANDS: list[dict] = [
     {"name": "tasks", "private": True, "verbs": ["search"],
      "usage": "/tasks search <words> [--project KEY] [--all] [--mine] [--limit N]",
      "summary": "Find tasks: by number as typed (286, MB-28) or by words, best match first"},
-    {"name": "projects", "private": True, "usage": "/projects list", "verbs": ["list"],
-     "summary": "The workspace's projects"},
+    {"name": "projects", "private": True, "usage": "/projects list · /projects archive <KEY> · /projects restore <KEY>",
+     "verbs": ["list", "archive", "restore"],
+     "summary": "The workspace's projects; archive one (out of the lists, task search and auto mode) or restore it"},
 ]
 
 # what only a machine does for itself, so `pointman` has it and "/" doesn't (docs/dev/cli.md): a command, or
@@ -164,6 +165,10 @@ def listing(conn, member_id: int, ctx=None, workspace_id: int | None = None) -> 
              "hint": "a,b: only those nodes (default every one)"}
     secrets = [r[0] for r in conn.execute("SELECT name FROM vault_items WHERE workspace_id = ? AND revoked_at IS NULL "
                                           "ORDER BY name", (ws,))]
+    live, archived = [], []         # projects' keys: /projects archive's choices, and restore's
+    for key, gone in conn.execute("SELECT ref, archived_at IS NOT NULL FROM items WHERE workspace_id = ? "
+                                  "AND level = 'project' ORDER BY ref", (ws,)):
+        (archived if gone else live).append(key)
     handles = [f"@{r[0]}" for r in conn.execute(
         "SELECT m.handle FROM members m JOIN workspace_members w ON w.member_id = m.id AND w.workspace_id = ? "
         "ORDER BY m.handle", (ws,))]
@@ -217,7 +222,10 @@ def listing(conn, member_id: int, ctx=None, workspace_id: int | None = None) -> 
         menu("status", [nodes]),
         menu("devices", [{"name": "verb", "optional": True, "choices": ["list"]}]),
         menu("tasks", [_verb("tasks"), {"name": "words", "rest": True, "hint": "286, MB-28, or words"}]),
-        menu("projects", [_verb("projects")]),
+        menu("projects", [_verb("projects"),
+                          {"name": "key", "optional": True, "choices": live + archived,
+                           "choices_by": {"arg": "verb", "values": {"archive": live, "restore": archived}},
+                           "hint": "archive, restore: a project's key (MB)"}]),
     ]
 
 

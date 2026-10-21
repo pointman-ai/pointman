@@ -17,12 +17,13 @@ def test_projects_are_listed_connected_and_disconnected(env):  # noqa: F811
     assert c.get(f"{BASE}/projects", headers=james).json() == []
     # a new native project, and a Linear team's board
     r = c.post(f"{BASE}/projects", headers=james, json={"key": "mb", "name": "Message Board"})
-    assert r.status_code == 201 and r.json() == {"key": "MB", "name": "Message Board", "source": "native"}
+    assert r.status_code == 201 and r.json() == {"key": "MB", "name": "Message Board", "source": "native",
+                                                 "archived_at": None}
     r = c.post(f"{BASE}/projects", headers=james, json={"key": "ALA", "name": "Alai Studios", "source": LINEAR})
     assert r.status_code == 201 and r.json()["source"] == LINEAR
     assert c.get(f"{BASE}/projects", headers=james).json() == [
-        {"key": "ALA", "name": "Alai Studios", "source": LINEAR},
-        {"key": "MB", "name": "Message Board", "source": "native"}]
+        {"key": "ALA", "name": "Alai Studios", "source": LINEAR, "archived_at": None},
+        {"key": "MB", "name": "Message Board", "source": "native", "archived_at": None}]
     assert c.get(f"{BASE}/items/ALA", headers=james).json()["level"] == "project"
     # refused: a key that's taken, a bad key, a source that isn't one
     assert c.post(f"{BASE}/projects", headers=james, json={"key": "MB"}).status_code == 409
@@ -50,7 +51,8 @@ def test_each_project_made_or_gone_tells_the_apps(env):  # noqa: F811
     cursor = c.get(f"{BASE}/events", headers=james).json()["next"]
     c.post(f"{BASE}/projects", headers=james, json={"key": "ALA", "name": "Alai Studios", "source": LINEAR})
     [made], cursor = changes(cursor)
-    assert made["projects"] == [{"key": "ALA", "name": "Alai Studios", "source": LINEAR}] and made["post_id"] is None
+    assert made["projects"] == [{"key": "ALA", "name": "Alai Studios", "source": LINEAR, "archived_at": None}] \
+        and made["post_id"] is None
     c.delete(f"{BASE}/projects/ALA", headers=james)
     [gone], _ = changes(cursor)
     assert gone["projects"] == []

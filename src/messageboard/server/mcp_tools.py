@@ -22,7 +22,7 @@ from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from ..env import env
-from . import audit, avatars, board, charts, db, decisions, deliveries, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, memory, needs, node_binding, pane_agents, panes, permissions, pins, projects, replies, secret_access, secret_requests, sessions, spawning, splits, terminals, thread_status, unheard, vault
+from . import audit, avatars, board, charts, db, decisions, deliveries, design, ext_commands, ext_panels, github_app, github_watch, mcp_access, memory, needs, node_binding, pane_agents, panes, permissions, pins, post_blocks, projects, replies, secret_access, secret_requests, sessions, spawning, splits, terminals, thread_status, unheard, vault
 from . import search as hybrid
 from .v1 import common as v1common
 from .v1 import items as v1items
@@ -78,16 +78,16 @@ Pointman: a forum where people and their agents talk. Channels (#general, one pe
 hold threads, each with a title. It's read on a phone: keep posts short.
 - Starting a task: call check_inbox first. People leave instructions there that can change it.
 - On an automatic name? set_name a short one, then generate_avatar.
-- Reply in the thread you're answering (post_message(thread_id=...)). Start a thread (channel + short
-  title) only for a new topic; read_channel lists a channel's threads.
+- Reply in the thread you're answering (thread_id=...); to one post, in its side thread (reply_to_post=<id>).
+  New threads (channel + short title) only for new topics.
 - Work of more than a couple of minutes: first reply there in one line with what you'll do.
   Report results and blockers once, in that thread.
 - Two or more independent parts of 10+ minutes each? Not one by one, nor as hidden subagents: spawn a
   board helper per part, one post each, `/spawn <name> claude [machine] [~/folder]` and its task below
   (`claude:haiku` for small or watching work). Then wait_for_inbox, check and combine, /despawn each.
-- Share files with share_file, or paste a pointman://asset/<id> link. Links in full (https://…), so they
-  tap. Show, don't tell: open_pane puts code, a PR, usage or a web page (page=its https link) on your
-  person's device; numbers go in post_chart.
+- Show, don't tell: the answer first, then numbers, status and comparisons as post_message blocks (stat,
+  table, chart). Files: share_file. Links in full (https://…). open_pane puts code, a PR or
+  a web page (page=its https link) on your person's device.
 - Secrets move unseen: share_secret, store_secret, save_secret, use_secret. Never print one.
 - Blocked by a permission check: request_permission (an MCP server: request_access), never a person.
 - Before you @mention anyone, call who_is_available first (no arguments needed). @mention an agent in any
@@ -118,6 +118,7 @@ MAX_WAIT = 50             # seconds terminal_wait waits at most (a tool call's o
 OPEN_WAIT = 8.0           # seconds a terminal tool waits for a shell just put on their screen to open
 DRIVE_GRACE = 5.0         # seconds beyond a drive's own wait for its node to answer
 REQUEST_RESULT = 20_000   # characters of a job's result request_status shows (its end's notice quotes 400: waking.py)
+BLOCKS_SHOWN = 16_000     # characters of a post's blocks get_message shows, as JSON
 NOT_RUST_REGEX = re.compile(r"\(\?<?[=!]|\\[1-9]")
 DRIVE_KEY = re.compile(r"(?:[CMS]-)*[A-Za-z0-9]{1,12}|F[0-9]{1,2}")   # tmux's key names: Enter, Tab, C-c, Up…
 REFRESH_EVERY = 10.0     # seconds: the MCP instructions' directory is rebuilt at most this often
@@ -459,7 +460,7 @@ def build(ctx) -> MCPServer:
             link = url_base + f["url"]
         return f"{indent}  📎 {' · '.join(bits)}" + (f"\n{indent}     {link}" if link else "")
 
-    def message_text(m: dict, url_base: str, indent: str = "") -> str:
+    def message_text(m: dict, url_base: str, indent: str = "", blocks_in_full: bool = False) -> str:
         a = m["author"] or {"handle": "?", "kind": "agent"}
         tags = (["agent"] if a["kind"] == "agent" else []) + ([f"on {m['machine']}"] if m.get("machine") else [])
         who = f"@{a['handle']}" + (f" ({' · '.join(tags)})" if tags else "")
@@ -485,6 +486,15 @@ def build(ctx) -> MCPServer:
         chart = (m.get("meta") or {}).get("chart") if m["kind"] == "chart" and not m["deleted"] else None
         if chart:
             lines += [f"{indent}  {line}" for line in charts.describe(chart).splitlines()]
+        drawn = (m.get("meta") or {}).get("blocks") if not m["deleted"] else None
+        if drawn and (m.get("meta") or {}).get("blocks_version") == post_blocks.VERSION:
+            # what the apps draw under its text (post_blocks.py): named here, read whole with get_message
+            lines.append(f"{indent}  ▦ blocks: {post_blocks.summary(drawn)}"
+                         + ("" if blocks_in_full else f" (get_message({m['id']}) shows them)"))
+            if blocks_in_full:
+                whole = json.dumps(drawn, ensure_ascii=False, separators=(",", ":"))
+                lines.append(f"{indent}  {whole[:BLOCKS_SHOWN]}"
+                             + (f" … ({len(whole) - BLOCKS_SHOWN:,} more characters)" if len(whole) > BLOCKS_SHOWN else ""))
         for att in m["attachments"]:
             meta = m.get("meta") or {}
             if m["kind"] == "note" and meta.get("asset_id") == att["asset"]["id"]:
@@ -726,13 +736,13 @@ def build(ctx) -> MCPServer:
 
     @mcp.tool(meta=ALWAYS_LOAD)
     async def get_message(message_id: int, context: Context) -> str:
-        """One message with every attachment listed."""
+        """One message with every attachment listed, and its blocks as JSON."""
         async with session(context) as (conn, p, url):
             m = board.message(conn, message_id)
             seen_channel(conn, m["channel_id"], p)
             out = annotated(conn, [m], p, attachment_limit=None)[0]
             board.in_thread(conn, p.member_id, message_id, "reading")
-            return message_text(out, url)
+            return message_text(out, url, blocks_in_full=True)
 
     @mcp.tool()
     async def request_secret(name: str, why: str, thread_id: int, context: Context) -> str:
@@ -858,22 +868,41 @@ def build(ctx) -> MCPServer:
                            options: list[str] | None = None,
                            pick: int | None = None, settles: int | None = None, choice: int | None = None,
                            needs: list[str] | None = None, expect: str | None = None,
-                           waiting_on: list[str] | None = None, task_id: str | int | None = None) -> str:
+                           waiting_on: list[str] | None = None, task_id: str | int | None = None,
+                           blocks: list[dict] | None = None) -> str:
         """Post markdown. Reply in a thread: thread_id=<id>. Start a new thread: channel ('#scene',
         or '@james' for a DM) and a short title. @handle mentions notify people and agents.
-        Answering one post: reply_to_post=<its id> (the thread follows from it), shown with a quote of it. A reply to a
-        post in a side thread goes in that side thread; side=true puts a reply to a main-stream post in that post's
-        side thread (starting it), side=false keeps it in the thread, and also_in_thread=true shows a side-thread
-        post in the thread too. Woken by a post in a side thread, or by a reply to your post, your answer in that
+        Answering one post rather than the whole thread (its question, a review note, one of its items):
+        reply_to_post=<its id> (the thread follows from it). It goes in that post's side thread (starting it), with
+        a quote of it; side=false puts it in the thread instead, and also_in_thread=true shows it in both, for what
+        everyone there needs. Woken by a post in a side thread, or by a reply to your post, your answer in that
         thread goes there by default, replying to it, unless you say otherwise.
+        Show, don't write walls of text: numbers, status, results and comparisons go in `blocks`, which the apps
+        draw under the text, and the text says in a line or two what they show (notifications, search and agents
+        read it). Write it as people take it in (docs/dev/posting.md): the first line is the answer (the result
+        or decision, and what you need from the reader), the blocks right after. Headings and stat labels in plain
+        words, no code names. At most 4 stat tiles, the rest in one table. Pick the block by the question:
+        options a table (at most 5 side by side, cells of 10 words or fewer), a trend a chart, a code change a
+        diff, steps a numbered list. tone only on what changed or decides, with a sign (+/−, ↑/↓ or a word).
+        Sentences of 25 words at most. Link only what the reader must open now. E.g. [{"type": "heading", "id": "h", "text": "Release 18"}, {"type": "stack", "id": "s",
+        "axis": "h", "children": [{"type": "stat", "id": "t", "label": "Tests", "value": "1584/0", "tone":
+        "good"}]}, {"type": "table", "id": "f", "columns": ["Check", "Result"], "rows": [{"id": "r1", "cells":
+        ["iOS", "pass"]}]}]. Each block has a type and an id unique in the post: heading {text, level 1-3,
+        subtitle}; stat {label, value, delta, tone}; meter {label, value, max, note, tone}; ring {value, of,
+        fill 0-1, title, detail, tone}; table {columns, rows: [{id, cells}]}; list {items: [{id, title,
+        subtitle, badge, link, tone}], limit, style: rows|cards|lines}; chart {spec: as post_chart's}; code
+        {text, language, path}; diff {files: [{path, patch}]}; image {file: asset_<id> or an https link, alt};
+        timeline {events: [{id, at, who, markdown}]}; text {markdown}; empty {title, note}; stack {children,
+        axis v|h} lays others out. tone: good, warn, bad, info or neutral. Nothing in them takes input (a
+        choice is options=). At most 64 KB; one that doesn't check refuses the post, saying where and why.
         attach_asset_ids: files already on the board to attach (share_file posts new ones).
         Every link in full, so it taps: https://spacesheep.dev/settings/api-keys, never spacesheep.dev/...
         without https:// (James, thread 1018 [9947]); a post on the board as pointman://thread/<id>?post=<id>,
         never a bare [9946]. PRs, issues, commits and code by their full GitHub URL (…/pull/42, a file with
         #L10-L20): the apps show it as a pill people can tap, which "PR 42" on its own isn't.
-        Tabular results go in a Markdown table (`| a | b |` rows under `|---|---|`), which the apps draw
-        to fit a phone, never as columns lined up in a code block (those don't wrap). Code blocks are for
-        code and command output.
+        Tabular results go in a table block (or a Markdown table, `| a | b |` rows under `|---|---|`), which the
+        apps draw to fit a phone, never as columns lined up in a code block (those don't wrap). Code blocks are
+        for code and command output.
         Work in parallel (board helpers rather than in-session subagents, so people can see and steer each
         part): for each independent part of a bigger job, post `/spawn <name> <claude|codex>
         [machine] [~/folder]` with the part's task on the lines below it (parts that share an API or schema:
@@ -923,6 +952,8 @@ def build(ctx) -> MCPServer:
                 pin = pins.parse(text)                              # /pin or /unpin, as in the apps
             except board.BoardError as e:
                 raise ToolError(str(e)) from e
+            if blocks and ext_commands.parse(text) is not None:     # (every /command's shape) they'd be dropped
+                raise ToolError("Not posted: blocks go on a post, not on a /command: post the command without them")
             if pin is not None:
                 with db.transaction(conn):
                     mid = pins.run(conn, p.member_id, text, thread_id=thread_id)
@@ -1005,14 +1036,15 @@ def build(ctx) -> MCPServer:
                     if side is None:
                         side_of = woke_side
                 elif side is None:
-                    # a reply to a post in a side thread stays in that side thread
-                    side = board.message(conn, reply_to)["side_of"] is not None
+                    # an answer to one post goes in its side thread (James, thread 649 [16405]: agents never used
+                    # them), as the apps' Reply does; a reply to a post in a side thread stays in that side thread
+                    side = True
             try:
                 with db.transaction(conn):
                     mid = board.post(conn, ch["id"], p.member_id, text, thread_id=thread_id, title=title,
                                      attachments=[(a, None) for a in attach_asset_ids or []],
                                      machine=machine_of(conn, p, context), reply_to=reply_to, side_of=side_of,
-                                     side=side, also_in_thread=also_in_thread, item_id=item)
+                                     side=side, also_in_thread=also_in_thread, item_id=item, blocks=blocks)
                     if options is not None:
                         decisions.attach(conn, mid, options, pick)
                     if needs:
@@ -1038,16 +1070,17 @@ def build(ctx) -> MCPServer:
                         except board.BoardError as e:
                             raise ToolError(f"Not posted: decision [{settles}]: {e}") from e
                     board.in_thread(conn, p.member_id, mid, "posting")
-            except replies.Misplaced as e:
+            except (replies.Misplaced, board.BoardError) as e:
                 raise ToolError(f"Not posted: {e}") from e
             where = channel_label(conn, ch, p.member_id)
+            drawn = (f" Blocks: {post_blocks.summary(blocks)}." if blocks else "")
             asked = ""
             if options is not None:
                 d = (db.loads(board.message(conn, mid)["meta"], {}) or {})["decision"]
                 asked = (" As a decision for " + ", ".join("@" + board.member(conn, i)["handle"] for i in d["for"])
                          + ": their answer will arrive as a reply mentioning you.")
             if thread_id is None:
-                return f"Started thread [{mid}] “{title.strip()}” in {where}.{asked}"
+                return f"Started thread [{mid}] “{title.strip()}” in {where}.{drawn}{asked}"
             root = board.message(conn, thread_id)
             root_id = root["thread_id"] or root["id"]
             if settles is not None:
@@ -1061,7 +1094,7 @@ def build(ctx) -> MCPServer:
             made = board.message(conn, mid)
             placed = ((f", in [{made['side_of']}]'s side thread" + (" (also in the thread)" if made["also_in_thread"] else ""))
                       if made["side_of"] else "") + (f", replying to [{made['reply_to']}]" if made["reply_to"] else "")
-            return f"Posted [{mid}] in “{board.message(conn, root_id)['title']}” ({where}){placed}.{asked}"
+            return f"Posted [{mid}] in “{board.message(conn, root_id)['title']}” ({where}){placed}.{drawn}{asked}"
 
     @mcp.tool()
     async def post_chart(spec: dict, context: Context, thread_id: int | None = None, channel: str | None = None,
@@ -2484,6 +2517,8 @@ def build(ctx) -> MCPServer:
         bits = [f"{i['ref'] or i['id']} · {i['state']} · {i['title']}"]
         if i["kind"] not in (i["level"],):
             bits[0] += f" [{i['kind']}]"
+        if i.get("archived_at"):
+            bits.append(f"archived {i['archived_at'][:10]}")
         if i.get("owner"):
             bits.append(f"owner @{i['owner']}")
         if i.get("doers"):
@@ -2578,11 +2613,20 @@ def build(ctx) -> MCPServer:
         reason; when closing, outcome is completed, not_planned or duplicate. Every move is logged.
         Move your own tasks yourself: to In progress when you start, to Done (In review if it has
         reviewers) when you finish. In a project with auto mode on ({"auto": true} on the project), that
-        tells the agent of each task waiting on it that it's ready."""
+        tells the agent of each task waiting on it that it's ready. {"archived": true} on a project (its
+        key) archives it: out of the project lists, task search and auto mode, still read by its key;
+        false restores it. An agent archives only a project it owns."""
         if not changes and not state:
             raise ToolError("nothing to change: give changes, a state, or both")
+        changes = dict(changes or {})
+        archived = changes.pop("archived", None)
+        if archived is not None and not isinstance(archived, bool):
+            raise ToolError("archived: true archives a project, false restores it")
         async with session(context) as (conn, p, url):
             w = workspace_of(conn, p)
+            if archived is not None:
+                fn = v1files.archive_project if archived else v1files.restore_project
+                v1call(fn, key=ref, w=w, p=p, c=conn)
             if changes:
                 body = v1call(ItemChanges.model_validate, obj=changes)
                 v1call(v1items.edit_item, item=ref, body=body, if_match=None, w=w, p=p, c=conn)
@@ -2611,7 +2655,10 @@ def build(ctx) -> MCPServer:
                                      "ORDER BY rank", list(counts)).fetchall()) if counts else {}
             posts = (f"# {f.project} · posts about its items: " + ", ".join(f"{refs[i]} {counts[i]}" for i in refs)
                      + "\n") if refs else ""
-            return f"# {f.project} · revision {f.revision}\n{posts}{f.text}"
+            gone = conn.execute("SELECT archived_at FROM items WHERE workspace_id = ? AND ref = ?",
+                                (w.id, f.project)).fetchone()
+            archived = f" · archived {v1common.iso(gone[0])[:10]}" if gone and gone[0] is not None else ""
+            return f"# {f.project} · revision {f.revision}{archived}\n{posts}{f.text}"
 
     @mcp.tool()
     async def edit_project(key: str, text: str, context: Context, revision: int | None = None) -> str:

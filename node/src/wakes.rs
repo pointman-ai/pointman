@@ -1759,6 +1759,8 @@ impl Waker {
             wake.resident = false;
         }
         allow.apply_to(&mut wake)?;
+        // the prompt as core sent it: what the node adds after it is the client's guidance (clientspec.rs Session)
+        let asked = wake.prompt.clone();
         // its profile's persona first (AP1, MB-399): the agent's own, so only its runs get it, and its rules; the run
         // goes ahead without one this node lacks
         let mut persona = crate::profiles::add(
@@ -1813,6 +1815,7 @@ impl Waker {
             McpVia::Home | McpVia::None => None,
         };
         let flags = spec.hooks().then(|| self.session_flags(&wake, &config, &folder, &cli, kept));
+        let guidance = wake.prompt.strip_prefix(asked.as_str()).unwrap_or_default().trim().to_string();
         let line = spec.command(&crate::clientspec::Session {
             wake: &wake,
             bin: &cli,
@@ -1820,7 +1823,12 @@ impl Waker {
             servers: &config["mcpServers"],
             mcp_file: file.as_deref(),
             settings: flags.as_ref().map(|(settings, strict)| (settings, *strict)),
+            asked: &asked,
+            guidance: &guidance,
         })?;
+        if let Some(prompt) = line.prompt {
+            wake.prompt = prompt; // its instructions went elsewhere
+        }
         Ok(Configured { wake, folder, argv: line.argv, env: line.env, servers, spec })
     }
 

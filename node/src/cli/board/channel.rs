@@ -426,7 +426,12 @@ pub fn item_lines(i: &Value, thread: &[Value]) -> Vec<String> {
             text(&job["kind"])
         )
     } else {
-        format!("[{id}] {why} from @{author} in {place} › “{title}” (thread {root}):")
+        let side = if truthy(&i["side_of"]) {
+            format!(" › side thread of [{}]", text(&i["side_of"]))
+        } else {
+            String::new()
+        };
+        format!("[{id}] {why} from @{author} in {place} › “{title}” (thread {root}){side}:")
     };
     let mut lines = vec![head];
     let raw = i["body"].as_str().unwrap_or("");
@@ -438,14 +443,32 @@ pub fn item_lines(i: &Value, thread: &[Value]) -> Vec<String> {
     let earlier: Vec<&Value> = thread.iter().filter(|m| m["id"] != i["id"]).collect();
     let earlier = &earlier[earlier.len().saturating_sub(6)..];
     if !earlier.is_empty() {
-        lines.push("    thread so far:".into());
+        lines.push(if truthy(&i["side_of"]) { "    side thread so far:" } else { "    thread so far:" }.into());
         for m in earlier {
             let said = first_n(&squash(m["body"].as_str().unwrap_or("")), 240);
             lines.push(format!("      @{}: {said}", text(&m["author"])));
         }
     }
-    lines.push(format!("    → reply with post_message(thread_id={root}, text=...)"));
+    lines.push(answer_line(i, &id, &root));
     lines
+}
+
+/// How to answer a post, as wake_prompts.py's `answer_line` says it (docs/dev/replies.md): in its side thread
+/// when it's in one, replying to it when it replies to the agent's post. Another post in a thread's main stream:
+/// in its own side thread, since the answer is to that post (James, thread 649 [16405]), or in the thread for
+/// what all of it needs. A thread's first post, a DM and a job's result: in the thread.
+fn answer_line(i: &Value, id: &str, root: &str) -> String {
+    let reply = format!("    → reply with post_message(thread_id={root}, reply_to_post={id}, text=...)");
+    let why = text(&i["why"]);
+    if truthy(&i["side_of"]) {
+        format!("{reply}: it goes in [{}]'s side thread (side=false: in the thread)", text(&i["side_of"]))
+    } else if why == "reply" {
+        format!("{reply}: it answers your post's reply, in its side thread (side=false: in the thread)")
+    } else if id != root && text(&i["channel"]) != "a DM" && why != "job" {
+        format!("{reply}: it goes in this post's side thread (without reply_to_post: in the thread, for news all of it needs)")
+    } else {
+        format!("    → reply with post_message(thread_id={root}, text=...)")
+    }
 }
 
 /// A board message as a channel notification's params.
@@ -983,7 +1006,8 @@ mod tests {
                 "    @rschan port the channel",
                 "    thread so far:",
                 "      @pm-cli: the plan",
-                "    → reply with post_message(thread_id=4740, text=...)",
+                "    → reply with post_message(thread_id=4740, reply_to_post=4759, text=...): it goes in this post's \
+                 side thread (without reply_to_post: in the thread, for news all of it needs)",
             ]
         );
         // a DM that starts its own thread, cut short, with only its last six earlier posts
@@ -1000,7 +1024,36 @@ mod tests {
                           "length": 5000});
         let lines = item_lines(&part, &[]);
         assert_eq!(lines[1], "    hi … (cut short: get_message(3) has all of it)");
-        assert_eq!(lines.last().unwrap(), "    → reply with post_message(thread_id=2, text=...)");
+        assert_eq!(
+            lines.last().unwrap(),
+            "    → reply with post_message(thread_id=2, reply_to_post=3, text=...): it answers your post's reply, in \
+             its side thread (side=false: in the thread)"
+        );
+    }
+
+    #[test]
+    fn where_the_answer_goes_as_the_wake_prompt_says() {
+        // wake_prompts.py's answer_line (James, thread 649 [16405]): a post in a side thread, in that side thread
+        let side = json!({"id": 30, "thread_id": 20, "side_of": 25, "author": "james", "channel": "#c",
+                          "why": "side", "title": "Loft", "body": "warmer?"});
+        let lines = item_lines(&side, &[json!({"id": 25, "author": "scene", "body": "too blue?"})]);
+        assert_eq!(lines[0], "[30] side from @james in #c › “Loft” (thread 20) › side thread of [25]:");
+        assert_eq!(lines[2], "    side thread so far:");
+        assert_eq!(
+            lines.last().unwrap(),
+            "    → reply with post_message(thread_id=20, reply_to_post=30, text=...): it goes in [25]'s side thread \
+             (side=false: in the thread)"
+        );
+        // a thread's first post, a DM's post and a job's result: in the thread
+        let plain = "    → reply with post_message(thread_id=20, text=...)";
+        for i in [
+            json!({"id": 20, "thread_id": null, "author": "james", "channel": "#c", "why": "mention", "body": "x"}),
+            json!({"id": 30, "thread_id": 20, "author": "james", "channel": "a DM", "why": "dm", "body": "x"}),
+            json!({"id": 30, "thread_id": 20, "author": "editor", "channel": "#c", "why": "job", "body": "x",
+                   "job": {"id": 5, "kind": "blender.render"}}),
+        ] {
+            assert_eq!(item_lines(&i, &[]).last().unwrap(), plain, "{i}");
+        }
     }
 
     #[test]

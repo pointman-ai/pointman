@@ -6,6 +6,8 @@
 # - What it's given goes in bin/inputs.jsonl: codex's prompt (stdin, read to its end, as `codex exec -` does);
 #   claude's stream-json lines, one at each `{"#": "read"}` and the rest once its stream is over, until the node
 #   closes its input.
+# - A line that's a JSON string is printed as plain text (a text client's answer); `{"#": "stderr", "text": …}` goes
+#   to stderr.
 # - `{"#": "gate"}` waits for bin/gate (and takes it away): the test makes one once the node has reported the
 #   step before it, so no two steps run together. `{"#": "open?"}` notes whether its input is still open half a
 #   second on. `{"#": "exit", "code": n}` exits with n.
@@ -38,9 +40,14 @@ for raw in open(stream):
     if not raw:
         continue
     line = json.loads(raw)
+    if isinstance(line, str):  # a plain text line, as a text client prints its answer
+        print(line, flush=True)
+        continue
     step = line.get("#")
     if step is None:
         print(raw, flush=True)
+    elif step == "stderr":
+        print(line["text"], file=sys.stderr, flush=True)
     elif step == "read":
         note(line=sys.stdin.readline().rstrip("\n"))
     elif step == "gate":

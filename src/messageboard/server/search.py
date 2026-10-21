@@ -28,6 +28,7 @@ import time
 import httpx
 
 from . import board, db, rank
+from . import projects as pj
 from ..env import env
 
 log = logging.getLogger("messageboard.search")
@@ -41,6 +42,7 @@ QUESTION = re.compile(r"^(why|how|what|when|who|whom|which|where|did|does|do|is|
                       r"will|has|have)\b", re.I)
 CANDIDATES = 50          # from each side, before fusing
 BATCH = 32               # posts a drain sends at once (the service embeds them one at a time on one CPU: seconds)
+REF_QUERY = re.compile(r"^\s*([A-Za-z][A-Za-z0-9]*-\d+)\s*$")     # a task's ref, typed whole: AGC-16
 # ranked(): threads and items (bench/search's grid on 80 questions, checked on 50 held out: README)
 KINDS = ("thread", "item")
 POSTS = 200              # posts from each side, before they're summed into threads
@@ -208,11 +210,11 @@ def _threads(conn, posts: dict[int, float], cond: str, args: list) -> dict[Key, 
 
 def _item_where(member_id: int, filters: dict[str, str], workspace_id: int | None) -> tuple[str, list] | None:
     """The SQL an item must meet (over items i): in a workspace the member belongs to (the one given,
-    if any), from:@handle its creator, before:/after: when it was made. None: a filter items don't
-    have (in:, has:, is:), so no items."""
+    if any), not in an archived project (MB-537), from:@handle its creator, before:/after: when it was made.
+    None: a filter items don't have (in:, has:, is:), so no items."""
     if set(filters) - {"from", "before", "after"}:
         return None
-    where = ["i.workspace_id IN (SELECT workspace_id FROM workspace_members WHERE member_id = ?)"]
+    where = ["i.workspace_id IN (SELECT workspace_id FROM workspace_members WHERE member_id = ?)", pj.LIVE]
     args: list = [member_id]
     if workspace_id is not None:
         where.append("i.workspace_id = ?")
@@ -279,7 +281,7 @@ def ranked(conn, member_id: int, query: str, limit: int = 20, service: Service |
         score = relevance / best relevance + W_REC × recency(last activity) + W_NAV × (nav − 0.5)
     Filters as for posts (from:, in:, has:, is:, before:, after:): a thread is found by its posts that
     meet them; items take from: (creator) and dates. A number ("217", "thread 217") finds the thread
-    with that post first."""
+    with that post first. A task's ref ("AGC-16") finds that task first."""
     text, filters = board.search_filters(query)
     if not text.strip():
         return []
@@ -299,7 +301,8 @@ def ranked(conn, member_id: int, query: str, limit: int = 20, service: Service |
         words.update({("item", i): s for i, s in _words(conn, "item", "JOIN items i ON i.id = hit.doc_id", items[0],
                                                         text, items[1], CANDIDATES).items()})
     number = board.NUMBER_QUERY.match(text)
-    if service is not None and not number and ("thread" in kinds or items is not None):
+    ref = REF_QUERY.match(text) if items else None
+    if service is not None and not number and not ref and ("thread" in kinds or items is not None):
         channels = visible_channels(conn, member_id, workspace_id) if "thread" in kinds else []
         spaces = [r[0] for r in conn.execute(
             "SELECT workspace_id FROM workspace_members WHERE member_id = ?", (member_id,))
@@ -330,6 +333,10 @@ def ranked(conn, member_id: int, query: str, limit: int = 20, service: Service |
         for r in conn.execute(f"SELECT COALESCE(m.thread_id, m.id) AS t FROM messages m JOIN channels c "
                               f"ON c.id = m.channel_id WHERE m.id = ? AND {cond}", (int(number[1]), *args)):
             relevance[("thread", r["t"])] = max(relevance.values(), default=1.0) * 10
+    if ref:                                  # that task, first (James, thread 9495 [16492])
+        for r in conn.execute(f"SELECT i.id FROM items i WHERE UPPER(i.ref) = ? AND {items[0]}",
+                              (ref[1].upper(), *items[1])):
+            relevance[("item", r["id"])] = max(relevance.values(), default=1.0) * 10
     keys = list(relevance)
     rows = _subjects(conn, member_id, keys, workspace_id)
     keys = [k for k in keys if k in rows]

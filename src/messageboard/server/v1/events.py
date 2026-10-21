@@ -35,6 +35,7 @@ POSTS = {"thread.created", "post.created", "post.edited", "reaction.changed", "q
 COUNTED = {"thread.created", "post.created", "post.deleted", "thread.read"}       # they change your badges
 MEMBERS = ("member.created", "member.updated")
 CHANNELS = ("channel.updated", "channel.deleted", "channel.restored")
+PROJECTS = ("project.updated", "project.archived", "project.restored")
 TODAY_BITS = {"rings": 1, "needs_you": 2, "todos": 4, "done": 8}     # a today.updated's subject (v1/today.py)
 
 
@@ -125,7 +126,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
             work[(ws, i)] = []
         for row in at_work(c, ws, member_id, who):
             work[(ws, decode("member", row.agent.id))].append(row)
-    items = items_by_id(c, list({r["subject"] for r in rows if r["kind"] in ("item.created", "item.updated")}
+    items = items_by_id(c, list({r["subject"] for r in rows if r["kind"] in ("item.created", "item.updated",
+                                                                            "project.archived", "project.restored")}
                                 | {int(m.item[5:]) for m in moves.values()}))
     # side.updated and follow.updated: each root's side thread, and the reader's follow, as they are now
     side_ids = list({r["subject"] for r in rows if r["kind"] in ("side.updated", "follow.updated")})
@@ -191,13 +193,13 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
     nodes = {}          # (workspace, node) -> it as the workspace's list has it, for a node.updated
     for ws in {r["workspace_id"] for r in rows if r["kind"] == "node.updated"}:
         nodes |= {(ws, decode("node", n.id)): n for n in nodes_out(c, ctx, ws)}
-    projects = {}       # each workspace's projects, for a project.updated (MB-376)
-    spaces = list({r["workspace_id"] for r in rows if r["kind"] == "project.updated"})
+    projects = {}       # each workspace's projects, for a project.updated (MB-376), archived or restored (MB-537)
+    spaces = list({r["workspace_id"] for r in rows if r["kind"] in PROJECTS})
     if spaces:
         from .. import project_sources
-        from .models import ConnectedProject
+        from .project_files import project_out
 
-        projects = {ws: [ConnectedProject(**p) for p in project_sources.listing(c, ws)] for ws in spaces}
+        projects = {ws: [project_out(p) for p in project_sources.listing(c, ws)] for ws in spaces}
     out = []
     for r in rows:
         post = posts.get(r["subject"]) if r["kind"] in POSTS else None
@@ -223,7 +225,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             post_id=None if r["kind"] in ("thread.read", "thread.present", "thread.status",
                                                           "run.updated", "agent.updated", "job.updated",
                                                           "work.updated", "layout.updated", "config.updated",
-                                                          "themes.updated", "project.updated", *CHANNELS,
+                                                          "themes.updated", *PROJECTS, *CHANNELS,
                                                           "node.updated", "needs_you.changed", "device.updated",
                                                           "today.updated", "extension.updated", "approval.created",
                                                           "approval.updated", *MEMBERS)
@@ -233,7 +235,8 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             job=jobs.get(r["subject"]) if r["kind"] == "job.updated" else None,
                             present=present.get(r["subject"]) if r["kind"] == "thread.present" else None,
                             status=status.get(r["subject"]) if r["kind"] == "thread.status" else None,
-                            item=(items.get(r["subject"]) if r["kind"] in ("item.created", "item.updated") else
+                            item=(items.get(r["subject"]) if r["kind"] in ("item.created", "item.updated",
+                                                                           "project.archived", "project.restored") else
                                   items.get(int(moves[r["subject"]].item[5:])) if r["kind"] == "item.moved"
                                   and r["subject"] in moves else None),
                             move=moves.get(r["subject"]) if r["kind"] == "item.moved" else None,
@@ -246,7 +249,7 @@ def render(c: sqlite3.Connection, ctx, member_id: int, rows: list[sqlite3.Row],
                             layout=layouts.get(r["workspace_id"]) if r["kind"] == "layout.updated" else None,
                             config=config if r["kind"] == "config.updated" else None,
                             themes=ThemesVersion(version=r["subject"]) if r["kind"] == "themes.updated" else None,
-                            projects=projects.get(r["workspace_id"]) if r["kind"] == "project.updated" else None,
+                            projects=projects.get(r["workspace_id"]) if r["kind"] in PROJECTS else None,
                             channel_info=channels.get((r["workspace_id"], r["subject"]))
                             if r["kind"] in ("channel.updated", "channel.restored") else None,
                             member=members.get((r["workspace_id"], r["subject"])) if r["kind"] in MEMBERS else None,

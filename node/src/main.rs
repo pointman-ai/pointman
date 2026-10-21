@@ -12,6 +12,7 @@ mod claude;
 mod claude_logs;
 mod cli;
 mod clients;
+mod clientmanifest;
 mod clientspec;
 mod config;
 mod codex;
@@ -150,9 +151,12 @@ enum Cmd {
         logs: PathBuf,
         #[arg(long)]
         run: i64,
-        /// Its client, whose spec keeps it (clientspec.rs). None from a node before AGC-16 (runs.rs `keep`).
+        /// Its client, whose spec keeps it (clientspec.rs).
         #[arg(long)]
-        client: Option<String>,
+        client: String,
+        /// The extensions folder, for a client that's an extension (clientmanifest.rs).
+        #[arg(long)]
+        extensions: Option<PathBuf>,
         #[arg(last = true)]
         argv: Vec<String>,
     },
@@ -477,6 +481,9 @@ struct PostArgs {
     /// The project task it's about: its ref (PFE-12) or id, as post_message's task_id
     #[arg(long)]
     task: Option<String>,
+    /// Blocks drawn under the text (stats, tables, charts…), as post_message's blocks: a JSON file of them
+    #[arg(long, value_name = "FILE")]
+    blocks: Option<PathBuf>,
     /// Post as this token's member, not this machine
     #[arg(long)]
     token: Option<String>,
@@ -840,7 +847,14 @@ fn main() -> Result<()> {
         Cmd::Allow(a) => allow(a),
         Cmd::Post(a) => {
             let board = cli::board()?;
-            cli::post::run(&board.core(a.token.as_deref())?, &a.channel, &a.text, a.reply_to, a.task.as_deref())
+            cli::post::run(
+                &board.core(a.token.as_deref())?,
+                &a.channel,
+                &a.text,
+                a.reply_to,
+                a.task.as_deref(),
+                a.blocks.as_deref(),
+            )
         }
         Cmd::Health(a) => {
             let core = cli::board()?.as_person(cli::health::card(a.action, a.machine.as_deref()))?;
@@ -1047,8 +1061,8 @@ fn main() -> Result<()> {
                 event => std::process::exit(hooks::run(event, &socket)),
             }
         }
-        Cmd::RunKeep { logs, run, client, argv } => {
-            std::process::exit(runs::keep(&logs, run, client.as_deref(), &argv))
+        Cmd::RunKeep { logs, run, client, extensions, argv } => {
+            std::process::exit(runs::keep(&logs, run, &client, extensions.as_deref(), &argv))
         }
         Cmd::TermKeep {
             dir,
@@ -1123,6 +1137,7 @@ async fn run(a: RunArgs) -> Result<()> {
         }
     }
     let extensions_dir = config::extensions_dir(a.config.as_deref());
+    clientmanifest::set_dir(&extensions_dir); // the clients installed there as extensions
     // --direct-listen (tests) replaces agent.toml's port: an address, or off
     let (direct_listen, direct_port) = match a.direct_listen.as_deref() {
         Some("off") => (None, 0),

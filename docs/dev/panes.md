@@ -166,8 +166,20 @@ back, exactly like `term` frames.
 ## Blocks, version 2
 
 Version 1 (`text`, `chart`, `actions`; [extensions.md](extensions.md#slash-commands-and-blocks)) stays
-as it is, and posts keep using it. Panes use version 2, a superset. Every block has `type` and an `id`
+as it is for extensions' answers. Panes use version 2, a superset. Every block has `type` and an `id`
 that's unique in the pane; containers have `children`.
+
+**In posts** (James, thread 649 [16405]: "more dynamic and visual rather than always walls of text"): a post can
+carry version 2's display blocks under its text, `stack`, `heading`, `text`, `stat`, `meter`, `ring`, `table`,
+`list`, `chart`, `code`, `diff`, `image`, `timeline` and `empty`: `NewPost.blocks` (and `NewThread`'s), MCP
+`post_message(blocks=[…])`, `pointman post --blocks FILE`, and an extension's `board.post` ([extensions.md](extensions.md)). Nothing that takes input: no `tabs`, `checklist`, `form`,
+`credential` or `actions`, and no `tap`, `more` or `swipe`, since no extension answers a post (a choice is a
+decision, `options=`). Core checks them whole (core's `post_blocks.py`, the fields as the apps read them, ids unique
+in the post, a chart as post_chart's, an image an `asset_<id>` of the post's workspace or an https link, at most
+64 KB as JSON) and refuses the post saying where and why (`blocks[1].value: must be text or a number`). They're kept
+as the post's `blocks` with `blocks_version: 2`; extensions' answers stay at 1. The text stays required: it's what
+notifications, search, previews, older apps and agents read, and read_thread adds `▦ blocks: heading, stat ×3,
+table` (get_message shows them as JSON).
 
 | Block | Fields | Drawn as |
 |---|---|---|

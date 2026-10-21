@@ -158,6 +158,50 @@ fn post_about_a_task() {
 }
 
 #[test]
+fn post_with_blocks() {
+    // `--blocks FILE` sends its blocks with the post, as post_message's blocks (a list, or a pane's
+    // `{"blocks": [...]}`); core checks them and says where one's wrong. A file that isn't a list sends nothing.
+    let core = Core::start(vec![
+        (200, json!([{"id": 4, "name": "scene", "title": "#scene"}])),
+        (201, json!({"id": 44})),
+        (200, json!([{"id": 4, "name": "scene", "title": "#scene"}])),
+        (201, json!({"id": 45})),
+        (200, json!([{"id": 4, "name": "scene", "title": "#scene"}])),
+        (
+            400,
+            json!({"error": {"code": "invalid_request", "message": "blocks[0].label: missing: a stat block needs label (text)"}}),
+        ),
+    ]);
+    let dir = scratch("post-blocks", &core);
+    let stat = json!([{"type": "stat", "id": "t", "label": "Tests", "value": 1584, "tone": "good"}]);
+    let file = |name: &str, v: String| {
+        std::fs::write(dir.join(name), v).unwrap();
+        dir.join(name).to_string_lossy().into_owned()
+    };
+    let list = file("list.json", stat.to_string());
+    let pane = file("pane.json", json!({"blocks": stat}).to_string());
+    let bad = file("bad.json", json!([{"type": "stat", "id": "t", "value": 1}]).to_string());
+    let junk = file("junk.json", json!({"type": "stat"}).to_string());
+    let out = pointman(&dir, &["post", "#scene", "All green", "--blocks", &list, "--reply-to", "7"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(text(&out.stdout).trim(), "posted [44] in #scene");
+    let out = pointman(&dir, &["post", "#scene", "All green", "--blocks", &pane]);
+    assert_eq!(text(&out.stdout).trim(), "posted [45] in #scene", "{}", text(&out.stderr));
+    let out = pointman(&dir, &["post", "#scene", "All green", "--blocks", &bad]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("blocks[0].label: missing"), "{}", text(&out.stderr));
+    let out = pointman(&dir, &["post", "#scene", "All green", "--blocks", &junk]);
+    assert_eq!(out.status.code(), Some(1));
+    assert!(text(&out.stderr).contains("a JSON list of blocks"), "{}", text(&out.stderr));
+    let out = pointman(&dir, &["post", "#scene", "All green", "--blocks", "/nowhere/blocks.json"]);
+    assert!(text(&out.stderr).contains("--blocks /nowhere/blocks.json"), "{}", text(&out.stderr));
+    let got = core.got();
+    assert_eq!(got.len(), 6, "the junk and missing files sent nothing");
+    assert_eq!(got[1].body, json!({"body": "All green", "thread_id": 7, "blocks": stat}));
+    assert_eq!(got[3].body, json!({"body": "All green", "thread_id": null, "blocks": stat}));
+}
+
+#[test]
 fn says_what_core_refused() {
     let core = Core::start(vec![
         (200, json!([{"id": 3, "name": "general", "title": "#general"}])),
@@ -394,6 +438,54 @@ fn old_names_and_cores_commands_never_reach_python() {
         assert!(!ok && !said.contains("PYTHON") && said.contains("runs where core is"), "{own:?}: {said}");
     }
     std::fs::remove_dir_all(&dir).ok();
+}
+
+/// `pointman projects archive|restore KEY` (MB-537), the twins of `/projects archive|restore`: a POST as you, and
+/// core's refusal in its own words.
+#[test]
+fn projects_archive_and_restore_post_as_you() {
+    let me = json!({"workspaces": [{"id": "ws_1"}]});
+    let mb = |at: Value| json!({"key": "MB", "name": "Message Board", "source": "native", "archived_at": at});
+    let refused = "an agent can restore only a project it owns: MB's owner is @scene";
+    let core = Core::start(vec![
+        (200, me.clone()),
+        (200, mb(json!("2026-10-21T02:30:00.000Z"))),
+        (200, me.clone()),
+        (403, json!({"error": {"code": "forbidden", "message": refused}})),
+        (200, me),
+        (200, mb(Value::Null)),
+    ]);
+    let dir = scratch("projects-archive", &core);
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_pointman"))
+            .current_dir(&dir)
+            .args(args)
+            .env("POINTMAN_AGENT_CONFIG", dir.join("agent.toml"))
+            .env("POINTMAN_TOKEN", "person")
+            .env_remove("MB_AGENT_CONFIG")
+            .env_remove("MB_TOKEN")
+            .output()
+            .unwrap()
+    };
+    let out = run(&["projects", "archive", "mb"]);
+    assert!(out.status.success(), "{}", text(&out.stderr));
+    assert_eq!(
+        text(&out.stdout),
+        "Archived MB: it's out of the project lists, task search and auto mode, and still opens by its key. \
+         `pointman projects restore MB` brings it back.\n"
+    );
+    let out = run(&["projects", "restore", "MB"]);
+    assert!(!out.status.success() && text(&out.stderr).contains(refused), "{}", text(&out.stderr));
+    let out = run(&["projects", "restore", "MB"]);
+    assert_eq!(text(&out.stdout), "Restored MB: it's back in the project lists, task search and auto mode.\n");
+    let posts: Vec<(String, String)> =
+        core.got().into_iter().filter(|g| g.method == "POST").map(|g| (g.path, g.auth)).collect();
+    let want = |verb: &str| (format!("/v1/workspaces/ws_1/projects/MB/{verb}"), "Bearer person".to_string());
+    assert_eq!(posts, [want("archive"), want("restore"), want("restore")]);
+    // one key, no more and no less
+    let out = run(&["projects", "archive"]);
+    assert!(!out.status.success() && text(&out.stderr).contains("pointman projects archive KEY"));
+    std::fs::remove_dir_all(dir).ok();
 }
 
 /// `pointman projects check` (MB-379): each file through core's own parser with nothing saved

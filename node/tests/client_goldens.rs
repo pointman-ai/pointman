@@ -40,6 +40,16 @@ fn goldens() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/goldens/clients")
 }
 
+/// The stand-in, run by this test's own python3 by its whole path: the PATH the node gives a client may have none
+/// (NixOS's: irohnix, thread 16150 [16453]).
+fn stand_in() -> String {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let python = std::env::split_paths(&path).map(|d| d.join("python3")).find(|p| p.is_file());
+    let python = python.expect("python3 on the test's PATH, for the stand-in client");
+    let text = std::fs::read_to_string(goldens().join("fake_client.py")).unwrap();
+    text.replacen("#!/usr/bin/env python3", &format!("#!{}", python.display()), 1)
+}
+
 /// One case: a node with its own scratch folder, a stand-in `claude` and `codex` in its bin/, and a mock core.
 struct Case {
     dir: Scratch,
@@ -65,6 +75,8 @@ struct Setup<'a> {
     codex_home: Option<&'a str>,
     /// The node's own flags besides these tests'.
     flags: &'a [&'a str],
+    /// Clients that are extensions (AGC-17): each id, its extension.toml and its program, which the stand-in plays.
+    manifests: &'a [(&'a str, &'a str, &'a str)],
 }
 
 impl Case {
@@ -73,7 +85,7 @@ impl Case {
         for d in ["bin", "home/.codex", "agents", "work"] {
             std::fs::create_dir_all(dir.path(d)).unwrap();
         }
-        let fake = std::fs::read_to_string(goldens().join("fake_client.py")).unwrap();
+        let fake = stand_in();
         for name in ["claude", "codex"] {
             std::fs::write(dir.path(&format!("bin/{name}")), &fake).unwrap();
             std::fs::set_permissions(dir.path(&format!("bin/{name}")), std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -97,6 +109,14 @@ impl Case {
         if let Some(config) = s.codex_home {
             std::fs::write(dir.path("home/.codex/config.toml"), config).unwrap();
             std::fs::write(dir.path("home/.codex/auth.json"), r#"{"tokens": "never-real"}"#).unwrap();
+        }
+        for (id, manifest, program) in s.manifests {
+            let root = dir.path(&format!("extensions/{id}/0.1.0"));
+            std::fs::create_dir_all(&root).unwrap();
+            std::fs::write(root.join("extension.toml"), manifest).unwrap();
+            std::fs::write(dir.path(&format!("bin/{program}")), &fake).unwrap();
+            std::fs::set_permissions(dir.path(&format!("bin/{program}")), std::fs::Permissions::from_mode(0o755))
+                .unwrap();
         }
         if s.behaviours {
             for (id, behaviour, skill) in [
@@ -126,6 +146,8 @@ impl Case {
             ("CLAUDE_CONFIG_DIR", dir.path("home/.claude")),
         ];
         env.extend(API_KEYS.map(|k| (k, PathBuf::from("must-not-reach-a-client"))));
+        // a client that's an extension says its own (AGC-17's toy): only its runs go without it
+        env.push(("TOY_API_KEY", PathBuf::from("must-not-reach-toy")));
         let pairs: Vec<(&str, &Path)> = env.iter().map(|(k, v)| (*k, v.as_path())).collect();
         let text = |p: PathBuf| p.to_string_lossy().into_owned();
         let (allow, claude_json, agents) =
@@ -359,6 +381,7 @@ async fn claude_run_new_session() {
         behaviours: true,
         codex_home: None,
         flags: &[],
+        manifests: &[],
     })
     .await;
     let mut w = wake("scene", 5, "claude", &c.work(), (CLAUDE_NEW, "new"), "You are @scene. Relight the loft.");
@@ -399,6 +422,7 @@ async fn claude_run_resumed_to_its_limit() {
         behaviours: false,
         codex_home: None,
         flags: &[],
+        manifests: &[],
     })
     .await;
     let mut w = wake("scene", 6, "claude", &c.work(), (CLAUDE_RESUMED, "resume"), "-starts with a dash");
@@ -424,6 +448,7 @@ async fn codex_run_new_with_a_queued_post() {
         behaviours: true,
         codex_home: None,
         flags: &[],
+        manifests: &[],
     })
     .await;
     let mut w = wake("astra", 500, "codex", &c.work(), (CODEX_SESSION, "new"), "You are @astra. Read the thread.");
@@ -461,6 +486,7 @@ async fn codex_run_resumed_to_its_limit() {
             "model = \"o3\"\n\n[mcp_servers.theirs]\ncommand = \"t\"\n\n[mcp_servers.pointman]\ncommand = \"old-board\"\n",
         ),
         flags: &[],
+        manifests: &[],
     })
     .await;
     let home = c.dir.path("codex/astra");
@@ -488,6 +514,7 @@ async fn claude_resident_session_new() {
         behaviours: false,
         codex_home: None,
         flags: &["--wake-poll-ms", "150", "--shell", "/bin/sh"],
+        manifests: &[],
     })
     .await;
     let src = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/standin_claude.rs");
@@ -528,4 +555,151 @@ async fn claude_resident_session_new() {
     c.send(92, "agent.stop", json!({"handle": "scout"}));
     let stopped = c.report(92).await["status"].clone();
     c.check("claude-resident-new", json!({"wake": woke, "session": session, "mcp": mcp, "stop": stopped}));
+}
+
+/// A text client that ships as an extension (AGC-17): `toy`, all of it from its manifest's `[client]`.
+const TOY: &str = r#"[extension]
+id = "toy"
+name = "Toy CLI"
+version = "0.1.0"
+publisher = "aurelio"
+summary = "A stand-in coding client that prints its answer."
+
+[client]
+binaries = ["toy"]
+protocol = "text"
+home_env = "TOY_HOME"
+api_keys = ["TOY_API_KEY"]
+
+[client.install]
+from = "binary"
+url = "https://toy.example/{platform}/toy"
+sha256 = { darwin-arm64 = "6a9724d9b50a5f22b4816cded441b5a8d9ddae546191a5e5b7efa5a5e2ee26d5" }
+
+[client.sign_in]
+how = "toy login"
+check = ["whoami"]
+
+[client.run]
+args = ["run", "{permissions}", "{model}", "{add_dirs}", "{session}", "{instructions}", "--home={home}", "{prompt}"]
+model = ["--model", "{value}"]
+add_dir = ["--read", "{value}"]
+new_session = ["--session", "{value}"]
+resume = ["--continue", "{value}"]
+permissions = { auto = ["--yes"], plan = ["--plan"] }
+
+[client.mcp]
+via = "config-file"
+file = "mcp.json"
+key = "servers"
+rename = { headers = "http_headers" }
+drop = ["type"]
+
+[client.instructions]
+via = "flag"
+args = ["--system", "{value}"]
+
+[client.limits]
+words = ["(?i)toy quota spent"]
+"#;
+
+/// A client on Claude Code's stream-json that ships as an extension (AGC-17): `kin`.
+const KIN: &str = r#"[extension]
+id = "kin"
+name = "Kin Code"
+version = "0.1.0"
+publisher = "aurelio"
+summary = "A stand-in coding client that speaks Claude Code's stream-json."
+
+[client]
+binaries = ["kin"]
+protocol = "claude-stream"
+
+[client.install]
+from = "npm"
+package = "kin-code"
+
+[client.run]
+args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "{model}", "{session}", "{mcp}"]
+prompt = "stdin"
+model = ["--model", "{value}"]
+new_session = ["--session-id", "{value}"]
+resume = ["--resume", "{value}"]
+
+[client.mcp]
+via = "flag"
+args = ["--mcp-config", "{value}"]
+"#;
+
+/// A text client that's an extension (AGC-17): its command line from `run.args`, the node's permission mode, model,
+/// folders, session and guidance in its words, its own home with its MCP config, its API key kept out, its answer as
+/// what it printed, and its own words for its usage limit.
+#[tokio::test]
+async fn manifest_text_client_runs_as_its_manifest_says() {
+    let mut c = Case::start(Setup {
+        tag: "gold-toy",
+        handle: "toyer",
+        allow: "",
+        plan: &["toy-run", "toy-limit"],
+        behaviours: true,
+        codex_home: None,
+        flags: &[],
+        manifests: &[("toy", TOY, "toy")],
+    })
+    .await;
+    let mut w = wake("toyer", 900, "toy", &c.work(), (CLAUDE_NEW, "new"), "You are @toyer. Relight the loft.");
+    w["model"] = json!("toy-large");
+    w["mcp_records"] =
+        json!([{"name": "docs", "transport": "http", "url": "https://docs.example/mcp", "auth": "none"}]);
+    c.send(95, "agent.wake", w);
+    let woke = c.report(95).await;
+    let reports = c.run_reports(900, async |_: &Case, _| {}).await;
+    // core sends its records with every wake
+    let mut w = wake("toyer", 901, "toy", &c.work(), (CLAUDE_NEW, "resume"), "Carry on.");
+    w["mcp_records"] =
+        json!([{"name": "docs", "transport": "http", "url": "https://docs.example/mcp", "auth": "none"}]);
+    c.send(96, "agent.wake", w);
+    let again = c.report(96).await;
+    let limited = c.run_reports(901, async |_: &Case, _| {}).await;
+    let got = json!({"wake": woke, "reports": reports, "wake_again": again, "limited": limited, "calls": c.calls(),
+                     "inputs": c.inputs(), "home": c.files_in(&c.dir.path("homes/toy/toyer"))});
+    c.check("manifest-text", got);
+}
+
+/// A client on Claude Code's stream-json that's an extension (AGC-17): its command line from `run.args`, the node's
+/// MCP file by its flag, and its stream read as Claude Code's is, step for step.
+#[tokio::test]
+async fn manifest_claude_stream_client_runs_as_claude_code_reads() {
+    let mut c = Case::start(Setup {
+        tag: "gold-kin",
+        handle: "kinny",
+        allow: "",
+        plan: &["claude-run"],
+        behaviours: false,
+        codex_home: None,
+        flags: &[],
+        manifests: &[("kin", KIN, "kin")],
+    })
+    .await;
+    let mut w = wake("kinny", 910, "kin", &c.work(), (CLAUDE_NEW, "new"), "You are @kinny. Relight the loft.");
+    w["model"] = json!("kin-1");
+    w["mcp"] = json!("board");
+    c.send(97, "agent.wake", w);
+    let woke = c.report(97).await;
+    let reports = c
+        .run_reports(910, async |c: &Case, step| {
+            if step == 1 {
+                c.send(98, "agent.prompt", json!({"run_id": 910, "handle": "kinny", "text": "Also the sky."}));
+                assert_eq!(c.report(98).await["status"], "done");
+            }
+        })
+        .await;
+    // the same steps as Claude Code's run of the same stream
+    let claude: Value =
+        serde_json::from_str(&std::fs::read_to_string(goldens().join("claude-run-new.json")).unwrap()).unwrap();
+    let steps = |r: &[Value]| r.iter().filter(|r| r["status"].is_null()).cloned().collect::<Vec<_>>();
+    assert_eq!(steps(&reports), steps(claude["reports"].as_array().unwrap()));
+    let got = json!({"wake": woke, "reports": reports, "calls": c.calls(), "inputs": c.inputs(),
+                     "mcp": c.files_in(&c.dir.path("agents-mcp"))});
+    c.check("manifest-claude-stream", got);
 }

@@ -1877,6 +1877,8 @@ ALTER TABLE items ADD COLUMN IF NOT EXISTS ready_at double precision;
 -- when a task last landed in Todo, or had its needs or assignees changed there: auto mode announces it once that's
 -- COOLDOWN old (project_auto.py, MB-534); none on one already in Todo before, which counts as long settled
 ALTER TABLE items ADD COLUMN IF NOT EXISTS todo_at double precision;
+-- when a project was archived (projects.archive, MB-537): out of the lists, task search and auto mode, read by its key
+ALTER TABLE items ADD COLUMN IF NOT EXISTS archived_at double precision;
 CREATE INDEX IF NOT EXISTS items_thread ON items(thread_id) WHERE thread_id IS NOT NULL;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS why text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS body text;
@@ -1931,6 +1933,16 @@ CREATE OR REPLACE TRIGGER events_project_created AFTER INSERT ON items
     FOR EACH ROW WHEN (new.level = 'project') EXECUTE FUNCTION events_project();
 CREATE OR REPLACE TRIGGER events_project_deleted AFTER DELETE ON items
     FOR EACH ROW WHEN (old.level = 'project') EXECUTE FUNCTION events_project();
+-- a project archived or restored (MB-537): project.archived or project.restored, the project its subject
+CREATE OR REPLACE FUNCTION events_project_archived() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, kind, subject)
+    VALUES (mb_now(), new.workspace_id,
+            CASE WHEN new.archived_at IS NULL THEN 'project.restored' ELSE 'project.archived' END, new.id);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_project_archived AFTER UPDATE OF archived_at ON items
+    FOR EACH ROW WHEN (new.archived_at IS DISTINCT FROM old.archived_at) EXECUTE FUNCTION events_project_archived();
 
 -- words for search (words.py: BM25 over posts, items and memories), as MorpheusBench's retrievers.words makes
 -- them: lower case, each run of letters and digits joined by - _ or . kept whole and split into its parts,
@@ -2044,19 +2056,21 @@ CREATE OR REPLACE TRIGGER search_outbox_update AFTER UPDATE OF title, body, dele
 CREATE OR REPLACE TRIGGER search_outbox_delete AFTER DELETE ON messages
     FOR EACH ROW EXECUTE FUNCTION search_outbox_queue();
 
--- items' words (search.ranked): title and body
+-- items' words (search.ranked): ref, title and body, so a ref typed whole (AGC-16) finds its item (James, thread 9495
+-- [16492]: it found posts about AGC-16 but not the task)
 CREATE OR REPLACE FUNCTION mb_words_item() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     IF TG_OP = 'DELETE' THEN
         PERFORM mb_words_index('item', old.id, NULL);
     ELSE
-        PERFORM mb_words_index('item', new.id, new.title || ' ' || coalesce(new.body, ''));
+        PERFORM mb_words_index('item', new.id, coalesce(new.ref, '') || ' ' || new.title || ' ' || coalesce(new.body, ''));
     END IF;
     RETURN NULL;
 END $$;
 CREATE OR REPLACE TRIGGER words_item_insert AFTER INSERT ON items FOR EACH ROW EXECUTE FUNCTION mb_words_item();
-CREATE OR REPLACE TRIGGER words_item_update AFTER UPDATE OF title, body ON items
-    FOR EACH ROW WHEN (old.title IS DISTINCT FROM new.title OR old.body IS DISTINCT FROM new.body)
+CREATE OR REPLACE TRIGGER words_item_update AFTER UPDATE OF ref, title, body ON items
+    FOR EACH ROW WHEN (old.ref IS DISTINCT FROM new.ref OR old.title IS DISTINCT FROM new.title
+                       OR old.body IS DISTINCT FROM new.body)
     EXECUTE FUNCTION mb_words_item();
 CREATE OR REPLACE TRIGGER words_item_delete AFTER DELETE ON items FOR EACH ROW EXECUTE FUNCTION mb_words_item();
 
@@ -2166,7 +2180,7 @@ CREATE OR REPLACE FUNCTION mb_words_docs() RETURNS TABLE (kind text, id bigint, 
     SELECT 'post', m.id, coalesce(CASE WHEN m.thread_id IS NULL THEN m.title ELSE r.title END, '') || ' '
                          || coalesce(m.body, '')
         FROM messages m LEFT JOIN messages r ON r.id = m.thread_id WHERE m.deleted = 0
-    UNION ALL SELECT 'item', i.id, i.title || ' ' || coalesce(i.body, '') FROM items i
+    UNION ALL SELECT 'item', i.id, coalesce(i.ref, '') || ' ' || i.title || ' ' || coalesce(i.body, '') FROM items i
     UNION ALL SELECT CASE WHEN y.board = 1 THEN 'note' ELSE 'memory' END, y.id, mb_memory_words(y.id)
         FROM memories y WHERE y.deleted = 0
 $$;
@@ -2188,6 +2202,16 @@ END $$;
 DO $$ BEGIN
     IF NOT EXISTS (SELECT 1 FROM words_docs) THEN
         PERFORM mb_words_rebuild();
+    END IF;
+END $$;
+-- items indexed before their ref was in their words (16492) get it now, once: a few hundred items, a statement each
+DO $$ BEGIN
+    IF EXISTS (SELECT 1 FROM items i WHERE i.ref IS NOT NULL AND EXISTS (SELECT 1 FROM words_docs d WHERE d.kind = 'item')
+               AND (SELECT w FROM mb_words(i.ref) AS w LIMIT 1) IS NOT NULL     -- a ref with no word can never match
+               AND NOT EXISTS (SELECT 1 FROM words_terms t WHERE t.kind = 'item' AND t.doc_id = i.id
+                               AND t.term = (SELECT w FROM mb_words(i.ref) AS w LIMIT 1))) THEN
+        PERFORM mb_words_index('item', i.id, coalesce(i.ref, '') || ' ' || i.title || ' ' || coalesce(i.body, ''))
+        FROM items i;
     END IF;
 END $$;
 

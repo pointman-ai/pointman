@@ -6,7 +6,7 @@ profiles, which /spawn makes agents from), and some have a sign-in of their own.
 - **The workspace's list,** what Settings › Extensions shows: its catalogue (extensions from their own repos,
   extension_releases.py), core's GitHub (registry.py), the workspace's MCP servers (kind `mcp`,
   mcp_servers.py; James, thread 10562 [10780]), the coding clients agents run on (kind `client`: James, thread 10399
-  [10869]; each node installs one from npm itself), the nodes that run each, from the stream and from the Python
+  [10869]; each node installs one itself, from its maker), the nodes that run each, from the stream and from the Python
   nodes' heartbeats, where each is meant to be (`scope`, ext_scope.py), whether it's signed in, and what
   tells an app how to show a file (loupe, thread 868 [1763]).
 - **An MCP server** made, replaced or removed (PUT and DELETE …/extensions/{name}), and **grants**: an
@@ -202,7 +202,7 @@ def workspace_extensions(request: Request, c: sqlite3.Connection, w: Workspace, 
         else:
             state = "available" if not running else \
                 "needs_sign_in" if sign_in and not running & set(sign_in.machines) else "ready"
-        detail = {"server": m.mcp.url} if m.mcp else {"npm": m.client.npm} if m.client else {}
+        detail = {"server": m.mcp.url} if m.mcp else {"npm": m.client.npm} if m.client and m.client.npm else {}
         if m.links:                         # its links in posts, drawn as pills where it runs (649 [3299])
             detail["links"] = [x.model_dump() for x in m.links]
         if m.agent is not None:             # a profile: what an agent spawned from it is (apapps, 7431 [13379])
@@ -283,7 +283,8 @@ def extension_package(ext: str, request: Request, version: str | None = None,
     if got is None or ext in extension_releases.taken(getattr(request.app.state.ctx, "registry", None)):
         raise not_found("extension")
     if got.manifest.client is not None:
-        raise ApiError(400, "invalid_request", f"{ext} is a client: each node installs it from npm (`pm add {ext}`)")
+        raise ApiError(400, "invalid_request",
+                       f"{ext} is a client: each node installs it from its maker (`pm add {ext}`)")
     version = got.manifest.extension.version
     if got.manifest.binary:
         builds = got.source.get("builds") or {}         # none: kept as source before builds were
