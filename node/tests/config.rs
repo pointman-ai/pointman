@@ -180,7 +180,11 @@ fn extension_settings_from_the_command_line() {
     assert_eq!(ok(&["list", "node.extensions.demo.mode"]), "node.extensions.demo.mode = \"fast\"  (default)\n");
     assert_eq!(ok(&["list", "node.extensions"]), ok(&["list", "node.extensions.demo"]), "every one installed");
     // a path at any level (James, thread 5827 [6731]): `node` is this machine's; one nothing is under says so
-    assert_eq!(ok(&["list", "node"]), ok(&["list", "node.extensions"]));
+    assert_eq!(
+        ok(&["list", "node"]),
+        format!("node.keep_awake = false  (default)\n{}", ok(&["list", "node.extensions"])),
+        "node.toml's, then the extensions'"
+    );
     let (code, out, err) = pointman(&["list", "node.extensions.demo.mo"], None);
     assert!(code != 0 && out.is_empty() && err.contains("no setting under node.extensions.demo.mo"), "{out}{err}");
     let one = ok(&["list", "--default", "node.extensions.demo.mode"]);
@@ -531,4 +535,64 @@ fn config_on_a_device_or_a_group() {
     assert_eq!(puts().last().unwrap(), &json!({"version": 4, "values": {"app.panes.agents": null}, "on": "mobile"}));
     assert!(!dir.path("xdg/pointman/app.mobile.toml").exists());
     assert_eq!(ok(&["get", "--on", "macbook-pro-3", "app.keys.new.thread"]), "[\"ctrl+opt+cmd+i\"]  (app.desktop.toml)\n");
+}
+
+/// `pointman config … node.keep_awake` (MB-577): this machine's node.toml, read and written without core, which the
+/// node looks at every 2 s. HOME and XDG_CONFIG_HOME are the scratch folder.
+#[test]
+fn keep_awake_from_the_command_line() {
+    let dir = Scratch::new("awakecli");
+    std::fs::create_dir_all(dir.path("home")).unwrap();
+    let pointman = |args: &[&str]| {
+        let out = std::process::Command::new(env!("CARGO_BIN_EXE_pointman"))
+            .arg("config")
+            .args(args)
+            .env_clear()
+            .env("HOME", dir.path("home"))
+            .env("XDG_CONFIG_HOME", dir.path("xdg"))
+            .env("PATH", "/usr/bin:/bin")
+            .env("POINTMAN_AGENT_CONFIG", dir.path("agent.toml"))
+            .env("POINTMAN_AGENT_STATE", dir.path("state"))
+            .output()
+            .unwrap();
+        let text = |b: &[u8]| String::from_utf8_lossy(b).into_owned();
+        (out.status.code().unwrap_or(-1), text(&out.stdout), text(&out.stderr))
+    };
+    let ok = |args: &[&str]| {
+        let (code, out, err) = pointman(args);
+        assert_eq!(code, 0, "pointman config {args:?}: {out}{err}");
+        out
+    };
+    let file = dir.path("xdg/pointman/node.toml");
+
+    assert_eq!(ok(&["get", "node.keep_awake"]), "false\n", "no file: off");
+    assert_eq!(ok(&["list", "node.keep_awake"]), "node.keep_awake = false  (default)\n");
+    assert_eq!(ok(&["set", "node.keep_awake", "on"]), "node.keep_awake = true\n");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("\nkeep_awake = true\n"), "{text}");
+    assert_eq!(ok(&["get", "node.keep_awake"]), "true\n");
+    assert_eq!(ok(&["list", "node"]), "node.keep_awake = true\n", "no extensions here");
+    let docs = ok(&["list", "--docs", "node.keep_awake"]);
+    assert!(
+        docs.starts_with("# Keep this Mac from sleeping")
+            && docs.contains("#   takes:   true or false\n#   default: false\nnode.keep_awake = true\n"),
+        "{docs}"
+    );
+    assert_eq!(ok(&["list", "--default", "node.keep_awake"]), "node.keep_awake = false\n");
+    assert!(ok(&["list", "--default"]).contains("\nnode.keep_awake = false\n"), "every key's default has it");
+
+    let (code, _, err) = pointman(&["set", "node.keep_awake", "maybe"]);
+    assert!(code != 0 && err.contains("node.keep_awake takes true or false"), "{err}");
+    let (code, _, err) = pointman(&["set", "node.keep_awake", "true", "--on", "mobile"]);
+    assert!(code != 0 && err.contains("--on is for your app settings"), "{err}");
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "a refused set leaves the file");
+
+    assert_eq!(ok(&["unset", "node.keep_awake"]), "node.keep_awake = false (the default)\n");
+    assert!(std::fs::read_to_string(&file).unwrap().contains("\n# keep_awake = false\n"));
+    assert_eq!(ok(&["list", "node.keep_awake"]), "node.keep_awake = false  (default)\n");
+
+    // a typo in the file is said, not read as off
+    std::fs::write(&file, "keep_awak = true\n").unwrap();
+    let (code, _, err) = pointman(&["get", "node.keep_awake"]);
+    assert!(code != 0 && err.contains("unknown field `keep_awak`"), "{err}");
 }

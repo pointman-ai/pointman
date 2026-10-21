@@ -342,6 +342,23 @@ default = []
 doc = "MCP servers from your Claude Code config it gets too. `pointman agents grant` and `revoke`."
 source = "node/src/cli/setup.rs"
 
+# ------------------------------------------------------------------------------------------- node.toml
+
+[[group]]
+id = "node-toml"
+title = "node.toml"
+emoji = "🖥️"
+path = "`~/.config/pointman/node.toml` (`$XDG_CONFIG_HOME/pointman/node.toml` when that's set)"
+how = "`pointman config set node.<key>` and `unset` write it; edit it by hand"
+notes = "This machine's own settings, `node.*` on the command line (`pointman config list node`). The node looks at the file every 2 s, so a change takes effect without a restart. A key it doesn't know is an error, shown in node health."
+
+[[group.setting]]
+key = "keep_awake"
+type = "bool"
+default = false
+doc = "Keep this Mac from sleeping while it's idle, as `caffeinate -i` does, for as long as the node runs, so its jobs don't wait for it to wake (MB-577). The display still sleeps, and closing the lid still does. Node health shows `keeps this Mac awake` while it holds it. Only a Mac's node does it: elsewhere it does nothing, and says so."
+source = "node/src/awake.rs"
+
 # ------------------------------------------------------------------------------------------- environment
 
 [[group]]

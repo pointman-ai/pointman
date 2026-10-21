@@ -12,6 +12,9 @@
 //! `node.extensions.<id>.<key>` are this machine's: each extension's settings, in
 //! `~/.config/pointman/extensions/<id>/config.toml` (MB-383, extensions/settings.rs). They're read and
 //! written here, without core, and the node starts the extension again when its file changes.
+//!
+//! `node.keep_awake` is this machine's too, in `~/.config/pointman/node.toml` (MB-577, awake.rs): the node
+//! looks at the file every 2 s.
 
 use std::future::Future;
 use std::process::Command;
@@ -29,8 +32,8 @@ use crate::extensions::settings as ext;
 #[derive(Args)]
 #[command(after_help = "Settings are dotted keys: app.panes.terminal.on_exit. Your app settings follow you to every \
                         device; ~/.config/pointman/app.toml is a copy you can edit, and app.<on>.toml each group's \
-                        and device's (--on). node.extensions.<id>.<key> are this machine's, in \
-                        ~/.config/pointman/extensions/<id>/config.toml.")]
+                        and device's (--on). node.keep_awake is this machine's, in ~/.config/pointman/node.toml, \
+                        and node.extensions.<id>.<key> too, in ~/.config/pointman/extensions/<id>/config.toml.")]
 pub struct ConfigArgs {
     #[command(subcommand)]
     pub cmd: Option<ConfigCmd>,
@@ -48,7 +51,7 @@ pub enum ConfigCmd {
     /// Every setting and its value (bare `pointman config` too); --docs: what each does and the values it takes;
     /// --default: the defaults instead of yours
     List {
-        /// Only those under a path: app, app.panes, node, node.extensions.dailies, or one key
+        /// Only those under a path: app, app.panes, node, node.extensions.dailies, or one key (node.keep_awake)
         key: Option<String>,
         /// Each key with what it does and the values it takes above it (Ghostty's --docs)
         #[arg(long)]
@@ -192,8 +195,14 @@ pub fn run(a: ConfigArgs) -> Result<()> {
         ConfigCmd::List { key, .. } | ConfigCmd::Edit { key } => key.as_deref(),
         ConfigCmd::Get { key, .. } | ConfigCmd::Set { key, .. } | ConfigCmd::Unset { key } => Some(key.as_str()),
     };
-    // `node` is this machine's settings: so far, its extensions' (node.extensions)
-    let typed = typed.map(|t| if t.trim().trim_end_matches('.') == "node" { "node.extensions" } else { t });
+    // `node` is this machine's settings: node.toml's (node.keep_awake) and its extensions' (node.extensions)
+    let whole = typed.is_some_and(|t| t.trim().trim_end_matches('.') == "node");
+    if whole || typed.is_some_and(|t| node_keys().iter().any(|k| k.key == t.trim())) {
+        if on.is_some() {
+            bail!("--on is for your app settings: node.* are this machine's own");
+        }
+        return node_toml(&cmd, typed.map(str::trim).filter(|_| !whole));
+    }
     if let Some((id, key)) = typed.and_then(ext::split) {
         if on.is_some() {
             bail!("--on is for your app settings: node.extensions.* are this machine's own");
@@ -206,6 +215,7 @@ pub fn run(a: ConfigArgs) -> Result<()> {
             bail!("a key's default is the same on every device: list --default takes no --on");
         }
         let mut all = appconfig::all().to_vec();
+        all.extend(node_keys());
         all.extend(installed().iter().flat_map(ext::keys));
         print!("{}", found(defaults(&only(all, key.as_deref()), *docs), key.as_deref())?);
         return Ok(());
@@ -223,6 +233,11 @@ pub fn run(a: ConfigArgs) -> Result<()> {
             let app = values(&keys, &cfg, on.is_some());
             print!("{}", found(if docs { with_notes(&keys, &app) } else { app }, key.as_deref())?);
             if key.is_none() && on.is_none() {
+                // a node.toml that can't be read says so, and the rest goes on (as an extension's file)
+                match node_values(docs) {
+                    Ok(lines) => print!("{lines}"),
+                    Err(e) => eprintln!("node.{}: {e:#}", crate::awake::KEY),
+                }
                 every_local_value(docs);
             }
         }
@@ -281,6 +296,89 @@ fn only(keys: Vec<Key>, key: Option<&str>) -> Vec<Key> {
     keys.into_iter()
         .filter(|x| [k, with_scope.as_str()].iter().any(|p| x.key == *p || x.key.starts_with(&format!("{p}."))))
         .collect()
+}
+
+/// node.toml's keys (awake.rs): this machine's own, read and written here.
+fn node_keys() -> Vec<Key> {
+    vec![Key {
+        key: format!("node.{}", crate::awake::KEY),
+        kind: "bool".into(),
+        values: vec![],
+        default: Value::Bool(false),
+        doc: "Keep this Mac from sleeping while it's idle, as `caffeinate -i` does, for as long as the node runs, so \
+              its jobs don't wait for it to wake. The display still sleeps; closing the lid still does. Only a Mac's \
+              node does it."
+            .into(),
+        min: None,
+        max: None,
+    }]
+}
+
+/// `list` for node.toml: each key and its value, those left at their default saying so.
+fn node_values(docs: bool) -> Result<String> {
+    let file = crate::awake::path();
+    let on = crate::awake::read(&file).map_err(anyhow::Error::msg)?;
+    // set: a line of its own, not the commented-out default
+    let set = std::fs::read_to_string(&file).is_ok_and(|t| t.lines().any(|l| l.starts_with(crate::awake::KEY)));
+    let keys = node_keys();
+    let lines = format!("{} = {on}{}\n", keys[0].key, if set { "" } else { "  (default)" });
+    Ok(if docs { with_notes(&keys, &lines) } else { lines })
+}
+
+/// `node.keep_awake` (or `node`, every one of this machine's settings): node.toml, read and written here.
+fn node_toml(cmd: &ConfigCmd, key: Option<&str>) -> Result<()> {
+    let file = crate::awake::path();
+    let keys = node_keys();
+    match (cmd, key) {
+        (ConfigCmd::List { default: true, docs, .. }, _) => {
+            print!("{}", defaults(&only(keys, key), *docs));
+            if key.is_none() {
+                return local(cmd, "", None);
+            }
+        }
+        (ConfigCmd::List { json: true, .. }, _) => {
+            let on = crate::awake::read(&file).map_err(anyhow::Error::msg)?;
+            println!("{}", serde_json::to_string_pretty(&json!({ format!("node.{}", crate::awake::KEY): on }))?);
+        }
+        (ConfigCmd::List { docs, .. }, _) => {
+            print!("{}", node_values(*docs)?);
+            if key.is_none() {
+                return local(cmd, "", None);
+            }
+        }
+        (ConfigCmd::Get { docs, .. }, Some(_)) => {
+            let on = crate::awake::read(&file).map_err(anyhow::Error::msg)?;
+            if *docs {
+                print!("{}", notes(&keys[0], on));
+            }
+            println!("{on}");
+        }
+        (ConfigCmd::Set { value, .. }, Some(k)) => {
+            let on = match value.trim().to_ascii_lowercase().as_str() {
+                "true" | "on" | "yes" | "1" => true,
+                "false" | "off" | "no" | "0" => false,
+                _ => bail!("{k} takes true or false, not {value:?}"),
+            };
+            crate::awake::write(&file, Some(on)).map_err(anyhow::Error::msg)?;
+            println!("{k} = {on}");
+            if on && !cfg!(target_os = "macos") {
+                eprintln!("(only a Mac's node keeps its machine awake: on this one it does nothing)");
+            }
+        }
+        (ConfigCmd::Unset { .. }, Some(k)) => {
+            crate::awake::write(&file, None).map_err(anyhow::Error::msg)?;
+            println!("{k} = false (the default)");
+        }
+        (ConfigCmd::Edit { .. }, Some(k)) => {
+            bail!(
+                "edit takes node.extensions.<id>; {k} is a line in {}: `pointman config set {k} true`",
+                file.display()
+            )
+        }
+        // `get node`, `set node …`: as before, an extension's setting is what's missing
+        (_, None) => return local(cmd, "", None),
+    }
+    Ok(())
 }
 
 /// Every extension installed here that has settings.
