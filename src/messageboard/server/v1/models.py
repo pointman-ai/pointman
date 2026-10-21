@@ -1085,6 +1085,9 @@ class AgentOut(BaseModel):
     notes: str | None = Field(None, description="the workspace's notes for it (at most 4000 characters): its node "
                                                 "adds them after the persona, under \"Notes from your workspace\"; "
                                                 "an upgrade of its profile never touches them")
+    voice: str | None = Field(None, description="its voice in calls: the voice engine's id (Kokoro's, like af_heart); "
+                                                "null: none yet. No two agents in a workspace share one")
+    voice_speed: float = Field(1.0, description="how fast it speaks in calls, 0.5 to 2 (1: as the engine speaks)")
     source: str | None = Field(None, description="node: as its machine's wake.toml says | core: edited here | "
                                                  "none: not set up")
     wakes: bool = Field(False, description="a node wakes it when it's mentioned")
@@ -1209,6 +1212,12 @@ class AgentChanges(BaseModel):
                                                   "none")
     notes: str | None = Field(None, max_length=4000, description="the workspace's notes for it, added to its runs' "
                                                                 "prompts after its persona; \"\" or null for none")
+    voice: str | None = Field(None, min_length=1, max_length=32, pattern=agent_registry.VOICE.pattern,
+                              examples=["af_heart"], description="its voice in calls: the voice engine's id (a-z, 0-9 "
+                                                                 "and _); null for none. 409 when another agent in the "
+                                                                 "workspace has it")
+    voice_speed: float | None = Field(None, ge=agent_registry.VOICE_SPEEDS[0], le=agent_registry.VOICE_SPEEDS[1],
+                                      description="how fast it speaks, 0.5 to 2; null for 1")
 
 
 class AgentRegistration(BaseModel):

@@ -290,7 +290,7 @@ def test_notes_reach_the_wake_and_the_node_route(world):
     assert woke(w.node)["notes"] == "We ship on Fridays.\nAsk @kim before changing the icons."
     node = w.c.get("/v1/node/agents/ux2", params={"machine": "studio"}, headers=w.mac).json()
     assert node == {"handle": "ux2", "profile": "loupe", "notes": "We ship on Fridays.\nAsk @kim before changing the "
-                                                                  "icons."}
+                                                                  "icons.", "voice": None, "voice_speed": 1.0}
     # /agent sets them, lines and all, and with no text clears them
     r = agent_command(w, w.james, "/agent ux2 notes Use the brand colours.\nNever the old logo.")
     assert r.status_code == 201 and "has the workspace's notes now (42 characters)" in r.json()["text"], r.text

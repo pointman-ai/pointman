@@ -43,6 +43,14 @@ extension Components {
             internal var profile: Swift.String?
             /// - Remark: Generated from `#/components/schemas/AgentChanges/resident`.
             internal var resident: Swift.Bool?
+            /// its voice in calls: the voice engine's id (a-z, 0-9 and _); null for none. 409 when another agent in the workspace has it
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentChanges/voice`.
+            internal var voice: Swift.String?
+            /// how fast it speaks, 0.5 to 2; null for 1
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentChanges/voice_speed`.
+            internal var voiceSpeed: Swift.Double?
             /// Creates a new `AgentChanges`.
             ///
             /// - Parameters:
@@ -56,6 +64,8 @@ extension Components {
             ///   - permissions: Claude Code permission rules, the whole list; [] or null for none
             ///   - profile: an agent profile in the workspace's catalogue (its id); null for none
             ///   - resident:
+            ///   - voice: its voice in calls: the voice engine's id (a-z, 0-9 and _); null for none. 409 when another agent in the workspace has it
+            ///   - voiceSpeed: how fast it speaks, 0.5 to 2; null for 1
             internal init(
                 client: Swift.String? = nil,
                 folder: Swift.String? = nil,
@@ -66,7 +76,9 @@ extension Components {
                 notes: Swift.String? = nil,
                 permissions: [Swift.String]? = nil,
                 profile: Swift.String? = nil,
-                resident: Swift.Bool? = nil
+                resident: Swift.Bool? = nil,
+                voice: Swift.String? = nil,
+                voiceSpeed: Swift.Double? = nil
             ) {
                 self.client = client
                 self.folder = folder
@@ -78,6 +90,8 @@ extension Components {
                 self.permissions = permissions
                 self.profile = profile
                 self.resident = resident
+                self.voice = voice
+                self.voiceSpeed = voiceSpeed
             }
             internal enum CodingKeys: String, CodingKey {
                 case client
@@ -90,6 +104,8 @@ extension Components {
                 case permissions
                 case profile
                 case resident
+                case voice
+                case voiceSpeed = "voice_speed"
             }
             internal init(from decoder: any Swift.Decoder) throws {
                 let container = try decoder.container(keyedBy: CodingKeys.self)
@@ -133,6 +149,14 @@ extension Components {
                     Swift.Bool.self,
                     forKey: .resident
                 )
+                self.voice = try container.decodeIfPresent(
+                    Swift.String.self,
+                    forKey: .voice
+                )
+                self.voiceSpeed = try container.decodeIfPresent(
+                    Swift.Double.self,
+                    forKey: .voiceSpeed
+                )
                 try decoder.ensureNoAdditionalProperties(knownKeys: [
                     "client",
                     "folder",
@@ -143,7 +167,9 @@ extension Components {
                     "notes",
                     "permissions",
                     "profile",
-                    "resident"
+                    "resident",
+                    "voice",
+                    "voice_speed"
                 ])
             }
         }
@@ -246,6 +272,14 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/AgentOut/updated_by`.
             internal var updatedBy: Swift.String?
+            /// its voice in calls: the voice engine's id (Kokoro's, like af_heart); null: none yet. No two agents in a workspace share one
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentOut/voice`.
+            internal var voice: Swift.String?
+            /// how fast it speaks in calls, 0.5 to 2 (1: as the engine speaks)
+            ///
+            /// - Remark: Generated from `#/components/schemas/AgentOut/voice_speed`.
+            internal var voiceSpeed: Swift.Double?
             /// a node wakes it when it's mentioned
             ///
             /// - Remark: Generated from `#/components/schemas/AgentOut/wakes`.
@@ -272,6 +306,8 @@ extension Components {
             ///   - source: node: as its machine's wake.toml says | core: edited here | none: not set up
             ///   - updatedAt:
             ///   - updatedBy: who last edited it (handle); none when imported
+            ///   - voice: its voice in calls: the voice engine's id (Kokoro's, like af_heart); null: none yet. No two agents in a workspace share one
+            ///   - voiceSpeed: how fast it speaks in calls, 0.5 to 2 (1: as the engine speaks)
             ///   - wakes: a node wakes it when it's mentioned
             internal init(
                 behaviors: [Swift.String]? = nil,
@@ -293,6 +329,8 @@ extension Components {
                 source: Swift.String? = nil,
                 updatedAt: Swift.String? = nil,
                 updatedBy: Swift.String? = nil,
+                voice: Swift.String? = nil,
+                voiceSpeed: Swift.Double? = nil,
                 wakes: Swift.Bool? = nil
             ) {
                 self.behaviors = behaviors
@@ -314,6 +352,8 @@ extension Components {
                 self.source = source
                 self.updatedAt = updatedAt
                 self.updatedBy = updatedBy
+                self.voice = voice
+                self.voiceSpeed = voiceSpeed
                 self.wakes = wakes
             }
             internal enum CodingKeys: String, CodingKey {
@@ -336,6 +376,8 @@ extension Components {
                 case source
                 case updatedAt = "updated_at"
                 case updatedBy = "updated_by"
+                case voice
+                case voiceSpeed = "voice_speed"
                 case wakes
             }
         }

@@ -50,6 +50,24 @@
      "resident": {
       "title": "Resident",
       "type": "boolean"
+     },
+     "voice": {
+      "description": "its voice in calls: the voice engine's id (a-z, 0-9 and _); null for none. 409 when another agent in the workspace has it",
+      "examples": [
+       "af_heart"
+      ],
+      "maxLength": 32,
+      "minLength": 1,
+      "pattern": "^[a-z0-9_]{1,32}$",
+      "title": "Voice",
+      "type": "string"
+     },
+     "voice_speed": {
+      "description": "how fast it speaks, 0.5 to 2; null for 1",
+      "maximum": 2.0,
+      "minimum": 0.5,
+      "title": "Voice Speed",
+      "type": "number"
      }
     },
     "title": "AgentChanges",
@@ -189,6 +207,17 @@
       "description": "who last edited it (handle); none when imported",
       "title": "Updated By",
       "type": "string"
+     },
+     "voice": {
+      "description": "its voice in calls: the voice engine's id (Kokoro's, like af_heart); null: none yet. No two agents in a workspace share one",
+      "title": "Voice",
+      "type": "string"
+     },
+     "voice_speed": {
+      "default": 1.0,
+      "description": "how fast it speaks in calls, 0.5 to 2 (1: as the engine speaks)",
+      "title": "Voice Speed",
+      "type": "number"
      },
      "wakes": {
       "default": false,
@@ -12385,7 +12414,7 @@
     ]
    },
    "patch": {
-    "description": "Change an agent's settings: owners and admins, through an app; audited with what they were. A profile\nmust be an agent profile in the workspace's catalogue.",
+    "description": "Change an agent's settings: owners and admins, through an app; audited with what they were. A profile\nmust be an agent profile in the workspace's catalogue. `notes`, at most 4000 characters (\"\" or null clears\nthem), reach its next wake. `voice` is one agent's in a workspace: 409 naming the agent that has it.",
     "operationId": "editAgent",
     "parameters": [
      {

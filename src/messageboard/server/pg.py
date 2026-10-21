@@ -1618,6 +1618,11 @@ ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS profile text;
 ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS notes text;
 -- the profile version (`<profile>@<version>`) whose memory folder seeded its memories, once (spawning.ready)
 ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS memory_seed text;
+-- its voice in calls (VOICE-4): the voice engine's id for it (Kokoro's, like af_heart; null: none yet), one agent's
+-- in a workspace, and how fast it speaks
+ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS voice text;
+ALTER TABLE agent_settings ADD COLUMN IF NOT EXISTS voice_speed double precision NOT NULL DEFAULT 1;
+CREATE UNIQUE INDEX IF NOT EXISTS agent_settings_voice ON agent_settings(workspace_id, voice) WHERE voice IS NOT NULL;
 CREATE OR REPLACE FUNCTION events_agent() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO events (at, workspace_id, kind, subject) VALUES (mb_now(), new.workspace_id, 'agent.updated',
@@ -1635,7 +1640,8 @@ CREATE OR REPLACE TRIGGER events_agent_settings_changed AFTER UPDATE ON agent_se
                        OR new.limits IS DISTINCT FROM old.limits OR new.behaviors IS DISTINCT FROM old.behaviors
                        OR new.mcp_servers IS DISTINCT FROM old.mcp_servers
                        OR new.permissions IS DISTINCT FROM old.permissions
-                       OR new.profile IS DISTINCT FROM old.profile)
+                       OR new.profile IS DISTINCT FROM old.profile OR new.voice IS DISTINCT FROM old.voice
+                       OR new.voice_speed IS DISTINCT FROM old.voice_speed)
     EXECUTE FUNCTION events_agent();
 
 -- projects (projects.py): items, their people, relations and moves, sprints, milestones, kinds, teams
