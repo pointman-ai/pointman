@@ -321,10 +321,16 @@ def test_the_apps_search_has_the_tasks_a_ref_names(env):
     made = c.post(f"{base}/items", json={"level": "task", "title": "Herdr on Rust", "parent": "MB"}, headers=james)
     assert made.status_code == 201, made.text
     ref = made.json()["ref"]
+    other = c.post(f"{base}/items", json={"level": "task", "title": "Herdr docs", "parent": "MB"}, headers=james)
+    assert other.status_code == 201, other.text
     c.post(f"{base}/channels/{general}/threads", json={"title": "Talk", "text": f"{ref} is next"}, headers=james)
     got = c.get(f"{base}/search", params={"q": ref}, headers=james).json()
-    assert got["items"][0]["ref"] == ref and got["posts"][0]["text"] == f"{ref} is next"
-    assert [t["ref"] for t in c.get(f"{base}/search", params={"q": "herdr"}, headers=james).json()["items"]] == [ref]
+    # a ref typed whole: that task alone, not MB's other tasks (their refs share "mb"), nor the project
+    assert [t["ref"] for t in got["items"]] == [ref] and got["posts"][0]["text"] == f"{ref} is next"
+    # words: tasks, never a project
+    found = c.get(f"{base}/search", params={"q": "herdr"}, headers=james).json()["items"]
+    assert {t["ref"] for t in found} == {ref, other.json()["ref"]}
+    assert [t["level"] for t in c.get(f"{base}/search", params={"q": "mb"}, headers=james).json()["items"]] == ["task", "task"]
     assert c.get(f"{base}/search", params={"q": "nothing like it"}, headers=james).json()["items"] == []
 
 
