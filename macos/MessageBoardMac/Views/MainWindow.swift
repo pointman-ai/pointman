@@ -32,6 +32,7 @@ struct MainWindow: View {
             LetInSheet(id: $0.id).frame(minWidth: 420, minHeight: 260)
         }
         .sheet(item: Binding(get: { model.approvalAsked }, set: { model.approvalAsked = $0 })) { ApprovalSheet(asked: $0) }
+        .modifier(ArchiveConfirm())                       // "Archive MB?", from a project's menus or ⇧⌘A (MB-537)
         .overlay(alignment: .top) {
             if let notice = model.notice {
                 Text(notice).font(.callout.weight(.medium))
@@ -559,6 +560,8 @@ struct Sidebar: View {
     @State var undo: SidebarUndo?
     /// the row a dragged channel is over
     @State var dropTarget: SidebarRow?
+    /// Projects' Archived unfolded (MB-537): folded each time the app starts
+    @State var archivedOpen = false
 
     var channels: [Channel] { model.channels.filter { !$0.isDM } }
     var dms: [Channel] { model.channels.filter(\.isDM) }
@@ -578,6 +581,11 @@ struct Sidebar: View {
             focused = true
         }
         .onChange(of: focused) { _, now in nav.keys(in: .sidebar, now) }
+        .onChange(of: pointed, initial: true) { _, now in nav.sidebarProject = now?.project }   // the archive key's board
+        .onChange(of: rows) { _, now in                       // the row the keys were on went (a board archived, restored)
+            if let p = pointed, !now.contains(.panel(p)) { pointed = nil }
+            if let h = heading, !now.contains(.heading(h)) { heading = nil }
+        }
         .onKeyPress(phases: [.down, .repeat]) { sidebarKey($0) }
         .onChange(of: nav.sidebar) { _, _ in
             nav.search = ""
@@ -665,13 +673,23 @@ struct Sidebar: View {
                 }
             }
         case .projects:
-            if !model.projects.projects.isEmpty {
+            if hasProjects {
                 headingRow(.projects, "Projects")
                 if showsRoadmap {                     // every project's plan (MB-81), in a panel (2141 [16126])
                     panelRow(.roadmap) { Label("Roadmap", systemImage: "chart.bar.doc.horizontal") }
                 }
                 ForEach(shownProjects, id: \.id) { p in        // each opens its board in a panel (2141 [15646])
-                    panelRow(.project(p.ref ?? p.id)) { Label { Text(p.title) } icon: { ProjectKey(key: p.ref ?? "?", size: 18) } }
+                    let key = p.ref ?? p.id
+                    panelRow(.project(key)) { Label { Text(p.title) } icon: { ProjectKey(key: p.ref ?? "?", size: 18) } }
+                        .contextMenu {
+                            Button("Open") { openPanel(.project(key)) }
+                            Divider()
+                            Button("Archive Project…") { model.askArchive(key) }.disabled(!model.canArchive(key))
+                        }
+                }
+                if !archivedProjects.isEmpty {        // the archived boards, folded (MB-537)
+                    headingRow(.archived, "Archived", count: archivedProjects.count)
+                    ForEach(shownArchived) { p in archivedRow(p) }
                 }
             }
         case .board:
@@ -693,9 +711,28 @@ struct Sidebar: View {
         }
     }
 
+    /// An archived board (MB-537): when it went, quietly; Return or a click opens it read-only with Restore, the archive
+    /// key (⇧⌘A) or its menu restores it.
+    private func archivedRow(_ p: ConnectedProject) -> some View {
+        panelRow(.archived(p.key)) {
+            Label { Text(p.name).foregroundStyle(.secondary).lineLimit(1) } icon: { ProjectKey(key: p.key, size: 18).opacity(0.7) }
+            Spacer(minLength: 4)
+            Text(ProjectArchive.archived(p).replacingOccurrences(of: "Archived ", with: ""))
+                .font(.caption).foregroundStyle(.tertiary).lineLimit(1)
+        }
+        .padding(.leading, 14)
+        .help("\(ProjectArchive.archived(p)). \(Keys.shared.hint("Restore", "project.archive"))")
+        .accessibilityLabel("\(p.name), \(ProjectArchive.archived(p))")
+        .contextMenu {
+            Button("Open") { openPanel(.archived(p.key)) }
+            Divider()
+            Button("Restore Project") { Task { await model.restoreProject(p.key) } }.disabled(!model.canRestore(p.key))
+        }
+    }
+
     /// A section's or group's heading: a row the keys select, F or a click folds it, and a channel dropped on a group's
     /// goes into it (on Board's, out of every group).
-    @ViewBuilder private func headingRow(_ h: SidebarHeading, _ title: String, channels: [Channel] = []) -> some View {
+    @ViewBuilder private func headingRow(_ h: SidebarHeading, _ title: String, channels: [Channel] = [], count: Int? = nil) -> some View {
         let row = SidebarRow.heading(h)
         Group {
             if case .group(let name) = h, case .group(name)? = renaming?.target {
@@ -703,7 +740,7 @@ struct Sidebar: View {
                                    keep: { keepRename() }, cancel: { cancelRename() })
             } else {
                 SidebarHeadingRow(title: title, folded: isFolded(h), group: h.section == nil, channels: channels,
-                                  dropping: dropTarget == row) {
+                                  symbol: h == .archived ? "archivebox" : nil, count: count, dropping: dropTarget == row) {
                     heading = h
                     toggle(h)
                 }
@@ -723,7 +760,7 @@ struct Sidebar: View {
             Divider()
             Button("Delete Group") { deleteGroup(name) }
         }
-        if h == .board || h.section == nil {
+        if h != .projects && h != .archived {
             Divider()
             Button("New Group") { newGroup() }
         }

@@ -16,12 +16,21 @@ enum SidebarRow: Hashable {
 
 /// What the sidebar opens as a panel (James, thread 5179 [12954]): Inbox, Needs you, Machines or Telemetry in the one
 /// Inbox panel, the extensions manager in its own, and a project's board or the Roadmap in a Project panel (James,
-/// thread 2141 [15646], [16126]).
+/// thread 2141 [15646], [16126]); an archived board too, read-only (MB-537).
 enum SidebarPanel: Hashable {
     case list(PanelList)
     case extensions
     case project(String)
     case roadmap
+    case archived(String)
+
+    /// the board the archive key acts on with the keys on this row
+    var project: String? {
+        switch self {
+        case .project(let key), .archived(let key): key
+        default: nil
+        }
+    }
 }
 
 enum SidebarHeading: Hashable {
@@ -29,13 +38,15 @@ enum SidebarHeading: Hashable {
     case projects, board
     /// one of your groups, by its name
     case group(String)
+    /// the archived boards, under Projects (MB-537): folded each time the app starts
+    case archived
 
     /// the section it folds, for Projects and Board
     var section: SidebarLayout.Section? {
         switch self {
         case .projects: .projects
         case .board: .board
-        case .group: nil
+        case .group, .archived: nil
         }
     }
 }
@@ -76,6 +87,10 @@ struct SidebarHeadingRow: View {
     var group = false
     /// a folded group's channels, for its count
     var channels: [Channel] = []
+    /// its own symbol, for a heading that isn't a group of yours (Archived's box)
+    var symbol: String? = nil
+    /// how many it holds, said while it's folded, for one with no channels (the archived boards)
+    var count: Int? = nil
     /// the target of a channel being dragged here
     var dropping = false
     let toggle: () -> Void
@@ -84,10 +99,14 @@ struct SidebarHeadingRow: View {
         Button(action: toggle) {
             HStack(spacing: 6) {
                 if group {
-                    Image(systemName: folded ? "folder" : "folder.fill").foregroundStyle(.secondary).frame(width: 18)
+                    Image(systemName: symbol ?? (folded ? "folder" : "folder.fill")).foregroundStyle(.secondary).frame(width: 18)
                     Text(title).fontWeight(.medium).lineLimit(1)
                     Spacer(minLength: 4)
-                    if folded { CountBadge(unread: channels.reduce(0) { $0 + $1.unread }, mentions: channels.reduce(0) { $0 + $1.mentions }) }
+                    if folded, let count {
+                        Text("\(count)").font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                    } else if folded {
+                        CountBadge(unread: channels.reduce(0) { $0 + $1.unread }, mentions: channels.reduce(0) { $0 + $1.mentions })
+                    }
                     chevron
                 } else {
                     Text(title).font(.subheadline.weight(.semibold)).foregroundStyle(.secondary)
@@ -222,6 +241,12 @@ extension Sidebar {
 
     var showsRoadmap: Bool { !layout.isFolded(.projects) }
 
+    /// the archived boards under Projects' own heading, the latest first: its rows only while it's unfolded
+    var archivedProjects: [ConnectedProject] { layout.isFolded(.projects) ? [] : model.connectedProjects.archived }
+    var shownArchived: [ConnectedProject] { archivedOpen ? archivedProjects : [] }
+    /// Projects shows while there's a board, live or archived
+    var hasProjects: Bool { !model.projects.projects.isEmpty || !model.connectedProjects.archived.isEmpty }
+
     /// Board's groups and its plain list, as they show. Folded, a section or a group shows only the channel open
     /// (as Slack's sections do), so what's open is never out of sight.
     var channelBlocks: [SidebarBlock] {
@@ -253,8 +278,9 @@ extension Sidebar {
         case .usage: return [.panel(.list(.usage))]
         case .machines: return [.panel(.list(.machines))]
         case .projects:
-            guard !model.projects.projects.isEmpty else { return [] }
+            guard hasProjects else { return [] }
             return [.heading(.projects)] + (showsRoadmap ? [.panel(.roadmap)] : []) + shownProjects.map { .panel(.project($0.ref ?? $0.id)) }
+                + (archivedProjects.isEmpty ? [] : [.heading(.archived)]) + shownArchived.map { .panel(.archived($0.key)) }
         case .board:
             var out: [SidebarRow] = [.heading(.board)]
             for b in channelBlocks {
@@ -297,7 +323,7 @@ extension Sidebar {
         switch p {
         case .list(let list): nav.openList(list)
         case .extensions: nav.openExtensions()
-        case .project(let key): nav.show(project: key)
+        case .project(let key), .archived(let key): nav.show(project: key)
         case .roadmap: nav.showRoadmap()
         }
     }
@@ -309,12 +335,14 @@ extension Sidebar {
     }
 
     func isFolded(_ h: SidebarHeading) -> Bool {
+        if h == .archived { return !archivedOpen }
         if let s = h.section { return layout.isFolded(s) }
         if case .group(let name) = h, let i = layout.group(named: name) { return layout.groups[i].folded }
         return false
     }
 
     func toggle(_ h: SidebarHeading) {
+        if h == .archived { return archivedOpen.toggle() }
         arrange { l in
             if let s = h.section { l.toggle(s) } else if case .group(let name) = h { l.toggleGroup(name) }
         }
@@ -327,6 +355,7 @@ extension Sidebar {
         let h: SidebarHeading
         switch (pointed, nav.sidebar) {
         case (.project?, _), (.roadmap?, _): h = .projects
+        case (.archived?, _): h = .archived
         case (nil, .channel(let id)?) where channels.contains(where: { $0.id == id }):
             h = layout.group(of: id).map(SidebarHeading.group) ?? .board
         case (nil, .channel(let id)?) where dms.contains(where: { $0.id == id }): h = .board

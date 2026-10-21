@@ -32,6 +32,8 @@ struct GanttChart: View {
     var names: Bool = true
     /// zooming out past Quarter opens the Roadmap (not on the iPhone)
     var allowsRoadmap: Bool = true
+    /// why its bars can't be replanned now (an archived project, MB-537); nil: they can
+    var readOnly: String? = nil
     let open: (String) -> Void
     let failed: (String) -> Void
 
@@ -288,6 +290,7 @@ struct GanttChart: View {
     // MARK: replanning
 
     private func replan(_ id: String, _ end: ShownReplan.End, _ day: Date) {
+        if let readOnly { return failed(readOnly) }
         Task {
             guard let api = model.api, let ws = try? await model.workspaceID(BoardV1(api)) else { return }
             do {

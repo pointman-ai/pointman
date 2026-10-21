@@ -71,6 +71,8 @@ final class Navigator {
     var boardFocus = false
     /// The task card opening next should give its Posts the keys (T on a post, MB-526); the card sets it back.
     var cardKeys = false
+    /// The project row the sidebar's keys are on, live or archived: what the archive key acts on there (MB-537).
+    @ObservationIgnored var sidebarProject: String?
     /// The sidebar or the thread list while it has the keys; nil while neither has (a panel, or nothing).
     /// ⌥⌘← → go on from where they are (BoardSplitView).
     @ObservationIgnored private(set) var keysIn: WindowPart?

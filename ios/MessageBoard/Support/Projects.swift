@@ -76,6 +76,12 @@ final class ProjectsModel {
         loadedOnce = true
     }
 
+    /// A project archived (MB-537): out of the list at once, as core's lists leave it out. Its board stays loaded, so
+    /// a panel open on it still shows it, read-only.
+    func forget(project key: String) {
+        if projects.contains(where: { $0.ref == key }) { projects.removeAll { $0.ref == key } }
+    }
+
     /// A project's items in the manual order (epics and tasks; dropped ones are left out).
     func loadBoard(_ key: String, api: API, ws: String) async {
         do {

@@ -3539,6 +3539,10 @@ Task { @MainActor in
         await projectPanelShots(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "archive" {       // just these: KEYS_SMOKE_ONLY=archive
+        await archiveChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "video" {         // just these: KEYS_SMOKE_ONLY=video
         await videoChecks()
         await videoSoundChecks()
@@ -5327,6 +5331,7 @@ Task { @MainActor in
         await jumpChecks(model: model, nav: nav, window: window)
         await taskChecks(model: model, nav: nav, window: window)
         await cardClickChecks(model: model, nav: nav, window: window)       // a click on a card's words (CardClicks.swift)
+        await archiveChecks(model: model, nav: nav, window: window)         // archiving a board by keys (Archive.swift)
         await projectPanelShots(model: model)
         await vimCursorShots(model: model, nav: nav, window: window)        // last: it changes the theme
 

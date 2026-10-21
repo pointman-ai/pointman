@@ -103,7 +103,7 @@ enum TileTitles {
             return t["machine"]?.string.map { "Shell on \($0)" } ?? content.kind.title
         case .project:
             if content.roadmap == true { return content.label }
-            return content.project.map { model.connectedProjects.project($0)?.name ?? $0 } ?? content.kind.title
+            return content.project.map { model.connectedProjects.shown($0)?.name ?? $0 } ?? content.kind.title
         case .pane:
             let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
             return open?.title ?? content.pane?.raw["extension"]?.string?.capitalized ?? content.kind.title
@@ -126,7 +126,7 @@ extension TileTitles {
             let open = model.paneHub?.panes.values.first { $0.request == content.pane?.request() }
             if let video = open?.video { return video.line }        // direct or via relay, fps, age (docs/dev/video.md)
             return open?.machine
-        case .project: return content.project.flatMap { model.connectedProjects.project($0)?.ext }
+        case .project: return content.project.flatMap { model.connectedProjects.subtitle($0) }
         default: return nil
         }
     }

@@ -22,6 +22,14 @@ struct MacActions {
         return model.terminal
     }
 
+    /// the board the archive key is for (MB-537): the project row the sidebar's keys are on, else the focused panel's
+    /// project (not the Roadmap)
+    var archiveTarget: String? {
+        if nav.keysIn == .sidebar { return nav.sidebarProject }
+        guard let content = nav.panels.focusedPanel?.content, content.kind == .project, content.roadmap != true else { return nil }
+        return content.project
+    }
+
     /// Whether it can be done now: its menu item is on, and its other keys act.
     func can(_ id: String) -> Bool {
         let panels = nav.panels
@@ -42,6 +50,7 @@ struct MacActions {
         case "project.settings":                        // a project's board in the focused panel (not the Roadmap)
             guard let content = panels.focusedPanel?.content, content.kind == .project, let key = content.project else { return false }
             return model.connectedProjects.project(key)?.request == nil     // core's own board: an extension's has none
+        case "project.archive": return archiveTarget.map { model.canArchive($0) || model.canRestore($0) } ?? false
         default: return id.hasPrefix("thread.") ? nav.thread != nil : true
         }
     }
@@ -118,6 +127,9 @@ struct MacActions {
             nav.sidebar = .today
             model.todayStore.asked = id == "today.history" ? .history : .addTodo
         case "project.settings": post(.projectSettings)     // the board's own sheet (ProjectBoardView)
+        case "project.archive":                             // a live board asks first; an archived one comes back
+            guard let key = archiveTarget else { return false }
+            if model.canRestore(key) { Task { await model.restoreProject(key) } } else { model.askArchive(key) }
         // the window's own parts do these (MainWindow, ThreadListView): the sidebar, where the focus is, and
         // the thread or channel next to the open one
         case "view.sidebar", "focus.sidebar", "focus.threads",

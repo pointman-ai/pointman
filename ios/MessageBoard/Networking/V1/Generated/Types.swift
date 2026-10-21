@@ -860,7 +860,8 @@ internal protocol APIProtocol: Sendable {
     ///
     /// Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
     /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`;
-    /// `closed_since`. With `q`, the best matches first instead, in one page.
+    /// `closed_since`. With `q`, the best matches first instead, in one page. An archived project and its items
+    /// (MB-537) are listed only by its key: `project`, or `parent` under it.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/items`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/items/get(listItems)`.
@@ -1276,8 +1277,9 @@ internal protocol APIProtocol: Sendable {
     func settleDecision(_ input: Operations.SettleDecision.Input) async throws -> Operations.SettleDecision.Output
     /// List Projects
     ///
-    /// Every project here, with where its board comes from: core's own (`native`), or an extension's pane
-    /// (`{extension, open, target}`). The Project pane offers these.
+    /// Every live project here, with where its board comes from: core's own (`native`), or an extension's pane
+    /// (`{extension, open, target}`). The Project pane offers these. `archived`: every archived one instead, each
+    /// with when.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/projects`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/get(listProjects)`.
@@ -1312,6 +1314,23 @@ internal protocol APIProtocol: Sendable {
     /// - Remark: HTTP `DELETE /workspaces/{ws}/projects/{key}`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/delete(disconnectProject)`.
     func disconnectProject(_ input: Operations.DisconnectProject.Input) async throws -> Operations.DisconnectProject.Output
+    /// Archive Project
+    ///
+    /// Archive a project: it leaves the project lists, task search and auto mode (none of its items wakes anyone),
+    /// and stays as it is, read by its key, until it's restored. Any person in the workspace; an agent only one it
+    /// owns. 409 if it's archived already.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/projects/{key}/archive`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/archive/post(archiveProject)`.
+    func archiveProject(_ input: Operations.ArchiveProject.Input) async throws -> Operations.ArchiveProject.Output
+    /// Restore Project
+    ///
+    /// Bring an archived project back as it was: into the lists, task search and auto mode. Who may: as for
+    /// archiving. 409 if it isn't archived.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/projects/{key}/restore`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/restore/post(restoreProject)`.
+    func restoreProject(_ input: Operations.RestoreProject.Input) async throws -> Operations.RestoreProject.Output
     /// Get Project File
     ///
     /// The project's file (TOML) as it is now, keeping the comments and order of the last one applied.
@@ -3347,7 +3366,8 @@ extension APIProtocol {
     ///
     /// Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
     /// (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`;
-    /// `closed_since`. With `q`, the best matches first instead, in one page.
+    /// `closed_since`. With `q`, the best matches first instead, in one page. An archived project and its items
+    /// (MB-537) are listed only by its key: `project`, or `parent` under it.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/items`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/items/get(listItems)`.
@@ -4243,17 +4263,20 @@ extension APIProtocol {
     }
     /// List Projects
     ///
-    /// Every project here, with where its board comes from: core's own (`native`), or an extension's pane
-    /// (`{extension, open, target}`). The Project pane offers these.
+    /// Every live project here, with where its board comes from: core's own (`native`), or an extension's pane
+    /// (`{extension, open, target}`). The Project pane offers these. `archived`: every archived one instead, each
+    /// with when.
     ///
     /// - Remark: HTTP `GET /workspaces/{ws}/projects`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/get(listProjects)`.
     internal func listProjects(
         path: Operations.ListProjects.Input.Path,
+        query: Operations.ListProjects.Input.Query = .init(),
         headers: Operations.ListProjects.Input.Headers = .init()
     ) async throws -> Operations.ListProjects.Output {
         try await listProjects(Operations.ListProjects.Input(
             path: path,
+            query: query,
             headers: headers
         ))
     }
@@ -4321,6 +4344,39 @@ extension APIProtocol {
         headers: Operations.DisconnectProject.Input.Headers = .init()
     ) async throws -> Operations.DisconnectProject.Output {
         try await disconnectProject(Operations.DisconnectProject.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Archive Project
+    ///
+    /// Archive a project: it leaves the project lists, task search and auto mode (none of its items wakes anyone),
+    /// and stays as it is, read by its key, until it's restored. Any person in the workspace; an agent only one it
+    /// owns. 409 if it's archived already.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/projects/{key}/archive`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/archive/post(archiveProject)`.
+    internal func archiveProject(
+        path: Operations.ArchiveProject.Input.Path,
+        headers: Operations.ArchiveProject.Input.Headers = .init()
+    ) async throws -> Operations.ArchiveProject.Output {
+        try await archiveProject(Operations.ArchiveProject.Input(
+            path: path,
+            headers: headers
+        ))
+    }
+    /// Restore Project
+    ///
+    /// Bring an archived project back as it was: into the lists, task search and auto mode. Who may: as for
+    /// archiving. 409 if it isn't archived.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/projects/{key}/restore`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/projects/{key}/restore/post(restoreProject)`.
+    internal func restoreProject(
+        path: Operations.RestoreProject.Input.Path,
+        headers: Operations.RestoreProject.Input.Headers = .init()
+    ) async throws -> Operations.RestoreProject.Output {
+        try await restoreProject(Operations.RestoreProject.Input(
             path: path,
             headers: headers
         ))

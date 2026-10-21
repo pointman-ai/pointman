@@ -73,8 +73,11 @@ struct ProjectBoardView: View {
     /// the project on screen: the one zoomed into, else the one this opened on
     private var key: String { scope.project ?? home ?? projects.projects.first?.ref ?? "" }
 
-    /// the kanban's source: this project's cards, its moves through core
-    private var board: CoreBoard { CoreBoard(projects: projects, key: key, opens: listed, drops: drop) }
+    /// the kanban's source: this project's cards, its moves through core (none while it's archived)
+    private var board: CoreBoard { CoreBoard(projects: projects, key: key, opens: listed, drops: drop, readOnly: archived != nil) }
+
+    /// the project on screen, archived (MB-537): read-only, with its banner and Restore
+    private var archived: ConnectedProject? { scope == .roadmap ? nil : model.connectedProjects.archivedProject(key) }
 
     private var wide: Bool {
         #if os(iOS)
@@ -120,10 +123,13 @@ struct ProjectBoardView: View {
         .background { SkyBackground() }
         #if os(iOS)
         .safeAreaInset(edge: .top, spacing: 0) {
-            // narrower than the Timeline's pickers (an upright iPad's tile): they run off the right, the board kept in place
-            pickers.padding(.horizontal, Space.l).padding(.vertical, Space.xs)
-                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                .clipped()
+            VStack(alignment: .leading, spacing: Space.xs) {
+                // narrower than the Timeline's pickers (an upright iPad's tile): they run off the right, the board kept in place
+                pickers.padding(.horizontal, Space.l).padding(.vertical, Space.xs)
+                    .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                    .clipped()
+                if let archived { ArchivedBanner(project: archived).padding(.horizontal, Space.l).padding(.bottom, Space.xs) }
+            }
         }
         .toolbar(phone && !upright && view == .timeline ? .hidden : .automatic, for: .tabBar)   // sideways, the rows need the height
         #else
@@ -136,12 +142,14 @@ struct ProjectBoardView: View {
                         Text(title).font(.title2.bold()).lineLimit(1).neonGlow(.titles)
                     }
                     pickers.labelsHidden()
+                    if let archived { ArchivedBanner(project: archived) }
                 }
                 // a panel narrower than the Timeline's pickers: they run off its right edge, the name and the board kept
                 // where they are (wider than its room, the header was centred, cut off on the left: 2141 [16126])
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .clipped()
                 .padding(.horizontal, Space.l).padding(.vertical, Space.xs)
+                .contextMenu { if scope != .roadmap { archiveItem } }     // a lone panel has no strip with its menu
             }
         }
         .toolbar { if !inPane { ToolbarItemGroup(placement: .primaryAction) { pickers } } }
@@ -149,7 +157,9 @@ struct ProjectBoardView: View {
         .navigationTitle(title)
         .sheet(isPresented: $settings) { ProjectSettingsView(key: key) }
         #if os(macOS)
-        .onReceive(NotificationCenter.default.publisher(for: .projectSettings)) { _ in if inPane, panelFocused, scope != .roadmap { settings = true } }
+        .onReceive(NotificationCenter.default.publisher(for: .projectSettings)) { _ in
+            if inPane, panelFocused, scope != .roadmap, archived == nil { settings = true }
+        }
         #endif
         .task { await load() }
         .task(id: scope == .roadmap && view == .timeline) { if scope == .roadmap && view == .timeline { await loadRoadmap() } }
@@ -163,7 +173,7 @@ struct ProjectBoardView: View {
 
     private var title: String {
         if view == .timeline && scope == .roadmap { return "Roadmap" }
-        return projects.projects.first { $0.ref == key }?.title ?? key
+        return projects.projects.first { $0.ref == key }?.title ?? archived?.name ?? key
     }
 
     // MARK: the Gantt view
@@ -174,7 +184,7 @@ struct ProjectBoardView: View {
             GanttSchedule(key: key, open: listed)
         } else {
             GanttChart(scope: $scope, days: $days, home: home, names: wide && !phone, allowsRoadmap: !phone,
-                       open: openRow, failed: { failed = $0 })
+                       readOnly: archived.map { ArchivedBanner.unchanged($0) }, open: openRow, failed: { failed = $0 })
         }
     }
 
@@ -235,7 +245,7 @@ struct ProjectBoardView: View {
                     }
                 #endif
             }
-            if scope != .roadmap {
+            if scope != .roadmap && archived == nil {
                 Button { settings = true } label: { Label("Project Settings", systemImage: "gearshape") }
                     .labelStyle(.iconOnly)
                     .accessibilityIdentifier("project-settings")
@@ -245,6 +255,17 @@ struct ProjectBoardView: View {
             }
         }
     }
+
+    #if os(macOS)
+    /// Archive…, or Restore on an archived board (MB-537), as the panel's own menu has it
+    @ViewBuilder private var archiveItem: some View {
+        if model.canRestore(key) {
+            Button("Restore Project") { Task { await model.restoreProject(key) } }
+        } else {
+            Button("Archive Project…") { model.askArchive(key) }.disabled(!model.canArchive(key))
+        }
+    }
+    #endif
 
     private var viewPick: Binding<ProjectView> {
         Binding(get: { view }, set: { now in
@@ -281,7 +302,7 @@ struct ProjectBoardView: View {
 
     /// A drop: a card from another column moves there; on a card, it also goes just before it.
     private func drop(_ ids: [String], on column: ProjectColumn, before other: String? = nil) -> Bool {
-        guard let id = ids.first, id != other, let item = projects.items[id] else { return false }
+        guard archived == nil, let id = ids.first, id != other, let item = projects.items[id] else { return false }
         Task {
             guard let (api, ws) = await session() else { return }
             do {
@@ -407,6 +428,8 @@ struct CoreBoard: BoardSource {
     let opens: (String) -> Void
     /// a drop, made through core (ProjectBoardView's `drop`)
     let drops: ([String], ProjectColumn, String?) -> Bool
+    /// archived (MB-537): its cards stay where they are until it's restored
+    var readOnly = false
 
     /// Triage shows only while something's in it; dropped items never do.
     var columns: [ProjectColumn] {
@@ -421,13 +444,13 @@ struct CoreBoard: BoardSource {
 
     func state(of item: BoardV1.Item) -> String? { nil }
     func link(for item: BoardV1.Item) -> (title: String, url: URL)? { nil }
-    var takesInput: Bool { true }
+    var takesInput: Bool { !readOnly }
     var motion: Animation? { nil }
 
-    func drop(_ id: String, on column: ProjectColumn, before other: String?) -> Bool { drops([id], column, other) }
+    func drop(_ id: String, on column: ProjectColumn, before other: String?) -> Bool { !readOnly && drops([id], column, other) }
 
     func move(_ id: String, to target: BoardTarget) {
-        if let column = ProjectColumn(rawValue: target.to) { _ = drops([id], column, nil) }
+        if !readOnly, let column = ProjectColumn(rawValue: target.to) { _ = drops([id], column, nil) }
     }
 
     func open(_ id: String) { opens(id) }
@@ -602,7 +625,7 @@ struct KanbanView<Source: BoardSource>: View {
                     .accessibilityActions { moveActions(item) }
             }
             if cards.isEmpty {
-                Text(column == .done ? "Nothing done yet" : "Drop a card here")
+                Text(column == .done ? "Nothing done yet" : source.takesInput ? "Drop a card here" : "Nothing here")
                     .font(.subheadline).foregroundStyle(.tertiary)
                     .frame(maxWidth: .infinity, minHeight: 64)
                     .overlay(RoundedRectangle(cornerRadius: Radius.card).strokeBorder(style: StrokeStyle(lineWidth: 1, dash: [4, 4])).foregroundStyle(.quaternary))

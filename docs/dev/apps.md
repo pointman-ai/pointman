@@ -183,8 +183,21 @@ Each screen below names the endpoints it calls; [REST API](api.md) is the full r
 | Machines | Machines tab (what's wrong, each machine) → the Mac: `MacView`, `FileBrowserView`, `RequestsView` | sidebar → Machines: an Inbox panel showing `MachinesListView`; and the sidebar footer |
 | Telemetry | Machines → Telemetry | sidebar → Telemetry: an Inbox panel showing `TelemetryView` |
 | Extensions | Settings, the + menu's panes | sidebar → Extensions, or ⇧⌘X: the Extensions panel, typing into its search |
+| Archived projects (MB-537) | Projects: long-press a board → Archive Project…; its folded Archived section, each board with when it was archived and Restore | the sidebar's Projects: a row's menu, the panel's ⋯ or the board's header → Archive Project…, or ⇧⌘A (`project.archive`) on the focused board or the sidebar's row; Archived under Projects, folded each launch |
 | Profiles | `ProfileView` (shared) | `ProfileView` (shared) |
 | Settings | `SettingsView` sheet (gear) | `SettingsView` (⌘,) |
+
+### Archived projects
+
+James, thread 2141 [16315], [16335] (MB-537; core's half in docs/dev/projects.md). Archive Project… asks once
+("Archive MB? It leaves the project lists, task search and auto mode until you restore it.", `ArchiveConfirm` on
+each app's root), then `POST …/projects/{key}/archive`: the board leaves the lists at once (`ConnectedProjects.archive`,
+`ProjectsModel.forget(project:)`). Archived boards come from `GET …/projects?archived=true`, read at launch, on
+Projects' refresh and on `project.archived` / `project.restored`. An archived board opened by its key (an old link, a
+panel left on it) shows `ArchivedBanner` ("Archived 21 Oct · read-only", Restore) and takes no moves or replans. Core's
+refusals show in its words (an agent on a board it doesn't own). An older core answers 404 "Not Found", or lists live
+boards for `archived=true` (no `archived_at`): the menus leave Archive out for an hour (`ProjectArchive.missing`). The
+calls are plain requests on `ConnectedProjects.wire`, which tests point at a stand-in core.
 
 ### Board and channels
 

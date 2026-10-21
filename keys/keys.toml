@@ -223,6 +223,13 @@ keys = ["cmd+i"]
 doc = "Open the settings of the project whose board is open: Auto mode, which tells a task's agent when its blockers are done"
 on = ["mac"]
 
+[[action]]
+id = "project.archive"
+name = "Archive or Restore Project"
+keys = ["shift+cmd+a"]
+doc = "Archive the project whose board is open, or whose row the sidebar is on, after asking: it leaves the project lists, task search and auto mode, and stays readable by its key. On an archived one, restore it"
+on = ["mac"]
+
 # Go
 
 [[action]]

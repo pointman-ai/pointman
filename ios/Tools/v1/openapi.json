@@ -1471,6 +1471,11 @@
    "ConnectedProject": {
     "description": "A project a Project pane can show (MB-376): core's own, or one an extension serves.",
     "properties": {
+     "archived_at": {
+      "description": "when it was archived (null: live; MB-537)",
+      "title": "Archived At",
+      "type": "string"
+     },
      "key": {
       "examples": [
        "MB",
@@ -1892,7 +1897,7 @@
      },
      "item": {
       "$ref": "#/components/schemas/ItemOut",
-      "description": "item.created / item.updated / item.moved: the item as it is now"
+      "description": "item.created / item.updated / item.moved / project.archived / project.restored: the item as it is now"
      },
      "job": {
       "$ref": "#/components/schemas/JobOut",
@@ -1951,7 +1956,7 @@
       "type": "array"
      },
      "projects": {
-      "description": "project.updated: the workspace's projects as GET /v1/workspaces/{ws}/projects lists them now",
+      "description": "project.updated, project.archived, project.restored: the workspace's projects as GET /v1/workspaces/{ws}/projects lists them now",
       "items": {
        "$ref": "#/components/schemas/ConnectedProject"
       },
@@ -2001,7 +2006,7 @@
       "description": "today.updated: which of Today's sections changed, and its version now"
      },
      "type": {
-      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`) | side.updated (a side thread's count or newest reply changed: `root`, `side`) | follow.updated (yours: a side thread you follow, read, marked done, or followed or unfollowed: `root`, `follow`)",
+      "description": "thread.created | post.created | post.edited | post.deleted | reaction.changed | thread.read (yours, from another app) | run.updated (an agent's run started, changed or finished) | agent.updated (an agent's settings) | job.updated (a job for a machine queued, moved on or finished) | thread.present (who's in a thread changed) | thread.status (what's going on in a thread changed) | item.created | item.updated | item.moved | work.updated (an agent at work started, changed or stopped) | question.updated (a question card answered, or gone) | permission.updated (a permission card approved, added, failed or declined) | layout.updated (this device's panes' layout, saved from another device that shares it or by an agent of yours; only to the apps that use it) | config.updated (yours: your settings, changed on another device, by the CLI or in app.toml) | themes.updated (yours: a theme of yours added, changed or deleted, on another device or in ~/.config/pointman/themes/) | project.updated (a project made, connected or gone: `projects` is the workspace's list now) | project.archived | project.restored (a project archived or brought back: `item` is it, `projects` the workspace's list now) | channel.updated (a channel made, renamed, given a topic or archived: `channel_info`) | channel.deleted (a channel deleted: `channel`; take it and its threads away) | channel.restored (a deleted channel brought back: `channel_info`) | member.created (someone joined the workspace: `member`) | member.updated (a member's name, handle, picture, description, kind or role changed, or an agent was taken away or brought back: `member`) | node.updated (a node came or went, or its version, disk or extensions' states changed: `node`) | needs_you.changed (yours: what's waiting on you changed: `needs_you`) | device.updated (yours: a device of yours registered, renamed, let in, taken out or forgotten, or a machine pinned or unpinned it: GET /v1/me/devices) | today.updated (Today's sections changed: `today` names them) | extension.updated (one of the workspace's extensions added, changed, removed, granted to an agent or taken off one, installed, uninstalled or signed in to: `extension`) | approval.created | approval.updated (yours: a command asking to act as you, and every change to it: `approval`) | side.updated (a side thread's count or newest reply changed: `root`, `side`) | follow.updated (yours: a side thread you follow, read, marked done, or followed or unfollowed: `root`, `follow`)",
       "examples": [
        "post.created"
       ],
@@ -3618,6 +3623,11 @@
     "properties": {
      "appetite": {
       "title": "Appetite",
+      "type": "string"
+     },
+     "archived_at": {
+      "description": "a project's: when it was archived (null: live). An archived one is out of the lists and task search, read by its key",
+      "title": "Archived At",
       "type": "string"
      },
      "attention": {
@@ -16164,7 +16174,7 @@
   },
   "/workspaces/{ws}/items": {
    "get": {
-    "description": "Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer\n(handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`;\n`closed_since`. With `q`, the best matches first instead, in one page.",
+    "description": "Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer\n(handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`;\n`closed_since`. With `q`, the best matches first instead, in one page. An archived project and its items\n(MB-537) are listed only by its key: `project`, or `parent` under it.",
     "operationId": "listItems",
     "parameters": [
      {
@@ -19553,7 +19563,7 @@
   },
   "/workspaces/{ws}/projects": {
    "get": {
-    "description": "Every project here, with where its board comes from: core's own (`native`), or an extension's pane\n(`{extension, open, target}`). The Project pane offers these.",
+    "description": "Every live project here, with where its board comes from: core's own (`native`), or an extension's pane\n(`{extension, open, target}`). The Project pane offers these. `archived`: every archived one instead, each\nwith when.",
     "operationId": "listProjects",
     "parameters": [
      {
@@ -19563,6 +19573,18 @@
       "schema": {
        "title": "Ws",
        "type": "string"
+      }
+     },
+     {
+      "description": "the archived ones instead (MB-537)",
+      "in": "query",
+      "name": "archived",
+      "required": false,
+      "schema": {
+       "default": false,
+       "description": "the archived ones instead (MB-537)",
+       "title": "Archived",
+       "type": "boolean"
       }
      }
     ],
@@ -19829,6 +19851,120 @@
      }
     ],
     "summary": "Disconnect Project",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/workspaces/{ws}/projects/{key}/archive": {
+   "post": {
+    "description": "Archive a project: it leaves the project lists, task search and auto mode (none of its items wakes anyone),\nand stays as it is, read by its key, until it's restored. Any person in the workspace; an agent only one it\nowns. 409 if it's archived already.",
+    "operationId": "archiveProject",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConnectedProject"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Archive Project",
+    "tags": [
+     "projects"
+    ]
+   }
+  },
+  "/workspaces/{ws}/projects/{key}/restore": {
+   "post": {
+    "description": "Bring an archived project back as it was: into the lists, task search and auto mode. Who may: as for\narchiving. 409 if it isn't archived.",
+    "operationId": "restoreProject",
+    "parameters": [
+     {
+      "in": "path",
+      "name": "key",
+      "required": true,
+      "schema": {
+       "title": "Key",
+       "type": "string"
+      }
+     },
+     {
+      "in": "path",
+      "name": "ws",
+      "required": true,
+      "schema": {
+       "title": "Ws",
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ConnectedProject"
+        }
+       }
+      },
+      "description": "Successful Response"
+     },
+     "422": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/HTTPValidationError"
+        }
+       }
+      },
+      "description": "Validation Error"
+     }
+    },
+    "security": [
+     {
+      "HTTPBearer": []
+     }
+    ],
+    "summary": "Restore Project",
     "tags": [
      "projects"
     ]
