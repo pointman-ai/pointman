@@ -29,6 +29,9 @@ struct ProjectItemView: View {
     @Environment(Navigator.self) private var nav: Navigator?
     /// opened by T on a post (Navigator.cardKeys): its Posts take the keys
     @State private var postsKeys = false
+    @Environment(\.panelFocused) private var panelFocused
+    /// beside its board in a Project panel, whose selected card the task keys follow instead
+    @Environment(\.besideBoard) private var besideBoard
     #endif
 
     /// `id` is its id, or its ref when a link opened it (`pointman://item/MB-12`, a post's task chip)
@@ -45,7 +48,9 @@ struct ProjectItemView: View {
 
     var body: some View {
         Group {
-            if let item {
+            if model.projects.deleted.contains(key) {
+                deletedNote
+            } else if let item {
                 if let n = Self.number(item.thread) {
                     ThreadView(threadId: n, lead: AnyView(card(item)), events: events, title: item.ref ?? item.title)
                 } else {
@@ -69,10 +74,32 @@ struct ProjectItemView: View {
         .refreshable { await load() }
         #if os(macOS)
         .onAppear { if nav?.cardKeys == true { nav?.cardKeys = false; postsKeys = true } }
+        // a card open on its own: the Mac's task keys act on it while its panel has the focus (MB-576)
+        .onChange(of: keyed, initial: true) { was, now in
+            let projects = model.projects
+            if let now { projects.keyTask = now } else if let was, projects.keyTask == was { projects.keyTask = nil }
+        }
+        .onDisappear { if model.projects.keyTask == key { model.projects.keyTask = nil } }
         #endif
         .keepsDraft($text, place: "item-\(id)")             // the first comment, before its thread exists
         .keepsDraftFiles($pending, place: "item-\(id)")
         .engagement(id, onScreen: !underCards)          // a visit for the engagement log; its thread says where its end is
+    }
+
+    #if os(macOS)
+    /// what the Mac's task keys act on from here: this task, alone in the focused panel
+    private var keyed: String? { panelFocused && !besideBoard && item?.level == "task" ? key : nil }
+    #endif
+
+    /// A task deleted here (MB-576): it says so where it was.
+    private var deletedNote: some View {
+        VStack(spacing: Space.s) {
+            Image(systemName: "trash").font(.title2).foregroundStyle(.secondary)
+            Text("\(item?.ref ?? (id.hasPrefix("item_") ? "This task" : id)) was deleted").font(.headline)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background { SkyBackground() }
+        .accessibilityIdentifier("task-deleted")
     }
 
     // MARK: the card
@@ -132,10 +159,46 @@ struct ProjectItemView: View {
                 }
                 .menuStyle(.button).buttonStyle(.plain)
                 .accessibilityLabel("State: \(item.state). Move it")
+                OutcomeChip(item: item)
                 if let status = CardStatus.of(item, me: model.me?.handle) { StatusChip(status: status) }
+                if item.level == "task" { more(item) }
             }
             if let failed { Text(failed).font(.footnote).foregroundStyle(Tone.needsYou) }
         }
+    }
+
+    /// Its ⋯: Close as and Delete… (MB-576), and its ref to copy.
+    private func more(_ item: BoardV1.Item) -> some View {
+        Menu {
+            TaskCloseItems(item: item)
+            if let ref = item.ref {
+                Divider()
+                Button("Copy \(ref)") { copy(ref) }
+            }
+        } label: {
+            Image(systemName: "ellipsis").font(.subheadline.weight(.semibold))
+                .frame(width: 36, height: 36)
+                .foregroundStyle(.secondary)
+                .background(Color.secondary.opacity(Fill.chip), in: Circle())
+                .contentShape(Circle())
+        }
+        .menuStyle(.button).buttonStyle(.plain)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        #if os(macOS)
+        .help("Close or delete \(item.ref ?? "this task")")
+        #endif
+        .accessibilityLabel("More for \(item.ref ?? "this task")")
+        .accessibilityIdentifier("task-more")
+    }
+
+    private func copy(_ text: String) {
+        #if os(macOS)
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        #else
+        UIPasteboard.general.string = text
+        #endif
     }
 
     /// Its description, drawn as a post's words are (links, PR pills).
@@ -417,7 +480,7 @@ struct ProjectItemView: View {
     }
 
     private func load() async {
-        guard let (api, ws) = await session() else { return }
+        guard !model.projects.deleted.contains(key), let (api, ws) = await session() else { return }
         do {
             let v1 = BoardV1(api)
             async let got = v1.item(id, in: ws)
@@ -504,6 +567,8 @@ struct ProjectItemView: View {
 extension EnvironmentValues {
     /// A card shown in a sheet (CardSheet): what puts the sheet away, before a post opened from its Posts shows.
     @Entry var closeCardSheet: (() -> Void)? = nil
+    /// A card open beside its board (a Project panel on the Mac): the board's selected card is what the task keys act on.
+    @Entry var besideBoard = false
 }
 
 /// A task's posts in other threads (MB-526: posts that name it with task_id), newest first, a page at a time. Its own

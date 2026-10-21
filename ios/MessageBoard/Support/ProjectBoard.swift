@@ -331,7 +331,7 @@ struct ProjectBoardView: View {
             })) { if projects.lastReplan == shown { projects.lastReplan = nil } }
             .id(shown.id)
         } else if let shown = projects.lastMove {
-            MoveToast(text: "\(shown.ref ?? "It") moved to \(shown.to)", tone: Tone.new, action: ("Undo", {
+            MoveToast(text: shown.text, tone: Tone.new, action: ("Undo", {
                 Task {
                     guard let (api, ws) = await session() else { return }
                     do { try await projects.undo(shown, api: api, ws: ws) } catch { failed = LoadFailure(error).message }
@@ -409,11 +409,14 @@ struct BoardTarget: Hashable, Identifiable {
     func person(_ handle: String) -> PaneBoard.Person?
     /// New card in a column (a board pane, while its node is there)
     var canCreate: Bool { get }
+    /// its cards' menus close and delete them (core's own tasks, MB-576): Close as, Delete…
+    var closesTasks: Bool { get }
 }
 
 extension BoardSource {
     func person(_ handle: String) -> PaneBoard.Person? { nil }
     var canCreate: Bool { false }
+    var closesTasks: Bool { false }
 
     /// where the work is: In progress, else In review, else Todo (the iPhone opens on it)
     var atWork: ProjectColumn {
@@ -446,6 +449,7 @@ struct CoreBoard: BoardSource {
     func state(of item: BoardV1.Item) -> String? { nil }
     func link(for item: BoardV1.Item) -> (title: String, url: URL)? { nil }
     var takesInput: Bool { !readOnly }
+    var closesTasks: Bool { !readOnly }
     var motion: Animation? { nil }
 
     func drop(_ id: String, on column: ProjectColumn, before other: String?) -> Bool { !readOnly && drops([id], column, other) }
@@ -478,6 +482,9 @@ struct KanbanView<Source: BoardSource>: View {
     @FocusState private var keys: Bool
     /// the Mac's ask that the cards take the keys, as their Project panel's entered (`boardKeys`)
     @Environment(\.boardKeys) private var asked
+    #if os(macOS)
+    @Environment(\.panelFocused) private var panelFocused
+    #endif
 
     var body: some View {
         ScrollViewReader { proxy in
@@ -507,8 +514,23 @@ struct KanbanView<Source: BoardSource>: View {
                     asked.wrappedValue = false
                     keys = true
                 }
+                #if os(macOS)
+                .onChange(of: keyCard, initial: true) { was, now in keyed(was, now) }
+                .onDisappear { keyed(keyCard, nil) }
+                #endif
         }
     }
+
+    #if os(macOS)
+    /// The card the Mac's task keys act on (keys.toml's task.*, MB-576): this board's selected one, while its panel has
+    /// the focus and its cards close.
+    private var keyCard: String? { panelFocused && source.closesTasks ? selected : nil }
+
+    private func keyed(_ was: String?, _ now: String?) {
+        let projects = model.projects
+        if let now { projects.keyTask = now } else if let was, projects.keyTask == was { projects.keyTask = nil }
+    }
+    #endif
 
     /// Where a card is: its column's place and its own in that column.
     private func position(of id: String?) -> (column: Int, row: Int)? {
@@ -650,6 +672,7 @@ struct KanbanView<Source: BoardSource>: View {
             }
         }
         .disabled(!source.takesInput)
+        if source.closesTasks { TaskCloseItems(item: item) }
         if let ref = item.ref {
             Button("Copy \(ref)") { copy(ref) }
         }
@@ -859,6 +882,7 @@ struct ProjectCard: View {
             } else if let state {
                 StateChip(state: state, column: ProjectColumn(rawValue: item.category))
             }
+            if ProjectsModel.outcome(of: item) != nil { OutcomeChip(item: item) }
         }
         .padding(.horizontal, Space.m).padding(.vertical, 10)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -964,6 +988,68 @@ struct TaskChip: View {
     /// "Task PFE-12, In progress: Ship the relay"
     static func words(_ task: PostTask) -> String {
         "Task\(task.ref.map { " \($0)" } ?? ""), \(task.state): \(task.title)"
+    }
+}
+
+/// How a closed task closed (MB-576), on its card: "Not needed", or "Duplicate of MB-123", which opens the original as
+/// a tapped ref in a post does (`pointman://item/MB-123`).
+struct OutcomeChip: View {
+    @Environment(\.openURL) private var openURL
+    let item: BoardV1.Item
+
+    var body: some View {
+        if let words = ProjectsModel.outcome(of: item) {
+            if let original = ProjectsModel.original(of: item), let link = URL(string: "pointman://item/\(original)") {
+                Button { openURL(link) } label: { chip(words, "square.on.square", link: true) }
+                    .buttonStyle(.plain)
+                    .fixedSize()
+                    #if os(macOS)
+                    .clickable()
+                    .help("Open \(original), the task this duplicates")
+                    #endif
+                    .accessibilityHint("Opens \(original)")
+                    .accessibilityIdentifier("task-duplicate-of")
+            } else {
+                chip(words, "slash.circle", link: false).accessibilityIdentifier("task-outcome")
+            }
+        }
+    }
+
+    private func chip(_ words: String, _ icon: String, link: Bool) -> some View {
+        Label(words, systemImage: icon)
+            .font(.caption.weight(.medium))
+            .lineLimit(1)
+            .imageScale(.small)
+            .padding(.horizontal, 7).padding(.vertical, 4)
+            .foregroundStyle(link ? AnyShapeStyle(Tone.new) : AnyShapeStyle(.secondary))
+            .background(Color.secondary.opacity(Fill.chip), in: RoundedRectangle(cornerRadius: Radius.chip))
+            .contentShape(RoundedRectangle(cornerRadius: Radius.chip))
+    }
+}
+
+/// A task's Close as › Done / Not needed / Duplicate of…, and Delete… for the workspace's owners and admins (MB-576;
+/// James, thread 2141 [17201]): in its card's menu on the board and in its own card's ⋯. Close as is off once it's
+/// closed (Move to opens it again); Delete… isn't there at all for others (core refuses them anyway).
+struct TaskCloseItems: View {
+    @Environment(AppModel.self) private var model
+    /// in a card's sheet (iOS): the picker and the confirm show over it
+    @Environment(\.closeCardSheet) private var cardSheet
+    let item: BoardV1.Item
+
+    var body: some View {
+        Menu("Close as") {
+            Button("Done") { close(.done) }
+            Button("Not needed") { close(.notNeeded) }
+            Button("Duplicate of…") { model.askDuplicate(item.id, inSheet: cardSheet != nil) }
+        }
+        .disabled(!model.canClose(item.id))
+        if model.canDelete(item.id) {
+            Button("Delete…", role: .destructive) { model.askDelete(item.id, inSheet: cardSheet != nil) }
+        }
+    }
+
+    private func close(_ how: TaskClose) {
+        Task { await model.closeTask(item.id, as: how) }
     }
 }
 

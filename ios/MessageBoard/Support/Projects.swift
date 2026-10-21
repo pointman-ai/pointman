@@ -39,6 +39,42 @@ struct ShownMove: Identifiable, Equatable {
     let ref: String?
     let from: String
     let to: String
+    /// how it was closed, when it was (MB-576)
+    var closed: TaskClose? = nil
+
+    /// the Undo toast's words: "MB-12 moved to Done", "MB-12 closed: not needed"
+    var text: String {
+        guard let closed else { return "\(ref ?? "It") moved to \(to)" }
+        return "\(ref ?? "It") closed: \(closed.words)"
+    }
+}
+
+/// How a task is closed (MB-576; James, thread 2141 [17201]): done, not needed, or as a duplicate of another (its
+/// original, by ref). Each is a move to the done category with core's outcome.
+enum TaskClose: Hashable {
+    case done, notNeeded
+    case duplicate(of: String)
+
+    /// core's `outcome`
+    var outcome: String {
+        switch self {
+        case .done: "completed"
+        case .notNeeded: "not_planned"
+        case .duplicate: "duplicate"
+        }
+    }
+
+    /// core's `duplicate_of`: the original
+    var original: String? { if case .duplicate(let of) = self { of } else { nil } }
+
+    /// after "closed:"
+    var words: String {
+        switch self {
+        case .done: "done"
+        case .notNeeded: "not needed"
+        case .duplicate(let of): "duplicate of \(of)"
+        }
+    }
 }
 
 @MainActor
@@ -57,6 +93,11 @@ final class ProjectsModel {
     var lastMove: ShownMove?
     /// the last bar end dragged to a new day (Gantt.swift), for its Undo toast
     var lastReplan: ShownReplan?
+    /// items deleted here (MB-576), by id and by ref: a card open on one says so, and puts itself away
+    private(set) var deleted: Set<String> = []
+    /// the card the Mac's task keys act on (keys.toml's task.*): the focused Project panel's selected card, or a task's
+    /// card open on its own in the focused panel
+    @ObservationIgnored var keyTask: String?
     /// what the Gantt charts mark: sprints as bands, milestones as diamonds, and the initiatives the
     /// Roadmap groups projects under
     private(set) var sprints: [BoardV1.Sprint] = []
@@ -127,9 +168,76 @@ final class ProjectsModel {
         if var it = items[shown.item] {
             it.state = m.toState
             it.category = m.toCategory
+            if !Self.closed(m.toCategory) { it.outcome = nil }      // open again: core clears it too
             items[shown.item] = it
         }
         if lastMove == shown { lastMove = nil }
+    }
+
+    // MARK: closing and deleting a task (MB-576)
+
+    nonisolated static func closed(_ category: String) -> Bool { category == "done" || category == "dropped" }
+
+    /// Closes a task as done, not needed or a duplicate (`POST …/moves` to done, with the outcome and, for a duplicate,
+    /// `duplicate_of`). It shows closed at once; if core refuses, it goes back and core's sentence is thrown. Core's copy
+    /// follows, with the duplicate's link to its original.
+    func close(_ id: String, as close: TaskClose, api: API, ws: String) async throws {
+        guard var it = items[id] else { return }
+        let before = it
+        it.category = ProjectColumn.done.rawValue
+        it.state = ProjectColumn.done.title
+        it.outcome = close.outcome
+        if let original = close.original { it.duplicates = [original] }
+        items[id] = it
+        let v1 = BoardV1(api)
+        do {
+            let m = try await v1.move(id, to: ProjectColumn.done.rawValue, outcome: close.outcome, duplicateOf: close.original, in: ws)
+            it.state = m.toState
+            it.category = m.toCategory
+            items[id] = it
+            lastMove = ShownMove(id: m.id, item: id, ref: it.ref, from: m.fromState ?? "", to: m.toState, closed: close)
+        } catch {
+            items[id] = before
+            throw error
+        }
+        if let fresh = try? await v1.item(id, in: ws) { took(fresh) }
+    }
+
+    /// Deletes a task for good (`DELETE …/items/{item}`). It leaves the board once core says it's gone; if core refuses
+    /// (items under it, not an owner), it stays as it is and core's sentence is thrown.
+    func delete(_ id: String, api: API, ws: String) async throws {
+        try await BoardV1(api).deleteItem(id, in: ws)
+        let gone = items[id]
+        items[id] = nil
+        if let project = gone?.project { boards[project]?.removeAll { $0 == id } }
+        deleted.formUnion([id] + [gone?.ref].compactMap { $0 })
+        if lastMove?.item == id { lastMove = nil }
+        if keyTask == id { keyTask = nil }
+    }
+
+    /// What a closed task's card says of how it closed: "Not needed", "Duplicate of MB-123"; nil while it's open or
+    /// simply done.
+    nonisolated static func outcome(of item: BoardV1.Item) -> String? {
+        switch item.outcome {
+        case "not_planned": return "Not needed"
+        case "duplicate": return original(of: item).map { "Duplicate of \($0)" } ?? "Duplicate"
+        default: return nil
+        }
+    }
+
+    /// A duplicate's original, by ref (core's `duplicates`: refs, else ids)
+    nonisolated static func original(of item: BoardV1.Item) -> String? { item.duplicates?.first }
+
+    /// Duplicate of…'s rows (MB-576): the board's other tasks, the open ones first in the board's order, then the
+    /// closed; typing finds one by its title or its ref (`123`, `MB-123`).
+    func duplicateRows(for id: String) -> [KeyPick] {
+        guard let item = items[id], let key = item.project else { return [] }
+        let tasks = (boards[key] ?? []).compactMap { items[$0] }.filter { $0.level == "task" && $0.id != id && $0.ref != nil }
+        let open = ProjectColumn.allCases.filter { $0 != .done }.flatMap { c in tasks.filter { $0.category == c.rawValue }.sorted { $0.rank < $1.rank } }
+        let shut = tasks.filter { Self.closed($0.category) }.sorted { ($0.closedAt ?? "") > ($1.closedAt ?? "") }
+        return (open + shut).map { t in
+            KeyPick(id: t.ref ?? t.id, title: t.title, detail: "\(t.ref ?? "") · \(t.state)", also: t.ref ?? "")
+        }
     }
 
     /// Puts a card just before another in its column's order.
@@ -191,6 +299,159 @@ final class ProjectsModel {
             items[id] = before
             throw error
         }
+    }
+}
+
+// MARK: closing and deleting a task, from anywhere (MB-576)
+
+/// Duplicate of… or Delete… asked on a task: its picker or its confirm shows while this is set (AppModel.taskAsked).
+struct TaskAsk: Identifiable, Equatable {
+    enum Kind { case duplicate, delete }
+    let kind: Kind
+    /// the task's id
+    let item: String
+    let ref: String?
+    let title: String
+    /// asked in a card's sheet (CardSheet, iOS): the sheet shows it, as the window can't over a sheet
+    var inSheet = false
+    var id: String { "\(kind)-\(item)" }
+
+    /// "MB-12", else its title
+    var name: String { ref ?? title }
+}
+
+extension AppModel {
+    /// Whether Delete… shows: core deletes items for a workspace's owners and admins, from an app. Others don't see it.
+    var canDeleteTasks: Bool { ["owner", "admin"].contains(workspaceRole ?? "") }
+
+    /// Whether Close as can close it: a task of core's that's still open (core refuses "it's already Done"), on a
+    /// board that isn't archived (read-only until it's restored, MB-537).
+    func canClose(_ id: String) -> Bool {
+        guard let it = projects.items[id] else { return false }
+        return it.level == "task" && !ProjectsModel.closed(it.category) && !onArchivedBoard(it)
+    }
+
+    /// Whether Delete… shows for this task: you're an owner or an admin, and its board isn't archived.
+    func canDelete(_ id: String) -> Bool {
+        guard let it = projects.items[id] else { return false }
+        return canDeleteTasks && it.level == "task" && !onArchivedBoard(it)
+    }
+
+    private func onArchivedBoard(_ it: BoardV1.Item) -> Bool {
+        it.project.map { connectedProjects.archivedProject($0) != nil } ?? false
+    }
+
+    /// Close as › Done or Not needed (or a duplicate's pick): the board shows it at once with Undo; core's sentence if
+    /// it refuses.
+    func closeTask(_ id: String, as close: TaskClose) async {
+        guard let api else { return }
+        do {
+            guard let ws = try await workspaceID(BoardV1(api)) else { return }
+            try await projects.close(id, as: close, api: api, ws: ws)
+        } catch {
+            notice = LoadFailure.line("Couldn't close \(projects.items[id]?.ref ?? "it")", error)
+        }
+    }
+
+    /// Duplicate of…: the board's tasks to pick its original from.
+    func askDuplicate(_ id: String, inSheet: Bool = false) { ask(.duplicate, id, inSheet) }
+
+    /// Delete…: "Delete MB-12?", naming it and what goes with it.
+    func askDelete(_ id: String, inSheet: Bool = false) { if canDelete(id) { ask(.delete, id, inSheet) } }
+
+    private func ask(_ kind: TaskAsk.Kind, _ id: String, _ inSheet: Bool) {
+        guard let it = projects.items[id] else { return }
+        taskAsked = TaskAsk(kind: kind, item: id, ref: it.ref, title: it.title, inSheet: inSheet)
+    }
+
+    /// After you said yes: gone from the board, and the notice says so; core's sentence if it refuses (items under it),
+    /// the card left as it is.
+    func deleteTask(_ id: String) async {
+        guard let api else { return }
+        let name = projects.items[id]?.ref ?? "it"
+        do {
+            guard let ws = try await workspaceID(BoardV1(api)) else { return }
+            try await projects.delete(id, api: api, ws: ws)
+            notice = "Deleted \(name)"
+        } catch {
+            notice = LoadFailure.line("Couldn't delete \(name)", error)
+        }
+    }
+}
+
+/// Duplicate of…'s picker and Delete…'s confirm, asked anywhere (a task's menus, the Mac's keys): on the window's root,
+/// in both apps, and in a card's sheet on iOS for the asks made in it (`sheet`). The picker's Return picks and Esc backs
+/// out; the confirm's Return deletes and Esc cancels.
+struct TaskCloseAsks: ViewModifier {
+    @Environment(AppModel.self) private var model
+    var sheet = false
+
+    private var asked: TaskAsk? { model.taskAsked?.inSheet == sheet ? model.taskAsked : nil }
+    private var deleting: TaskAsk? { asked?.kind == .delete ? asked : nil }
+    private var duplicating: TaskAsk? { asked?.kind == .duplicate ? asked : nil }
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: Binding(get: { duplicating }, set: { if $0 == nil, duplicating != nil { model.taskAsked = nil } })) { ask in
+                DuplicatePicker(ask: ask)
+            }
+            .alert(deleting.map { "Delete \($0.name)?" } ?? "",
+                   isPresented: Binding(get: { deleting != nil }, set: { if !$0, deleting != nil { model.taskAsked = nil } }),
+                   presenting: deleting) { ask in
+                Button("Delete", role: .destructive) { Task { await model.deleteTask(ask.item) } }.keyboardShortcut(.defaultAction)
+                Button("Cancel", role: .cancel) {}
+            } message: { ask in
+                Text(Self.deleteLine(ask))
+            }
+    }
+
+    /// what Delete…'s confirm says under its title
+    static func deleteLine(_ ask: TaskAsk) -> String {
+        "“\(ask.title)” goes for good, with its moves, evidence and links. This can't be undone."
+    }
+}
+
+/// Duplicate of…: the board's other tasks, by keyboard (KeyPicker): type to find one by its title or ref, Return picks
+/// it as the original, Esc backs out.
+struct DuplicatePicker: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismiss) private var dismiss
+    let ask: TaskAsk
+
+    var body: some View {
+        #if os(macOS)
+        picker
+            .padding(Space.xl)
+            .frame(width: 460)
+        #else
+        NavigationStack {
+            picker
+                .padding(.horizontal, Space.l)
+                .navigationTitle("Duplicate of…")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar { ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } } }
+        }
+        #endif
+    }
+
+    private var picker: some View {
+        KeyPicker(title: Self.title(ask), prompt: "Find a task", rows: model.projects.duplicateRows(for: ask.item),
+                  pick: { row, _ in
+                      dismiss()
+                      Task { await model.closeTask(ask.item, as: .duplicate(of: row.id)) }
+                  }, back: { dismiss() })
+            .accessibilityIdentifier("duplicate-picker")
+            .task { await loadBoard() }
+    }
+
+    /// "MB-12 is a duplicate of…"
+    static func title(_ ask: TaskAsk) -> String { "\(ask.name) is a duplicate of…" }
+
+    /// the board, when it isn't loaded here yet (a card opened from a link)
+    private func loadBoard() async {
+        guard let key = model.projects.items[ask.item]?.project, model.projects.boards[key] == nil, let api = model.api,
+              let ws = try? await model.workspaceID(BoardV1(api)) else { return }
+        await model.projects.loadBoard(key, api: api, ws: ws)
     }
 }
 

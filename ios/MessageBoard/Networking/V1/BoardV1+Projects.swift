@@ -59,13 +59,24 @@ extension BoardV1 {
         }
     }
 
-    /// Moves an item to a state of its kind ("In review"), with why. Undo it with `undo(_:)`.
-    func move(_ item: String, to state: String, reason: String? = nil, outcome: String? = nil, in ws: String,
-              key: String = UUID().uuidString) async throws -> Move {
+    /// Moves an item to a state of its kind ("In review"), with why. Undo it with `undo(_:)`. Closing it as a duplicate
+    /// (`outcome` duplicate) names its original, `duplicateOf` (MB-12): core links them in the same step (MB-576).
+    func move(_ item: String, to state: String, reason: String? = nil, outcome: String? = nil, duplicateOf: String? = nil,
+              in ws: String, key: String = UUID().uuidString) async throws -> Move {
         switch try await client.moveItem(path: .init(item: item, ws: ws), headers: .init(idempotencyKey: key),
-                                         body: .json(.init(outcome: outcome, reason: reason, to: state))) {
+                                         body: .json(.init(duplicateOf: duplicateOf, outcome: outcome, reason: reason, to: state))) {
         case .created(let created): return try created.body.json
         case .unprocessableContent: throw Failure.invalid("Core couldn't make that move.")
+        case .undocumented(let status, let payload): throw await Failure(status, payload)
+        }
+    }
+
+    /// Deletes an item for good, its moves, evidence and links with it (MB-576): the workspace's owners and admins, from
+    /// an app. Core refuses while items sit under it, and says so.
+    func deleteItem(_ item: String, in ws: String) async throws {
+        switch try await client.deleteItem(path: .init(item: item, ws: ws)) {
+        case .noContent: return
+        case .unprocessableContent: throw Failure.invalid("That isn't an item's id or ref.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }

@@ -5374,6 +5374,12 @@
    },
    "NewMove": {
     "properties": {
+     "duplicate_of": {
+      "description": "closing as a duplicate: the original's ref (MB-12), linked in the same step. A duplicate names its original here or by a duplicates link it has",
+      "maxLength": 100,
+      "title": "Duplicate Of",
+      "type": "string"
+     },
      "outcome": {
       "description": "when closing: completed | not_planned | duplicate",
       "title": "Outcome",

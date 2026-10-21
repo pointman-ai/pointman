@@ -298,6 +298,8 @@ final class AppModel {
     var approvalAsked: ApprovalAsked?
     /// a board Archive… was asked on: its confirm shows (Panes/ProjectPane.swift, MB-537)
     var archiveAsked: ArchiveAsk?
+    /// a task Duplicate of… or Delete… was asked on: its picker or its confirm shows (Support/Projects.swift, MB-576)
+    var taskAsked: TaskAsk?
     /// a pointman://workspace/<name> link to sign in to (the console's Open; openWorkspace(_:), SignInViews.swift)
     var workspaceLink: WorkspaceLink?
     private var following: URL?
