@@ -1058,6 +1058,10 @@ pub fn exec_launch(file: &Path) -> i32 {
     // an agent's plain `pm` prints help, even in this terminal (cli/view.rs)
     let (view, off) = crate::cli::view::OFF;
     let err = std::process::Command::new(program).args(args).envs(&l.env).env(view, off).current_dir(&l.folder).exec();
+    // exec() puts SIGPIPE back to the default for the program it starts, before it starts it, and leaves it there
+    // when the exec fails: put Rust's SIG_IGN back, or this process (the unit tests' one too) dies at its next
+    // write to a closed pipe (MB-571: the unit tests killed by SIGPIPE about one run in three, nixos)
+    unsafe { libc::signal(libc::SIGPIPE, libc::SIG_IGN) };
     eprintln!("pointman-node: couldn't start {program}: {err}");
     127
 }
@@ -1214,6 +1218,10 @@ mod tests {
         // a program that doesn't exist: exec fails, and the file is gone either way
         std::fs::write(&file, json!({"argv": ["/nonexistent/x"], "env": {}, "folder": dir}).to_string()).unwrap();
         assert_eq!(exec_launch(&file), 127);
+        // the failed exec left SIGPIPE ignored, as Rust had it (MB-571), not at the default for every test here
+        let mut now: libc::sigaction = unsafe { std::mem::zeroed() };
+        unsafe { libc::sigaction(libc::SIGPIPE, std::ptr::null(), &mut now) };
+        assert_eq!(now.sa_sigaction, libc::SIG_IGN, "SIGPIPE isn't ignored after a failed exec");
         assert!(!file.exists());
         assert_eq!(exec_launch(&file), 1);
         std::fs::remove_dir_all(dir).ok();
