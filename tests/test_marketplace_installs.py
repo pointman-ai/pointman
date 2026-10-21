@@ -324,7 +324,7 @@ def test_a_workspace_from_the_folders_days_gets_the_repos_releases_once(m, monke
     olive = other_workspace(m.env["data"])
     assert "spacesheep" not in catalogue(m.c, m.james) and "spacesheep" not in catalogue(m.c, olive)
     m.gh.publish("pointman-ai/pointman-spacesheep", "v0.2.1", fixture_files("spacesheep"))
-    m.gh.publish("pointman-ai/pointman-codex", "v0.1.1", fixture_files("codex"))
+    m.gh.publish("pointman-ai/pointman-codex", "v0.2.0", fixture_files("codex"))
     monkeypatch.setattr(extension_releases, "defaults", lambda: ["codex", "spacesheep"])
 
     asked = len(m.gh.anonymous)
@@ -334,7 +334,7 @@ def test_a_workspace_from_the_folders_days_gets_the_repos_releases_once(m, monke
                               "/repos/pointman-ai/pointman-spacesheep/releases/latest"]   # once each, for both
     for who in (m.james, olive):
         got = catalogue(m.c, who)
-        assert got["spacesheep"]["version"] == "0.2.1" and got["codex"]["version"] == "0.1.1"
+        assert got["spacesheep"]["version"] == "0.2.1" and got["codex"]["version"] == "0.2.0"
         assert got["spacesheep"]["source"]["repo"] == "pointman-ai/pointman-spacesheep"
 
     # what was installed and granted carries over by its id
