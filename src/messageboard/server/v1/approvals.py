@@ -32,6 +32,7 @@ def out(c: sqlite3.Connection, a: dict) -> ApprovalOut:
         expires_at=iso(a["expires_at"]), approved_at=iso(a["approved_at"]), ends_at=iso(a["ends_at"]),
         decided_by_device=a["decided_by_device"],
         calls=[{**x, "at": iso(x["at"])} for x in a["calls"]], kind=a.get("kind") or "command", lasts=a.get("lasts"),
+        asker=a.get("asker"),
         setup=a.get("setup"),
         upgrade=a.get("upgrade"), plan=approvals.plan_out(a["plan"]) if a.get("kind") in approvals.CORE_KINDS else None)
 
@@ -77,10 +78,11 @@ def node_ask(body: ApprovalAsk, request: Request, p=Depends(caller), c: sqlite3.
             a = approvals.ask(c, workspace_id=ws, person_id=who, machine=machine, asked_by=p.name,
                               command=body.command, summary=body.summary,
                               routes=[r.model_dump() for r in body.routes], limit=body.limit, kind=body.kind,
-                              lasts=body.lasts)
+                              lasts=body.lasts, asker=body.asker.model_dump() if body.asker else None)
             audit.by(c, p, "approval.asked", encode("approval", a["id"]),
                      {"machine": machine, "command": a["command"], "routes": a["routes"], "limit": a["lim"],
-                      **({"kind": a["kind"], "lasts": a["lasts"]} if a["kind"] == approvals.READ else {})}, ws)
+                      **({"kind": a["kind"], "lasts": a["lasts"], "asker": a["asker"]}
+                         if a["kind"] == approvals.READ else {})}, ws)
     except approvals.Refused as e:
         raise refused(e) from None
     asks = "read as you" if a["kind"] == approvals.READ else "act as you"

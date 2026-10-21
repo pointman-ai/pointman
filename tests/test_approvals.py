@@ -306,3 +306,58 @@ def test_a_read_card_ends_after_lasts(core):
 def test_what_a_read_card_cant_ask_for(core, change, why):
     r = core["c"].post("/v1/node/approvals", headers=core["mac"], json={**READ, **change})
     assert r.status_code == 400 and why in r.json()["error"]["message"], r.text
+
+
+ASKER = {"command": "pm", "tty": "ttys004", "pid": 4242, "at": "2026-10-21T10:02:11Z"}
+
+
+def test_a_read_card_says_what_asked_one_is_live_per_machine_and_each_step_is_on_needs_you(core):
+    """PT-10 (shipwright, thread 2800 [17302]): an agent can step outside its process tree, so James's approval is
+    the wall. The card carries what asked, signed with it; one read card is live per machine; and each approval and
+    ending is on his Needs you, quietly (done), so one he didn't mean to approve stands out."""
+    c, mac, james = core["c"], core["mac"], core["james"]
+    records = lambda: [r for r in c.get("/v1/workspaces/ws_1/needs-you/records", headers=james).json()  # noqa: E731
+                       if r["id"].startswith("core/read-cards/")]
+    k, fp = james_device(core)
+    r = c.post("/v1/node/approvals", headers=mac, json={**READ, "asker": ASKER})
+    assert r.status_code == 201, r.text
+    a = r.json()
+    assert a["asker"] == ASKER
+    card = {"command": "pm", "routes": a["routes"], "limit": 0, "machine": "studio", "expires_at": a["expires_at"],
+            "kind": "read", "lasts": 43200}
+    assert a["request_sha256"] == approvals.canonical_sha256({**card, "asker": ASKER}), "what asked is signed"
+    # one at a time per machine: a second ask, pending or approved, is refused, not stacked
+    r = c.post("/v1/node/approvals", headers=mac, json={**READ, "asker": ASKER})
+    assert r.status_code == 409 and "live already" in r.json()["error"]["message"], r.text
+    assert records() == [], "nothing on Needs you before it's decided"
+    a = c.post(f"/v1/workspaces/ws_1/approvals/{a['id']}/approve", headers=james, json=signed(k, fp, a)).json()
+    assert a["state"] == "approved"
+    assert c.post("/v1/node/approvals", headers=mac, json=READ).status_code == 409
+    [rec] = records()
+    assert (rec["id"], rec["state"], rec["alert"]) == ("core/read-cards/studio", "done", False)
+    assert rec["title"] == "pm on ttys004 (pid 4242) on studio reads your Needs you and DMs", rec
+    assert "read-only until" in rec["msg"], rec
+    # done: the same record says so, and another card may be asked for
+    assert c.post(f"/v1/node/approvals/{a['id']}/done?machine=studio", headers=mac).status_code == 204
+    [rec] = records()
+    assert rec["title"] == "pm on ttys004 (pid 4242) on studio stopped reading your Needs you and DMs", rec
+    b = c.post("/v1/node/approvals", headers=mac, json={**READ, "asker": ASKER}).json()
+    assert b["state"] == "pending"
+    assert c.post(f"/v1/workspaces/ws_1/approvals/{b['id']}/deny", headers=james).status_code == 200
+    [rec] = records()
+    assert rec["title"].startswith("You denied pm on ttys004"), rec
+
+
+@pytest.mark.parametrize("asker,why", [
+    ({**ASKER, "tty": "not a tty!"}, "controlling terminal"), ({**ASKER, "at": "yesterday"}, "ISO-8601"),
+    ({**ASKER, "at": "2026-10-21T12:02:11+02:00"}, "in UTC"), ({**ASKER, "command": " "}, "command line")])
+def test_a_read_cards_asker_is_checked(core, asker, why):
+    r = core["c"].post("/v1/node/approvals", headers=core["mac"], json={**READ, "asker": asker})
+    assert r.status_code == 400 and why in r.json()["error"]["message"], r.text
+
+
+def test_only_a_read_card_has_an_asker(core):
+    command = {"machine": "studio", "command": "pm config", "summary": "set it", "limit": 1,
+               "routes": [{"method": "PUT", "path": "/v1/me/config"}], "asker": ASKER}
+    r = core["c"].post("/v1/node/approvals", headers=core["mac"], json=command)
+    assert r.status_code == 400 and "only a read card's" in r.json()["error"]["message"], r.text
