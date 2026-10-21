@@ -456,11 +456,12 @@ class NewThread(PostBody):
 
 
 class SearchOut(BaseModel):
-    """Posts that match, best first, the threads they're in, in the same order, and files whose
-    name or path matches the words."""
+    """Posts that match, best first, the threads they're in, in the same order, files whose
+    name or path matches the words, and tasks that match by words (a ref typed whole, AGC-16, first)."""
     posts: list[PostOut]
     threads: list[ThreadOut]
     files: list["FileOut"] = []
+    items: list["ItemOut"] = []
 
 
 class RankedHit(BaseModel):

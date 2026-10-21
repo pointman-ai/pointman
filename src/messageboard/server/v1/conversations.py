@@ -64,6 +64,7 @@ def marks(ids) -> str:
 
 THUMB_ROLES = ("thumb", "poster")
 SCREEN = "&w=640"           # a screen-sized WebP of an image (any w= works)
+ITEMS = 5                   # tasks beside a search's posts: by words alone, so the search stays one embedding
 
 
 def attached_file(asset_id: int, title: str, kind: str, v: dict | None) -> AttachedFileOut:
@@ -689,9 +690,11 @@ def reply(thr: str, body: NewPost, request: Request, idempotency_key: str | None
 def search(request: Request, q: str = Query(min_length=1, max_length=500), limit: int = Query(20, ge=1, le=100),
            w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Posts that match, by words and (with the search service) by meaning, best first, their
-    threads, and files whose name or path has the words. Filters in `q`: from:@handle, in:#channel,
-    has:file, is:decision, before:/after:YYYY-MM-DD."""
+    threads, files whose name or path has the words, and the tasks that match by words (search.ranked:
+    a ref typed whole comes first, AGC-16 that task; James, thread 9495 [16492]). Filters in `q`:
+    from:@handle, in:#channel, has:file, is:decision, before:/after:YYYY-MM-DD."""
     from .files import search_files
+    from .items import items_out
 
     x = request.app.state.ctx
     rows = core_search.search(c, p.member_id, q, limit, x.search_service, workspace_id=w.id)
@@ -702,7 +705,9 @@ def search(request: Request, q: str = Query(min_length=1, max_length=500), limit
         if tid not in roots:
             roots[tid] = board.message(c, tid)
     return SearchOut(posts=posts_out(c, x, p.member_id, rows), threads=threads_out(c, x, p.member_id, list(roots.values())),
-                     files=search_files(c, x, w, p, words, 10, filters))
+                     files=search_files(c, x, w, p, words, 10, filters),
+                     items=items_out(c, [dict(h["row"]) for h in core_search.ranked(
+                         c, p.member_id, q, ITEMS, None, workspace_id=w.id, kinds=("item",))]))
 
 
 @router.get("/workspaces/{ws}/search/ranked", response_model=RankedOut, tags=["conversations"])
