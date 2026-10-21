@@ -197,12 +197,14 @@ struct MyWorkView: View {
         .refreshable { await load() }
     }
 
-    @ViewBuilder private func group(_ title: String, _ items: [BoardV1.Item], tone: Color? = nil) -> some View {
+    @ViewBuilder private func group(_ title: String, _ listed: [BoardV1.Item], tone: Color? = nil) -> some View {
+        let items = current(listed)
         if !items.isEmpty {
             Section {
                 ForEach(items, id: \.id) { item in
                     RouteLink(route: .item(item.id), from: .list) { MyWorkItemRow(item: item) }
                         .listRowBackground(Color.clear)
+                        .contextMenu { TaskCloseItems(item: item) }      // the long-press: Close as, Delete… (MB-576)
                 }
             } header: {
                 HStack {
@@ -212,6 +214,13 @@ struct MyWorkView: View {
                 }
             }
         }
+    }
+
+    /// As the board has them now: one closed or deleted from its menu (MB-576) leaves at once.
+    private func current(_ items: [BoardV1.Item]) -> [BoardV1.Item] {
+        let projects = model.projects
+        return items.compactMap { projects.deleted.contains($0.id) ? nil : projects.items[$0.id] ?? $0 }
+            .filter { !ProjectsModel.closed($0.category) }
     }
 
     private func load() async {

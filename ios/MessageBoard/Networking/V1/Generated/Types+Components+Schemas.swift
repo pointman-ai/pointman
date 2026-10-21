@@ -7727,6 +7727,10 @@ extension Components {
         }
         /// - Remark: Generated from `#/components/schemas/NewMove`.
         internal struct NewMove: Codable, Hashable, Sendable {
+            /// closing as a duplicate: the original's ref (MB-12), linked in the same step. A duplicate names its original here or by a duplicates link it has
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewMove/duplicate_of`.
+            internal var duplicateOf: Swift.String?
             /// when closing: completed | not_planned | duplicate
             ///
             /// - Remark: Generated from `#/components/schemas/NewMove/outcome`.
@@ -7740,19 +7744,23 @@ extension Components {
             /// Creates a new `NewMove`.
             ///
             /// - Parameters:
+            ///   - duplicateOf: closing as a duplicate: the original's ref (MB-12), linked in the same step. A duplicate names its original here or by a duplicates link it has
             ///   - outcome: when closing: completed | not_planned | duplicate
             ///   - reason:
             ///   - to: a state of its kind (In review), or a category (review)
             internal init(
+                duplicateOf: Swift.String? = nil,
                 outcome: Swift.String? = nil,
                 reason: Swift.String? = nil,
                 to: Swift.String
             ) {
+                self.duplicateOf = duplicateOf
                 self.outcome = outcome
                 self.reason = reason
                 self.to = to
             }
             internal enum CodingKeys: String, CodingKey {
+                case duplicateOf = "duplicate_of"
                 case outcome
                 case reason
                 case to

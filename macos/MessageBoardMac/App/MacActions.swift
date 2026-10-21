@@ -30,6 +30,10 @@ struct MacActions {
         return content.project
     }
 
+    /// the task the task keys act on (MB-576): the focused board's selected card, or a task's card on its own in the
+    /// focused panel, while it's on the board
+    var keyTask: String? { model.projects.keyTask.flatMap { model.projects.items[$0] != nil ? $0 : nil } }
+
     /// Whether it can be done now: its menu item is on, and its other keys act.
     func can(_ id: String) -> Bool {
         let panels = nav.panels
@@ -51,6 +55,9 @@ struct MacActions {
             guard let content = panels.focusedPanel?.content, content.kind == .project, let key = content.project else { return false }
             return model.connectedProjects.project(key)?.request == nil     // core's own board: an extension's has none
         case "project.archive": return archiveTarget.map { model.canArchive($0) || model.canRestore($0) } ?? false
+        // the selected card on the focused board, or a task's card on its own there (MB-576)
+        case "task.close_done", "task.close_not_needed", "task.close_duplicate": return keyTask.map(model.canClose) ?? false
+        case "task.delete": return keyTask.map(model.canDelete) ?? false
         default: return id.hasPrefix("thread.") ? nav.thread != nil : true
         }
     }
@@ -131,6 +138,16 @@ struct MacActions {
             guard let key = archiveTarget else { return false }
             if model.canRestore(key) { Task { await model.restoreProject(key) } } else { model.askArchive(key) }
         case "app.check_updates": Task { await MacUpdater.shared.check(asked: true) }   // its prompt shows each step (MB-548)
+        case "task.close_done", "task.close_not_needed":
+            guard let task = keyTask else { return false }
+            let how: TaskClose = id == "task.close_done" ? .done : .notNeeded
+            Task { await model.closeTask(task, as: how) }
+        case "task.close_duplicate":
+            guard let task = keyTask else { return false }
+            model.askDuplicate(task)
+        case "task.delete":
+            guard let task = keyTask else { return false }
+            model.askDelete(task)
         // the window's own parts do these (MainWindow, ThreadListView): the sidebar, where the focus is, and
         // the thread or channel next to the open one
         case "view.sidebar", "focus.sidebar", "focus.threads",

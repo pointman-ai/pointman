@@ -71,6 +71,7 @@ struct GanttSchedule: View {
                     ScheduleRow(item: row.item, bar: row.bar, window: window, today: today)
                 }
                 .buttonStyle(.plain)
+                .contextMenu { if row.item.level == "task" { TaskCloseItems(item: row.item) } }    // MB-576
             }
         }
         .background(LookSurface(), in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))

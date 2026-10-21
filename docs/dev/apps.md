@@ -184,8 +184,21 @@ Each screen below names the endpoints it calls; [REST API](api.md) is the full r
 | Telemetry | Machines → Telemetry | sidebar → Telemetry: an Inbox panel showing `TelemetryView` |
 | Extensions | Settings, the + menu's panes | sidebar → Extensions, or ⇧⌘X: the Extensions panel, typing into its search |
 | Archived projects (MB-537) | Projects: long-press a board → Archive Project…; its folded Archived section, each board with when it was archived and Restore | the sidebar's Projects: a row's menu, the panel's ⋯ or the board's header → Archive Project…, or ⇧⌘A (`project.archive`) on the focused board or the sidebar's row; Archived under Projects, folded each launch |
+| Closing and deleting a task (MB-576) | long-press a card (the board, the Schedule, My work), or a card's ⋯ → Close as › Done / Not needed / Duplicate of…, Delete… | a card's menu or its card's ⋯, or ⌥⌘↩ / ⌥⌘X / ⌥⌘O / ⌥⌘⌫ (`task.*`) on the focused board's selected card or a task's card on its own |
 | Profiles | `ProfileView` (shared) | `ProfileView` (shared) |
 | Settings | `SettingsView` sheet (gear) | `SettingsView` (⌘,) |
+
+### Closing and deleting a task
+
+James, thread 2141 [17201] (MB-576; core's half in docs/dev/projects.md). A task's menus (its card on the board, its
+row in the Schedule and My work, its card's ⋯; `TaskCloseItems`) have **Close as › Done / Not needed / Duplicate of…**, each `POST …/items/{item}/moves`
+to `done` with the outcome `completed`, `not_planned` or `duplicate` (`ProjectsModel.close`). Duplicate of… opens a
+`KeyPicker` of the board's other tasks (`DuplicatePicker`), and its pick goes as `duplicate_of`. Close as is off on a
+closed task (core refuses "it's already Done") and on an archived board, which is read-only. **Delete…** shows only to the workspace's owners and admins
+(`AppModel.canDeleteTasks`, core's rule), asks once ("Delete MB-12?", naming it and what goes with it), then
+`DELETE …/items/{item}`; the board drops it and an open card puts itself away. Both asks live on each app's root
+(`TaskCloseAsks`), and in a card's sheet on iOS. Core's refusals show in its words, the card left as it was. A closed
+task's card says how it closed (`OutcomeChip`): "Not needed", or "Duplicate of MB-123", which opens the original.
 
 ### Archived projects
 

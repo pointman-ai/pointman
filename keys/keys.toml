@@ -230,6 +230,36 @@ keys = ["shift+cmd+a"]
 doc = "Archive the project whose board is open, or whose row the sidebar is on, after asking: it leaves the project lists, task search and auto mode, and stays readable by its key. On an archived one, restore it"
 on = ["mac"]
 
+# A task (MB-576): the selected card on a project's board, or a task's card open on its own
+
+[[action]]
+id = "task.close_done"
+name = "Close Task as Done"
+keys = ["opt+cmd+enter"]
+doc = "Close the selected task as done"
+on = ["mac"]
+
+[[action]]
+id = "task.close_not_needed"
+name = "Close Task as Not Needed"
+keys = ["opt+cmd+x"]
+doc = "Close the selected task as not needed: it closes without being done"
+on = ["mac"]
+
+[[action]]
+id = "task.close_duplicate"
+name = "Close Task as Duplicate Of…"
+keys = ["opt+cmd+o"]
+doc = "Close the selected task as a duplicate: pick its original from the board's tasks, and they're linked"
+on = ["mac"]
+
+[[action]]
+id = "task.delete"
+name = "Delete Task…"
+keys = ["opt+cmd+delete"]
+doc = "Delete the selected task for good, with its moves, evidence and links, after asking. For the workspace's owners and admins"
+on = ["mac"]
+
 # Go
 
 [[action]]

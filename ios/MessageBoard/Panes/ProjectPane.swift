@@ -515,6 +515,7 @@ private struct NativeProjectPane: View {
                 Divider()
                 ProjectItemView(id: card)
                     .id(card)
+                    .environment(\.besideBoard, true)
                     .frame(minWidth: 320, idealWidth: 420, maxWidth: 520)
                     .overlay(alignment: .topTrailing) {
                         Button { withAnimation(.snappy(duration: 0.25)) { self.card = nil } } label: {
@@ -528,11 +529,26 @@ private struct NativeProjectPane: View {
                     .transition(.move(edge: .trailing).combined(with: .opacity))
             }
         }
+        .modifier(PutsAwayDeleted(card: $card))
         #else
         board(open: { card = $0 })
             .id(home)
             .modifier(CardSheet(card: $card))
         #endif
+    }
+}
+
+/// A card deleted while it's open beside its board, or in its sheet (MB-576): put away.
+struct PutsAwayDeleted: ViewModifier {
+    @Environment(AppModel.self) private var model
+    @Binding var card: String?
+
+    func body(content: Content) -> some View {
+        content.onChange(of: model.projects.deleted) { _, gone in
+            if let card, gone.contains(card) {
+                withAnimation(.snappy(duration: 0.25)) { self.card = nil }
+            }
+        }
     }
 }
 
@@ -545,11 +561,12 @@ struct CardSheet: ViewModifier {
     private struct Pick: Identifiable { let id: String }
 
     func body(content: Content) -> some View {
-        content.sheet(item: Binding(get: { card.map(Pick.init) }, set: { card = $0?.id })) { pick in
+        content.modifier(PutsAwayDeleted(card: $card)).sheet(item: Binding(get: { card.map(Pick.init) }, set: { card = $0?.id })) { pick in
             NavigationStack {
                 ProjectItemView(id: pick.id)
                     .toolbar { ToolbarItem(placement: .confirmationAction) { Button("Done") { card = nil } } }
             }
+            .modifier(TaskCloseAsks(sheet: true))           // its Duplicate of… and Delete…, over the sheet
             .environment(\.closeCardSheet) { card = nil }
         }
     }
