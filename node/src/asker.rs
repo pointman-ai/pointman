@@ -3,8 +3,9 @@
 //!
 //! This is a first filter, not the wall (shipwright, [17302]). The node marks every agent's session and run with
 //! `POINTMAN_VIEW=off` (cli/view.rs), and what they start inherits it, so an asker that has the mark, or sits under a
-//! process that has it, is an agent's. An agent can still step outside its tree (a double fork, or a new Terminal
-//! window started for it), so the card carries what asked (its command line, terminal, pid and the time) for the
+//! process that has it, is an agent's. An agent can still step outside its tree, terminal and all: a double fork,
+//! `setsid script -q /dev/null pm &` (a detached `pm` with a terminal of its own), or a new Terminal window started for
+//! it (shipwright, [17329]). So the card carries what asked (its command line, terminal, pid and the time) for the
 //! person to check before they approve, and an asker with no terminal of its own is refused.
 //!
 //! macOS keeps the environment of its own programs (`/bin/zsh`, `login`) to itself, as it does another user's: such a
