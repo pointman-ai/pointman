@@ -215,7 +215,7 @@ struct TodayContentBefore: View {
             Button { ring(.machines) } label: {
                 TodayRingBefore(value: state.machinesOnline, of: state.machines > 0 ? state.machines : nil,
                           fill: state.machines > 0 ? Double(state.machinesOnline) / Double(state.machines) : 0,
-                          tone: Tone.done, title: "Machines",
+                          tone: Tone.done, title: "Nodes",                 // core counts nodes now (649 [15908])
                           detail: state.machines == 0 ? "none yet" : "\(state.machinesOnline) of \(state.machines) online")
             }
             .accessibilityHint("Opens Machines")
