@@ -973,39 +973,23 @@ final class SidebarFoldTests: XCTestCase {
         XCTAssertEqual(widths().filter { $0 > 0 }.count, 3, "wide again: the sidebar is back")
     }
 
-    /// The Roadmap fills the window (James, thread 2295 [2298]): sidebar and board, no column
-    /// waiting for a card; picking a card opens it in an inspector on the right, and Esc's button closes it.
-    /// A project's own board is a panel (2141 [15646]).
-    @MainActor func testTheRoadmapFillsTheWindow() throws {
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1300, height: 800),
-                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+    /// The Roadmap is a panel (James, thread 2141 [16126]): it opens where a thread picked in the list goes, the window
+    /// keeping its columns, and opening it again brings that panel forward.
+    @MainActor func testTheRoadmapOpensInAPanel() {
         let nav = Navigator()
-        nav.sidebar = .roadmap
-        window.contentViewController = NSHostingController(rootView: BoardSplitView()
-            .environment(AppModel()).environment(nav))
-        func settle() {
-            for _ in 0..<12 { RunLoop.main.run(until: Date().addingTimeInterval(0.05)); window.layoutIfNeeded() }
-        }
-        func splits(_ v: NSView) -> [NSSplitView] { ((v as? NSSplitView).map { [$0] } ?? []) + v.subviews.flatMap(splits) }
-        func panes() -> [[Int]] {
-            splits(window.contentView!).map { s in s.arrangedSubviews.map { s.isSubviewCollapsed($0) || $0.isHidden ? 0 : Int($0.frame.width) } }
-        }
-        window.setContentSize(NSSize(width: 1300, height: 800))
-        settle()
-        let closed = panes()
-        print("board, no card:", closed)
-        XCTAssertEqual(closed.first?.filter { $0 > 0 }.count, 2, "sidebar and board only")
-        XCTAssertGreaterThanOrEqual(closed.first?.last ?? 0, 1000, "the board has the rest of the window")
-        nav.item = "item_1"
-        settle()
-        let open = panes()
-        print("board with a card:", open)
-        XCTAssertGreaterThan(open.flatMap { $0 }.filter { $0 > 0 }.count, closed.flatMap { $0 }.filter { $0 > 0 }.count,
-                             "the card's pane appears")
-        nav.item = nil
-        settle()
-        print("card closed again:", panes())
-        XCTAssertEqual(panes().flatMap { $0 }.filter { $0 > 0 }.count, closed.flatMap { $0 }.filter { $0 > 0 }.count)
+        while nav.panels.count > 1, let other = nav.panels.tree.leaves.last { nav.panels.close(other.id) }
+        nav.sidebar = .channel(3)
+        nav.show(thread: 40)
+        nav.panels.show(thread: 40)
+        nav.open(.roadmap)
+        XCTAssertEqual(nav.panels.focusedPanel?.content, .roadmap, "in the thread's place")
+        XCTAssertEqual(nav.panels.count, 1)
+        XCTAssertEqual(nav.sidebar, .channel(3), "the list beside it as it was")
+        XCTAssertNil(nav.thread, "the thread it took the place of isn't the open one")
+        nav.panels.open(.thread(41))
+        nav.showRoadmap()
+        XCTAssertEqual(nav.panels.focusedPanel?.content, .roadmap, "open already: that panel")
+        XCTAssertEqual(nav.panels.count, 2)
     }
 
     /// MB-76 in the real window: the middle pane (Inbox) on the theme behind its list. Uses the
@@ -1081,7 +1065,7 @@ final class SidebarFoldTests: XCTestCase {
         let window = NSWindow(contentRect: NSRect(x: -6000, y: 0, width: 1300, height: 800),
                               styleMask: [.titled, .resizable], backing: .buffered, defer: false)
         let nav = Navigator()
-        nav.sidebar = .roadmap
+        nav.showRoadmap()                                         // a panel (2141 [16126])
         window.contentViewController = NSHostingController(rootView: BoardSplitView()
             .environment(AppModel()).environment(nav).lookScheme())
         window.setContentSize(NSSize(width: 1300, height: 800))
@@ -2777,12 +2761,6 @@ final class PageAboveThreadTests: XCTestCase {
         nav.sidebar = .today
         XCTAssertTrue(nav.handle(plans))
         XCTAssertEqual(nav.detailPath, [.doc(plans)])
-        nav.sidebar = .roadmap                                    // a card's thread isn't one to put it over
-        nav.thread = 40
-        nav.detailPath = []
-        XCTAssertTrue(nav.handle(plans))
-        XCTAssertEqual(nav.detailPath, [.doc(plans)])
-        XCTAssertNil(nav.pages[40])
     }
 
     func testAddToChatNamesThePageOnceThenAnElementALine() {
