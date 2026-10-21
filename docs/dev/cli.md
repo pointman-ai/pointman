@@ -1052,7 +1052,9 @@ for this machine and prints `node 0b87249: up to date`, or installs core's build
 `~/.local/bin` as `pointman-node`, with `pointman` linked to it. A service that runs another build (one
 from a checkout) isn't restarted, and `upgrade` says which it runs. With
 `--nodes studio`, studio gets an update job, as Machines' Update button does, when its health says it's
-behind (this node, if `--nodes` names it, goes last). Whether it's behind is studio's own call, so it's asked to check
+behind (this node, if `--nodes` names it, goes last). A Mac whose node is the Pointman app's is behind when a newer
+Pointman for Mac is out, and its job swaps in the whole signed app ([extensions.md](extensions.md), "An app's own
+node"). Whether it's behind is studio's own call, so it's asked to check
 again first (a `health.check` job, waited for up to 30 s): a report from before core's last deploy would say it's up
 to date when it isn't. If it doesn't check again in time, `upgrade` says when its last report was. The node's service runs it with `--kinds all`, the build's own list, so a new kind comes with the build;
 a service file that isn't what `pointman node service install` writes now (an older `--kinds` list, say) is

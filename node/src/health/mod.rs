@@ -22,6 +22,7 @@ pub const NODE_PART: &str = "node/pointman-node";
 pub const SESSIONS_PART: &str = "node/sessions";
 
 pub mod accounts;
+pub mod appswap;
 pub mod clients;
 pub mod common;
 pub mod fseventsd;
