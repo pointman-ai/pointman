@@ -150,9 +150,9 @@ enum Cmd {
         logs: PathBuf,
         #[arg(long)]
         run: i64,
-        /// Its client, whose spec keeps it (clientspec.rs). None from a node before AGC-16 (runs.rs `keep`).
+        /// Its client, whose spec keeps it (clientspec.rs).
         #[arg(long)]
-        client: Option<String>,
+        client: String,
         #[arg(last = true)]
         argv: Vec<String>,
     },
@@ -1047,9 +1047,7 @@ fn main() -> Result<()> {
                 event => std::process::exit(hooks::run(event, &socket)),
             }
         }
-        Cmd::RunKeep { logs, run, client, argv } => {
-            std::process::exit(runs::keep(&logs, run, client.as_deref(), &argv))
-        }
+        Cmd::RunKeep { logs, run, client, argv } => std::process::exit(runs::keep(&logs, run, &client, &argv)),
         Cmd::TermKeep {
             dir,
             id,
