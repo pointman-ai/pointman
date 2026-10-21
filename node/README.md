@@ -274,7 +274,8 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
   command line and environment, what its stream says as common events (started, tool use, message, limit,
   result and cost), how its session resumes, how MCP servers reach it (the node's config file, or its own
   home) and what it can do (resident sessions, hooks, telemetry, carrying on after a failure). Nothing
-  else asks which client it is; a new one is its spec and a line in `clientspec::ALL`.
+  else asks which client it is; a built-in one is its spec and a line in `clientspec::BUILT_IN`, and any other ships as
+  an extension whose `[client]` says it (AGC-17, `src/clientmanifest.rs`).
   `tests/client_goldens.rs` pins each client's command line, environment, MCP config and input, and the
   steps and end the node makes of recorded streams (`POINTMAN_GOLDEN_UPDATE=1` writes them again).
 - **argv is built here, from checked fields only**, as `wake.py`'s `start()` builds it for claude.

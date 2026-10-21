@@ -4,10 +4,15 @@
 use std::path::Path;
 
 use crate::clients::{Client, Source};
-use crate::clientspec::{Check, ClientSpec, CommandLine, Event, McpVia, Session, SignIn};
+use crate::clientspec::{Check, ClientSpec, CommandLine, Event, McpVia, Protocol, Session, SignIn};
 
-pub static CLIENT: Client =
-    Client { name: "gemini", npm: "@google/gemini-cli", label: "Gemini CLI", source: Source::Npm };
+pub static CLIENT: Client = Client {
+    name: "gemini",
+    npm: "@google/gemini-cli",
+    label: "Gemini CLI",
+    source: Source::Npm { package: "@google/gemini-cli" },
+    binaries: &["gemini"],
+};
 
 pub struct Gemini;
 
@@ -30,6 +35,10 @@ impl ClientSpec for Gemini {
 
     fn mcp(&self) -> McpVia {
         McpVia::None
+    }
+
+    fn protocol(&self) -> Protocol {
+        Protocol::Acp
     }
 
     fn command(&self, _: &Session<'_>) -> Result<CommandLine, String> {

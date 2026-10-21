@@ -15,10 +15,16 @@ use std::sync::{
 use serde_json::{json, Map, Value};
 
 use crate::clients::{Client, Source};
-use crate::clientspec::{Check, ClientSpec, CommandLine, Event, McpVia, Outcome, Session, SignIn};
+use crate::clientspec::{Check, ClientSpec, CommandLine, Event, McpVia, Outcome, Protocol, Session, SignIn};
 use crate::wakes::{self, Wake};
 
-pub static CLIENT: Client = Client { name: "codex", npm: "@openai/codex", label: "Codex CLI", source: Source::Release };
+pub static CLIENT: Client = Client {
+    name: "codex",
+    npm: "@openai/codex",
+    label: "Codex CLI",
+    source: Source::Release { repo: "openai/codex", asset: "codex-{triple}.tar.gz", maker: "OpenAI" },
+    binaries: &["codex"],
+};
 
 /// Codex CLI, as a client the node runs agents on (clientspec.rs): OpenAI's release binary, a run per wake as
 /// `codex exec --json` with its own home per agent ([`setup`]), posts queued for the same thread resumed ([`keep`]).
@@ -44,9 +50,13 @@ impl ClientSpec for Codex {
         McpVia::Home
     }
 
+    fn protocol(&self) -> Protocol {
+        Protocol::CodexExec
+    }
+
     fn command(&self, s: &Session<'_>) -> Result<CommandLine, String> {
         let (argv, env) = setup(s.bin, s.state_dir, s.wake, s.servers)?;
-        Ok(CommandLine { argv, env })
+        Ok(CommandLine { argv, env, prompt: None })
     }
 
     fn ready(&self, logs: &Path, run: i64) -> Result<(), String> {

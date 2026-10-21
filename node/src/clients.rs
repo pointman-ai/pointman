@@ -34,36 +34,41 @@ use crate::fetch;
 use crate::proto::OfferChange;
 use crate::stream::Stream;
 
-/// Where a client comes from when the node installs it.
+/// Where a client comes from when the node installs it (a manifest's `[client.install]`, clientmanifest.rs).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Source {
     /// Anthropic's native build, its sha-256 from their manifest, set up by its own `claude install`: linked from
     /// ~/.local/bin/claude, and updating itself
     Native,
-    /// the vendor's release binary on GitHub, checked against the sha-256 GitHub gives it, as the node's own copy
-    Release,
+    /// the vendor's release binary on GitHub, checked against the sha-256 GitHub gives it, as the node's own copy: the
+    /// latest release of `repo`, its `asset` with `{triple}` for this machine; `maker` says whose it is
+    Release { repo: &'static str, asset: &'static str, maker: &'static str },
     /// npm's package, installed with the node's own Node.js, as the node's own copy
-    Npm,
+    Npm { package: &'static str },
+    /// a download, `{platform}` in its url for this machine's, checked against the sha-256 given for that platform
+    Binary { url: &'static str, sha256: &'static [(&'static str, &'static str)] },
 }
 
-/// A coding client: its name (the agent type, and its program's), npm's package for it (its version's source for
-/// health and the catalogue), what it's called and where the node gets it. Each is its spec's (clientspec.rs).
+/// A coding client: its name (the agent type), npm's package for it (its version's source for health and the
+/// catalogue; "" for none), what it's called, where the node gets it and its program's names, looked for in this
+/// order (the first is what the node installs it as). Each is its spec's (clientspec.rs).
 pub struct Client {
     pub name: &'static str,
     pub npm: &'static str,
     pub label: &'static str,
     pub source: Source,
+    pub binaries: &'static [&'static str],
 }
 
 /// Every client a node can have, by its spec (clientspec.rs; each workspace's catalogue has one entry each, from
 /// pointman-ai/pointman-<name>; tests/fixtures/extensions has a copy).
 pub fn all() -> impl Iterator<Item = &'static Client> {
-    crate::clientspec::ALL.iter().map(|s| s.client())
+    crate::clientspec::all().into_iter().map(|s| s.client())
 }
 
 /// The clients a node runs agents on, as their specs say (Gemini CLI's agents don't run on nodes yet).
 pub fn runs() -> Vec<&'static str> {
-    crate::clientspec::ALL.iter().filter(|s| s.runs()).map(|s| s.client().name).collect()
+    crate::clientspec::all().into_iter().filter(|s| s.runs()).map(|s| s.client().name).collect()
 }
 
 /// Every client's name, said: "claude, codex or gemini".
@@ -162,8 +167,9 @@ pub struct Sources {
     /// Anthropic's releases of Claude Code's native build: `<claude>/latest`, `<claude>/<v>/manifest.json` and
     /// `<claude>/<v>/<platform>/claude`
     pub claude: String,
-    /// OpenAI's latest Codex CLI release, as GitHub's API gives it: its assets, each with its sha-256
-    pub codex: String,
+    /// Where a release binary's latest release is said, as GitHub's API gives it (its assets, each with its
+    /// sha-256): `<releases>/<repo>/releases/latest`, or a stand-in's `<releases>/<client>.json`
+    pub releases: String,
     /// The node's own Node.js: its .tar.gz and the sha-256 it must have
     pub node: Option<(String, String)>,
 }
@@ -173,17 +179,27 @@ impl Sources {
     pub fn vendors() -> Sources {
         Sources {
             claude: "https://downloads.claude.ai/claude-code-releases".into(),
-            codex: "https://api.github.com/repos/openai/codex/releases/latest".into(),
+            releases: "https://api.github.com/repos".into(),
             node: node_js().map(|(file, sha)| (format!("https://nodejs.org/dist/{NODE_JS}/{file}"), sha.into())),
         }
     }
 
-    /// Stand-ins in `dir` (tests): `claude/` laid out as Anthropic's, `codex.json` as GitHub's answer, and
-    /// `node.tar.gz` with its sha-256 in `node.tar.gz.sha256`.
+    /// Stand-ins in `dir` (tests): `claude/` laid out as Anthropic's, `<client>.json` as GitHub's answer for its
+    /// latest release (`codex.json`), and `node.tar.gz` with its sha-256 in `node.tar.gz.sha256`.
     pub fn stand_ins(dir: &Path) -> Sources {
         let url = |p: &str| format!("file://{}", dir.join(p).display());
         let sha = std::fs::read_to_string(dir.join("node.tar.gz.sha256")).ok().map(|s| s.trim().to_string());
-        Sources { claude: url("claude"), codex: url("codex.json"), node: sha.map(|s| (url("node.tar.gz"), s)) }
+        Sources { claude: url("claude"), releases: url(""), node: sha.map(|s| (url("node.tar.gz"), s)) }
+    }
+
+    /// Where a client's latest release on GitHub is said: "" when this node has nowhere to ask.
+    fn release(&self, c: &Client, repo: &str) -> String {
+        let base = self.releases.trim_end_matches('/');
+        match base {
+            "" => String::new(),
+            _ if base.starts_with("file://") => format!("{base}/{}.json", c.name),
+            _ => format!("{base}/{repo}/releases/latest"),
+        }
     }
 
     /// This node's: `$POINTMAN_CLIENT_SOURCES`'s stand-ins when it's set, else the vendors' unless `tests` (where
@@ -246,9 +262,10 @@ impl Search {
         Search { path: vec![dir], usual: vec![], dir: dir_in(&home), home, claude, sources: Sources::here(true) }
     }
 
-    /// The node's own copy of a client's program, whether or not it's there.
+    /// The node's own copy of a client's program, whether or not it's there: its first program's name.
     pub fn ours(&self, name: &str) -> PathBuf {
-        self.dir.join(name).join("bin").join(name)
+        let program = named(name).and_then(|c| c.binaries.first().copied()).unwrap_or(name);
+        self.dir.join(name).join("bin").join(program)
     }
 
     /// Where Claude's own installer links its native build.
@@ -275,8 +292,12 @@ impl Search {
     /// the node's copy.
     pub fn find(&self, name: &str) -> Option<PathBuf> {
         let spec = crate::clientspec::named(name);
+        let programs = spec.map_or(&[][..], |s| s.client().binaries);
+        let programs: Vec<&str> = if programs.is_empty() { vec![name] } else { programs.to_vec() };
         let mut places: Vec<PathBuf> = spec.and_then(|s| s.given(self)).into_iter().collect();
-        places.extend(self.path.iter().chain(&self.usual).map(|d| d.join(name)));
+        for program in &programs {
+            places.extend(self.path.iter().chain(&self.usual).map(|d| d.join(program)));
+        }
         places.extend(spec.map(|s| s.also_at(self)).unwrap_or_default());
         places.push(self.ours(name));
         places.into_iter().find(|p| p.is_file())
@@ -332,11 +353,12 @@ pub fn how_said(how: &str) -> &'static str {
 }
 
 /// Where the node's own copy of a client came from, said: health shows it beside its version.
-pub fn source_said(c: &Client) -> &'static str {
+pub fn source_said(c: &Client) -> String {
     match c.source {
-        Source::Native => "Anthropic's native build, installed by the node",
-        Source::Release => "OpenAI's release build, installed by the node",
-        Source::Npm => "npm on the node's own Node.js, installed by the node",
+        Source::Native => "Anthropic's native build, installed by the node".into(),
+        Source::Release { maker, .. } => format!("{maker}'s release build, installed by the node"),
+        Source::Npm { .. } => "npm on the node's own Node.js, installed by the node".into(),
+        Source::Binary { .. } => "its maker's download, installed by the node".into(),
     }
 }
 
@@ -466,8 +488,9 @@ fn install_locked(search: &Search, c: &Client, machine: &str) -> Result<String, 
     }
     let said = match c.source {
         Source::Native => native(search, c, machine),
-        Source::Release => release(search, c, machine),
-        Source::Npm => npm(search, c, machine),
+        Source::Release { repo, asset, maker } => release(search, c, (repo, asset, maker), machine),
+        Source::Npm { package } => npm(search, c, package, machine),
+        Source::Binary { url, sha256 } => download(search, c, url, sha256, machine),
     }?;
     changed();
     Ok(said)
@@ -518,16 +541,22 @@ fn native(search: &Search, c: &Client, machine: &str) -> Result<String, String> 
     Ok(said(c, machine, before, after, &format!("Anthropic's native build, in {}", tilde(&link, &search.home))))
 }
 
-/// A release binary from GitHub (Codex CLI's): the latest release's `<name>-<triple>.tar.gz`, checked against the
-/// sha-256 GitHub gives it, its program as the node's copy and its version beside it.
-fn release(search: &Search, c: &Client, machine: &str) -> Result<String, String> {
+/// A release binary from GitHub (Codex CLI's): the latest release's asset (`codex-<triple>.tar.gz`), checked against
+/// the sha-256 GitHub gives it, its program as the node's copy and its version beside it.
+fn release(
+    search: &Search,
+    c: &Client,
+    (repo, asset, maker): (&str, &str, &str),
+    machine: &str,
+) -> Result<String, String> {
     let cant = |e: String| format!("{} couldn't be downloaded on {machine}: {e}", c.label);
     let triple =
         release_triple().ok_or_else(|| cant("its vendor has no build of it for this kind of machine".into()))?;
-    if search.sources.codex.is_empty() {
+    let latest = search.sources.release(c, repo);
+    if latest.is_empty() {
         return Err(cant("this node has nowhere to download it from".into()));
     }
-    let answer = fetch::get(&search.sources.codex, ASK).map_err(cant)?;
+    let answer = fetch::get(&latest, ASK).map_err(cant)?;
     let answer: Value = serde_json::from_slice(&answer).map_err(|e| cant(format!("GitHub's answer: {e}")))?;
     let tag = answer["tag_name"].as_str().unwrap_or_default();
     let version = tag.rsplit_once('v').map_or(tag, |(_, v)| v); // rust-v0.163.0
@@ -539,7 +568,7 @@ fn release(search: &Search, c: &Client, machine: &str) -> Result<String, String>
     if before.as_deref() == Some(version) && ours.is_file() {
         return Ok(said(c, machine, before.clone(), before, ""));
     }
-    let file = format!("{}-{triple}.tar.gz", c.name);
+    let file = asset.replace("{triple}", triple);
     let asset = answer["assets"]
         .as_array()
         .into_iter()
@@ -552,11 +581,37 @@ fn release(search: &Search, c: &Client, machine: &str) -> Result<String, String>
         .and_then(|d| d.strip_prefix("sha256:"))
         .ok_or_else(|| cant(format!("GitHub gives no sha-256 for {file}, so it isn't used")))?;
     let tgz = fetch::get_checked(url, sha, fetch::WAIT).map_err(cant)?;
-    fetch::unpack_file(&tgz, &format!("{}-{triple}", c.name), &ours).map_err(cant)?;
+    fetch::unpack_file(&tgz, file.trim_end_matches(".tar.gz"), &ours).map_err(cant)?;
     std::fs::write(search.dir.join(c.name).join(VERSION), version).map_err(|e| format!("its version: {e}"))?;
     let after = our_version(search, c);
     let at = tilde(&search.dir.join(c.name), &search.home);
-    Ok(said(c, machine, before, after, &format!("OpenAI's release build, in {at}")))
+    Ok(said(c, machine, before, after, &format!("{maker}'s release build, in {at}")))
+}
+
+/// A download (a manifest's `binary`): this machine's platform's, checked against the sha-256 given for it, as the
+/// node's copy. Its version is the one it says it is, when it says.
+fn download(
+    search: &Search,
+    c: &Client,
+    url: &str,
+    sha256: &[(&str, &str)],
+    machine: &str,
+) -> Result<String, String> {
+    let cant = |e: String| format!("{} couldn't be downloaded on {machine}: {e}", c.label);
+    let platform = node_platform().ok_or_else(|| cant("there's no build of it for this kind of machine".into()))?;
+    let sha = sha256
+        .iter()
+        .find(|(p, _)| *p == platform)
+        .map(|(_, s)| *s)
+        .ok_or_else(|| cant(format!("its manifest has no build for {platform}")))?;
+    let before = our_version(search, c);
+    let ours = search.ours(c.name);
+    fetch::save_checked(&url.replace("{platform}", platform), sha, &ours, fetch::WAIT).map_err(cant)?;
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&ours, std::fs::Permissions::from_mode(0o755)).map_err(|e| cant(e.to_string()))?;
+    let after = our_version(search, c);
+    let at = tilde(&search.dir.join(c.name), &search.home);
+    Ok(said(c, machine, before, after, &format!("its maker's download, in {at}")))
 }
 
 /// The node's own Node.js ([`NODE_JS`]), for clients only on npm: downloaded and checked the first time one needs
@@ -591,7 +646,7 @@ pub fn own_node(search: &Search) -> Result<PathBuf, String> {
 /// npm's package (Gemini CLI's), the newest, with the node's own Node.js: `npm install -g --prefix` into the
 /// node's folder, never npm's global one (a Homebrew cask's link is there already on a Mac, it can need root, and
 /// NixOS's is the read-only store), and never the machine's own npm.
-fn npm(search: &Search, c: &Client, machine: &str) -> Result<String, String> {
+fn npm(search: &Search, c: &Client, package: &str, machine: &str) -> Result<String, String> {
     let node = own_node(search)
         .map_err(|e| format!("{} needs Node.js, which the node brings, and it couldn't on {machine}: {e}", c.label))?;
     let bin = node.join("bin");
@@ -601,17 +656,13 @@ fn npm(search: &Search, c: &Client, machine: &str) -> Result<String, String> {
     argv.extend(["install", "--global", "--prefix"].map(String::from));
     argv.push(prefix.to_string_lossy().into_owned());
     argv.extend(["--no-fund", "--no-audit", "--loglevel=error"].map(String::from));
-    argv.push(format!("{}@latest", c.npm));
+    argv.push(format!("{package}@latest"));
     // its own Node.js first, so npm's `#!/usr/bin/env node` and packages' scripts find it and no other
     run(&argv, &run_path(Some(&bin)), search, NPM_WAIT)
-        .map_err(|e| format!("`npm install {}` failed on {machine}: {e}", c.npm))?;
+        .map_err(|e| format!("`npm install {package}` failed on {machine}: {e}"))?;
     let ours = search.ours(c.name);
     if !ours.is_file() {
-        return Err(format!(
-            "npm installed {} on {machine}, but there's no {} to run",
-            c.npm,
-            tilde(&ours, &search.home)
-        ));
+        return Err(format!("npm installed {package} on {machine}, but there's no {} to run", tilde(&ours, &search.home)));
     }
     let _ = std::fs::remove_file(prefix.join(VERSION)); // npm's package.json says it
     let after = our_version(search, c);
@@ -1195,6 +1246,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         assert!(is_version("2.1.303") && is_version("0.163.0") && is_version("1.2.3-beta.1"));
         assert!(!is_version("<html>") && !is_version("2.1") && !is_version("") && !is_version("2.1.3; rm -rf /"));
         let v = Sources::vendors();
+        let codex = v.release(&crate::codex::CLIENT, "openai/codex");
         if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
             assert_eq!(claude_platform().as_deref(), Some("darwin-arm64"));
             assert_eq!(release_triple(), Some("aarch64-apple-darwin"));
@@ -1206,7 +1258,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
             assert!(release_triple().unwrap().ends_with("-unknown-linux-musl"), "musl's, which NixOS runs");
         }
         assert_eq!(v.claude, "https://downloads.claude.ai/claude-code-releases");
-        assert_eq!(v.codex, "https://api.github.com/repos/openai/codex/releases/latest");
+        assert_eq!(codex, "https://api.github.com/repos/openai/codex/releases/latest");
     }
 
     /// The vendors' real downloads (~400 MB), into a scratch home: their answers' shapes and sha-256s as this file reads

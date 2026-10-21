@@ -193,7 +193,7 @@ impl Spawns {
         if moved {
             // a client's own home for the agent (Codex's) goes with it, without the files that hold its old token
             let state = self.opts.mcp_dir.parent().unwrap_or(&self.opts.mcp_dir);
-            for spec in crate::clientspec::ALL {
+            for spec in crate::clientspec::all() {
                 let (Some(from), Some(to)) = (spec.agent_home(state, old), spec.agent_home(state, new)) else {
                     continue;
                 };
@@ -270,7 +270,7 @@ impl Spawns {
         let _ = std::fs::remove_file(self.opts.mcp_dir.join(format!("{handle}.json")));
         // a client's own home for the agent (Codex's sessions) stays for a respawn; what holds the board token goes
         let state = self.opts.mcp_dir.parent().unwrap_or(&self.opts.mcp_dir);
-        for spec in crate::clientspec::ALL {
+        for spec in crate::clientspec::all() {
             if let Some(home) = spec.agent_home(state, handle) {
                 for f in spec.home_secrets() {
                     let _ = std::fs::remove_file(home.join(f));

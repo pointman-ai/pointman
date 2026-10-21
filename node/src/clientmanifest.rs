@@ -1,0 +1,999 @@
+//! Clients that ship as an extension (AGC-17, thread 16150): the extension's `[client]` (manifest v2) says how the node
+//! installs it, how it signs in, its command line, how MCP servers and instructions reach it and its words for a usage
+//! limit, and [`ManifestClient`] is its spec (clientspec.rs) from that, so a new client is an extension rather than a
+//! node release. How its runs talk ([`Protocol`]) is code the node has; the rest is data.
+//!
+//! - **Which:** each extension installed here with a `[client]` whose id isn't a built-in client's (theirs is their
+//!   spec's; tests/fixtures/extensions describes them in the same words, and a test checks they agree). Looked at again
+//!   when asked, at most every [`AGAIN`].
+//! - **Runs:** `text` (its answer is what it prints; the prompt an argument or its input) and `claude-stream` (Claude
+//!   Code's stream-json in and out, so its steps show as Claude Code's do). `codex-exec` is Codex CLI's own, and `acp`
+//!   waits for the node's ACP host (AGC-35): a client on those is known here and installed, but not run.
+//! - **Its own home** per agent (`home_env`), where its MCP config and instructions file go: in the node's state
+//!   folder, `homes/<client>/<agent>`. Its sign-in in that home is AGC-19's.
+
+use std::collections::BTreeMap;
+use std::io::{BufRead, Write};
+use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt, PermissionsExt};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use regex::Regex;
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+
+use crate::clients::{Client, Source};
+use crate::clientspec::{Check, ClientSpec, CommandLine, Event, McpVia, Outcome, Protocol, Session, SignIn};
+
+/// How long what's installed is taken as known before it's looked at again.
+const AGAIN: Duration = Duration::from_secs(2);
+
+/// The platforms a download names its builds by (clients.rs's `node_platform`).
+const PLATFORMS: [&str; 4] = ["darwin-arm64", "darwin-x64", "linux-arm64", "linux-x64"];
+
+/// The node's permission modes (wakes.rs PERMISSION_MODES).
+const MODES: [&str; 4] = ["auto", "default", "acceptEdits", "plan"];
+
+/// The placeholders an item of `run.args` may be, whole (and `{home}`, anywhere in one).
+const PLACEHOLDERS: [&str; 7] = ["prompt", "permissions", "model", "add_dirs", "session", "mcp", "instructions"];
+
+/// The placeholders in a word, as core finds them (manifest.py's PLACEHOLDER): braces round anything else (JSON) aren't.
+fn placeholders(s: &str) -> Vec<String> {
+    static RE: std::sync::OnceLock<Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"\{([a-z_]+)\}").unwrap()).captures_iter(s).map(|c| c[1].to_string()).collect()
+}
+
+/// An extension's `[client]`, as docs/dev/extensions.md has it.
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Manifest {
+    #[serde(default)]
+    pub npm: Option<String>,
+    pub binaries: Vec<String>,
+    pub protocol: Protocol,
+    #[serde(default)]
+    pub home_env: Option<String>,
+    #[serde(default)]
+    pub api_keys: Vec<String>,
+    pub install: Install,
+    #[serde(default)]
+    pub sign_in: Option<SignInTable>,
+    #[serde(default)]
+    pub run: Option<Run>,
+    #[serde(default)]
+    pub mcp: Option<Mcp>,
+    #[serde(default)]
+    pub instructions: Option<Instructions>,
+    #[serde(default)]
+    pub limits: Option<Limits>,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum InstallFrom {
+    Native,
+    Release,
+    Npm,
+    Binary,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Install {
+    pub from: InstallFrom,
+    #[serde(default)]
+    pub package: Option<String>,
+    #[serde(default)]
+    pub repo: Option<String>,
+    #[serde(default)]
+    pub asset: Option<String>,
+    #[serde(default)]
+    pub url: Option<String>,
+    #[serde(default)]
+    pub sha256: BTreeMap<String, String>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct SignInTable {
+    pub how: String,
+    #[serde(default)]
+    pub check: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum PromptVia {
+    #[default]
+    Arg,
+    Stdin,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Run {
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub prompt: PromptVia,
+    #[serde(default)]
+    pub model: Option<Vec<String>>,
+    #[serde(default)]
+    pub add_dir: Option<Vec<String>>,
+    #[serde(default)]
+    pub new_session: Option<Vec<String>>,
+    #[serde(default)]
+    pub resume: Option<Vec<String>>,
+    #[serde(default)]
+    pub permissions: BTreeMap<String, Vec<String>>,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum McpWay {
+    Flag,
+    ConfigFile,
+    None,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Mcp {
+    pub via: McpWay,
+    #[serde(default)]
+    pub args: Option<Vec<String>>,
+    #[serde(default)]
+    pub file: Option<String>,
+    #[serde(default)]
+    pub key: Option<String>,
+    #[serde(default)]
+    pub rename: BTreeMap<String, String>,
+    #[serde(default)]
+    pub drop: Vec<String>,
+}
+
+#[derive(Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[serde(rename_all = "kebab-case")]
+pub enum InstructionsVia {
+    #[default]
+    Prompt,
+    Flag,
+    File,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Instructions {
+    pub via: InstructionsVia,
+    #[serde(default)]
+    pub args: Option<Vec<String>>,
+    #[serde(default)]
+    pub file: Option<String>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct Limits {
+    pub words: Vec<String>,
+}
+
+fn matches(re: &str, s: &str) -> bool {
+    Regex::new(re).is_ok_and(|r| r.is_match(s))
+}
+
+/// Words a placeholder becomes, as `run.model` and the rest are: `{value}` in them and no other placeholder (none at
+/// all is none given, as core has it).
+fn group(what: &str, g: &Option<Vec<String>>, max: usize) -> Result<(), String> {
+    match g {
+        Some(g) if g.len() > max => Err(format!("{what}: {max} words at most")),
+        Some(g) if !g.is_empty() && g.iter().flat_map(|w| placeholders(w)).any(|p| p != "value") => {
+            Err(format!("{what}: its words hold {{value}} and no other placeholder"))
+        }
+        Some(g) if !g.is_empty() && !g.iter().any(|w| w.contains("{value}")) => {
+            Err(format!("{what}: its words hold {{value}}"))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Words given: a group that's there and isn't empty.
+fn given(g: &Option<Vec<String>>) -> Option<&Vec<String>> {
+    g.as_ref().filter(|g| !g.is_empty())
+}
+
+/// A file in the client's home: a path inside it (manifest.py's `_inside`), never `..` or from the root.
+fn inside(s: &str) -> bool {
+    matches(r"^[A-Za-z0-9_][A-Za-z0-9_./-]{0,127}$", s) && !s.split('/').any(|p| p == ".." || p.is_empty())
+}
+
+impl Manifest {
+    /// `[client]` from an extension.toml's text, checked.
+    pub fn parse(text: &str) -> Result<Manifest, String> {
+        #[derive(Deserialize)]
+        struct File {
+            client: Option<Manifest>,
+        }
+        let f: File = toml::from_str(text).map_err(|e| e.message().to_string())?;
+        let m = f.client.ok_or("no [client]")?;
+        m.check()?;
+        Ok(m)
+    }
+
+    /// What docs/dev/extensions.md says of `[client]`, each refused with why.
+    pub fn check(&self) -> Result<(), String> {
+        let env_name = |s: &str| matches(r"^[A-Z][A-Z0-9_]{0,63}$", s);
+        let package = |s: &str| matches(r"^(@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*$", s);
+        if let Some(npm) = self.npm.as_deref().filter(|n| !package(n)) {
+            return Err(format!("client.npm: {npm:?} isn't an npm package"));
+        }
+        if self.binaries.is_empty() || self.binaries.len() > 4 {
+            return Err("client.binaries: 1 to 4 program names".into());
+        }
+        if let Some(b) = self.binaries.iter().find(|b| !matches(r"^[a-z0-9][a-z0-9._-]{0,63}$", b)) {
+            return Err(format!("client.binaries: {b:?} isn't a program's name"));
+        }
+        if let Some(h) = self.home_env.as_deref().filter(|h| !env_name(h)) {
+            return Err(format!("client.home_env: {h:?} isn't an environment variable's name"));
+        }
+        if self.api_keys.len() > 16 {
+            return Err("client.api_keys: 16 at most".into());
+        }
+        if let Some(k) = self.api_keys.iter().find(|k| !env_name(k)) {
+            return Err(format!("client.api_keys: {k:?} isn't an environment variable's name"));
+        }
+        let i = &self.install;
+        let only = |what: &str, has: bool, wanted: bool| match (has, wanted) {
+            (false, true) => Err(format!("client.install.{what}: needed to install from {:?}", i.from)),
+            (true, false) => Err(format!("client.install.{what}: not for installs from {:?}", i.from)),
+            _ => Ok(()),
+        };
+        only("package", i.package.is_some(), i.from == InstallFrom::Npm)?;
+        only("repo", i.repo.is_some(), i.from == InstallFrom::Release)?;
+        only("asset", i.asset.is_some(), i.from == InstallFrom::Release)?;
+        only("url", i.url.is_some(), i.from == InstallFrom::Binary)?;
+        only("sha256", !i.sha256.is_empty(), i.from == InstallFrom::Binary)?;
+        if let Some(p) = i.package.as_deref().filter(|p| !package(p)) {
+            return Err(format!("client.install.package: {p:?} isn't an npm package"));
+        }
+        if let Some(r) = i.repo.as_deref().filter(|r| !matches(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$", r)) {
+            return Err(format!("client.install.repo: {r:?} isn't owner/name"));
+        }
+        if let Some(a) = i.asset.as_deref().filter(|a| !a.contains("{triple}") || a.contains('/')) {
+            return Err(format!("client.install.asset: {a:?} names a file, with {{triple}} in it"));
+        }
+        // https from a catalogue; a file a development copy names, here
+        if let Some(u) = i.url.as_deref().filter(|u| {
+            !u.contains("{platform}") || !(u.starts_with("https://") || u.starts_with("file:///")) || u.contains(' ')
+        }) {
+            return Err(format!("client.install.url: {u:?} is an https link with {{platform}} in it"));
+        }
+        for (p, sha) in &i.sha256 {
+            if !PLATFORMS.contains(&p.as_str()) {
+                return Err(format!("client.install.sha256: {p:?} isn't one of {}", PLATFORMS.join(", ")));
+            }
+            if !matches(r"^[0-9a-f]{64}$", sha) {
+                return Err(format!("client.install.sha256.{p}: 64 hex digits"));
+            }
+        }
+        if let Some(s) = &self.sign_in {
+            if s.how.trim().is_empty() || s.how.len() > 80 {
+                return Err("client.sign_in.how: what a person runs, 80 characters at most".into());
+            }
+            if s.check.as_ref().is_some_and(|c| c.len() > 8) {
+                return Err("client.sign_in.check: 8 arguments at most".into());
+            }
+        }
+        if let Some(r) = &self.run {
+            if r.args.len() > 32 {
+                return Err("client.run.args: 32 at most".into());
+            }
+            for a in &r.args {
+                for name in placeholders(a) {
+                    if PLACEHOLDERS.contains(&name.as_str()) && *a != format!("{{{name}}}") {
+                        return Err(format!("client.run.args: {{{name}}} is a whole item, not part of {a:?}"));
+                    }
+                    if !PLACEHOLDERS.contains(&name.as_str()) && name != "home" {
+                        return Err(format!("client.run.args: {a:?}: {{{name}}} isn't a placeholder"));
+                    }
+                }
+            }
+            if self.home_env.is_none() && r.args.iter().any(|a| a.contains("{home}")) {
+                return Err("client.run.args: {home} is its home: say which env var names it (home_env)".into());
+            }
+            for (what, g) in
+                [("model", &r.model), ("add_dir", &r.add_dir), ("new_session", &r.new_session), ("resume", &r.resume)]
+            {
+                group(&format!("client.run.{what}"), g, 4)?;
+            }
+            for (mode, words) in &r.permissions {
+                if !MODES.contains(&mode.as_str()) {
+                    return Err(format!("client.run.permissions: {mode:?} isn't one of {}", MODES.join(", ")));
+                }
+                if words.len() > 8 {
+                    return Err(format!("client.run.permissions.{mode}: 8 words at most"));
+                }
+            }
+            let prompt = r.args.iter().any(|a| a == "{prompt}");
+            match (self.protocol, r.prompt) {
+                (Protocol::ClaudeStream, _) if prompt => {
+                    return Err("client.run.args: claude-stream takes its prompt on its input, so no {prompt}".into())
+                }
+                (Protocol::Text, PromptVia::Arg) if !prompt => {
+                    return Err("client.run.args: {prompt}, where the prompt goes".into())
+                }
+                (_, PromptVia::Stdin) if prompt => return Err("client.run.args: no {prompt}: it goes on stdin".into()),
+                _ => {}
+            }
+        }
+        let needs_home = |what: &str| match self.home_env {
+            Some(_) => Ok(()),
+            None => Err(format!("{what}: in its own home, so client.home_env names it")),
+        };
+        if let Some(m) = &self.mcp {
+            group("client.mcp.args", &m.args, 4)?;
+            let named = |via: McpWay| if via == McpWay::Flag { "flag" } else { "config-file" };
+            let needs = |key: &str, has: bool, via: McpWay| match (m.via == via, has) {
+                (true, false) => Err(format!("client.mcp: via = \"{}\" needs {key}", named(via))),
+                (false, true) => Err(format!("client.mcp: {key} is only for via = \"{}\"", named(via))),
+                _ => Ok(()),
+            };
+            needs("args", given(&m.args).is_some(), McpWay::Flag)?;
+            needs("file", m.file.is_some(), McpWay::ConfigFile)?;
+            needs("key", m.key.is_some(), McpWay::ConfigFile)?;
+            if m.via == McpWay::ConfigFile {
+                needs_home("client.mcp.file")?;
+                match m.file.as_deref() {
+                    Some(f) if inside(f) && (f.ends_with(".json") || f.ends_with(".toml")) => {}
+                    _ => return Err("client.mcp.file: a .json or .toml in its home".into()),
+                }
+                if !m.key.as_deref().is_some_and(|k| (1..=64).contains(&k.len())) {
+                    return Err("client.mcp.key: the table its servers go under, 64 characters at most".into());
+                }
+            }
+            if m.via == McpWay::None && (!m.rename.is_empty() || !m.drop.is_empty()) {
+                return Err("client.mcp: rename and drop are for servers that reach it (flag or config-file)".into());
+            }
+        }
+        if let Some(ins) = &self.instructions {
+            group("client.instructions.args", &ins.args, 4)?;
+            match (ins.via == InstructionsVia::Flag, given(&ins.args).is_some()) {
+                (true, false) => return Err("client.instructions: via = \"flag\" needs args".into()),
+                (false, true) => return Err("client.instructions: args is only for via = \"flag\"".into()),
+                _ => {}
+            }
+            match (ins.via == InstructionsVia::File, ins.file.as_deref()) {
+                (true, Some(f)) if inside(f) => needs_home("client.instructions.file")?,
+                (true, _) => return Err("client.instructions.file: a file in its home".into()),
+                (false, Some(_)) => return Err("client.instructions: file is only for via = \"file\"".into()),
+                (false, None) => {}
+            }
+        }
+        if let Some(l) = &self.limits {
+            if l.words.len() > 16 {
+                return Err("client.limits.words: 16 at most".into());
+            }
+            if let Some(w) = l.words.iter().find(|w| Regex::new(w).is_err()) {
+                return Err(format!("client.limits.words: {w:?} isn't a regex"));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn leak(s: &str) -> &'static str {
+    Box::leak(s.to_string().into_boxed_str())
+}
+
+fn leak_all(v: &[String]) -> &'static [&'static str] {
+    Box::leak(v.iter().map(|s| leak(s)).collect::<Vec<_>>().into_boxed_slice())
+}
+
+/// A client an extension describes: its spec.
+pub struct ManifestClient {
+    client: &'static Client,
+    m: Manifest,
+    /// The extensions folder it's installed in.
+    dir: PathBuf,
+    how: &'static str,
+    check: Option<&'static [&'static str]>,
+    keys: &'static [&'static str],
+    secrets: &'static [&'static str],
+    words: Vec<Regex>,
+}
+
+impl ManifestClient {
+    /// The client an extension's manifest says, installed in `dir` (its extensions folder). Built-in clients and
+    /// `native` installs are the node's own code, so never one of these.
+    pub fn new(dir: &Path, text: &str) -> Result<ManifestClient, String> {
+        #[derive(Deserialize)]
+        struct Ext {
+            id: String,
+            name: String,
+        }
+        #[derive(Deserialize)]
+        struct File {
+            extension: Ext,
+        }
+        let ext = toml::from_str::<File>(text).map_err(|e| e.message().to_string())?.extension;
+        if !crate::behaviors::valid_id(&ext.id) {
+            return Err(format!("{:?} isn't an extension's id", ext.id));
+        }
+        if crate::clientspec::BUILT_IN.iter().any(|s| s.client().name == ext.id) {
+            return Err(format!("{} is built into the node", ext.id));
+        }
+        let m = Manifest::parse(text)?;
+        let i = &m.install;
+        let source = match i.from {
+            InstallFrom::Native => {
+                return Err(
+                    "install.from = \"native\" is a client's own installer: the node has Claude Code's only".into()
+                )
+            }
+            InstallFrom::Npm => Source::Npm { package: leak(i.package.as_deref().unwrap_or_default()) },
+            InstallFrom::Release => {
+                let repo = i.repo.as_deref().unwrap_or_default();
+                Source::Release {
+                    repo: leak(repo),
+                    asset: leak(i.asset.as_deref().unwrap_or_default()),
+                    maker: leak(repo.split('/').next().unwrap_or(repo)),
+                }
+            }
+            InstallFrom::Binary => Source::Binary {
+                url: leak(i.url.as_deref().unwrap_or_default()),
+                sha256: Box::leak(
+                    i.sha256.iter().map(|(p, s)| (leak(p), leak(s))).collect::<Vec<_>>().into_boxed_slice(),
+                ),
+            },
+        };
+        let client = Box::leak(Box::new(Client {
+            name: leak(&ext.id),
+            npm: leak(m.npm.as_deref().unwrap_or_default()),
+            label: leak(&ext.name),
+            source,
+            binaries: leak_all(&m.binaries),
+        }));
+        let sign_in = m.sign_in.clone();
+        let words = m.limits.iter().flat_map(|l| &l.words).filter_map(|w| Regex::new(w).ok()).collect();
+        let secrets: Vec<String> =
+            m.mcp.iter().filter(|x| x.via == McpWay::ConfigFile).filter_map(|x| x.file.clone()).collect();
+        Ok(ManifestClient {
+            client,
+            how: leak(sign_in.as_ref().map_or(ext.id.as_str(), |s| s.how.as_str())),
+            check: sign_in.and_then(|s| s.check).filter(|c| !c.is_empty()).map(|c| leak_all(&c)),
+            keys: leak_all(&m.api_keys),
+            secrets: leak_all(&secrets),
+            dir: dir.to_path_buf(),
+            words,
+            m,
+        })
+    }
+
+    /// Its own home for an agent: `homes/<client>/<agent>` in the node's state folder, made owner-only.
+    fn home(&self, state: &Path, handle: &str) -> Result<PathBuf, String> {
+        let home = state.join("homes").join(self.client.name).join(handle);
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&home).map_err(|e| e.to_string())?;
+        std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
+        Ok(home)
+    }
+
+    /// Its servers in its own words, in its config file in its home, written owner-only: the node's entries, each
+    /// with its keys renamed and dropped as its manifest says.
+    fn write_mcp(&self, home: &Path, mcp: &Mcp, servers: &Value) -> Result<(), String> {
+        let mut out = Map::new();
+        for (name, entry) in servers.as_object().into_iter().flatten() {
+            let mut server = Map::new();
+            for (k, v) in entry.as_object().into_iter().flatten() {
+                if !mcp.drop.contains(k) {
+                    server.insert(mcp.rename.get(k).cloned().unwrap_or_else(|| k.clone()), v.clone());
+                }
+            }
+            out.insert(name.clone(), Value::Object(server));
+        }
+        let (file, key) = (mcp.file.as_deref().unwrap_or_default(), mcp.key.as_deref().unwrap_or_default());
+        let doc = json!({ key: out });
+        let text = if file.ends_with(".toml") {
+            toml::to_string(&toml::Value::try_from(doc).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?
+        } else {
+            doc.to_string()
+        };
+        write_in(home, file, &text)
+    }
+}
+
+/// A file in a client's home, its folders made owner-only.
+fn write_in(home: &Path, file: &str, text: &str) -> Result<(), String> {
+    let path = home.join(file);
+    if let Some(parent) = path.parent() {
+        std::fs::DirBuilder::new().recursive(true).mode(0o700).create(parent).map_err(|e| e.to_string())?;
+    }
+    private_write(&path, text)
+}
+
+fn private_write(path: &Path, text: &str) -> Result<(), String> {
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?;
+    f.set_permissions(std::fs::Permissions::from_mode(0o600)).map_err(|e| e.to_string())?;
+    f.write_all(text.as_bytes()).map_err(|e| e.to_string())
+}
+
+/// A group's words with its value in: `["--model", "{value}"]` and `opus`.
+fn with_value(words: &[String], value: &str) -> Vec<String> {
+    words.iter().map(|w| w.replace("{value}", value)).collect()
+}
+
+impl ClientSpec for ManifestClient {
+    fn client(&self) -> &'static Client {
+        self.client
+    }
+
+    fn sign_in(&self) -> SignIn {
+        SignIn { how: self.how, check: self.check.map_or(Check::None, Check::Exit) }
+    }
+
+    fn not_inherited(&self) -> &'static [&'static str] {
+        self.keys
+    }
+
+    fn runs(&self) -> bool {
+        matches!(self.m.protocol, Protocol::Text | Protocol::ClaudeStream) && self.m.run.is_some()
+    }
+
+    fn mcp(&self) -> McpVia {
+        match self.m.mcp.as_ref().map(|m| m.via) {
+            Some(McpWay::Flag) => McpVia::File,
+            Some(McpWay::ConfigFile) => McpVia::Home,
+            Some(McpWay::None) | None => McpVia::None,
+        }
+    }
+
+    fn protocol(&self) -> Protocol {
+        self.m.protocol
+    }
+
+    fn said_limit(&self, words: &str) -> bool {
+        self.words.iter().any(|w| w.is_match(words))
+    }
+
+    fn manifest_dir(&self) -> Option<&Path> {
+        Some(&self.dir)
+    }
+
+    /// Its `run.args`, each placeholder its group's words: the prompt, the node's permission mode, the model, each
+    /// folder it may read, its session (new or resumed), the node's MCP file and its instructions.
+    fn command(&self, s: &Session<'_>) -> Result<CommandLine, String> {
+        let label = self.client.label;
+        let run = self.m.run.as_ref().ok_or_else(|| format!("{label}'s manifest doesn't say how it runs"))?;
+        if !self.runs() {
+            return Err(format!("{label} agents don't run on nodes yet"));
+        }
+        let wake = s.wake;
+        let home = match &self.m.home_env {
+            Some(_) => Some(self.home(s.state_dir, &wake.handle)?),
+            None => None,
+        };
+        let ins = self.m.instructions.as_ref();
+        let apart = ins.is_some_and(|i| i.via != InstructionsVia::Prompt);
+        let prompt = if apart { s.asked.to_string() } else { wake.prompt.clone() };
+        if let (Some(i), Some(home)) = (ins.filter(|i| i.via == InstructionsVia::File), &home) {
+            write_in(home, i.file.as_deref().unwrap_or_default(), s.guidance)?;
+        }
+        if let (Some(m), Some(home)) = (self.m.mcp.as_ref().filter(|m| m.via == McpWay::ConfigFile), &home) {
+            self.write_mcp(home, m, s.servers)?;
+        }
+        let home_said = home.as_ref().map(|h| h.to_string_lossy().into_owned()).unwrap_or_default();
+        let mut argv = vec![s.bin.to_string_lossy().into_owned()];
+        for a in &run.args {
+            match a.as_str() {
+                // a prompt is never read as a flag
+                "{prompt}" => argv.push(if prompt.starts_with('-') { format!(" {prompt}") } else { prompt.clone() }),
+                "{permissions}" => argv.extend(run.permissions.get(&wake.permission_mode).cloned().unwrap_or_default()),
+                "{model}" => {
+                    if let (Some(g), Some(m)) = (given(&run.model), &wake.model) {
+                        argv.extend(with_value(g, m));
+                    }
+                }
+                "{add_dirs}" => {
+                    for d in given(&run.add_dir)
+                        .into_iter()
+                        .flat_map(|g| wake.add_dirs.iter().map(move |d| with_value(g, &d.to_string_lossy())))
+                    {
+                        argv.extend(d);
+                    }
+                }
+                "{session}" => {
+                    let g = if wake.resume { &run.resume } else { &run.new_session };
+                    argv.extend(given(g).into_iter().flat_map(|g| with_value(g, &wake.session_id)));
+                }
+                "{mcp}" => {
+                    if let (Some(m), Some(file)) = (self.m.mcp.as_ref().filter(|m| m.via == McpWay::Flag), s.mcp_file) {
+                        argv.extend(m.args.iter().flat_map(|g| with_value(g, &file.to_string_lossy())));
+                    }
+                }
+                "{instructions}" => {
+                    if let Some(i) = ins.filter(|i| i.via == InstructionsVia::Flag && !s.guidance.is_empty()) {
+                        argv.extend(i.args.iter().flat_map(|g| with_value(g, s.guidance)));
+                    }
+                }
+                other => argv.push(other.replace("{home}", &home_said)),
+            }
+        }
+        let env = self.m.home_env.iter().map(|k| (k.clone(), home_said.clone())).collect();
+        Ok(CommandLine { argv, env, prompt: apart.then_some(prompt) })
+    }
+
+    /// A text run takes no posts while it works: they go to its next wake.
+    fn queue(&self, _: &Path, run: i64, _: &str) -> Option<Result<(), String>> {
+        (self.m.protocol == Protocol::Text).then(|| {
+            Err(format!("run {run} has finished its turn: {} takes posts at its next wake", self.client.label))
+        })
+    }
+
+    fn keep(&self, logs: &Path, run: i64, argv: &[String]) -> i32 {
+        match self.m.protocol {
+            Protocol::ClaudeStream => crate::runs::keep_stream(logs, run, argv),
+            Protocol::Text => {
+                keep_text(logs, run, argv, self.m.run.as_ref().is_some_and(|r| r.prompt == PromptVia::Stdin))
+            }
+            Protocol::CodexExec | Protocol::Acp => {
+                crate::runs::keep_failed(logs, run, &format!("{} agents don't run on nodes yet", self.client.label))
+            }
+        }
+    }
+
+    fn events(&self, line: &str) -> Vec<Event> {
+        match self.m.protocol {
+            Protocol::ClaudeStream => crate::claude::Claude.events(line),
+            Protocol::Text => text_events(line),
+            Protocol::CodexExec => crate::codex::Codex.events(line),
+            Protocol::Acp => Vec::new(),
+        }
+    }
+
+    fn last_limits(&self, log: &Path) -> Option<Value> {
+        (self.m.protocol == Protocol::ClaudeStream).then(|| crate::claude::Claude.last_limits(log)).flatten()
+    }
+
+    fn agent_home(&self, state: &Path, handle: &str) -> Option<PathBuf> {
+        self.m.home_env.as_ref().map(|_| state.join("homes").join(self.client.name).join(handle))
+    }
+
+    fn home_secrets(&self) -> &'static [&'static str] {
+        self.secrets
+    }
+}
+
+/// What a text run's keeper writes: each line it printed, then its end.
+fn text_events(line: &str) -> Vec<Event> {
+    let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
+    match v["type"].as_str() {
+        Some("text") => vec![Event::Message { text: v["text"].as_str().unwrap_or_default().into() }],
+        Some("result") => vec![Event::Result(Outcome::of(&v))],
+        _ => Vec::new(),
+    }
+}
+
+/// A text run's keeper (`run-keep`): starts the command after `--` with its prompt on its input or none, keeps each
+/// line it prints in `run-<id>.json` (`{"type": "text"}`) and its errors in `run-<id>.log`, then its result: all it
+/// printed when it exits 0, else why (its last errors). Its exit code goes in `run-<id>.exit`.
+pub fn keep_text(logs: &Path, run: i64, argv: &[String], stdin: bool) -> i32 {
+    let p = |ext: &str| logs.join(format!("run-{run}.{ext}"));
+    let fail = |why: String| crate::runs::keep_failed(logs, run, &why);
+    let Some(program) = argv.first() else { return fail("no command to run".into()) };
+    let prompt = std::fs::read(p("prompt"))
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok())
+        .and_then(|v| v["message"]["content"].as_str().map(str::to_string))
+        .unwrap_or_default();
+    let err = match std::fs::OpenOptions::new().create(true).append(true).open(p("log")) {
+        Ok(f) => f,
+        Err(e) => return fail(format!("its log: {e}")),
+    };
+    let mut out = match std::fs::OpenOptions::new().create(true).append(true).mode(0o600).open(p("json")) {
+        Ok(f) => f,
+        Err(e) => return fail(format!("its output: {e}")),
+    };
+    let mut child = match std::process::Command::new(program)
+        .args(&argv[1..])
+        .stdin(if stdin { std::process::Stdio::piped() } else { std::process::Stdio::null() })
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::from(err))
+        .spawn()
+    {
+        Ok(c) => c,
+        Err(e) => return fail(format!("starting {program}: {e}")),
+    };
+    // written beside the reading, so a long prompt can't wait behind what it prints; closed, so it starts
+    let writer = child.stdin.take().map(|mut s| std::thread::spawn(move || s.write_all(prompt.as_bytes())));
+    let mut said = String::new();
+    if let Some(stdout) = child.stdout.take() {
+        for line in std::io::BufReader::new(stdout).lines() {
+            let Ok(line) = line else { break };
+            let _ = writeln!(out, "{}", json!({"type": "text", "text": line}));
+            said.push_str(&line);
+            said.push('\n');
+        }
+    }
+    let code = child.wait().ok().and_then(|s| s.code()).unwrap_or(-1);
+    if let Some(w) = writer {
+        let _ = w.join();
+    }
+    let result = if code == 0 {
+        json!({"type": "result", "is_error": false, "result": said.trim()})
+    } else {
+        let log = std::fs::read_to_string(p("log")).unwrap_or_default();
+        let tail: Vec<&str> = log.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
+        let why = if tail.is_empty() { format!("{program} exited {code}") } else { tail.join(" | ") };
+        json!({"type": "result", "is_error": true, "result": why})
+    };
+    let _ = writeln!(out, "{result}");
+    let _ = std::fs::write(p("exit"), code.to_string());
+    code
+}
+
+/// What's installed in the extensions folder, as last read.
+struct Known {
+    dir: Option<PathBuf>,
+    at: Option<Instant>,
+    clients: Vec<&'static ManifestClient>,
+    /// Each one's manifest as read, so one that hasn't changed is the same spec.
+    texts: BTreeMap<String, String>,
+}
+
+static KNOWN: Mutex<Known> = Mutex::new(Known { dir: None, at: None, clients: Vec::new(), texts: BTreeMap::new() });
+
+/// Where the node's extensions are: its own folder (the node says at start), else this machine's (the CLI).
+pub fn set_dir(dir: &Path) {
+    let mut k = KNOWN.lock().unwrap();
+    if k.dir.as_deref() != Some(dir) {
+        k.dir = Some(dir.to_path_buf());
+        k.at = None;
+    }
+}
+
+/// The clients installed here as extensions, each the newest version installed.
+pub fn installed() -> Vec<&'static dyn ClientSpec> {
+    let mut k = KNOWN.lock().unwrap();
+    if k.at.is_none_or(|at| at.elapsed() >= AGAIN) {
+        let dir = k.dir.clone().unwrap_or_else(|| crate::config::extensions_dir(None));
+        let mut now = Vec::new();
+        let mut ids: Vec<String> = std::fs::read_dir(&dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|id| crate::behaviors::valid_id(id))
+            .collect();
+        ids.sort();
+        let mut texts = BTreeMap::new();
+        for id in ids {
+            let Some(root) = crate::behaviors::find(&dir, &id) else { continue };
+            let Ok(text) = std::fs::read_to_string(root.join("extension.toml")) else { continue };
+            if !text.contains("[client") {
+                continue;
+            }
+            let same = k.texts.get(&id) == Some(&text);
+            let kept = same.then(|| k.clients.iter().find(|c| c.client.name == id).copied()).flatten();
+            let client = match kept {
+                Some(c) => Some(c),
+                None if same => None, // refused already, and said so
+                None => match ManifestClient::new(&dir, &text) {
+                    Ok(c) => Some(&*Box::leak(Box::new(c))),
+                    Err(why) => {
+                        tracing::warn!("extension {id}: its [client] isn't one the node runs: {why}");
+                        None
+                    }
+                },
+            };
+            if let Some(c) = client {
+                now.push(c);
+            }
+            texts.insert(id, text);
+        }
+        k.clients = now;
+        k.texts = texts;
+        k.at = Some(Instant::now());
+    }
+    k.clients.iter().map(|c| *c as &'static dyn ClientSpec).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TOY: &str = "[extension]\nid = \"toy\"\nname = \"Toy CLI\"\nversion = \"0.1.0\"\n\n[client]\n\
+        binaries = [\"toy\", \"toy-cli\"]\nprotocol = \"text\"\nhome_env = \"TOY_HOME\"\napi_keys = [\"TOY_API_KEY\"]\n\
+        [client.install]\nfrom = \"npm\"\npackage = \"@toy/cli\"\n\
+        [client.run]\nargs = [\"-p\", \"{prompt}\", \"{model}\", \"{mcp}\", \"{instructions}\"]\n\
+        model = [\"--model\", \"{value}\"]\n";
+
+    fn with(extra: &str) -> Result<Manifest, String> {
+        Manifest::parse(&format!("{TOY}{extra}"))
+    }
+
+    #[test]
+    fn a_manifest_says_each_thing_it_gets_wrong() {
+        assert!(with("").is_ok());
+        let refused = |text: &str, why: &str| {
+            let e = Manifest::parse(text).err().unwrap();
+            assert!(e.contains(why), "{e:?} for {text}");
+        };
+        let toy = |from: &str, to: &str| TOY.replace(from, to);
+        refused(&toy("protocol = \"text\"", "protocol = \"text\"\ncolour = \"red\""), "unknown field");
+        refused(&toy("protocol = \"text\"", "protocol = \"telepathy\""), "unknown variant");
+        refused(&toy("[\"toy\", \"toy-cli\"]", "[\"Toy CLI\"]"), "isn't a program's name");
+        refused(&toy("\"TOY_HOME\"", "\"toy-home\""), "client.home_env");
+        refused(&toy("package = \"@toy/cli\"\n", ""), "client.install.package: needed");
+        refused(&toy("from = \"npm\"", "from = \"release\""), "client.install.package: not for");
+        refused(
+            &toy(
+                "from = \"npm\"\npackage = \"@toy/cli\"",
+                "from = \"release\"\nrepo = \"toy/cli\"\nasset = \"toy.tgz\"",
+            ),
+            "{triple}",
+        );
+        refused(
+            &toy(
+                "from = \"npm\"\npackage = \"@toy/cli\"",
+                "from = \"binary\"\nurl = \"http://x/{platform}\"\nsha256 = { linux-x64 = \"00\" }",
+            ),
+            "https link",
+        );
+        refused(
+            &toy(
+                "from = \"npm\"\npackage = \"@toy/cli\"",
+                "from = \"binary\"\nurl = \"https://x/{platform}\"\nsha256 = { amiga = \"00\" }",
+            ),
+            "isn't one of",
+        );
+        refused(&toy("\"{model}\"", "\"{modle}\""), "isn't a placeholder");
+        refused(&toy("\"{model}\"", "\"--{model}\""), "is a whole item");
+        refused(&toy("\"-p\", \"{prompt}\"", "\"-p\""), "{prompt}, where the prompt goes");
+        refused(&toy("[\"--model\", \"{value}\"]", "[\"--model\"]"), "{value}");
+        refused(
+            &format!("{TOY}[client.mcp]\nvia = \"config-file\"\nfile = \"../x.json\"\nkey = \"servers\"\n"),
+            "client.mcp.file",
+        );
+        refused(
+            &format!(
+                "{}[client.mcp]\nvia = \"config-file\"\nfile = \"m.json\"\nkey = \"s\"\n",
+                toy("home_env = \"TOY_HOME\"\n", "")
+            ),
+            "client.home_env names it",
+        );
+        refused(&format!("{TOY}[client.mcp]\nvia = \"flag\"\n"), "via = \"flag\" needs args");
+        refused(&format!("{TOY}[client.mcp]\nvia = \"none\"\ndrop = [\"type\"]\n"), "rename and drop");
+        refused(
+            &toy("\"{instructions}\"]", "\"{instructions}\", \"--cwd={home}\"]")
+                .replace("home_env = \"TOY_HOME\"\n", ""),
+            "{home} is its home",
+        );
+        refused(&format!("{TOY}[client.limits]\nwords = [\"(unclosed\"]\n"), "isn't a regex");
+        refused(&format!("{TOY}[client.run.permissions]\nyolo = [\"--yolo\"]\n"), "isn't one of");
+        // a built-in client's id, or a client's own installer, is the node's code
+        let dir = Path::new("/x");
+        assert!(ManifestClient::new(dir, &toy("id = \"toy\"", "id = \"codex\""))
+            .err()
+            .unwrap()
+            .contains("built into the node"));
+        let native = toy("from = \"npm\"\npackage = \"@toy/cli\"", "from = \"native\"");
+        assert!(ManifestClient::new(dir, &native).err().unwrap().contains("own installer"));
+    }
+
+    #[test]
+    fn its_command_line_is_its_args_with_the_wakes_words_in() {
+        let toy = format!(
+            "{TOY}[client.mcp]\nvia = \"config-file\"\nfile = \"mcp.toml\"\nkey = \"mcp_servers\"\n\
+             rename = {{ headers = \"http_headers\" }}\ndrop = [\"type\"]\n\
+             [client.instructions]\nvia = \"flag\"\nargs = [\"--system\", \"{{value}}\"]\n\
+             [client.limits]\nwords = [\"(?i)toy quota\"]\n"
+        );
+        let c = ManifestClient::new(Path::new("/ext"), &toy).unwrap();
+        assert_eq!(
+            (c.client().name, c.client().label, c.client().binaries),
+            ("toy", "Toy CLI", &["toy", "toy-cli"][..])
+        );
+        assert_eq!(c.client().source, Source::Npm { package: "@toy/cli" });
+        assert!(c.runs() && !c.resident() && !c.hooks() && c.mcp() == McpVia::Home);
+        assert_eq!(c.not_inherited(), ["TOY_API_KEY"]);
+        assert!(c.said_limit("Your TOY QUOTA is spent") && !c.said_limit("boom"));
+        let state = std::env::temp_dir().join(format!("mb-clientmanifest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&state);
+        let wake = crate::wakes::parse_wake(&json!({"run_id": 1, "handle": "toyer", "thread": 9, "folder": "/w",
+            "client": "toy", "model": "big", "session": {"id": "3b64a1c2-0d4e-4f5a-8b6c-7d8e9f0a1b2c", "how": "new"},
+            "prompt": "-Hi.\n\nCheck twice."}))
+        .unwrap();
+        let servers = json!({"pointman": {"type": "stdio", "command": "pm"}, "docs": {"type": "http", "url": "u", "headers": {"A": "b"}}});
+        let line = c
+            .command(&Session {
+                wake: &wake,
+                bin: Path::new("/bin/toy"),
+                state_dir: &state,
+                servers: &servers,
+                mcp_file: None,
+                settings: None,
+                asked: "-Hi.",
+                guidance: "Check twice.",
+            })
+            .unwrap();
+        // the prompt alone (never a flag), its guidance by its flag, the model in its words; no MCP flag (it's in its home)
+        assert_eq!(line.argv, ["/bin/toy", "-p", " -Hi.", "--model", "big", "--system", "Check twice."]);
+        let home = state.join("homes/toy/toyer");
+        assert_eq!(line.env, [("TOY_HOME".to_string(), home.to_string_lossy().into_owned())]);
+        assert_eq!(line.prompt.as_deref(), Some("-Hi."));
+        let mcp: toml::Value = toml::from_str(&std::fs::read_to_string(home.join("mcp.toml")).unwrap()).unwrap();
+        assert_eq!(mcp["mcp_servers"]["docs"]["http_headers"]["A"].as_str(), Some("b"));
+        assert!(
+            mcp["mcp_servers"]["docs"].get("type").is_none()
+                && mcp["mcp_servers"]["pointman"]["command"].as_str() == Some("pm")
+        );
+        assert_eq!(std::fs::metadata(home.join("mcp.toml")).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(c.agent_home(&state, "toyer"), Some(home));
+        assert_eq!(c.home_secrets(), ["mcp.toml"]);
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn a_text_runs_stream_is_what_it_printed_then_its_end() {
+        assert_eq!(text_events(r#"{"type":"text","text":"Relit."}"#), [Event::Message { text: "Relit.".into() }]);
+        assert_eq!(
+            text_events(r#"{"type":"result","is_error":false,"result":"Relit."}"#),
+            [Event::Result(Outcome { error: false, text: "Relit.".into(), cost: None, session: None })]
+        );
+        assert!(text_events("plain").is_empty());
+    }
+
+    /// The catalogue's entries for the built-in clients (pointman-ai/pointman-<name>, copied in tests/fixtures/extensions)
+    /// say in manifest v2 what their specs do, so a client described as data and one in code say it alike.
+    #[test]
+    fn the_catalogue_describes_the_built_in_clients_as_their_specs_are() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/extensions");
+        for spec in crate::clientspec::BUILT_IN {
+            let c = spec.client();
+            let m = Manifest::parse(&std::fs::read_to_string(root.join(c.name).join("extension.toml")).unwrap())
+                .unwrap_or_else(|e| panic!("{}: {e}", c.name));
+            assert_eq!(m.binaries, c.binaries, "{}", c.name);
+            assert_eq!(m.protocol, spec.protocol(), "{}", c.name);
+            assert_eq!(m.npm.as_deref(), Some(c.npm), "{}", c.name);
+            let i = &m.install;
+            match c.source {
+                Source::Native => assert_eq!(i.from, InstallFrom::Native),
+                Source::Npm { package } => {
+                    assert_eq!((i.from, i.package.as_deref()), (InstallFrom::Npm, Some(package)))
+                }
+                Source::Release { repo, asset, .. } => {
+                    assert_eq!(
+                        (i.from, i.repo.as_deref(), i.asset.as_deref()),
+                        (InstallFrom::Release, Some(repo), Some(asset))
+                    )
+                }
+                Source::Binary { .. } => panic!("{}: no built-in client downloads", c.name),
+            }
+            let s = spec.sign_in();
+            let table = m.sign_in.as_ref().unwrap_or_else(|| panic!("{}: [client.sign_in]", c.name));
+            assert_eq!(table.how, s.how, "{}", c.name);
+            let check: Option<Vec<&str>> = table.check.as_ref().map(|c| c.iter().map(String::as_str).collect());
+            match s.check {
+                Check::ClaudeAuth => assert_eq!(check, Some(vec!["auth", "status", "--json"])),
+                Check::Exit(args) => assert_eq!(check.as_deref(), Some(args), "{}", c.name),
+                Check::None => assert_eq!(check, None, "{}", c.name),
+            }
+            // its vendor's keys, and only the node's own besides
+            let own: Vec<&str> =
+                spec.not_inherited().iter().filter(|k| !m.api_keys.iter().any(|a| a == *k)).copied().collect();
+            assert!(m.api_keys.iter().all(|k| spec.not_inherited().contains(&k.as_str())), "{}", c.name);
+            assert!(own.iter().all(|k| k.starts_with("POINTMAN_")), "{}: {own:?}", c.name);
+            assert_eq!(m.home_env.is_some(), spec.agent_home(Path::new("/s"), "a").is_some(), "{}", c.name);
+            let via = match m.mcp.as_ref().map(|x| x.via) {
+                Some(McpWay::Flag) => McpVia::File,
+                Some(McpWay::ConfigFile) => McpVia::Home,
+                _ => McpVia::None,
+            };
+            assert_eq!(via, spec.mcp(), "{}", c.name);
+        }
+    }
+}

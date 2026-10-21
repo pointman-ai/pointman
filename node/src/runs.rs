@@ -301,8 +301,11 @@ struct Launch {
 /// `pointman-node run-keep` (hidden): holds one run's input and output, so the run outlives a restart of the
 /// node (an update, a crash). The node starts it in a session of its own with the run's folder and environment,
 /// and the client's spec keeps it ([`ClientSpec::keep`]): a stream-json one's as [`keep_stream`].
-pub fn keep(logs: &Path, run_id: i64, client: &str, argv: &[String]) -> i32 {
+pub fn keep(logs: &Path, run_id: i64, client: &str, extensions: Option<&Path>, argv: &[String]) -> i32 {
     crate::termkeep::own_session();
+    if let Some(dir) = extensions {
+        crate::clientmanifest::set_dir(dir);
+    }
     match crate::clientspec::named(client) {
         Some(spec) => spec.keep(logs, run_id, argv),
         None => keep_failed(logs, run_id, &format!("no client {client:?}")),
@@ -724,6 +727,8 @@ impl Runs {
             .arg(run_id.to_string())
             .arg("--client")
             .arg(spec.client().name)
+            // a client that's an extension: its keeper reads its manifest there
+            .args(spec.manifest_dir().map(|d| ["--extensions".as_ref(), d.as_os_str()]).into_iter().flatten())
             .arg("--")
             .args(argv)
             .current_dir(folder)
@@ -733,7 +738,7 @@ impl Runs {
         // in a session of its own, which it makes itself ([`keep`]): no pre_exec, so this is a posix_spawn,
         // never a fork() of the node's threads (termkeep::start)
         // every client's API keys (runs are on its own login), and what the node gives each agent's runs itself
-        for k in crate::clientspec::ALL.iter().flat_map(|s| s.not_inherited()) {
+        for k in crate::clientspec::all().iter().flat_map(|s| s.not_inherited()) {
             cmd.env_remove(k);
         }
         cmd.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
@@ -867,7 +872,11 @@ impl Runs {
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
             let limits = spec.last_limits(&p("json"));
             if let Some(limit) = (status == "failed")
-                .then(|| crate::limits::of_run(&meta.client, error.as_deref(), limits.as_ref(), now))
+                .then(|| {
+                    crate::limits::of_run_also(&meta.client, error.as_deref(), limits.as_ref(), now, &|w| {
+                        spec.said_limit(w)
+                    })
+                })
                 .flatten()
             {
                 body["limit"] = limit.json();
