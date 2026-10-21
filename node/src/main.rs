@@ -828,6 +828,10 @@ fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
 }
 
 fn main() -> Result<()> {
+    // PT-4: plain `pm` on a terminal opens the view (cli/view.rs); anywhere else it prints help, as before
+    if cli::view::here() {
+        return cli::view::run();
+    }
     // P2 (MB-331): `run --node` names this machine's node (cli/setup.rs)
     let here = || cli::setup::node_here(&config::default_config_path());
     let cli = Cli::parse_from(cli::setup::argv(std::env::args_os().collect(), &here)?);
