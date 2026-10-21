@@ -20,6 +20,7 @@ use serde_json::{json, Map, Value};
 
 use super::api::{self, Core};
 use super::nodes::Pick;
+use crate::clientspec::DEFAULT;
 use crate::{behaviors, config, connectors, profiles, wakes};
 
 // ------------------------------------------------------------------------------- the machine
@@ -1062,7 +1063,7 @@ pub struct WakeAgent {
 
 impl WakeAgent {
     fn new(handle: &str, dir: PathBuf, model: Option<String>) -> WakeAgent {
-        WakeAgent { handle: handle.into(), dir, model, mcp: "board".into(), kind: "claude".into(), mcp_servers: vec![] }
+        WakeAgent { handle: handle.into(), dir, model, mcp: "board".into(), kind: DEFAULT.into(), mcp_servers: vec![] }
     }
 }
 
@@ -1122,7 +1123,7 @@ impl WakeConfig {
                 dir: py_path(dir, home),
                 model: field("model").filter(|m| !m.is_empty()).map(str::to_string),
                 mcp: field("mcp").unwrap_or("board").into(),
-                kind: field("type").unwrap_or("claude").into(),
+                kind: field("type").unwrap_or(DEFAULT).into(),
                 mcp_servers: list(a.get("mcp_servers")),
             });
         }
@@ -1157,13 +1158,8 @@ impl WakeConfig {
                     q(&a.mcp)
                 ));
             }
-            if a.kind != "claude" {
-                let name = match a.kind.as_str() {
-                    "claude" => "Claude Code",
-                    "codex" => "Codex CLI",
-                    "gemini" => "Gemini CLI",
-                    other => other,
-                };
+            if a.kind != DEFAULT {
+                let name = crate::clients::label(&a.kind);
                 lines.push(format!("type = {}   # {name}", q(&a.kind)));
             }
             if !a.mcp_servers.is_empty() {
@@ -1365,9 +1361,9 @@ pub fn spawn(a: &Spawn, w: SpawnWith, m: &mut dyn Machine, out: &mut dyn Write) 
     let folder = a.rest.iter().find(|w| w.starts_with('~') || w.starts_with('/'));
     // a type may name its model, `claude:haiku` (James, thread 2484 [4732]); gemini goes to core as one too, which
     // says it can't run on a node yet (AGC-21)
-    let kind = a.rest.iter().find(|w| {
-        matches!(w.split(':').next().unwrap_or_default().to_lowercase().as_str(), "claude" | "codex" | "gemini")
-    });
+    let is_type =
+        |w: &&String| crate::clients::named(&w.split(':').next().unwrap_or_default().to_lowercase()).is_some();
+    let kind = a.rest.iter().find(is_type);
     let others: Vec<&String> = a.rest.iter().filter(|w| Some(*w) != folder && Some(*w) != kind).collect();
     if others.len() > 1 {
         bail!("pointman spawn <name> [claude|codex] [node] [~/folder] [--profile <profile>]");

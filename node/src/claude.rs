@@ -1,0 +1,246 @@
+//! Claude Code, as a client the node runs agents on (clientspec.rs): Anthropic's native build, a resident session in a
+//! terminal with the board's channel or a run as `claude -p` with stream-json in and out, the node's MCP config file
+//! (`--mcp-config`), its hooks and server rules in `--settings`, and a run that carries on in its session
+//! (`--resume`) when it fails partway.
+
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::clients::{Client, Search, Source};
+use crate::clientspec::{Check, ClientSpec, CommandLine, Event, McpVia, Outcome, Session, SignIn};
+
+pub static CLIENT: Client =
+    Client { name: "claude", npm: "@anthropic-ai/claude-code", label: "Claude Code", source: Source::Native };
+
+pub struct Claude;
+
+impl ClientSpec for Claude {
+    fn client(&self) -> &'static Client {
+        &CLIENT
+    }
+
+    fn given(&self, search: &Search) -> Option<PathBuf> {
+        search.claude.clone()
+    }
+
+    fn also_at(&self, search: &Search) -> Vec<PathBuf> {
+        let mut places = Vec::new();
+        if search.native_ours() {
+            places.push(search.native_link()); // the native build the node installed, whatever PATH is
+        }
+        places.push(search.home.join(".claude/local/claude")); // Claude's own installer, before it moved
+        places
+    }
+
+    fn sign_in(&self) -> SignIn {
+        SignIn { how: "claude auth login", check: Check::ClaudeAuth }
+    }
+
+    fn not_inherited(&self) -> &'static [&'static str] {
+        &["ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"]
+    }
+
+    fn resident(&self) -> bool {
+        true
+    }
+
+    fn hooks(&self) -> bool {
+        true
+    }
+
+    fn telemetry(&self) -> bool {
+        true
+    }
+
+    fn carries_on(&self) -> bool {
+        true
+    }
+
+    fn mcp(&self) -> McpVia {
+        McpVia::File
+    }
+
+    /// wakes.rs's [`crate::wakes::argv`]: the prompt first, then only flags built there; the board's channel for a
+    /// resident session.
+    fn command(&self, s: &Session<'_>) -> Result<CommandLine, String> {
+        let file = s.mcp_file.ok_or("no MCP config for Claude Code")?;
+        let (settings, strict) = s.settings.map_or((None, false), |(v, strict)| (Some(v), strict));
+        let argv = crate::wakes::argv(s.bin, s.wake, file, settings, s.wake.resident, strict);
+        Ok(CommandLine { argv, env: Vec::new() })
+    }
+
+    fn run_argv(&self, argv: Vec<String>) -> Vec<String> {
+        print_argv(&argv)
+    }
+
+    fn keep(&self, logs: &Path, run: i64, argv: &[String]) -> i32 {
+        crate::runs::keep_stream(logs, run, argv)
+    }
+
+    fn events(&self, line: &str) -> Vec<Event> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
+        match v["type"].as_str() {
+            Some("system") if v["subtype"] == "init" => {
+                vec![Event::Started { session: v["session_id"].as_str().map(str::to_string) }]
+            }
+            Some("system") if v["subtype"] == "background_tasks_changed" => {
+                vec![Event::Background { tasks: v["tasks"].as_array().map_or(0, Vec::len) }]
+            }
+            Some("assistant") => {
+                let blocks = v["message"]["content"].as_array().map(Vec::as_slice).unwrap_or_default();
+                let text: Vec<&str> =
+                    blocks.iter().filter(|b| b["type"] == "text").filter_map(|b| b["text"].as_str()).collect();
+                let mut out = vec![Event::Message { text: text.join("\n") }];
+                for block in blocks.iter().filter(|b| b["type"] == "tool_use") {
+                    let now = crate::runs::step_text(block);
+                    out.push(Event::ToolUse { activity: Some(now).filter(|n| !n.is_empty()) });
+                }
+                out
+            }
+            Some("rate_limit_event") => vec![Event::Limit { info: v["rate_limit_info"].clone() }],
+            Some("result") => vec![Event::Result(Outcome::of(&v))],
+            _ => Vec::new(),
+        }
+    }
+
+    /// Its last `rate_limit_event` (wake.py's last_limits): the last line that names one.
+    fn last_limits(&self, log: &Path) -> Option<Value> {
+        let text = std::fs::read_to_string(log).ok()?;
+        let line = text.lines().rev().find(|l| l.contains("\"rate_limit_event\""))?;
+        self.events(line).into_iter().find_map(|e| match e {
+            Event::Limit { info } => Some(info).filter(|v| !v.is_null()),
+            _ => None,
+        })
+    }
+
+    fn session_of(&self, argv: &[String]) -> Option<(String, bool)> {
+        let after = |flag: &str| argv.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone());
+        after("--session-id").map(|id| (id, true)).or_else(|| after("--resume").map(|id| (id, false)))
+    }
+
+    /// `--session-id <id>` becomes `--resume <id>`.
+    fn resumed(&self, argv: &[String]) -> Option<Vec<String>> {
+        let mut a = argv.to_vec();
+        if let Some(i) = a.iter().position(|x| x == "--session-id") {
+            a[i] = "--resume".into();
+        }
+        a.windows(2).any(|w| w[0] == "--resume" && !w[1].starts_with('-')).then_some(a)
+    }
+
+    /// A session whose first run never started (stuck, 8 Oct) was never saved, and resuming it fails every time
+    /// (patchbay, 5179 [5342]): `--resume` becomes `--session-id`.
+    fn fresh(&self, argv: &[String]) -> Option<Vec<String>> {
+        let mut a = argv.to_vec();
+        let i = a.iter().position(|x| x == "--resume")?;
+        a[i] = "--session-id".into();
+        Some(a)
+    }
+
+    /// Claude Code's answer to a `--resume` of a session it never saved.
+    fn never_saved(&self, said: &str) -> bool {
+        said.contains("No conversation found with session ID")
+    }
+
+    /// Claude Code's session registry (moves.rs): one conversation is never open in two processes.
+    fn open_elsewhere(&self, session_id: &str) -> Option<i64> {
+        crate::moves::running(&crate::moves::claude_dir(), session_id)
+    }
+}
+
+/// The `-p` command line from a resident one (`wakes::argv`, prompt first): stream-json in and out.
+pub fn print_argv(resident: &[String]) -> Vec<String> {
+    let mut a = vec![resident[0].clone()];
+    a.extend(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"].map(String::from));
+    a.extend(resident.iter().skip(2).cloned());
+    a
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn a(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn a_run_carries_on_by_resuming_its_session() {
+        assert_eq!(
+            Claude.resumed(&a(&["claude", "-p", "--session-id", "3b64", "--model", "opus"])),
+            Some(a(&["claude", "-p", "--resume", "3b64", "--model", "opus"]))
+        );
+        assert_eq!(
+            Claude.resumed(&a(&["claude", "-p", "--resume", "3b64"])),
+            Some(a(&["claude", "-p", "--resume", "3b64"]))
+        );
+        assert_eq!(Claude.resumed(&a(&["claude", "-p"])), None); // no session to carry on
+        assert_eq!(Claude.fresh(&a(&["claude", "--resume", "3b64"])), Some(a(&["claude", "--session-id", "3b64"])));
+        assert_eq!(Claude.session_of(&a(&["claude", "--session-id", "3b64"])), Some(("3b64".into(), true)));
+        assert_eq!(Claude.session_of(&a(&["claude", "--resume", "3b64"])), Some(("3b64".into(), false)));
+        assert_eq!(Claude.session_of(&a(&["claude", "-p"])), None);
+    }
+
+    #[test]
+    fn the_print_command_line_is_the_residents_without_its_prompt() {
+        let resident = a(&[
+            "/c/claude",
+            "You are @scene",
+            "--permission-mode",
+            "auto",
+            "--mcp-config",
+            "/m.json",
+            "--resume",
+            "id",
+        ]);
+        assert_eq!(
+            Claude.run_argv(resident),
+            [
+                "/c/claude",
+                "-p",
+                "--input-format",
+                "stream-json",
+                "--output-format",
+                "stream-json",
+                "--verbose",
+                "--permission-mode",
+                "auto",
+                "--mcp-config",
+                "/m.json",
+                "--resume",
+                "id"
+            ]
+        );
+    }
+
+    #[test]
+    fn its_stream_as_events() {
+        let tools = r#"{"type":"assistant","message":{"content":[{"type":"text","text":"On it."},
+            {"type":"tool_use","name":"Read","input":{"file_path":"/x/wake.py"}},{"type":"tool_use","name":"","input":{}}]}}"#;
+        assert_eq!(
+            Claude.events(&tools.replace('\n', "")),
+            [
+                Event::Message { text: "On it.".into() },
+                Event::ToolUse { activity: Some("Reading wake.py".into()) },
+                Event::ToolUse { activity: None }
+            ]
+        );
+        assert_eq!(
+            Claude.events(r#"{"type":"system","subtype":"init","session_id":"3b64"}"#),
+            [Event::Started { session: Some("3b64".into()) }]
+        );
+        assert_eq!(
+            Claude.events(
+                r#"{"type":"result","is_error":false,"result":"Done.","total_cost_usd":0.5,"session_id":"3b64"}"#
+            ),
+            [Event::Result(Outcome {
+                error: false,
+                text: "Done.".into(),
+                cost: Some(0.5),
+                session: Some("3b64".into())
+            })]
+        );
+        assert!(Claude.events("not json").is_empty());
+        assert!(Claude.never_saved("No conversation found with session ID: 3b64"));
+    }
+}
