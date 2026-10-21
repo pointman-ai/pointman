@@ -51,6 +51,8 @@ final class ThisMacNode {
     private(set) var problemIsLoginItems = false
     /// launchd won't run the node even after it was registered again: This Mac says so, with Start It Again
     private(set) var stopped = false
+    /// it still runs another copy of Pointman's node after that: that copy, which This Mac names
+    private(set) var otherCopy: String?
 
     let bundle: URL
     /// where it's set up: ~/.config/pointman/agent.toml (a stand-in one for keys-smoke's checks and renders)
@@ -61,14 +63,18 @@ final class ThisMacNode {
     let defaults: UserDefaults
     /// this app's build (CFBundleVersion)
     let build: String?
+    /// the folders it registers the node from (applicationsFolders; stand-ins in keys-smoke and the tests)
+    let applications: [URL]
 
     init(bundle: URL = Bundle.main.bundleURL, toml: URL = ThisMacNode.agentToml, job: NodeJob? = nil,
-         defaults: UserDefaults = .standard, build: String? = ThisMacNode.appBuild) {
+         defaults: UserDefaults = .standard, build: String? = ThisMacNode.appBuild,
+         applications: [URL] = ThisMacNode.applicationsFolders) {
         self.bundle = bundle
         self.toml = toml
         self.job = job ?? AppJob()
         self.defaults = defaults
         self.build = build
+        self.applications = applications
         // back from System Settings › Login Items, say: what's changed shows, and a setup waiting on it goes on
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil,
                                                queue: .main) { [weak self] _ in
@@ -98,18 +104,21 @@ final class ThisMacNode {
     /// Whether the running app carries the node: Settings' search finds This Mac only then (SettingsItem.shown).
     nonisolated static let inThisBuild = carries(Bundle.main.bundleURL)
 
-    /// Whether it runs from the download rather than where it was put: macOS's read-only copy of an app opened where
-    /// it was downloaded (App Translocation), or the disk image itself. From there macOS won't let it add the node
-    /// under Login Items ("The operation couldn't be completed. Operation not permitted": James, 9793 [12816]).
-    var inTheDownload: Bool { Self.inTheDownload(bundle) }
+    /// Whether it runs from Applications (/Applications, or ~/Applications). Anywhere else it never registers the node's
+    /// job (MB-557, loupe 1018 [17259]): macOS's read-only copy of an app opened where it was downloaded (App
+    /// Translocation) or the disk image itself can't ("Operation not permitted": James, 9793 [12816]), and a copy in
+    /// Downloads or a build folder would take the node from the one in Applications (James's Air, [17257]).
+    var inApplications: Bool { Self.inApplications(bundle, folders: applications) }
 
-    nonisolated static func inTheDownload(_ bundle: URL) -> Bool {
-        if bundle.standardizedFileURL.path.contains("/AppTranslocation/") { return true }
-        return (try? bundle.resourceValues(forKeys: [.volumeIsReadOnlyKey]))?.volumeIsReadOnly == true
+    nonisolated static func inApplications(_ bundle: URL, folders: [URL]) -> Bool {
+        let parent = bundle.resolvingSymlinksInPath().deletingLastPathComponent().path
+        return folders.contains { $0.resolvingSymlinksInPath().path == parent }
     }
 
-    static let moveFirst = "Pointman is running from its download, so macOS won't let it add this Mac's node under "
-        + "Login Items. Drag Pointman into Applications, open it from there, and turn this on again."
+    nonisolated static var applicationsFolders: [URL] { [URL(filePath: "/Applications"), home.appending(path: "Applications")] }
+
+    static let moveFirst = "Open Pointman from Applications to run this Mac's node. Drag Pointman into Applications if "
+        + "it isn't there, then open it from there."
 
     /// Your home folder, from the user database rather than HOME (in the App Sandbox Pointman had, HOME was its container).
     nonisolated static var home: URL {
@@ -129,7 +138,7 @@ final class ThisMacNode {
         case turnOn
         /// registered at an earlier launch and waiting for its switch under Login Items: set up once it's allowed
         case waitForLoginItems
-        /// it would turn on, but the app runs from its download, where macOS won't let it
+        /// it would turn on, but the app doesn't run from Applications, where it registers the node from
         case moveFirst
     }
 
@@ -137,18 +146,18 @@ final class ThisMacNode {
     /// is set up here already (left as it is, as one `pointman init` set up), or it's on already. A job waiting for its
     /// switch under Login Items isn't registered again: the setup waits for it.
     nonisolated static func atLaunch(carried: Bool, status: Status, setUpHere: Bool, wanted: Bool,
-                                     inTheDownload: Bool) -> AtLaunch {
+                                     inApplications: Bool) -> AtLaunch {
         guard carried, wanted, !setUpHere else { return .nothing }
         switch status {
         case .notCarried: return .nothing
         case .needsApproval: return .waitForLoginItems
-        case .off, .on: return inTheDownload ? .moveFirst : .turnOn      // on with no agent.toml: the app quit mid-setup
+        case .off, .on: return inApplications ? .turnOn : .moveFirst      // on with no agent.toml: the app quit mid-setup
         }
     }
 
     func atLaunch(wanted: Bool) -> AtLaunch {
         refresh()
-        return Self.atLaunch(carried: carried, status: status, setUpHere: setUpHere, wanted: wanted, inTheDownload: inTheDownload)
+        return Self.atLaunch(carried: carried, status: status, setUpHere: setUpHere, wanted: wanted, inApplications: inApplications)
     }
 
     /// Whether this is the launch's first go at it: on at launch is tried once, never again until the next launch.
@@ -241,7 +250,7 @@ final class ThisMacNode {
             refresh()
         }
         do {
-            guard !inTheDownload else { throw Problem(Self.moveFirst) }
+            guard inApplications else { throw Problem(Self.moveFirst) }
             if let server = setUpFor, !Self.same(server, api.baseURL) {
                 throw Problem("This Mac's node is set up for \(URL(string: server)?.host() ?? server), not this board.")
             }
@@ -350,22 +359,25 @@ final class ThisMacNode {
         case newBuild = "a new build"
         /// launchd won't run it, or it hasn't run for a while
         case notRunning = "not running"
+        /// it runs another copy of Pointman's node: an older one, registered from elsewhere (James's Air, [17257])
+        case otherCopy = "another copy's"
         /// Start It Again, on This Mac
         case yours = "asked to"
     }
 
     /// The look's decision. Only with This Mac on (its job registered and enabled) and set up (agent.toml): a Mac with
     /// it off, waiting for Login Items, mid-setup, or with a node `pointman init` set up outside the app and This Mac
-    /// off, is left alone, and so is an app run from its download (registering there fails, leaving it off). A new
-    /// build registers it again; else a job launchd won't run (`job`, nil when launchctl couldn't say) does, unless
-    /// that was tried already and it still didn't run (`gaveUp`): never in a loop.
-    nonisolated static func heal(carried: Bool, status: Status, setUpHere: Bool, inTheDownload: Bool, build: String?,
-                                 registeredFor: String?, job: LaunchdJob?, gaveUp: Bool) -> Heal {
-        guard carried, status == .on, setUpHere, !inTheDownload else { return .nothing }
+    /// off, is left alone, and so is a copy of the app outside Applications. A new build registers it again; else a
+    /// job running another copy's node (`bundle` is this one's), or one launchd won't run (`job`, nil when launchctl
+    /// couldn't say), does, unless that was tried already and didn't take (`gaveUp`): never in a loop.
+    nonisolated static func heal(carried: Bool, status: Status, setUpHere: Bool, inApplications: Bool, bundle: URL,
+                                 build: String?, registeredFor: String?, job: LaunchdJob?, gaveUp: Bool) -> Heal {
+        guard carried, status == .on, setUpHere, inApplications else { return .nothing }
         let newBuild = build != nil && registeredFor != build
-        let down = job?.down == true
-        guard !gaveUp else { return down ? .tell : .nothing }
+        let down = job?.down == true, elsewhere = job?.runsElsewhere(than: bundle) == true
+        guard !gaveUp else { return down || elsewhere ? .tell : .nothing }
         if newBuild { return .reRegister(.newBuild) }
+        if elsewhere { return .reRegister(.otherCopy) }
         return down ? .reRegister(.notRunning) : .nothing
     }
 
@@ -403,7 +415,7 @@ final class ThisMacNode {
     /// Start It Again, on This Mac: registered again whatever was tried before.
     func startAgain() async {
         refresh()
-        guard carried, status == .on, !busy else { return }
+        guard carried, status == .on, inApplications, !busy else { return }
         await reRegister(.yours, before: await job.launchd())
     }
 
@@ -412,8 +424,8 @@ final class ThisMacNode {
         guard !busy else { return }
         let registeredFor = defaults.string(forKey: Self.registeredForKey)
         func decide(_ said: LaunchdJob?) -> Heal {
-            Self.heal(carried: carried, status: status, setUpHere: setUpHere, inTheDownload: inTheDownload, build: build,
-                      registeredFor: registeredFor, job: said, gaveUp: gaveUp)
+            Self.heal(carried: carried, status: status, setUpHere: setUpHere, inApplications: inApplications, bundle: bundle,
+                      build: build, registeredFor: registeredFor, job: said, gaveUp: gaveUp)
         }
         guard decide(.failed) != .nothing else { return }       // nothing launchd says would change it
         var said: LaunchdJob?
@@ -423,9 +435,10 @@ final class ThisMacNode {
                 try? await Task.sleep(for: settle)
                 said = await job.launchd()
             }
-            if said?.running == true {
+            if let said, ours(said) {
                 gaveUp = false
                 stopped = false
+                otherCopy = nil
             }
         }
         refresh()                                                        // switched off meanwhile, say
@@ -435,7 +448,8 @@ final class ThisMacNode {
             break
         case .tell:
             stopped = true
-            Self.log.error("NODE still not running: launchd says \(said?.summary ?? "nothing", privacy: .public)")
+            otherCopy = said.flatMap { $0.runsElsewhere(than: bundle) ? $0.copy : nil }
+            Self.log.error("NODE not back: launchd says \(said?.summary ?? "nothing", privacy: .public), program \(said?.program ?? "?", privacy: .public)")
         case .reRegister(let why):
             await reRegister(why, before: said)
         }
@@ -476,17 +490,25 @@ final class ThisMacNode {
             if after?.running == true || after?.spawnFailed == true { break }
             try? await Task.sleep(for: poll.every)
         }
-        gaveUp = after?.running != true
+        gaveUp = !(after.map { ours($0) } ?? false)
         stopped = gaveUp
+        otherCopy = gaveUp ? after.flatMap { $0.runsElsewhere(than: bundle) ? $0.copy : nil } : nil
         if gaveUp {
-            Self.log.error("NODE still not running after registering again: launchd says \(after?.summary ?? "nothing", privacy: .public)")
+            Self.log.error("NODE not back after registering again: launchd says \(after?.summary ?? "nothing", privacy: .public), program \(after?.program ?? "?", privacy: .public)")
         } else {
             Self.log.notice("NODE running again (\(why.rawValue, privacy: .public))")
         }
     }
 
+    /// Whether launchd runs this copy's node: running, and not from another copy.
+    private func ours(_ said: LaunchdJob) -> Bool { said.running && !said.runsElsewhere(than: bundle) }
+
     static let stoppedText = "This Mac's node isn't running: macOS won't start it, even after Pointman added it again. "
         + "Start it again, and if it still won't run, download Pointman again and replace this copy."
+
+    nonisolated static func otherCopyText(_ copy: String) -> String {
+        "This Mac's node runs from another copy of Pointman, at \(copy), not from this one. Remove that copy, then Start It Again."
+    }
 
     /// Turns it off: launchd stops the node and won't start it at login. agent.toml stays, for turning it on again.
     func turnOff() async {
@@ -639,8 +661,17 @@ struct AppJob: NodeJob {
             do { try launchctl.run() } catch { return nil }
             let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             launchctl.waitUntilExit()
-            return LaunchdJob(print: text, exit: launchctl.terminationStatus)
+            var said = LaunchdJob(print: text, exit: launchctl.terminationStatus)
+            if let pid = said?.pid, let path = Self.path(of: pid) { said?.program = path }
+            return said
         }.value
+    }
+
+    /// A process's binary (proc_pidpath).
+    nonisolated static func path(of pid: Int32) -> String? {
+        var buffer = [CChar](repeating: 0, count: 4 * Int(MAXPATHLEN))
+        guard proc_pidpath(pid, &buffer, UInt32(buffer.count)) > 0 else { return nil }
+        return String(cString: buffer)
     }
 }
 
@@ -653,6 +684,10 @@ struct LaunchdJob: Equatable {
     var running = false
     /// launchd won't start it: `job state = spawn failed`
     var spawnFailed = false
+    /// its process, while it runs (`pid = …`)
+    var pid: Int32?
+    /// the node's binary, while it runs: the process's own path (AppJob), else `program = …`
+    var program: String?
     /// its top-level lines that say why, for the log
     var summary = ""
 
@@ -661,11 +696,25 @@ struct LaunchdJob: Equatable {
     /// Stopped but not refused: launchd starts a KeepAlive job again 10 s after it stops, so it's read again first.
     var between: Bool { known && !running && !spawnFailed }
 
+    /// Whether it runs a node outside `bundle`: another copy of Pointman's. Unknown counts as no.
+    func runsElsewhere(than bundle: URL) -> Bool {
+        guard running, let program else { return false }
+        return !program.hasPrefix(bundle.resolvingSymlinksInPath().path + "/")
+    }
+
+    /// The copy of Pointman its node is in, from its binary's path.
+    var copy: String? {
+        guard let program, let app = program.range(of: ".app/", options: .backwards) else { return program }
+        return String(program[..<app.lowerBound]) + ".app"
+    }
+
     /// one that launchd won't run, for asking whether launchd's word could change anything
     static let failed = LaunchdJob(spawnFailed: true)
 
-    init(known: Bool = true, running: Bool = false, spawnFailed: Bool = false, summary: String = "") {
+    init(known: Bool = true, running: Bool = false, spawnFailed: Bool = false, pid: Int32? = nil, program: String? = nil,
+         summary: String = "") {
         (self.known, self.running, self.spawnFailed, self.summary) = (known, running, spawnFailed, summary)
+        (self.pid, self.program) = (pid, program)
     }
 
     /// From what `launchctl print` printed, and its exit status. Only the job's own lines count (one tab in): an
@@ -685,7 +734,7 @@ struct LaunchdJob: Equatable {
         }
         let said = ["state", "job state", "last exit code", "properties"].compactMap { k in fields[k].map { "\(k) = \($0)" } }
         self.init(running: fields["state"] == "running", spawnFailed: fields["job state"] == "spawn failed",
-                  summary: said.joined(separator: "; "))
+                  pid: fields["pid"].flatMap { Int32($0) }, program: fields["program"], summary: said.joined(separator: "; "))
     }
 }
 

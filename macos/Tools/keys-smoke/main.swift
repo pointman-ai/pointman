@@ -2489,8 +2489,8 @@ struct SmokeBodyStub: ClientTransport {
 }
 
 /// This Mac's node from the download (James, thread 9793 [12816]: "Operation not permitted" on its switch): an app
-/// still in its download (macOS's translocated copy, or the disk image) says to put Pointman in Applications first and
-/// asks macOS for nothing; one put anywhere else goes on. Fake bundles carrying the node, so nothing registers.
+/// outside Applications (macOS's translocated copy, the disk image, Downloads; MB-557) says to open it from Applications and
+/// asks macOS for nothing; one in Applications goes on. Fake bundles carrying the node, so nothing registers.
 @MainActor func thisMacDownloadChecks(model: AppModel) async {
     let root = URL(filePath: NSTemporaryDirectory()).appending(path: "smoke-thismac")
     try? FileManager.default.removeItem(at: root)
@@ -2504,9 +2504,11 @@ struct SmokeBodyStub: ClientTransport {
         return bundle
     }
     let put = app("Applications/Pointman.app"), translocated = app("AppTranslocation/7A1B2C3D/d/Pointman.app")
-    check("an app put in Applications isn't in its download; macOS's translocated copy of one is",
-          ThisMacNode.carries(put) && !ThisMacNode.inTheDownload(put) && ThisMacNode.inTheDownload(translocated),
-          "carried \(ThisMacNode.carries(put)), put \(ThisMacNode.inTheDownload(put)), translocated \(ThisMacNode.inTheDownload(translocated))")
+    let folders = [root.appending(path: "Applications")]
+    let inPut = ThisMacNode.inApplications(put, folders: folders), inTranslocated = ThisMacNode.inApplications(translocated, folders: folders)
+    check("an app in Applications registers its node; anywhere else, macOS's translocated copy of one included, it doesn't",
+          ThisMacNode.carries(put) && inPut && !inTranslocated,
+          "carried \(ThisMacNode.carries(put)), put \(inPut), translocated \(inTranslocated)")
     guard let api = model.api else { check("This Mac from the download says to move Pointman first", false, "no API"); return }
     let node = ThisMacNode(bundle: translocated)
     await node.turnOn(api: api, name: "smoke", pin: .this("ab"))
@@ -2518,13 +2520,13 @@ struct SmokeBodyStub: ClientTransport {
         && !ThisMacNode.takesOutAfterFailing(.notFound) && !ThisMacNode.takesOutAfterFailing(.notRegistered)
     check("register's \"Operation not permitted\" with its item waiting for your OK isn't a no, and a failed setup takes out only a running job",
           waitingIsNotANo && onlyARunningJobGoes, "waiting isn't a no \(waitingIsNotANo), only a running job goes \(onlyARunningJobGoes)")
-    check("turned on from its download, This Mac says to put Pointman in Applications first",
+    check("turned on outside Applications, This Mac says to open Pointman from Applications",
           node.problem == ThisMacNode.moveFirst && !node.problemIsLoginItems, "problem \(node.problem ?? "none")")
 }
 
 /// This Mac's node on by default (James, thread 1018 [13711]). At launch it turns on as the switch does, unless the
 /// build doesn't carry it, it's on or waiting for Login Items already, a node is set up here (agent.toml), app.mac.node is
-/// off for this Mac, or the app runs from its download. It's tried once a launch. Its name is the Mac's, cut to 32 and
+/// off for this Mac, or the app runs outside Applications. It's tried once a launch. Its name is the Mac's, cut to 32 and
 /// numbered on core's 409, and the switch's setting goes on this Mac's own layer. Nothing registers: the decision is
 /// checked as it's made, and the setting against a stand-in core. KEYS_SMOKE_SHOTS gets Settings › This Mac and the
 /// Login Items prompt, day and night.
@@ -2532,7 +2534,7 @@ struct SmokeBodyStub: ClientTransport {
     typealias N = ThisMacNode
     func at(carried: Bool = true, _ status: N.Status = .off, setUp: Bool = false, wanted: Bool = true,
             download: Bool = false) -> N.AtLaunch {
-        N.atLaunch(carried: carried, status: status, setUpHere: setUp, wanted: wanted, inTheDownload: download)
+        N.atLaunch(carried: carried, status: status, setUpHere: setUp, wanted: wanted, inApplications: !download)
     }
     let decided: [(String, N.AtLaunch, N.AtLaunch)] = [
         ("a new Mac", at(), .turnOn),
@@ -2544,19 +2546,19 @@ struct SmokeBodyStub: ClientTransport {
         ("opted out", at(wanted: false), .nothing),
         ("opted out, waiting for Login Items", at(.needsApproval, wanted: false), .nothing),
         ("set up by pointman init", at(setUp: true), .nothing),
-        ("from its download", at(download: true), .moveFirst),
-        ("from its download, opted out", at(wanted: false, download: true), .nothing),
+        ("outside Applications", at(download: true), .moveFirst),
+        ("outside Applications, opted out", at(wanted: false, download: true), .nothing),
     ]
     let wrong = decided.filter { $0.1 != $0.2 }.map { "\($0.0): \($0.1), not \($0.2)" }
-    check("at launch the node turns on for a new Mac: not without it in the build, on or waiting already, set up by pointman init, opted out, or from its download",
+    check("at launch the node turns on for a new Mac: not without it in the build, on or waiting already, set up by pointman init, opted out, or outside Applications",
           wrong.isEmpty, wrong.joined(separator: "; "))
     // a new Pointman over the old one, or a node launchd won't run: registered again once (MB-557; the flows are
     // MessageBoardMacTests' ThisMacNodeHealTests)
     let old = "202610190213", new = "202610190752", refused = LaunchdJob.failed, running = LaunchdJob(running: true)
     func heal(_ status: N.Status = .on, setUp: Bool = true, for registered: String? = new, said: LaunchdJob? = running,
               gaveUp: Bool = false) -> N.Heal {
-        N.heal(carried: status != .notCarried, status: status, setUpHere: setUp, inTheDownload: false, build: new,
-               registeredFor: registered, job: said, gaveUp: gaveUp)
+        N.heal(carried: status != .notCarried, status: status, setUpHere: setUp, inApplications: true,
+               bundle: URL(filePath: "/Applications/Pointman.app"), build: new, registeredFor: registered, job: said, gaveUp: gaveUp)
     }
     let heals: [(String, N.Heal, N.Heal)] = [
         ("on, registered by an older build", heal(for: old), .reRegister(.newBuild)),
@@ -2564,6 +2566,10 @@ struct SmokeBodyStub: ClientTransport {
         ("on, this build's, running", heal(), .nothing),
         ("on, this build's, launchd refuses it", heal(said: refused), .reRegister(.notRunning)),
         ("still refused after registering again", heal(said: refused, gaveUp: true), .tell),
+        ("running another copy's node", heal(said: LaunchdJob(running: true, program: "/Users/j/Downloads/Pointman.app/Contents/MacOS/pointman-node")),
+         .reRegister(.otherCopy)),
+        ("running this copy's node", heal(said: LaunchdJob(running: true, program: "/Applications/Pointman.app/Contents/MacOS/pointman-node")),
+         .nothing),
         ("off", heal(.off, for: old, said: refused), .nothing),
         ("off, set up by pointman init", heal(.off, for: nil, said: refused), .nothing),
         ("waiting for Login Items", heal(.needsApproval, for: old, said: refused), .nothing),
@@ -2585,7 +2591,7 @@ struct SmokeBodyStub: ClientTransport {
                                    attributes: [.posixPermissions: 0o755])
     FileManager.default.createFile(atPath: N.plist(in: bundle).path, contents: Data("<plist/>".utf8))
     let toml = root.appending(path: "config/pointman/agent.toml")
-    let node = N(bundle: bundle, toml: toml)
+    let node = N(bundle: bundle, toml: toml, applications: [root.appending(path: "Applications")])
     let once = [node.firstAtLaunch(), node.firstAtLaunch(), node.firstAtLaunch()]
     check("on at launch is tried once a launch", once == [true, false, false], "\(once)")
     let fresh = node.atLaunch(wanted: true), optedOut = node.atLaunch(wanted: false)

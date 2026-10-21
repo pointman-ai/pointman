@@ -29,7 +29,7 @@ struct ThisMacSection: View {
     private var section: some View {
         Section {
             Toggle("Agents can work on this Mac", isOn: Binding(get: { on }, set: { switchTo($0) }))
-                .disabled(node.busy || saving || model.api == nil || wrongBoard || (node.inTheDownload && !on))
+                .disabled(node.busy || saving || model.api == nil || wrongBoard || (!node.inApplications && !on))
                 .settingStop(SettingsItem.thisMac.id, activate: { switchTo(!on) })
                 .accessibilityIdentifier("this-mac-node")
             if node.setUpFor == nil && node.status != .needsApproval {
@@ -44,7 +44,7 @@ struct ThisMacSection: View {
                 Text(problem).foregroundStyle(Tone.warm)
             }
             if node.stopped && node.status == .on {                 // MB-557: registered again, and still not running
-                Text(ThisMacNode.stoppedText).foregroundStyle(Tone.warm)
+                Text(node.otherCopy.map { ThisMacNode.otherCopyText($0) } ?? ThisMacNode.stoppedText).foregroundStyle(Tone.warm)
                 Button("Start It Again") { Task { await node.startAgain() } }
                     .disabled(node.busy)
                     .settingStop("agents.this-mac.start-again", activate: { Task { await node.startAgain() } })
@@ -82,7 +82,7 @@ struct ThisMacSection: View {
         if node.status == .notCarried {
             return "Pointman from the download runs this Mac's node, so agents can work here. This build doesn't carry it."
         }
-        if node.inTheDownload, !on {
+        if !node.inApplications {
             return ThisMacNode.moveFirst
         }
         if wrongBoard, let server = node.setUpFor {
@@ -196,7 +196,7 @@ private struct TurnsOnTheNode: ViewModifier {
             .alert("Let agents work on this Mac?", isPresented: $moveFirst) {
                 Button("OK", role: .cancel) {}
             } message: {
-                Text("Pointman runs this Mac's node, so your agents work here, as you. First drag Pointman into Applications and open it from there: from its download, macOS won't let it.")
+                Text("Pointman runs this Mac's node, so your agents work here, as you. \(ThisMacNode.moveFirst)")
             }
             .sheet(isPresented: $loginItems) {
                 LoginItemsPrompt(node: node) { loginItems = false }

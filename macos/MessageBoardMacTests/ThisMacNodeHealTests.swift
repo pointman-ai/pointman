@@ -64,6 +64,58 @@ final class ThisMacNodeHealTests: XCTestCase {
         XCTAssertTrue(between.down)
 
         XCTAssertNil(LaunchdJob(print: "Unrecognized subcommand", exit: 64))
+
+        let pid = try XCTUnwrap(LaunchdJob(print: Self.up, exit: 0))
+        XCTAssertEqual(pid.pid, 64438)
+        XCTAssertEqual(pid.program, "/Applications/Pointman.app/Contents/MacOS/pointman-node")
+        XCTAssertEqual(pid.copy, "/Applications/Pointman.app")
+        XCTAssertFalse(pid.runsElsewhere(than: URL(filePath: "/Applications/Pointman.app")))
+        XCTAssertTrue(pid.runsElsewhere(than: URL(filePath: "/Applications/Pointman 2.app")))
+        XCTAssertFalse(air.runsElsewhere(than: URL(filePath: "/Applications/Pointman 2.app")), "not running: nowhere")
+    }
+
+    /// Each decision, as a table (loupe, 1018 [16920] and [17259]).
+    func testDecisions() {
+        let here = URL(filePath: "/Applications/Pointman.app")
+        let other = LaunchdJob(running: true, program: "/Users/j/Downloads/Pointman.app/Contents/MacOS/pointman-node")
+        let ours = LaunchdJob(running: true, program: "/Applications/Pointman.app/Contents/MacOS/pointman-node")
+        func heal(_ status: ThisMacNode.Status = .on, setUp: Bool = true, inApplications: Bool = true,
+                  registered: String? = "101", said: LaunchdJob? = .up, gaveUp: Bool = false) -> ThisMacNode.Heal {
+            ThisMacNode.heal(carried: status != .notCarried, status: status, setUpHere: setUp, inApplications: inApplications,
+                             bundle: here, build: "101", registeredFor: registered, job: said, gaveUp: gaveUp)
+        }
+        let table: [(String, ThisMacNode.Heal, ThisMacNode.Heal)] = [
+            ("build changed", heal(registered: "100"), .reRegister(.newBuild)),
+            ("never recorded", heal(registered: nil), .reRegister(.newBuild)),
+            ("running, this build's", heal(), .nothing),
+            ("running this copy's node", heal(said: ours), .nothing),
+            ("not running: spawn failed", heal(said: .refused), .reRegister(.notRunning)),
+            ("not running: no such job", heal(said: LaunchdJob(known: false)), .reRegister(.notRunning)),
+            ("launchctl couldn't say", heal(said: nil), .nothing),
+            ("still failing", heal(said: .refused, gaveUp: true), .tell),
+            ("still failing, a new build too", heal(registered: "100", said: .refused, gaveUp: true), .tell),
+            ("running again after giving up", heal(said: .up, gaveUp: true), .nothing),
+            ("another copy's node", heal(said: other), .reRegister(.otherCopy)),
+            ("still another copy's node", heal(said: other, gaveUp: true), .tell),
+            ("switched off", heal(.off, registered: "100", said: .refused), .nothing),
+            ("a build without the node", heal(.notCarried, registered: "100", said: .refused), .nothing),
+            ("set up outside the app, the app's job off", heal(.off, registered: nil, said: .refused), .nothing),
+            ("waiting for Login Items", heal(.needsApproval, registered: "100", said: .refused), .nothing),
+            ("mid-setup (no agent.toml)", heal(setUp: false, registered: "100", said: .refused), .nothing),
+            ("outside Applications", heal(inApplications: false, registered: "100", said: other), .nothing),
+        ]
+        for (name, got, want) in table { XCTAssertEqual(got, want, name) }
+    }
+
+    /// Whether an app is in Applications: its folder, after symlinks, is one of them.
+    func testInApplications() {
+        let apps = [URL(filePath: "/Applications"), URL(filePath: "/Users/j/Applications")]
+        XCTAssertTrue(ThisMacNode.inApplications(URL(filePath: "/Applications/Pointman.app"), folders: apps))
+        XCTAssertTrue(ThisMacNode.inApplications(URL(filePath: "/Users/j/Applications/Pointman.app"), folders: apps))
+        XCTAssertFalse(ThisMacNode.inApplications(URL(filePath: "/Users/j/Downloads/Pointman.app"), folders: apps))
+        XCTAssertFalse(ThisMacNode.inApplications(URL(filePath: "/Volumes/Pointman/Pointman.app"), folders: apps))
+        XCTAssertFalse(ThisMacNode.inApplications(URL(filePath: "/private/var/folders/x/T/AppTranslocation/1/d/Pointman.app"), folders: apps))
+        XCTAssertFalse(ThisMacNode.inApplications(URL(filePath: "/Applications/Tools/Pointman.app"), folders: apps))
     }
 
     // MARK: the flows, with a stand-in job
@@ -156,6 +208,38 @@ final class ThisMacNodeHealTests: XCTestCase {
         XCTAssertFalse(node.stopped)
     }
 
+    /// The node runs another copy's binary (the Air, [17257]): registered again from this one, and then it runs ours.
+    func testOtherCopyRegistersAgain() async {
+        let (node, job, _) = make(said: [.otherCopy, .up])
+        await node.heal()
+        XCTAssertEqual(job.calls, ["unregister", "register"])
+        XCTAssertFalse(node.stopped)
+        XCTAssertNil(node.otherCopy)
+    }
+
+    /// Still the other copy's after that (macOS picked that copy again): This Mac names it, and nothing more is tried.
+    func testOtherCopyStillTellsWhich() async {
+        let (node, job, _) = make(said: [.otherCopy])
+        await node.heal()
+        XCTAssertEqual(job.calls, ["unregister", "register"])
+        XCTAssertTrue(node.stopped)
+        XCTAssertEqual(node.otherCopy, "/Users/j/Downloads/Pointman.app")
+        await node.heal()
+        XCTAssertEqual(job.calls, ["unregister", "register"], "registered again in a loop")
+        XCTAssertEqual(node.otherCopy, "/Users/j/Downloads/Pointman.app")
+    }
+
+    /// A copy outside Applications (Downloads, a disk image, a build folder) registers nothing, however its node is.
+    func testOutsideApplicationsIsLeftAlone() async {
+        let (node, job, _) = make(registeredFor: "100", build: "101", said: [.otherCopy], applications: [])
+        XCTAssertFalse(node.inApplications)
+        await node.heal()
+        XCTAssertEqual(job.calls, [])
+        XCTAssertEqual(job.reads, 0)
+        await node.startAgain()
+        XCTAssertEqual(job.calls, [])
+    }
+
     /// No agent.toml (the app quit mid-setup): the launch's turning on finishes it, not this.
     func testNotSetUpIsLeftToTurningOn() async {
         let (node, job, _) = make(registeredFor: "100", build: "101", setUp: false, said: [.refused])
@@ -178,8 +262,8 @@ final class ThisMacNodeHealTests: XCTestCase {
     /// A node in a stand-in bundle, set up (agent.toml) unless `setUp` is false, with this build's job enabled unless
     /// `status` says otherwise; launchd says `said`, in turn.
     private func make(registeredFor: String? = "101", build: String? = "101", status: SMAppService.Status = .enabled,
-                      setUp: Bool = true, said: [LaunchdJob?], afterRegister: SMAppService.Status = .enabled)
-        -> (ThisMacNode, FakeJob, UserDefaults) {
+                      setUp: Bool = true, said: [LaunchdJob?], afterRegister: SMAppService.Status = .enabled,
+                      applications: [URL]? = nil) -> (ThisMacNode, FakeJob, UserDefaults) {
         let bundle = root.appending(path: "Applications/Pointman.app")
         for file in [ThisMacNode.program(in: bundle), ThisMacNode.plist(in: bundle)] {
             try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -197,7 +281,8 @@ final class ThisMacNodeHealTests: XCTestCase {
         addTeardownBlock { UserDefaults().removePersistentDomain(forName: suite) }
         if let registeredFor { defaults.set(registeredFor, forKey: ThisMacNode.registeredForKey) }
         let job = FakeJob(status: status, said: said, afterRegister: afterRegister)
-        let node = ThisMacNode(bundle: bundle, toml: toml, job: job, defaults: defaults, build: build)
+        let node = ThisMacNode(bundle: bundle, toml: toml, job: job, defaults: defaults, build: build,
+                               applications: applications ?? [root.appending(path: "Applications")])
         node.settle = .zero
         node.poll = (.zero, 5)
         return (node, job, defaults)
@@ -208,6 +293,8 @@ extension LaunchdJob {
     static let up = LaunchdJob(running: true, summary: "state = running")
     static let refused = LaunchdJob(spawnFailed: true, summary: "state = spawn scheduled; job state = spawn failed")
     static let stopped = LaunchdJob(summary: "state = not running")
+    static let otherCopy = LaunchdJob(running: true, pid: 7, program: "/Users/j/Downloads/Pointman.app/Contents/MacOS/pointman-node",
+                                      summary: "state = running")
 }
 
 /// SMAppService and launchd, stood in: what was asked, and launchd's answers in turn (the last one again once
