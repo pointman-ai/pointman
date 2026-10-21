@@ -6,6 +6,7 @@
 
 mod appconfig;
 mod approvals;
+mod asker; // PT-5: who asked for a read card
 mod behaviors;
 mod bench;
 mod claude;

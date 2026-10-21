@@ -1044,6 +1044,16 @@ Denied, or not approved within 10 minutes, the command says so and does nothing 
 here, nothing can be approved. What only reads, and that the machine may read, stays the machine's and asks
 nothing: `list`, `nodes`, `member list`, `core ext list`, and adding, removing and upgrading extensions.
 
+**A read card** is the view's (`pm` alone): your own Needs you and DMs, read while the view is open, never written
+(PT-5, with core's PT-3 and PT-10). It lasts until the view quits, 12 hours at most, and a machine has one live at a
+time.
+- The node gives one only to `pm` in a terminal: the asking process has a controlling terminal, and neither it nor
+  any process above it carries the `POINTMAN_VIEW=off` mark the node puts on agents' sessions and runs.
+- That's a first filter, not the wall: an agent can start a process outside its own tree. So the card names what
+  asked (its command line, terminal, pid and the time), and your approval is the check.
+- macOS keeps its own programs' environments (`/bin/zsh`, `login`) to itself, so those are passed over; `pm` and
+  the agents' clients are read.
+
 Agents applying project files as you use agent.toml's `projects_token`: a `projects` token, which core refuses
 for everything else.
 
