@@ -110,8 +110,10 @@ pub const EPOCH: u8 = 8;
 pub const KEYS_ON: u8 = 9;
 pub const ACK: u8 = 10;
 
-/// How long [`start`] waits for a keeper's socket.
-const START_WAIT: Duration = Duration::from_secs(5);
+/// How long [`start`] waits for a keeper's socket. Longer in tests, whose keeper is the whole test binary started
+/// again: under a full parallel run on macOS, the first one after a build took over 5 s to start (MB-581). A keeper
+/// that fails still says so at once, so only one that's slow to start waits this long.
+const START_WAIT: Duration = Duration::from_secs(if cfg!(test) { 30 } else { 5 });
 /// How often a keeper with no node looks for its socket.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 /// Connections refused that are logged, at most (then one line that more were).
