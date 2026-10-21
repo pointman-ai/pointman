@@ -78,7 +78,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         #if DEBUG
         DebugSnapshot.install()
         #endif
+        // This Mac's node back by itself after a new build or when launchd won't run it (MB-557): with no window and
+        // signed out too, as when the node opens a new app it put in place
+        if Self.looksAtTheNode { Task { await ThisMacNode.shared.heal() } }
     }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if Self.looksAtTheNode { Task { await ThisMacNode.shared.healIfDue() } }
+    }
+
+    /// a build that carries the node, and not the tests' host
+    private static let looksAtTheNode = ThisMacNode.inThisBuild && NSClassFromString("XCTestCase") == nil
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
         -> UNNotificationPresentationOptions { [.banner, .sound] }
