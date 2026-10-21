@@ -942,7 +942,7 @@ pub fn from_app_here() -> Result<()> {
     if let Err(e) = take_over(&p, &mut Real, &mut err) {
         writeln!(err, "the Pointman app's node couldn't take over from {RUST_LABEL}: {e:#}")?;
     }
-    if let Err(e) = link_pointman(&bin, &std::env::current_exe()?, &mut err) {
+    if let Err(e) = link_pointman(&bin, &std::env::current_exe()?, &path, &mut err) {
         writeln!(err, "`pointman` isn't linked to the app's node: {e:#}")?;
     }
     wait_for_setup(&p, &mut Real, &mut err)
@@ -967,16 +967,22 @@ pub fn wait_for_setup(p: &Places, m: &mut dyn Machine, out: &mut dyn Write) -> R
 }
 
 /// `pointman` in `bin` as a link to `exe`, the app's node, when there's none. A link to a build that's gone
-/// (an app since moved) is replaced; any other `pointman` stays.
-fn link_pointman(bin: &Path, exe: &Path, out: &mut dyn Write) -> Result<()> {
+/// (an app since moved) is replaced; any other `pointman` stays. And `pm`, its short name (`pm add codex`), as a
+/// link to `pointman` beside it, unless there's a `pm` there or on `path` already (James, thread 4555 [17034]:
+/// "zsh: command not found: pm" on a Mac the app set up).
+fn link_pointman(bin: &Path, exe: &Path, path: &std::ffi::OsStr, out: &mut dyn Write) -> Result<()> {
     let link = bin.join("pointman");
-    if link.exists() {
-        return Ok(());
+    if !link.exists() {
+        std::fs::create_dir_all(bin)?;
+        let _ = std::fs::remove_file(&link);
+        std::os::unix::fs::symlink(exe, &link)?;
+        writeln!(out, "`pointman` is {} now", exe.display())?;
     }
-    std::fs::create_dir_all(bin)?;
-    let _ = std::fs::remove_file(&link);
-    std::os::unix::fs::symlink(exe, &link)?;
-    writeln!(out, "`pointman` is {} now", exe.display())?;
+    let pm = bin.join("pm");
+    if pm.symlink_metadata().is_err() && !std::env::split_paths(path).any(|d| d.join("pm").exists()) {
+        std::os::unix::fs::symlink("pointman", &pm)?;
+        writeln!(out, "`pm` is `pointman` now")?;
+    }
     Ok(())
 }
 
@@ -2742,23 +2748,34 @@ mod tests {
         let exe = home.join("Pointman.app/Contents/MacOS/pointman-node");
         std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
         std::fs::write(&exe, "").unwrap();
+        let none = std::ffi::OsStr::new("");
         let mut out = Vec::new();
-        link_pointman(&bin, &exe, &mut out).unwrap();
+        link_pointman(&bin, &exe, none, &mut out).unwrap();
         assert_eq!(std::fs::read_link(bin.join("pointman")).unwrap(), exe);
-        assert_eq!(text(out), format!("`pointman` is {} now\n", exe.display()));
+        // and `pm`, its short name, beside it (James, thread 4555 [17034])
+        assert_eq!(std::fs::read_link(bin.join("pm")).unwrap(), Path::new("pointman"));
+        assert_eq!(text(out), format!("`pointman` is {} now\n`pm` is `pointman` now\n", exe.display()));
         // a link to an app since moved goes; a `pointman` that's there stays
         let moved = home.join("Moved.app/Contents/MacOS/pointman-node");
         std::fs::create_dir_all(moved.parent().unwrap()).unwrap();
         std::fs::write(&moved, "").unwrap();
         std::fs::remove_file(&exe).unwrap();
-        link_pointman(&bin, &moved, &mut Vec::new()).unwrap();
+        link_pointman(&bin, &moved, none, &mut Vec::new()).unwrap();
         assert_eq!(std::fs::read_link(bin.join("pointman")).unwrap(), moved);
         std::fs::remove_file(bin.join("pointman")).unwrap();
         std::os::unix::fs::symlink("pointman-node", bin.join("pointman")).unwrap();
         std::fs::write(bin.join("pointman-node"), "").unwrap();
         let mut out = Vec::new();
-        link_pointman(&bin, &moved, &mut out).unwrap();
+        link_pointman(&bin, &moved, none, &mut out).unwrap();
         assert!(super::super::extensions::is_rust_link(&bin.join("pointman")) && out.is_empty());
+        // another `pm` on the PATH stays the one people get: none is made
+        std::fs::remove_file(bin.join("pm")).unwrap();
+        let other = home.join("other-bin");
+        std::fs::create_dir_all(&other).unwrap();
+        std::fs::write(other.join("pm"), "").unwrap();
+        let mut out = Vec::new();
+        link_pointman(&bin, &moved, other.as_os_str(), &mut out).unwrap();
+        assert!(bin.join("pm").symlink_metadata().is_err() && out.is_empty());
     }
 
     #[test]
