@@ -65,10 +65,12 @@ enum KeyPicks {
 /// Each numbered picker's numbers, by the panel it's in, for the Mac's key monitor (PanelKeys): a digit pressed while
 /// that panel has the keys picks its row, whether or not the picker's field has the caret. Left to the field, a digit
 /// did nothing: with the caret elsewhere in the panel nothing heard it, and in the field it wasn't a key SwiftUI's
-/// onKeyPress hears (James, thread 1018 [6652], [9944]).
+/// onKeyPress hears (James, thread 1018 [6652], [9944]). Each with the picker that set it: when a panel swaps one picker
+/// for another (What goes here? → Terminal), the old one's onDisappear runs after the new one has set its numbers, and
+/// cleared them, so 1 to 9 did nothing there until the panel was left and entered again (James, thread 1018 [16781]).
 @MainActor
 enum KeyPickerNumbers {
-    static var pickers: [UUID: (Int) -> Bool] = [:]
+    static var pickers: [UUID: (picker: UUID, pick: (Int) -> Bool)] = [:]
 }
 
 struct KeyPicker: View {
@@ -93,6 +95,8 @@ struct KeyPicker: View {
     @State private var query = ""
     @State private var highlighted: String?
     @FocusState private var focused: Bool
+    /// this picker, in KeyPickerNumbers
+    @State private var token = UUID()
 
     #if os(macOS)
     private static let rowHeight: CGFloat = 30
@@ -140,13 +144,22 @@ struct KeyPicker: View {
             .frame(maxWidth: 320)
         }
         .onAppear { if focusWhen { focused = true } }
+        // and again once it's in the window: shown in place of another picker in its panel (What goes here? →
+        // Terminal), it appeared while the old one's field still had the keys, and with the panel focused all along
+        // nothing else asked again, so ↑/↓ and Return went nowhere (James, thread 1018 [16781])
+        .task {
+            await Task.yield()
+            if focusWhen, !focused { focused = true }
+        }
         .onChange(of: focusWhen) { _, now in if now { focused = true } }
         .onChange(of: query) { _, _ in highlighted = nil }
         // again as its rows change (a terminal's machines come in later): what's kept is this picker as it was then
         .onChange(of: rows.map { "\($0.id) \($0.unavailable ?? "")" }, initial: true) { _, _ in
-            if let numbersIn { KeyPickerNumbers.pickers[numbersIn] = pickNumber }
+            if let numbersIn { KeyPickerNumbers.pickers[numbersIn] = (token, pickNumber) }
         }
-        .onDisappear { if let numbersIn { KeyPickerNumbers.pickers[numbersIn] = nil } }
+        .onDisappear {
+            if let numbersIn, KeyPickerNumbers.pickers[numbersIn]?.picker == token { KeyPickerNumbers.pickers[numbersIn] = nil }
+        }
     }
 
     /// Row n (1 to 9, as its badge shows) picked, while nothing's typed: false if there's no such row to pick.
