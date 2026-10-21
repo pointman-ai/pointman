@@ -99,6 +99,8 @@ extension EnvironmentValues {
     @Entry var checklistAdd = 0
     /// the extension and machine whose pane this is: a `credential` block opens that extension's form there
     @Entry var paneSource: PaneSource? = nil
+    /// blocks in a post (PostComponents), not a pane: a table too wide for it scrolls sideways
+    @Entry var paneInPost = false
 }
 
 struct PaneSource: Hashable {
@@ -155,6 +157,7 @@ struct PaneBlockView: View {
     let block: PaneBlock
     @Environment(\.paneSend) private var send
     @Environment(\.paneRefused) private var refused
+    @Environment(\.paneInPost) private var inPost
 
     var body: some View {
         VStack(alignment: .leading, spacing: Space.xs) {
@@ -188,7 +191,7 @@ struct PaneBlockView: View {
             PaneMeter(label: label, value: value, max: max, tone: tone, note: note)
         case .table(let columns, let rows, let tap):
             PostTable(table: MarkdownTable(header: columns.map(\.title), align: columns.map(\.cellAlign), rows: rows.map(\.cells)),
-                      tap: tap ? { send(.tap(block: block.id, value: .string(rows[$0].id))) } : nil)
+                      tap: tap ? { send(.tap(block: block.id, value: .string(rows[$0].id))) } : nil, scrolls: inPost)
         case .list(let items, let tap, let more, let limit, let style):
             switch style {
             case .rows: PaneList(id: block.id, items: items, tap: tap, more: more, limit: limit)
@@ -283,8 +286,12 @@ private struct PaneStack: View {
     let gap: CGFloat
 
     var body: some View {
-        if axis == .h {
-            ViewThatFits(in: .horizontal) {                     // a row where it fits (stats side by side), else a column
+        if axis == .h, children.allSatisfy(\.isStat) {
+            EvenRows(narrowest: PaneStat.narrowest, spacing: gap) {   // tiles side by side, wrapping where they don't fit
+                ForEach(children) { PaneBlockView(block: $0) }
+            }
+        } else if axis == .h {
+            ViewThatFits(in: .horizontal) {                     // a row where it fits, else a column
                 HStack(alignment: .top, spacing: gap) {
                     ForEach(children) { PaneBlockView(block: $0) }
                 }
@@ -298,6 +305,50 @@ private struct PaneStack: View {
     private var column: some View {
         VStack(alignment: .leading, spacing: gap) {
             ForEach(children) { PaneBlockView(block: $0) }
+        }
+    }
+}
+
+private extension PaneBlock {
+    var isStat: Bool { if case .stat = kind { true } else { false } }
+}
+
+/// Tiles of one width in rows: as many to a row as fit at `narrowest` or wider, each stretched to fill it, and the rest
+/// on the rows under (three stats across a phone's post, two and one on a narrower one; James, thread 649 [16405]).
+struct EvenRows: Layout {
+    let narrowest: CGFloat
+    let spacing: CGFloat
+
+    /// how many to a row, and each one's width, in `width`
+    func columns(_ count: Int, in width: CGFloat?) -> (n: Int, width: CGFloat) {
+        guard count > 0 else { return (1, 0) }
+        guard let width, width.isFinite else { return (count, narrowest) }
+        let n = max(1, min(count, Int(((width + spacing) / (narrowest + spacing)).rounded(.down))))
+        return (n, max(0, (width - spacing * CGFloat(n - 1)) / CGFloat(n)))
+    }
+
+    private func heights(_ subviews: Subviews, n: Int, width: CGFloat) -> [CGFloat] {
+        stride(from: 0, to: subviews.count, by: n).map { start in
+            subviews[start..<min(start + n, subviews.count)].map { $0.sizeThatFits(ProposedViewSize(width: width, height: nil)).height }.max() ?? 0
+        }
+    }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let (n, w) = columns(subviews.count, in: proposal.width)
+        let rows = heights(subviews, n: n, width: w)
+        return CGSize(width: proposal.width.flatMap { $0.isFinite ? $0 : nil } ?? (w * CGFloat(n) + spacing * CGFloat(max(n - 1, 0))),
+                      height: rows.reduce(0, +) + spacing * CGFloat(max(rows.count - 1, 0)))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let (n, w) = columns(subviews.count, in: bounds.width)
+        var y = bounds.minY
+        for (r, h) in heights(subviews, n: n, width: w).enumerated() {
+            for c in 0..<n where r * n + c < subviews.count {
+                subviews[r * n + c].place(at: CGPoint(x: bounds.minX + CGFloat(c) * (w + spacing), y: y), anchor: .topLeading,
+                                          proposal: ProposedViewSize(width: w, height: h))
+            }
+            y += h + spacing
         }
     }
 }
@@ -381,6 +432,9 @@ private struct PaneHeading: View {
 
 /// A tile: its label, its value large, and what changed in its tone.
 private struct PaneStat: View {
+    /// the narrowest a tile gets: a row of them wraps below it (EvenRows)
+    static let narrowest: CGFloat = 96
+
     let label: String
     let value: String
     let delta: String?
@@ -396,7 +450,7 @@ private struct PaneStat: View {
             }
         }
         .padding(Space.m)
-        .frame(minWidth: 96, maxWidth: .infinity, alignment: .leading)
+        .frame(minWidth: Self.narrowest, maxWidth: .infinity, alignment: .leading)
         .statusCard(tone?.color ?? Color.secondary, quiet: tone == nil || tone == .quiet)
         .accessibilityElement(children: .combine)
     }

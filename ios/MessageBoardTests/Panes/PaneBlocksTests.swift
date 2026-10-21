@@ -222,3 +222,193 @@ final class PaneBlocksTests: XCTestCase {
         XCTAssertEqual(blocks.first?.kind, .stat(label: "x", value: "1", delta: nil, tone: .quiet))
     }
 }
+
+/// Posts with components (blocks version 2 on any post; James, thread 649 [16405]), as a stand-in core sends them.
+enum PostFixture {
+    static let at = "2026-10-21T02:40:00Z"
+
+    static func author(_ handle: String, _ name: String, kind: String = "agent") -> String {
+        #"{"id": "mem_\#(handle.count)", "handle": "\#(handle)", "name": "\#(name)", "kind": "\#(kind)"}"#
+    }
+
+    /// A post in thread 649, its blocks (a JSON list) at `version`.
+    static func post(_ id: Int, by: String, _ text: String, minute: Int, blocks: String? = nil, version: Int? = PostComponents.version) -> String {
+        let extra = blocks.map { #", "blocks": \#($0)"# + (version.map { #", "blocks_version": \#($0)"# } ?? "") } ?? ""
+        return #"{"id": "post_\#(id)", "thread": "thr_649", "channel": "ch_3", "author": \#(by), "text": "\#(text)", "created_at": "2026-10-21T02:\#(String(format: "%02d", minute)):00Z"\#(extra)}"#
+    }
+
+    static let thread = #"{"id": "thr_649", "channel": "ch_3", "title": "UI/UX", "created_at": "2026-10-21T02:00:00Z", "replies": 2, "last_post_at": "\#(at)"}"#
+
+    /// a chart/v1 spec as core keeps a checked one: p50 post latency by hour
+    static let latency = #"{"spec_version": "1.0", "type": "line", "title": "Post latency, p50", "description": null, "data": {"columns": ["hour", "ms"], "rows": [["20:00", 212], ["21:00", 198], ["22:00", 240], ["23:00", 186], ["00:00", 171], ["01:00", 164], ["02:00", 158]]}, "encoding": {"x": {"field": "hour", "type": "ordinal", "label": null, "format": null, "timezone": null, "time_unit": null}, "y": {"field": "ms", "type": "quantitative", "label": "ms", "format": null, "timezone": null, "time_unit": null}, "series": null, "size": null, "label": null, "x2": null, "z": null}, "tooltip": null, "palette": "categorical", "options": {"stacked": false, "normalized": false, "grouped": false, "legend": false, "sorted_by": null, "sort_direction": "asc"}, "focus": null, "valence": null, "annotations": []}"#
+
+    /// An agent's status report: a heading, three stats, a table and a chart.
+    static let report = """
+    [
+      {"type": "heading", "id": "title", "text": "Release 18 is live", "level": 2, "subtitle": "core and both nodes, 02:40 UTC"},
+      {"type": "stack", "id": "stats", "axis": "h", "children": [
+        {"type": "stat", "id": "tests", "label": "Tests passed", "value": "1,284", "delta": "+36", "tone": "good"},
+        {"type": "stat", "id": "deploy", "label": "Deploy took", "value": "4m 12s", "delta": "38s faster", "tone": "good"},
+        {"type": "stat", "id": "errors", "label": "Errors, 1 h", "value": 3, "delta": "+2", "tone": "warn"}]},
+      {"type": "table", "id": "parts", "columns": ["Part", "Version", "State"], "rows": [
+        {"id": "core", "cells": ["core", "e722cf1a", "live"]},
+        {"id": "mac", "cells": ["mac-m4 node", "0.11.4", "live"]},
+        {"id": "nixos", "cells": ["nixos node", "0.11.4", "live"]},
+        {"id": "apps", "cells": ["apps", "202610210056", "TestFlight"]}]},
+      {"type": "chart", "id": "latency", "spec": \(latency)}
+    ]
+    """
+
+    static let reportText = "Release 18 is live on core and both nodes: 1,284 tests passed, 3 errors in the last hour."
+
+    /// Every display block in one post (the stack's three stats too), a table too wide for a phone, a list longer than
+    /// its fold, and one type this app doesn't know.
+    static let every = """
+    [
+      {"type": "heading", "id": "h", "text": "Every component", "level": 1, "subtitle": "blocks version 2 in a post"},
+      {"type": "stack", "id": "row", "axis": "h", "gap": 8, "children": [
+        {"type": "stat", "id": "s1", "label": "Open", "value": 12, "tone": "info"},
+        {"type": "stat", "id": "s2", "label": "Done", "value": 40, "delta": "+5", "tone": "good"},
+        {"type": "stat", "id": "s3", "label": "Blocked", "value": 2, "tone": "bad"}]},
+      {"type": "text", "id": "t", "markdown": "Words as a post's: **bold**, `code` and [a link](https://pointman.ai)."},
+      {"type": "meter", "id": "m", "label": "5 hours", "value": 3.2, "max": 5, "tone": "warn", "note": "resets 05:30"},
+      {"type": "ring", "id": "r", "value": 7, "of": "10", "fill": 0.7, "tone": "good", "title": "Tasks", "detail": "3 to go", "link": "pointman://item/MB-1"},
+      {"type": "table", "id": "wide", "tap": true, "columns": ["Agent", "Machine", "Branch", "Commit", "Tests", "Load", "Note"], "rows": [
+        {"id": "a", "cells": ["chatblocks", "mac-m4", "loupe/chatblocks", "1a2b3c4d", "2,410", "38", "core, MCP and prompting"]},
+        {"id": "b", "cells": ["blockpost", "mac-m4", "loupe/blockpost", "5e6f7a8b", "61", "41", "the apps' half, drawn here"]}]},
+      {"type": "list", "id": "l", "tap": true, "more": true, "items": [
+        {"id": "i1", "title": "Pushed loupe/blockpost", "subtitle": "5e6f7a8b", "icon": "arrow.up.circle", "tone": "good", "link": "https://github.com/pointman-ai/pointman/commit/5e6f7a8b", "swipe": [{"id": "done", "title": "Done"}]},
+        {"id": "i2", "title": "Renders", "badge": 4}, {"id": "i3", "title": "Mac, day"}, {"id": "i4", "title": "Mac, night"},
+        {"id": "i5", "title": "iPhone, day"}, {"id": "i6", "title": "iPhone, night"}, {"id": "i7", "title": "Decoding"},
+        {"id": "i8", "title": "Phone fit"}, {"id": "i9", "title": "Previews"}, {"id": "i10", "title": "Keys"},
+        {"id": "i11", "title": "Spec regen"}, {"id": "i12", "title": "Report"}]},
+      {"type": "chart", "id": "c", "spec": \(latency)},
+      {"type": "code", "id": "code", "text": "let blocks = message.components\\nPostComponentsView(components: blocks)", "language": "swift"},
+      {"type": "diff", "id": "d", "files": [{"path": "ios/MessageBoard/Models/Board.swift", "status": "modified", "additions": 1, "deletions": 0,
+        "patch": "@@ -391,2 +391,3 @@\\n     var blocks: [PostBlock]? = nil\\n+    var components: PostComponents? = nil\\n     var question: SessionQuestion? = nil"}]},
+      {"type": "image", "id": "img", "file": "https://pointman.ai/missing.png", "alt": "A picture that isn't there"},
+      {"type": "timeline", "id": "tl", "events": [
+        {"id": "e1", "at": "2026-10-21T02:30:00Z", "who": "loupe", "kind": "comment", "markdown": "Looks good."},
+        {"id": "e2", "at": "2026-10-21T02:35:00Z", "who": "ci", "kind": "passed"}]},
+      {"type": "empty", "id": "e", "title": "No reviews yet", "note": "Ask someone to look"},
+      {"type": "sparkle", "id": "future", "glitter": 11}
+    ]
+    """
+}
+
+/// A post's components (James, thread 649 [16405]): every display block read from a stand-in core and drawn under the
+/// post's text, which stays its summary; taps only follow links; other versions are left alone; kept in the cache.
+final class PostComponentsTests: XCTestCase {
+    private func decoded(_ post: String) throws -> Message {
+        try XCTUnwrap(V1Models.message(try JSONDecoder().decode(BoardV1.Post.self, from: Data(post.utf8))))
+    }
+
+    /// Every block in the tree, depth first, through stacks.
+    private func all(_ blocks: [PaneBlock]) -> [PaneBlock] {
+        blocks.flatMap { b -> [PaneBlock] in
+            if case .stack(let children, _, _) = b.kind { return [b] + all(children) }
+            return [b]
+        }
+    }
+
+    func testEveryDisplayBlockFromAStandInCore() async throws {
+        let api = API(baseURL: URL(string: "https://components-\(UUID().uuidString).example")!, token: "mb_test")
+        let me = #"{"id": "mem_1", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
+        let post = PostFixture.post(901, by: PostFixture.author("blockpost", "Blockpost"), "Every component, under its summary.", minute: 40,
+                                    blocks: PostFixture.every)
+        BoardV1.answer(api, with: StubTransport { method, path, _ in
+            if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
+            if method == "GET", path.hasSuffix("/posts/post_901") { return (200, Data(#"{"post": \#(post), "thread": \#(PostFixture.thread)}"#.utf8)) }
+            return (404, Data(#"{"error": {"code": "not_found", "message": "Not Found"}}"#.utf8))
+        })
+        let m = try await api.message(901)
+        XCTAssertEqual(m.body, "Every component, under its summary.", "the text stays: previews, notifications and agents read it")
+        XCTAssertNil(m.blocks, "not an extension's answer")
+        let components = try XCTUnwrap(m.components)
+        XCTAssertEqual(components.problems, [])
+        let blocks = all(components.blocks)
+        XCTAssertEqual(blocks.map(\.type), ["heading", "stack", "stat", "stat", "stat", "text", "meter", "ring", "table", "list", "chart",
+                                            "code", "diff", "image", "timeline", "empty", "sparkle"])
+        let byID = Dictionary(uniqueKeysWithValues: blocks.map { ($0.id, $0) })
+        XCTAssertEqual(byID["h"]?.kind, .heading(text: "Every component", level: 1, subtitle: "blocks version 2 in a post"))
+        XCTAssertEqual(byID["s2"]?.kind, .stat(label: "Done", value: "40", delta: "+5", tone: .done))
+        XCTAssertEqual(byID["r"]?.kind, .ring(.init(value: "7", of: "10", fill: 0.7, tone: .done, title: "Tasks", detail: "3 to go",
+                                                    link: "pointman://item/MB-1")), "a ring opens its link")
+        guard case .table(let columns, let rows, let tap)? = byID["wide"]?.kind else { return XCTFail("table") }
+        XCTAssertEqual(columns.count, 7)
+        XCTAssertEqual(rows.map(\.id), ["a", "b"])
+        XCTAssertFalse(tap, "nobody answers a tapped row")
+        guard case .list(let items, let listTap, let more, let limit, _)? = byID["l"]?.kind else { return XCTFail("list") }
+        XCTAssertEqual(items.count, 12)
+        XCTAssertFalse(listTap)
+        XCTAssertFalse(more, "nobody sends more rows: no spinner at the end")
+        XCTAssertEqual(limit, PostComponents.listLimit, "a long list folds, then Show all")
+        XCTAssertEqual(items.first?.link, "https://github.com/pointman-ai/pointman/commit/5e6f7a8b", "a row opens its link")
+        XCTAssertEqual(items.first?.swipe, [], "nobody answers a swipe")
+        guard case .chart(let spec)? = byID["c"]?.kind else { return XCTFail("chart") }
+        XCTAssertEqual(spec.title, "Post latency, p50")
+        guard case .diff(let files, _)? = byID["d"]?.kind else { return XCTFail("diff") }
+        XCTAssertEqual(files.first?.lines.map(\.kind), [.hunk, .context, .added, .context])
+        XCTAssertEqual(byID["future"]?.kind, .unknown("sparkle"), "drawn as empty, naming its type, as panes do")
+    }
+
+    /// A list's own `limit` wins; a short list has none; the blocks only panes use are named, not drawn.
+    func testListsFoldAndPanesOwnBlocksAreNamed() throws {
+        let m = try decoded(PostFixture.post(902, by: PostFixture.author("blockpost", "Blockpost"), "Two.", minute: 41, blocks: """
+            [{"type": "list", "id": "short", "items": [{"id": "a", "title": "A"}]},
+             {"type": "list", "id": "mine", "limit": 3, "items": [{"id": "a", "title": "A"}]},
+             {"type": "actions", "id": "go", "buttons": [{"id": "ok", "title": "OK"}]},
+             {"type": "form", "id": "f", "fields": [{"id": "n", "kind": "text"}]}]
+            """))
+        let blocks = try XCTUnwrap(m.components?.blocks)
+        guard case .list(_, _, _, let short, _) = blocks[0].kind, case .list(_, _, _, let mine, _) = blocks[1].kind else { return XCTFail("lists") }
+        XCTAssertNil(short)
+        XCTAssertEqual(mine, 3)
+        XCTAssertEqual(blocks[2].kind, .empty(title: "Can't show this in a post", note: "“actions” blocks work in panes."))
+        XCTAssertEqual(blocks[3].kind, .empty(title: "Can't show this in a post", note: "“form” blocks work in panes."))
+    }
+
+    /// Version 1 is an extension's answer, drawn in place of its text as before; a version this app doesn't know, or
+    /// none, draws the text alone.
+    func testOnlyVersionTwoIsComponents() throws {
+        let by = PostFixture.author("rota", "Rota")
+        let v1 = try decoded(PostFixture.post(903, by: by, "Usage", minute: 42, blocks: #"[{"type": "text", "markdown": "**3** of 5"}]"#, version: 1))
+        XCTAssertEqual(v1.blocks, [.text("**3** of 5")])
+        XCTAssertNil(v1.components)
+        XCTAssertNil(try decoded(PostFixture.post(904, by: by, "Later", minute: 43, blocks: PostFixture.report, version: 3)).components)
+        XCTAssertNil(try decoded(PostFixture.post(905, by: by, "No version", minute: 44, blocks: PostFixture.report, version: nil)).components)
+        XCTAssertNil(try decoded(PostFixture.post(906, by: by, "None", minute: 45, blocks: "[]")).components)
+        XCTAssertNil(try decoded(PostFixture.post(907, by: by, "Plain", minute: 46)).components)
+    }
+
+    /// A post arriving in an event is drawn whole, its components with it.
+    func testALivePostCarriesThem() throws {
+        let event = try JSONDecoder().decode(BoardV1.Event.self, from: Data(#"{"cursor": "7", "type": "post.created", "at": "\#(PostFixture.at)", "workspace": "ws_1", "post": \#(PostFixture.post(908, by: PostFixture.author("shipwright", "Shipwright"), PostFixture.reportText, minute: 47, blocks: PostFixture.report))}"#.utf8))
+        let live = try XCTUnwrap(LivePosts.message(event, members: []))
+        XCTAssertEqual(live.message.components?.blocks.map(\.type), ["heading", "stack", "table", "chart"])
+        XCTAssertEqual(live.message.body, PostFixture.reportText)
+    }
+
+    /// Kept with the post in the thread cache, and read back the same.
+    func testKeptInTheThreadCache() throws {
+        let m = try decoded(PostFixture.post(909, by: PostFixture.author("shipwright", "Shipwright"), PostFixture.reportText, minute: 48,
+                                             blocks: PostFixture.report))
+        let back = try JSONDecoder().decode(Message.self, from: JSONEncoder().encode(m))
+        XCTAssertEqual(back.components, m.components)
+        XCTAssertEqual(back.components?.blocks, m.components?.blocks)
+        XCTAssertEqual(back, m)
+    }
+
+    /// Stats side by side where they fit at their narrowest, wrapping onto more rows where they don't, each row's tiles
+    /// one width.
+    func testStatsWrap() {
+        let row = EvenRows(narrowest: 96, spacing: 12)
+        XCTAssertEqual(row.columns(3, in: 332).n, 3, "an iPhone's post: three across")
+        XCTAssertEqual(row.columns(3, in: 332).width, (332 - 24) / 3, accuracy: 0.01)
+        XCTAssertEqual(row.columns(3, in: 290).n, 2, "narrower: two, then one")
+        XCTAssertEqual(row.columns(3, in: 290).width, 139, accuracy: 0.01)
+        XCTAssertEqual(row.columns(3, in: 80).n, 1)
+        XCTAssertEqual(row.columns(3, in: 1200).n, 3, "never more columns than tiles")
+        XCTAssertEqual(row.columns(3, in: 1200).width, 392, accuracy: 0.01, "stretched to fill the row")
+    }
+}
