@@ -593,7 +593,7 @@ class ExtensionPaneOut(BaseModel):
     link its [[links]] match, a project item or a /command, as `opens` says."""
     id: str = Field(examples=["view"])
     title: str
-    format: str = Field(description="blocks | board | page | video")
+    format: str = Field(description="blocks | board | page | video | call")
     opens: list[str] = Field([], description="link | item | command | menu (picked by hand, no target)")
     targets: str | None = Field(None, description="the command that lists what it can open "
                                                   "({targets: [{target, name, key}]}), for the Project pane's Add")
@@ -1085,6 +1085,9 @@ class AgentOut(BaseModel):
     notes: str | None = Field(None, description="the workspace's notes for it (at most 4000 characters): its node "
                                                 "adds them after the persona, under \"Notes from your workspace\"; "
                                                 "an upgrade of its profile never touches them")
+    voice: str | None = Field(None, description="its voice in calls: the voice engine's id (Kokoro's, like af_heart); "
+                                                "null: none yet. No two agents in a workspace share one")
+    voice_speed: float = Field(1.0, description="how fast it speaks in calls, 0.5 to 2 (1: as the engine speaks)")
     source: str | None = Field(None, description="node: as its machine's wake.toml says | core: edited here | "
                                                  "none: not set up")
     wakes: bool = Field(False, description="a node wakes it when it's mentioned")
@@ -1209,6 +1212,12 @@ class AgentChanges(BaseModel):
                                                   "none")
     notes: str | None = Field(None, max_length=4000, description="the workspace's notes for it, added to its runs' "
                                                                 "prompts after its persona; \"\" or null for none")
+    voice: str | None = Field(None, min_length=1, max_length=32, pattern=agent_registry.VOICE.pattern,
+                              examples=["af_heart"], description="its voice in calls: the voice engine's id (a-z, 0-9 "
+                                                                 "and _); null for none. 409 when another agent in the "
+                                                                 "workspace has it")
+    voice_speed: float | None = Field(None, ge=agent_registry.VOICE_SPEEDS[0], le=agent_registry.VOICE_SPEEDS[1],
+                                      description="how fast it speaks, 0.5 to 2; null for 1")
 
 
 class AgentRegistration(BaseModel):
@@ -2043,15 +2052,16 @@ class NewPane(BaseModel):
     target: dict = Field(default_factory=dict, examples=[{"project": "ALA"}],
                          description="what to show, as the extension takes it (at most 4 KiB)")
     machine: str | None = Field(None, max_length=64, description="default: a machine whose node runs the extension; "
-                                                                 "a video pane names its own")
+                                                                 "a video or call pane names its own")
     context: dict | None = Field(None, description="what the person is looking at, ids only: thread, item, agent, "
                                                    "post, file")
     sealed_key: str | None = Field(None, max_length=200,
-                                   description="a video pane's only (docs/dev/video.md): a fresh random 32-byte key, "
-                                               "sealed to the machine's key as a terminal's is, with kind video")
+                                   description="a video or call pane's only (docs/dev/video.md, call.md): a fresh "
+                                               "random 32-byte key, sealed to the machine's key as a terminal's is, "
+                                               "with kind video or call")
     open_id: str | None = Field(None, pattern=r"^[A-Za-z0-9_-]{16,64}$",
-                                description="a video pane's: a random id the app picks, in its signature")
-    signed: Signed | None = Field(None, description='a video pane\'s, required: op "pane.open", extension, open, '
+                                description="a video or call pane's: a random id the app picks, in its signature")
+    signed: Signed | None = Field(None, description='a video or call pane\'s, required: op "pane.open", extension, open, '
                                                     "target (the object as sent), open_id and sealed_key_sha256 (of "
                                                     "its 92 bytes, lowercase hex)")
 
@@ -2074,8 +2084,8 @@ class PaneOut(BaseModel):
     open: str
     machine: str | None = None
     state: Literal["opening", "open", "away", "closed"]
-    format: str | None = Field(None, description="blocks | board | page | video, once the node has said (a video "
-                                                 "pane's from its open)")
+    format: str | None = Field(None, description="blocks | board | page | video | call, once the node has said (a "
+                                                 "video or call pane's from its open)")
     title: str | None = None
     opened_by: str | None = Field(None, description="the agent that opened it for you (its handle)")
     opened_at: str | None = None

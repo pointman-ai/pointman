@@ -13,11 +13,18 @@ organisation in one tap, and core reads and writes GitHub with short-lived token
   (github.deliver); a repo webhook's (no installation) post as before.
 - **Tokens:** an installation's token comes from the App's JWT (RS256, 9 minutes) and stays in
   memory until 5 minutes before it expires. Nothing GitHub gives is logged.
+- **Shared** (MB_GITHUB_SHARED; MB-517, thread 17571): a hosted workspace's core uses Pointman's one App, whose
+  key and secrets only api.pointman.ai (cloud/github.py) holds. Its install and connect links go to the cloud
+  with a state this core signs (`cloud_state`, under its cloud token), the cloud checks the person and sends them
+  back with a link it signs with its grant key (`finish_shared`), it mints this core's installations' tokens
+  (`installation_token`), and it forwards their webhooks re-signed with a key from this core's cloud token
+  (`shared_secret`), which /v1/hooks/github checks as it does GitHub's.
 """
 
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
 import os
 import re
@@ -34,7 +41,7 @@ import httpx
 import jwt
 
 from ..env import env
-from . import audit, board, db, github
+from . import audit, board, db, github, settings
 
 API = "https://api.github.com"
 WEB = "https://github.com"
@@ -74,6 +81,7 @@ class App:
     client_secret: str | None
     owner: str | None = None
     html_url: str | None = None
+    shared: bool = False      # Pointman's own, through api.pointman.ai: core has none of its secrets
 
 
 def configure(data_dir: Path) -> None:
@@ -85,8 +93,18 @@ def app_file() -> Path | None:
     return _data_dir / FILE if _data_dir else None
 
 
+def shared() -> bool:
+    """Whether the App is Pointman's own, through api.pointman.ai (MB_GITHUB_SHARED), not this core's."""
+    return settings.on("GITHUB_SHARED")
+
+
 def app() -> App | None:
-    """The App, from the environment if it names one, else from the volume (made by the manifest)."""
+    """The App: Pointman's shared one, through api.pointman.ai; else this core's own, from the environment if it
+    names one, else from the volume (made by the manifest)."""
+    if shared():
+        slug = env("GITHUB_APP_SLUG") or ""
+        return App(id=0, slug=slug, private_key="", webhook_secret=shared_secret(b"github"), client_id=None,
+                   client_secret=None, html_url=f"{WEB}/apps/{slug}" if slug else None, shared=True)
     if env("GITHUB_APP_ID"):
         key = env("GITHUB_APP_PRIVATE_KEY") or ""
         if not key and (path := env("GITHUB_APP_PRIVATE_KEY_FILE")):
@@ -163,13 +181,16 @@ def installation_token(installation_id: int) -> str:
         if got and got[1] - 300 > time.time():
             return got[0]
     a = need()
-    with http() as h:
-        r = h.post(f"{API}/app/installations/{installation_id}/access_tokens",
-                   headers={**HEADERS, "Authorization": f"Bearer {app_jwt(a)}"})
-    if r.status_code != 201:
-        raise GitHubError(f"GitHub didn't give a token for installation {installation_id} ({r.status_code})",
-                          404 if r.status_code == 404 else 502)
-    d = r.json()
+    if a.shared:
+        d = _cloud("POST", f"/v1/github/installations/{installation_id}/token")
+    else:
+        with http() as h:
+            r = h.post(f"{API}/app/installations/{installation_id}/access_tokens",
+                       headers={**HEADERS, "Authorization": f"Bearer {app_jwt(a)}"})
+        if r.status_code != 201:
+            raise GitHubError(f"GitHub didn't give a token for installation {installation_id} ({r.status_code})",
+                              404 if r.status_code == 404 else 502)
+        d = r.json()
     expires = _iso_time(d.get("expires_at")) or time.time() + 3600
     with _lock:
         _tokens[installation_id] = (d["token"], expires)
@@ -259,6 +280,8 @@ def manifest(base: str, name: str) -> dict:
 def offer_creation(conn, base: str, workspace_id: int, org: str | None, name: str) -> int:
     """DM the owner a one-time link to make the App on GitHub. Only they get it: whoever makes the
     App owns it, and so its webhooks."""
+    if shared():
+        raise GitHubError("this workspace uses Pointman's GitHub App: install it instead", 409)
     if app() is not None:
         raise GitHubError("this core has its GitHub App already", 409)
     if org and not ACCOUNT.match(org):
@@ -319,6 +342,8 @@ def finish_creation(conn, base: str, code: str, state: str) -> tuple[App, str]:
 
 def install_url(conn, workspace_id: int, member_id: int) -> str:
     a = need()
+    if a.shared:
+        return _cloud_url("install", conn, new_state(conn, "install", workspace_id, member_id), workspace_id)
     if not a.slug:
         raise GitHubError("the App's name on GitHub isn't known (MB_GITHUB_APP_SLUG)", 503)
     state = new_state(conn, "install", workspace_id, member_id)
@@ -329,6 +354,8 @@ def connect_url(conn, workspace_id: int, member_id: int, base: str) -> str:
     """For an App installed already (from GitHub, or for another workspace's link): signing in
     with GitHub connects the installations the person can see."""
     a = need()
+    if a.shared:
+        return _cloud_url("connect", conn, new_state(conn, "install", workspace_id, member_id), workspace_id)
     if not a.client_id:
         raise GitHubError("the App has no OAuth client", 503)
     state = new_state(conn, "install", workspace_id, member_id)
@@ -397,6 +424,108 @@ def _link(conn, row, found: dict) -> dict:
                  {"account": account.get("login")}, workspace_id=row["workspace_id"])
     return {"account": account.get("login"), "workspace_id": row["workspace_id"],
             "repos": found.get("repository_selection")}
+
+
+# ---------------------------------------------------------------- Pointman's shared App (MB-517)
+
+CLOUD_WAIT = 10             # seconds core waits for api.pointman.ai
+
+
+def shared_secret(label: bytes) -> str | None:
+    """A key this core and api.pointman.ai each derive from the core's cloud token (MB_CLOUD_TOKEN), for one use
+    (`label`): b"github" signs the webhooks the cloud forwards, b"github-state" the states this core sends there.
+    cloud/github.py derives the same. None without a cloud token."""
+    token = env("CLOUD_TOKEN")
+    return hmac.new(token.encode(), label, hashlib.sha256).hexdigest() if token else None
+
+
+def cloud_state(slug: str, state: str, now: float | None = None) -> str:
+    """`state` (one of this core's own, one-time) for api.pointman.ai: the workspace it's for, when it ends, and a
+    MAC under this core's key, so the cloud knows which workspace's core made it and nobody else can."""
+    key = shared_secret(b"github-state")
+    if key is None:
+        raise GitHubError("this core has no token for api.pointman.ai (MB_CLOUD_TOKEN)", 503)
+    body = f"{slug}.{state}.{int(now if now is not None else time.time()) + STATE_SECONDS}"
+    return f"{body}.{hmac.new(key.encode(), body.encode(), hashlib.sha256).hexdigest()[:48]}"
+
+
+def _cloud_url(kind: str, conn, state: str, workspace_id: int) -> str:
+    """The cloud's link that sends the person on to GitHub, to install the App (`install`) or sign in to connect
+    one installed already (`connect`)."""
+    slug = conn.execute("SELECT slug FROM workspaces WHERE id = ?", (workspace_id,)).fetchone()["slug"]
+    return f"{_cloud_base()}/v1/github/{kind}?" + urlencode({"state": cloud_state(slug, state)})
+
+
+def _cloud_base() -> str:
+    return (env("CLOUD_URL") or "https://api.pointman.ai").rstrip("/")
+
+
+def _cloud(method: str, path: str) -> dict:
+    """One call to api.pointman.ai with this core's cloud token: its JSON answer, else GitHubError saying why."""
+    token = env("CLOUD_TOKEN")
+    if not token:
+        raise GitHubError("this core has no token for api.pointman.ai (MB_CLOUD_TOKEN)", 503)
+    try:
+        with http() as h:
+            r = h.request(method, f"{_cloud_base()}{path}", timeout=CLOUD_WAIT,
+                          headers={"Authorization": f"Bearer {token}", "Accept": "application/json"})
+    except httpx.HTTPError as e:
+        raise GitHubError(f"api.pointman.ai didn't answer ({type(e).__name__})", 502) from None
+    if r.status_code in (200, 204):
+        return r.json() if r.status_code == 200 else {}
+    try:
+        why = r.json()["error"]["message"]
+    except (ValueError, KeyError, TypeError):
+        why = str(r.status_code)
+    raise GitHubError(f"api.pointman.ai: {why}", r.status_code if r.status_code in (403, 404, 409) else 502)
+
+
+def release(installation_id: int) -> None:
+    """With the shared App, an installation disconnected here is freed on api.pointman.ai too: no more tokens or
+    webhooks for this core, and another workspace may connect it. Nothing to do with this core's own App."""
+    a = app()
+    if a is not None and a.shared:
+        _cloud("DELETE", f"/v1/github/installations/{installation_id}")
+    with _lock:
+        _tokens.pop(installation_id, None)
+
+
+def finish_shared(conn, *, state: str, link: str, audience: str) -> list[dict]:
+    """The person, back from api.pointman.ai with what it checked (cloud/github.py): `link`, signed with its grant
+    key for this core (`audience`), lists the installations they manage and may connect to its workspace. They're
+    linked to the workspace whose one-time `state` they carry, once. Not in a transaction: the cloud's keys may be
+    fetched."""
+    from . import grants
+
+    iss = grants.issuer()
+    if iss is None:
+        raise GitHubError("this core takes nothing api.pointman.ai signs (MB_GRANT_ISSUER)", 503)
+    try:
+        claims = grants.verify_github(link, iss, audience)
+    except grants.GrantError as e:
+        raise GitHubError(str(e), 503 if e.status == 503 else 400) from None
+    row = take_state(conn, state, "install")
+    ws = conn.execute("SELECT slug FROM workspaces WHERE id = ?", (row["workspace_id"],)).fetchone()
+    if ws is None or ws["slug"] != claims["ws"]:
+        raise GitHubError("that connection is for another workspace", 403)
+    linked = []
+    try:
+        with db.transaction(conn):
+            grants._once(conn, claims)
+            for found in claims["installations"]:
+                taken = conn.execute("SELECT workspace_id FROM github_installations WHERE id = ?",
+                                     (found["id"],)).fetchone()
+                if taken and taken["workspace_id"] != row["workspace_id"]:
+                    continue
+                account = {"login": found["account"], "type": found.get("account_type")}
+                linked.append(_link(conn, row, {"id": found["id"], "account": account,
+                                                "repository_selection": found.get("repos"),
+                                                "suspended_at": found.get("suspended") or None}))
+    except grants.GrantError as e:
+        raise GitHubError(str(e), 400) from None
+    if not linked:
+        raise GitHubError("those installations are connected to another workspace already", 409)
+    return linked
 
 
 def _revoke(a: App, user_token: str) -> None:

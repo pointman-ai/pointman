@@ -221,7 +221,7 @@ class Pane(_Strict):
     it from the apps' menu, with no target)."""
     id: str = Field(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")
     title: str = Field(min_length=1, max_length=60)
-    format: Literal["blocks", "board", "page", "video"]
+    format: Literal["blocks", "board", "page", "video", "call"]
     opens: list[Literal["link", "item", "command", "menu"]] = Field(
         default=[], description="link: one its [[links]] match; item: a project item; command: a /command; menu: "
                                 "by hand, with no target (rota's accounts, a team's board; loupe, 5179 [5301])")

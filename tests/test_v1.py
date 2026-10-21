@@ -909,6 +909,92 @@ def test_behaviours_in_the_registry(env):
         ["karpathy", "terse"]
 
 
+def test_an_agents_voice(env):
+    """VOICE-4: each agent's voice in calls, in the registry: the voice engine's id for it (Kokoro's af_heart; core
+    keeps no list) and how fast it speaks. Owners and admins set and clear it with the agent's PATCH; the apps read
+    it in the agent, and the voice extension through its node. One agent's in a workspace (409 naming who has it);
+    another workspace may have the same."""
+    import pytest
+
+    from messageboard.server import agent_registry
+
+    c, james, scene, mac = env["client"], env["james"], env["scene"], env["mac"]
+    url = "/v1/workspaces/ws_1/agents/{}"
+    on_node(env["data"], "scene", "studio", "/Users/j/scene")
+    on_node(env["data"], "editor", "studio", "/Users/j/editor")
+    assert [c.get(url.format("scene"), headers=james).json()[k] for k in ("voice", "voice_speed")] == [None, 1.0]
+    start = c.get("/v1/workspaces/ws_1/events", headers=james).json()["next"]
+    # set: an event, audited, and the registry's source as its node seeded it (a node doesn't seed a voice)
+    r = c.patch(url.format("scene"), json={"voice": "af_heart", "voice_speed": 1.2}, headers=james)
+    assert r.status_code == 200, r.text
+    assert (r.json()["voice"], r.json()["voice_speed"], r.json()["source"]) == ("af_heart", 1.2, "node")
+    audit = c.get("/v1/workspaces/ws_1/audit", headers=james).json()["items"][0]
+    assert audit["action"] == "agent.settings" and audit["detail"]["before"]["voice"] is None
+    assert (audit["detail"]["after"]["voice"], audit["detail"]["after"]["voice_speed"]) == ("af_heart", 1.2)
+    events = c.get("/v1/workspaces/ws_1/events", params={"after": start}, headers=james).json()["items"]
+    assert [e["agent"]["voice"] for e in events if e["type"] == "agent.updated"] == ["af_heart"]
+    # read: the agent, the list, and its node's lookup
+    assert c.get(url.format("scene"), headers=james).json()["voice"] == "af_heart"
+    listed = {a["handle"]: a for a in c.get("/v1/workspaces/ws_1/agents", headers=james).json()}
+    assert (listed["scene"]["voice"], listed["scene"]["voice_speed"]) == ("af_heart", 1.2)
+    assert (listed["editor"]["voice"], listed["editor"]["voice_speed"]) == (None, 1.0)
+    node = c.get("/v1/node/agents/scene", params={"machine": "studio"}, headers=mac).json()
+    assert (node["voice"], node["voice_speed"]) == ("af_heart", 1.2)
+    # checked: a voice's id (a-z, 0-9 and _, at most 32) and a speed from 0.5 to 2, else 422 and nothing changes
+    for bad in ({"voice": "AF_Heart"}, {"voice": "af-heart"}, {"voice": "af heart"}, {"voice": ""},
+                {"voice": "a" * 33}, {"voice": 7}, {"voice_speed": 0.4}, {"voice_speed": 2.01}, {"voice_speed": "fast"}):
+        r = c.patch(url.format("scene"), json=bad, headers=james)
+        assert r.status_code == 422, (bad, r.text)
+    for bad in ({"voice": "AF_Heart"}, {"voice": "../x"}, {"voice_speed": 0.4}, {"voice_speed": True},
+                {"voice_speed": float("nan")}):
+        with pytest.raises(agent_registry.Invalid):
+            agent_registry.check(bad)
+    assert c.patch(url.format("scene"), json={"voice": "a" * 32, "voice_speed": 2}, headers=james).status_code == 200
+    assert c.patch(url.format("scene"), json={"voice": "af_heart", "voice_speed": 0.5},
+                   headers=james).json()["voice_speed"] == 0.5
+    # the same rights as its other settings: owners and admins, through an app
+    assert c.patch(url.format("scene"), json={"voice": "am_adam"}, headers=scene).status_code == 403
+    assert c.patch(url.format("scene"), json={"voice": "am_adam"}, headers=mac).status_code == 403
+    olive = make_token(env["data"], "olive", "member", "human")
+    assert c.patch(url.format("scene"), json={"voice": "am_adam"}, headers=olive).status_code == 403
+    # one agent's in a workspace: another's is a 409 naming who has it, and changes nothing
+    r = c.patch(url.format("editor"), json={"voice": "af_heart", "voice_speed": 1.5}, headers=james)
+    assert r.status_code == 409 and r.json()["error"]["code"] == "conflict", r.text
+    assert r.json()["error"]["message"] == "af_heart is @scene's voice already: give @scene another first, or pick " \
+                                           "another"
+    assert [c.get(url.format("editor"), headers=james).json()[k] for k in ("voice", "voice_speed")] == [None, 1.0]
+    assert c.patch(url.format("scene"), json={"voice": "af_heart"}, headers=james).status_code == 200   # its own
+    # clear: null, and the voice is free; the speed stays, and null sets it back to 1
+    r = c.patch(url.format("scene"), json={"voice": None}, headers=james)
+    assert (r.json()["voice"], r.json()["voice_speed"]) == (None, 0.5)
+    node = c.get("/v1/node/agents/scene", params={"machine": "studio"}, headers=mac).json()
+    assert (node["voice"], node["voice_speed"]) == (None, 0.5)
+    assert c.patch(url.format("scene"), json={"voice_speed": None}, headers=james).json()["voice_speed"] == 1.0
+    assert c.patch(url.format("editor"), json={"voice": "af_heart"}, headers=james).json()["voice"] == "af_heart"
+    # a despawned agent's voice is free to take (its row stays, should it be brought back)
+    conn = db.connect(env["data"] / "board.db")
+    try:
+        conn.execute("UPDATE members SET despawned_at = 1 WHERE handle = 'editor'")
+        assert c.patch(url.format("scene"), json={"voice": "af_heart"}, headers=james).json()["voice"] == "af_heart"
+        assert conn.execute("""SELECT s.voice FROM agent_settings s JOIN members m ON m.id = s.member_id
+                               WHERE m.handle = 'editor'""").fetchone()[0] is None
+        # another workspace's agent may have the same voice; the database keeps two in one apart
+        conn.execute("INSERT INTO workspaces (id, slug, name, created_at) VALUES (2, 'acme', 'Acme', 0)")
+        other = db.ensure_member(conn, "acmebot", "Acmebot", "agent", None)
+        conn.execute("DELETE FROM workspace_members WHERE member_id = ?", (other,))
+        conn.execute("INSERT INTO workspace_members VALUES (2, ?, 'member', 0)", (other,))
+        jid = conn.execute("SELECT id FROM members WHERE handle = 'james'").fetchone()[0]
+        with db.transaction(conn):
+            agent_registry.edit(conn, other, 2, jid, {"voice": "af_heart"})
+        assert tuple(conn.execute("SELECT workspace_id, voice FROM agent_settings WHERE member_id = ?",
+                                  (other,)).fetchone()) == (2, "af_heart")
+        with pytest.raises(db.IntegrityError), db.transaction(conn):
+            conn.execute("UPDATE agent_settings SET voice = 'af_heart', workspace_id = 1 WHERE member_id = ?",
+                         (other,))
+    finally:
+        conn.close()
+
+
 def test_agents_that_never_posted_and_are_gone_arent_listed(env):
     """MB-82 (James, thread 2484 [2585]): sessions that never posted and have ended (benches and tests
     leave many), and agents nothing wakes that never did anything, drop out of who's available and the
