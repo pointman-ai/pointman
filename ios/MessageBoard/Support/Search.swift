@@ -471,12 +471,16 @@ struct SearchTaskRow: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            TaskChipLabel(task: task).fixedSize()
+            // the row's width from a spacer, as a thread row's first line has it: with a flexible frame instead, the Mac's
+            // list now and then measured the row 24 pt tall (keys-smoke's clicks, 21 Oct)
+            HStack(spacing: 0) {
+                TaskChipLabel(task: task).fixedSize()
+                Spacer(minLength: 0)
+            }
             Text(BoardSearch.snippet(task.title, words: words, length: 200))
                 .font(Self.titleFont)
                 .lineLimit(typeSize.isAccessibilitySize ? 4 : 2)
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, Space.xs)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(TaskChip.words(task))
