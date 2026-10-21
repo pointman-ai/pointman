@@ -62,7 +62,8 @@ struct ProjectBoardView: View {
     }
 
     /// How a project's board was left (the Roadmap leaves nothing: it always opens on its Timeline, zoomed out).
-    private static let viewKey = "projectView", daysKey = "ganttDays"
+    private static let viewKey = "projectView"
+    private static let daysKey = "ganttDays"
     private static var leftView: ProjectView {
         UserDefaults.standard.string(forKey: viewKey).flatMap(ProjectView.init(rawValue:)) ?? .board
     }
