@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 138)
+        XCTAssertEqual(keys.actions.count, 139)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -40,7 +40,7 @@ final class KeysTests: XCTestCase {
         }
         XCTAssertEqual(keys.groups(on: "mac").map(\.name),
                        ["New", "Thread", "View", "Today", "Project", "Terminal", "Go", "Focus", "In the Sidebar", "In the Thread List", "On a Selected Post",
-                        "A File Open Full Size", "In the Extensions Manager", "Panels"])
+                        "A File Open Full Size", "In the Extensions Manager", "Panels", "App"])
         XCTAssertEqual(keys.groups(on: "ipad").map(\.name), ["Panels"])
     }
 
@@ -128,6 +128,8 @@ final class KeysTests: XCTestCase {
             "extensions.tier": ["t"], "extensions.kind": ["c"], "extensions.sort": ["s"], "extensions.search": ["/"],
             // a selected post's task card (MB-526, thread 14876): T, as ↩ already replies; a project's settings, ⌘I as Get Info
             "post.task": ["t"], "project.settings": ["cmd+i"],
+            // the Mac app updating itself (MB-548): Check for Updates…, ⌃⌘U
+            "app.check_updates": ["ctrl+cmd+u"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }

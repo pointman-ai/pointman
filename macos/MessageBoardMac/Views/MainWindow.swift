@@ -27,6 +27,7 @@ struct MainWindow: View {
         }
         .sheet(item: $pairing) { request in ConfirmPairingView(request: request) }
         .turnsOnTheNode()                                 // the download's node, on at launch (ThisMacSection)
+        .offersUpdates()                                  // a newer download build, once it's quiet (MB-548)
         .switchesWorkspaceFromLinks()                     // pointman://workspace/<name>, once signed in
         .sheet(item: Binding(get: { model.letInAsked }, set: { model.letInAsked = $0 })) {
             LetInSheet(id: $0.id).frame(minWidth: 420, minHeight: 260)

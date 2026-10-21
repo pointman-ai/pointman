@@ -1047,3 +1047,12 @@ name = "Layout 9"
 keys = ["ctrl+9"]
 doc = "Open your ninth saved layout"
 on = ["mac"]
+
+# App (MB-548: the Mac app updates itself from the download)
+
+[[action]]
+id = "app.check_updates"
+name = "Check for Updates"
+keys = ["ctrl+cmd+u"]
+doc = "Check for a newer Pointman, fetch it and offer it: Return restarts into it, Esc puts it in when you quit"
+on = ["mac"]

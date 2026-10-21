@@ -95,6 +95,13 @@ type = "bool"
 default = true
 doc = "Whether this Mac runs its node, so agents can work on it: on at launch, once you're signed in, unless a node is set up there already. Settings › Agents & Extensions › This Mac sets it for that Mac alone (app.<device>.toml). iPad and iPhone run none."
 
+# James, thread 649 (MB-548): the Mac app updates itself from the download, with a switch to turn the checks off
+[[setting]]
+key = "app.mac.updates"
+type = "bool"
+default = true
+doc = "Whether Pointman for Mac checks for a newer build of the download by itself: a minute after launch and every four hours, fetching and checking it before offering it. Check for Updates… asks either way. Settings › General › Updates sets it for that Mac alone (app.<device>.toml); a build made on a Mac rather than downloaded never updates itself."
+
 # James, thread 7945 [7946]: Today built from sections you choose and order, extensions' among them (docs/dev/today.md)
 [[setting]]
 key = "app.today.sections"

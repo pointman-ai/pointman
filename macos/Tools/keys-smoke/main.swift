@@ -3500,6 +3500,10 @@ Task { @MainActor in
         await thisMacDownloadChecks(model: model)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "updates" {       // just these: KEYS_SMOKE_ONLY=updates
+        await updateChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "node" {          // just these: KEYS_SMOKE_ONLY=node
         await thisMacDownloadChecks(model: model)
         await thisMacOnByDefaultChecks(model: model)
@@ -5322,6 +5326,7 @@ Task { @MainActor in
         await thisMacDownloadChecks(model: model)
         await thisMacOnByDefaultChecks(model: model)
         leftTheSandboxCheck()
+        await updateChecks(model: model, nav: nav, window: window)         // the prompt's keys (Updates.swift, MB-548)
         await replyChecks(model: model, nav: nav, window: window)
         await spawnTabChecks(model: model, nav: nav, window: window)
         await jumpChecks(model: model, nav: nav, window: window)

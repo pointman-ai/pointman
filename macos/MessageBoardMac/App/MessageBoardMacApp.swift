@@ -78,6 +78,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         #if DEBUG
         DebugSnapshot.install()
         #endif
+        if NSClassFromString("XCTestCase") == nil { MacUpdater.shared.start() }   // updates from the download (MB-548)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        MacUpdater.shared.installAtQuit()                // a build that's ready, after Later, goes in now
     }
 
     func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification) async
@@ -114,6 +119,9 @@ struct BoardCommands: Commands {
 
     var body: some Commands {
         let act = MacActions(model: model, nav: nav)
+        CommandGroup(after: .appInfo) {
+            item("Check for Updates…", "app.check_updates", act)
+        }
         CommandGroup(replacing: .newItem) {
             item("New Thread", "new.thread", act)
             item("New Channel…", "new.channel", act)

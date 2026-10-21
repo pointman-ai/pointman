@@ -118,6 +118,7 @@ struct MacActions {
             nav.sidebar = .today
             model.todayStore.asked = id == "today.history" ? .history : .addTodo
         case "project.settings": post(.projectSettings)     // the board's own sheet (ProjectBoardView)
+        case "app.check_updates": Task { await MacUpdater.shared.check(asked: true) }   // its prompt shows each step (MB-548)
         // the window's own parts do these (MainWindow, ThreadListView): the sidebar, where the focus is, and
         // the thread or channel next to the open one
         case "view.sidebar", "focus.sidebar", "focus.threads",
