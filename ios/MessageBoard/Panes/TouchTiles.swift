@@ -136,11 +136,10 @@ final class TouchTiles: TileTree {
         persist()
     }
 
-    /// A project picked in the iPad's Projects (James, thread 2141 [15646]), as a thread picked in a list goes: the tile
-    /// showing it, else in the focused tile while it holds a thread, a project or nothing yet, else in the first thread
-    /// tile, else the focused one.
-    func show(project key: String) {
-        let content = PanelContent(kind: .project, project: key)
+    /// A project's board or the Roadmap, picked in the iPad's Projects (James, thread 2141 [15646], [16126]), as a thread
+    /// picked in a list goes: the tile showing it, else in the focused tile while it holds a thread, a project or nothing
+    /// yet, else in the first thread tile, else the focused one.
+    func show(board content: PanelContent) {
         if let there = tree.leaves.first(where: { $0.content == content }) {
             focus(there.id)
             return
@@ -471,7 +470,7 @@ extension TouchTiles {
             case .today, .board, .projects: break
             }
         }
-        model.showProject = { [weak self] key in self?.show(project: key) }      // the iPad's Projects (2141 [15646])
+        model.showBoard = { [weak self] board in self?.show(board: board) }      // the iPad's Projects (2141 [15646])
         #endif
         inThread = { [weak self, weak model] agent, beside in
             guard let self, let model else { return false }

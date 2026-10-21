@@ -99,7 +99,7 @@ too: "Sprint 41" is "Sprint 41" in GitHub's iteration field and in Linear's cycl
 | `sprint`, `milestone` | Which sprint and milestone it's in. |
 | `needs` | Items that must finish first (stored as `blocks` from the other side). |
 | `relates`, `duplicates` | Other typed relations. |
-| `links` | PRs, branches, threads, files, decisions and URLs. |
+| `links` | PRs, branches, threads, files, decisions and URLs. Editing an item, `links` replaces them all, and `links_add`/`links_remove` change some in one go, so two agents adding their pages at once both keep theirs (thread 6914). |
 | `done_when` | Evidence rules ([section 4](#4--automation-status-that-moves-itself)). Defaults come from the kind. |
 | `start` | When work is planned to begin: a Gantt bar's left end. Initiatives, projects, epics and tasks. |
 | `target` | A soft date: when it's planned to finish. |

@@ -1822,6 +1822,9 @@ class ItemChanges(BaseModel):
     relates: list[str] | None = None
     duplicates: list[str] | None = None
     links: list[str] | None = None
+    links_add: list[str] | None = Field(None, description="links added to the ones it has, one that's there already "
+                                                          "skipped: two adding at once both keep theirs (not with links)")
+    links_remove: list[str] | None = Field(None, description="links taken off the ones it has (not with links)")
     sprint: str | None = None
     milestone: str | None = None
     priority: str | None = None

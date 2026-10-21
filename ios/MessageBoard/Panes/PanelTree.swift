@@ -109,12 +109,23 @@ struct PanelContent: Codable, Hashable {
     var pane: PaneLayout.Spec? = nil
     /// a Project panel's project, by key (MB, ALA); nil while it asks which (Panes/ProjectPane.swift)
     var project: String? = nil
+    /// a Project panel on every project's plan, the Roadmap (MB-81), not one project's (James, thread 2141 [16126])
+    var roadmap: Bool? = nil
     /// an Extensions panel's page, `publisher/id` (pointman://extensions/…); nil: Browse
     var listing: String? = nil
     /// an Inbox panel's list: Needs you, Machines or Telemetry; nil, the inbox (never `.inbox`: `list(_:)` makes them)
     var list: PanelList? = nil
 
     static func thread(_ id: Int) -> PanelContent { .init(kind: .thread, thread: id) }
+
+    /// A Project panel on `key`'s board (nil: asking which).
+    static func project(_ key: String?) -> PanelContent { .init(kind: .project, project: key) }
+
+    /// A Project panel on the Roadmap.
+    static let roadmap = PanelContent(kind: .project, roadmap: true)
+
+    /// What a Project panel shows, as its board's identity: a project's key, the Roadmap, or nil while it asks which.
+    var board: String? { roadmap == true ? "roadmap" : project }
 
     /// An Inbox panel showing `list`.
     static func list(_ list: PanelList) -> PanelContent { .init(kind: .inbox, list: list == .inbox ? nil : list) }
@@ -124,8 +135,10 @@ struct PanelContent: Codable, Hashable {
 
     /// What it's called and its icon before what's in it: a side thread's (Replies.sideTitle), an Inbox panel's list's
     /// (Needs you, Machines), else its kind's.
-    var label: String { root != nil ? Replies.sideTitle(by: nil) : shownList?.title ?? kind.title }
-    var symbol: String { root != nil ? Replies.sideSymbol : shownList?.symbol ?? kind.symbol }
+    var label: String { root != nil ? Replies.sideTitle(by: nil) : roadmap == true ? "Roadmap" : shownList?.title ?? kind.title }
+    var symbol: String {
+        root != nil ? Replies.sideSymbol : roadmap == true ? "chart.bar.doc.horizontal" : shownList?.symbol ?? kind.symbol
+    }
 }
 
 struct Panel: Codable, Hashable, Identifiable {

@@ -15,11 +15,13 @@ enum SidebarRow: Hashable {
 }
 
 /// What the sidebar opens as a panel (James, thread 5179 [12954]): Inbox, Needs you, Machines or Telemetry in the one
-/// Inbox panel, the extensions manager in its own, and a project's board in a Project panel (James, thread 2141 [15646]).
+/// Inbox panel, the extensions manager in its own, and a project's board or the Roadmap in a Project panel (James,
+/// thread 2141 [15646], [16126]).
 enum SidebarPanel: Hashable {
     case list(PanelList)
     case extensions
     case project(String)
+    case roadmap
 }
 
 enum SidebarHeading: Hashable {
@@ -218,7 +220,7 @@ extension Sidebar {
         layout.isFolded(.projects) ? [] : model.projects.projects
     }
 
-    var showsRoadmap: Bool { !layout.isFolded(.projects) || nav.sidebar == .roadmap }
+    var showsRoadmap: Bool { !layout.isFolded(.projects) }
 
     /// Board's groups and its plain list, as they show. Folded, a section or a group shows only the channel open
     /// (as Slack's sections do), so what's open is never out of sight.
@@ -252,7 +254,7 @@ extension Sidebar {
         case .machines: return [.panel(.list(.machines))]
         case .projects:
             guard !model.projects.projects.isEmpty else { return [] }
-            return [.heading(.projects)] + (showsRoadmap ? [.item(.roadmap)] : []) + shownProjects.map { .panel(.project($0.ref ?? $0.id)) }
+            return [.heading(.projects)] + (showsRoadmap ? [.panel(.roadmap)] : []) + shownProjects.map { .panel(.project($0.ref ?? $0.id)) }
         case .board:
             var out: [SidebarRow] = [.heading(.board)]
             for b in channelBlocks {
@@ -289,13 +291,14 @@ extension Sidebar {
     }
 
     /// Its panel, brought forward or opened where there's room, with the keys (the manager's in its search); a project's
-    /// where a thread picked in the list goes, the keys on its cards.
+    /// or the Roadmap where a thread picked in the list goes, the keys on its cards.
     func openPanel(_ p: SidebarPanel) {
         pointed = nil
         switch p {
         case .list(let list): nav.openList(list)
         case .extensions: nav.openExtensions()
         case .project(let key): nav.show(project: key)
+        case .roadmap: nav.showRoadmap()
         }
     }
 
@@ -323,7 +326,7 @@ extension Sidebar {
         if let heading { return toggle(heading) }
         let h: SidebarHeading
         switch (pointed, nav.sidebar) {
-        case (.project?, _), (nil, .roadmap?): h = .projects
+        case (.project?, _), (.roadmap?, _): h = .projects
         case (nil, .channel(let id)?) where channels.contains(where: { $0.id == id }):
             h = layout.group(of: id).map(SidebarHeading.group) ?? .board
         case (nil, .channel(let id)?) where dms.contains(where: { $0.id == id }): h = .board

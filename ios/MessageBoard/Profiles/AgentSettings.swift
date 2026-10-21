@@ -391,7 +391,8 @@ enum AgentExtensions {
 }
 
 enum AgentSettings {
-    static let clients = ["claude", "codex", "gemini"]
+    /// What an agent can run in: core refuses gemini until it runs through the ACP host (AGC-21, thread 16144 [16231])
+    static let clients = ["claude", "codex"]
 
     /// Each setting as a label and its value in words.
     static func rows(_ a: BoardV1.Agent) -> [(String, String)] {

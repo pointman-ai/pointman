@@ -80,5 +80,8 @@ final class ProjectPaneTests: XCTestCase {
         let asking = PanelContent(kind: .project)
         XCTAssertEqual(PanelLayoutBridge.spec(asking).raw, ["kind": .string("project")])
         XCTAssertEqual(PanelLayoutBridge.content(.project(nil)), asking)
+        // the Roadmap (2141 [16126]): a project pane with `roadmap`, which core takes as it is
+        XCTAssertEqual(PanelLayoutBridge.spec(.roadmap).raw, ["kind": .string("project"), "roadmap": .bool(true)])
+        XCTAssertEqual(PanelLayoutBridge.content(PanelLayoutBridge.spec(.roadmap)), .roadmap)
     }
 }

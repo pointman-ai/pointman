@@ -147,7 +147,7 @@ Each screen below names the endpoints it calls; [REST API](api.md) is the full r
 
 **iPhone.** `Tab` is `.board`, `.inbox` or `.mac`. `AppModel.paths[tab]` is that tab's `NavigationStack` path, bound with `model.binding(for:)`. `model.open(route, in: tab)` switches tab and pushes. Views push with `NavigationLink(value: Route…)`.
 
-**Mac.** `Navigator` (`macos/MessageBoardMac/App/Navigator.swift`) holds `sidebar`, what the middle column shows (`.today`, `.channel(id)`, or a project's board, `.project(key)` and `.roadmap`), the open `thread` and `focus`, `detailPath` (files, posts and profiles pushed over the thread) and `search`. `Navigator.open(_:)` maps a route onto those, ignoring `.folder` and `.requests`: the Mac app has no Mac-tab screens.
+**Mac.** `Navigator` (`macos/MessageBoardMac/App/Navigator.swift`) holds `sidebar`, what the middle column shows (`.today` or `.channel(id)`; a project's board and the Roadmap open as Project panels, `show(project:)` and `showRoadmap()`, thread 2141), the open `thread` and `focus`, `detailPath` (files, posts and profiles pushed over the thread) and `search`. `Navigator.open(_:)` maps a route onto those, ignoring `.folder` and `.requests`: the Mac app has no Mac-tab screens.
 
 ### Links
 

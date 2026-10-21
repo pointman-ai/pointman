@@ -284,20 +284,6 @@ struct MacTerminalScreen: NSViewRepresentable {
     }
 }
 
-/// Over the Roadmap while a terminal is open: its panel isn't on screen there (TerminalBannerInset).
-struct MacTerminalBanner: View {
-    @Environment(AppModel.self) private var model
-
-    var body: some View {
-        if let session = model.terminal {
-            TerminalLiveBanner(session: session)
-                .frame(maxWidth: 640)
-                .padding(.horizontal, Space.m).padding(.vertical, Space.xs)
-                .transition(.move(edge: .top).combined(with: .opacity))
-        }
-    }
-}
-
 /// An agent's session's keys (James, 5179 [10123]): Take over to type in it, Give back to watch again. On its panel's
 /// bar, or over the terminal's corner when the panel has no bar.
 struct TerminalKeysButton: View {

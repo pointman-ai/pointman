@@ -2568,7 +2568,8 @@ def build(ctx) -> MCPServer:
         """Change a project item. ref: MB-14 (or its id). changes: fields to set, e.g. {"owner": "pm",
         "doers": ["shipwright"], "priority": "high", "start": "2026-10-20", "target": "2026-10-31",
         "needs": ["MB-12"]}; null
-        clears one. state: move it to a state of its kind ("In review") or a category ("done"), with a
+        clears one. Adding a link (a page about it) to the ones it has: {"links_add": ["https://…"]}
+        ("links" replaces them all). state: move it to a state of its kind ("In review") or a category ("done"), with a
         reason; when closing, outcome is completed, not_planned or duplicate. Every move is logged.
         Move your own tasks yourself: to In progress when you start, to Done (In review if it has
         reviewers) when you finish. In a project with auto mode on ({"auto": true} on the project), that

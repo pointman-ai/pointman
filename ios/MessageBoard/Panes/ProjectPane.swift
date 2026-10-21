@@ -188,13 +188,16 @@ enum ProjectKeys {
     }
 }
 
-/// A Project panel: its project's board, or (with none yet) which project. The Mac's sidebar and the iPad's Projects
-/// open a project in one (James, thread 2141 [15646]). Its loading and what it says draw on the panel's own sky.
+/// A Project panel: its project's board, the Roadmap, or (with neither yet) which project. The Mac's sidebar and the
+/// iPad's Projects open a project or the Roadmap in one (James, thread 2141 [15646], [16126]). Its loading and what it
+/// says draw on the panel's own sky.
 struct ProjectPane: View {
     @Environment(AppModel.self) private var model
     /// the panel's id: an extension's board pane's slot
     let slot: UUID
     let key: String?
+    /// every project's plan, not one project's (PanelContent.roadmap)
+    var roadmap = false
     /// the panel is gone from the tiles, or shows another project now: an extension's board pane closes
     var isGone: () -> Bool = { false }
     /// puts a project in the panel (nil: back to asking which)
@@ -208,18 +211,20 @@ struct ProjectPane: View {
 
     var body: some View {
         Group {
-            if let key {
+            if roadmap {
+                NativeProjectPane(home: nil)
+            } else if let key {
                 if let project = connected.project(key) {
                     if let request = project.request {
                         ExtensionPane(slot: slot, request: request, isGone: isGone)
                     } else {
-                        NativeProjectPane(key: project.key)
+                        NativeProjectPane(home: project.key)
                     }
                 } else if !connected.loaded {
                     LoadingView().frame(maxWidth: .infinity, maxHeight: .infinity)     // the board's own, so it doesn't jump
                 } else if (connected.failure != nil && connected.list.isEmpty) || model.projects.projects.contains(where: { $0.ref == key }) {
                     // core's list couldn't be read, or doesn't have it yet: core's own board, which says if it can't load
-                    NativeProjectPane(key: key)
+                    NativeProjectPane(home: key)
                 } else {
                     VStack(spacing: Space.m) {
                         Text("No project \(key) is connected.")
@@ -266,18 +271,24 @@ struct ProjectScreen: View {
 }
 #endif
 
-/// A native project in a panel: its board and timeline, as in Projects. A card opens beside the board
+/// A native project in a panel: its board and timeline, as in Projects, or the Roadmap. A card opens beside the board
 /// on the Mac, in a sheet on the iPhone and iPad (CardSheet).
 private struct NativeProjectPane: View {
-    let key: String
+    /// the project (nil: the Roadmap)
+    let home: String?
     /// the card open (its item's id)
     @State private var card: String?
+
+    private func board(open: @escaping (String) -> Void) -> ProjectBoardView {
+        guard let home else { return ProjectBoardView(roadmap: open, inPane: true) }
+        return ProjectBoardView(key: home, open: open, inPane: true)
+    }
 
     var body: some View {
         #if os(macOS)
         HStack(spacing: 0) {
-            ProjectBoardView(key: key, open: { id in withAnimation(.snappy(duration: 0.25)) { card = id } }, inPane: true)
-                .id(key)
+            board(open: { id in withAnimation(.snappy(duration: 0.25)) { card = id } })
+                .id(home)
             if let card {
                 Divider()
                 ProjectItemView(id: card)
@@ -296,8 +307,8 @@ private struct NativeProjectPane: View {
             }
         }
         #else
-        ProjectBoardView(key: key, open: { card = $0 }, inPane: true)
-            .id(key)
+        board(open: { card = $0 })
+            .id(home)
             .modifier(CardSheet(card: $card))
         #endif
     }

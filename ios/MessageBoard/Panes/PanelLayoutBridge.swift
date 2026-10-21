@@ -43,7 +43,9 @@ enum PanelLayoutBridge {
             if let l = c.listing { r["listing"] = .string(l) }
             return PaneLayout.Spec(r)
         case .project:
-            return .project(c.project)
+            var spec = PaneLayout.Spec.project(c.project)
+            if c.roadmap == true { spec.raw["roadmap"] = .bool(true) }        // every project's plan (2141 [16126])
+            return spec
         case .file, .artifact:
             var r: [String: JSONValue] = ["kind": .string("asset"), "as": .string(c.kind.rawValue)]
             if let a = c.asset { r["asset"] = .string("asset_\(a)") }
@@ -111,7 +113,7 @@ enum PanelLayoutBridge {
         case "extensions":
             return PanelContent(kind: .extensions, listing: raw["listing"]?.string.flatMap { Marketplace.validPath($0) ? $0 : nil })
         case "project":
-            return PanelContent(kind: .project, project: raw["project"]?.string)
+            return raw["roadmap"] == .bool(true) ? .roadmap : .project(raw["project"]?.string)
         case "asset":
             return PanelContent(kind: raw["as"]?.string == "artifact" ? .artifact : .file, asset: number("asset", "asset_"),
                                 version: raw["version"]?.int, title: raw["title"]?.string)

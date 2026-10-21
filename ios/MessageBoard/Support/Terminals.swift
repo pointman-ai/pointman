@@ -1376,7 +1376,7 @@ extension TerminalSession {
 // MARK: - the live banner
 
 /// While a terminal is open: what it is, how long, whether you have the keys, Show and End. Over the
-/// tabs on the iPhone and iPad when its sheet is put away, at the top of its pane on the Mac.
+/// tabs on the iPhone and iPad when its sheet is put away.
 struct TerminalLiveBanner: View {
     @Environment(AppModel.self) private var model
     let session: TerminalSession

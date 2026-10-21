@@ -216,26 +216,39 @@ final class TouchTilesTests: XCTestCase {
         let t = tiles()
         t.show(thread: 1)
         let one = t.focused
-        t.show(project: "PFE")
+        t.show(board: .project("PFE"))
         XCTAssertEqual(t.count, 1, "no new tile")
         XCTAssertEqual(t.focusedPanel?.content, PanelContent(kind: .project, project: "PFE"), "in the thread's place")
-        t.show(project: "MB")
+        t.show(board: .project("MB"))
         XCTAssertEqual(t.focusedPanel?.content?.project, "MB", "a project in the focused one takes its place too")
         t.show(thread: 1)
         XCTAssertEqual(t.focusedPanel?.content, .thread(1), "and a thread picked next takes it back")
 
         t.split(.h, content: PanelContent(kind: .inbox))
-        t.show(project: "PFE")
+        t.show(board: .project("PFE"))
         XCTAssertEqual(t.focused, one, "the inbox has the focus: the thread tile takes it")
         XCTAssertEqual(t.tree.shape, "h50(project,inbox)")
         t.split(.v, content: .thread(2))
-        t.show(project: "PFE")
+        t.show(board: .project("PFE"))
         XCTAssertEqual(t.focused, one, "open already: that tile, no other")
+        XCTAssertEqual(t.count, 3)
+        // the Roadmap (2141 [16126]) goes the same way: in the focused thread tile's place, the project's tile beside it
+        guard let two = t.tree.leaves.first(where: { $0.content == .thread(2) })?.id else { return XCTFail("thread 2's tile") }
+        t.focus(two)
+        t.show(board: .roadmap)
+        XCTAssertEqual(t.focused, two)
+        XCTAssertEqual(t.focusedPanel?.content, .roadmap)
+        XCTAssertEqual(t.focusedPanel?.content?.board, "roadmap")
+        XCTAssertTrue(t.tree.leaves.contains { $0.content == .project("PFE") }, "the project's tile stays")
+        t.focus(one)
+        t.show(board: .roadmap)
+        XCTAssertEqual(t.focused, two, "open already: that tile, no other")
         XCTAssertEqual(t.count, 3)
     }
 
     #if os(iOS)
-    /// The iPad's columns: a project's row opens its tile every time, the row picked while it shows (James, 2141 [15646]).
+    /// The iPad's columns: a project's row and the Roadmap's open their tiles every time, the row picked while it shows
+    /// (James, 2141 [15646], [16126]).
     func testTheColumnsOpenAProjectInATile() {
         let model = AppModel(api: API(baseURL: URL(string: "https://tiles-\(UUID().uuidString).example")!, token: "mb_test"))
         model.columns = true
@@ -252,6 +265,10 @@ final class TouchTilesTests: XCTestCase {
         model.show(.project("PFE"), replace: true)
         XCTAssertEqual(t.focusedPanel?.content?.project, "PFE", "the same row again brings its tile forward")
         XCTAssertEqual(t.count, 2)
+        model.show(.roadmap, replace: true)
+        XCTAssertEqual(t.focusedPanel?.content, .roadmap, "the Roadmap's row: a tile too, in the project's place")
+        XCTAssertEqual(model.detailRoot, .roadmap)
+        XCTAssertEqual(model.detailPath, [], "no screen pushed")
     }
     #endif
 
