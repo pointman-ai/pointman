@@ -106,8 +106,8 @@ extension AppModel {
     }
 }
 
-/// Your post as it goes: greyed while it's sending; if it couldn't be sent, "Not sent" with why,
-/// and Retry, Edit (back into the reply box) or Delete.
+/// Your post as it goes: drawn as it will be once it's in (a long one folded, code as code), greyed while it's sending;
+/// if it couldn't be sent, "Not sent" with why, and Retry, Edit (back into the reply box) or Delete.
 struct OutgoingRow: View {
     let post: OutgoingPost
     /// drawn: Send to on screen, which should be one frame (MB-310)
@@ -137,7 +137,7 @@ struct OutgoingRow: View {
                             .font(.caption.weight(.semibold)).foregroundStyle(Tone.needsYou)
                     }
                 }
-                if !post.body.isEmpty { MessageText(text: post.body) }
+                if !post.body.isEmpty { PostBody(sending: post.body) }        // as it will be once it's in: a long one folded
                 if !post.files.isEmpty || !post.uploads.isEmpty {
                     Label((post.files.map(\.name) + post.uploads.map(\.name)).joined(separator: ", "), systemImage: "paperclip")
                         .font(.caption).foregroundStyle(.secondary).lineLimit(1)

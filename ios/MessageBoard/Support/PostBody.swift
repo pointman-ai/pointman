@@ -75,23 +75,40 @@ enum PostShape {
 }
 
 struct PostBody: View {
-    let message: Message
+    let text: String
+    /// the post they're the words of; nil: yours still on its way (OutgoingRow), drawn as it will be once it's in, so
+    /// it doesn't jump as it lands: a long one folded to a few lines shrank the side thread under its scroll position,
+    /// which showed nothing (James, thread 1018 [16905])
+    let message: Message?
     /// open from the start (the post you came to read)
     var expanded = false
+    /// Show more on a post still on its way: its own, as it has no id yet
+    @State private var openHere = false
+
+    init(message: Message, expanded: Bool = false) {
+        text = message.body
+        self.message = message
+        self.expanded = expanded
+    }
+
+    init(sending text: String) {
+        self.text = text
+        message = nil
+    }
 
     var body: some View {
-        let parts = PostSegments.split(message.body)
-        let long = PostShape.isLong(message.body)
-        let open = OpenPosts.shared.isOpen(message.id)
+        let parts = PostSegments.split(text)
+        let long = PostShape.isLong(text)
+        let open = message.map { OpenPosts.shared.isOpen($0.id) } ?? openHere
         let folded = long && !open && !expanded
         VStack(alignment: .leading, spacing: 4) {
-            if parts.count == 1, case .text = parts[0], SecretPointers.has(message.body) {
-                SecretText(text: message.body, message: message)          // its secrets as chips (SecretChips.swift)
+            if parts.count == 1, case .text = parts[0], SecretPointers.has(text) {
+                SecretText(text: text, message: message)          // its secrets as chips (SecretChips.swift)
             } else if parts.count == 1, case .text = parts[0] {
                 // folded, it can't be selected: on the Mac a click handed it to AppKit's selection field,
                 // which laid out every line over the posts below (MB-241), and clipping that field froze
                 // the app at 100% CPU (thread 1018, 7 Oct). Show more, then select.
-                MessageText(text: message.body, attachments: message.attachments, channel: message.channelId,
+                MessageText(text: text, attachments: message?.attachments ?? [], channel: message?.channelId,
                             selectable: !folded)
                     .lineLimit(folded ? PostShape.foldLines : nil)
             } else {
@@ -101,7 +118,7 @@ struct PostBody: View {
                         case .text(let text) where SecretPointers.has(text):
                             SecretText(text: text, message: message)
                         case .text(let text):
-                            MessageText(text: text, attachments: message.attachments, channel: message.channelId,
+                            MessageText(text: text, attachments: message?.attachments ?? [], channel: message?.channelId,
                                         selectable: shown.lines == nil)
                                 .lineLimit(shown.lines)
                         case .table(let table):
@@ -114,7 +131,9 @@ struct PostBody: View {
             }
             if long && !expanded {
                 Button(open ? "Show less" : "Show more") {
-                    withAnimation(.snappy(duration: 0.2)) { OpenPosts.shared.toggle(message.id) }
+                    withAnimation(.snappy(duration: 0.2)) {
+                        if let message { OpenPosts.shared.toggle(message.id) } else { openHere.toggle() }
+                    }
                 }
                     .font(.footnote.weight(.semibold)).foregroundStyle(.tint)
                     .buttonStyle(.plain).clickable()
@@ -124,7 +143,7 @@ struct PostBody: View {
                     .accessibilityIdentifier("fold-post")
             }
         }
-        .modifier(ResultCard(on: PostShape.isResult(message.body)))
+        .modifier(ResultCard(on: PostShape.isResult(text)))
     }
 }
 

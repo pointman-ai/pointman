@@ -54,13 +54,19 @@ final class ReplyRenderTests: XCTestCase {
         #"{"post": \#(p), "why": "\#(why)", "unread": \#(unread), "thread_title": "\#(title)"}"#
     }
 
-    /// A model on a stand-in core that answers the spec's routes; `unread`: the thread's posts you haven't read.
-    private func model(unread: Int = 0) throws -> AppModel {
+    /// A model on a stand-in core that answers the spec's routes; `unread`: the thread's posts you haven't read. `reply`: a
+    /// reply posted is answered after 400 ms as core answers one, with these words, in the side thread from then on.
+    private func model(unread: Int = 0, reply: String? = nil) throws -> AppModel {
         let api = API(baseURL: URL(string: "https://replies-render-\(UUID().uuidString).example")!, token: "mb_test")
         let model = AppModel(api: api)
         let me = #"{"id": "mem_5", "handle": "james", "name": "James", "kind": "person", "workspaces": [{"id": "ws_1", "slug": "aurelio", "name": "Aurelio", "role": "owner"}]}"#
         let thread = threadOut + #", "unread": \#(unread), "posts": [\#(stream.joined(separator: ", "))]}"#
         let sidePage = #"{"items": [\#(side.joined(separator: ", "))]}"#
+        let replied = reply.map { text in
+            post(909, james, "", minute: 39, #", "side_of": "post_901", "reply_to": "post_901""#)
+                .replacingOccurrences(of: #""text": """#, with: #""text": "# + String(decoding: (try? JSONEncoder().encode(text)) ?? Data(), as: UTF8.self))
+        }
+        let posted = Locked(false), sidePosts = side
         let follows = "[" + [
             #"{"root": \#(post(901, loupe, "Three ways to do it, from the research.", minute: 10)), "thread": \#(threadOut)}, "latest": \#(post(907, loupe, "Done: the spec is a page of the same site.", minute: 38, #", "side_of": "post_901""#)), "unread": 2, "done": false, "reason": "replied", "followed_at": "\#(at)"}"#,
             #"{"root": \#(post(870, replycore, "Should agents' answers default to the side thread that woke them?", minute: 1)), "thread": \#(threadOut)}, "latest": \#(post(871, james, "Yes, unless they say otherwise.", minute: 5, #", "side_of": "post_870""#)), "unread": 0, "done": true, "reason": "started", "followed_at": "\#(at)"}"#,
@@ -75,7 +81,15 @@ final class ReplyRenderTests: XCTestCase {
         ].joined(separator: ", ") + "]}"
         BoardV1.answer(api, with: StubTransport { method, path, _ in
             if path.hasSuffix("/me") { return (200, Data(me.utf8)) }
-            if method == "GET", path.contains("/threads/thr_649/posts"), path.contains("side_of=") { return (200, Data(sidePage.utf8)) }
+            if method == "GET", path.contains("/threads/thr_649/posts"), path.contains("side_of=") {
+                guard let replied, posted.withLock({ $0 }) else { return (200, Data(sidePage.utf8)) }
+                return (200, Data(#"{"items": [\#((sidePosts + [replied]).joined(separator: ", "))]}"#.utf8))
+            }
+            if method == "POST", path.hasSuffix("/threads/thr_649/posts"), let replied {
+                try await Task.sleep(for: .milliseconds(400))
+                posted.withLock { $0 = true }
+                return (201, Data(replied.utf8))
+            }
             if method == "GET", path.contains("/threads/thr_649") { return (200, Data(thread.utf8)) }
             if method == "GET", path.contains("/follows") { return (200, Data(follows.utf8)) }
             if method == "GET", path.contains("/inbox") { return (200, Data(inbox.utf8)) }
@@ -214,6 +228,124 @@ final class ReplyRenderTests: XCTestCase {
                     .environment(try self.tiles()).lookScheme())
             }
         }
+    }
+}
+
+/// A long reply sent in a side thread (James, thread 1018 [16905]: "pasting and sending this message caused the thread to
+/// scroll down a lot and (I guess due to auto collapse behind show more) the thread disappeared"): 40 lines of Terminal
+/// output in a code block, as in [16899], sent with the reply box's Send, core answering after 400 ms. From Send on, the
+/// side thread's scroll view is read every 50 ms; the screen as it goes goes to REPLY_RENDER_DIR as
+/// iphone-side-long-<ms>.png, the readings as side-long.txt. Fails when the panel shows none of its posts, or ends
+/// without your post in sight.
+extension ReplyRenderTests {
+    /// James's paste, its lines as long as his (his closing fence a backtick longer than its opening)
+    static let paste: String = {
+        var lines = ["```", "Last login: Mon Oct  5 16:49:38 on console",
+                     #"james@Jamess-MacBook-Air ~ % pgrep -lf pointman; launchctl list | grep -i -E "pointman|messageboard"; tail -30 ~/Library/Logs/message-board-node.log"#,
+                     "-\t78\tai.aurelio.pointman.node", "12589\t0\tapplication.ai.aurelio.messageboard.mac.481876.481892"]
+        let logs = [
+            "INFO pointman::stream: GET /v1/node/vault 403 284.3 ms",
+            "WARN pointman::extensions::host: extension opendesign stopped (opendesign runs on Python, which this node gets from uv, and it hasn't uv); starting it again in 60 s",
+            "INFO pointman::jobs: command 9032 (extension.install) for machine jamess-macbook-air",
+            "INFO pointman::extensions::install: Cairn 0.1.0 installed from core in /Users/james/.local/share/message-board/extensions/cairn/0.1.0",
+            "INFO pointman::jobs: command 9039 (health.check) done in 685.0 ms",
+            #"INFO pointman::stream: now taking ["node_ping", "secret_read", "secret_save", "secret_reseal", "secret.reveal", "agent.wake", "agent.prompt", "agent.stop", "agent.run", "terminal.open", "terminal.drive", "session.answer", "permission.add", "permission.list", "spawn", "despawn"]"#,
+        ]
+        for i in 0..<34 { lines.append(String(format: "2026-10-21T06:%02d:%02d.%06dZ  ", 18 + i / 10, (i * 7) % 60, 345_418 + i * 1_001) + logs[i % logs.count]) }
+        lines.append("````")
+        return lines.joined(separator: "\n")
+    }()
+
+    func testLongSideReplyStaysInSight() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["REPLY_RENDER_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("REPLY_RENDER_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        Drafts.save(Self.paste, "side-901")                    // in the reply box as it opens, as pasted
+        defer { Drafts.save("", "side-901") }
+        let model = try self.model(reply: Self.paste)
+        model.columns = false
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.rootViewController = UIHostingController(rootView: NavigationStack { SideThreadView(thread: 649, root: 901) }
+            .environment(model).environment(try self.tiles()).lookScheme())
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .seconds(3))
+
+        func all(_ v: UIView) -> [UIView] { [v] + v.subviews.flatMap(all) }
+        let scroll = try XCTUnwrap(all(window).compactMap { $0 as? UIScrollView }
+            .filter { $0.bounds.height > 300 }.max { $0.bounds.height < $1.bounds.height }, "the side thread's scroll view")
+        func element(_ id: String, in object: NSObject) -> NSObject? {
+            if (object as? UIAccessibilityIdentification)?.accessibilityIdentifier == id { return object }
+            var children = (object.accessibilityElements as? [NSObject]) ?? []
+            let n = object.accessibilityElementCount()
+            if children.isEmpty, n != NSNotFound, n > 0 { children = (0..<n).compactMap { object.accessibilityElement(at: $0) as? NSObject } }
+            if let view = object as? UIView { children += view.subviews }
+            for c in children { if let found = element(id, in: c) { return found } }
+            return nil
+        }
+        /// where the scroll view is in its posts, and whether its end (your post, the newest) is in sight
+        func reading(_ ms: Int) -> (line: String, empty: Bool, end: Bool) {
+            let top = scroll.contentOffset.y + scroll.adjustedContentInset.top
+            let seen = scroll.bounds.height - scroll.adjustedContentInset.top - scroll.adjustedContentInset.bottom
+            let content = scroll.contentSize.height
+            let empty = top >= content - 20 || top + seen <= 20
+            let end = top + seen >= content - 30 && !empty
+            let sending = !(model.outbox[649] ?? []).isEmpty
+            return ("\(ms) ms: at \(Int(top)) of \(Int(content)) (shows \(Int(seen)))\(sending ? ", sending" : "")\(empty ? ", EMPTY" : "")\(end ? ", at its end" : "")",
+                    empty, end)
+        }
+        func shoot(_ name: String) throws {
+            let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                window.drawHierarchy(in: window.bounds, afterScreenUpdates: false)
+            }
+            try XCTUnwrap(image.pngData()).write(to: dir.appendingPathComponent("iphone-side-long-\(name).png"))
+        }
+        try shoot("0-typed")
+        // Send, pressed; where a unit test's host has no accessibility elements to press it by, what it does: the post
+        // queued, the side thread to its bottom 50 ms later, then delivered by core and in the side thread
+        var how = "Send pressed"
+        if let send = element("send", in: window), send.accessibilityActivate() {
+        } else {
+            how = "Send's steps"
+            Drafts.save("", "side-901")
+            let id = model.queue(Self.paste, files: [], answer: PostAnswer(replyTo: 901, sideOf: 901, alsoInThread: false, quote: nil), in: 649)
+            Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(50))
+                let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+                scroll.setContentOffset(CGPoint(x: 0, y: max(-scroll.adjustedContentInset.top, bottom)), animated: true)
+                guard let m = await model.deliver(id, in: 649) else { return }
+                withAnimation(.easeOut(duration: 0.2)) {
+                    _ = model.unqueue(id, in: 649)
+                    model.sideArrived[901] = [m]
+                }
+            }
+        }
+        let start = Date()
+        var lines: [String] = [], blank: [String] = [], sentAt: Int?, wasSending = false
+        var kept: Set<Int> = []
+        while Date().timeIntervalSince(start) < 4 {
+            try await Task.sleep(for: .milliseconds(50))
+            let ms = Int(Date().timeIntervalSince(start) * 1000), r = reading(ms)
+            lines.append(r.line)
+            if r.empty { blank.append(r.line) }
+            let sending = !(model.outbox[649] ?? []).isEmpty
+            if sentAt == nil, wasSending, !sending { sentAt = ms }
+            wasSending = wasSending || sending
+            if let at = [100, 300, 500, 700, 1000, 1500, 3000].first(where: { ms >= $0 && !kept.contains($0) }) {
+                kept.insert(at)
+                try shoot("\(at)")
+            }
+        }
+        let last = reading(4000)
+        try shoot("4000")
+        try ([how] + lines + ["last: \(last.line)"]).joined(separator: "\n").write(to: dir.appendingPathComponent("side-long.txt"), atomically: true, encoding: .utf8)
+        print("side-long (\(how)):", lines.prefix(30).joined(separator: "\n"), "\nlast:", last.line)
+        XCTAssertNotNil(sentAt, "the reply was sent")
+        XCTAssertTrue(blank.isEmpty, "the side thread showed none of its posts: \(blank.prefix(3))")
+        XCTAssertTrue(last.end && !last.empty, "your post out of sight at the end: \(last.line)")
     }
 }
 
