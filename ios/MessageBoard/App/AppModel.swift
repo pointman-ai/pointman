@@ -1049,7 +1049,8 @@ final class AppModel {
         badges(from: events)
     }
 
-    /// The workspace's projects again, now: one made, renamed, moved on or taken away (MB-540).
+    /// The workspace's projects again, now: one made, renamed, moved on or taken away (MB-540), or archived or restored
+    /// (MB-537; `items?level=project` leaves the archived ones out).
     func reloadProjects() async {
         guard let api, let ws = try? await workspaceID(BoardV1(api)) else { return }
         projectsAskedAt = Date()

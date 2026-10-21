@@ -318,13 +318,6 @@ extension AppModel {
             notice = ProjectArchive.missing(error) ? ProjectArchive.olderCore : LoadFailure.line("Couldn't restore \(key)", error)
         }
     }
-
-    /// The boards' list again (`items?level=project`), which leaves the archived ones out: after a restore, and on
-    /// core's events for one archived or restored anywhere.
-    func reloadProjects() async {
-        guard let api, let ws = try? await workspaceID(BoardV1(api)) else { return }
-        await projects.loadProjects(api, ws: ws)
-    }
 }
 
 /// An extension's board that can open projects: its pane's `targets` command lists what it opens.
