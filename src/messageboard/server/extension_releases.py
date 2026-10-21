@@ -654,7 +654,9 @@ def _newest_tag(repo: str, owner: str) -> str | None:
 
 # ---------------------------------------------------------------- every workspace's defaults
 
-DEFAULTS = "blender,claude,codex,dailies,gemini,opendesign,resolve,spacesheep,walkthrough"
+# gemini stays out until its client runs through the ACP host (AGC-35): core refuses it now (AGC-21), so a catalogue
+# that offered it would offer a client that can't start
+DEFAULTS = "blender,claude,codex,dailies,opendesign,resolve,spacesheep,walkthrough"
 DEFAULTS_OWNER = "pointman-ai"
 
 

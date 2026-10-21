@@ -568,3 +568,15 @@ def test_a_process_with_a_behaviour_keeps_its_skill_and_stays_a_process(gh):
         assert "cutter" not in agent_extensions.behaviours(gh["env"]["app"].state.ctx.registry, conn, 1)
     finally:
         conn.close()
+
+
+
+def test_gemini_isnt_a_default_until_it_runs():
+    """Core refuses gemini until its client runs through the ACP host (AGC-21, AGC-35), so no workspace's catalogue
+    gets it by default; the clients that run (claude, codex) still do (cairn, thread 16144 [16231]). conftest swaps
+    defaults() out for every test, so this reads the list it parses (settings.py's default must match it:
+    test_settings)."""
+    wanted = [x.strip() for x in extension_releases.DEFAULTS.split(",")]
+    assert "gemini" not in wanted
+    assert {"claude", "codex", "spacesheep"} <= set(wanted)
+    assert all(extension_releases.NAME.match(x) for x in wanted)
