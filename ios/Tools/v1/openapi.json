@@ -5581,6 +5581,15 @@
       "title": "Also In Thread",
       "type": "boolean"
      },
+     "blocks": {
+      "description": "what the apps draw under its text (blocks_version 2): docs/dev/panes.md's display blocks, stack, heading, text, stat, meter, ring, table, list, chart, code, diff, image, timeline and empty, each with an id unique in the post, at most 64 KB as JSON. One that doesn't check refuses the post (400), saying where and why. Needs `text` too: the summary notifications, search and agents read",
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Blocks",
+      "type": "array"
+     },
      "files": {
       "default": [],
       "description": "files to attach (ids from POST \u2026/files), in order",
@@ -5901,6 +5910,15 @@
    "NewThread": {
     "description": "A title alone starts a thread (James, thread 1018 [2216]); text and files are optional.",
     "properties": {
+     "blocks": {
+      "description": "what the apps draw under its text (blocks_version 2): docs/dev/panes.md's display blocks, stack, heading, text, stat, meter, ring, table, list, chart, code, diff, image, timeline and empty, each with an id unique in the post, at most 64 KB as JSON. One that doesn't check refuses the post (400), saying where and why. Needs `text` too: the summary notifications, search and agents read",
+      "items": {
+       "additionalProperties": true,
+       "type": "object"
+      },
+      "title": "Blocks",
+      "type": "array"
+     },
      "files": {
       "default": [],
       "description": "files to attach (ids from POST \u2026/files), in order",
@@ -6957,7 +6975,7 @@
       "$ref": "#/components/schemas/AuthorOut"
      },
      "blocks": {
-      "description": "what to draw in place of `text` (MB-276): text {markdown}, chart {spec: chart/v1}, actions {buttons: [{title, command, params, confirm?}]}; a button is POST \u2026/posts/{id}/actions/{n}",
+      "description": "version 1, an extension's answer, drawn in place of `text` (MB-276): text {markdown}, chart {spec: chart/v1}, actions {buttons: [{title, command, params, confirm?}]}; a button is POST \u2026/posts/{id}/actions/{n}. Version 2, a post's own (NewPost.blocks): display blocks v2 (docs/dev/panes.md), drawn under `text`, with no buttons or other input",
       "items": {
        "additionalProperties": true,
        "type": "object"
@@ -6966,7 +6984,7 @@
       "type": "array"
      },
      "blocks_version": {
-      "description": "the blocks' version: an app that knows an older one draws `text`",
+      "description": "the blocks' version, 1 or 2: an app that doesn't know it draws `text` alone",
       "title": "Blocks Version",
       "type": "integer"
      },

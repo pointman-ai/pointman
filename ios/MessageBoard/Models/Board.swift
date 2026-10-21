@@ -389,6 +389,8 @@ struct Message: Codable, Hashable, Identifiable {
     /// an extension's answer to a slash command or a button, and what to draw (Support/ExtensionBlocks.swift)
     var extensionAnswer: ExtensionAnswer? = nil
     var blocks: [PostBlock]? = nil
+    /// its components (blocks version 2), drawn under its text (Support/ExtensionBlocks.swift)
+    var components: PostComponents? = nil
     /// a resident session stopped on a prompt, answered with a tap (Support/QuestionCard.swift)
     var question: SessionQuestion? = nil
     /// a permission rule asked for in a machine's ~/.claude/settings.json, approved signed (Support/PermissionCard.swift)

@@ -7941,6 +7941,32 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NewPost/also_in_thread`.
             internal var alsoInThread: Swift.Bool?
+            /// - Remark: Generated from `#/components/schemas/NewPost/BlocksPayload`.
+            internal struct BlocksPayloadPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `BlocksPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// what the apps draw under its text (blocks_version 2): docs/dev/panes.md's display blocks, stack, heading, text, stat, meter, ring, table, list, chart, code, diff, image, timeline and empty, each with an id unique in the post, at most 64 KB as JSON. One that doesn't check refuses the post (400), saying where and why. Needs `text` too: the summary notifications, search and agents read
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPost/blocks`.
+            internal typealias BlocksPayload = [Components.Schemas.NewPost.BlocksPayloadPayload]
+            /// what the apps draw under its text (blocks_version 2): docs/dev/panes.md's display blocks, stack, heading, text, stat, meter, ring, table, list, chart, code, diff, image, timeline and empty, each with an id unique in the post, at most 64 KB as JSON. One that doesn't check refuses the post (400), saying where and why. Needs `text` too: the summary notifications, search and agents read
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewPost/blocks`.
+            internal var blocks: Components.Schemas.NewPost.BlocksPayload?
             /// files to attach (ids from POST …/files), in order
             ///
             /// - Remark: Generated from `#/components/schemas/NewPost/files`.
@@ -7969,6 +7995,7 @@ extension Components {
             ///
             /// - Parameters:
             ///   - alsoInThread: with a side thread: shown in the main stream too
+            ///   - blocks: what the apps draw under its text (blocks_version 2): docs/dev/panes.md's display blocks, stack, heading, text, stat, meter, ring, table, list, chart, code, diff, image, timeline and empty, each with an id unique in the post, at most 64 KB as JSON. One that doesn't check refuses the post (400), saying where and why. Needs `text` too: the summary notifications, search and agents read
             ///   - files: files to attach (ids from POST …/files), in order
             ///   - item: the project item it's about: a ref or an id (item_412), in this workspace. Left out, a post in an item's own thread is about that item
             ///   - replyTo: the post it answers, in this thread
@@ -7977,6 +8004,7 @@ extension Components {
             ///   - text: text, files, or both
             internal init(
                 alsoInThread: Swift.Bool? = nil,
+                blocks: Components.Schemas.NewPost.BlocksPayload? = nil,
                 files: [Swift.String]? = nil,
                 item: Swift.String? = nil,
                 replyTo: Swift.String? = nil,
@@ -7985,6 +8013,7 @@ extension Components {
                 text: Swift.String? = nil
             ) {
                 self.alsoInThread = alsoInThread
+                self.blocks = blocks
                 self.files = files
                 self.item = item
                 self.replyTo = replyTo
@@ -7994,6 +8023,7 @@ extension Components {
             }
             internal enum CodingKeys: String, CodingKey {
                 case alsoInThread = "also_in_thread"
+                case blocks
                 case files
                 case item
                 case replyTo = "reply_to"
@@ -8329,6 +8359,32 @@ extension Components {
         ///
         /// - Remark: Generated from `#/components/schemas/NewThread`.
         internal struct NewThread: Codable, Hashable, Sendable {
+            /// - Remark: Generated from `#/components/schemas/NewThread/BlocksPayload`.
+            internal struct BlocksPayloadPayload: Codable, Hashable, Sendable {
+                /// A container of undocumented properties.
+                internal var additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer
+                /// Creates a new `BlocksPayloadPayload`.
+                ///
+                /// - Parameters:
+                ///   - additionalProperties: A container of undocumented properties.
+                internal init(additionalProperties: OpenAPIRuntime.OpenAPIObjectContainer = .init()) {
+                    self.additionalProperties = additionalProperties
+                }
+                internal init(from decoder: any Swift.Decoder) throws {
+                    additionalProperties = try decoder.decodeAdditionalProperties(knownKeys: [])
+                }
+                internal func encode(to encoder: any Swift.Encoder) throws {
+                    try encoder.encodeAdditionalProperties(additionalProperties)
+                }
+            }
+            /// what the apps draw under its text (blocks_version 2): docs/dev/panes.md's display blocks, stack, heading, text, stat, meter, ring, table, list, chart, code, diff, image, timeline and empty, each with an id unique in the post, at most 64 KB as JSON. One that doesn't check refuses the post (400), saying where and why. Needs `text` too: the summary notifications, search and agents read
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewThread/blocks`.
+            internal typealias BlocksPayload = [Components.Schemas.NewThread.BlocksPayloadPayload]
+            /// what the apps draw under its text (blocks_version 2): docs/dev/panes.md's display blocks, stack, heading, text, stat, meter, ring, table, list, chart, code, diff, image, timeline and empty, each with an id unique in the post, at most 64 KB as JSON. One that doesn't check refuses the post (400), saying where and why. Needs `text` too: the summary notifications, search and agents read
+            ///
+            /// - Remark: Generated from `#/components/schemas/NewThread/blocks`.
+            internal var blocks: Components.Schemas.NewThread.BlocksPayload?
             /// files to attach (ids from POST …/files), in order
             ///
             /// - Remark: Generated from `#/components/schemas/NewThread/files`.
@@ -8346,22 +8402,26 @@ extension Components {
             /// Creates a new `NewThread`.
             ///
             /// - Parameters:
+            ///   - blocks: what the apps draw under its text (blocks_version 2): docs/dev/panes.md's display blocks, stack, heading, text, stat, meter, ring, table, list, chart, code, diff, image, timeline and empty, each with an id unique in the post, at most 64 KB as JSON. One that doesn't check refuses the post (400), saying where and why. Needs `text` too: the summary notifications, search and agents read
             ///   - files: files to attach (ids from POST …/files), in order
             ///   - item: the project item it's about: a ref or an id (item_412), in this workspace. Left out, a post in an item's own thread is about that item
             ///   - text: text, files, or both
             ///   - title:
             internal init(
+                blocks: Components.Schemas.NewThread.BlocksPayload? = nil,
                 files: [Swift.String]? = nil,
                 item: Swift.String? = nil,
                 text: Swift.String? = nil,
                 title: Swift.String
             ) {
+                self.blocks = blocks
                 self.files = files
                 self.item = item
                 self.text = text
                 self.title = title
             }
             internal enum CodingKeys: String, CodingKey {
+                case blocks
                 case files
                 case item
                 case text
@@ -9694,15 +9754,15 @@ extension Components {
                     try encoder.encodeAdditionalProperties(additionalProperties)
                 }
             }
-            /// what to draw in place of `text` (MB-276): text {markdown}, chart {spec: chart/v1}, actions {buttons: [{title, command, params, confirm?}]}; a button is POST …/posts/{id}/actions/{n}
+            /// version 1, an extension's answer, drawn in place of `text` (MB-276): text {markdown}, chart {spec: chart/v1}, actions {buttons: [{title, command, params, confirm?}]}; a button is POST …/posts/{id}/actions/{n}. Version 2, a post's own (NewPost.blocks): display blocks v2 (docs/dev/panes.md), drawn under `text`, with no buttons or other input
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/blocks`.
             internal typealias BlocksPayload = [Components.Schemas.PostOut.BlocksPayloadPayload]
-            /// what to draw in place of `text` (MB-276): text {markdown}, chart {spec: chart/v1}, actions {buttons: [{title, command, params, confirm?}]}; a button is POST …/posts/{id}/actions/{n}
+            /// version 1, an extension's answer, drawn in place of `text` (MB-276): text {markdown}, chart {spec: chart/v1}, actions {buttons: [{title, command, params, confirm?}]}; a button is POST …/posts/{id}/actions/{n}. Version 2, a post's own (NewPost.blocks): display blocks v2 (docs/dev/panes.md), drawn under `text`, with no buttons or other input
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/blocks`.
             internal var blocks: Components.Schemas.PostOut.BlocksPayload?
-            /// the blocks' version: an app that knows an older one draws `text`
+            /// the blocks' version, 1 or 2: an app that doesn't know it draws `text` alone
             ///
             /// - Remark: Generated from `#/components/schemas/PostOut/blocks_version`.
             internal var blocksVersion: Swift.Int?
@@ -9849,8 +9909,8 @@ extension Components {
             /// - Parameters:
             ///   - alsoInThread: a side-thread post shown in the main stream too
             ///   - author:
-            ///   - blocks: what to draw in place of `text` (MB-276): text {markdown}, chart {spec: chart/v1}, actions {buttons: [{title, command, params, confirm?}]}; a button is POST …/posts/{id}/actions/{n}
-            ///   - blocksVersion: the blocks' version: an app that knows an older one draws `text`
+            ///   - blocks: version 1, an extension's answer, drawn in place of `text` (MB-276): text {markdown}, chart {spec: chart/v1}, actions {buttons: [{title, command, params, confirm?}]}; a button is POST …/posts/{id}/actions/{n}. Version 2, a post's own (NewPost.blocks): display blocks v2 (docs/dev/panes.md), drawn under `text`, with no buttons or other input
+            ///   - blocksVersion: the blocks' version, 1 or 2: an app that doesn't know it draws `text` alone
             ///   - channel:
             ///   - chart: a chart post's spec (charts.md)
             ///   - createdAt:
