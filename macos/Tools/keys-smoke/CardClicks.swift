@@ -571,7 +571,18 @@ func keepMarked(_ px: WindowPixels, _ dots: [(NSPoint, CGColor)], _ place: Strin
                                   reset: { nav.thread = nil }) { _ in
         ((100..<104).contains(nav.thread ?? 0), "thread \(nav.thread.map(String.init) ?? "none")")
     }
-    // "1 task" above it, at the top (thread 9495): a click on its words, then its padding, opens its card over the thread
+    // "1 task" above it, at the top (thread 9495): a click on its words, then its padding, opens its card over the thread.
+    // After the thread clicks the off-screen list can still have its row unmeasured (24 pt, no words drawn; sampled 22 Oct,
+    // the app idle): wait up to 2 s for its height first, as other checks wait for what they need
+    var height = rowFrame(list, 1).height, waited = 0.0
+    while height < 30, waited < 2 {
+        await settle(0.1)
+        waited += 0.1
+        height = rowFrame(list, 1).height
+    }
+    check("clicks: search's task row is measured before it's clicked", height >= 30,
+          "row 1 \(Int(height)) pt tall after \(String(format: "%.1f", waited)) s (an unmeasured row is 24)")
+    guard height >= 30 else { return threads }
     let tasks = await clickRows("a search task", list, rows: [1, 1], window: window, skip: 0, line: 0, reset: { nav.detailPath = [] }) { _ in
         (nav.detailPath == [.item("PFE-12")], "path \(nav.detailPath)")
     }
