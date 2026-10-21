@@ -55,7 +55,8 @@ extension V1Models {
                  requestSHA256: a.requestSha256, state: a.state, createdAt: a.createdAt, expiresAt: a.expiresAt,
                  approvedAt: a.approvedAt, endsAt: a.endsAt, decidedByDevice: a.decidedByDevice,
                  calls: (a.calls ?? []).map { Approval.Call(method: $0.method, path: $0.path, status: $0.status, at: $0.at) },
-                 kind: a.kind ?? "command", setup: a.setup.flatMap(setup), plan: a.plan.map { $0.compactMap(planCall) },
+                 kind: a.kind ?? "command", lasts: a.lasts,
+                 asker: a.asker.map { Approval.Asker(command: $0.command, tty: $0.tty, pid: $0.pid, at: $0.at) }, setup: a.setup.flatMap(setup), plan: a.plan.map { $0.compactMap(planCall) },
                  upgrade: a.upgrade.flatMap(upgrade))
     }
 

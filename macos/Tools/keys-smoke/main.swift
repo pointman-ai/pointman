@@ -3551,6 +3551,10 @@ Task { @MainActor in
         await openMarkChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "read" {          // just these: KEYS_SMOKE_ONLY=read
+        await readCardChecks(model: model, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "clicks" {        // just these: KEYS_SMOKE_ONLY=clicks
         await cardClickChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
@@ -5350,6 +5354,7 @@ Task { @MainActor in
               "shown \(model.shownApprovals().map(\.id)), waiting \(model.approvalsWaiting)")
         for p in nav.panels.tree.leaves where p.content?.shownList == .needsYou { nav.panels.close(p.id) }
         await settle(0.4)
+        await readCardChecks(model: model, window: window)                  // a read card from its push (ReadCards.swift)
 
         await pickerSwapChecks(model: model, nav: nav, window: window)    // a panel's picker swapped keeps the keys (PickerKeys.swift)
         await marketplaceChecks(model: model, nav: nav, window: window)

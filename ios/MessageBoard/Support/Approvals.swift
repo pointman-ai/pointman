@@ -11,7 +11,11 @@ import SwiftUI
 // card. Deny needs neither. Owners only. Cards come from GET …/approvals, then approval.created and
 // approval.updated; a push opens one. A setup card (kind `setup`, AP4 and AP5: patchbay, thread 7431 [13370]) is a
 // /spawn from an agent profile that needs something first: each need, the rules and capabilities it gets, and the
-// calls Approve makes; it's signed with all of that, and waits a day. Shared with the Mac.
+// calls Approve makes; it's signed with all of that, and waits a day. A read card (kind `read`, PT-3 and PT-9,
+// thread 2800 [17141]) is a node asking to read as you, GET routes only, while `pm`'s view is open: no limit, and it
+// lasts `lasts` seconds once approved (12 h at most), which its hash covers, with what asked (`asker`, PT-10) when
+// the node says. A kind this app doesn't know is shown, never signed: its hash may cover more than the app writes.
+// Shared with the Mac.
 
 /// One command asking to act as you, as core serves it (ApprovalOut).
 struct Approval: Codable, Hashable, Identifiable {
@@ -39,7 +43,7 @@ struct Approval: Codable, Hashable, Identifiable {
     let command: String
     let summary: String
     let routes: [Route]
-    /// how many calls at most
+    /// how many calls at most (a read card's: 0, as its calls aren't counted)
     let limit: Int
     /// what a device signs: the card's hash, as core works it out
     let requestSHA256: String
@@ -52,8 +56,13 @@ struct Approval: Codable, Hashable, Identifiable {
     /// the fingerprint of the device that approved or denied it
     var decidedByDevice: String? = nil
     var calls: [Call] = []
-    /// command: a command on a machine acting as you | setup: an agent from a profile, set up first
+    /// command: a command on a machine acting as you | setup: an agent from a profile, set up first | upgrade: a
+    /// profile's release that asks for more | read: a node reading as you, GET routes only
     var kind = "command"
+    /// a read card's: the seconds it reads for once approved (12 h at most), or until its node's done
+    var lasts: Int? = nil
+    /// a read card's: the process that asked, as its node saw it (PT-10)
+    var asker: Asker? = nil
     /// a setup card's: what it sets up
     var setup: Setup? = nil
     /// a setup or upgrade card's: the calls Approve runs, in order (patchbay, thread 7431 [13452]; depcore [13463])
@@ -90,6 +99,21 @@ struct Approval: Codable, Hashable, Identifiable {
                                   "capabilities": .array(added.capabilities.map(CanonicalJSON.string))])]
             if let personaDiff { fields["persona_diff"] = .string(personaDiff) }
             return .object(fields)
+        }
+    }
+
+    /// A read card's asker (PT-10, thread 2800 [17314]): the process that asked, as its node saw it. Signed as served.
+    struct Asker: Codable, Hashable {
+        /// its command line (pm)
+        let command: String
+        /// its controlling terminal (ttys004, pts/3)
+        let tty: String
+        let pid: Int
+        /// when it asked, ISO-8601 UTC
+        let at: String
+
+        var card: CanonicalJSON {
+            .object(["command": .string(command), "tty": .string(tty), "pid": .int(pid), "at": .string(at)])
         }
     }
 
@@ -159,8 +183,14 @@ struct Approval: Codable, Hashable, Identifiable {
         }
     }
 
+    /// The kinds this app shows and signs whole (core's approvals.KINDS). Another, a newer core's, is shown with
+    /// Approve off: its hash may cover fields this app doesn't write.
+    static let kinds: Set<String> = ["command", "setup", "upgrade", "read"]
+
     var isSetup: Bool { kind == "setup" }
     var isUpgrade: Bool { kind == "upgrade" }
+    var isRead: Bool { kind == "read" }
+    var isKnownKind: Bool { Self.kinds.contains(kind) }
 
     var isPending: Bool { state == "pending" }
     var isApproved: Bool { state == "approved" }
@@ -192,12 +222,18 @@ struct Approval: Codable, Hashable, Identifiable {
 
     /// What's signed, through its hash: the command, its routes, the limit, the machine and the expiry, each as
     /// core serves them; a setup card's `setup` and an upgrade card's `upgrade` too, with their plan (core's
-    /// CORE_KINDS).
+    /// CORE_KINDS); a read card's `kind` and `lasts`, so the device signs how long it reads, and its `asker` when it
+    /// has one.
     var card: CanonicalJSON {
         var fields: [String: CanonicalJSON] = [
             "command": .string(command),
             "routes": .array(routes.map { .object(["method": .string($0.method), "path": .string($0.path)]) }),
             "limit": .int(limit), "machine": .string(machine), "expires_at": .string(expiresAt)]
+        if isRead, let lasts {
+            fields["kind"] = .string(kind)
+            fields["lasts"] = .int(lasts)
+            if let asker { fields["asker"] = asker.card }
+        }
         if let setup { fields["setup"] = setup.card }
         if let upgrade { fields["upgrade"] = upgrade.card }
         if let plan { fields["plan"] = .array(plan.compactMap(\.card)) }
@@ -209,12 +245,15 @@ struct Approval: Codable, Hashable, Identifiable {
         SHA256.hash(data: Data(card.text.utf8)).map { String(format: "%02x", $0) }.joined()
     }
 
-    /// The card shown is the card core asks this device to sign. When it isn't, Approve can't be pressed.
-    var matchesCard: Bool { (plan ?? []).allSatisfy { $0.card != nil } && cardSHA256 == requestSHA256 }
+    /// The card shown is the card core asks this device to sign, of a kind this app hashes whole (a read card with
+    /// its `lasts`). When it isn't, Approve can't be pressed.
+    var matchesCard: Bool {
+        isKnownKind && (!isRead || lasts != nil) && (plan ?? []).allSatisfy { $0.card != nil } && cardSHA256 == requestSHA256
+    }
 
-    /// "2 routes", "1 route"; "up to 12 calls"
+    /// "2 routes", "1 route"; "up to 12 calls"; no limit (a read card's 0): the routes alone
     var routesLine: String {
-        "\(routes.count) route\(routes.count == 1 ? "" : "s"), up to \(limit) call\(limit == 1 ? "" : "s")"
+        "\(routes.count) route\(routes.count == 1 ? "" : "s")" + (limit > 0 ? ", up to \(limit) call\(limit == 1 ? "" : "s")" : "")
     }
 }
 
@@ -297,10 +336,15 @@ enum ApprovalSigning {
         return SignedRequest(device: DeviceKey.fingerprint(of: key.publicKeyX963), payload: payload, signature: signature)
     }
 
-    /// Why it can't be approved at `now`, if it can't: decided or out of time, or a card that isn't the one signed.
+    /// A kind of approval this app doesn't know: it's shown, never signed.
+    static let updateApp = "This version of Pointman can't approve this kind of request. Update the app to approve it."
+
+    /// Why it can't be approved at `now`, if it can't: decided or out of time, a kind this app doesn't know, or a
+    /// card that isn't the one signed.
     static func refusal(_ a: Approval, at now: Date = .now) -> String? {
         if !a.isPending { return "It's \(a.state) already." }
         if !a.isOpen(at: now) { return "It expired before it was approved: nothing ran. Run the command again." }
+        if !a.isKnownKind { return Self.updateApp }
         if !a.matchesCard { return "This card isn't the one core asks this device to sign, so it can't be approved." }
         return nil
     }
@@ -417,7 +461,8 @@ extension AppModel {
         defer { approvalsDeciding.remove(a.id) }
         let v1 = BoardV1(api)
         guard let ws = try await workspaceID(v1) else { return }
-        try await Self.approvalCheck("let \(a.machine) run \(a.command) as you")
+        try await Self.approvalCheck(a.isRead ? "let \(a.machine) read as you for \(ApprovalCard.span(a.lasts ?? 0))"
+                                              : "let \(a.machine) run \(a.command) as you")
         if let why = ApprovalSigning.refusal(a) { throw VaultWrite.Problem(why) }   // the prompt took its time
         let signed = try ApprovalSigning.sign(try ApprovalSigning.payload(a, ws: ws), with: try Self.approvalKey())
         approvalsDecidedHere.insert(a.id)
@@ -553,7 +598,21 @@ struct ApprovalCard: View {
                     .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
+            if a.isRead, let asker = a.asker {            // what asked, as its node saw it (PT-10)
+                (Text("Asked by ") + Text(asker.command).font(.callout.monospaced()) + Text(Self.askerWhere(asker)))
+                    .font(.callout).foregroundStyle(.secondary)
+                    .textSelection(.enabled)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityLabel(Self.askerLine(asker))
+                    .accessibilityIdentifier("approval-asker")
+            }
             command
+            if a.isRead, a.isPending, let lasts = a.lasts {
+                Label(Self.readOnly(lasts), systemImage: "lock.fill")
+                    .font(.subheadline.weight(.medium))
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("approval-read-only")
+            }
             if let setup = a.setup {
                 SetupNeeds(setup: setup)
             }
@@ -608,11 +667,12 @@ struct ApprovalCard: View {
                     (Text("Upgrade ") + Text(upgrade.profile).fontWeight(.semibold) + Text(" \(upgrade.from) → \(upgrade.to)"))
                         .font(.headline)
                 } else {
-                    (Text(a.machine).fontWeight(.semibold) + Text(" asks to act as you"))
+                    (Text(a.machine).fontWeight(.semibold) + Text(a.isRead ? " asks to read as you" : " asks to act as you"))
                         .font(.headline)
                 }
             } icon: {
-                Image(systemName: a.isSetup ? "person.crop.circle.badge.plus" : a.isUpgrade ? "arrow.up.circle.fill" : "person.badge.key.fill")
+                Image(systemName: a.isSetup ? "person.crop.circle.badge.plus" : a.isUpgrade ? "arrow.up.circle.fill"
+                      : a.isRead ? "eye.fill" : "person.badge.key.fill")
                     .foregroundStyle(Tone.needsYou)
             }
             Spacer(minLength: Space.s)
@@ -666,7 +726,7 @@ struct ApprovalCard: View {
             }
             .padding(.top, Space.xs)
         } label: {
-            Text(a.plan.map { "Approve runs \($0.count) call\($0.count == 1 ? "" : "s")" } ?? "May call " + a.routesLine)
+            Text(a.plan.map { "Approve runs \($0.count) call\($0.count == 1 ? "" : "s")" } ?? (a.isRead ? "May read " : "May call ") + a.routesLine)
                 .font(.subheadline).foregroundStyle(.secondary)
         }
         .accessibilityIdentifier("approval-routes")
@@ -748,6 +808,40 @@ struct ApprovalCard: View {
             : String(format: "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60)
     }
 
+    /// How long a read card lasts: "12 h", "10 min", "1 h 30 min", "45 s"
+    static func span(_ seconds: Int) -> String {
+        let h = seconds / 3600, m = seconds / 60 % 60, s = seconds % 60
+        let parts = [h > 0 ? "\(h) h" : nil, m > 0 ? "\(m) min" : nil, s > 0 || seconds <= 0 ? "\(max(0, s)) s" : nil]
+        return parts.compactMap { $0 }.joined(separator: " ")
+    }
+
+    /// A read card's line, before it's approved: "Read-only, for 12 h once approved"
+    static func readOnly(_ lasts: Int) -> String { "Read-only, for \(span(lasts)) once approved" }
+
+    /// A read card's asker: "Asked by pm on ttys004 (pid 4242) at 10:02 UTC"
+    static func askerLine(_ asker: Approval.Asker) -> String { "Asked by \(asker.command)\(askerWhere(asker))" }
+
+    /// " on ttys004 (pid 4242) at 10:02 UTC", its time as the node sent it when it isn't ISO-8601
+    static func askerWhere(_ asker: Approval.Asker) -> String {
+        var at = asker.at
+        if let t = BoardV1.seconds(asker.at) {
+            let f = DateFormatter()
+            f.locale = Locale(identifier: "en_US_POSIX")
+            f.timeZone = TimeZone(identifier: "UTC")
+            f.dateFormat = "HH:mm"
+            at = f.string(from: Date(timeIntervalSince1970: t)) + " UTC"
+        }
+        return " on \(asker.tty) (pid \(asker.pid)) at \(at)"
+    }
+
+    /// "20:40"; on another day, "tomorrow 04:40" or its date
+    static func until(_ d: Date, now: Date = .now) -> String {
+        let cal = Calendar.current
+        if cal.isDate(d, inSameDayAs: now) { return Fmt.time(d) }
+        if let next = cal.date(byAdding: .day, value: 1, to: now), cal.isDate(d, inSameDayAs: next) { return "tomorrow \(Fmt.time(d))" }
+        return d.formatted(date: .abbreviated, time: .shortened)
+    }
+
     /// "9 minutes 41 seconds"
     static func spoken(_ seconds: Int) -> String {
         let f = DateComponentsFormatter()
@@ -759,6 +853,15 @@ struct ApprovalCard: View {
     static func outcome(_ a: Approval, at now: Date = .now) -> String {
         let done = a.calls.filter { $0.status != nil }.count, running = a.calls.count - done
         let ran = "\(done) call\(done == 1 ? "" : "s") ran" + (running > 0 ? ", \(running) running" : "")
+        if a.isRead {                                       // its calls aren't kept: how long it reads instead
+            switch a.state {
+            case "approved": return "Approved: read-only" + (a.ends.map { " until \(until($0, now: now))" } ?? "")
+            case "done": return "Done: no longer reading as you"
+            case "denied": return "Denied: nothing read"
+            case "expired", "pending": return "Expired: nothing read"
+            default: return a.state.capitalized
+            }
+        }
         switch a.state {
         case "approved" where a.upgrade != nil:
             return "Approved: \(a.upgrade?.profile ?? "") \(a.upgrade?.to ?? "") · \(ran)"

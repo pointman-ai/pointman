@@ -690,6 +690,72 @@ extension Components {
                 case name
             }
         }
+        /// - Remark: Generated from `#/components/schemas/ApprovalAsker`.
+        internal struct ApprovalAsker: Codable, Hashable, Sendable {
+            /// when it asked, ISO-8601 UTC (2026-10-21T10:02:11Z)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalAsker/at`.
+            internal var at: Swift.String
+            /// the asking process's command line (pm)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalAsker/command`.
+            internal var command: Swift.String
+            /// - Remark: Generated from `#/components/schemas/ApprovalAsker/pid`.
+            internal var pid: Swift.Int
+            /// its controlling terminal (ttys004, pts/3)
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalAsker/tty`.
+            internal var tty: Swift.String
+            /// Creates a new `ApprovalAsker`.
+            ///
+            /// - Parameters:
+            ///   - at: when it asked, ISO-8601 UTC (2026-10-21T10:02:11Z)
+            ///   - command: the asking process's command line (pm)
+            ///   - pid:
+            ///   - tty: its controlling terminal (ttys004, pts/3)
+            internal init(
+                at: Swift.String,
+                command: Swift.String,
+                pid: Swift.Int,
+                tty: Swift.String
+            ) {
+                self.at = at
+                self.command = command
+                self.pid = pid
+                self.tty = tty
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case at
+                case command
+                case pid
+                case tty
+            }
+            internal init(from decoder: any Swift.Decoder) throws {
+                let container = try decoder.container(keyedBy: CodingKeys.self)
+                self.at = try container.decode(
+                    Swift.String.self,
+                    forKey: .at
+                )
+                self.command = try container.decode(
+                    Swift.String.self,
+                    forKey: .command
+                )
+                self.pid = try container.decode(
+                    Swift.Int.self,
+                    forKey: .pid
+                )
+                self.tty = try container.decode(
+                    Swift.String.self,
+                    forKey: .tty
+                )
+                try decoder.ensureNoAdditionalProperties(knownKeys: [
+                    "at",
+                    "command",
+                    "pid",
+                    "tty"
+                ])
+            }
+        }
         /// - Remark: Generated from `#/components/schemas/ApprovalCall`.
         internal struct ApprovalCall: Codable, Hashable, Sendable {
             /// - Remark: Generated from `#/components/schemas/ApprovalCall/at`.
@@ -738,6 +804,10 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/asked_by`.
             internal var askedBy: Swift.String
+            /// a read card's: what asked, as its node saw it (PT-10). Its hash covers it
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/asker`.
+            internal var asker: Components.Schemas.ApprovalAsker?
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/calls`.
             internal var calls: [Components.Schemas.ApprovalCall]?
             /// the command as typed
@@ -760,11 +830,15 @@ extension Components {
             internal var expiresAt: Swift.String
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/id`.
             internal var id: Swift.String
-            /// command: a node's command acting as you; setup: core's card for a spawn from an agent profile whose dependencies aren't in place, whose calls core runs itself once it's approved; upgrade: core's card for an agent profile's release that asks for more than the version the workspace approved, run the same way
+            /// command: a node's command acting as you; setup: core's card for a spawn from an agent profile whose dependencies aren't in place, whose calls core runs itself once it's approved; upgrade: core's card for an agent profile's release that asks for more than the version the workspace approved, run the same way; read: a node's card to read as you (GET routes only) while `pm`'s view is open
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/kind`.
             internal var kind: Swift.String?
-            /// how many calls at most
+            /// a read card's: the seconds it reads for once approved (12 h at most), or until its node's done. Its hash covers it
+            ///
+            /// - Remark: Generated from `#/components/schemas/ApprovalOut/lasts`.
+            internal var lasts: Swift.Int?
+            /// how many calls at most (a read card's: 0, as its calls aren't counted)
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/limit`.
             internal var limit: Swift.Int
@@ -800,7 +874,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/plan`.
             internal var plan: Components.Schemas.ApprovalOut.PlanPayload?
-            /// what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup` and `plan` (an upgrade card's `upgrade` and `plan`), each as served here
+            /// what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup` and `plan` (an upgrade card's `upgrade` and `plan`; a read card's `kind` and `lasts`, and its `asker` when it has one), each as served here
             ///
             /// - Remark: Generated from `#/components/schemas/ApprovalOut/request_sha256`.
             internal var requestSha256: Swift.String
@@ -865,6 +939,7 @@ extension Components {
             /// - Parameters:
             ///   - approvedAt:
             ///   - askedBy: the node that asked (its token's name)
+            ///   - asker: a read card's: what asked, as its node saw it (PT-10). Its hash covers it
             ///   - calls:
             ///   - command: the command as typed
             ///   - createdAt:
@@ -872,12 +947,13 @@ extension Components {
             ///   - endsAt: approved: its calls run until then (or done)
             ///   - expiresAt: pending until then: decided by then, or expired
             ///   - id:
-            ///   - kind: command: a node's command acting as you; setup: core's card for a spawn from an agent profile whose dependencies aren't in place, whose calls core runs itself once it's approved; upgrade: core's card for an agent profile's release that asks for more than the version the workspace approved, run the same way
-            ///   - limit: how many calls at most
+            ///   - kind: command: a node's command acting as you; setup: core's card for a spawn from an agent profile whose dependencies aren't in place, whose calls core runs itself once it's approved; upgrade: core's card for an agent profile's release that asks for more than the version the workspace approved, run the same way; read: a node's card to read as you (GET routes only) while `pm`'s view is open
+            ///   - lasts: a read card's: the seconds it reads for once approved (12 h at most), or until its node's done. Its hash covers it
+            ///   - limit: how many calls at most (a read card's: 0, as its calls aren't counted)
             ///   - machine:
             ///   - person: whose devices decide (a handle)
             ///   - plan: a setup or upgrade card's: the calls Approve runs, in order, each {method, path, body?} (no `body` key for one that sends none). Its hash covers it, as served
-            ///   - requestSha256: what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup` and `plan` (an upgrade card's `upgrade` and `plan`), each as served here
+            ///   - requestSha256: what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup` and `plan` (an upgrade card's `upgrade` and `plan`; a read card's `kind` and `lasts`, and its `asker` when it has one), each as served here
             ///   - routes:
             ///   - setup: a setup card's: {profile, version, agent, machine, needs, rules, capabilities}, each need {id, kind, required, state, why?, version?, tier?, action?, name?} (dependencies.py). Its hash covers it, as served
             ///   - state: pending | approved | denied | expired | done
@@ -886,6 +962,7 @@ extension Components {
             internal init(
                 approvedAt: Swift.String? = nil,
                 askedBy: Swift.String,
+                asker: Components.Schemas.ApprovalAsker? = nil,
                 calls: [Components.Schemas.ApprovalCall]? = nil,
                 command: Swift.String,
                 createdAt: Swift.String,
@@ -894,6 +971,7 @@ extension Components {
                 expiresAt: Swift.String,
                 id: Swift.String,
                 kind: Swift.String? = nil,
+                lasts: Swift.Int? = nil,
                 limit: Swift.Int,
                 machine: Swift.String,
                 person: Swift.String,
@@ -907,6 +985,7 @@ extension Components {
             ) {
                 self.approvedAt = approvedAt
                 self.askedBy = askedBy
+                self.asker = asker
                 self.calls = calls
                 self.command = command
                 self.createdAt = createdAt
@@ -915,6 +994,7 @@ extension Components {
                 self.expiresAt = expiresAt
                 self.id = id
                 self.kind = kind
+                self.lasts = lasts
                 self.limit = limit
                 self.machine = machine
                 self.person = person
@@ -929,6 +1009,7 @@ extension Components {
             internal enum CodingKeys: String, CodingKey {
                 case approvedAt = "approved_at"
                 case askedBy = "asked_by"
+                case asker
                 case calls
                 case command
                 case createdAt = "created_at"
@@ -937,6 +1018,7 @@ extension Components {
                 case expiresAt = "expires_at"
                 case id
                 case kind
+                case lasts
                 case limit
                 case machine
                 case person
