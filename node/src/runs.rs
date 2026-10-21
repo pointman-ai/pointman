@@ -301,11 +301,26 @@ struct Launch {
 /// `pointman-node run-keep` (hidden): holds one run's input and output, so the run outlives a restart of the
 /// node (an update, a crash). The node starts it in a session of its own with the run's folder and environment,
 /// and the client's spec keeps it ([`ClientSpec::keep`]): a stream-json one's as [`keep_stream`].
-pub fn keep(logs: &Path, run_id: i64, client: &str, argv: &[String]) -> i32 {
+pub fn keep(logs: &Path, run_id: i64, client: Option<&str>, argv: &[String]) -> i32 {
     crate::termkeep::own_session();
+    let client = match client {
+        Some(c) => c,
+        None => keeper_before_clientspec(),
+    };
     match crate::clientspec::named(client) {
         Some(spec) => spec.keep(logs, run_id, argv),
         None => keep_failed(logs, run_id, &format!("no client {client:?}")),
+    }
+}
+
+/// The client of a run whose keeper was started without `--client`: only by an older node in the second between an
+/// update putting the new binary in place and the node restarting (shipwright, thread 16150 [16272]). Its Codex runs
+/// carry their session in the env, as that node told them apart. Goes in the next node release after AGC-16's.
+fn keeper_before_clientspec() -> &'static str {
+    if std::env::var_os("POINTMAN_CODEX_SESSION").is_some() {
+        crate::codex::CLIENT.name
+    } else {
+        crate::claude::CLIENT.name
     }
 }
 
