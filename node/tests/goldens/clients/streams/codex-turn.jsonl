@@ -1,0 +1,19 @@
+{"type":"thread.started","thread_id":"11111111-2222-3333-4444-555555555555"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"bash -lc 'ls src'","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"#": "gate"}
+{"type":"item.completed","item":{"id":"item_0","type":"command_execution","command":"bash -lc 'ls src'","aggregated_output":"main.rs\n","exit_code":0,"status":"completed"}}
+{"type":"item.completed","item":{"id":"item_1","type":"reasoning","text":"**Reading the thread**"}}
+{"type":"item.started","item":{"id":"item_2","type":"todo_list","items":[{"text":"read the thread","completed":false}]}}
+{"type":"item.started","item":{"id":"item_3","type":"mcp_tool_call","server":"pointman","tool":"read_thread","arguments":{"thread_id":2800},"status":"in_progress"}}
+{"#": "gate"}
+{"type":"item.completed","item":{"id":"item_3","type":"mcp_tool_call","server":"pointman","tool":"read_thread","arguments":{"thread_id":2800},"status":"completed"}}
+{"type":"error","message":"Reconnecting... 1/5"}
+{"type":"item.started","item":{"id":"item_4","type":"web_search","query":"codex exec resume"}}
+{"#": "gate"}
+{"type":"item.completed","item":{"id":"item_5","type":"file_change","changes":[{"path":"/x/src/main.rs","kind":"update"}],"status":"completed"}}
+{"#": "gate"}
+{"type":"item.started","item":{"id":"item_6","type":"mcp_tool_call","server":"github","tool":"create_pull_request","arguments":{},"status":"in_progress"}}
+{"#": "gate"}
+{"type":"item.completed","item":{"id":"item_7","type":"agent_message","text":"Listed src and read the thread."}}
+{"type":"turn.completed","usage":{"input_tokens":1200,"cached_input_tokens":800,"output_tokens":90}}
