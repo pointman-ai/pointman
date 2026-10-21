@@ -15,6 +15,8 @@ With a project's `auto` on:
   none, is ready once it's cooled down: COOLDOWN after it landed there or its needs or assignees changed
   (`items.todo_at`, projects.py). Backlog and triage are never announced: that's where tasks are edited. `due`,
   from core's clock every 30 s, tells agents when a cooldown ends or a start arrives.
+- **Archived** (MB-537): a project archived is out of auto mode. READY skips its tasks, so nothing in it is
+  announced and its items wake nobody, until it's restored.
 - **The alert** is @board's post in the item's own thread (projects.thread_for; when it has none yet, the alert
   starts it, so the body's @mentions wake nobody), @mentioning them, which wakes them. The loop guard doesn't
   count it (waking.tick, meta `ready`): a chain of tasks isn't agents waking each other, and each item is
@@ -52,9 +54,9 @@ STARTED = "(i.start IS NULL OR i.start <= ?)"
 COOLDOWN = 300      # seconds a task sits in Todo, its needs and assignees unchanged, before it's announced (MB-534)
 # ready (MB-534; James, thread 14876 [15152]: "once they're moved to TODO the assumption is that they're ready to
 # go"): in Todo, never triage or backlog, where tasks are still being edited; unheld; every need closed, or none;
-# started; and cooled down. Its `?`s are ready_args()'s
+# started; cooled down; and not in an archived project (MB-537). Its `?`s are ready_args()'s
 READY = f"""i.level IN ('epic', 'task') AND i.category = 'todo' AND i.held IS NULL AND {NEEDS_CLOSED}
-            AND {STARTED} AND COALESCE(i.todo_at, 0) <= ?"""
+            AND {STARTED} AND COALESCE(i.todo_at, 0) <= ? AND {pj.LIVE}"""
 # not yet announced to the agent (m)
 UNHEARD = """NOT EXISTS (SELECT 1 FROM messages a WHERE a.item_id = i.id
                          AND (a.meta::jsonb #> '{ready,for}') @> jsonb_build_array(m.id))"""
@@ -74,12 +76,14 @@ def after_move(conn, it: dict) -> list[int]:
         # meanwhile (when it wasn't ready) would wait for some other move (shipwright, thread 14876 [14989])
         for x in conn.execute(f"""SELECT i.* FROM item_links l JOIN items i ON i.id = l.item_id
                                   JOIN items p ON p.id = i.project_id AND p.auto <> 0
+                                  AND p.archived_at IS NULL
                                   WHERE l.kind = 'needs' AND l.target_id = ? AND i.level IN ('epic', 'task')
                                   AND i.category IN ({','.join('?' * len(WAITING))}) AND i.held IS NULL
                                   AND {NEEDS_CLOSED}""", (it["id"], *WAITING)).fetchall():
             conn.execute("UPDATE items SET ready_at = COALESCE(ready_at, ?) WHERE id = ?", (db.now(), x["id"]))
             who |= {(m, x["project_id"]) for m in assignees(conn, x["id"])}
-    auto = conn.execute("SELECT 1 FROM items WHERE id = ? AND auto <> 0", (it["project_id"],)).fetchone() \
+    auto = conn.execute("SELECT 1 FROM items WHERE id = ? AND auto <> 0 AND archived_at IS NULL",
+                        (it["project_id"],)).fetchone() \
         if it["project_id"] else None
     if auto:
         # its owner and doers: one whose last active item there just moved on is free now

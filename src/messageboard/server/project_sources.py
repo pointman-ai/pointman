@@ -22,15 +22,30 @@ class Refused(Exception):
         self.status, self.message = status, message
 
 
-def listing(conn, workspace_id: int) -> list[dict]:
-    """Every project in the workspace, with where its board comes from."""
-    rows = conn.execute("""SELECT i.ref, i.title, s.extension, s.open, s.target FROM items i
-                           LEFT JOIN project_sources s ON s.item_id = i.id
-                           WHERE i.workspace_id = ? AND i.level = 'project' ORDER BY i.ref""", (workspace_id,))
-    return [{"key": r["ref"], "name": r["title"],
-             "source": "native" if r["extension"] is None else
-             {"extension": r["extension"], "open": r["open"], "target": db.loads(r["target"], {}) or {}}}
-            for r in rows]
+# a project, with where its board comes from (`i`: its item, `s`: its project_sources row)
+PROJECT = """SELECT i.ref, i.title, i.archived_at, s.extension, s.open, s.target FROM items i
+             LEFT JOIN project_sources s ON s.item_id = i.id"""
+
+
+def listing(conn, workspace_id: int, archived: bool = False) -> list[dict]:
+    """Every live project in the workspace (`archived`: every archived one instead; MB-537), with where its board
+    comes from."""
+    rows = conn.execute(f"""{PROJECT} WHERE i.workspace_id = ? AND i.level = 'project'
+                            AND i.archived_at IS {'NOT NULL' if archived else 'NULL'} ORDER BY i.ref""",
+                        (workspace_id,))
+    return [_out(r) for r in rows]
+
+
+def one(conn, item_id: int) -> dict:
+    """A project, by its item's id, as listing() gives it."""
+    return _out(conn.execute(f"{PROJECT} WHERE i.id = ?", (item_id,)).fetchone())
+
+
+def _out(r) -> dict:
+    return {"key": r["ref"], "name": r["title"],
+            "source": "native" if r["extension"] is None else
+            {"extension": r["extension"], "open": r["open"], "target": db.loads(r["target"], {}) or {}},
+            "archived_at": r["archived_at"]}
 
 
 def checked(source) -> dict | None:

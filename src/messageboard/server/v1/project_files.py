@@ -15,7 +15,7 @@ from .. import db as core_db
 from .. import project_files as files
 from .. import project_sources
 from .. import projects as pj
-from .common import ApiError, Workspace, conn, not_found, workspace
+from .common import ApiError, Workspace, conn, iso, not_found, workspace
 from .conversations import actor
 from .items import item_row, writer
 from .models import ConnectedProject, ConnectProject, ProjectFileApplied, ProjectFileIn, ProjectFileOut
@@ -136,11 +136,51 @@ def put_workspace_file(body: ProjectFileIn, response: Response, if_match: str | 
 # ---------------------------------------------------------------- the projects a Project pane shows (MB-376)
 
 
+def project_out(x: dict) -> ConnectedProject:
+    """A project as project_sources lists it, on /v1 (its archived_at as ISO)."""
+    return ConnectedProject(**{**x, "archived_at": iso(x.get("archived_at"))})
+
+
 @router.get("/workspaces/{ws}/projects", response_model=list[ConnectedProject], tags=["projects"])
-def list_projects(w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
-    """Every project here, with where its board comes from: core's own (`native`), or an extension's pane
-    (`{extension, open, target}`). The Project pane offers these."""
-    return [ConnectedProject(**x) for x in project_sources.listing(c, w.id)]
+def list_projects(archived: bool = Query(False, description="the archived ones instead (MB-537)"),
+                  w: Workspace = Depends(workspace), p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
+    """Every live project here, with where its board comes from: core's own (`native`), or an extension's pane
+    (`{extension, open, target}`). The Project pane offers these. `archived`: every archived one instead, each
+    with when."""
+    return [project_out(x) for x in project_sources.listing(c, w.id, archived)]
+
+
+def _archived(verb: str, key: str, w: Workspace, p, c: sqlite3.Connection) -> ConnectedProject:
+    """Archive or restore a project (MB-537): any person in the workspace, an agent only one it owns."""
+    writer(w, p)
+    it = item_row(c, w, key)
+    if it["level"] != "project":
+        raise not_found("project")
+    if why := pj.archive_refusal(c, it, p, verb):
+        raise ApiError(403, "forbidden", why)
+    try:
+        with core_db.transaction(c):
+            (pj.archive if verb == "archive" else pj.restore)(c, pj.item(c, w.id, it["id"]), p)
+    except pj.ProjectError as e:
+        raise ApiError(409, "conflict", str(e)) from None
+    return project_out(project_sources.one(c, it["id"]))
+
+
+@router.post("/workspaces/{ws}/projects/{key}/archive", response_model=ConnectedProject, tags=["projects"])
+def archive_project(key: str, w: Workspace = Depends(workspace), p=Depends(actor),
+                    c: sqlite3.Connection = Depends(conn)):
+    """Archive a project: it leaves the project lists, task search and auto mode (none of its items wakes anyone),
+    and stays as it is, read by its key, until it's restored. Any person in the workspace; an agent only one it
+    owns. 409 if it's archived already."""
+    return _archived("archive", key, w, p, c)
+
+
+@router.post("/workspaces/{ws}/projects/{key}/restore", response_model=ConnectedProject, tags=["projects"])
+def restore_project(key: str, w: Workspace = Depends(workspace), p=Depends(actor),
+                    c: sqlite3.Connection = Depends(conn)):
+    """Bring an archived project back as it was: into the lists, task search and auto mode. Who may: as for
+    archiving. 409 if it isn't archived."""
+    return _archived("restore", key, w, p, c)
 
 
 def _refused(e: project_sources.Refused) -> ApiError:
