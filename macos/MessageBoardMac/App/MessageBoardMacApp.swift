@@ -89,6 +89,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         let thread = int("thread_id"), message = int("message_id")
         let device = info["device"] as? String          // "Let James's iPad in?" (8284 [8608])
         let approval = info["approval"] as? String      // "mac-m4 asks to act as you" (thread 10562)
+        let need = info["need"] != nil                  // a Needs you record's (MB-547)
         await MainActor.run {
             NSApp.activate()
             if let device { model?.letInAsked = LetInAsked(id: device) }
@@ -100,7 +101,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     if let jump = await board.place(of: message, thread: thread) { navigator.go(jump) }
                     else { navigator.open(.thread(thread)) }
                 }
-            } else { nav?.openList(.inbox) }                // its panel (James, thread 5179 [12954])
+            } else if need { nav?.openList(.needsYou) }     // where it waits on you
+            else { nav?.openList(.inbox) }                  // its panel (James, thread 5179 [12954])
         }
     }
 }

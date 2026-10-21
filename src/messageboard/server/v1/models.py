@@ -519,6 +519,8 @@ class InboxItem(BaseModel):
     why: str = Field(description="mention | dm | reply (to a post of yours) | side (in a side thread you follow) | "
                                  "needs (it needs you, or puts a decision to you)")
     unread: bool = Field(description="newer than what you've seen of your inbox")
+    alert: bool = Field(False, description="whether it notifies you (alerts.py): it's in your Needs you, @mentions you "
+                                           "or is a DM with you. The apps put up a banner for these only")
     thread_title: str | None = None
 
 
@@ -550,6 +552,7 @@ class NeedRecordOut(BaseModel):
     action: dict | None = Field(None, description="one button: `{label, open}` opens a https:// or pointman:// link; "
                                                   "`{label, command, machine, params}` runs a node command as you")
     version: int = Field(description="goes up each time it changes: say it when you mark it seen")
+    alert: bool = Field(False, description="whether it notifies you (alerts.py): blocked on you or failed, not done")
     updated_at: str
 
 

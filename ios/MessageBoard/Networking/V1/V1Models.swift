@@ -261,7 +261,8 @@ enum V1Models {
     static func inbox(_ page: BoardV1.Inbox) -> InboxPage {
         let items = page.items.compactMap { i -> InboxItem? in
             guard let m = message(i.post) else { return nil }
-            return InboxItem(why: i.why, message: m, unread: i.unread, threadId: m.threadId ?? m.id, threadTitle: i.threadTitle)
+            return InboxItem(why: i.why, message: m, unread: i.unread, threadId: m.threadId ?? m.id, threadTitle: i.threadTitle,
+                             alert: i.alert)
         }
         return InboxPage(items: items, cursor: items.first?.id ?? 0, unread: page.unread)
     }
@@ -277,7 +278,8 @@ enum V1Models {
     static func needRecord(_ r: BoardV1.NeedRecord) -> NeedRecord? {
         guard NeedRecord.shown.contains(r.state), let at = BoardV1.seconds(r.updatedAt) else { return nil }
         return NeedRecord(id: r.id, state: r.state, kind: r.kind, app: r.app, title: r.title, msg: r.msg, progress: r.progress,
-                          action: r.action.flatMap { decoded($0, as: NeedAction.self) }, version: r.version, updatedAt: at)
+                          action: r.action.flatMap { decoded($0, as: NeedAction.self) }, version: r.version, updatedAt: at,
+                          alert: r.alert)
     }
 
     static func answer(_ a: BoardV1.Answered) -> AnswerResult? {

@@ -1,11 +1,12 @@
 import AppKit
 import UserNotifications
 
-/// Banners for what needs you (mentions, DMs, replies in your threads) and the Dock badge.
+/// Banners for what's for you (Banners: what core marks `alert`, as on the iPhone and iPad) and the Dock badge.
 /// Closing the window leaves the app running, so these keep coming.
 @MainActor
 enum Notifier {
     private static let key = "lastNotifiedMessage"
+    private static let recordsKey = "notifiedRecords"
     static var enabled: Bool {
         get { UserDefaults.standard.object(forKey: "notify") as? Bool ?? true }
         set { UserDefaults.standard.set(newValue, forKey: "notify") }
@@ -22,15 +23,15 @@ enum Notifier {
         NSApp.dockTile.badgeLabel = count > 0 ? String(count) : nil
     }
 
-    /// Post a banner for each unread inbox item newer than the last one notified. The first run
-    /// only remembers where the inbox is, so launching doesn't replay old mentions.
+    /// Post a banner for each unread inbox item for you (Banners.posts) newer than the last one notified.
+    /// The first run only remembers where the inbox is, so launching doesn't replay old mentions.
     static func check(_ api: API, openThread: Int?) async {
         guard let page = try? await api.inbox(limit: 20) else { return }
         let since = UserDefaults.standard.integer(forKey: key)
         let newest = page.items.map(\.message.id).max() ?? since
         UserDefaults.standard.set(max(newest, since), forKey: key)
         guard since > 0, enabled else { return }
-        let fresh = page.items.filter { $0.unread && $0.message.id > since }
+        let fresh = Banners.posts(page.items, since: since)
         for item in fresh.prefix(3).reversed() {
             let m = item.message
             let thread = item.threadId ?? m.threadId ?? m.id
@@ -44,6 +45,25 @@ enum Notifier {
             content.sound = .default
             try? await UNUserNotificationCenter.current().add(
                 UNNotificationRequest(identifier: "message-\(m.id)", content: content, trigger: nil))
+        }
+    }
+
+    /// A banner for each Needs you record for you (Banners.records): a sign-in, a permission or a question an agent
+    /// waits on, or a failure; once each, as it is. The first run only remembers them.
+    static func records(_ records: [NeedRecord]) async {
+        let told = UserDefaults.standard.dictionary(forKey: recordsKey) as? [String: String]
+        UserDefaults.standard.set(Banners.told(records), forKey: recordsKey)
+        guard let told, enabled else { return }
+        for r in Banners.records(records, told: told).prefix(3) {
+            let content = UNMutableNotificationContent()
+            let (title, body) = Banners.content(for: r)
+            content.title = title
+            content.body = body
+            content.userInfo = ["need": r.id]
+            content.threadIdentifier = "needs"
+            content.sound = .default
+            try? await UNUserNotificationCenter.current().add(
+                UNNotificationRequest(identifier: "need-\(r.id)-\(r.version)", content: content, trigger: nil))
         }
     }
 }
