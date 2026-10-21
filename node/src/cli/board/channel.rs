@@ -1287,8 +1287,12 @@ mod tests {
         // after /clear the session has a new id: the old one is detached and the new one polled
         std::fs::write(dir.join("sessions/4242.json"), entry("S2").to_string()).unwrap();
         until("the new session", || c.attached.lock().unwrap().as_deref() == Some("S2"));
-        assert!(seen.lock().unwrap().iter().any(|l| l.starts_with("DELETE /v1/node/channel/S1 ")));
-        assert!(seen.lock().unwrap().iter().any(|l| l.contains("session_id=S2&") && l.contains("after=77")));
+        // the relay attaches S2 before it detaches S1 and polls for S2, so both are waited for (MB-582: under a
+        // full parallel run they came after the check)
+        until("S1 detached", || seen.lock().unwrap().iter().any(|l| l.starts_with("DELETE /v1/node/channel/S1 ")));
+        until("S2 polled", || {
+            seen.lock().unwrap().iter().any(|l| l.contains("session_id=S2&") && l.contains("after=77"))
+        });
         // closing detaches the session it's on
         c.finish();
         th.join().unwrap();
