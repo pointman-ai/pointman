@@ -1049,8 +1049,9 @@ nothing: `list`, `nodes`, `member list`, `core ext list`, and adding, removing a
 time.
 - The node gives one only to `pm` in a terminal: the asking process has a controlling terminal, and neither it nor
   any process above it carries the `POINTMAN_VIEW=off` mark the node puts on agents' sessions and runs.
-- That's a first filter, not the wall: an agent can start a process outside its own tree. So the card names what
-  asked (its command line, terminal, pid and the time), and your approval is the check.
+- That's a first filter, not the wall. An agent can start a process outside its own tree, with a terminal of its
+  own: a double fork, `setsid script -q /dev/null pm &`, or a new Terminal window. So the card names what asked (its
+  command line, terminal, pid and the time), and your approval is the check.
 - macOS keeps its own programs' environments (`/bin/zsh`, `login`) to itself, so those are passed over; `pm` and
   the agents' clients are read.
 
