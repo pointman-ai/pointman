@@ -788,16 +788,17 @@ fn run_path(first: Option<&Path>) -> String {
 /// `timeout`. Its last lines when it fails.
 fn run(argv: &[String], path: &str, search: &Search, timeout: Duration) -> Result<(), String> {
     let (program, args) = argv.split_first().ok_or("nothing to run")?;
-    let mut child = Command::new(program)
-        .args(args)
-        .env("PATH", path)
-        .env("HOME", &search.home)
-        .current_dir(&search.dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("{program}: {e}"))?;
+    let mut child = start(
+        Command::new(program)
+            .args(args)
+            .env("PATH", path)
+            .env("HOME", &search.home)
+            .current_dir(&search.dir)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .map_err(|e| format!("{program}: {e}"))?;
     let read = |r: Option<Box<dyn Read + Send>>| {
         std::thread::spawn(move || {
             let mut b = Vec::new();
@@ -828,6 +829,22 @@ fn run(argv: &[String], path: &str, search: &Search, timeout: Duration) -> Resul
     let said = if err.trim().is_empty() { out } else { err };
     let said: Vec<&str> = said.trim().lines().collect();
     Err(said[said.len().saturating_sub(3)..].join(" ").chars().take(400).collect())
+}
+
+/// `cmd` started, tried again for up to about a second while its program is "Text file busy" (ETXTBSY). On Linux a
+/// program the node has just written can't run while a child that another thread forked meanwhile still holds it
+/// open for writing, until that child's exec closes it. Renaming it into place doesn't help: it's the same file.
+fn start(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    let mut wait = Duration::from_millis(5);
+    loop {
+        match cmd.spawn() {
+            Err(e) if e.raw_os_error() == Some(libc::ETXTBSY) && wait < Duration::from_secs(1) => {
+                std::thread::sleep(wait);
+                wait *= 2;
+            }
+            started => return started,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1125,6 +1142,24 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
             !std::fs::symlink_metadata(s.ours("codex")).unwrap().file_type().is_symlink(),
             "the binary, not npm's link"
         );
+    }
+
+    #[test]
+    fn an_installer_just_written_runs_once_nothing_holds_it_open_for_writing() {
+        // a child another thread forks holds the node's new program open for writing until its own exec; on Linux
+        // the program can't run until then ("Text file busy"), so it's started again a moment later
+        let dir = std::env::temp_dir().join(format!("mbn-clients-{}-busy", std::process::id()));
+        let program = dir.join("installer");
+        executable(&program, "#!/bin/sh\nexit 0\n");
+        let held = std::fs::OpenOptions::new().write(true).open(&program).unwrap();
+        let closes = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(100));
+            drop(held);
+        });
+        let status = start(Command::new(&program).stdout(Stdio::null())).unwrap().wait().unwrap();
+        closes.join().unwrap();
+        assert!(status.success());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
