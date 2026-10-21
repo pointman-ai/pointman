@@ -35,10 +35,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import secrets
+import time
 
 from . import admin, board, db
+
+log = logging.getLogger(__name__)
 
 ASK_SECONDS = 600          # to be decided
 SETUP_SECONDS = 86400      # a setup card, to be decided
@@ -145,6 +149,8 @@ def card_sha256(row: dict) -> str:
     if row.get("kind") == READ:
         card["kind"], card["lasts"] = READ, row["lasts"]     # so the device signs how long it reads; an app that
                                                             # doesn't know read cards signs a hash core refuses
+        if row.get("asker"):
+            card["asker"] = row["asker"]        # and what asked (PT-10), as the card shows it
     if row.get("kind") in CORE_KINDS:
         card[row["kind"]] = row[row["kind"]]    # what the card shows: a setup's needs, rules and capabilities; an
         card["plan"] = plan_out(row["plan"])    # upgrade's versions and what it adds; and what Allow runs
@@ -170,6 +176,7 @@ def _row(r) -> dict:
     d["setup"] = db.loads(d.get("setup"), None)
     d["upgrade"] = db.loads(d.get("upgrade"), None)
     d["plan"] = db.loads(d.get("plan"), []) or []
+    d["asker"] = db.loads(d.get("asker"), None)
     return d
 
 
@@ -179,9 +186,9 @@ def get(conn, approval_id: int, *, lock: bool = False) -> dict | None:
 
 
 def ask(conn, *, workspace_id: int, person_id: int, machine: str, asked_by: str, command: str, summary: str,
-        routes, limit, kind: str = "command", lasts: int | None = None) -> dict:
+        routes, limit, kind: str = "command", lasts: int | None = None, asker: dict | None = None) -> dict:
     """A new card (inside the caller's transaction): a command's, or a read card (`kind` read: GET routes, no limit,
-    `lasts` seconds once approved)."""
+    `lasts` seconds once approved, what asked in `asker`, and one live per machine: PT-10)."""
     command, summary = str(command or "").strip(), " ".join(str(summary or "").split())
     if kind not in NODE_KINDS:
         raise Refused(f"kind: one of {', '.join(NODE_KINDS)}")
@@ -199,18 +206,87 @@ def ask(conn, *, workspace_id: int, person_id: int, machine: str, asked_by: str,
         if writes := [f"{r['method']} {r['path']}" for r in routes if r["method"] != "GET"]:
             raise Refused(f"routes: a read card's are GET only, not {', '.join(writes)}")
         limit = 0
+        asker = check_asker(asker) if asker is not None else None
+        for r in conn.execute("""SELECT * FROM approvals WHERE workspace_id = ? AND machine = ? AND kind = 'read'
+                                 AND state IN ('pending', 'approved') FOR UPDATE""", (workspace_id, machine)):
+            if current(conn, _row(r))["state"] in ("pending", "approved"):
+                raise Refused(f"a read card for {machine} is live already (apr_{r['id']}): one at a time", "conflict",
+                              409)
     else:
+        if asker is not None:
+            raise Refused("asker: only a read card's (kind read)")
         if lasts is not None:
             raise Refused(f"lasts: only a read card's (kind read); a command's calls run for {LIVE_SECONDS} s")
         if type(limit) is not int or not 1 <= limit <= MAX_LIMIT:
             raise Refused(f"limit: how many calls at most, 1 to {MAX_LIMIT}")
     t = db.now()
     aid = conn.execute("""INSERT INTO approvals (workspace_id, person_id, machine, asked_by, command, summary, routes,
-                                                 lim, state, created_at, expires_at, kind, lasts)
-                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?) RETURNING id""",
+                                                 lim, state, created_at, expires_at, kind, lasts, asker)
+                          VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'pending', ?, ?, ?, ?, ?) RETURNING id""",
                        (workspace_id, person_id, machine, asked_by, command, summary, db.dumps(routes), limit, t,
-                        t + ASK_SECONDS, kind, lasts)).fetchone()[0]
+                        t + ASK_SECONDS, kind, lasts, db.dumps(asker) if asker else None)).fetchone()[0]
     return get(conn, aid)
+
+
+ASKER_TTY = re.compile(r"^[A-Za-z0-9/._-]{1,32}$")
+
+
+def check_asker(asker) -> dict:
+    """A read card's asker as its node reports it (PT-5): `{command, tty, pid, at}`, at most 120 characters of
+    command line, a controlling terminal, its pid and when it asked (ISO-8601 UTC). Shown on the card and signed."""
+    from datetime import datetime
+
+    if not isinstance(asker, dict) or set(asker) != {"command", "tty", "pid", "at"}:
+        raise Refused("asker: {command, tty, pid, at}, as the node saw the process that asked")
+    command, tty, pid, at = asker["command"], asker["tty"], asker["pid"], asker["at"]
+    if not isinstance(command, str) or not command.strip() or len(command) > 120 or not command.isprintable():
+        raise Refused("asker.command: its command line, one line of at most 120 characters")
+    if not isinstance(tty, str) or not ASKER_TTY.fullmatch(tty):
+        raise Refused("asker.tty: its controlling terminal (ttys004, pts/3)")
+    if type(pid) is not int or not 1 <= pid < 2 ** 31:
+        raise Refused("asker.pid: its process id")
+    try:
+        when = datetime.fromisoformat(str(at).replace("Z", "+00:00"))
+    except ValueError:
+        raise Refused("asker.at: when it asked, ISO-8601 UTC (2026-10-21T10:02:11Z)") from None
+    if when.tzinfo is None or when.utcoffset().total_seconds() != 0:
+        raise Refused("asker.at: when it asked, in UTC (…Z)")
+    return {"command": command, "tty": tty, "pid": pid, "at": str(at)}
+
+
+READ_RECORDS = "core/read-cards"         # each machine's read card on its person's Needs you (PT-10)
+
+
+def _read_activity(conn, a: dict, state: str) -> None:
+    """A read card approved, or over (done, out of time, or denied), on its person's Needs you (PT-10; shipwright,
+    thread 2800 [17302]): one record per machine, rewritten at each step, `done`, so it shows until they've seen it
+    without a banner (alerts.py), saying what asked, when, and until when. So a card they didn't mean to approve
+    stands out. Nothing for one nobody decided."""
+    from . import decisions, needs
+
+    if a.get("kind") != READ or (state == "expired" and a["state"] == "pending"):
+        return
+    person = conn.execute("SELECT handle FROM members WHERE id = ?", (a["person_id"],)).fetchone()
+    if person is None:
+        return
+    hhmm = lambda t: time.strftime("%H:%M UTC", time.gmtime(t)) if t else "?"  # noqa: E731
+    asker = a.get("asker")
+    who = (f"{asker['command']} on {asker['tty']} (pid {asker['pid']})" if asker else "a node") + f" on {a['machine']}"
+    if state == "approved":
+        title = f"{who} reads your Needs you and DMs"
+        msg = f"You approved it at {hhmm(a['approved_at'])}, read-only until {hhmm(a['ends_at'])}."
+    elif state == "denied":
+        title = f"You denied {who} reading your Needs you and DMs"
+        msg = f"It asked at {hhmm(a['created_at'])}."
+    else:
+        title = f"{who} stopped reading your Needs you and DMs"
+        msg = f"Approved at {hhmm(a['approved_at'])}, over at {hhmm(db.now())}."
+    rid = f"{READ_RECORDS}/{re.sub(r'[^A-Za-z0-9_.+-]', '-', a['machine'])[:60] or 'machine'}"
+    raw = {"id": rid, "state": "done", "app": "pointman", "title": title[:120], "msg": msg, "for": [person[0]]}
+    try:
+        decisions.refresh(conn, sorted(needs.put_one(conn, a["workspace_id"], "core", raw, "core")))
+    except needs.Refused as e:          # the card goes on as decided: only its line on Needs you is missing
+        log.warning("approvals: %s's read card isn't on Needs you: %s", a["machine"], e.message)
 
 
 def ask_setup(conn, *, workspace_id: int, person_id: int, machine: str, asked_by: str, command: str, summary: str,
@@ -249,6 +325,7 @@ def _end(conn, a: dict, state: str) -> dict:
     _live.pop(a["id"], None)
     conn.execute("DELETE FROM tokens WHERE name = ?", (f"{TOKEN_PREFIX}{a['id']}",))
     conn.execute("UPDATE approvals SET state = ? WHERE id = ?", (state, a["id"]))
+    _read_activity(conn, a, state)
     if a.get("kind") == "setup" and state in ("denied", "expired") and a["state"] == "pending":
         from . import spawning
 
@@ -304,7 +381,9 @@ def approve(conn, a: dict, member_id: int, signed, ws: str) -> dict:
     t = db.now()
     conn.execute("""UPDATE approvals SET state = 'approved', approved_at = ?, ends_at = ?, decided_by_device = ?
                     WHERE id = ?""", (t, t + (a["lasts"] if reads else LIVE_SECONDS), signer, a["id"]))
-    return get(conn, a["id"])
+    a = get(conn, a["id"])
+    _read_activity(conn, a, "approved")
+    return a
 
 
 def deny(conn, a: dict, device: str | None = None) -> dict:

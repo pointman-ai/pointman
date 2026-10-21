@@ -2919,6 +2919,8 @@ ALTER TABLE approvals ADD COLUMN IF NOT EXISTS upgrade text;
 -- a node's read cards for `pm`'s view (approvals.py; MB-549): kind 'read', `lasts` the seconds it reads for once
 -- approved (12 h at most), which its hash covers
 ALTER TABLE approvals ADD COLUMN IF NOT EXISTS lasts integer;
+-- a read card's asker as its node reported it (approvals.check_asker; PT-10): {command, tty, pid, at}, signed with the card
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS asker text;
 CREATE OR REPLACE FUNCTION events_approval() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
     INSERT INTO events (at, workspace_id, member_id, kind, subject)

@@ -1104,6 +1104,14 @@ class ApprovalCall(BaseModel):
     at: str
 
 
+class ApprovalAsker(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    command: str = Field(max_length=120, description="the asking process's command line (pm)")
+    tty: str = Field(max_length=32, description="its controlling terminal (ttys004, pts/3)")
+    pid: int
+    at: str = Field(max_length=40, description="when it asked, ISO-8601 UTC (2026-10-21T10:02:11Z)")
+
+
 class ApprovalOut(BaseModel):
     """A command on a machine asking to act as you, approved from your device (approvals.py; thread 10562 [11205],
     [11215]): its card, and the calls it made once approved."""
@@ -1118,8 +1126,8 @@ class ApprovalOut(BaseModel):
     request_sha256: str = Field(description="what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted "
                                             "keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, "
                                             "expires_at}, and a setup card's `setup` and `plan` (an upgrade card's "
-                                            "`upgrade` and `plan`; a read card's `kind` and `lasts`), each as served "
-                                            "here")
+                                            "`upgrade` and `plan`; a read card's `kind` and `lasts`, and its "
+                                            "`asker` when it has one), each as served here")
     state: str = Field(description="pending | approved | denied | expired | done")
     created_at: str
     expires_at: str = Field(description="pending until then: decided by then, or expired")
@@ -1135,6 +1143,8 @@ class ApprovalOut(BaseModel):
                                              "you (GET routes only) while `pm`'s view is open")
     lasts: int | None = Field(None, description="a read card's: the seconds it reads for once approved (12 h at "
                                                 "most), or until its node's done. Its hash covers it")
+    asker: ApprovalAsker | None = Field(None, description="a read card's: what asked, as its node saw it (PT-10). "
+                                                            "Its hash covers it")
     setup: dict | None = Field(None, description="a setup card's: {profile, version, agent, machine, needs, rules, "
                                                  "capabilities}, each need {id, kind, required, state, why?, "
                                                  "version?, tier?, action?, name?} (dependencies.py). Its hash covers "
@@ -1165,6 +1175,8 @@ class ApprovalAsk(BaseModel):
     lasts: int | None = Field(None, description="a read card's seconds once approved, 60 to 43200 (12 h, when left "
                                                 "out)")
     person: str | None = Field(None, max_length=64, description="an owner's handle; left out, the machine's owner")
+    asker: ApprovalAsker | None = Field(None, description="a read card's: the process that asked, as the node saw "
+                                                          "it (PT-10). The card shows it and its hash covers it")
 
 
 class ApprovalCallIn(BaseModel):
