@@ -177,6 +177,7 @@
 		AD9247741DF442ACD847F9E3 /* LinkPanesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0644F0007FB4237ABD7A7D57 /* LinkPanesTests.swift */; };
 		AE1006FB3432E54C8466596A /* TerminalPanelsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6E7F9650C1523238D14A63A4 /* TerminalPanelsTests.swift */; };
 		AE72DD8ED191DE263B4418CE /* Nodes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5E73331F4116C7A2A1151B18 /* Nodes.swift */; };
+		AF91488D405873383CB33862 /* LocalFiles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6CA5E6C359F1F16CFB966728 /* LocalFiles.swift */; };
 		AFD027F863C55D248D89BB4A /* SidebarLayoutTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E65EA808CA8927E456854E3A /* SidebarLayoutTests.swift */; };
 		B08D57842C2F4B4FB4A98F3B /* ChartWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = AED868E5BA7B3B3EC15F5E43 /* ChartWindow.swift */; };
 		B2BBC25E4CFFC8452DE40429 /* Board.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2ABFEC635762DB01074F27B7 /* Board.swift */; };
@@ -391,6 +392,7 @@
 		6A66B9D549F4A8AD84B3BABB /* ExtensionBlocks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = ExtensionBlocks.swift; path = ../ios/MessageBoard/Support/ExtensionBlocks.swift; sourceTree = "<group>"; };
 		6AD90CA975DCC3F721D51732 /* PaneVideoView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PaneVideoView.swift; sourceTree = "<group>"; };
 		6B88628D1B7870E1EC79C137 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = Keychain.swift; path = ../ios/MessageBoard/Support/Keychain.swift; sourceTree = "<group>"; };
+		6CA5E6C359F1F16CFB966728 /* LocalFiles.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LocalFiles.swift; sourceTree = "<group>"; };
 		6CF5A136D52CF76E07632D84 /* SceneKindsMore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SceneKindsMore.swift; path = ../ios/MessageBoard/Support/SceneKindsMore.swift; sourceTree = "<group>"; };
 		6E1E1C3A27559AA9038163CA /* PairingView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PairingView.swift; sourceTree = "<group>"; };
 		6E7F9650C1523238D14A63A4 /* TerminalPanelsTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TerminalPanelsTests.swift; sourceTree = "<group>"; };
@@ -755,6 +757,7 @@
 			isa = PBXGroup;
 			children = (
 				6177B4A9924AFD07537A79E3 /* AttachRelay.swift */,
+				6CA5E6C359F1F16CFB966728 /* LocalFiles.swift */,
 				BF9C520871534B0EDDF4CD16 /* MediaCache.swift */,
 				D2B3B67EC18046BB775130C4 /* TerminalApps.swift */,
 				A340A70F3925188449BD846E /* ThisMacNode.swift */,
@@ -1267,6 +1270,7 @@
 				7C7B79CFEDC28A2588A715C8 /* LinkPanes.swift in Sources */,
 				28CB2B55C3D5239B361F0E1F /* LivePosts.swift in Sources */,
 				C5E16AA5AD778298725DA50F /* LoadStates.swift in Sources */,
+				AF91488D405873383CB33862 /* LocalFiles.swift in Sources */,
 				6F62E5772F9C090E12B537E2 /* Looks.swift in Sources */,
 				D66898D9D597E52B5DE26900 /* MacActions.swift in Sources */,
 				E8819BF7404355F4AC10AA6A /* MachineHealth.swift in Sources */,

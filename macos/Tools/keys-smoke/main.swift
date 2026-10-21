@@ -3377,6 +3377,7 @@ Task { @MainActor in
     if let id = Bundle.main.bundleIdentifier { UserDefaults.standard.removePersistentDomain(forName: id) }
     UserDefaults.standard.set("pulse", forKey: Look.key)
     UserDefaults.standard.removeObject(forKey: Panels.key)
+    LocalFiles.shared.reveal = { _ in }                         // never Finder on the screen (Finder.swift records its own)
     ActiveLook.shared.reload()
     WrappingFields.install()
     PostTextMenus.install()
@@ -3478,6 +3479,10 @@ Task { @MainActor in
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "clicks" {        // just these: KEYS_SMOKE_ONLY=clicks
         await cardClickChecks(model: model, nav: nav, window: window)
+        exit(results.allSatisfy(\.1) ? 0 : 1)
+    }
+    if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "finder" {        // just these: KEYS_SMOKE_ONLY=finder
+        await finderChecks(model: model, nav: nav, window: window)
         exit(results.allSatisfy(\.1) ? 0 : 1)
     }
     if ProcessInfo.processInfo.environment["KEYS_SMOKE_ONLY"] == "sidebar" {       // just these: KEYS_SMOKE_ONLY=sidebar
@@ -5284,6 +5289,7 @@ Task { @MainActor in
         await jumpChecks(model: model, nav: nav, window: window)
         await taskChecks(model: model, nav: nav, window: window)
         await cardClickChecks(model: model, nav: nav, window: window)       // a click on a card's words (CardClicks.swift)
+        await finderChecks(model: model, nav: nav, window: window)          // Show in Finder (Finder.swift)
         await projectPanelShots(model: model)
         await vimCursorShots(model: model, nav: nav, window: window)        // last: it changes the theme
 

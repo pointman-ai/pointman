@@ -93,7 +93,7 @@ struct AssetDetailView: View {
         }
         .windowTitle(asset?.title ?? "")                 // in a panel, its strip has the title and the window keeps its own
         .toolbar { if !inPanel { ToolbarItem { menu } } }
-        .task { await load(); await loadDiscussions() }
+        .task { await load(); await lookHere(); await loadDiscussions() }
         .task(id: version?.id) { loadMedia() }
         .onDisappear { player.player.pause() }
         .quickLookPreview($quickLook)
@@ -183,7 +183,14 @@ struct AssetDetailView: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(asset.title).font(.title2.bold()).textSelection(.enabled)
-                    Text(asset.path).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                    HStack(spacing: Space.s) {
+                        Text(asset.path).font(.callout).foregroundStyle(.secondary).textSelection(.enabled)
+                        if here {                                   // on this Mac too (LocalFiles): files.show_in_finder, ⇧F
+                            Button { Task { await showInFinder() } } label: { Label("Show in Finder", systemImage: "folder") }
+                                .buttonStyle(.borderless).controlSize(.small).clickable()
+                                .help(Self.help("Show in Finder", "files.show_in_finder"))
+                        }
+                    }
                 }
                 Spacer()
                 KindBadge(kind: kind)
@@ -398,6 +405,7 @@ struct AssetDetailView: View {
             }
             if let asset {
                 Button("Copy Path") { Pasteboard.copy(asset.path); show("Path copied") }
+                if here { Button("Show in Finder") { Task { await showInFinder() } } }
                 Divider()
                 if asset.kind == "timeline", let tl = version?.timeline {
                     Button("Render a Fresh Preview") {
@@ -413,6 +421,15 @@ struct AssetDetailView: View {
         } label: {
             Label("More", systemImage: "ellipsis.circle")
         }
+    }
+
+    /// It's on this Mac too, in the watched folder it was shared from (LocalFiles)
+    private var here: Bool { LocalFiles.shared.here[assetId] != nil }
+
+    /// "Show in Finder (⇧F)": with the action's keys in force, if it has any
+    private static func help(_ what: String, _ id: String) -> String {
+        let keys = Keys.shared.label(id)
+        return keys.isEmpty ? what : "\(what) (\(keys))"
     }
 
     private func mainFile(_ v: Version) -> FileRef? {
@@ -453,6 +470,15 @@ struct AssetDetailView: View {
                 await loadDiscussions()
             }
         } catch { show(LoadFailure(error).message) }
+    }
+
+    private func lookHere() async {
+        guard let api = model.api else { return }
+        await LocalFiles.shared.look(assetId, api: api, asset: asset)
+    }
+
+    private func showInFinder() async {
+        if await !LocalFiles.shared.show(assetId, api: model.api) { show("It isn't on this Mac any more") }
     }
 
     private func loadDiscussions() async {
@@ -673,6 +699,7 @@ struct AssetPager: View {
                 switch Keys.shared.pressed(in: "files") {
                 case .act("files.next"): step(1) ? .handled : .ignored
                 case .act("files.previous"): step(-1) ? .handled : .ignored
+                case .act("files.show_in_finder"): showInFinder()
                 case let other: other.unacted
                 }
             }
@@ -703,6 +730,13 @@ struct AssetPager: View {
     private static func help(_ what: String, _ id: String) -> String {
         let keys = Keys.shared.label(id)
         return keys.isEmpty ? what : "\(what) (\(keys))"
+    }
+
+    /// ⇧F (files.show_in_finder): the file in Finder, when it's on this Mac too (LocalFiles)
+    private func showInFinder() -> KeyPress.Result {
+        let id = pages[index].assetId
+        Task { if await !LocalFiles.shared.show(id, api: model.api) { model.notice = "That file isn't on this Mac" } }
+        return .handled
     }
 
     private func step(_ delta: Int) -> Bool {
