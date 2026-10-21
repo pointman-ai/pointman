@@ -725,6 +725,9 @@ def _parsed(sha: str, text: str) -> manifest.Manifest:
     return manifest.parse(text, sha)
 
 
+_left_out: set[str] = set()     # the manifests (by hash) catalogue() has said it leaves out: each said once
+
+
 def _version_key(v: str) -> tuple[int, int, int]:
     try:
         return manifest._version_tuple(v)
@@ -755,22 +758,25 @@ def catalogue(conn, *, workspace_id: int | None = None, member_id: int | None = 
     if not held:
         cond = f"{cond} AND NOT {HELD}"
     out: dict[str, Entry] = {}
-    best: dict[str, tuple] = {}
     builds: dict[tuple, dict[str, str]] = {}           # (workspace, ext, version) → platform → sha256
-    for r in conn.execute(f"""SELECT id, workspace_id, ext, repo, tag, commit_sha, version, sha256, manifest,
-                                     created_at, platform FROM extension_releases WHERE {cond}
-                              ORDER BY id""", args):
+    rows = conn.execute(f"""SELECT id, workspace_id, ext, repo, tag, commit_sha, version, sha256, manifest,
+                                   created_at, platform FROM extension_releases WHERE {cond}
+                            ORDER BY id""", args).fetchall()
+    # newest first (by version, then by when it came; ties as they came), so once one of an extension's is in, its
+    # older ones aren't read: an old manifest core's checks have since tightened is left out without a word each time
+    # (AGC-17's v1 clients warned ~90 times a minute, thread 16150)
+    for r in sorted(rows, key=lambda r: (_version_key(r["version"]), r["created_at"]), reverse=True):
         if r["platform"]:
             builds.setdefault((r["workspace_id"], r["ext"], r["version"]), {})[r["platform"]] = r["sha256"]
-        key = (_version_key(r["version"]), r["created_at"])
-        if r["ext"] in best and best[r["ext"]] >= key:
+        if r["ext"] in out:
             continue
         try:
             m = _parsed(r["sha256"], r["manifest"])
         except (manifest.ManifestError, ValueError) as e:      # a manifest core's checks have since tightened
-            log.warning("extensions: %s %s left out: %s", r["ext"], r["version"], e)
+            if r["sha256"] not in _left_out:
+                _left_out.add(r["sha256"])
+                log.warning("extensions: %s %s left out: %s", r["ext"], r["version"], e)
             continue
-        best[r["ext"]] = key
         out[r["ext"]] = Entry(r["id"], r["workspace_id"], m, {
             "repo": r["repo"], "tag": r["tag"], "commit": r["commit_sha"],
             **({"builds": {}} if r["platform"] else {"sha256": r["sha256"]}), "added_at": r["created_at"]})

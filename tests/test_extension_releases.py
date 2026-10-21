@@ -374,6 +374,30 @@ def test_every_version_is_kept_and_any_one_can_be_had(gh):
     assert c.get("/v1/extensions/nothing/versions", headers=mac).status_code == 404
 
 
+def test_the_catalogue_reads_the_newest_first_and_says_a_left_out_one_once(gh, caplog):
+    """AGC-17 (thread 16150): the v1 clients core's checks now refuse were parsed, and warned about, on every read
+    of the catalogue (~90 times a minute), though a newer version of each was in. Newest first, an older one isn't
+    read once a newer one is in; one left out is said once."""
+    c, james = gh["client"], gh["james"]
+    for tag in ("v0.5.0", "v0.6.0"):
+        gh["fake"].releases["pointman-ai/mb-rota"][tag] = rota_files(tag[1:])
+        assert c.post("/v1/workspaces/ws_1/extensions", json={"repo": "pointman-ai/mb-rota", "tag": tag},
+                      headers=james).status_code == 201
+    conn = db.connect(gh["env"]["data"] / "board.db")
+    conn.execute("UPDATE extension_releases SET manifest = 'not a manifest', sha256 = ? "
+                 "WHERE ext = 'rota' AND version = '0.5.0'", ("a" * 64,))
+    caplog.set_level("WARNING", logger=extension_releases.log.name)
+    for _ in range(3):
+        assert extension_releases.catalogue(conn, workspace_id=1)["rota"].manifest.extension.version == "0.6.0"
+    assert not [r for r in caplog.records if "left out" in r.getMessage()], "0.5.0 is older: never read"
+    conn.execute("UPDATE extension_releases SET manifest = 'not a manifest either', sha256 = ? "
+                 "WHERE ext = 'rota' AND version = '0.6.0'", ("b" * 64,))
+    for _ in range(3):
+        assert "rota" not in extension_releases.catalogue(conn, workspace_id=1)
+    said = sorted(r.getMessage().split(" left out")[0] for r in caplog.records if "left out" in r.getMessage())
+    assert said == ["extensions: rota 0.5.0", "extensions: rota 0.6.0"], said
+
+
 def test_an_owner_adds_one_by_its_name(gh):
     """`pointman add rota` (James, thread 2255 [3341]): only a name, and core finds its mb-<name> repo on
     an account the workspace installed the App on."""
