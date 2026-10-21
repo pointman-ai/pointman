@@ -8,9 +8,11 @@ mod appconfig;
 mod approvals;
 mod behaviors;
 mod bench;
+mod claude;
 mod claude_logs;
 mod cli;
 mod clients;
+mod clientspec;
 mod config;
 mod codex;
 mod connectors;
@@ -23,6 +25,7 @@ mod fileoffer;
 mod files;
 mod footprint;
 mod gc;
+mod gemini;
 mod health;
 mod hooks;
 mod irohpaths;
@@ -139,13 +142,16 @@ enum Cmd {
     /// (In a resident session's pane) run the session's command from its launch file.
     #[command(hide = true)]
     SessionExec { file: PathBuf },
-    /// (The node's) hold one `claude -p` run's input and output, so the run outlives a node restart.
+    /// (The node's) hold one run's input and output, so the run outlives a node restart.
     #[command(hide = true, name = "run-keep")]
     RunKeep {
         #[arg(long)]
         logs: PathBuf,
         #[arg(long)]
         run: i64,
+        /// Its client, whose spec keeps it (clientspec.rs). None from a node before AGC-16 (runs.rs `keep`).
+        #[arg(long)]
+        client: Option<String>,
         #[arg(last = true)]
         argv: Vec<String>,
     },
@@ -204,7 +210,7 @@ enum Cmd {
         name: String,
         /// A new agent's type (one brought back keeps its own); which node [default: this one]; where it works,
         /// starting with ~ or / [default: ~/agents/<name>]
-        #[arg(value_name = "[claude|codex|gemini] [node] [~/folder]")]
+        #[arg(value_name = "[claude|codex] [node] [~/folder]")]
         rest: Vec<String>,
         /// The agent profile it's made from: its client and model, unless the type names others
         #[arg(long, value_name = "PROFILE")]
@@ -1033,7 +1039,9 @@ fn main() -> Result<()> {
                 event => std::process::exit(hooks::run(event, &socket)),
             }
         }
-        Cmd::RunKeep { logs, run, argv } => std::process::exit(runs::keep(&logs, run, &argv)),
+        Cmd::RunKeep { logs, run, client, argv } => {
+            std::process::exit(runs::keep(&logs, run, client.as_deref(), &argv))
+        }
         Cmd::TermKeep {
             dir,
             id,

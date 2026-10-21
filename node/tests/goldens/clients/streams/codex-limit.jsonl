@@ -1,0 +1,6 @@
+{"type":"thread.started","thread_id":"22222222-3333-4444-5555-666666666666"}
+{"type":"turn.started"}
+{"type":"item.started","item":{"id":"item_0","type":"command_execution","command":"rg loft","aggregated_output":"","exit_code":null,"status":"in_progress"}}
+{"#": "gate"}
+{"type":"turn.failed","error":{"message":"You've hit your usage limit. Upgrade to Pro (https://chatgpt.com/explore/pro), or try again later."}}
+{"#": "exit", "code": 1}

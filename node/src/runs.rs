@@ -24,20 +24,9 @@ use serde_json::{json, Value};
 use tokio::process::Command;
 use tracing::{info, warn};
 
+use crate::clientspec::{ClientSpec, Event, Outcome};
 use crate::jobs;
 use crate::stream::Stream;
-
-/// Keys a run never gets from the node's own environment: runs are on the CLI's own login (wake.py's
-/// API_KEY_VARS).
-pub const API_KEY_VARS: [&str; 7] = [
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "OPENAI_API_KEY",
-    "CODEX_API_KEY",
-    "GEMINI_API_KEY",
-    "GOOGLE_API_KEY",
-    "GOOGLE_GENAI_USE_VERTEXAI",
-];
 
 /// The board's tools in a few words (wake.py's BOARD_STEPS).
 fn board_step(tool: &str) -> &'static str {
@@ -99,20 +88,14 @@ pub fn user_line(text: &str) -> String {
     line
 }
 
-/// The `-p` command line from a resident one (`wakes::argv`, prompt first): stream-json in and out.
-pub fn print_argv(resident: &[String]) -> Vec<String> {
-    let mut a = vec![resident[0].clone()];
-    a.extend(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose"].map(String::from));
-    a.extend(resident.iter().skip(2).cloned());
-    a
-}
-
-/// What a run's stream says so far: steps, what it's doing now, and its result once it has one.
-#[derive(Default, Debug, Clone)]
+/// What a run's stream says so far, read by its client's spec ([`ClientSpec::events`]): steps, what it's doing now,
+/// and its result once it has one.
+#[derive(Clone)]
 pub struct Seen {
+    spec: &'static dyn ClientSpec,
     pub steps: u64,
     pub activity: Option<String>,
-    pub result: Option<Value>,
+    pub result: Option<Outcome>,
     /// the background tasks its session has going (Claude Code's `background_tasks_changed`)
     pub background: usize,
     /// its turn is over: a result since its last step
@@ -120,57 +103,34 @@ pub struct Seen {
 }
 
 impl Seen {
+    pub fn new(spec: &'static dyn ClientSpec) -> Seen {
+        Seen { spec, steps: 0, activity: None, result: None, background: 0, idle: false }
+    }
+
     /// One line of the stream. True when what it's doing changed (worth telling core).
     pub fn take(&mut self, line: &str) -> bool {
-        let Ok(v) = serde_json::from_str::<Value>(line) else { return false };
-        match v["type"].as_str() {
-            Some("assistant") => {
-                self.idle = false;
-                let mut changed = false;
-                for block in v["message"]["content"].as_array().map(Vec::as_slice).unwrap_or_default() {
-                    if block["type"] == "tool_use" {
-                        self.steps += 1;
-                        let now = step_text(block);
-                        if !now.is_empty() {
-                            self.activity = Some(now);
-                            changed = true;
-                        }
+        let mut changed = false;
+        for event in self.spec.events(line) {
+            match event {
+                Event::Message { .. } => self.idle = false,
+                Event::ToolUse { activity } => {
+                    self.idle = false;
+                    self.steps += 1;
+                    if let Some(now) = activity {
+                        self.activity = Some(now);
+                        changed = true;
                     }
                 }
-                changed
+                Event::Result(r) => {
+                    self.result = Some(r);
+                    self.idle = true;
+                }
+                Event::Background { tasks } => self.background = tasks,
+                // the account's limits are read from its log as the run ends ([`ClientSpec::last_limits`])
+                Event::Started { .. } | Event::Limit { .. } | Event::Turn { .. } | Event::PermissionRequest { .. } => {}
             }
-            Some("item.started") => {
-                let item = &v["item"];
-                let activity = match item["type"].as_str() {
-                    Some("command_execution") => item["command"].as_str().unwrap_or("Running a command").to_string(),
-                    Some("mcp_tool_call") => {
-                        let server = item["server"].as_str().unwrap_or_default();
-                        let tool = item["tool"].as_str().unwrap_or_default();
-                        step_text(&json!({"name": format!("mcp__{server}__{tool}"), "input": {}}))
-                    }
-                    Some("web_search") => "Looking something up online".into(),
-                    _ => return false,
-                };
-                self.steps += 1;
-                self.activity = Some(activity.chars().take(300).collect());
-                true
-            }
-            Some("item.completed") if v["item"]["type"] == "file_change" => {
-                self.steps += 1;
-                self.activity = Some("Editing files".into());
-                true
-            }
-            Some("result") => {
-                self.result = Some(v);
-                self.idle = true;
-                false
-            }
-            Some("system") if v["subtype"] == "background_tasks_changed" => {
-                self.background = v["tasks"].as_array().map_or(0, Vec::len);
-                false
-            }
-            _ => false,
         }
+        changed
     }
 
     /// Its turn is over and nothing is left going: closing its input now ends its session. A turn that ends
@@ -195,9 +155,8 @@ impl Seen {
                 if stderr_tail.trim().is_empty() { "the session ended without a result" } else { stderr_tail.trim() };
             return ("failed", None, Some(why.chars().take(1000).collect()), None);
         };
-        let cost = r["total_cost_usd"].as_f64();
-        let text = r["result"].as_str().unwrap_or_default().to_string();
-        if r["is_error"] == true {
+        let (cost, text) = (r.cost, r.text.clone());
+        if r.error {
             let why = if text.is_empty() { "the session ended with an error".to_string() } else { text };
             return ("failed", None, Some(why.chars().take(1000).collect()), cost);
         }
@@ -218,13 +177,6 @@ pub struct Prepared {
 pub trait Hooks: Send + Sync {
     fn prepare(&self, info: Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = Prepared> + Send + '_>>;
     fn ended(&self, info: Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + '_>>;
-}
-
-/// The account's limits as the run last reported them (its last `rate_limit_event`: wake.py's last_limits).
-pub fn last_limits(log: &Path) -> Option<Value> {
-    let text = std::fs::read_to_string(log).ok()?;
-    let line = text.lines().rev().find(|l| l.contains("\"rate_limit_event\""))?;
-    serde_json::from_str::<Value>(line).ok().map(|v| v["rate_limit_info"].clone()).filter(|v| !v.is_null())
 }
 
 /// A run's own files in the logs folder: `run-<id>.<ext>`.
@@ -333,30 +285,6 @@ fn hit_limit(limits: Option<&Value>, error: Option<&str>) -> bool {
     .any(|w| e.contains(w))
 }
 
-/// The same command line, resuming its session rather than starting it: `--session-id <id>` becomes
-/// `--resume <id>`. None when it names no session to resume.
-fn resume_argv(argv: &[String]) -> Option<Vec<String>> {
-    let mut a = argv.to_vec();
-    if let Some(i) = a.iter().position(|x| x == "--session-id") {
-        a[i] = "--resume".into();
-    }
-    a.windows(2).any(|w| w[0] == "--resume" && !w[1].starts_with('-')).then_some(a)
-}
-
-/// The argv for a new session under the same id, where it said `--resume`: a session whose first run never
-/// started (stuck, 8 Oct) was never saved, and resuming it fails every time (patchbay, 5179 [5342]).
-fn fresh_argv(argv: &[String]) -> Option<Vec<String>> {
-    let mut a = argv.to_vec();
-    let i = a.iter().position(|x| x == "--resume")?;
-    a[i] = "--session-id".into();
-    Some(a)
-}
-
-/// Claude Code's answer to a `--resume` of a session it never saved.
-fn no_conversation(said: &str) -> bool {
-    said.contains("No conversation found with session ID")
-}
-
 /// What a run was started with, so it can carry on on another account. A Claude Code run's is kept in its
 /// meta.json too, so a node started later can move it as well: four runs picked up after restarts failed at
 /// the Mac's limit with another account free (James, thread 8028 [10107]). Its environment there is the
@@ -370,25 +298,50 @@ struct Launch {
     connectors: Vec<String>,
 }
 
-/// `pointman-node run-keep` (hidden): holds one `claude -p` run's input and output, so the run outlives a
-/// restart of the node (an update, a crash). The node starts it in a session of its own with the run's
-/// folder and environment; it starts the command after `--`, gives it `run-<id>.prompt` first, then each
-/// line written to the `run-<id>.in` pipe (`END_INPUT` closes its input), appends what it says to
-/// `run-<id>.json` and its errors to `run-<id>.log`, and writes its exit code to `run-<id>.exit`.
-pub fn keep(logs: &Path, run_id: i64, argv: &[String]) -> i32 {
-    use std::io::{BufRead, Write};
+/// `pointman-node run-keep` (hidden): holds one run's input and output, so the run outlives a restart of the
+/// node (an update, a crash). The node starts it in a session of its own with the run's folder and environment,
+/// and the client's spec keeps it ([`ClientSpec::keep`]): a stream-json one's as [`keep_stream`].
+pub fn keep(logs: &Path, run_id: i64, client: Option<&str>, argv: &[String]) -> i32 {
     crate::termkeep::own_session();
-    if std::env::var_os("POINTMAN_CODEX_SESSION").is_some() {
-        return crate::codex::keep(logs, run_id, argv);
-    }
-    let p = |ext: &str| file(logs, run_id, ext);
-    let fail = |why: String| {
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(p("log")) {
-            let _ = writeln!(f, "pointman: {why}");
-        }
-        let _ = std::fs::write(p("exit"), "1");
-        1
+    let client = match client {
+        Some(c) => c,
+        None => keeper_before_clientspec(),
     };
+    match crate::clientspec::named(client) {
+        Some(spec) => spec.keep(logs, run_id, argv),
+        None => keep_failed(logs, run_id, &format!("no client {client:?}")),
+    }
+}
+
+/// The client of a run whose keeper was started without `--client`: only by an older node in the second between an
+/// update putting the new binary in place and the node restarting (shipwright, thread 16150 [16272]). Its Codex runs
+/// carry their session in the env, as that node told them apart. Goes in the next node release after AGC-16's.
+fn keeper_before_clientspec() -> &'static str {
+    if std::env::var_os("POINTMAN_CODEX_SESSION").is_some() {
+        crate::codex::CLIENT.name
+    } else {
+        crate::claude::CLIENT.name
+    }
+}
+
+/// A run its keeper can't start: why, in its log, and its exit code.
+pub fn keep_failed(logs: &Path, run_id: i64, why: &str) -> i32 {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(file(logs, run_id, "log")) {
+        let _ = writeln!(f, "pointman: {why}");
+    }
+    let _ = std::fs::write(file(logs, run_id, "exit"), "1");
+    1
+}
+
+/// A stream-json run's keeper (Claude Code's `claude -p`): it starts the command after `--`, gives it
+/// `run-<id>.prompt` first, then each line written to the `run-<id>.in` pipe (`END_INPUT` closes its input),
+/// appends what it says to `run-<id>.json` and its errors to `run-<id>.log`, and writes its exit code to
+/// `run-<id>.exit`.
+pub fn keep_stream(logs: &Path, run_id: i64, argv: &[String]) -> i32 {
+    use std::io::{BufRead, Write};
+    let p = |ext: &str| file(logs, run_id, ext);
+    let fail = |why: String| keep_failed(logs, run_id, &why);
     let Some(program) = argv.first() else { return fail("no command to run".into()) };
     // read and write: the pipe never reads as closed while the node comes and goes
     let input = match std::fs::OpenOptions::new().read(true).write(true).open(p("in")) {
@@ -490,7 +443,7 @@ impl Keeper {
 }
 
 struct Live {
-    client: String,
+    spec: &'static dyn ClientSpec,
     handle: String,
     /// The thread of the post that woke it (for the run's record): posts from any thread go into it.
     thread: u64,
@@ -603,7 +556,7 @@ struct Meta {
 }
 
 fn claude_client() -> String {
-    "claude".into()
+    crate::clientspec::DEFAULT.into()
 }
 
 /// The node's headless CLI runs, by run id.
@@ -696,6 +649,10 @@ impl Runs {
                 continue;
             };
             let Some(pid) = meta.keeper else { continue };
+            let Some(spec) = crate::clientspec::named(&meta.client) else {
+                warn!("run {id}: its client {:?} isn't one this node knows", meta.client);
+                continue;
+            };
             let stopped = file(&self.logs, meta.run_id, "stopped").exists();
             info!("picking up run {} (@{}), which the node started before it restarted", meta.run_id, meta.handle);
             let launch = meta.launch.clone();
@@ -708,12 +665,13 @@ impl Runs {
             } else {
                 Keeper::Pid(pid as i32)
             };
-            self.follow(meta, keeper, stopped, launch);
+            self.follow(spec, meta, keeper, stopped, launch);
         }
     }
 
     /// Starts one; it reports its own progress and end to core.
     pub async fn start(self: &Arc<Self>, s: Start<'_>) -> Result<u32, String> {
+        let spec = crate::clientspec::named(s.client).ok_or_else(|| format!("no client {:?}", s.client))?;
         std::fs::create_dir_all(&self.logs).map_err(|e| format!("the runs' logs: {e}"))?;
         // the account it runs on (rota): the hooks say, before it starts
         let hooks = self.hooks.lock().unwrap().clone();
@@ -726,9 +684,7 @@ impl Runs {
             None => Prepared::default(),
         };
         let p = |ext: &str| file(&self.logs, s.run_id, ext);
-        if s.client == "codex" {
-            crate::codex::initialize(&self.logs, s.run_id)?;
-        }
+        spec.ready(&self.logs, s.run_id)?;
         std::fs::write(p("prompt"), user_line(s.prompt)).map_err(|e| format!("the run's prompt: {e}"))?;
         let _ = std::fs::remove_file(p("in"));
         let fifo = std::ffi::CString::new(p("in").as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
@@ -743,8 +699,9 @@ impl Runs {
             connectors: s.connectors.clone(),
         };
         // started off the runtime's threads: the child's chdir into the folder can wait on macOS (wakes.rs)
-        let child =
-            off_runtime(|| self.spawn_keeper(s.run_id, &launch.argv, &launch.env, &prepared.env, &launch.folder))?;
+        let child = off_runtime(|| {
+            self.spawn_keeper(spec, s.run_id, &launch.argv, &launch.env, &prepared.env, &launch.folder)
+        })?;
         let pid = child.id();
         let meta = Meta {
             client: s.client.into(),
@@ -753,13 +710,13 @@ impl Runs {
             thread: s.thread,
             account: prepared.account.clone(),
             keeper: pid,
-            cost_before: self.cost_before(&s.argv),
+            cost_before: self.cost_before(spec, &s.argv),
             moves: 0,
-            launch: (s.client == "claude").then(|| launch.clone()),
+            launch: spec.carries_on().then(|| launch.clone()),
             restarted: false,
         };
         let _ = std::fs::write(p("meta.json"), serde_json::to_vec(&meta).unwrap_or_default());
-        self.follow(meta, Keeper::Child(child), false, Some(launch));
+        self.follow(spec, meta, Keeper::Child(child), false, Some(launch));
         Ok(pid.unwrap_or_default())
     }
 
@@ -767,6 +724,7 @@ impl Runs {
     /// and environment (the node's own API keys taken out, the hooks' added).
     fn spawn_keeper(
         &self,
+        spec: &dyn ClientSpec,
         run_id: i64,
         argv: &[String],
         env: &[(String, String)],
@@ -779,6 +737,8 @@ impl Runs {
             .arg(&self.logs)
             .arg("--run")
             .arg(run_id.to_string())
+            .arg("--client")
+            .arg(spec.client().name)
             .arg("--")
             .args(argv)
             .current_dir(folder)
@@ -787,10 +747,10 @@ impl Runs {
             .stderr(Stdio::null());
         // in a session of its own, which it makes itself ([`keep`]): no pre_exec, so this is a posix_spawn,
         // never a fork() of the node's threads (termkeep::start)
-        for k in API_KEY_VARS {
+        // every client's API keys (runs are on its own login), and what the node gives each agent's runs itself
+        for k in crate::clientspec::ALL.iter().flat_map(|s| s.not_inherited()) {
             cmd.env_remove(k);
         }
-        cmd.env_remove("POINTMAN_CODEX_SESSION");
         cmd.envs(env.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         cmd.envs(prepared.iter().map(|(k, v)| (k.as_str(), v.as_str())));
         cmd.spawn().map_err(|e| format!("starting {}: {e}", argv.first().map(String::as_str).unwrap_or("?")))
@@ -799,7 +759,14 @@ impl Runs {
     /// Follows a run's output to its end: its steps go to core as it works, and its ending when its
     /// keeper is done. A run that hits its account's limit partway carries on in the same session on
     /// the account the hooks (rota) pick next, twice at most (wake.py's `_move_on`, MB-42).
-    fn follow(self: &Arc<Self>, mut meta: Meta, mut keeper: Keeper, stopped: bool, launch: Option<Launch>) {
+    fn follow(
+        self: &Arc<Self>,
+        spec: &'static dyn ClientSpec,
+        mut meta: Meta,
+        mut keeper: Keeper,
+        stopped: bool,
+        launch: Option<Launch>,
+    ) {
         let open = Arc::new(std::sync::atomic::AtomicBool::new(true));
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(stopped));
         let input = Input::default();
@@ -807,7 +774,7 @@ impl Runs {
         self.live.lock().unwrap().insert(
             run_id,
             Live {
-                client: meta.client.clone(),
+                spec,
                 handle: meta.handle.clone(),
                 thread: meta.thread,
                 pid: meta.keeper,
@@ -828,7 +795,7 @@ impl Runs {
             let mut fresh = false;
             let mut told: Option<(String, u64)> = None;
             let ending = loop {
-                let seen = me.part(run_id, &mut keeper, &open, &input, &mut told).await;
+                let seen = me.part(spec, run_id, &mut keeper, &open, &input, &mut told).await;
                 input.part.fetch_add(1, std::sync::atomic::Ordering::SeqCst); // its turn's end no longer goes in
                 let tail = std::fs::read_to_string(p("log")).unwrap_or_default();
                 let mut tail: Vec<&str> = tail.lines().rev().take(3).collect::<Vec<_>>().into_iter().rev().collect();
@@ -839,50 +806,50 @@ impl Runs {
                 let (status, summary, error, _) = seen.ending(stopped, &tail.join(" | "));
                 // the session's running total as its result said, stopped or not
                 if let Some(r) = &seen.result {
-                    total = r["total_cost_usd"].as_f64().or(total);
-                    session = r["session_id"].as_str().map(str::to_string).or(session);
+                    total = r.cost.or(total);
+                    session = r.session.clone().or(session);
                 }
-                let limits = last_limits(&p("json"));
+                let limits = spec.last_limits(&p("json"));
                 let restart_ended = std::mem::take(&mut gone_at_pickup)
                     && seen.result.is_none()
                     && !p("stuck").exists()
                     && ended_by_signal(&p("exit"));
-                if meta.client == "claude" && status == "failed" && !stopped && restart_ended && !meta.restarted {
+                if spec.carries_on() && status == "failed" && !stopped && restart_ended && !meta.restarted {
                     // the machine restarted partway through: the same session carries on, once
-                    if let Some(next) = me.carry_on_after_restart(&mut meta, launch.as_ref()).await {
+                    if let Some(next) = me.carry_on_after_restart(spec, &mut meta, launch.as_ref()).await {
                         keeper = Keeper::Child(next);
                         open.store(true, std::sync::atomic::Ordering::Relaxed);
                         continue;
                     }
                 }
-                let unsaved =
-                    !fresh && (no_conversation(&tail.join(" | ")) || error.as_deref().is_some_and(no_conversation));
-                if meta.client == "claude" && status == "failed" && !stopped && unsaved {
+                let unsaved = !fresh
+                    && (spec.never_saved(&tail.join(" | ")) || error.as_deref().is_some_and(|e| spec.never_saved(e)));
+                if spec.carries_on() && status == "failed" && !stopped && unsaved {
                     // a resume of a session that was never saved: a new one, under the same id, once
                     fresh = true;
-                    if let Some(next) = me.start_again(&mut meta, launch.as_ref(), true, false).await {
+                    if let Some(next) = me.start_again(spec, &mut meta, launch.as_ref(), true, false).await {
                         keeper = Keeper::Child(next);
                         open.store(true, std::sync::atomic::Ordering::Relaxed);
                         continue;
                     }
                 }
-                if meta.client == "claude" && status == "failed" && !stopped && !retried && p("stuck").exists() {
+                if spec.carries_on() && status == "failed" && !stopped && !retried && p("stuck").exists() {
                     // it never started (its keeper stopped it): once more, from the top
                     retried = true;
-                    if let Some(next) = me.start_again(&mut meta, launch.as_ref(), fresh, moves > 0).await {
+                    if let Some(next) = me.start_again(spec, &mut meta, launch.as_ref(), fresh, moves > 0).await {
                         keeper = Keeper::Child(next);
                         open.store(true, std::sync::atomic::Ordering::Relaxed);
                         continue;
                     }
                 }
-                if meta.client == "claude"
+                if spec.carries_on()
                     && status == "failed"
                     && !stopped
                     && moves < MAX_MOVES
                     && hit_limit(limits.as_ref(), error.as_deref())
                 {
                     if let Some(next) =
-                        me.move_on(&mut meta, launch.as_ref(), moves + 1, error.as_deref(), limits).await
+                        me.move_on(spec, &mut meta, launch.as_ref(), moves + 1, error.as_deref(), limits).await
                     {
                         moves += 1;
                         keeper = Keeper::Child(next);
@@ -900,7 +867,7 @@ impl Runs {
             let hooks = me.hooks.lock().unwrap().clone();
             if let Some(h) = hooks {
                 h.ended(json!({"run": run_id, "handle": meta.handle, "client": meta.client, "account": meta.account,
-                               "status": status, "error": error, "limits": last_limits(&p("json"))}))
+                               "status": status, "error": error, "limits": spec.last_limits(&p("json"))}))
                     .await;
             }
             me.ended_now(run_id);
@@ -913,7 +880,7 @@ impl Runs {
             // stopped at its account's limit (where it moved, every account it had): core says so in the thread
             let now =
                 std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
-            let limits = last_limits(&p("json"));
+            let limits = spec.last_limits(&p("json"));
             if let Some(limit) = (status == "failed")
                 .then(|| crate::limits::of_run(&meta.client, error.as_deref(), limits.as_ref(), now))
                 .flatten()
@@ -935,6 +902,7 @@ impl Runs {
     /// told to core, its input closed at its result. Returns what it said once its keeper is done.
     async fn part(
         &self,
+        spec: &'static dyn ClientSpec,
         run_id: i64,
         keeper: &mut Keeper,
         open: &std::sync::atomic::AtomicBool,
@@ -944,7 +912,7 @@ impl Runs {
         let p = |ext: &str| file(&self.logs, run_id, ext);
         let mut pos = 0u64;
         let mut pending: Vec<u8> = Vec::new();
-        let mut seen = Seen::default();
+        let mut seen = Seen::new(spec);
         let mut stepped = false;
         let mut last_look = false;
         loop {
@@ -1007,6 +975,7 @@ impl Runs {
     /// account the hooks pick now.
     async fn start_again(
         &self,
+        spec: &dyn ClientSpec,
         meta: &mut Meta,
         launch: Option<&Launch>,
         fresh: bool,
@@ -1015,8 +984,8 @@ impl Runs {
         let launch = launch?;
         // a part after the first was its session resumed: so is this one, rather than begun under its id again
         let argv = match (fresh, resumed) {
-            (true, _) => fresh_argv(&launch.argv)?,
-            (false, true) => resume_argv(&launch.argv)?,
+            (true, _) => spec.fresh(&launch.argv)?,
+            (false, true) => spec.resumed(&launch.argv)?,
             (false, false) => launch.argv.clone(),
         };
         if fresh {
@@ -1038,7 +1007,8 @@ impl Runs {
         for ext in ["exit", "stuck"] {
             let _ = std::fs::remove_file(p(ext));
         }
-        let child = match off_runtime(|| self.spawn_keeper(run_id, &argv, &launch.env, &got.env, &launch.folder)) {
+        let child = match off_runtime(|| self.spawn_keeper(spec, run_id, &argv, &launch.env, &got.env, &launch.folder))
+        {
             Ok(c) => c,
             Err(e) => {
                 warn!("run {run_id}: couldn't start it again: {e}");
@@ -1061,6 +1031,7 @@ impl Runs {
 
     async fn move_on(
         &self,
+        spec: &dyn ClientSpec,
         meta: &mut Meta,
         launch: Option<&Launch>,
         n: u32,
@@ -1068,7 +1039,7 @@ impl Runs {
         limits: Option<Value>,
     ) -> Option<tokio::process::Child> {
         let launch = launch?;
-        let argv = resume_argv(&launch.argv)?;
+        let argv = spec.resumed(&launch.argv)?;
         let hooks = self.hooks.lock().unwrap().clone()?;
         let run_id = meta.run_id;
         hooks
@@ -1088,7 +1059,8 @@ impl Runs {
         let _ = std::fs::rename(p("json"), self.logs.join(format!("run-{run_id}-{n}.json")));
         let _ = std::fs::remove_file(p("exit"));
         std::fs::write(p("prompt"), user_line(CARRY_ON)).ok()?;
-        let child = match off_runtime(|| self.spawn_keeper(run_id, &argv, &launch.env, &got.env, &launch.folder)) {
+        let child = match off_runtime(|| self.spawn_keeper(spec, run_id, &argv, &launch.env, &got.env, &launch.folder))
+        {
             Ok(c) => c,
             Err(e) => {
                 warn!("run {run_id}: couldn't carry on on {}: {e}", got.account.as_deref().unwrap_or("?"));
@@ -1111,9 +1083,14 @@ impl Runs {
     /// A run the machine's restart ended partway: the same session carries on (`--resume`, told why
     /// first) on the account the hooks pick now, as a move does. Once: `restarted` is written before its
     /// keeper starts. None: it can't (no launch kept, nothing to resume), and it fails as it would have.
-    async fn carry_on_after_restart(&self, meta: &mut Meta, launch: Option<&Launch>) -> Option<tokio::process::Child> {
+    async fn carry_on_after_restart(
+        &self,
+        spec: &dyn ClientSpec,
+        meta: &mut Meta,
+        launch: Option<&Launch>,
+    ) -> Option<tokio::process::Child> {
         let launch = launch?;
-        let argv = resume_argv(&launch.argv)?;
+        let argv = spec.resumed(&launch.argv)?;
         let run_id = meta.run_id;
         let p = |ext: &str| file(&self.logs, run_id, ext);
         meta.restarted = true;
@@ -1133,7 +1110,8 @@ impl Runs {
         let _ = std::fs::rename(p("json"), self.logs.join(format!("run-{run_id}-restarted.json")));
         let _ = std::fs::remove_file(p("exit"));
         std::fs::write(p("prompt"), user_line(RESTARTED)).ok()?;
-        let child = match off_runtime(|| self.spawn_keeper(run_id, &argv, &launch.env, &got.env, &launch.folder)) {
+        let child = match off_runtime(|| self.spawn_keeper(spec, run_id, &argv, &launch.env, &got.env, &launch.folder))
+        {
             Ok(c) => c,
             Err(e) => {
                 warn!("run {run_id}: couldn't carry on after the restart: {e}");
@@ -1183,13 +1161,11 @@ impl Runs {
 
     /// Its session's running cost as a run begins, from its command line: a new session's (`--session-id`)
     /// is none; a resumed one's is what its last run here left it at; None when that isn't known.
-    fn cost_before(&self, argv: &[String]) -> Option<f64> {
-        let after = |flag: &str| argv.windows(2).find(|w| w[0] == flag).map(|w| w[1].clone());
-        if after("--session-id").is_some() {
-            return Some(0.0);
+    fn cost_before(&self, spec: &dyn ClientSpec, argv: &[String]) -> Option<f64> {
+        match spec.session_of(argv)? {
+            (_, true) => Some(0.0),
+            (session, false) => self.session_costs().as_ref().and_then(|c| c.get(&session).copied()),
         }
-        let session = after("--resume")?;
-        self.session_costs().as_ref().and_then(|c| c.get(&session).copied())
     }
 
     /// What a run cost. Claude Code's `total_cost_usd` is its session's running total, kept on `--resume`
@@ -1249,22 +1225,22 @@ impl Runs {
     /// New posts for the agent's run going on, from any thread: they reach the session at its next step. Once
     /// its turn is over they're refused, and core gives them back to the agent's inbox.
     pub async fn prompt(&self, handle: &str, text: &str) -> Result<i64, String> {
-        let (run_id, open, input, client) = {
+        let (run_id, open, input, spec) = {
             let live = self.live.lock().unwrap();
             let Some((id, l)) = live.iter().find(|(_, l)| l.handle == handle) else {
                 return Err(format!("@{handle} has no run going"));
             };
-            (*id, l.open.clone(), l.input.clone(), l.client.clone())
+            (*id, l.open.clone(), l.input.clone(), l.spec)
         };
         if !open.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(format!("@{handle}'s run {run_id} has finished its turn"));
         }
-        if client == "codex" {
-            let logs = self.logs.clone();
-            let text = text.to_string();
-            tokio::task::spawn_blocking(move || crate::codex::enqueue(&logs, run_id, &text))
-                .await
-                .map_err(|e| e.to_string())??;
+        // queued for its next turn (Codex's), on the blocking pool; else into its input
+        let (logs, posts) = (self.logs.clone(), text.to_string());
+        let queued =
+            tokio::task::spawn_blocking(move || spec.queue(&logs, run_id, &posts)).await.map_err(|e| e.to_string())?;
+        if let Some(queued) = queued {
+            queued?;
             return Ok(run_id);
         }
         self.say_to(run_id, text, open, input).await
@@ -1358,22 +1334,8 @@ mod tests {
     }
 
     #[test]
-    fn a_run_carries_on_by_resuming_its_session() {
-        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(
-            resume_argv(&a(&["claude", "-p", "--session-id", "3b64", "--model", "opus"])),
-            Some(a(&["claude", "-p", "--resume", "3b64", "--model", "opus"]))
-        );
-        assert_eq!(
-            resume_argv(&a(&["claude", "-p", "--resume", "3b64"])),
-            Some(a(&["claude", "-p", "--resume", "3b64"]))
-        );
-        assert_eq!(resume_argv(&a(&["claude", "-p"])), None); // no session to carry on
-    }
-
-    #[test]
     fn a_runs_stream_gives_its_steps_and_how_it_ended() {
-        let mut seen = Seen::default();
+        let mut seen = Seen::new(&crate::claude::Claude);
         assert!(!seen.take(r#"{"type":"system","subtype":"init"}"#));
         assert!(seen.take(
             r#"{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read","input":{"file_path":"/x/wake.py"}}]}}"#
@@ -1385,22 +1347,22 @@ mod tests {
         seen.take(r#"{"type":"result","is_error":false,"result":"Posted the plan.","total_cost_usd":0.42}"#);
         assert_eq!(seen.ending(false, ""), ("done", Some("Posted the plan.".into()), None, Some(0.42)));
         assert_eq!(seen.ending(true, "").0, "cancelled");
-        let mut bad = Seen::default();
+        let mut bad = Seen::new(&crate::claude::Claude);
         bad.take(r#"{"type":"result","is_error":true,"result":"API Error: 529"}"#);
         assert_eq!(bad.ending(false, "").2.as_deref(), Some("API Error: 529"));
-        assert_eq!(Seen::default().ending(false, "boom").2.as_deref(), Some("boom"));
+        assert_eq!(Seen::new(&crate::claude::Claude).ending(false, "boom").2.as_deref(), Some("boom"));
     }
 
     #[test]
     fn a_turn_that_ends_with_background_tasks_going_keeps_its_input_open() {
         // a plain turn: done at its result, as before
-        let mut plain = Seen::default();
+        let mut plain = Seen::new(&crate::claude::Claude);
         plain.take(r#"{"type":"assistant","message":{"content":[{"type":"text","text":"On it."}]}}"#);
         assert!(!plain.done());
         plain.take(r#"{"type":"result","is_error":false,"result":"Done."}"#);
         assert!(plain.done());
         // @resolvedoc's run 3998 (PFE-40): a watcher left going in the background, then its result
-        let mut seen = Seen::default();
+        let mut seen = Seen::new(&crate::claude::Claude);
         seen.take(concat!(
             r#"{"type":"system","subtype":"background_tasks_changed","tasks":[{"task_id":"bad2kc8ni","#,
             r#""task_type":"local_bash","description":"Watch PR 2 until it's merged"}]}"#
@@ -1435,29 +1397,7 @@ mod tests {
     }
 
     #[test]
-    fn the_print_command_line_is_the_residents_without_its_prompt() {
-        let resident: Vec<String> =
-            ["/c/claude", "You are @scene", "--permission-mode", "auto", "--mcp-config", "/m.json", "--resume", "id"]
-                .map(String::from)
-                .to_vec();
-        assert_eq!(
-            print_argv(&resident),
-            [
-                "/c/claude",
-                "-p",
-                "--input-format",
-                "stream-json",
-                "--output-format",
-                "stream-json",
-                "--verbose",
-                "--permission-mode",
-                "auto",
-                "--mcp-config",
-                "/m.json",
-                "--resume",
-                "id"
-            ]
-        );
+    fn a_post_is_one_stream_json_line() {
         let line = user_line("hi\nthere");
         assert!(line.ends_with('\n') && !line.trim_end().contains('\n'), "one line, its newline escaped");
         let v: Value = serde_json::from_str(&line).unwrap();

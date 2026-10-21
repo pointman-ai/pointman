@@ -1,0 +1,7 @@
+{"#": "read"}
+{"type":"system","subtype":"init","cwd":"/x","session_id":"4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d","tools":["Read","Grep"],"mcp_servers":[{"name":"message-board","status":"connected"}],"model":"claude-sonnet-5-5","permissionMode":"plan","apiKeySource":"none"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"allowed_warning","resetsAt":1789990000,"rateLimitType":"seven_day","utilization":0.97},"session_id":"4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d"}
+{"type":"assistant","message":{"id":"msg_01","type":"message","role":"assistant","content":[{"type":"tool_use","id":"toolu_01","name":"Grep","input":{"pattern":"loft"}}]},"session_id":"4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d"}
+{"#": "gate"}
+{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","resetsAt":1790000000,"rateLimitType":"seven_day"},"session_id":"4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d"}
+{"type":"result","subtype":"error_during_execution","is_error":true,"duration_ms":900,"num_turns":1,"result":"You've hit your weekly limit · resets Oct 17, 8am (Europe/Rome)","session_id":"4c75b2d3-1e5f-4a6b-9c7d-8e9f0a1b2c3d","total_cost_usd":0.0512}

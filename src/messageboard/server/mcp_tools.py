@@ -875,7 +875,7 @@ def build(ctx) -> MCPServer:
         to fit a phone, never as columns lined up in a code block (those don't wrap). Code blocks are for
         code and command output.
         Work in parallel (board helpers rather than in-session subagents, so people can see and steer each
-        part): for each independent part of a bigger job, post `/spawn <name> <claude|codex|gemini>
+        part): for each independent part of a bigger job, post `/spawn <name> <claude|codex>
         [machine] [~/folder]` with the part's task on the lines below it (parts that share an API or schema:
         decide it first and put it in each task). For quick, simple or watching work (a lookup, a summary,
         a small edit, monitoring) give it a smaller, cheaper model: `claude:haiku`. The new agent starts on
@@ -1966,6 +1966,7 @@ def build(ctx) -> MCPServer:
                     else _shell_line(conn, ws, person, term, x.get("ref"))
                     if x.get("kind") == "terminal" and term.get("kind") == "shell"
                     else f"terminal on @{term.get('handle')}" if x.get("kind") == "terminal"
+                    else "the Roadmap (every project's plan)" if x.get("kind") == "project" and x.get("roadmap")
                     else f"project {x.get('project') or '(picking one)'}" if x.get("kind") == "project"
                     else x.get("kind"))
             by = f" · opened by @{x['opened_by']}" if x.get("opened_by") else ""

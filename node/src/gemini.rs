@@ -1,0 +1,46 @@
+//! Gemini CLI, as a client the node knows (clientspec.rs): installed from npm with the node's own Node.js, and
+//! checked by health, but its agents don't run on nodes yet.
+
+use std::path::Path;
+
+use crate::clients::{Client, Source};
+use crate::clientspec::{Check, ClientSpec, CommandLine, Event, McpVia, Session, SignIn};
+
+pub static CLIENT: Client =
+    Client { name: "gemini", npm: "@google/gemini-cli", label: "Gemini CLI", source: Source::Npm };
+
+pub struct Gemini;
+
+impl ClientSpec for Gemini {
+    fn client(&self) -> &'static Client {
+        &CLIENT
+    }
+
+    fn sign_in(&self) -> SignIn {
+        SignIn { how: "gemini", check: Check::None }
+    }
+
+    fn not_inherited(&self) -> &'static [&'static str] {
+        &["GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_GENAI_USE_VERTEXAI"]
+    }
+
+    fn runs(&self) -> bool {
+        false
+    }
+
+    fn mcp(&self) -> McpVia {
+        McpVia::None
+    }
+
+    fn command(&self, _: &Session<'_>) -> Result<CommandLine, String> {
+        Err(format!("{} agents don't run on nodes yet", CLIENT.label))
+    }
+
+    fn keep(&self, logs: &Path, run: i64, _: &[String]) -> i32 {
+        crate::runs::keep_failed(logs, run, &format!("{} agents don't run on nodes yet", CLIENT.label))
+    }
+
+    fn events(&self, _: &str) -> Vec<Event> {
+        Vec::new()
+    }
+}

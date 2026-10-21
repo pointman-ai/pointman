@@ -71,7 +71,7 @@ use it (James, thread 649 [15747]).
 | Keep a folder published into a thread | `pointman push renders/ --thread 812 --watch` |
 | Deliver a render into an agent's inbox, node to node | `pointman push C0028.mov --to @editor --into renders --thread 812` |
 | Add an extension | `pointman add rota` |
-| Let agents run on Codex CLI (or Claude Code, Gemini CLI) | `pointman add codex` |
+| Let agents run on Codex CLI (or Claude Code) | `pointman add codex` |
 | Bring everything up to date | `pointman upgrade` |
 | See what's installed | `pointman list` |
 | Start an agent, or bring one back | `pointman spawn scene` |
@@ -461,10 +461,10 @@ pointman spawn thumbs                                            # a despawned o
 pointman despawn thumbs                                          # no more sessions; its posts stay
 ```
 
-A new agent says what it runs (`claude`, `codex` or `gemini`) or `--profile`, the agent profile it's from (AP1;
-a flag since thread 7431 [13557]: the profile's client and model, unless you name others), which node (this one by
-default) and its folder (default `~/agents/<name>`). One brought back keeps its own type, machine
-and folder unless you name others. When the agent runs on this machine, `spawn` then opens Claude Code as
+A new agent says what it runs (`claude` or `codex`; `gemini` comes with the ACP host, AGC-35) or `--profile`, the
+agent profile it's from (AP1; a flag since thread 7431 [13557]: the profile's client and model, unless you name
+others), which node (this one by default) and its folder (default `~/agents/<name>`). One brought back keeps its
+own type, machine and folder unless you name others. When the agent runs on this machine, `spawn` then opens Claude Code as
 that agent in your terminal, with the MCP servers its runs get here: the workspace's granted it, from core
 (`pointman list`), never your own Claude Code config's. One spawned from a profile also gets its persona,
 skills and rules, from the profile core names (`GET /v1/node/agents/{handle}`). The workspace's notes for the

@@ -14,7 +14,96 @@ use std::sync::{
 
 use serde_json::{json, Map, Value};
 
+use crate::clients::{Client, Source};
+use crate::clientspec::{Check, ClientSpec, CommandLine, Event, McpVia, Outcome, Session, SignIn};
 use crate::wakes::{self, Wake};
+
+pub static CLIENT: Client = Client { name: "codex", npm: "@openai/codex", label: "Codex CLI", source: Source::Release };
+
+/// Codex CLI, as a client the node runs agents on (clientspec.rs): OpenAI's release binary, a run per wake as
+/// `codex exec --json` with its own home per agent ([`setup`]), posts queued for the same thread resumed ([`keep`]).
+pub struct Codex;
+
+/// The env a Codex run carries for its keeper: the Pointman session its thread is kept under.
+const SESSION: &str = "POINTMAN_CODEX_SESSION";
+
+impl ClientSpec for Codex {
+    fn client(&self) -> &'static Client {
+        &CLIENT
+    }
+
+    fn sign_in(&self) -> SignIn {
+        SignIn { how: "codex login", check: Check::Exit(&["login", "status"]) }
+    }
+
+    fn not_inherited(&self) -> &'static [&'static str] {
+        &["OPENAI_API_KEY", "CODEX_API_KEY", SESSION]
+    }
+
+    fn mcp(&self) -> McpVia {
+        McpVia::Home
+    }
+
+    fn command(&self, s: &Session<'_>) -> Result<CommandLine, String> {
+        let (argv, env) = setup(s.bin, s.state_dir, s.wake, s.servers)?;
+        Ok(CommandLine { argv, env })
+    }
+
+    fn ready(&self, logs: &Path, run: i64) -> Result<(), String> {
+        initialize(logs, run)
+    }
+
+    fn queue(&self, logs: &Path, run: i64, text: &str) -> Option<Result<(), String>> {
+        Some(enqueue(logs, run, text))
+    }
+
+    fn keep(&self, logs: &Path, run: i64, argv: &[String]) -> i32 {
+        keep(logs, run, argv)
+    }
+
+    /// `codex exec --json`'s events, and the result its keeper writes after them.
+    fn events(&self, line: &str) -> Vec<Event> {
+        let Ok(v) = serde_json::from_str::<Value>(line) else { return Vec::new() };
+        let item = &v["item"];
+        let event = match (v["type"].as_str(), item["type"].as_str()) {
+            (Some("thread.started"), _) => Event::Started { session: v["thread_id"].as_str().map(str::to_string) },
+            (Some("item.started"), Some("command_execution")) => {
+                step(item["command"].as_str().unwrap_or("Running a command"))
+            }
+            (Some("item.started"), Some("mcp_tool_call")) => {
+                let server = item["server"].as_str().unwrap_or_default();
+                let tool = item["tool"].as_str().unwrap_or_default();
+                step(&crate::runs::step_text(&json!({"name": format!("mcp__{server}__{tool}"), "input": {}})))
+            }
+            (Some("item.started"), Some("web_search")) => step("Looking something up online"),
+            (Some("item.completed"), Some("file_change")) => step("Editing files"),
+            (Some("item.completed"), Some("agent_message")) => {
+                Event::Message { text: item["text"].as_str().unwrap_or_default().into() }
+            }
+            (Some("turn.completed"), _) => Event::Turn { failed: None },
+            (Some("turn.failed"), _) => {
+                Event::Turn { failed: Some(v["error"]["message"].as_str().unwrap_or("Codex turn failed").to_string()) }
+            }
+            (Some("result"), _) => Event::Result(Outcome::of(&v)),
+            // `error` also reports transient retries; only turn.failed or an unsuccessful exit fails a turn
+            _ => return Vec::new(),
+        };
+        vec![event]
+    }
+
+    fn agent_home(&self, state: &Path, handle: &str) -> Option<PathBuf> {
+        Some(state.join("codex").join(handle))
+    }
+
+    fn home_secrets(&self) -> &'static [&'static str] {
+        &["config.toml"]
+    }
+}
+
+/// A step in Codex's words, as many of them as core takes.
+fn step(what: &str) -> Event {
+    Event::ToolUse { activity: Some(what.chars().take(300).collect()) }
+}
 
 fn private_write(path: &Path, text: &str) -> Result<(), String> {
     let mut f = std::fs::OpenOptions::new()
@@ -36,7 +125,7 @@ pub type Run = (Vec<String>, Vec<(String, String)>);
 /// MCP servers are imported only for `mcp = all`; the agent's Pointman server always replaces them. `bin`: the
 /// codex its wake found (clients.rs).
 pub fn setup(bin: &Path, state: &Path, wake: &Wake, servers: &Value) -> Result<Run, String> {
-    let home = state.join("codex").join(&wake.handle);
+    let home = Codex.agent_home(state, &wake.handle).ok_or("no Codex home")?;
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(&home).map_err(|e| e.to_string())?;
     std::fs::set_permissions(&home, std::fs::Permissions::from_mode(0o700)).map_err(|e| e.to_string())?;
     let source =
@@ -94,10 +183,7 @@ pub fn setup(bin: &Path, state: &Path, wake: &Wake, servers: &Value) -> Result<R
     argv.push("-".into());
     Ok((
         argv,
-        vec![
-            ("CODEX_HOME".into(), home.to_string_lossy().into_owned()),
-            ("POINTMAN_CODEX_SESSION".into(), wake.session_id.clone()),
-        ],
+        vec![("CODEX_HOME".into(), home.to_string_lossy().into_owned()), (SESSION.into(), wake.session_id.clone())],
     ))
 }
 
@@ -262,24 +348,17 @@ fn run_turns(logs: &Path, run: i64, argv: &[String]) -> Result<String, String> {
             let line = line.map_err(|e| e.to_string())?;
             spoke.store(true, Ordering::Relaxed);
             writeln!(out, "{line}").map_err(|e| e.to_string())?;
-            let Ok(event) = serde_json::from_str::<Value>(&line) else { continue };
-            match event["type"].as_str() {
-                Some("thread.started") => {
-                    if let Some(id) = event["thread_id"].as_str().filter(|id| wakes::valid_uuid(id)) {
-                        private_write(&saved, id)?;
-                        thread = Some(id.into());
+            for event in Codex.events(&line) {
+                match event {
+                    Event::Started { session: Some(id) } if wakes::valid_uuid(&id) => {
+                        private_write(&saved, &id)?;
+                        thread = Some(id);
                     }
+                    Event::Message { text } => summary = text,
+                    Event::Turn { failed: None } => completed = true,
+                    Event::Turn { failed } => failure = failed,
+                    _ => {}
                 }
-                Some("item.completed") if event["item"]["type"] == "agent_message" => {
-                    summary = event["item"]["text"].as_str().unwrap_or_default().into();
-                }
-                Some("turn.completed") => completed = true,
-                Some("turn.failed") => {
-                    failure = Some(event["error"]["message"].as_str().unwrap_or("Codex turn failed").to_string())
-                }
-                // `error` also reports transient retries; only turn.failed or an unsuccessful exit
-                // makes the run fail.
-                _ => {}
             }
         }
         let status = child.wait().map_err(|e| e.to_string())?;
@@ -299,5 +378,47 @@ fn run_turns(logs: &Path, run: i64, argv: &[String]) -> Result<String, String> {
             Some(_) => return Err("Codex didn't report a thread ID; queued posts could not be resumed".into()),
             None => return Ok(summary),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn its_stream_as_events() {
+        let e = |line: &str| Codex.events(line);
+        assert_eq!(
+            e(r#"{"type":"thread.started","thread_id":"11111111-2222-3333-4444-555555555555"}"#),
+            [Event::Started { session: Some("11111111-2222-3333-4444-555555555555".into()) }]
+        );
+        assert_eq!(
+            e(r#"{"type":"item.started","item":{"type":"command_execution","command":"ls"}}"#),
+            [Event::ToolUse { activity: Some("ls".into()) }]
+        );
+        assert_eq!(
+            e(r#"{"type":"item.started","item":{"type":"mcp_tool_call","server":"pointman","tool":"react"}}"#),
+            [Event::ToolUse { activity: Some("Reacting to a post".into()) }]
+        );
+        let long = format!(
+            r#"{{"type":"item.started","item":{{"type":"command_execution","command":"{}"}}}}"#,
+            "x".repeat(400)
+        );
+        assert_eq!(e(&long), [Event::ToolUse { activity: Some("x".repeat(300)) }]);
+        assert_eq!(e(r#"{"type":"item.started","item":{"type":"todo_list"}}"#), []);
+        assert_eq!(
+            e(r#"{"type":"item.completed","item":{"type":"agent_message","text":"Done."}}"#),
+            [Event::Message { text: "Done.".into() }]
+        );
+        assert_eq!(e(r#"{"type":"turn.completed"}"#), [Event::Turn { failed: None }]);
+        assert_eq!(
+            e(r#"{"type":"turn.failed","error":{}}"#),
+            [Event::Turn { failed: Some("Codex turn failed".into()) }]
+        );
+        assert_eq!(e(r#"{"type":"error","message":"Reconnecting... 1/5"}"#), []);
+        assert_eq!(
+            e(r#"{"type":"result","is_error":true,"result":"no thread"}"#),
+            [Event::Result(Outcome { error: true, text: "no thread".into(), cost: None, session: None })]
+        );
     }
 }

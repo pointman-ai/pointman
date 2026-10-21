@@ -79,7 +79,7 @@ pub async fn ready(within: Duration) {
 /// listening, and nothing for a client other than Claude Code.
 pub fn env(client: &str, handle: &str) -> Vec<(String, String)> {
     match ON.get() {
-        Some(on) if client == "claude" => on.env(handle),
+        Some(on) if crate::clientspec::named(client).is_some_and(|s| s.telemetry()) => on.env(handle),
         _ => Vec::new(),
     }
 }

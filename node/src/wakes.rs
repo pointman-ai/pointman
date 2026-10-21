@@ -49,6 +49,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use tracing::{debug, info, warn};
 
+use crate::claude;
+use crate::clientspec::McpVia;
 use crate::config;
 use crate::jobs::{self, Outcome};
 use crate::proto::Command;
@@ -427,7 +429,7 @@ pub fn parse_wake(p: &Value) -> Result<Wake, String> {
     }
     let thread = p.get("thread").and_then(Value::as_u64).ok_or("no thread")?;
     let folder = str_field(p, "folder").filter(|f| !f.is_empty()).ok_or("no folder")?.to_string();
-    let client = str_field(p, "client").unwrap_or("claude").to_string();
+    let client = str_field(p, "client").unwrap_or(crate::clientspec::DEFAULT).to_string();
     let model = match p.get("model") {
         None | Some(Value::Null) => None,
         Some(Value::String(m)) if valid_model(m) => Some(m.clone()),
@@ -802,7 +804,7 @@ pub fn argv(
 
 /// This machine's `claude` (wake.py's `find_claude`): the person's own, else the node's copy (clients.rs).
 pub fn find_claude() -> Option<PathBuf> {
-    crate::clients::Search::here(None).find("claude")
+    crate::clients::Search::here(None).find(claude::CLIENT.name)
 }
 
 // ------------------------------------------------------------------------------- runs
@@ -998,6 +1000,8 @@ struct Configured {
     argv: Vec<String>,
     env: Vec<(String, String)>,
     servers: Vec<String>,
+    /// Its client's.
+    spec: &'static dyn crate::clientspec::ClientSpec,
 }
 
 /// A Claude Code session moved into the node (`pointman agents move`, MB-418): the agent, the folder it
@@ -1044,7 +1048,7 @@ impl MoveSpec {
             handle: self.handle.clone(),
             thread: 0,
             folder: self.folder.clone(),
-            client: "claude".into(),
+            client: claude::CLIENT.name.into(),
             model: self.model.clone(),
             mcp,
             permission_mode: "auto".into(),
@@ -1573,29 +1577,27 @@ impl Waker {
         // 8 Oct macOS's sandboxd hung, a `canonicalize` here waited 5 hours on it, and the node (then one
         // thread) stopped whole (thread 5179 [5323]); now only this wake waits
         let configuring = std::time::Instant::now();
-        let (wake, folder, argv, run_env) = crate::runs::off_runtime(|| -> Result<_, String> {
-            let mut wake = wake;
-            // Codex exec runs a turn at a time; core may still mark its registry entry resident.
-            if wake.client == "codex" {
-                wake.resident = false;
-            }
+        let (wake, folder, argv, run_env, spec) = crate::runs::off_runtime(|| -> Result<_, String> {
             let c = self.configure(wake, true, false)?;
-            Ok((c.wake, c.folder, c.argv, c.env))
+            Ok((c.wake, c.folder, c.argv, c.env, c.spec))
         })?;
         let configured = configuring.elapsed();
         // never one conversation in two processes: one another Claude Code process here has open (a session
         // outside the node, or one whose move didn't end it) is woken once that's ended
-        if wake.resume && wake.client == "claude" && !self.open_here(&wake.handle).await {
-            let (dir, id) = (crate::moves::claude_dir(), wake.session_id.clone());
-            if let Some(pid) = crate::runs::off_runtime(|| crate::moves::running(&dir, &id)) {
-                return Err(format!(
-                    "@{}'s conversation is open in another Claude Code process here (pid {pid}): it's woken here \
-                     once that's ended",
-                    wake.handle
-                ));
+        if wake.resume {
+            let id = wake.session_id.clone();
+            if let Some(pid) = crate::runs::off_runtime(|| spec.open_elsewhere(&id)) {
+                if !self.open_here(&wake.handle).await {
+                    return Err(format!(
+                        "@{}'s conversation is open in another {} process here (pid {pid}): it's woken here once \
+                         that's ended",
+                        wake.handle,
+                        spec.client().label
+                    ));
+                }
             }
         }
-        if let (Some(status), "claude") = (self.status.get(), wake.client.as_str()) {
+        if let (Some(status), true) = (self.status.get(), spec.hooks()) {
             // its hooks report as this session id from its first moment
             status.expect(&wake.session_id, &wake.handle, wake.resident);
         }
@@ -1622,7 +1624,7 @@ impl Waker {
                         .cloned()
                         .collect(),
                     model: wake.model.clone(),
-                    argv: if wake.client == "codex" { argv } else { crate::runs::print_argv(&argv) },
+                    argv: spec.run_argv(argv),
                     env,
                     folder: &folder,
                     prompt: &wake.prompt,
@@ -1725,7 +1727,7 @@ impl Waker {
             ));
         }
         self.started(&wake.handle, &wake.session_id, &wake.client, wake.thread);
-        if launched.client == "claude" {
+        if spec.resident() {
             self.launched.lock().unwrap().insert(wake.handle.clone(), launched);
         }
         self.track(wake.run_id, &wake.handle, state == "working" || state == "blocked");
@@ -1751,6 +1753,11 @@ impl Waker {
         // any client it has installed (clients.rs): the one the node was given, the person's own, or the node's copy,
         // installed first when the machine hasn't got it
         let (cli, _) = crate::clients::ensure(&self.opts.clients, &wake.client, &self.opts.relay.machine)?;
+        let spec = crate::clientspec::named(&wake.client).ok_or_else(|| format!("no client {:?}", wake.client))?;
+        if !spec.resident() {
+            // a run a turn at a time (Codex exec's), whatever core's registry entry says
+            wake.resident = false;
+        }
         allow.apply_to(&mut wake)?;
         // its profile's persona first (AP1, MB-399): the agent's own, so only its runs get it, and its rules; the run
         // goes ahead without one this node lacks
@@ -1799,18 +1806,22 @@ impl Waker {
         let (config, kept) = self.session_config(&wake, &folder, &token, local);
         let servers: Vec<String> =
             config["mcpServers"].as_object().map(|m| m.keys().cloned().collect()).unwrap_or_default();
-        if wake.client == "codex" {
-            let (argv, env) = crate::codex::setup(&cli, &self.opts.state_dir, &wake, &config["mcpServers"])?;
-            return Ok(Configured { wake, folder, argv, env, servers });
-        }
-        let file = if write {
-            write_mcp_config(&mcp_dir(&self.opts.state_dir), &wake.handle, &config)?
-        } else {
-            mcp_dir(&self.opts.state_dir).join(format!("{}.json", wake.handle))
+        // its MCP servers in the node's config file for it, or in its own home, which its spec writes
+        let file = match spec.mcp() {
+            McpVia::File if write => Some(write_mcp_config(&mcp_dir(&self.opts.state_dir), &wake.handle, &config)?),
+            McpVia::File => Some(mcp_dir(&self.opts.state_dir).join(format!("{}.json", wake.handle))),
+            McpVia::Home | McpVia::None => None,
         };
-        let (settings, strict) = self.session_flags(&wake, &config, &folder, &cli, kept);
-        let argv = argv(&cli, &wake, &file, Some(&settings), wake.resident, strict);
-        Ok(Configured { wake, folder, argv, env: Vec::new(), servers })
+        let flags = spec.hooks().then(|| self.session_flags(&wake, &config, &folder, &cli, kept));
+        let line = spec.command(&crate::clientspec::Session {
+            wake: &wake,
+            bin: &cli,
+            state_dir: &self.opts.state_dir,
+            servers: &config["mcpServers"],
+            mcp_file: file.as_deref(),
+            settings: flags.as_ref().map(|(settings, strict)| (settings, *strict)),
+        })?;
+        Ok(Configured { wake, folder, argv: line.argv, env: line.env, servers, spec })
     }
 
     /// A session's MCP config: the board through the relay as the agent and (for `mcp = "board"`) the project's own
@@ -2136,7 +2147,7 @@ impl Waker {
             folder: c.folder.to_string_lossy().into_owned(),
             label: sessions::session_label(&spec.handle),
             env: base.clone(),
-            client: "claude".into(),
+            client: claude::CLIENT.name.into(),
             model: c.wake.model.clone(),
             connectors: c.wake.mcp_servers.iter().filter(|g| crate::connectors::is_connector(g)).cloned().collect(),
             account: None,
@@ -2149,7 +2160,7 @@ impl Waker {
         };
         // the account it runs on (rota), as a wake's, and Claude Code's telemetry (otlp.rs)
         let mut env = base;
-        env.extend(crate::otlp::env("claude", &spec.handle));
+        env.extend(crate::otlp::env(claude::CLIENT.name, &spec.handle));
         let mut info = launched.info();
         if let Some(w) = first {
             info["run"] = json!(w.run_id);
@@ -2325,7 +2336,7 @@ impl Waker {
                 }
                 continue;
             }
-            let info = json!({"handle": v.handle, "client": "claude"});
+            let info = json!({"handle": v.handle, "client": claude::CLIENT.name});
             let Some(prepared) = self.runs.prepare(info).await else { return };
             if let Some(to) = move_to(None, prepared.account.as_deref()) {
                 if let Some(on) = self.in_background(&v.pane).await {
@@ -2691,7 +2702,7 @@ impl Waker {
                 let limit = (status == "done")
                     .then(|| self.status.get()?.limit_of(&r.handle))
                     .flatten()
-                    .and_then(|said| crate::limits::of_run("claude", Some(&said), None, now() as i64));
+                    .and_then(|said| crate::limits::of_run(claude::CLIENT.name, Some(&said), None, now() as i64));
                 if let Some(l) = &limit {
                     (status, error) = ("failed", Some(l.message.clone()));
                 }

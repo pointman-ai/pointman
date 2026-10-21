@@ -259,7 +259,8 @@ def test_later_releases_of_public_repos_are_polled(m):
     # the defaults every workspace has from pointman-ai's repos (thread 9921 [12842]) are polled too: the index lists
     # each at its newest, so GitHub isn't asked
     defaults = {i: e for i, e in catalogue(m.c, m.james).items() if e["source"]["repo"].startswith("pointman-ai/")}
-    assert set(defaults) == set(extension_releases.DEFAULTS.split(","))
+    # and gemini, which a workspace made before it left the defaults keeps (AGC-21, thread 16144), as live ones do
+    assert set(defaults) == set(extension_releases.DEFAULTS.split(",")) | {"gemini"}
     for e in defaults.values():
         m.index.list(e["source"]["repo"], "official", e["version"])
     assert m.add("acme/pointman-tickets").status_code == 201               # listed: the index has its newest

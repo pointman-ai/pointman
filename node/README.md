@@ -269,6 +269,14 @@ The node's half of PRD step 2 (docs/dev/sessions.md, "Next: core wakes resident 
   `pm add <client> --nodes <machine>`. The node tells core which it has in its hello and updates
   (`clients`), so core refuses those spawns and wakes itself. An old `clients = [...]` does nothing,
   and the node's log and `pointman allow` say so.
+- **Each client is its spec** (AGC-16, `src/clientspec.rs`): Claude Code's (`src/claude.rs`), Codex CLI's
+  (`src/codex.rs`) and Gemini CLI's (`src/gemini.rs`) say where the node gets it, its sign-in check, its
+  command line and environment, what its stream says as common events (started, tool use, message, limit,
+  result and cost), how its session resumes, how MCP servers reach it (the node's config file, or its own
+  home) and what it can do (resident sessions, hooks, telemetry, carrying on after a failure). Nothing
+  else asks which client it is; a new one is its spec and a line in `clientspec::ALL`.
+  `tests/client_goldens.rs` pins each client's command line, environment, MCP config and input, and the
+  steps and end the node makes of recorded streams (`POINTMAN_GOLDEN_UPDATE=1` writes them again).
 - **argv is built here, from checked fields only**, as `wake.py`'s `start()` builds it for claude.
   Any field that doesn't pass refuses the whole wake, so a refused flag never reaches argv.
   - This node's `claude`, then the prompt, always first. `--mcp-config` takes several values, and a

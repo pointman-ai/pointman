@@ -321,9 +321,9 @@ it's heading the right way. A run that's done nothing for 30 min (`stuck`), or w
 
 **The agent registry** (`agent_registry.py`, PRD step 2): each agent's settings in core, where
 the apps show and edit them: the machine whose node runs it, its folder there, its client
-(`claude`, `codex`, `gemini`), model, MCP mode, whether it's resident, limits, the behaviours
-switched on for it ([behaviors.md](behaviors.md)), and the claude.ai connectors it's been granted
-(`mcp_servers`), which go to its node with each run it starts.
+(`claude` or `codex`; `gemini` comes with the ACP host, AGC-35), model, MCP mode, whether it's
+resident, limits, the behaviours switched on for it ([behaviors.md](behaviors.md)), and the claude.ai
+connectors it's been granted (`mcp_servers`), which go to its node with each run it starts.
 - **The workspace's MCP servers** (`mcp_servers.py`; extensions of kind `mcp`, `PUT/DELETE
   /v1/workspaces/{ws}/extensions/{name}`, granted with `…/agents/{handle}`; James, threads 9927 [10559] and 10562
   [10780]): the only place an agent's servers come from besides the board, its node's extensions and its

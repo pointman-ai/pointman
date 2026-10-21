@@ -47,7 +47,7 @@ pub enum Source {
 }
 
 /// A coding client: its name (the agent type, and its program's), npm's package for it (its version's source for
-/// health and the catalogue), what it's called and where the node gets it.
+/// health and the catalogue), what it's called and where the node gets it. Each is its spec's (clientspec.rs).
 pub struct Client {
     pub name: &'static str,
     pub npm: &'static str,
@@ -55,16 +55,25 @@ pub struct Client {
     pub source: Source,
 }
 
-/// Every client a node can have (each workspace's catalogue has one entry each, from pointman-ai/pointman-<name>;
-/// tests/fixtures/extensions has a copy).
-pub const CLIENTS: [Client; 3] = [
-    Client { name: "claude", npm: "@anthropic-ai/claude-code", label: "Claude Code", source: Source::Native },
-    Client { name: "codex", npm: "@openai/codex", label: "Codex CLI", source: Source::Release },
-    Client { name: "gemini", npm: "@google/gemini-cli", label: "Gemini CLI", source: Source::Npm },
-];
+/// Every client a node can have, by its spec (clientspec.rs; each workspace's catalogue has one entry each, from
+/// pointman-ai/pointman-<name>; tests/fixtures/extensions has a copy).
+pub fn all() -> impl Iterator<Item = &'static Client> {
+    crate::clientspec::ALL.iter().map(|s| s.client())
+}
 
-/// The clients a node runs agents on (wakes.rs, codex.rs): Gemini CLI's agents don't run on nodes yet.
-pub const RUNS: [&str; 2] = ["claude", "codex"];
+/// The clients a node runs agents on, as their specs say (Gemini CLI's agents don't run on nodes yet).
+pub fn runs() -> Vec<&'static str> {
+    crate::clientspec::ALL.iter().filter(|s| s.runs()).map(|s| s.client().name).collect()
+}
+
+/// Every client's name, said: "claude, codex or gemini".
+fn names_said() -> String {
+    let names: Vec<&str> = all().map(|c| c.name).collect();
+    match names.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} or {last}", rest.join(", ")),
+        _ => names.join(""),
+    }
+}
 
 /// The kind in the node's hello that says a spawn or wake for a client it hasn't got installs it first ([`ensure`]):
 /// no job of its own (as `agent.profile`).
@@ -88,7 +97,7 @@ const VERSION: &str = "version";
 const NATIVE: &str = "native";
 
 pub fn named(name: &str) -> Option<&'static Client> {
-    CLIENTS.iter().find(|c| c.name == name)
+    crate::clientspec::named(name).map(|s| s.client())
 }
 
 /// What a client is called: Codex CLI. Anything else as it is.
@@ -226,7 +235,7 @@ impl Search {
     /// The clients the node has its own copy of, by name.
     pub fn ours_here(&self) -> Vec<&'static str> {
         let has = |c: &Client| self.ours(c.name).is_file() || (c.source == Source::Native && self.native_ours());
-        CLIENTS.iter().filter(|c| has(c)).map(|c| c.name).collect()
+        all().filter(|c| has(c)).map(|c| c.name).collect()
     }
 
     /// Only programs in `dir` (`--health-tools`, tests): no PATH, no usual places, and the node's copies in
@@ -258,21 +267,17 @@ impl Search {
     }
 
     /// Whether the node ran Claude's own installer here (its mark), and its native build is still there.
-    fn native_ours(&self) -> bool {
+    pub fn native_ours(&self) -> bool {
         self.dir.join("claude").join(NATIVE).is_file() && self.native_link().is_file()
     }
 
-    /// A client's program here: the one the node was given, the person's own, else the node's copy.
+    /// A client's program here: the one the node was given, the person's own (and where else its spec says), else
+    /// the node's copy.
     pub fn find(&self, name: &str) -> Option<PathBuf> {
-        let given = if name == "claude" { self.claude.clone() } else { None };
-        let mut places: Vec<PathBuf> = given.into_iter().collect();
+        let spec = crate::clientspec::named(name);
+        let mut places: Vec<PathBuf> = spec.and_then(|s| s.given(self)).into_iter().collect();
         places.extend(self.path.iter().chain(&self.usual).map(|d| d.join(name)));
-        if name == "claude" {
-            if self.native_ours() {
-                places.push(self.native_link()); // the native build the node installed, whatever PATH is
-            }
-            places.push(self.home.join(".claude/local/claude")); // Claude's own installer, before it moved
-        }
+        places.extend(spec.map(|s| s.also_at(self)).unwrap_or_default());
         places.push(self.ours(name));
         places.into_iter().find(|p| p.is_file())
     }
@@ -301,8 +306,7 @@ pub struct Installed {
 
 /// Every client this machine has.
 pub fn installed(search: &Search) -> Vec<Installed> {
-    CLIENTS
-        .iter()
+    all()
         .filter_map(|c| {
             let path = search.find(c.name)?;
             let (how, version) = if search.is_ours(&path) {
@@ -346,8 +350,9 @@ fn tilde(p: &Path, home: &Path) -> String {
 
 /// Whether a client a wake or spawn asks for runs here: one the node runs agents on, installed. Its program.
 pub fn check(search: &Search, name: &str, machine: &str) -> Result<PathBuf, String> {
-    if !RUNS.contains(&name) {
-        return Err(format!("{} agents don't run on nodes yet: they run {}", label(name), RUNS.join(", ")));
+    let runs = runs();
+    if !runs.contains(&name) {
+        return Err(format!("{} agents don't run on nodes yet: they run {}", label(name), runs.join(", ")));
     }
     search
         .find(name)
@@ -360,10 +365,10 @@ pub fn check(search: &Search, name: &str, machine: &str) -> Result<PathBuf, Stri
 pub fn ensure(search: &Search, name: &str, machine: &str) -> Result<(PathBuf, Option<String>), String> {
     match check(search, name, machine) {
         Ok(p) => return Ok((p, None)),
-        Err(e) if !RUNS.contains(&name) => return Err(e),
+        Err(e) if !runs().contains(&name) => return Err(e),
         Err(_) => {}
     }
-    let c = named(name).ok_or_else(|| format!("no client {name:?}: claude, codex or gemini"))?;
+    let c = named(name).ok_or_else(|| format!("no client {name:?}: {}", names_said()))?;
     let _one = Lock::take(&search.dir, name)?;
     if let Some(p) = search.find(name) {
         return Ok((p, None));
@@ -443,7 +448,7 @@ fn said(c: &Client, machine: &str, before: Option<String>, after: Option<String>
 /// `pm add <client>` on this machine, or core's `extension.install` of one: the node's own copy, the newest from its
 /// vendor, unless the person has one of their own, which is left as it is. Installed again, it's updated. What to say.
 pub fn install(search: &Search, name: &str, machine: &str) -> Result<String, String> {
-    let c = named(name).ok_or_else(|| format!("no client {name:?}: claude, codex or gemini"))?;
+    let c = named(name).ok_or_else(|| format!("no client {name:?}: {}", names_said()))?;
     let _one = Lock::take(&search.dir, name)?;
     install_locked(search, c, machine)
 }
@@ -617,7 +622,7 @@ fn npm(search: &Search, c: &Client, machine: &str) -> Result<String, String> {
 /// `pm upgrade` of the node's own copy: its vendor's newest. One the person installed is theirs to update. What to
 /// say.
 pub fn upgrade(search: &Search, name: &str, machine: &str) -> Result<String, String> {
-    let c = named(name).ok_or_else(|| format!("no client {name:?}: claude, codex or gemini"))?;
+    let c = named(name).ok_or_else(|| format!("no client {name:?}: {}", names_said()))?;
     match search.find(name) {
         Some(p) if search.is_ours(&p) => install(search, name, machine),
         Some(theirs) => Ok(format!(
@@ -634,7 +639,7 @@ pub fn upgrade(search: &Search, name: &str, machine: &str) -> Result<String, Str
 /// Claude Code, the native build its installer linked, but never ~/.claude, its settings and sign-in). One the person
 /// installed stays. What to say.
 pub fn remove(search: &Search, name: &str, machine: &str) -> Result<String, String> {
-    let c = named(name).ok_or_else(|| format!("no client {name:?}: claude, codex or gemini"))?;
+    let c = named(name).ok_or_else(|| format!("no client {name:?}: {}", names_said()))?;
     let _one = Lock::take(&search.dir, name)?;
     let folder = search.dir.join(name);
     let mut had = folder.exists();
@@ -1259,7 +1264,7 @@ ln -sf "$HOME/.local/share/claude/versions/{version}" "$HOME/.local/bin/claude"
         // each workspace's catalogue entry (pointman-ai/pointman-<name>'s extension.toml, copied in
         // tests/fixtures/extensions) and this table agree, so the apps show what's installed
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../tests/fixtures/extensions");
-        for c in &CLIENTS {
+        for c in all() {
             let text = std::fs::read_to_string(root.join(c.name).join("extension.toml")).unwrap();
             let t: toml::Table = text.parse().unwrap();
             assert_eq!(t["extension"]["id"].as_str(), Some(c.name));

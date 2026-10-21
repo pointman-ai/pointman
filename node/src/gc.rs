@@ -494,7 +494,16 @@ fn worktree_stays(w: &Worktree, procs: &[Proc], now: SystemTime) -> Option<Strin
         .filter(|o| o.status.success())
         .map(|o| PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()));
     let quiet = |d: &Path| untouched_for(d, hours(DESPAWNED_HOURS), now);
-    if !quiet(&w.path) || !gitdir.as_deref().is_some_and(quiet) {
+    // the git side by what a commit or a checkout there changes (its HEAD and index), not its folder's own times:
+    // the repository's upkeep (an automatic `git gc` expiring every worktree's reflogs) touches every worktree's
+    // git folder at once (20 Oct: 7 worktrees idle for days all kept as touched, thread 15864 [16157])
+    let git_quiet = gitdir.as_deref().is_some_and(|g| {
+        ["HEAD", "index"].iter().all(|f| match std::fs::symlink_metadata(g.join(f)).and_then(|m| m.modified()) {
+            Ok(t) => now.duration_since(t).unwrap_or_default() >= hours(DESPAWNED_HOURS),
+            Err(e) => e.kind() == std::io::ErrorKind::NotFound,
+        })
+    });
+    if !quiet(&w.path) || !git_quiet {
         why.push(format!("it was touched in the last {DESPAWNED_HOURS} h"));
     }
     match git(&w.path, &["status", "--porcelain"]) {
@@ -1002,6 +1011,15 @@ mod tests {
         std::fs::write(fresh.join("README"), "edited, and committed").unwrap();
         sh_git(&fresh, &["commit", "-q", "-am", "edit"]);
         sh_git(&fresh, &["push", "-q", "origin", "fresh/x"]);
+        // the repository's upkeep touches every worktree's git folder (a lock file made and gone, as `git gc`'s
+        // reflog expiry does): that isn't the agent working there
+        for w in ["mb-helper", "mb-old"] {
+            for dir in [repo.join(".git/worktrees").join(w), repo.join(".git/worktrees").join(w).join("logs")] {
+                assert!(dir.is_dir(), "{}", dir.display());
+                std::fs::write(dir.join("HEAD.lock"), "").unwrap();
+                std::fs::remove_file(dir.join("HEAD.lock")).unwrap();
+            }
+        }
 
         let found = places(&[repo.clone()]);
         assert_eq!(found.worktrees.len(), 8);
