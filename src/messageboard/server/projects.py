@@ -432,18 +432,20 @@ def archive_refusal(conn, it: dict, p, verb: str) -> str | None:
 
 def archive(conn, it: dict, by_principal) -> None:
     """Take a project out of the lists, task search and auto mode. Its rows stay as they are, read by its key, until
-    it's restored. Inside the caller's transaction; audited. pg.SCHEMA's trigger adds project.archived."""
-    if it["archived_at"] is not None:
+    it's restored. Inside the caller's transaction; audited. pg.SCHEMA's trigger adds project.archived. Only while it's
+    live, checked by the write itself: of two at once (a double tap), the second is refused (shipwright, 2141 [16578])."""
+    if not conn.execute("UPDATE items SET archived_at = ? WHERE id = ? AND archived_at IS NULL",
+                        (db.now(), it["id"])).rowcount:
         raise ProjectError(f"{it['ref']} is archived already")
-    conn.execute("UPDATE items SET archived_at = ? WHERE id = ?", (db.now(), it["id"]))
     audit.by(conn, by_principal, "project.archive", it["ref"], {"title": it["title"]}, it["workspace_id"])
 
 
 def restore(conn, it: dict, by_principal) -> None:
-    """Bring an archived project back as it was. Inside the caller's transaction; audited (project.restored)."""
-    if it["archived_at"] is None:
+    """Bring an archived project back as it was. Inside the caller's transaction; audited (project.restore), and
+    pg.SCHEMA's trigger adds project.restored. Only while it's archived, checked by the write itself, as archive's is."""
+    if not conn.execute("UPDATE items SET archived_at = NULL WHERE id = ? AND archived_at IS NOT NULL",
+                        (it["id"],)).rowcount:
         raise ProjectError(f"{it['ref']} isn't archived")
-    conn.execute("UPDATE items SET archived_at = NULL WHERE id = ?", (it["id"],))
     audit.by(conn, by_principal, "project.restore", it["ref"], {"title": it["title"]}, it["workspace_id"])
 
 
