@@ -50,10 +50,10 @@ pub struct PushArgs {
 
 #[derive(Args)]
 pub struct ProjectsArgs {
-    #[arg(value_parser = ["export", "apply", "check", "list"])]
+    #[arg(value_parser = ["export", "apply", "check", "list", "archive", "restore"])]
     pub action: String,
     #[arg(help = "export: a project key (MB) or 'workspace'; apply: a file (projects.toml is the workspace file); \
-                  check: files")]
+                  check: files; archive, restore: a project key (MB)")]
     pub files: Vec<String>,
     #[arg(short = 'o', long, help = "export: write to this file instead of stdout")]
     pub output: Option<PathBuf>,
@@ -853,6 +853,10 @@ pub fn projects(a: ProjectsArgs) -> Result<()> {
                 println!("{:<8} {:<10} {}", plain(&it["ref"]), plain(&it["state"]), plain(&it["title"]));
             }
         }
+        "archive" | "restore" => {
+            let [key] = a.files.as_slice() else { bail!("pointman projects {} KEY", a.action) };
+            println!("{}", projects_archive(&client, &a.action, &key.to_uppercase())?);
+        }
         "export" => {
             let Some(key) = a.files.first() else { bail!("pointman projects export KEY [-o FILE]") };
             let key = if key.to_lowercase() == WORKSPACE { WORKSPACE.to_string() } else { key.to_uppercase() };
@@ -878,6 +882,27 @@ pub fn projects(a: ProjectsArgs) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// `pointman projects archive|restore KEY` (MB-537), the twin of `/projects archive|restore`: out of the lists,
+/// task search and auto mode, or back. Core says who may (any person; an agent only a project it owns) in its own
+/// words, and a `projects` token reaches only the files, so it needs `--token` or `$POINTMAN_TOKEN`.
+fn projects_archive(client: &Projects, verb: &str, key: &str) -> Result<String> {
+    let path = format!("/v1/workspaces/{}/projects/{}/{verb}", client.ws()?, api::part(key));
+    let (status, out) = client.core.request("POST", &path, None, &[])?;
+    if status != 200 {
+        bail!("server: {}", plain(&out["message"]));
+    }
+    Ok(if verb == "archive" {
+        format!(
+            "Archived {}: it's out of the project lists, task search and auto mode, and still opens by its key. \
+             `pointman projects restore {}` brings it back.",
+            plain(&out["key"]),
+            plain(&out["key"])
+        )
+    } else {
+        format!("Restored {}: it's back in the project lists, task search and auto mode.", plain(&out["key"]))
+    })
 }
 
 fn projects_export(client: &Projects, key: &str) -> Result<String> {

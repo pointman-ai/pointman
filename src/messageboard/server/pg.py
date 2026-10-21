@@ -1877,6 +1877,8 @@ ALTER TABLE items ADD COLUMN IF NOT EXISTS ready_at double precision;
 -- when a task last landed in Todo, or had its needs or assignees changed there: auto mode announces it once that's
 -- COOLDOWN old (project_auto.py, MB-534); none on one already in Todo before, which counts as long settled
 ALTER TABLE items ADD COLUMN IF NOT EXISTS todo_at double precision;
+-- when a project was archived (projects.archive, MB-537): out of the lists, task search and auto mode, read by its key
+ALTER TABLE items ADD COLUMN IF NOT EXISTS archived_at double precision;
 CREATE INDEX IF NOT EXISTS items_thread ON items(thread_id) WHERE thread_id IS NOT NULL;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS why text;
 ALTER TABLE milestones ADD COLUMN IF NOT EXISTS body text;
@@ -1931,6 +1933,16 @@ CREATE OR REPLACE TRIGGER events_project_created AFTER INSERT ON items
     FOR EACH ROW WHEN (new.level = 'project') EXECUTE FUNCTION events_project();
 CREATE OR REPLACE TRIGGER events_project_deleted AFTER DELETE ON items
     FOR EACH ROW WHEN (old.level = 'project') EXECUTE FUNCTION events_project();
+-- a project archived or restored (MB-537): project.archived or project.restored, the project its subject
+CREATE OR REPLACE FUNCTION events_project_archived() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    INSERT INTO events (at, workspace_id, kind, subject)
+    VALUES (mb_now(), new.workspace_id,
+            CASE WHEN new.archived_at IS NULL THEN 'project.restored' ELSE 'project.archived' END, new.id);
+    RETURN NULL;
+END $$;
+CREATE OR REPLACE TRIGGER events_project_archived AFTER UPDATE OF archived_at ON items
+    FOR EACH ROW WHEN (new.archived_at IS DISTINCT FROM old.archived_at) EXECUTE FUNCTION events_project_archived();
 
 -- words for search (words.py: BM25 over posts, items and memories), as MorpheusBench's retrievers.words makes
 -- them: lower case, each run of letters and digits joined by - _ or . kept whole and split into its parts,

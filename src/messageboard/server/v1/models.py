@@ -836,7 +836,9 @@ class EventOut(BaseModel):
                                   "another device, by the CLI or in app.toml) | themes.updated (yours: a theme of "
                                   "yours added, changed or deleted, on another device or in "
                                   "~/.config/pointman/themes/) | project.updated (a project made, "
-                                  "connected or gone: `projects` is the workspace's list now) | channel.updated (a "
+                                  "connected or gone: `projects` is the workspace's list now) | project.archived | "
+                                  "project.restored (a project archived or brought back: `item` is it, `projects` "
+                                  "the workspace's list now) | channel.updated (a "
                                   "channel made, renamed, given a topic or archived: `channel_info`) | "
                                   "channel.deleted (a channel deleted: `channel`; take it and its threads away) | "
                                   "channel.restored (a deleted channel brought back: `channel_info`) | "
@@ -866,7 +868,8 @@ class EventOut(BaseModel):
     job: "JobOut | None" = Field(None, description="job.updated: the job as it is now")
     present: list[PresentOut] | None = Field(None, description="thread.present: who's in the thread now")
     status: list[StatusLineOut] | None = Field(None, description="thread.status: what's going on in the thread now")
-    item: "ItemOut | None" = Field(None, description="item.created / item.updated / item.moved: the item as it is now")
+    item: "ItemOut | None" = Field(None, description="item.created / item.updated / item.moved / project.archived / "
+                                                     "project.restored: the item as it is now")
     move: "MoveOut | None" = Field(None, description="item.moved: the move")
     work: "list[AtWorkOut] | None" = Field(None, description="work.updated: that agent at work now, as GET "
                                                               "…/at-work shows it (empty: it's stopped)")
@@ -880,8 +883,9 @@ class EventOut(BaseModel):
     config: "ConfigOut | None" = Field(None, description="config.updated (yours): your settings as they are now")
     themes: "ThemesVersion | None" = Field(None, description="themes.updated (yours): your themes' version now; "
                                                       "GET /v1/me/themes has them")
-    projects: "list[ConnectedProject] | None" = Field(None, description="project.updated: the workspace's projects "
-                                                       "as GET /v1/workspaces/{ws}/projects lists them now")
+    projects: "list[ConnectedProject] | None" = Field(None, description="project.updated, project.archived, "
+                                                       "project.restored: the workspace's projects as GET "
+                                                       "/v1/workspaces/{ws}/projects lists them now")
     channel_info: "ChannelOut | None" = Field(None, description="channel.updated, channel.restored: the channel as GET "
                                                                "…/channels lists it for you now (null: archived, "
                                                                "deleted, or not one you see)")
@@ -1767,6 +1771,8 @@ class ItemOut(BaseModel):
                                                      "review or done that wasn't undone (or when it was made, if "
                                                      "it was made active or in review)")
     closed_at: str | None = Field(None, description="when it actually finished (done or dropped)")
+    archived_at: str | None = Field(None, description="a project's: when it was archived (null: live). An archived "
+                                                      "one is out of the lists and task search, read by its key")
 
 
 class NewItem(BaseModel):
@@ -2144,6 +2150,7 @@ class ConnectedProject(BaseModel):
     key: str = Field(examples=["MB", "ALA"])
     name: str
     source: Any = Field(description='"native", or {extension, open, target}: the extension\'s pane that shows its board')
+    archived_at: str | None = Field(None, description="when it was archived (null: live; MB-537)")
 
 
 class ConnectProject(BaseModel):

@@ -177,7 +177,7 @@ def items_out(c: sqlite3.Connection, rows: list[dict]) -> list[ItemOut]:
             working=sorted(working.get(r["id"], ())), progress=progress.get(r["id"]),
             thread=encode("thread", r["thread_id"]), channel=encode("channel", r["channel_id"]),
             revision=r["revision"], created_at=iso(r["created_at"]), updated_at=iso(r["updated_at"]),
-            started_at=iso(started.get(r["id"])), closed_at=iso(r["closed_at"])))
+            started_at=iso(started.get(r["id"])), closed_at=iso(r["closed_at"]), archived_at=iso(r["archived_at"])))
     return out
 
 
@@ -288,8 +288,11 @@ def list_items(project: str | None = None, level: str | None = None, kind: str |
                p=Depends(actor), c: sqlite3.Connection = Depends(conn)):
     """Items in the manual order (rank). Filter by project (key), level, kind, category, owner or doer
     (handle), sprint, milestone (slug), parent; `ready` for what nothing holds up; `mine`; `open`;
-    `closed_since`. With `q`, the best matches first instead, in one page."""
+    `closed_since`. With `q`, the best matches first instead, in one page. An archived project and its items
+    (MB-537) are listed only by its key: `project`, or `parent` under it."""
     where, args = ["i.workspace_id = ?"], [w.id]
+    if not project and not parent:
+        where.append(pj.LIVE)
     if project:
         where.append("i.project_id = ?")
         args.append(item_row(c, w, project)["id"])

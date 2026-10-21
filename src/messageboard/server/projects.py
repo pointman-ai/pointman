@@ -413,6 +413,40 @@ def undo(conn, workspace_id: int, move_id: int, by: int | None) -> int:
     return back
 
 
+# ---------------------------------------------------------------- archived projects (MB-537)
+
+# an item whose project isn't archived (`i`: the item; a project is its own project_id, an initiative has none): the
+# workspace-wide lists, task search and auto mode keep to these. Read by its key, an archived board still answers
+LIVE = "NOT EXISTS (SELECT 1 FROM items a WHERE a.id = i.project_id AND a.archived_at IS NOT NULL)"
+
+
+def archive_refusal(conn, it: dict, p, verb: str) -> str | None:
+    """Why `p` can't archive (or restore: `verb`) this project, in a sentence to show as it is, else None: any person
+    in the workspace may; an agent only one it owns (James, thread 2141 [16315]; shipwright [16328])."""
+    if p.kind == "human" or (it["owner_id"] is not None and it["owner_id"] == p.member_id):
+        return None
+    owner = board.member(conn, it["owner_id"]) if it["owner_id"] else None
+    return f"an agent can {verb} only a project it owns: " + (
+        f"{it['ref']}'s owner is @{owner['handle']}" if owner else f"{it['ref']} has no owner")
+
+
+def archive(conn, it: dict, by_principal) -> None:
+    """Take a project out of the lists, task search and auto mode. Its rows stay as they are, read by its key, until
+    it's restored. Inside the caller's transaction; audited. pg.SCHEMA's trigger adds project.archived."""
+    if it["archived_at"] is not None:
+        raise ProjectError(f"{it['ref']} is archived already")
+    conn.execute("UPDATE items SET archived_at = ? WHERE id = ?", (db.now(), it["id"]))
+    audit.by(conn, by_principal, "project.archive", it["ref"], {"title": it["title"]}, it["workspace_id"])
+
+
+def restore(conn, it: dict, by_principal) -> None:
+    """Bring an archived project back as it was. Inside the caller's transaction; audited (project.restored)."""
+    if it["archived_at"] is None:
+        raise ProjectError(f"{it['ref']} isn't archived")
+    conn.execute("UPDATE items SET archived_at = NULL WHERE id = ?", (it["id"],))
+    audit.by(conn, by_principal, "project.restore", it["ref"], {"title": it["title"]}, it["workspace_id"])
+
+
 def delete(conn, it: dict, by_principal) -> None:
     """Gone for good, with its moves, evidence, people and relations (owners and admins only; audited)."""
     if conn.execute("SELECT 1 FROM items WHERE parent_id = ?", (it["id"],)).fetchone():

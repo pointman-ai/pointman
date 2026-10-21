@@ -64,6 +64,9 @@ pub const PATHS: &[(&str, &str)] = &[
     ("PUT", "/v1/workspaces/{ws}/projects/{key}/toml"),
     ("GET", "/v1/workspaces/{ws}/projects.toml"),
     ("PUT", "/v1/workspaces/{ws}/projects.toml"),
+    // MB-537: `projects archive|restore`, the twins of /projects archive|restore
+    ("POST", "/v1/workspaces/{ws}/projects/{key}/archive"),
+    ("POST", "/v1/workspaces/{ws}/projects/{key}/restore"),
     // MB-379: `core ext remove`, as you
     ("DELETE", "/v1/workspaces/{ws}/extensions/{ext}"),
     ("GET", "/v1/node/channel/next"),

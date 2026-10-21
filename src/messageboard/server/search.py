@@ -28,6 +28,7 @@ import time
 import httpx
 
 from . import board, db, rank
+from . import projects as pj
 from ..env import env
 
 log = logging.getLogger("messageboard.search")
@@ -208,11 +209,11 @@ def _threads(conn, posts: dict[int, float], cond: str, args: list) -> dict[Key, 
 
 def _item_where(member_id: int, filters: dict[str, str], workspace_id: int | None) -> tuple[str, list] | None:
     """The SQL an item must meet (over items i): in a workspace the member belongs to (the one given,
-    if any), from:@handle its creator, before:/after: when it was made. None: a filter items don't
-    have (in:, has:, is:), so no items."""
+    if any), not in an archived project (MB-537), from:@handle its creator, before:/after: when it was made.
+    None: a filter items don't have (in:, has:, is:), so no items."""
     if set(filters) - {"from", "before", "after"}:
         return None
-    where = ["i.workspace_id IN (SELECT workspace_id FROM workspace_members WHERE member_id = ?)"]
+    where = ["i.workspace_id IN (SELECT workspace_id FROM workspace_members WHERE member_id = ?)", pj.LIVE]
     args: list = [member_id]
     if workspace_id is not None:
         where.append("i.workspace_id = ?")

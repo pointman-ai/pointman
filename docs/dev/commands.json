@@ -232,10 +232,12 @@
     },
     {
       "name": "projects",
-      "usage": "/projects list",
-      "summary": "The workspace's projects",
+      "usage": "/projects list · /projects archive <KEY> · /projects restore <KEY>",
+      "summary": "The workspace's projects; archive one (out of the lists, task search and auto mode) or restore it",
       "verbs": [
-        "list"
+        "list",
+        "archive",
+        "restore"
       ],
       "thread": false
     }

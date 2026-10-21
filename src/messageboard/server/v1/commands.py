@@ -29,6 +29,7 @@ from fastapi import APIRouter, Depends, Request, Response
 from .. import (admin_commands, agent_extensions, approvals, board, commands as table, db as core_db, ext_commands, ext_scope,
                 github_watch, permissions as core_permissions, secret_access, spawning, terminals, themes as core_themes)
 from . import config as v1_config, extensions, health as v1_health, items as v1_items, people, permissions
+from . import project_files as v1_project_files
 from . import secrets as v1_secrets, terminals as v1_terminals, themes as v1_themes
 from .common import ApiError, Workspace, conn, encode, not_found, person, workspace
 from .conversations import _registry, actor, command, visible
@@ -703,8 +704,16 @@ def tasks(x: Call, given: list[str]) -> str:
 
 
 def projects(x: Call, given: list[str]) -> str:
+    usage = table.BY_NAME["projects"]["usage"]
+    if len(given) == 2 and given[0] in ("archive", "restore"):
+        verb, key = given[0], given[1].upper()
+        fn = v1_project_files.archive_project if verb == "archive" else v1_project_files.restore_project
+        out = fn(key, x.w, x.p, x.c)
+        return (f"Archived **{out.key}**: it's out of the project lists, task search and auto mode, and still opens "
+                f"by its key. `/projects restore {out.key}` brings it back." if verb == "archive" else
+                f"Restored **{out.key}**: it's back in the project lists, task search and auto mode.")
     if given != ["list"]:
-        raise Usage("usage: /projects list (export, apply and check read files: `pointman projects …`)")
+        raise Usage(f"usage: {usage} (export, apply and check read files: `pointman projects …`)")
     page = v1_items.list_items(project=None, level="project", kind=None, category=None, owner=None, doer=None,
                                sprint=None, milestone=None, parent=None, ready=None, mine=False, open=False, q=None,
                                closed_since=None, after=None, limit=500, w=x.w, p=x.p, c=x.c)

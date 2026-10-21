@@ -2481,6 +2481,8 @@ def build(ctx) -> MCPServer:
         bits = [f"{i['ref'] or i['id']} · {i['state']} · {i['title']}"]
         if i["kind"] not in (i["level"],):
             bits[0] += f" [{i['kind']}]"
+        if i.get("archived_at"):
+            bits.append(f"archived {i['archived_at'][:10]}")
         if i.get("owner"):
             bits.append(f"owner @{i['owner']}")
         if i.get("doers"):
@@ -2571,11 +2573,20 @@ def build(ctx) -> MCPServer:
         reason; when closing, outcome is completed, not_planned or duplicate. Every move is logged.
         Move your own tasks yourself: to In progress when you start, to Done (In review if it has
         reviewers) when you finish. In a project with auto mode on ({"auto": true} on the project), that
-        tells the agent of each task waiting on it that it's ready."""
+        tells the agent of each task waiting on it that it's ready. {"archived": true} on a project (its
+        key) archives it: out of the project lists, task search and auto mode, still read by its key;
+        false restores it. An agent archives only a project it owns."""
         if not changes and not state:
             raise ToolError("nothing to change: give changes, a state, or both")
+        changes = dict(changes or {})
+        archived = changes.pop("archived", None)
+        if archived is not None and not isinstance(archived, bool):
+            raise ToolError("archived: true archives a project, false restores it")
         async with session(context) as (conn, p, url):
             w = workspace_of(conn, p)
+            if archived is not None:
+                fn = v1files.archive_project if archived else v1files.restore_project
+                v1call(fn, key=ref, w=w, p=p, c=conn)
             if changes:
                 body = v1call(ItemChanges.model_validate, obj=changes)
                 v1call(v1items.edit_item, item=ref, body=body, if_match=None, w=w, p=p, c=conn)
@@ -2604,7 +2615,10 @@ def build(ctx) -> MCPServer:
                                      "ORDER BY rank", list(counts)).fetchall()) if counts else {}
             posts = (f"# {f.project} · posts about its items: " + ", ".join(f"{refs[i]} {counts[i]}" for i in refs)
                      + "\n") if refs else ""
-            return f"# {f.project} · revision {f.revision}\n{posts}{f.text}"
+            gone = conn.execute("SELECT archived_at FROM items WHERE workspace_id = ? AND ref = ?",
+                                (w.id, f.project)).fetchone()
+            archived = f" · archived {v1common.iso(gone[0])[:10]}" if gone and gone[0] is not None else ""
+            return f"# {f.project} · revision {f.revision}{archived}\n{posts}{f.text}"
 
     @mcp.tool()
     async def edit_project(key: str, text: str, context: Context, revision: int | None = None) -> str:
