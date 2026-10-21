@@ -670,6 +670,13 @@ doc = "Open the selected post's task card, when it's about one (its chip says wh
 on = ["mac"]
 
 [[action]]
+id = "post.show_in_finder"
+name = "Show Its File in Finder"
+keys = ["shift+f"]
+doc = "Show the selected post's file in Finder, when it's on this Mac too (in its watched folder)"
+on = ["mac"]
+
+[[action]]
 id = "post.to_reply"
 name = "Back to Typing"
 keys = ["i", "escape"]
@@ -711,6 +718,13 @@ id = "files.previous"
 name = "Previous File"
 keys = ["h", "left"]
 doc = "The thread's previous file"
+on = ["mac"]
+
+[[action]]
+id = "files.show_in_finder"
+name = "Show in Finder"
+keys = ["shift+f"]
+doc = "Show the file in Finder, when it's on this Mac too (in its watched folder)"
 on = ["mac"]
 
 # The extensions manager (extensions.*): its list and an extension's page

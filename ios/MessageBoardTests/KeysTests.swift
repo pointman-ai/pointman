@@ -29,7 +29,7 @@ final class KeysTests: XCTestCase {
     func testEveryActionLoads() {
         let keys = Keys.shared
         XCTAssertEqual(keys.problems, [])
-        XCTAssertEqual(keys.actions.count, 138)
+        XCTAssertEqual(keys.actions.count, 140)
         XCTAssertEqual(Set(keys.actions.map(\.id)).count, keys.actions.count)
         for a in keys.actions {
             XCTAssertFalse(a.name.isEmpty, a.id)
@@ -128,6 +128,8 @@ final class KeysTests: XCTestCase {
             "extensions.tier": ["t"], "extensions.kind": ["c"], "extensions.sort": ["s"], "extensions.search": ["/"],
             // a selected post's task card (MB-526, thread 14876): T, as ↩ already replies; a project's settings, ⌘I as Get Info
             "post.task": ["t"], "project.settings": ["cmd+i"],
+            // a post's file, or the file open, in Finder when it's on this Mac too (James, thread 649 [16301]): F for Finder
+            "post.show_in_finder": ["shift+f"], "files.show_in_finder": ["shift+f"],
         ]
         XCTAssertEqual(Set(had.keys).union(changed.keys), Set(Keys.shared.actions.map(\.id)))
         for a in Keys.shared.actions { XCTAssertEqual(a.defaults.map(\.description), changed[a.id] ?? had[a.id], a.id) }

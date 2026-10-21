@@ -510,6 +510,7 @@ struct SideThreadView: View {
             } else {
                 model.notice = "That post isn't about a task"
             }
+        case "post.show_in_finder": Task { await LocalFiles.shared.show(post: m, model: model) }   // its file on this Mac
         case "post.to_reply":
             postsFocused = false
             nav?.replyFocus = true

@@ -275,6 +275,7 @@ struct MessageRow: View {
             Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
             replyItems
             openTask
+            showInFinder
             Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
             copyTables
             Button("Copy Link") {
@@ -320,6 +321,13 @@ struct MessageRow: View {
         }
     }
 
+    /// Its file in Finder, when one of its files is on this Mac too (LocalFiles; post.show_in_finder: ⇧F on the selected post).
+    @ViewBuilder private var showInFinder: some View {
+        if let file = LocalFiles.shared.first(of: message), !message.deleted {
+            Button("Show in Finder") { Task { await LocalFiles.shared.show(file, api: model.api) } }
+        }
+    }
+
     /// A post's tables at once, as rows of tab-separated cells (a drag picks some of one: TablePicks).
     @ViewBuilder private var copyTables: some View {
         let tables = PostSegments.tables(message.body)
@@ -344,6 +352,7 @@ struct MessageRow: View {
                 Menu("React") { ForEach(Self.quickReactions, id: \.self) { e in Button(e) { onReact(e) } } }
                 replyItems
                 openTask
+                showInFinder
                 Button("Copy Text") { Pasteboard.copy(message.body); model.notice = "Copied the post" }
                 copyTables
                 Button("Copy Link") {
@@ -443,6 +452,7 @@ struct AttachmentLink<Label: View>: View {
 /// A file's right-click menu: open it (here, or in a window of its own) and copy its link.
 struct AttachmentMenu: ViewModifier {
     @Environment(\.openWindow) private var openWindow
+    @Environment(AppModel.self) private var model: AppModel?
     @Environment(Navigator.self) private var nav: Navigator?
     let attachment: Attachment
     let message: Message
@@ -465,14 +475,26 @@ struct AttachmentMenu: ViewModifier {
             Button("Copy Link") {
                 Pasteboard.copy(AppModel.link(asset: attachment.asset.id, version: attachment.version?.id))
             }
+            if LocalFiles.shared.here[attachment.asset.id] != nil {         // on this Mac too, in its watched folder
+                Button("Show in Finder") { Task { await LocalFiles.shared.show(attachment.asset.id, api: model?.api) } }
+            }
         }
     }
 }
 
 struct AttachmentsView: View {
+    @Environment(AppModel.self) private var model: AppModel?
     let message: Message
 
     var body: some View {
+        files
+            .task(id: message.attachments.map(\.asset.id)) {              // which are on this Mac too: Show in Finder's
+                guard let api = model?.api else { return }
+                for a in message.attachments { await LocalFiles.shared.look(a.asset.id, api: api) }
+            }
+    }
+
+    @ViewBuilder private var files: some View {
         let atts = message.attachments
         if atts.count == 1, let only = atts.first {
             VStack(alignment: .leading, spacing: Space.s) {
