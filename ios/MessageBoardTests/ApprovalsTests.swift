@@ -391,6 +391,195 @@ final class ApprovalsTests: XCTestCase {
         XCTAssertTrue(ApprovalCard.outcome(approved).hasSuffix("1 call ran"))
     }
 
+    // MARK: read cards (PT-3, PT-9: thread 2800 [17141])
+
+    /// r22's core hashes a read card with `kind` and `lasts` (approvals.card_sha256, dcf68bf6), and PT-10's with its
+    /// `asker` too when it has one (382c0990, the same hash without one); these are their hashes, worked out with
+    /// those functions, for 12 h and for 10 minutes, with two askers, and the one an app before read cards would sign.
+    enum ReadVector {
+        static let routes: [Approval.Route] = [.init(method: "GET", path: "/v1/workspaces/ws_1/needs-you"),
+                                               .init(method: "GET", path: "/v1/workspaces/ws_1/events"),
+                                               .init(method: "GET", path: "/v1/workspaces/ws_1/threads/{thr}/posts")]
+        static let canonical = #"{"command":"pm","expires_at":"2026-10-21T08:40:00.000Z","kind":"read","lasts":43200,"limit":0,"machine":"mac-m4","routes":[{"method":"GET","path":"/v1/workspaces/ws_1/needs-you"},{"method":"GET","path":"/v1/workspaces/ws_1/events"},{"method":"GET","path":"/v1/workspaces/ws_1/threads/{thr}/posts"}]}"#
+        static let sha = "e84c82be52d26e568c9e6e5a03371f2e0919c574bafc1ba875c9f9b7c26a6729"
+        static let shaTenMinutes = "f72cdf16187c2b77e87c04edc24e9258aa3d400850d390fc3fe211b03fedd7a3"
+        /// the same card without `kind` and `lasts`: what core refuses
+        static let olderApps = "43515d86e769ae1475a17ea3887c17a6a9b9e32b4f755961f68c2c5ea3c1f210"
+        static let summary = "Let pm on mac-m4 read your Needs you and DMs until you quit."
+        static let asker = Approval.Asker(command: "pm", tty: "ttys004", pid: 4242, at: "2026-10-21T10:02:11Z")
+        static let askerCanonical = #"{"asker":{"at":"2026-10-21T10:02:11Z","command":"pm","pid":4242,"tty":"ttys004"},"command":"pm","expires_at":"2026-10-21T08:40:00.000Z","kind":"read","lasts":43200,"limit":0,"machine":"mac-m4","routes":[{"method":"GET","path":"/v1/workspaces/ws_1/needs-you"},{"method":"GET","path":"/v1/workspaces/ws_1/events"},{"method":"GET","path":"/v1/workspaces/ws_1/threads/{thr}/posts"}]}"#
+        static let askerSha = "c441e9557f659ecaf8c38f75208fda15bdfb952854716e73caeba5ad46bc03da"
+        /// quotes, a backslash, an accent, a fraction of a second and the largest pid core takes
+        static let oddAsker = Approval.Asker(command: #"pm --view "café" \ x"#, tty: "pts/3", pid: 2147483647,
+                                             at: "2026-10-21T10:02:11.250Z")
+        static let oddAskerSha = "d4035a1b73aad97efdc5f67918672f574ee306c0e0c105c2bde2193e66c54aa3"
+    }
+
+    nonisolated static func readCard(id: String = "apr_20", state: String = "pending", lasts: Int? = 43200,
+                                     expires: String = "2026-10-21T08:40:00.000Z", sha: String = ReadVector.sha,
+                                     kind: String = "read", asker: Approval.Asker? = nil) -> Approval {
+        Approval(id: id, person: "james", machine: "mac-m4", askedBy: "mac-m4", command: "pm", summary: ReadVector.summary,
+                 routes: ReadVector.routes, limit: 0, requestSHA256: sha, state: state, createdAt: "2026-10-21T08:30:00.000Z",
+                 expiresAt: expires, kind: kind, lasts: lasts, asker: asker)
+    }
+
+    /// The same card, its hash this app's own (an expiry from now, so it can be approved).
+    nonisolated static func openReadCard(id: String = "apr_20", lasts: Int? = 43200, kind: String = "read",
+                                         asker: Approval.Asker? = nil) -> Approval {
+        let a = readCard(id: id, lasts: lasts, expires: expiry(540), sha: "", kind: kind, asker: asker)
+        return Approval(id: a.id, person: a.person, machine: a.machine, askedBy: a.askedBy, command: a.command, summary: a.summary,
+                        routes: a.routes, limit: a.limit, requestSHA256: a.cardSHA256, state: a.state, createdAt: a.createdAt,
+                        expiresAt: a.expiresAt, kind: a.kind, lasts: a.lasts, asker: a.asker)
+    }
+
+    /// Signed with `kind` and `lasts`, byte for byte as core's card_sha256 writes them; never the hash an app before
+    /// read cards would sign, which core refuses.
+    func testReadCardIsCoresHash() throws {
+        let a = Self.readCard()
+        XCTAssertEqual(a.card.text, ReadVector.canonical)
+        XCTAssertEqual(a.cardSHA256, ReadVector.sha)
+        XCTAssertTrue(a.matchesCard)
+        XCTAssertEqual(Self.readCard(lasts: 600, sha: ReadVector.shaTenMinutes).cardSHA256, ReadVector.shaTenMinutes)
+        XCTAssertTrue(Self.readCard(lasts: 600, sha: ReadVector.shaTenMinutes).matchesCard)
+        XCTAssertNotEqual(a.cardSHA256, ReadVector.olderApps)
+        XCTAssertFalse(Self.readCard(sha: ReadVector.olderApps).matchesCard, "the older apps' hash isn't this card's")
+        XCTAssertFalse(Self.readCard(lasts: 600).matchesCard, "how long it reads is signed")
+        let payload = try ApprovalSigning.payload(a, ws: "ws_1", now: Date(timeIntervalSince1970: 1792049100),
+                                                  nonce: "00112233445566778899aabbccddeeff")
+        XCTAssertTrue(payload.contains(#""request_sha256":"\#(ReadVector.sha)""#), payload)
+        // a command's card is hashed as before: no `kind`, no `lasts`
+        XCTAssertFalse(Self.approval().card.text.contains("kind"))
+    }
+
+    /// With an asker (PT-10), it's signed too, a nested object as core's card_sha256 writes it (382c0990); without
+    /// one, the hash is r22's.
+    func testReadCardSignsItsAsker() {
+        let a = Self.readCard(sha: ReadVector.askerSha, asker: ReadVector.asker)
+        XCTAssertEqual(a.card.text, ReadVector.askerCanonical)
+        XCTAssertEqual(a.cardSHA256, ReadVector.askerSha)
+        XCTAssertTrue(a.matchesCard)
+        XCTAssertFalse(Self.readCard(sha: ReadVector.sha, asker: ReadVector.asker).matchesCard, "the asker is signed")
+        XCTAssertFalse(Self.readCard(sha: ReadVector.askerSha).matchesCard, "nor dropped")
+        let odd = Self.readCard(sha: ReadVector.oddAskerSha, asker: ReadVector.oddAsker)
+        XCTAssertEqual(odd.cardSHA256, ReadVector.oddAskerSha)
+        XCTAssertTrue(odd.matchesCard)
+        XCTAssertEqual(Self.readCard().cardSHA256, ReadVector.sha, "no asker: r22's hash")
+        // only a read card's asker is hashed
+        XCTAssertFalse(Self.readCard(kind: "command", asker: ReadVector.asker).card.text.contains("asker"))
+    }
+
+    /// core's ApprovalOut for a read card, through the generated client: its `lasts` and `kind` are read, and its
+    /// hash matches.
+    func testReadCardThroughTheClient() throws {
+        let json = #"{"id":"apr_20","person":"james","machine":"mac-m4","asked_by":"mac-m4","command":"pm","summary":"\#(ReadVector.summary)","routes":[{"method":"GET","path":"/v1/workspaces/ws_1/needs-you"},{"method":"GET","path":"/v1/workspaces/ws_1/events"},{"method":"GET","path":"/v1/workspaces/ws_1/threads/{thr}/posts"}],"limit":0,"request_sha256":"\#(ReadVector.sha)","state":"pending","created_at":"2026-10-21T08:30:00.000Z","expires_at":"2026-10-21T08:40:00.000Z","approved_at":null,"ends_at":null,"decided_by_device":null,"calls":[],"kind":"read","lasts":43200,"setup":null,"upgrade":null,"plan":null}"#
+        let a = V1Models.approval(try JSONDecoder().decode(BoardV1.ApprovalOut.self, from: Data(json.utf8)))
+        XCTAssertEqual(a.kind, "read")
+        XCTAssertEqual(a.lasts, 43200)
+        XCTAssertEqual(a.limit, 0)
+        XCTAssertNil(a.asker)
+        XCTAssertTrue(a.matchesCard)
+        // and with an asker
+        let asked = json.replacingOccurrences(of: #""lasts":43200,"#, with: #""lasts":43200,"asker":{"command":"pm","tty":"ttys004","pid":4242,"at":"2026-10-21T10:02:11Z"},"#)
+            .replacingOccurrences(of: ReadVector.sha, with: ReadVector.askerSha)
+        let b = V1Models.approval(try JSONDecoder().decode(BoardV1.ApprovalOut.self, from: Data(asked.utf8)))
+        XCTAssertEqual(b.asker, ReadVector.asker)
+        XCTAssertTrue(b.matchesCard)
+    }
+
+    /// A read card with no `lasts` can't be hashed whole: Approve stays off.
+    func testReadCardWithoutLastsIsntSigned() {
+        let a = Self.openReadCard(lasts: nil)
+        XCTAssertEqual(a.cardSHA256, a.requestSHA256, "its hash, without kind and lasts, is the app's own here")
+        XCTAssertFalse(a.matchesCard)
+        XCTAssertNotNil(ApprovalSigning.refusal(a))
+    }
+
+    /// A kind this app doesn't know is shown, with Approve off and a line saying to update the app: nothing asks the
+    /// owner's check, nothing's signed or sent, even when the hash this app works out happens to match.
+    func testAnUnknownKindIsShownNeverSigned() async throws {
+        let core = ApprovalCore(role: "owner")
+        let model = await core.model()
+        AppModel.approvalCheck = { _ in XCTFail("the owner's check asked for a kind this app doesn't know") }
+        AppModel.approvalKey = { XCTFail("signed a kind this app doesn't know"); return P256.Signing.PrivateKey() }
+        let newer = Self.openReadCard(id: "apr_21", lasts: nil, kind: "export")
+        XCTAssertEqual(newer.cardSHA256, newer.requestSHA256)
+        XCTAssertFalse(newer.isKnownKind)
+        XCTAssertFalse(newer.matchesCard)
+        XCTAssertEqual(ApprovalSigning.refusal(newer), ApprovalSigning.updateApp)
+        do {
+            try await model.approve(newer)
+            XCTFail("approved a kind this app doesn't know")
+        } catch {
+            XCTAssertTrue(LoadFailure(error).message.contains("Update the app"), LoadFailure(error).message)
+        }
+        XCTAssertFalse(core.hits.contains { $0.hasSuffix("/approve") })
+        model.keepApproval(newer)
+        XCTAssertEqual(model.shownApprovals().map(\.id), ["apr_21"], "shown, so it can be denied")
+    }
+
+    /// Approve on a read card: the owner's check says how long it reads, then the device signs the card's hash.
+    func testApproveAReadCard() async throws {
+        let core = ApprovalCore(role: "owner")
+        let model = await core.model()
+        let key = P256.Signing.PrivateKey()
+        var asked: [String] = []
+        AppModel.approvalCheck = { asked.append($0) }
+        AppModel.approvalKey = { key }
+        let pending = Self.openReadCard()
+        XCTAssertTrue(pending.matchesCard)
+        var approved = pending
+        approved.state = "approved"
+        approved.approvedAt = Self.expiry(0)
+        approved.endsAt = Self.expiry(43200)
+        core.decided = Self.json(approved)
+        model.keepApproval(pending)
+        try await model.approve(pending)
+        XCTAssertEqual(asked, ["let mac-m4 read as you for 12 h"])
+        let body = try XCTUnwrap(core.approveBody)
+        let signed = try XCTUnwrap((try JSONSerialization.jsonObject(with: body) as? [String: Any])?["signed"] as? [String: String])
+        let fields = try XCTUnwrap(try JSONSerialization.jsonObject(with: Data(try XCTUnwrap(signed["payload"]).utf8)) as? [String: Any])
+        XCTAssertEqual(fields["request_sha256"] as? String, pending.requestSHA256)
+        let shown = try XCTUnwrap(model.approvals.first)
+        XCTAssertEqual(shown.state, "approved")
+        XCTAssertEqual(shown.lasts, 43200)
+        XCTAssertTrue(ApprovalCard.outcome(shown).hasPrefix("Approved: read-only until "), ApprovalCard.outcome(shown))
+    }
+
+    /// The card's words: read-only, for how long, no "up to N calls"; once approved, until when.
+    func testReadCardWords() throws {
+        XCTAssertEqual(ApprovalCard.span(43200), "12 h")
+        XCTAssertEqual(ApprovalCard.span(600), "10 min")
+        XCTAssertEqual(ApprovalCard.span(5400), "1 h 30 min")
+        XCTAssertEqual(ApprovalCard.span(90), "1 min 30 s")
+        XCTAssertEqual(ApprovalCard.span(60), "1 min")
+        XCTAssertEqual(ApprovalCard.readOnly(43200), "Read-only, for 12 h once approved")
+        XCTAssertEqual(ApprovalCard.askerLine(ReadVector.asker), "Asked by pm on ttys004 (pid 4242) at 10:02 UTC")
+        XCTAssertEqual(ApprovalCard.askerLine(ReadVector.oddAsker), #"Asked by pm --view "café" \ x on pts/3 (pid 2147483647) at 10:02 UTC"#)
+        XCTAssertEqual(ApprovalCard.askerWhere(.init(command: "pm", tty: "pts/3", pid: 7, at: "soon")), " on pts/3 (pid 7) at soon")
+        let a = Self.readCard()
+        XCTAssertEqual(a.routesLine, "3 routes", "a read card has no limit")
+        XCTAssertEqual(Self.approval().routesLine, "3 routes, up to 12 calls", "a command's still says its limit")
+        let now = Date()
+        var approved = Self.readCard(state: "approved")
+        approved.endsAt = Self.expiry(3600)
+        let until = ApprovalCard.until(try XCTUnwrap(approved.ends), now: now)
+        XCTAssertEqual(ApprovalCard.outcome(approved, at: now), "Approved: read-only until \(until)")
+        XCTAssertEqual(ApprovalCard.until(now, now: now), Fmt.time(now))
+        let tomorrow = try XCTUnwrap(Calendar.current.date(byAdding: .day, value: 1, to: now))
+        XCTAssertEqual(ApprovalCard.until(tomorrow, now: now), "tomorrow \(Fmt.time(tomorrow))")
+        XCTAssertEqual(ApprovalCard.outcome(Self.readCard(state: "done")), "Done: no longer reading as you")
+        XCTAssertEqual(ApprovalCard.outcome(Self.readCard(state: "denied")), "Denied: nothing read")
+        XCTAssertEqual(ApprovalCard.outcome(Self.readCard(state: "expired")), "Expired: nothing read")
+    }
+
+    /// core's push for one, "mac-m4 asks to read as you", is an approval push like any: Deny from the
+    /// notification, Approve… opening its card.
+    func testReadCardPush() {
+        let info: [AnyHashable: Any] = ["approval": "apr_20"]
+        XCTAssertEqual(NotificationActions.act(action: NotificationActions.deny, text: nil, info: info), .deny(approval: "apr_20"))
+        XCTAssertEqual(NotificationActions.act(action: NotificationActions.approve, text: nil, info: info), .approve(approval: "apr_20"))
+    }
+
     // MARK: renders
 
     /// The Inbox with an approval waiting and one approved here (its calls), and the push's sheet with its routes
@@ -453,12 +642,63 @@ final class ApprovalsTests: XCTestCase {
         }
     }
 
+    /// Read cards (PT-9): the push's sheet for one waiting (what asked, read-only, for 12 h), the Inbox with it, one
+    /// approved here (until when) and a kind this app doesn't know, and that one's sheet (Approve off, update the app),
+    /// day and night, as PNGs in APPROVALS_PROOF_DIR. Skipped without it.
+    func testRenderReadCards() async throws {
+        guard let dir = ProcessInfo.processInfo.environment["APPROVALS_PROOF_DIR"].map({ URL(fileURLWithPath: $0) }) else {
+            throw XCTSkip("APPROVALS_PROOF_DIR not set")
+        }
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let waiting = Self.openReadCard(id: "apr_22", asker: ReadVector.asker)
+        var reading = Self.openReadCard(id: "apr_20")
+        reading.state = "approved"
+        reading.approvedAt = Self.expiry(-60)
+        reading.endsAt = Self.expiry(43140)
+        let newer = Self.openReadCard(id: "apr_21", lasts: nil, kind: "export")
+        let core = ApprovalCore(role: "owner")
+        core.pending = [Self.json(waiting), Self.json(newer)]
+        core.one = Self.json(waiting)
+        let model = await core.model()
+        model.approvalsDecidedHere = ["apr_20"]
+        model.keepApprovals([waiting, reading, newer])
+        XCTAssertEqual(Set(model.shownApprovals().map(\.id)), ["apr_20", "apr_21", "apr_22"])
+
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.windowLevel = .alert + 1
+        window.makeKeyAndVisible()
+        defer { window.isHidden = true }
+        let screens: [(String, AnyView)] = [
+            ("read-sheet", AnyView(ApprovalSheet(asked: ApprovalAsked(id: "apr_22")))),
+            ("read-inbox", AnyView(NavigationStack { InboxView() })),
+            ("unknown-sheet", AnyView(ApprovalSheet(asked: ApprovalAsked(id: "apr_21")))),
+        ]
+        for style in [UIUserInterfaceStyle.light, .dark] {
+            window.overrideUserInterfaceStyle = style
+            for (name, view) in screens {
+                window.frame = scene.screen.bounds
+                window.rootViewController = UIHostingController(rootView: view.environment(model))
+                try await Task.sleep(for: .seconds(2))
+                let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
+                    window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+                }
+                let url = dir.appendingPathComponent("iphone-approval-\(name)-\(style == .dark ? "dark" : "light").png")
+                try XCTUnwrap(image.pngData()).write(to: url)
+                print("render:", url.path)
+            }
+        }
+    }
+
     nonisolated static func json(_ a: Approval) -> [String: Any] {
         var out: [String: Any] = ["id": a.id, "person": a.person, "machine": a.machine, "asked_by": a.askedBy,
                                   "command": a.command, "summary": a.summary,
                                   "routes": a.routes.map { ["method": $0.method, "path": $0.path] }, "limit": a.limit,
                                   "request_sha256": a.requestSHA256, "state": a.state, "created_at": a.createdAt,
                                   "expires_at": a.expiresAt, "calls": [] as [Any]]
+        if a.kind != "command" { out["kind"] = a.kind }
+        if let lasts = a.lasts { out["lasts"] = lasts }
+        if let asker = a.asker { out["asker"] = ["command": asker.command, "tty": asker.tty, "pid": asker.pid, "at": asker.at] }
         if let d = a.decidedByDevice { out["decided_by_device"] = d }
         if let at = a.approvedAt { out["approved_at"] = at }
         if let e = a.endsAt { out["ends_at"] = e }
@@ -477,6 +717,8 @@ private final class ApprovalCore: ClientTransport, @unchecked Sendable {
     var one: [String: Any]?
     /// core's words for a 409 to Approve or Deny (decided already), if it gives one
     var refuse: String?
+    /// what Approve or Deny answers, when not a command's card
+    var decided: [String: Any]?
     private let lock = NSLock()
     private var _hits: [String] = []
     private var _approveBody: Data?
@@ -523,6 +765,7 @@ private final class ApprovalCore: ClientTransport, @unchecked Sendable {
             let body = try JSONSerialization.data(withJSONObject: ["error": ["code": "conflict", "message": refuse]])
             return (HTTPResponse(status: .conflict, headerFields: [.contentType: "application/json"]), HTTPBody(body))
         }
+        if path.hasSuffix("/approve") || path.hasSuffix("/deny"), let decided { return try ok(decided) }
         if path.hasSuffix("/approve") || path.hasSuffix("/deny") {
             let card = ApprovalsTests.json(ApprovalsTests.approval(state: path.hasSuffix("/approve") ? "approved" : "denied",
                                                                    expires: ApprovalsTests.expiry(300)))

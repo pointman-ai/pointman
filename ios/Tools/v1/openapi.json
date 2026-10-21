@@ -466,6 +466,41 @@
     "title": "AppOut",
     "type": "object"
    },
+   "ApprovalAsker": {
+    "additionalProperties": false,
+    "properties": {
+     "at": {
+      "description": "when it asked, ISO-8601 UTC (2026-10-21T10:02:11Z)",
+      "maxLength": 40,
+      "title": "At",
+      "type": "string"
+     },
+     "command": {
+      "description": "the asking process's command line (pm)",
+      "maxLength": 120,
+      "title": "Command",
+      "type": "string"
+     },
+     "pid": {
+      "title": "Pid",
+      "type": "integer"
+     },
+     "tty": {
+      "description": "its controlling terminal (ttys004, pts/3)",
+      "maxLength": 32,
+      "title": "Tty",
+      "type": "string"
+     }
+    },
+    "required": [
+     "command",
+     "tty",
+     "pid",
+     "at"
+    ],
+    "title": "ApprovalAsker",
+    "type": "object"
+   },
    "ApprovalCall": {
     "properties": {
      "at": {
@@ -505,6 +540,10 @@
       "description": "the node that asked (its token's name)",
       "title": "Asked By",
       "type": "string"
+     },
+     "asker": {
+      "$ref": "#/components/schemas/ApprovalAsker",
+      "description": "a read card's: what asked, as its node saw it (PT-10). Its hash covers it"
      },
      "calls": {
       "default": [],
@@ -547,12 +586,17 @@
      },
      "kind": {
       "default": "command",
-      "description": "command: a node's command acting as you; setup: core's card for a spawn from an agent profile whose dependencies aren't in place, whose calls core runs itself once it's approved; upgrade: core's card for an agent profile's release that asks for more than the version the workspace approved, run the same way",
+      "description": "command: a node's command acting as you; setup: core's card for a spawn from an agent profile whose dependencies aren't in place, whose calls core runs itself once it's approved; upgrade: core's card for an agent profile's release that asks for more than the version the workspace approved, run the same way; read: a node's card to read as you (GET routes only) while `pm`'s view is open",
       "title": "Kind",
       "type": "string"
      },
+     "lasts": {
+      "description": "a read card's: the seconds it reads for once approved (12 h at most), or until its node's done. Its hash covers it",
+      "title": "Lasts",
+      "type": "integer"
+     },
      "limit": {
-      "description": "how many calls at most",
+      "description": "how many calls at most (a read card's: 0, as its calls aren't counted)",
       "title": "Limit",
       "type": "integer"
      },
@@ -575,7 +619,7 @@
       "type": "array"
      },
      "request_sha256": {
-      "description": "what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup` and `plan` (an upgrade card's `upgrade` and `plan`), each as served here",
+      "description": "what a device signs: SHA-256 (lowercase hex) of canonical JSON (sorted keys, `,` and `:`, UTF-8 unescaped) of {command, routes, limit, machine, expires_at}, and a setup card's `setup` and `plan` (an upgrade card's `upgrade` and `plan`; a read card's `kind` and `lasts`, and its `asker` when it has one), each as served here",
       "title": "Request Sha256",
       "type": "string"
      },
