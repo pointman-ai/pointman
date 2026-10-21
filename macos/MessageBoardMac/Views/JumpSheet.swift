@@ -196,7 +196,10 @@ struct JumpSheet: View {
                 TextField("Jump to a task, thread, channel, person or action", text: $query)
                     .textFieldStyle(.plain).font(.title3)
                     .focused($focused)
-                    .onSubmit { if items.indices.contains(highlighted) { open(items[highlighted]) } }
+                    .onSubmit {                       // the rows as they are now, the board's answer in, not as last drawn
+                        let items = self.items
+                        if items.indices.contains(highlighted) { open(items[highlighted]) }
+                    }
                     .onKeyPress(.downArrow) { move(1, in: items) }
                     .onKeyPress(.upArrow) { move(-1, in: items) }
                     .onKeyPress(.escape) { dismiss(); return .handled }
@@ -266,7 +269,9 @@ struct JumpSheet: View {
             nav.replyFocus = focus == nil            // a thread you jumped to: you're there to reply
         case .task(let task):                        // its card over the thread, as a tapped ref (pointman://item/AGC-16)
             model.engagements.note(task.route, .search, query: query)
-            if nav.detailPath.last != task.route { nav.open(task.route) }
+            DispatchQueue.main.async {                // once this sheet has gone, as the actions are
+                if nav.detailPath.last != task.route { nav.open(task.route) }
+            }
         case .profile(let handle):
             nav.detailPath.append(.profile(handle))
         case .search(let query):

@@ -143,6 +143,15 @@ import SwiftUI
     check("from an older core with no tasks: no Tasks section, and Return opens the top thread",
           results()?.numberOfRows == 2 && nav.thread == 160 && nav.detailPath.isEmpty, said())
     older.withLock { $0 = false }
+    await leaveSearch(nav, window)
+}
+
+/// Nothing of the search checks left for the checks after them (loupe, 9495 [17109]): no search, no card, no keys held.
+@MainActor func leaveSearch(_ nav: Navigator, _ window: NSWindow) async {
+    nav.search = ""
+    nav.detailPath = []
+    window.makeFirstResponder(nil)
+    await settle(0.8)
 }
 
 /// A window by day and by night (the results with AGC-16's task above its thread, ⌘K's sheet), into
@@ -239,4 +248,6 @@ import SwiftUI
     check("⌘K from an older core with no tasks: AGC-16 and Return open the thread that names it",
           thread && nav.thread == 160 && nav.detailPath.isEmpty && window.attachedSheet == nil, said())
     older.withLock { $0 = false }
+    if let sheet = window.attachedSheet { window.endSheet(sheet) }
+    await leaveSearch(nav, window)
 }

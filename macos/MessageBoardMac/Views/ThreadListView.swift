@@ -908,6 +908,10 @@ struct SearchResultsView: View {
     @State private var picked: Row?
     /// Return in the field before its results came: the top row opens once they do
     @State private var openWhenAnswered = false
+    /// the row Return in the field opens once the list has the keys: opened while the field still had them (or the same
+    /// moment they moved), a task's card left SwiftUI applying nothing more, in this window or any other (keys-smoke, 21
+    /// Oct: focus, the card's own load, later checks' windows); from the list's own keys it never did
+    @State private var opening: Row?
     @FocusState private var listFocused: Bool
 
     /// A row to pick and open. By values of their own: by their ids, thread 1 and file 1 were one row to the list, so the
@@ -968,7 +972,18 @@ struct SearchResultsView: View {
             nav.listFocus = false
             takeKeys()
         }
-        .onChange(of: listFocused) { _, now in nav.keys(in: .list, now) }
+        .onChange(of: shownFor) { _, now in               // core's answer drawn: a Return before it opens its top row
+            guard openWhenAnswered, now == asked, let top = rows.first else { return }
+            openWhenAnswered = false
+            openFirst(top)
+        }
+        .onChange(of: listFocused) { _, now in
+            nav.keys(in: .list, now)
+            if now, let row = opening {
+                opening = nil
+                DispatchQueue.main.async { open(row) }   // once the list's focus is in, as ↓ and Return there open it
+            }
+        }
         .background(SearchFieldKeys(down: { takeKeys() }, enter: { returned() }))
         .safeAreaInset(edge: .top, spacing: 0) {
             SearchChips(query: $nav.search, members: model.members, channels: model.channels, me: model.me)
@@ -1021,10 +1036,9 @@ struct SearchResultsView: View {
             shownFor = q
             error = nil
             if let p = picked, !rows.contains(p) { picked = nil }
-            if openWhenAnswered, let top = rows.first {
-                openWhenAnswered = false
-                openFirst(top)
-            }
+            // a Return before this answer opens its top row once the list has drawn it (shownFor's onChange): picked in
+            // the same update as the answer, a row the list didn't have yet, SwiftUI applied nothing more after
+            // (keys-smoke, 21 Oct)
         } catch is CancellationError {
         } catch {
             if (error as? URLError)?.code == .cancelled { return }
@@ -1038,16 +1052,20 @@ struct SearchResultsView: View {
         listFocused = true
     }
 
-    /// Return in the search field: the list takes the keys and its top row opens, now or once core answers what's typed.
-    /// A card opened with the keys left in the field took SwiftUI's focus with it: ⌘F, ↓ and ⌥⌘2 did nothing after
-    /// (keys-smoke, 21 Oct).
+    /// Return in the search field: the list takes the keys and its top row opens once they're there, now or once core
+    /// answers what's typed.
     private func returned() {
         if shownFor == asked, let top = rows.first { openFirst(top) } else { openWhenAnswered = true }
     }
 
     private func openFirst(_ top: Row) {
-        takeKeys(top)
-        open(top)
+        if listFocused {
+            takeKeys(top)
+            open(top)
+        } else {
+            opening = top                                 // opened by listFocused's onChange
+            takeKeys(top)
+        }
     }
 
     /// J / K, gg / G: the next row down the list or up it, through every section, or an end.
@@ -1056,8 +1074,9 @@ struct SearchResultsView: View {
         if let i = m.index(from: rows.firstIndex { $0 == picked }, count: rows.count) { picked = rows[i] }
     }
 
+    /// A row opens (Return on it, a click, the top one after Return in the field). The pick is the keys' (takeKeys, ↑↓): a
+    /// click's runs in the mouse-down, and a pick changed there left later lists and windows undrawn (keys-smoke, 21 Oct)
     private func open(_ row: Row) {
-        picked = row
         switch row {
         case .task(let task):                             // its card over the thread, as a tapped ref (pointman://item/AGC-16)
             guard nav.detailPath.last != task.route else { return }   // on top already: Return again doesn't stack it
