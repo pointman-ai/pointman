@@ -124,7 +124,7 @@ final class RefCardsTests: XCTestCase {
         }
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let model = try await Self.voiceBoard()
-        try await shoot("card", in: dir, height: 1960) {         // the whole card, down to its Activity
+        try await shoot("card", in: dir, height: 1420) {         // the whole card, down to its Activity
             AnyView(NavigationStack { ProjectItemView(id: "VOICE-6") }.environment(model).environment(Self.tiles()).lookScheme())
         }
         try await shoot("card-references", in: dir, wait: 1.5) {
