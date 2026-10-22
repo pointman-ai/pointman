@@ -104,7 +104,8 @@ show the last 50 per workflow, and a run's log step by step.
 
 - `GET|PUT /v1/workspaces/{ws}/workflows/{id}.toml` (with `revision`, as projects' files), `GET …/workflows`,
   `POST …/workflows/{id}/test {event?}` (a dry run), `GET …/workflows/{id}/runs`, `GET …/workflows/{id}/events`
-  (the last 50 its trigger saw, matched or not), `POST …/workflows/{id}/secret` (a new secret, shown once),
+  (the last 50 its trigger saw, matched or not), `POST …/workflows/{id}/secret` (a new secret, shown once; an agent may make only the first, to set a sender up
+  before a person switches it on, never a replacement),
   `PUT …/workflows/{id}/sender-key {key}` (the sender's own signing key, kept encrypted; `null` takes it away),
   `POST …/workflows/{id}/ask-on {person}` (a card asking them to switch the newest revision on; the file must say
   `on = true`, and a revision that's changed by the time they tap isn't switched on),

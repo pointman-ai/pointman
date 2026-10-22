@@ -126,9 +126,11 @@ def delete_workflow(name: str, w: Workspace = Depends(workspace), p=Depends(acto
 def new_workflow_secret(name: str, request: Request, w: Workspace = Depends(workspace), p=Depends(actor),
                         c: sqlite3.Connection = Depends(conn)):
     """A new secret for a webhook or canary workflow, shown this once, and the address deliveries go to. The old one
-    stops working. A person's to do."""
-    person_only(p, w, "a member makes a workflow's secret: it's shown once")
+    stops working, so a new one is a member's to make. An agent may make only a workflow's first, to set its sender
+    up (a canary's tokens) before a person switches it on; never a replacement, which would cut the sender off."""
     row = named(c, w, name)
+    if not (p.kind == "agent" and w.role != "guest" and not row["secret_salt"]):
+        person_only(p, w, "a member makes a workflow's new secret: the old address stops working")
     kind = wf.parse(wf.live_text(c, row)).trigger.get("kind")
     if kind not in ("webhook", "canary"):
         raise ApiError(409, "conflict", f"a {kind} trigger has no webhook to sign")

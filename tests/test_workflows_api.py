@@ -115,8 +115,8 @@ def test_a_file_with_mistakes_is_a_422_listing_them(env):
 def test_a_webhook_at_its_secret_address_queues_a_run_when_it_matches(env):
     c = env["c"]
     put(env, "james", "ci", HOOK.replace("VERIFY", "secret-url"))
-    assert c.post(f"{URL}/ci/secret", headers=env["scene"]).status_code == 403       # shown once, to a person
     made = c.post(f"{URL}/ci/secret", headers=env["james"]).json()
+    assert c.post(f"{URL}/ci/secret", headers=env["scene"]).status_code == 403       # a new one is a member's
     url = made["url"].split("testserver", 1)[1]
     wid = rows(env, "SELECT id FROM workflows")[0]["id"]
     assert url == f"/v1/hooks/w/{wid}/{made['secret']}"
@@ -239,3 +239,12 @@ def test_agents_use_workflows_through_mcp(env):
     # an agent drafts one and asks a person to switch it on, in one call
     text, err = call(c, scene, "save_workflow", name="canary2", text=CANARY, ask="james")
     assert not err and "a draft, off until a person saves it on. Asked @james to switch it on (post" in text, text
+
+
+def test_an_agent_makes_only_a_workflows_first_secret(env):
+    c = env["c"]
+    put(env, "scene", "canary", CANARY)
+    first = c.post(f"{URL}/canary/secret", headers=env["scene"])
+    assert first.status_code == 200 and first.json()["secret"]
+    assert c.post(f"{URL}/canary/secret", headers=env["scene"]).status_code == 403    # it'd cut the sender off
+    assert c.post(f"{URL}/canary/secret", headers=env["james"]).status_code == 200
