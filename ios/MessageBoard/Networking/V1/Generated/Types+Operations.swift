@@ -24528,6 +24528,188 @@ internal enum Operations {
             }
         }
     }
+    /// Record Dismiss
+    ///
+    /// Take a record off your Needs you without acting, whatever its state (blocked, error or done; MB-616): it's
+    /// hidden from you until it changes past this version.
+    ///
+    /// - Remark: HTTP `POST /workspaces/{ws}/needs-you/records/{rid}/dismiss`.
+    /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/{rid}/dismiss/post(recordDismiss)`.
+    internal enum RecordDismiss {
+        internal static let id: Swift.String = "recordDismiss"
+        internal struct Input: Sendable, Hashable {
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/needs-you/records/{rid}/dismiss/POST/path`.
+            internal struct Path: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/needs-you/records/{rid}/dismiss/POST/path/rid`.
+                internal var rid: Swift.String
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/needs-you/records/{rid}/dismiss/POST/path/ws`.
+                internal var ws: Swift.String
+                /// Creates a new `Path`.
+                ///
+                /// - Parameters:
+                ///   - rid:
+                ///   - ws:
+                internal init(
+                    rid: Swift.String,
+                    ws: Swift.String
+                ) {
+                    self.rid = rid
+                    self.ws = ws
+                }
+            }
+            internal var path: Operations.RecordDismiss.Input.Path
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/needs-you/records/{rid}/dismiss/POST/header`.
+            internal struct Headers: Sendable, Hashable {
+                internal var accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.RecordDismiss.AcceptableContentType>]
+                /// Creates a new `Headers`.
+                ///
+                /// - Parameters:
+                ///   - accept:
+                internal init(accept: [OpenAPIRuntime.AcceptHeaderContentType<Operations.RecordDismiss.AcceptableContentType>] = .defaultValues()) {
+                    self.accept = accept
+                }
+            }
+            internal var headers: Operations.RecordDismiss.Input.Headers
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/needs-you/records/{rid}/dismiss/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/needs-you/records/{rid}/dismiss/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.NeedSeen)
+            }
+            internal var body: Operations.RecordDismiss.Input.Body
+            /// Creates a new `Input`.
+            ///
+            /// - Parameters:
+            ///   - path:
+            ///   - headers:
+            ///   - body:
+            internal init(
+                path: Operations.RecordDismiss.Input.Path,
+                headers: Operations.RecordDismiss.Input.Headers = .init(),
+                body: Operations.RecordDismiss.Input.Body
+            ) {
+                self.path = path
+                self.headers = headers
+                self.body = body
+            }
+        }
+        internal enum Output: Sendable, Hashable {
+            internal struct NoContent: Sendable, Hashable {
+                /// Creates a new `NoContent`.
+                internal init() {}
+            }
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/{rid}/dismiss/post(recordDismiss)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            case noContent(Operations.RecordDismiss.Output.NoContent)
+            /// Successful Response
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/{rid}/dismiss/post(recordDismiss)/responses/204`.
+            ///
+            /// HTTP response code: `204 noContent`.
+            internal static var noContent: Self {
+                .noContent(.init())
+            }
+            /// The associated value of the enum case if `self` is `.noContent`.
+            ///
+            /// - Throws: An error if `self` is not `.noContent`.
+            /// - SeeAlso: `.noContent`.
+            internal var noContent: Operations.RecordDismiss.Output.NoContent {
+                get throws {
+                    switch self {
+                    case let .noContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "noContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            internal struct UnprocessableContent: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/needs-you/records/{rid}/dismiss/POST/responses/422/content`.
+                internal enum Body: Sendable, Hashable {
+                    /// - Remark: Generated from `#/paths/workspaces/{ws}/needs-you/records/{rid}/dismiss/POST/responses/422/content/application\/json`.
+                    case json(Components.Schemas.HTTPValidationError)
+                    /// The associated value of the enum case if `self` is `.json`.
+                    ///
+                    /// - Throws: An error if `self` is not `.json`.
+                    /// - SeeAlso: `.json`.
+                    internal var json: Components.Schemas.HTTPValidationError {
+                        get throws {
+                            switch self {
+                            case let .json(body):
+                                return body
+                            }
+                        }
+                    }
+                }
+                /// Received HTTP response body
+                internal var body: Operations.RecordDismiss.Output.UnprocessableContent.Body
+                /// Creates a new `UnprocessableContent`.
+                ///
+                /// - Parameters:
+                ///   - body: Received HTTP response body
+                internal init(body: Operations.RecordDismiss.Output.UnprocessableContent.Body) {
+                    self.body = body
+                }
+            }
+            /// Validation Error
+            ///
+            /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/records/{rid}/dismiss/post(recordDismiss)/responses/422`.
+            ///
+            /// HTTP response code: `422 unprocessableContent`.
+            case unprocessableContent(Operations.RecordDismiss.Output.UnprocessableContent)
+            /// The associated value of the enum case if `self` is `.unprocessableContent`.
+            ///
+            /// - Throws: An error if `self` is not `.unprocessableContent`.
+            /// - SeeAlso: `.unprocessableContent`.
+            internal var unprocessableContent: Operations.RecordDismiss.Output.UnprocessableContent {
+                get throws {
+                    switch self {
+                    case let .unprocessableContent(response):
+                        return response
+                    default:
+                        try throwUnexpectedResponseStatus(
+                            expectedStatus: "unprocessableContent",
+                            response: self
+                        )
+                    }
+                }
+            }
+            /// Undocumented response.
+            ///
+            /// A response with a code that is not documented in the OpenAPI document.
+            case undocumented(statusCode: Swift.Int, OpenAPIRuntime.UndocumentedPayload)
+        }
+        internal enum AcceptableContentType: AcceptableProtocol {
+            case json
+            case other(Swift.String)
+            internal init?(rawValue: Swift.String) {
+                switch rawValue.lowercased() {
+                case "application/json":
+                    self = .json
+                default:
+                    self = .other(rawValue)
+                }
+            }
+            internal var rawValue: Swift.String {
+                switch self {
+                case let .other(string):
+                    return string
+                case .json:
+                    return "application/json"
+                }
+            }
+            internal static var allCases: [Self] {
+                [
+                    .json
+                ]
+            }
+        }
+    }
     /// Record Seen
     ///
     /// You've seen this version of a record: a done one leaves your Needs you until it changes.
@@ -24711,7 +24893,8 @@ internal enum Operations {
     }
     /// Done Needs You
     ///
-    /// Take an item off Needs you (you dealt with it somewhere else).
+    /// Take an item off Needs you: you dealt with it somewhere else (`complete`, the default), or you're taking it
+    /// off without acting (`dismissed`).
     ///
     /// - Remark: HTTP `POST /workspaces/{ws}/needs-you/{post}/done`.
     /// - Remark: Generated from `#/paths//workspaces/{ws}/needs-you/{post}/done/post(doneNeedsYou)`.
@@ -24750,17 +24933,26 @@ internal enum Operations {
                 }
             }
             internal var headers: Operations.DoneNeedsYou.Input.Headers
+            /// - Remark: Generated from `#/paths/workspaces/{ws}/needs-you/{post}/done/POST/requestBody`.
+            internal enum Body: Sendable, Hashable {
+                /// - Remark: Generated from `#/paths/workspaces/{ws}/needs-you/{post}/done/POST/requestBody/content/application\/json`.
+                case json(Components.Schemas.NeedDone)
+            }
+            internal var body: Operations.DoneNeedsYou.Input.Body?
             /// Creates a new `Input`.
             ///
             /// - Parameters:
             ///   - path:
             ///   - headers:
+            ///   - body:
             internal init(
                 path: Operations.DoneNeedsYou.Input.Path,
-                headers: Operations.DoneNeedsYou.Input.Headers = .init()
+                headers: Operations.DoneNeedsYou.Input.Headers = .init(),
+                body: Operations.DoneNeedsYou.Input.Body? = nil
             ) {
                 self.path = path
                 self.headers = headers
+                self.body = body
             }
         }
         internal enum Output: Sendable, Hashable {

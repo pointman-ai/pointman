@@ -7143,6 +7143,30 @@ extension Components {
                 case undoneAt = "undone_at"
             }
         }
+        /// - Remark: Generated from `#/components/schemas/NeedDone`.
+        internal struct NeedDone: Codable, Hashable, Sendable {
+            /// complete (you dealt with it) or dismissed (taken off without acting), kept with the mark
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedDone/reason`.
+            internal enum ReasonPayload: String, Codable, Hashable, Sendable, CaseIterable {
+                case complete = "complete"
+                case dismissed = "dismissed"
+            }
+            /// complete (you dealt with it) or dismissed (taken off without acting), kept with the mark
+            ///
+            /// - Remark: Generated from `#/components/schemas/NeedDone/reason`.
+            internal var reason: Components.Schemas.NeedDone.ReasonPayload?
+            /// Creates a new `NeedDone`.
+            ///
+            /// - Parameters:
+            ///   - reason: complete (you dealt with it) or dismissed (taken off without acting), kept with the mark
+            internal init(reason: Components.Schemas.NeedDone.ReasonPayload? = nil) {
+                self.reason = reason
+            }
+            internal enum CodingKeys: String, CodingKey {
+                case reason
+            }
+        }
         /// A record waiting on you (docs/dev/needs-you.md): a program, a node or an agent says it's blocked, done or
         /// failed, with one button that does something about it.
         ///
@@ -7194,7 +7218,7 @@ extension Components {
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/progress`.
             internal var progress: Swift.Int?
-            /// blocked | error | done (a done one until you've seen it)
+            /// blocked | error | done (a done one until you've seen it); none you've dismissed at its version
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/state`.
             internal var state: Swift.String
@@ -7202,7 +7226,7 @@ extension Components {
             internal var title: Swift.String?
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/updated_at`.
             internal var updatedAt: Swift.String
-            /// goes up each time it changes: say it when you mark it seen
+            /// goes up each time it changes: say it when you mark it seen or dismiss it
             ///
             /// - Remark: Generated from `#/components/schemas/NeedRecordOut/version`.
             internal var version: Swift.Int
@@ -7216,10 +7240,10 @@ extension Components {
             ///   - kind: with blocked: permission | question | auth | setup | decision
             ///   - msg:
             ///   - progress: 0 to 100, when it's known
-            ///   - state: blocked | error | done (a done one until you've seen it)
+            ///   - state: blocked | error | done (a done one until you've seen it); none you've dismissed at its version
             ///   - title:
             ///   - updatedAt:
-            ///   - version: goes up each time it changes: say it when you mark it seen
+            ///   - version: goes up each time it changes: say it when you mark it seen or dismiss it
             internal init(
                 action: Components.Schemas.NeedRecordOut.ActionPayload? = nil,
                 alert: Swift.Bool? = nil,
