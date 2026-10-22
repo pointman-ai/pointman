@@ -17,6 +17,7 @@ extension BoardV1 {
     func workflows(in ws: String) async throws -> [WorkflowListed] {
         switch try await client.listWorkflows(path: .init(ws: ws)) {
         case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("That isn't a workspace.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -33,6 +34,7 @@ extension BoardV1 {
     func workflowSchema(in ws: String) async throws -> WorkflowSchema {
         switch try await client.workflowSchema(path: .init(ws: ws)) {
         case .ok(let ok): return WorkflowSchema(V1Models.json(try ok.body.json) ?? .null)
+        case .unprocessableContent: throw Failure.invalid("That isn't a workspace.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -41,6 +43,7 @@ extension BoardV1 {
     func workflowEvents(_ name: String, in ws: String) async throws -> [WorkflowEvent] {
         switch try await client.workflowEvents(path: .init(name: name, ws: ws)) {
         case .ok(let ok): return try ok.body.json.map(WorkflowEvent.init)
+        case .unprocessableContent: throw Failure.invalid("That isn't a workflow.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
@@ -59,6 +62,7 @@ extension BoardV1 {
     func newWorkflowSecret(_ name: String, in ws: String) async throws -> WorkflowSecret {
         switch try await client.newWorkflowSecret(path: .init(name: name, ws: ws)) {
         case .ok(let ok): return try ok.body.json
+        case .unprocessableContent: throw Failure.invalid("That isn't a workflow.")
         case .undocumented(let status, let payload): throw await Failure(status, payload)
         }
     }
