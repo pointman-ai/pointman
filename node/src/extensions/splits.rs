@@ -115,11 +115,12 @@ fn unpacked(zip: &Path, name: &str) -> Result<PathBuf> {
         let mut z = zip::ZipArchive::new(file).with_context(|| format!("{name} isn't a zip"))?;
         for i in 0..z.len() {
             let item = z.by_index_raw(i)?;
+            let path = item.name()?;
             if item.enclosed_name().is_none() {
-                bail!("{name} has a path outside itself: {}", item.name());
+                bail!("{name} has a path outside itself: {path}");
             }
             if item.is_symlink() {
-                bail!("{name} holds a link, {}: unpack it and zip the files themselves", item.name());
+                bail!("{name} holds a link, {path}: unpack it and zip the files themselves");
             }
         }
         z.extract(&tmp).with_context(|| format!("unpacking {name}"))?;
