@@ -78,6 +78,8 @@ def test_a_card_is_answered_where_it_sits(env):
     r = c.post(f"/api/messages/{side}/answer", json={"choice": 2}, headers=james).json()["reply"]
     row = conn.execute("SELECT reply_to, side_of FROM messages WHERE id = ?", (r["id"],)).fetchone()
     assert (row["reply_to"], row["side_of"]) == (side, root)
+    pending = {h: [i for i in items if not i.get("skip")] for h, items in board.pending_wakes(conn).items()}
+    assert any(i["id"] == r["id"] for i in pending["scene"])   # the asker still wakes for it (cairn, [18236])
 
 
 def test_answer_in_your_own_words_and_only_if_its_for_you(env):
