@@ -269,9 +269,9 @@ node names no extension ([extensions.md](extensions.md): extensions never change
     (mode 0600), so it runs as the machine, as `pointman` there does.
 - **`failed` gets an optional `code`** beside `error` (any extension may send one): a short word the caller can
   branch on. The node passes it on as `code`. With none, `code` is absent.
-- **`ext.wait {extension, event, key?, since}`** answers once the latest event of that name (and key) has
-  `data.rev > since`, at once if it already has. Else, after 60 s, it answers the latest with `timeout: true`, or
-  `data: null` when there's none yet. The caller asks again. It survives a node restart, since the caller just asks
+- **`ext.wait {extension, event, key?, since, timeout?}`** answers once the latest event of that name (and key) has
+  `data.rev > since`, at once if it already has. Else, after `timeout` seconds (1 to 60, default 60; codelab, EXT-23),
+  it answers the latest with `timeout: true`, or `data: null` when there's none yet. The caller asks again. It survives a node restart, since the caller just asks
   again, as `pointman wait` does.
 - **Keyed events.** `[[events]]` may name a `key`, a field of the event's data: `key = "review"`. The node then keeps
   the latest event per name *and* key value, so two open reviews never overwrite each other (codelab, 2800 [16892]).
