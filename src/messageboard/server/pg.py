@@ -2329,12 +2329,14 @@ CREATE TABLE IF NOT EXISTS terminals (
     driver text,                        -- the agent that may type here (docs/dev/agent-terminals.md), for routing:
     driver_until double precision,      -- the node decides, from the signed open or a sealed control
     driver_mode text,                   -- read, or type (and read)
-    pane_ref text                       -- the layout pane an agent opened it from (the pane's `ref`)
+    pane_ref text,                      -- the layout pane an agent opened it from (the pane's `ref`)
+    command text                        -- a shell's one line it runs, as the device signed it (EXT-16)
 );
 ALTER TABLE terminals ADD COLUMN IF NOT EXISTS driver text;
 ALTER TABLE terminals ADD COLUMN IF NOT EXISTS driver_until double precision;
 ALTER TABLE terminals ADD COLUMN IF NOT EXISTS pane_ref text;
 ALTER TABLE terminals ADD COLUMN IF NOT EXISTS driver_mode text;
+ALTER TABLE terminals ADD COLUMN IF NOT EXISTS command text;
 CREATE INDEX IF NOT EXISTS terminals_open ON terminals(id) WHERE closed_at IS NULL;
 -- panes (panes.py, docs/dev/panes.md; MB-339): a person's view of an extension's data, filled by a node
 CREATE TABLE IF NOT EXISTS panes (

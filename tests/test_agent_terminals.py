@@ -153,3 +153,25 @@ def test_a_shell_nobody_opened_yet_or_a_pane_that_isnt_one_says_so(core, monkeyp
     assert err and "lookarounds" in text, text
     text, err = call(core["c"], core["scene"], "open_pane", shell={"folder": "~"})
     assert err and "machine" in text
+
+
+def test_an_agent_opens_a_shell_that_starts_a_program(core):
+    """EXT-16: open_pane(shell={..., "command"}) puts it on the pane, for the app to open and sign; one line only,
+    and only on a shell, in the layout too."""
+    text, err = call(core["c"], core["scene"], "open_pane", shell={"machine": "studio", "folder": "~/x",
+                                                                    "command": "nvim ."})
+    assert not err and "starts nvim . in it" in text and "terminal_read" in text, text
+    assert layout_pane(core)["terminal"] == {"kind": "shell", "machine": "studio", "folder": "~/x", "command": "nvim .",
+                                             "driver": "scene"}
+    text, err = call(core["c"], core["scene"], "read_layout")
+    assert not err and "shell on studio in ~/x running nvim . (not open yet)" in text, text
+    for bad in ("nvim .\nrm -rf ~", "", "x" * 1025, 7):
+        text, err = call(core["c"], core["scene"], "open_pane", shell={"machine": "studio", "command": bad})
+        assert err and "shell: command, " in text, (bad, text)
+    lay = core["c"].get("/v1/workspaces/ws_1/layout", headers=core["james"]).json()
+    pane = lay["windows"][0]["tabs"][0]["root"]["pane"]
+    for term in ({**pane["terminal"], "command": "ls\nrm"}, {"kind": "session", "handle": "scene", "command": "ls"}):
+        tabs = [{"title": "x", "root": {"pane": {**pane, "terminal": term}}}]
+        r = core["c"].put("/v1/workspaces/ws_1/layout", headers=core["james"],
+                          json={"version": lay["version"], "windows": [{"tabs": tabs}]})
+        assert r.status_code == 400 and "a terminal's command is a shell's" in r.text, r.text

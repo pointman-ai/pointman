@@ -1105,6 +1105,11 @@ def check_tree(root, count: list[int]) -> None:
                                                       "or none while it's picking one")
             if "state" in pane:
                 check_state(pane.get("kind"), pane["state"])
+            term = pane.get("terminal") if pane.get("kind") == "terminal" else None
+            if isinstance(term, dict) and term.get("command") is not None \
+                    and (term.get("kind") != "shell" or terminals.command_problem(term["command"])):
+                raise Refused(400, "invalid_request", "layout: a terminal's command is a shell's, one line of at "
+                                                      f"most {terminals.COMMAND_MAX} characters")
             if pane.get("kind") == "page" and not (isinstance(pane.get("url"), str)
                                                    and pane["url"].startswith("https://") and len(pane["url"]) <= 2048):
                 raise Refused(400, "invalid_request", "layout: a page pane has its https:// url")

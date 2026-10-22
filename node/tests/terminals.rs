@@ -1082,6 +1082,88 @@ async fn shells_open_only_when_a_pinned_device_signs() {
     assert_eq!(ctl_frame(&mut core, "term_g11", "closed", 5.0).await["reason"], "a frame that isn't one");
 }
 
+/// EXT-16: a shell whose device signed a command runs it, and only it, in its folder; a command the signature
+/// lacks, one that differs, or one it has and core left out is refused.
+#[tokio::test]
+async fn a_shell_runs_the_command_its_device_signed_and_no_other() {
+    let dir = Scratch::new("tcmd");
+    let mut core = Mock::start(Opts::default()).await;
+    let phone = Phone::new(13);
+    let (key, allow) = (dir.path("secret.key").to_string_lossy().into_owned(), pinned(&dir, false, &[&phone]));
+    let _node = Node::start(
+        &dir,
+        &core.url(),
+        TOKEN,
+        &[
+            "--kinds",
+            "terminal.open",
+            "--machine",
+            MACHINE,
+            "--key-file",
+            &key,
+            "--allow-file",
+            &allow,
+            "--shell",
+            "/bin/sh",
+        ],
+    );
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let folder = dir.0.clone();
+    let oid = "open-0123456789abcdef";
+    let line = "echo RAN_$((40+2)) \"$PWD\"; exec cat";
+    let signing = |app: &App, nonce: u32, command: Option<&str>| {
+        let mut p = open_payload(app, oid, &folder, nonce);
+        if let Some(c) = command {
+            p["command"] = json!(c);
+        }
+        phone.sign(&p)
+    };
+    let asking = |id: &str, app: &App, command: Option<&str>, signed: Value| {
+        let mut cmd = signed_shell(0, id, app, &folder, oid, signed);
+        if let Some(c) = command {
+            cmd["params"]["command"] = json!(c);
+        }
+        cmd
+    };
+
+    let app = App::new(&dir.path("secret.key"), 90, "shell");
+    // core adds one the device didn't sign, changes it, or leaves it out
+    let cmd = asking("term_c1", &app, Some(line), signing(&app, 1, None));
+    refused(&mut core, &ctl, 1301, cmd, "doesn't match the request (command)").await;
+    let cmd = asking("term_c2", &app, Some("rm -rf ~"), signing(&app, 2, Some(line)));
+    refused(&mut core, &ctl, 1302, cmd, "doesn't match the request (command)").await;
+    let cmd = asking("term_c3", &app, None, signing(&app, 3, Some(line)));
+    refused(&mut core, &ctl, 1303, cmd, "doesn't match the request (command)").await;
+
+    // as signed: the shell runs it in the folder, and becomes it (cat echoes what's typed, with no prompt)
+    let mut app = App::new(&dir.path("secret.key"), 91, "shell");
+    let mut cmd = asking("term_c4", &app, Some(line), signing(&app, 4, Some(line)));
+    cmd["id"] = json!(1304);
+    ctl.send(Ctl::Send(cmd)).unwrap();
+    ctl_frame(&mut core, "term_c4", "opened", 5.0).await;
+    let mut screen = Screen::new();
+    let canonical = folder.canonicalize().unwrap();
+    screen.until(&mut core, &app, "term_c4", &format!("RAN_42 {}", canonical.display()), 10.0).await.unwrap();
+    ctl.send(Ctl::Send(app.frame_bytes("term_c4", b"\x00CAT_SAYS\n"))).unwrap();
+    screen.until(&mut core, &app, "term_c4", "CAT_SAYS", 5.0).await.unwrap();
+    // when it ends, so does the terminal: there's no shell left under it
+    ctl.send(Ctl::Send(app.frame_bytes("term_c4", b"\x00\x04"))).unwrap();
+    assert!(screen.until(&mut core, &app, "term_c4", "never shown", 10.0).await.unwrap_err().contains("exited"));
+}
+
+/// EXT-16: where shells open unsigned, one with a command still needs a device's signature.
+#[tokio::test]
+async fn an_unsigned_shell_runs_no_command() {
+    let dir = Scratch::new("tcmdu");
+    let mut core = Mock::start(Opts::default()).await;
+    let _node = node(&dir, &core, &[]);
+    let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
+    let app = App::new(&dir.path("secret.key"), 92, "shell");
+    let mut cmd = open_shell(0, "term_u1", &app, &dir.0);
+    cmd["params"]["command"] = json!("echo RAN");
+    refused(&mut core, &ctl, 1311, cmd, "only when one of your devices signs it").await;
+}
+
 /// S5 for answers: unsigned refused once a device is pinned; one signed for another option refused; the
 /// right one typed.
 #[tokio::test]
@@ -1138,7 +1220,18 @@ async fn a_device_that_joined_opens_a_shell_and_one_core_made_up_doesnt() {
         &dir,
         &core.url(),
         TOKEN,
-        &["--kinds", "terminal.open", "--machine", MACHINE, "--key-file", &key, "--allow-file", &allow, "--shell", "/bin/sh"],
+        &[
+            "--kinds",
+            "terminal.open",
+            "--machine",
+            MACHINE,
+            "--key-file",
+            &key,
+            "--allow-file",
+            &allow,
+            "--shell",
+            "/bin/sh",
+        ],
     );
     let (_, _, _, ctl) = core.hello(5.0).await.unwrap();
     let (folder, oid) = (dir.0.clone(), "open-0123456789abcdef");

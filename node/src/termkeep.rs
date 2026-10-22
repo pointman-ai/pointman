@@ -128,8 +128,9 @@ pub struct Spec {
     pub id: String,
     /// None: an app's session terminal's keeper, with no PTY, which only holds.
     pub shell: Option<PathBuf>,
-    /// A line the shell runs and becomes, as `-zsh -i -c LINE` (an agent's resident session, sessions.rs): your
-    /// environment as an interactive login shell has it, and no prompt drawn or marked. None: the shell itself.
+    /// A line the shell runs and becomes, as `-zsh -i -c LINE` (an agent's resident session, sessions.rs, or a
+    /// signed shell's command, terminals.rs): your environment as an interactive login shell has it, and no prompt
+    /// drawn or marked. None: the shell itself.
     pub command: Option<String>,
     pub folder: PathBuf,
     pub cols: u16,
@@ -725,8 +726,9 @@ struct Keeper {
     keys: VecDeque<u8>,
     /// Why the shell ended, once it has: told to a node after all of the output.
     exited: Option<String>,
-    /// Its program is a command the shell runs (`--command`): an agent's resident session.
-    agent: bool,
+    /// Its program is a command the shell runs (`--command`): an agent's resident session, or a shell an app
+    /// opened with one (EXT-16).
+    command: bool,
     /// Once a node has set it up.
     held: Option<Held>,
     refused: u32,
@@ -748,17 +750,19 @@ impl Keeper {
             acked: 0,
             keys: VecDeque::new(),
             exited: None,
-            agent: spec.command.is_some(),
+            command: spec.command.is_some(),
             held: None,
             refused: 0,
         }
     }
 
-    fn kind(&self) -> &'static str {
-        match (self.child.is_some(), self.agent) {
-            (true, true) => "agent",
-            (true, false) => "shell",
-            (false, _) => "session",
+    /// What it can hold: with a PTY, a shell (and with a command, an agent's session too); without one, an
+    /// app's session terminal.
+    fn holds(&self, kind: &str) -> bool {
+        match (self.child.is_some(), self.command) {
+            (true, true) => kind == "agent" || kind == "shell",
+            (true, false) => kind == "shell",
+            (false, _) => kind == "session",
         }
     }
 
@@ -1002,8 +1006,8 @@ impl Keeper {
             return Err("a second setup".into());
         }
         let held: Held = serde_json::from_slice(json).map_err(|e| format!("a setup that isn't one: {e}"))?;
-        if held.id != self.id || held.kind != self.kind() {
-            return Err(format!("a setup for {} {}, not {} {}", held.kind, held.id, self.kind(), self.id));
+        if held.id != self.id || !self.holds(&held.kind) {
+            return Err(format!("a setup for {} {}, which keeper {} can't hold", held.kind, held.id, self.id));
         }
         let answer = message(HELD, &serde_json::to_vec(&held).unwrap_or_default());
         self.held = Some(held);

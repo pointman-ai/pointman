@@ -211,6 +211,10 @@ def open_terminal(body: NewTerminal, request: Request, w: Workspace = Depends(wo
     expected = {"op": terminals.OPEN_KIND, "ws": encode("workspace", w.id), "machine": machine, "kind": body.kind,
                 "handle": handle, "folder": folder, "open_id": body.open_id,
                 "sealed_key_sha256": devices.sealed_key_sha256(body.sealed_key)}
+    if body.command is not None:                  # a line the shell runs: only as a device signed it (EXT-16)
+        if body.signed is None:
+            raise ApiError(400, "invalid_request", "command: only a signed open runs one")
+        expected["command"] = body.command
     driver = until = None
     if body.driver is not None:                   # an agent let type in it (docs/dev/agent-terminals.md)
         if body.kind != "shell":
@@ -235,12 +239,12 @@ def open_terminal(body: NewTerminal, request: Request, w: Workspace = Depends(wo
                                                signed=body.signed.model_dump() if body.signed else None,
                                                device=device, driver=driver, driver_until=until,
                                                driver_mode=body.driver_mode if driver else None,
-                                               pane_ref=body.pane_ref)
+                                               pane_ref=body.pane_ref, command=body.command)
     except terminals.Refused as e:
         raise refused(e) from None
     streams.terminals.add(tid, p.member_id, p.token_id, machine, rid, signed=device is not None, kind=body.kind)
     return TerminalOut(id=encode("terminal", tid), machine=machine, kind=body.kind, handle=handle,
-                       folder=folder, opened_at=iso(at), device=opened_by(c, p, p.token_id))
+                       folder=folder, command=body.command, opened_at=iso(at), device=opened_by(c, p, p.token_id))
 
 
 def opened_by(c: sqlite3.Connection, p, token_id: int | None) -> TerminalDevice | None:
@@ -262,11 +266,12 @@ def list_terminals(open_: bool = Query(False, alias="open", description="1: thos
     owner(c, w, p, "list their terminals")
     if not open_:
         raise ApiError(400, "invalid_request", "open=1: only terminals open now are listed")
-    rows = c.execute("""SELECT id, machine, kind, handle, folder, opened_at, token_id FROM terminals
+    rows = c.execute("""SELECT id, machine, kind, handle, folder, command, opened_at, token_id FROM terminals
                         WHERE workspace_id = ? AND member_id = ? AND closed_at IS NULL ORDER BY id""",
                      (w.id, p.member_id)).fetchall()
     return [TerminalOut(id=encode("terminal", r["id"]), machine=r["machine"], kind=r["kind"], handle=r["handle"],
-                        folder=r["folder"], opened_at=iso(r["opened_at"]), device=opened_by(c, p, r["token_id"]))
+                        folder=r["folder"], command=r["command"], opened_at=iso(r["opened_at"]),
+                        device=opened_by(c, p, r["token_id"]))
             for r in rows]
 
 
